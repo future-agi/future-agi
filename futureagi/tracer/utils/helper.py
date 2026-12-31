@@ -248,14 +248,15 @@ def ensure_project_session_property_identities(config: list[dict]) -> list[dict]
     identities were added. Preserve any explicit non-system identity and stamp
     only legacy entries that do not have one.
     """
-    from tracer.services.trajectdb.query_builders.session_list import (
-        SessionListQueryBuilder,
+    # The builder the list is read with, so a header offers what the read can do.
+    from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+        SessionPage,
     )
 
     copied_config = [
         {
             **item,
-            "sortable": SessionListQueryBuilder.is_sortable_column(item.get("id")),
+            "sortable": SessionPage.is_sortable_column(item.get("id")),
         }
         for item in config
     ]

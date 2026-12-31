@@ -75,6 +75,7 @@ from tracer.serializers.monitor import (
     UserAlertMonitorSerializer,
     UserAlertMonitorThresholdPreviewResponseSerializer,
 )
+from tracer.services.trajectdb.errors import is_read_unavailable_error
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import (
     MonitorConfigError,
@@ -1035,6 +1036,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))
 
+    def _graph_unavailable(self, exc, what, *, code="monitor_graph_unavailable"):
+        """The answer while TrajectDB is down or busy: the monitor is right, so
+        the page may ask again."""
+        logger.warning("monitor_read_unavailable", error_type=type(exc).__name__)
+        return self._gm.custom_error_response(
+            drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+            f"{what} is temporarily unavailable. Please retry.",
+            code=code,
+        )
+
     def _threshold_preview(self, request, *, editing=False):
         deadline = start_monitor_graph_deadline()
         try:
@@ -1088,7 +1099,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor preview is temporarily unavailable. Please retry.",
                 code="monitor_preview_unavailable",
             )
-        except Exception:  # noqa: BLE001 - request boundary; return sanitized 500
+        except Exception as exc:  # noqa: BLE001 - request boundary; return sanitized 500
+            if is_read_unavailable_error(exc):
+                return self._graph_unavailable(
+                    exc, "Monitor preview", code="monitor_preview_unavailable"
+                )
             logger.exception("monitor_threshold_preview_failed")
             return self._gm.internal_server_error_response("Failed to preview monitor")
 
@@ -1208,6 +1223,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 code="monitor_graph_unavailable",
             )
         except Exception as e:
+            if is_read_unavailable_error(e):
+                return self._graph_unavailable(e, "Monitor graph data")
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
             )
@@ -1293,6 +1310,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 code="monitor_graph_unavailable",
             )
         except Exception as e:
+            if is_read_unavailable_error(e):
+                return self._graph_unavailable(e, "Monitor graph data")
             # Query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)
             return self._gm.internal_server_error_response(

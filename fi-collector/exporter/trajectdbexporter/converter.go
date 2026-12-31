@@ -306,6 +306,7 @@ func ConvertWithIdentities(ctx context.Context, traces ptrace.Traces, pricer Pri
 		rs := rss.At(i)
 		resourceAttrs := flattenAttrs(rs.Resource().Attributes())
 		RenameReserved(resourceAttrs)
+		renameMarks(resourceAttrs)
 		serviceName := stringAttr(rs.Resource().Attributes(), "service.name", "")
 		projectID := stringAttr(rs.Resource().Attributes(), "fi.project_id", "")
 		orgID := stringAttr(rs.Resource().Attributes(), "fi.org_id", "")
@@ -636,6 +637,9 @@ func spanToRow(
 	if !traceSim.suppressID && !resourceMarked && !spanCallMarked {
 		identity = newSpanIdentity(span.Attributes(), projectID, orgID, projectType)
 	}
+	if hasStart || hasEnd {
+		identity.seen = startTime
+	}
 	endUserID := identity.endUserColumn()
 	traceSessionID := identity.sessionColumn()
 
@@ -651,6 +655,12 @@ func spanToRow(
 	RenameReserved(attrsNum)
 	RenameReserved(attrsBool)
 	RenameReserved(overflow)
+	renameMarks(attrsStr)
+	renameMarks(attrsNum)
+	renameMarks(attrsBool)
+	renameMarks(overflow)
+	tags := spanTags(span.Attributes())
+	setMarks(attrsStr, parentID, tags)
 
 	row := map[string]any{
 		"project_id":        coalesceUUID(projectID),
@@ -691,7 +701,7 @@ func spanToRow(
 		"attributes":     map[string]any{},
 		"input":          input,
 		"output":         output,
-		"tags":           spanTags(span.Attributes()),
+		"tags":           tags,
 		"events":         spanEvents(span.Events()),
 		"semconv_source": semconv,
 		"_version":       versionNanos,
@@ -737,6 +747,8 @@ type spanIdentity struct {
 	sessionID         string // deterministic trace_session_id (canonical UUID string)
 	externalSessionID string // session.id value the id was computed from
 	sessionProjectID  string // canonical project of the session id
+
+	seen time.Time // the span's start, zero without one
 
 	// What the span names of a simulation call, nil for nothing (provenance.go).
 	provenance *curatedwriter.Provenance
@@ -865,6 +877,7 @@ func (id spanIdentity) addTo(b *curatedwriter.Batch) {
 			UserIDType:     id.userIDType,
 			UserIDHash:     id.userIDHash,
 			Metadata:       id.metadata,
+			FirstSeen:      id.seen,
 		})
 	}
 	if id.hasSession {
@@ -872,6 +885,7 @@ func (id spanIdentity) addTo(b *curatedwriter.Batch) {
 			ProjectID:         id.sessionProjectID,
 			TraceSessionID:    id.sessionID,
 			ExternalSessionID: id.externalSessionID,
+			FirstSeen:         id.seen,
 		})
 	}
 	if id.provenance != nil {
@@ -1197,11 +1211,14 @@ func spanTags(attrs pcommon.Map) json.RawMessage {
 	if len(tags) == 0 {
 		return json.RawMessage("[]")
 	}
-	encoded, err := json.Marshal(tags)
-	if err != nil {
+	// "<" stays "<", as the backend writes it: TagsMark is searched as text.
+	var encoded bytes.Buffer
+	encoder := json.NewEncoder(&encoded)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(tags); err != nil {
 		return json.RawMessage("[]")
 	}
-	return encoded
+	return bytes.TrimRight(encoded.Bytes(), "\n")
 }
 
 func tagList(attrs pcommon.Map) (tags []string) {

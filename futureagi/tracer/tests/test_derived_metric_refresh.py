@@ -293,12 +293,11 @@ def test_native_compiler_rejects_needs_rebuild_before_source_compilation(monkeyp
     def forbidden(*args, **kwargs):
         pytest.fail("legacy compiler reached source-plan compilation")
 
-    monkeypatch.setattr(unit_reads, "_source_plan", forbidden)
+    monkeypatch.setattr(unit_reads, "field_recipe", forbidden)
     with pytest.raises(MetricInputError, match="needs_rebuild"):
-        unit_reads.unit_values_select(
+        unit_reads.span_compiler(
             legacy_definition(),
             Scope(uuid4(), uuid4(), uuid4()),
-            [uuid4()],
             start=timezone.now() - timedelta(days=1),
             end=timezone.now(),
             as_of=timezone.now(),
@@ -342,22 +341,35 @@ def test_native_compiler_saved_filters_are_mandatory_with_optional_narrowing(fil
     from copy import deepcopy
     from uuid import uuid4
 
-    from tracer.services.derived_metrics.queries import Scope
-    from tracer.services.derived_metrics.unit_reads import unit_values_select
-    from tracer.tests.test_derived_metric_clickhouse import recipe
+    from tracer.services.derived_metrics.queries import Scope, UnitCompiler
 
-    definition = recipe()
-    definition.filters = [{"field": "model", "value": "m"}]
+    definition = SimpleNamespace(
+        formula="ratio(resolved == 1 and escalated == 0, resolved >= 0)",
+        inputs=[
+            {
+                "alias": alias,
+                "source": "span",
+                "field": "attribute_number",
+                "attribute_key": alias,
+                "reducer": "latest",
+            }
+            for alias in ("resolved", "escalated")
+        ],
+        selection_unit="session",
+        weighting="none",
+        cohort_key="region",
+        filters=[{"field": "model", "value": "m"}],
+    )
     before = deepcopy(definition.filters)
-    _, params = unit_values_select(
+    compiler = UnitCompiler(
         definition,
         Scope(uuid4(), uuid4(), uuid4()),
-        [uuid4()],
         start=timezone.now() - timedelta(days=1),
         end=timezone.now(),
         as_of=timezone.now(),
-        filters=filters,
+        filters=[*definition.filters, *(filters or ())],
     )
+    _, params = compiler.filter_sql("filter")
     assert params["filter_0"] == "m"
     if filters:
         assert params["filter_1"] == "p"

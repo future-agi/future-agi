@@ -52,8 +52,11 @@ from tracer.services.trajectdb.query_builders import trace_view_helpers as views
 from tracer.services.trajectdb.query_builders.evals import ANNOTATION_TABLE, EVAL_TABLE
 from tracer.services.trajectdb.writers.adapter import SPAN_FIELDS, epoch_ns, span_row
 
-BINARY = os.environ.get(
-    "TRAJECTDB_BINARY", "/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb"
+BINARY = (
+    os.environ.get("TRAJECTDB_BINARY")
+    or os.environ.get("TRAJECTDB_TEST_BINARY")
+    or shutil.which("trajectdb")
+    or ""
 )
 PORT = int(os.environ.get("TRAJECTDB_CH09B_PORT", "14461"))
 DATA = Path("/tmp/fagi-tdb-ch09b-test")
@@ -110,6 +113,8 @@ def _free_port() -> int:
 @contextlib.contextmanager
 def _server():
     """A TrajectDB of our own; only the process started here is killed."""
+    if not BINARY:
+        pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
     own = "PYTEST_XDIST_WORKER" in os.environ or _taken(PORT) or DATA.exists()
     port = _free_port() if own else PORT
     data = Path(tempfile.mkdtemp(prefix=f"{DATA.name}-", dir="/tmp")) if own else DATA

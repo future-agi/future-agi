@@ -7,7 +7,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { defaultProps } from "src/theme/overrides/default-props";
 import { tabs } from "src/theme/overrides/components/tabs";
-import QueryResults, { numericColumns } from "./QueryResults";
+import QueryResults, { defaultAxes, numericColumns } from "./QueryResults";
 
 const renderResult = (props) =>
   render(
@@ -27,6 +27,22 @@ const result = {
   elapsed_ms: 15,
   truncated: false,
 };
+
+it("opens a chart on a label and a measure of its own", () => {
+  const named = (...names) => names.map((name) => ({ name, type: "" }));
+  const cluster = named("cluster_id", "count", "cohesion", "root_cause_label");
+  expect(defaultAxes(cluster, cluster.slice(0, 3))).toEqual({
+    x: "root_cause_label",
+    y: "count",
+  });
+  const hours = named("h", "n");
+  expect(defaultAxes(hours, [hours[1]])).toEqual({ x: "h", y: "n" });
+  const numbers = named("a", "b");
+  expect(defaultAxes(numbers, numbers)).toEqual({ x: "a", y: "b" });
+  const one = named("a");
+  expect(defaultAxes(one, one)).toEqual({ x: "a", y: "a" });
+  expect(defaultAxes([], [])).toEqual({ x: "", y: "" });
+});
 
 describe("SQL query results", () => {
   it("renders exact values and nulls in the accessible table", () => {

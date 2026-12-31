@@ -249,7 +249,7 @@ class TestObserveEvidenceTraceFixes:
 
         with (
             patch(
-                "tracer.services.trajectdb.span_reader.get_reader",
+                "tracer.selectors.observe_evidence.get_reader",
                 return_value=reader,
             ),
             patch(
@@ -298,7 +298,7 @@ class TestObserveEvidenceTraceFixes:
 
         with (
             patch(
-                "tracer.services.trajectdb.span_reader.get_reader",
+                "tracer.selectors.observe_evidence.get_reader",
                 return_value=reader,
             ),
             patch(

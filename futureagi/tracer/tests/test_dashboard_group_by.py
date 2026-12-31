@@ -1,19 +1,22 @@
 """Group-by serializer, query builder, scoping, and SQL-shape contracts."""
 
 from copy import deepcopy
-from datetime import UTC, datetime
-from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     DashboardQueryBuilder,
-    DashboardQueryBuilderV2,
 )
+from tracer.services.trajectdb.query_builders.why_events import to_ns
+from tracer.tests._tdb_doubles import query_result
+from tracer.tests._tdb_seed import seed_spans
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
 ORG = "22222222-2222-4222-8222-222222222222"
@@ -59,9 +62,53 @@ def test_group_by_rejects_invalid_contract(group):
     assert "group_by" in serializer.errors
 
 
-@pytest.mark.parametrize(
-    "builder_class", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+AT = datetime(2026, 9, 10, 6, tzinfo=UTC)
+# The two values with the most spans, and three spans of values below them.
+TIERS = (
+    ("gold", (10, 20, 60)),
+    ("silver", (100, 200)),
+    ("bronze", (1000,)),
+    ("iron", (3000,)),
 )
+
+
+def seed_tiers(project, kind, key, *, at=AT, tiers=TIERS):
+    """One span per latency (ms), holding its tier as the tag or attribute."""
+    seed_spans(
+        {
+            "id": uuid4().hex[:16],
+            "project_id": project,
+            "trace_id": str(uuid4()),
+            "observation_type": "llm",
+            "start_time": at,
+            "end_time": at + timedelta(milliseconds=ms),
+            "span_attributes": {"score": ms, **({} if kind == "tag" else {key: tier})},
+            "tags": [tier] if kind == "tag" else [],
+        }
+        for tier, latencies in tiers
+        for ms in latencies
+    )
+
+
+def grouped_values(payload, metric):
+    builder = DashboardQueryBuilder(payload)
+    sql, params = builder.build_metric_query(metric)
+    rows = get_trajectdb_client().query(sql, params).as_dicts()
+    assert {row["time_bucket"] for row in rows} == {to_ns(AT)}
+    return sql, params, {row["breakdown_value"]: row["value"] for row in rows}
+
+
+def grouped_payload(kind, key, **changes):
+    serializer = DashboardQuerySerializer(data={**config(key, kind), **changes})
+    assert serializer.is_valid(), serializer.errors
+    return {
+        **serializer.validated_data,
+        "organization_id": ORG,
+        "workspace_id": WORKSPACE,
+    }
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize(
     "kind,key",
     [
@@ -70,34 +117,23 @@ def test_group_by_rejects_invalid_contract(group):
         ("tag", "tag"),
     ],
 )
-@pytest.mark.parametrize("latest", [False, True])
-def test_group_by_compiles_bound_scoped_top_values(builder_class, kind, key, latest):
-    serializer = DashboardQuerySerializer(data=config(key, kind))
-    assert serializer.is_valid(), serializer.errors
-    payload = {
-        **serializer.validated_data,
-        "organization_id": ORG,
-        "workspace_id": WORKSPACE,
-    }
+def test_group_by_reads_bound_scoped_top_values(kind, key):
+    project, other = str(uuid4()), str(uuid4())
+    seed_tiers(project, kind, key)
+    # Neither another project's spans nor those outside the window count.
+    seed_tiers(other, kind, key, tiers=(("foreign", (9, 9, 9, 9)),))
+    seed_tiers(project, kind, key, at=AT + timedelta(days=2))
+    payload = grouped_payload(kind, key, project_ids=[project])
     before = deepcopy(payload)
-    builder = builder_class(payload)
-    builder._latest_state_spans_required = latest
-    sql, params = builder.build_metric_query(payload["metrics"][0])
-    assert "dashboard_group_rows" in sql
-    assert "LIMIT %(group_by_limit)s" in sql
-    assert params["group_by_limit"] == 2
-    assert "GROUP BY time_bucket, breakdown_value" in sql
-    assert "avg(group_metric_value)" in sql
-    assert "sum(value)" not in sql  # Other must not sum averages/percentiles.
-    assert "project_id IN %(project_ids)s" in sql
-    assert list(params["project_ids"]) == [PROJECT]
-    assert "start_time >= %(start_date)s" in sql
-    assert "start_time < %(end_date)s" in sql
+
+    sql, params, values = grouped_values(payload, payload["metrics"][0])
+
+    # Other is the average of its spans, not of the averages of its values.
+    assert values == {"value:gold": 30.0, "value:silver": 150.0, "other": 2000.0}
+    assert project in repr(params) and other not in repr(params)
     if kind == "attribute":
         assert key not in sql
         assert key in params.values()
-    else:
-        assert "arrayDistinct" in sql
     assert payload == before
 
 
@@ -133,32 +169,38 @@ def test_group_by_bounds_window_before_catalog_or_bucket_allocation(
     assert expected_error_field in serializer.errors
 
 
+@pytest.mark.integration
 @pytest.mark.parametrize("kind", ["attribute", "tag"])
-def test_group_by_latest_custom_metric_uses_raw_other_aggregation(kind):
-    payload = config("customer.tier" if kind == "attribute" else "tag", kind)
-    payload["metrics"] = [
-        {
-            "name": "score",
-            "attribute_key": "score",
-            "attribute_type": "number",
-            "type": "custom_attribute",
-            "aggregation": "p95",
-        }
-    ]
-    serializer = DashboardQuerySerializer(data=payload)
-    assert serializer.is_valid(), serializer.errors
-    payload = {
-        **serializer.validated_data,
-        "organization_id": ORG,
-        "workspace_id": WORKSPACE,
+def test_group_by_custom_metric_uses_raw_other_aggregation(kind):
+    key = "customer.tier" if kind == "attribute" else "tag"
+    project = str(uuid4())
+    # Below the top two, twenty spans of one value and one of another: the
+    # 95th percentile of all of them is 5, that of the two percentiles 900.
+    seed_tiers(
+        project,
+        kind,
+        key,
+        tiers=(
+            ("gold", tuple(range(1, 41))),
+            ("silver", tuple(range(1, 31))),
+            ("bronze", (5,) * 20),
+            ("iron", (900,)),
+        ),
+    )
+    metric = {
+        "name": "score",
+        "attribute_key": "score",
+        "attribute_type": "number",
+        "type": "custom_attribute",
+        "aggregation": "p95",
     }
-    builder = DashboardQueryBuilderV2(payload)
-    builder._latest_state_spans_required = True
-    sql, params = builder.build_metric_query(payload["metrics"][0])
-    assert "quantileExact(0.95)(group_metric_value)" in sql
-    assert "attrs_number[%(custom_metric_attr_key)s] AS group_metric_value" in sql
-    assert params["custom_metric_attr_key"] == "score"
-    assert "'customer.tier'" not in sql
+    payload = grouped_payload(kind, key, project_ids=[project], metrics=[metric])
+
+    sql, params, values = grouped_values(payload, payload["metrics"][0])
+
+    assert set(values) == {"value:gold", "value:silver", "other"}
+    assert values["other"] == 5.0
+    assert "score" in params.values() and "'score'" not in sql
 
 
 def test_group_by_formats_all_top_values_and_other_without_recapping(settings):
@@ -198,20 +240,21 @@ def test_group_by_catalog_binding_is_exact_and_scoped(workspace, organization):
         workspace_id=str(workspace.id),
     )
     executor = Mock()
-    executor.execute.return_value = SimpleNamespace(
-        data=[{"attribute_types": ["number"]}]
-    )
+    executor.execute.return_value = query_result([{"attribute_type": "number"}])
     result = bind_dashboard_group_by(payload, executor=executor)
     assert result["breakdowns"][0]["attribute_type"] == "number"
     sql, params = executor.execute.call_args.args[:2]
     assert params["group_by_key"] == payload["group_by"]["key"]
     assert params["organization_id"] == str(organization.id)
     assert params["workspace_id"] == str(workspace.id)
-    assert params["project_ids"] == (str(project.id),)
-    assert "LIMIT 1" in sql
-    executor.execute.return_value = SimpleNamespace(data=[{"attribute_types": []}])
-    with pytest.raises(ValueError, match="catalog"):
-        bind_dashboard_group_by(payload, executor=executor)
+    assert params["project_ids"] == [str(project.id)]
+    assert payload["group_by"]["key"] not in sql
+    # A key the catalog does not hold, or holds with two types.
+    for types in ((), ("number", "string")):
+        rows = [{"attribute_type": one} for one in types]
+        executor.execute.return_value = query_result(rows)
+        with pytest.raises(ValueError, match="catalog"):
+            bind_dashboard_group_by(payload, executor=executor)
 
 
 @pytest.mark.django_db

@@ -51,18 +51,20 @@ export const ATQL_FUNCTIONS = [
   },
   {
     label: "PASS_AT_K",
-    example: "PASS_AT_K(passed, 3)",
-    snippet: "PASS_AT_K(${1:passed}, ${2:3})",
+    example: "PASS_AT_K(status = 'OK', 3)",
+    snippet: "PASS_AT_K(${1:status = 'OK'}, ${2:3})",
     description: "Chance that at least one of k attempts passes.",
   },
   {
     label: "PASS_POW_K",
-    example: "PASS_POW_K(passed, 3)",
-    snippet: "PASS_POW_K(${1:passed}, ${2:3})",
+    example: "PASS_POW_K(status = 'OK', 3)",
+    snippet: "PASS_POW_K(${1:status = 'OK'}, ${2:3})",
     description: "Chance that all k attempts pass.",
   },
 ];
 
+// ANALYZE VOICE is not offered: no voice sessions are stored for it to read, and
+// the server says so to whoever types it.
 export const ATQL_COMMANDS = [
   {
     label: "SHOW TREE",
@@ -73,11 +75,6 @@ export const ATQL_COMMANDS = [
     label: "DIFF TRAJECTORIES",
     snippet: "DIFF TRAJECTORIES '${1:trace_a}' VS '${2:trace_b}'",
     description: "Where two traces diverge, step by step.",
-  },
-  {
-    label: "ANALYZE VOICE",
-    snippet: "ANALYZE VOICE '${1:session_id}'",
-    description: "Turn latency and interruptions of one voice session.",
   },
   {
     label: "CLUSTER",

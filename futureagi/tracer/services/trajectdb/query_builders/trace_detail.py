@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, TypedDict
 
+from tracer.services.trajectdb.span_reader import billable_spans
+
 from .base import BaseQueryBuilder, SPAN_TABLE
-from .trace_usage import CaptureCoverage, capture_coverage_from_counts, repeated_usage_summary_ids
+from .trace_usage import CaptureCoverage, capture_coverage_from_counts, usage_span
 
 
 class TraceDetail(TypedDict, total=False):
@@ -31,8 +34,12 @@ def compute_trace_summary_and_graph(spans_tree: list[dict[str, Any]]) -> tuple[d
         stack.extend((child, str(span.get("id") or span.get("span_id") or "")) for child in reversed(children))
     nodes = [{"id": str(span.get("id") or span.get("span_id") or ""), "name": span.get("name", ""), "type": span.get("observation_type", span.get("kind", "unknown")), "latency_ms": span.get("latency_ms", span.get("duration_ms", 0)), "tokens": span.get("total_tokens", 0), "status": span.get("status")} for span, _ in rows]
     edges = [{"from": parent, "to": str(span.get("id") or span.get("span_id") or "")} for span, parent in rows if parent]
-    total_cost = sum(float(span.get("cost_usd", span.get("cost", 0)) or 0) for span, _ in rows)
-    summary = {"total_spans": len(rows), "total_duration_ms": max((float(span.get("duration_ms", span.get("latency_ms", 0)) or 0) for span, parent in rows if parent is None), default=0), "total_tokens": sum(int(span.get("total_tokens", 0) or 0) for span, _ in rows), "total_prompt_tokens": sum(int(span.get("input_tokens", span.get("prompt_tokens", 0)) or 0) for span, _ in rows), "total_completion_tokens": sum(int(span.get("output_tokens", span.get("completion_tokens", 0)) or 0) for span, _ in rows), "total_cost": total_cost, "error_count": sum(1 for span, _ in rows if str(span.get("status", "")).upper() == "ERROR")}
+    # Usage counts by the rule of the trace page: an agent span that repeats its
+    # calls adds nothing, and a cost with an unknown part is no price.
+    counted, cost_unknown = billable_spans([{**usage_span(span), "parent_span_id": parent or ""} for span, parent in rows])
+    total_cost = None if cost_unknown else sum(float(row["cost"] or 0) for row in counted)
+    summary = {"total_spans": len(rows), "total_duration_ms": max((float(span.get("duration_ms", span.get("latency_ms", 0)) or 0) for span, parent in rows if parent is None), default=0), "total_tokens": sum(int(row["total_tokens"]) for row in counted), "total_prompt_tokens": sum(int(row["prompt_tokens"]) for row in counted), "total_completion_tokens": sum(int(row["completion_tokens"]) for row in counted), "total_cost": total_cost, "error_count": sum(1 for span, _ in rows if str(span.get("status", "")).upper() == "ERROR")}
+    summary["span_type_counts"] = dict(Counter(node["type"] for node in nodes))
     return summary, {"nodes": nodes, "edges": edges}
 
 

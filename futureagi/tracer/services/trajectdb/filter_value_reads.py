@@ -219,28 +219,52 @@ class SystemField:
 
     sql: str
     where: tuple[str, ...] = ()
-    named: Callable[[TrajectDbQueryService | None, list[str]], dict[str, str]] | None = (
-        None
-    )
+    named: Callable[
+        [TrajectDbQueryService | None, list[str], Any], dict[str, str]
+    ] | None = None
 
 
 def _sessions(
-    analytics: TrajectDbQueryService | None, ids: list[str]
+    analytics: TrajectDbQueryService | None, ids: list[str], organization: Any = None
 ) -> dict[str, str]:
+    del organization
     reader = TrajectDbSpanReader(None if analytics is None else analytics.client)
     return reader.resolve_session_ids_to_canonical(ids)
 
 
+def _organization_id(organization: Any) -> str | None:
+    value = getattr(organization, "id", organization)
+    if value is None or value == "":
+        return None
+    return str(value)
+
+
 def _mirrored(
-    analytics: TrajectDbQueryService | None, table: str, columns: str, ids: Iterable[str]
+    analytics: TrajectDbQueryService | None,
+    table: str,
+    columns: str,
+    ids: Iterable[str],
+    organization: Any = None,
+    *,
+    organization_column: bool = True,
 ) -> dict[str, tuple[Any, ...]]:
     found: dict[str, tuple[Any, ...]] = {}
+    organization_id = _organization_id(organization)
+    if not organization_column:
+        ownership = ""
+    elif organization_id is None:
+        ownership = "AND ifNull(organization_id, '') = ''"
+    else:
+        ownership = "AND ifNull(organization_id, '') IN ('', {organization_id:String})"
     for batch in batches(sorted(set(ids)), _BATCH):
+        params: dict[str, Any] = {"ids": batch}
+        if organization_id is not None:
+            params["organization_id"] = organization_id
         for row in _read(
             analytics,
             f"SELECT id, {columns} FROM {table} "  # noqa: S608 - fixed names
-            "WHERE id IN {ids:Array(String)} AND _peerdb_is_deleted = 0",
-            {"ids": batch},
+            f"WHERE id IN {{ids:Array(String)}} AND _peerdb_is_deleted = 0 {ownership}",
+            params,
             None,
         ):
             found[str(row[0])] = row[1:]
@@ -248,7 +272,9 @@ def _mirrored(
 
 
 def _prompts(
-    analytics: TrajectDbQueryService | None, ids: list[str]
+    analytics: TrajectDbQueryService | None,
+    ids: list[str],
+    organization: Any = None,
 ) -> dict[str, tuple[str, str]]:
     """``{prompt version id: (prompt name, version label)}``."""
     versions = _mirrored(
@@ -256,12 +282,15 @@ def _prompts(
         "pg_model_hub_promptversion",
         "original_template_id, template_version",
         ids,
+        organization,
+        organization_column=False,
     )
     names = _mirrored(
         analytics,
         "pg_model_hub_prompttemplate",
         "name",
         {str(template) for template, _ in versions.values() if template},
+        organization,
     )
     return {
         version: (str(names[str(template)][0] or ""), str(label or ""))
@@ -271,23 +300,28 @@ def _prompts(
 
 
 def _prompt_names(
-    analytics: TrajectDbQueryService | None, ids: list[str]
+    analytics: TrajectDbQueryService | None, ids: list[str], organization: Any = None
 ) -> dict[str, str]:
-    return {key: name for key, (name, _) in _prompts(analytics, ids).items()}
+    return {
+        key: name for key, (name, _) in _prompts(analytics, ids, organization).items()
+    }
 
 
 def _prompt_versions(
-    analytics: TrajectDbQueryService | None, ids: list[str]
+    analytics: TrajectDbQueryService | None, ids: list[str], organization: Any = None
 ) -> dict[str, str]:
     return {
-        key: f"{name} {label}" for key, (name, label) in _prompts(analytics, ids).items()
+        key: f"{name} {label}"
+        for key, (name, label) in _prompts(analytics, ids, organization).items()
     }
 
 
 def _prompt_labels(
-    analytics: TrajectDbQueryService | None, ids: list[str]
+    analytics: TrajectDbQueryService | None, ids: list[str], organization: Any = None
 ) -> dict[str, str]:
-    labels = _mirrored(analytics, "pg_model_hub_promptlabel", "name", ids)
+    labels = _mirrored(
+        analytics, "pg_model_hub_promptlabel", "name", ids, organization
+    )
     return {key: str(row[0] or "") for key, row in labels.items()}
 
 
@@ -456,6 +490,7 @@ def _system_values(
     after: str | None,
     limit: int,
     deadline: ReadDeadline | None,
+    organization: Any = None,
 ) -> list[str]:
     """The first ``limit`` values after ``after``, in order."""
     system = SYSTEM_FIELDS.get(metric_name)
@@ -493,7 +528,9 @@ def _system_values(
         )
         if len(rows) > _MAX_NAMED:
             raise ReadDeadlineExceeded("too many ids for one read")
-        values = set(system.named(analytics, [str(row[0]) for row in rows]).values())
+        values = set(
+            system.named(analytics, [str(row[0]) for row in rows], organization).values()
+        )
     needle = search.casefold()
     return sorted(
         value
@@ -568,6 +605,7 @@ def read_span_system_filter_values(
     rows = _system_values(
         analytics, projects, metric_name, start, end,
         search=search, after=None, limit=int(limit) + 1, deadline=deadline,
+        organization=organization,
     )  # fmt: skip
     more = len(rows) > int(limit)
     values, _ = _gate_system_filter_values(
@@ -670,6 +708,7 @@ def read_span_system_filter_value_cursor_page(
                 analytics, projects, metric_name, slice_start, slice_end,
                 search=search, after=after,
                 limit=FILTER_VALUE_CURSOR_SCAN_LIMIT, deadline=deadline,
+                organization=organization,
             )  # fmt: skip
         except Exception as exc:
             if not is_read_overrun(exc):

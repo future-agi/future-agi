@@ -88,12 +88,21 @@ def _columns(client: TrajectDbClient) -> dict[str, set[str]]:
 
 
 def _binary() -> str | None:
-    return os.environ.get("TRAJECTDB_TEST_BINARY") or shutil.which("trajectdb")
+    return (
+        os.environ.get("TRAJECTDB_TEST_BINARY")
+        or os.environ.get("TRAJECTDB_BINARY")
+        or shutil.which("trajectdb")
+    )
 
 
 def _port() -> int:
     if configured := os.environ.get("TRAJECTDB_TEST_PORT"):
         return int(configured)
+    preferred = 14582
+    with socket.socket() as check:
+        check.settimeout(0.2)
+        if check.connect_ex(("127.0.0.1", preferred)) != 0:
+            return preferred
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         return int(probe.getsockname()[1])
@@ -1101,6 +1110,147 @@ def test_end_users_and_sessions_keep_their_names(tdb):
     dimensions.write_dimensions([bare], client=tdb)
     row = _dimension(tdb, "curated_end_users", "end_user_id", user.end_user_id)
     assert row["user_id_hash"] == "h1"
+
+
+def test_end_user_partial_hash_and_metadata_updates_merge_stored_fields(tdb):
+    user_id = uuid.uuid4()
+    base = dimensions.CuratedEndUser(
+        project_id=uuid.UUID(PROJECT),
+        end_user_id=user_id,
+        organization_id=uuid.UUID(ORG),
+        user_id="merge@example.com",
+        user_id_type="email",
+        user_id_hash="h1",
+        metadata={"a": 1},
+    )
+    dimensions.write_dimensions([base], client=tdb)
+
+    hash_only = dimensions.CuratedEndUser(
+        project_id=base.project_id,
+        end_user_id=user_id,
+        organization_id=base.organization_id,
+        user_id=base.user_id,
+        user_id_type=base.user_id_type,
+        user_id_hash="h2",
+        metadata={},
+    )
+    dimensions.write_dimensions([hash_only], client=tdb)
+    row = _dimension(tdb, "curated_end_users", "end_user_id", user_id)
+    assert row["user_id_hash"] == "h2"
+    assert json.loads(row["metadata"]) == {"a": 1}
+
+    metadata_only = dimensions.CuratedEndUser(
+        project_id=base.project_id,
+        end_user_id=user_id,
+        organization_id=base.organization_id,
+        user_id=base.user_id,
+        user_id_type=base.user_id_type,
+        user_id_hash="",
+        metadata={"b": 2},
+    )
+    dimensions.write_dimensions([metadata_only], client=tdb)
+    row = _dimension(tdb, "curated_end_users", "end_user_id", user_id)
+    assert row["user_id_hash"] == "h2"
+    assert json.loads(row["metadata"]) == {"b": 2}
+
+
+def test_dimension_lookup_error_is_propagated_without_partial_insert():
+    class FailingLookup:
+        def __init__(self):
+            self.inserted = False
+
+        def query(self, *_args, **_kwargs):
+            raise TrajectDbError("lookup unavailable")
+
+        def insert_rows(self, *_args, **_kwargs):
+            self.inserted = True
+            return 1
+
+    client = FailingLookup()
+    user = dimensions.CuratedEndUser(
+        project_id=uuid.UUID(PROJECT),
+        end_user_id=uuid.uuid4(),
+        organization_id=uuid.UUID(ORG),
+        user_id="lookup@example.com",
+    )
+    with pytest.raises(TrajectDbError):
+        dimensions.write_dimensions([user], client=client)
+    assert not client.inserted
+
+
+def test_end_users_and_sessions_preserve_earliest_first_seen(tdb):
+    dec_1 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
+    dec_3 = datetime(2026, 12, 3, 9, 0, tzinfo=UTC)
+    dec_5 = datetime(2026, 12, 5, 9, 0, tzinfo=UTC)
+    uid = uuid.uuid4()
+    sid = uuid.uuid4()
+
+    # Initial upload at Dec 3 with hash & metadata.
+    first_user = dimensions.CuratedEndUser(
+        project_id=uuid.UUID(PROJECT),
+        end_user_id=uid,
+        organization_id=uuid.UUID(ORG),
+        user_id="bob@example.com",
+        user_id_type="email",
+        user_id_hash="h-init",
+        metadata={"tier": "gold"},
+        first_seen=dec_3,
+    )
+    first_session = dimensions.CuratedSession(
+        project_id=uuid.UUID(PROJECT),
+        trace_session_id=sid,
+        external_session_id="sess-b5",
+        first_seen=dec_3,
+    )
+    assert dimensions.write_dimensions([first_user], [first_session], client=tdb) == 2
+
+    # Later upload at Dec 5 must NOT overwrite first_seen forward.
+    later_user = dimensions.CuratedEndUser(
+        project_id=uuid.UUID(PROJECT),
+        end_user_id=uid,
+        organization_id=uuid.UUID(ORG),
+        user_id="bob@example.com",
+        user_id_type="email",
+        user_id_hash="h-init",
+        metadata={"tier": "platinum"},
+        first_seen=dec_5,
+    )
+    later_session = dimensions.CuratedSession(
+        project_id=uuid.UUID(PROJECT),
+        trace_session_id=sid,
+        external_session_id="sess-b5",
+        first_seen=dec_5,
+    )
+    dimensions.write_dimensions([later_user], [later_session], client=tdb)
+    u_row = _dimension(tdb, "curated_end_users", "end_user_id", uid)
+    s_row = _dimension(tdb, "curated_trace_sessions", "trace_session_id", sid)
+    assert str(u_row["first_seen"]).startswith("2026-12-03")
+    assert str(s_row["first_seen"]).startswith("2026-12-03")
+    assert json.loads(u_row["metadata"]) == {"tier": "platinum"}
+
+    # Out-of-order earlier bare span at Dec 1 moves first_seen back without
+    # wiping the stored hash or metadata.
+    earlier_bare_user = dimensions.CuratedEndUser(
+        project_id=uuid.UUID(PROJECT),
+        end_user_id=uid,
+        organization_id=uuid.UUID(ORG),
+        user_id="bob@example.com",
+        user_id_type="email",
+        first_seen=dec_1,
+    )
+    earlier_session = dimensions.CuratedSession(
+        project_id=uuid.UUID(PROJECT),
+        trace_session_id=sid,
+        external_session_id="sess-b5",
+        first_seen=dec_1,
+    )
+    dimensions.write_dimensions([earlier_bare_user], [earlier_session], client=tdb)
+    u_row = _dimension(tdb, "curated_end_users", "end_user_id", uid)
+    s_row = _dimension(tdb, "curated_trace_sessions", "trace_session_id", sid)
+    assert str(u_row["first_seen"]).startswith("2026-12-01")
+    assert str(s_row["first_seen"]).startswith("2026-12-01")
+    assert u_row["user_id_hash"] == "h-init"
+    assert json.loads(u_row["metadata"]) == {"tier": "platinum"}
 
 
 def test_saved_tags_the_later_edit_wins_whatever_order_they_arrive(tdb):

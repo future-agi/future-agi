@@ -936,7 +936,7 @@ services:
       - --bind
       - 0.0.0.0:4318
       - --max-query-memory-mb
-      - "2048"
+      - ${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}
       - --allow-insecure-bind
     environment:
       # role:key pairs. Without an admin key of its own, the app's key has the
@@ -963,13 +963,46 @@ services:
     healthcheck:
       # The image has no shell tools for HTTP. IPv4 literal: `localhost`
       # resolves IPv6 first on some hosts (Colima).
-      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
+      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 30s
     # A stopping server writes its memory tables and log to disk first.
     stop_grace_period: 60s
+    restart: unless-stopped
+
+  trajectdb-reconcile:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        while true; do
+          if [ ! -e /data/lww_unreconciled ]; then
+            sleep 5
+            continue
+          fi
+          until trajectdb healthcheck --url http://trajectdb:4318/healthz; do
+            sleep 2
+          done
+          if [ -z "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
+            echo "TrajectDB has lww_unreconciled but no administrator API key" >&2
+            sleep 5
+            continue
+          fi
+          trajectdb query --timeout-secs 1800 --url http://trajectdb:4318 --api-key "$$TRAJECTDB_RECONCILE_API_KEY" --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          while [ -e /data/lww_unreconciled ]; do
+            sleep 5
+          done
+        done
+    environment:
+      TRAJECTDB_RECONCILE_API_KEY: ${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:-local-dev-only-trajectdb-api-key}}
+    volumes:
+      - trajectdb-data:/data
+    depends_on:
+      trajectdb:
+        condition: service_started
     restart: unless-stopped
 
   # Copies the relational tables the analytics read (datasets, evals, scores,

@@ -173,10 +173,11 @@ func TestNewContinuesWhenDeadLetterModeCannotBeRestricted(t *testing.T) {
 	checkDeadLetterMode(t, filepath.Join(target, "private-marker-spans.jsonl"), 0o600)
 }
 
-// The first append applies the startup ownership checks to the inode it
-// opened. A file that is not the collector's own single-link regular file
-// keeps its mode, and a symlinked file name is never followed.
-func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
+// The first append applies the ownership checks to the inode it opened. A
+// file that is not the collector's own single-link regular file is rejected
+// before the first byte is written, and a symlinked file name is never
+// followed.
+func TestFirstDeadLetterAppendRejectsUnsafeFilesWithoutWriting(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires POSIX file modes")
 	}
@@ -200,20 +201,16 @@ func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
 		t.Cleanup(func() { w.Close() })
 		return w
 	}
-	appendKeepsMode := func(t *testing.T, path, inode string) {
+	appendRejectsUnsafeFile := func(t *testing.T, path, inode string) {
 		t.Helper()
 		var logs strings.Builder
 		w := newWriter(t, path, &logs)
-		checkDeadLetterMode(t, inode, 0o644)
-		if err := w.appendDeadLetter(rows); err != nil {
-			t.Fatalf("rows must still be appended: %v", err)
+		if err := w.appendDeadLetter(rows); !errors.Is(err, ErrDeadLetterWrite) {
+			t.Fatalf("unsafe file append must fail with ErrDeadLetterWrite, got %v", err)
 		}
 		checkDeadLetterMode(t, inode, 0o644)
-		if info, err := os.Stat(inode); err != nil || info.Size() == 0 {
-			t.Fatal("rows were not appended")
-		}
-		if !strings.Contains(logs.String(), "could not be restricted to 0600") {
-			t.Fatal("append did not warn that the mode was left unchanged")
+		if info, err := os.Stat(inode); err != nil || info.Size() != 0 {
+			t.Fatal("unsafe dead-letter file received bytes")
 		}
 	}
 
@@ -225,7 +222,7 @@ func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
 		if err := os.Link(other, path); err != nil {
 			t.Fatal(err)
 		}
-		appendKeepsMode(t, path, other)
+		appendRejectsUnsafeFile(t, path, other)
 	})
 
 	t.Run("foreign owner", func(t *testing.T) {
@@ -237,7 +234,7 @@ func TestFirstDeadLetterAppendLeavesSharedFileModes(t *testing.T) {
 		if err := os.Chown(path, 65534, 65534); err != nil {
 			t.Skipf("cannot give the file another owner here: %v", err)
 		}
-		appendKeepsMode(t, path, path)
+		appendRejectsUnsafeFile(t, path, path)
 	})
 
 	t.Run("symlinked file name", func(t *testing.T) {

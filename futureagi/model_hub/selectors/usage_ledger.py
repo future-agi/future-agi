@@ -15,7 +15,9 @@ from tracer.services.trajectdb.consistency import mirror_target
 
 USAGE_TABLE: Final = mirror_target(_POSTGRES_TABLE)
 
-CREATED_NS: Final = "toUnixTimestamp64Nano(parseDateTime64BestEffortOrNull(created_at, 6))"
+CREATED_NS: Final = (
+    "toUnixTimestamp64Nano(parseDateTime64BestEffortOrNull(created_at, 6))"
+)
 
 # ``config`` has existed in two encodings: a JSON object, and a JSON string that
 # contains that object. A string is only read as a member of something.

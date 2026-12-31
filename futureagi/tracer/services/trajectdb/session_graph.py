@@ -10,6 +10,7 @@ from tracer.services.read_deadlines.graph_metric_statistic import with_metric_st
 from .graph_dispatch import (
     _COMPLETE,
     _execute,
+    expand_topic,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
 )
@@ -42,16 +43,17 @@ def fetch_session_graph_ch(*, analytics: Any, project_id: str, filters: list[dic
         raise ValueError("Unsupported session graph metric type")
     from .query_builders.session_user_view_helpers import (
         SESSION_SYSTEM_METRICS,
-        SessionPage,
+        session_page,
         session_series_points,
     )
 
     metric = session_graph_metric_id(req_data_config.get("id") or req_data_config.get("metric_id") or "session_count")
     if metric not in SESSION_SYSTEM_METRICS:
         raise ValueError("Unsupported session system metric")
-    page = SessionPage(project_ids=[str(project_id)], filters=filters)
+    deadline = ReadDeadline.start(wall_deadline_ms)
+    page = session_page(str(project_id), expand_topic(project_id, filters))
     sql, params = page.series(metric, interval)
-    rows = _execute(analytics, sql, params, ReadDeadline.start(wall_deadline_ms))
+    rows = _execute(analytics, sql, params, deadline)
     graph = {"metric_name": metric, "data": session_series_points(rows, metric, interval, page.window), **_COMPLETE}
     return with_metric_statistic({**graph, "query_provenance": "exact_snapshot", "query_count": 1, "query_rows_returned": len(rows)}, "session", metric)
 

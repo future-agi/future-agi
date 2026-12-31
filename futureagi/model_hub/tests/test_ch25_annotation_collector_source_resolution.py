@@ -66,6 +66,8 @@ from tracer.models.span_notes import SpanNotes
 from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 
 CH_READER_PATH = "tracer.services.trajectdb.span_reader.get_reader"
+# This module binds the reader when it is imported.
+ROOT_SPANS_READER_PATH = "tracer.views.observation_span.get_reader"
 SESSION_FIELDS_PATH = (
     "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields"
 )
@@ -508,7 +510,7 @@ def test_allowed_root_spans_returns_collector_trace(organization, workspace):
     trace_id = str(uuid.uuid4())
     span = _make_chspan(project_id=project.id, trace_id=trace_id, parent_span_id="")
 
-    with mock.patch(CH_READER_PATH, return_value=_ReaderCM(span)):
+    with mock.patch(ROOT_SPANS_READER_PATH, return_value=_ReaderCM(span)):
         result = allowed_root_spans_for_request(
             [trace_id], organization=organization, project_scope_q=Q()
         )
@@ -531,7 +533,7 @@ def test_allowed_root_spans_cross_org_omitted(organization, workspace):
         project_id=other_project.id, trace_id=trace_id, parent_span_id=""
     )
 
-    with mock.patch(CH_READER_PATH, return_value=_ReaderCM(span)):
+    with mock.patch(ROOT_SPANS_READER_PATH, return_value=_ReaderCM(span)):
         result = allowed_root_spans_for_request(
             [trace_id], organization=organization, project_scope_q=Q()
         )
@@ -578,7 +580,7 @@ def test_allowed_root_spans_uses_lean_projection(organization, workspace):
         "root-spans must not read full span rows (OOMs shared ClickHouse)"
     )
 
-    with mock.patch(CH_READER_PATH, return_value=fake_reader):
+    with mock.patch(ROOT_SPANS_READER_PATH, return_value=fake_reader):
         result = allowed_root_spans_for_request(
             [trace_id], organization=organization, project_scope_q=Q()
         )
@@ -606,7 +608,7 @@ def test_allowed_root_spans_forwards_project_ids(organization, workspace):
         trace_id: (f"root-{trace_id}", str(project.id))
     }
 
-    with mock.patch(CH_READER_PATH, return_value=fake_reader):
+    with mock.patch(ROOT_SPANS_READER_PATH, return_value=fake_reader):
         allowed_root_spans_for_request(
             [trace_id],
             organization=organization,

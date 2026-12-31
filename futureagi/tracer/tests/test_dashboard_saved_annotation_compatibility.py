@@ -1,18 +1,22 @@
 """Replay base-era annotation widgets without relaxing widget writes."""
 
+import re
 from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from accounts.models.organization import Organization
+from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     DashboardQueryBuilder,
-    DashboardQueryBuilderV2,
 )
 from tracer.tests.test_dashboard_annotation_grouping import config_for
 from tracer.views.dashboard import DashboardReadQuerySerializer, DashboardWidgetViewSet
+
+ORG = "22222222-2222-4222-8222-222222222222"
 
 
 def saved_payload(kind):
@@ -36,17 +40,18 @@ def test_saved_annotation_read_replays_without_changing_write_contract(kind):
     assert not DashboardQuerySerializer(data=payload).is_valid()
     reader = DashboardReadQuerySerializer(data=payload)
     assert reader.is_valid(), reader.errors
-    config = reader.validated_data
-    builder = DashboardQueryBuilderV2(config)
-    builder._latest_state_spans_required = True
+    # The view adds the request's own organization.
+    config = {**reader.validated_data, "organization_id": ORG}
+    builder = DashboardQueryBuilder(config)
     annotation_sql, _ = builder.build_metric_query(config["metrics"][0])
     assert "AS breakdown_value" not in annotation_sql
     if kind == "text":
         assert "count() AS value" in annotation_sql
     if kind == "mixed":
         system_sql, _ = builder.build_metric_query(config["metrics"][1])
-        assert "model AS breakdown_value" in system_sql
-        assert "avg(latency_ms) AS value" in system_sql.replace("s.", "")
+        assert "AS breakdown_value" in system_sql and "model" in system_sql
+        assert re.search(r"avg\(\(?(s\.)?\w+\)?\) AS value", system_sql), system_sql
+        assert "duration_ms" in system_sql
     assert payload == before
 
 
@@ -74,24 +79,22 @@ def test_saved_widget_execution_reaches_scope_authorization(kind, validated):
     assert payload == before
 
 
-@pytest.mark.parametrize(
-    "builder_class", [DashboardQueryBuilder, DashboardQueryBuilderV2]
-)
-def test_saved_text_with_missing_type_keeps_base_count_after_label_lookup(
-    builder_class,
-):
+@pytest.mark.django_db
+def test_saved_text_with_missing_type_keeps_base_count_after_label_lookup():
     config = config_for("text", grouped=False)
     config["legacy_annotation_compatibility"] = True
     metric = config["metrics"][0]
     metric.pop("output_type")
     metric["aggregation"] = "avg"
     before = deepcopy(config)
-    with patch(
-        "model_hub.models.develop_annotations.AnnotationsLabels.objects"
-    ) as labels:
-        labels.filter.return_value.values_list.return_value.first.return_value = "text"
-        builder = builder_class(config)
-        sql, _ = builder.build_metric_query(metric)
+    AnnotationsLabels.no_workspace_objects.create(
+        id=metric["label_id"],
+        name="note",
+        type="text",
+        organization=Organization.objects.create(id=ORG, name="Labels"),
+    )
+    builder = DashboardQueryBuilder(config)
+    sql, _ = builder.build_metric_query(metric)
     assert "count() AS value" in sql
     assert builder.metric_info(metric)["aggregation"] == "count"
     assert config == before

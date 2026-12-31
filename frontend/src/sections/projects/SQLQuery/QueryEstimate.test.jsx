@@ -114,9 +114,24 @@ describe("QueryEstimate", () => {
     expect(sqlApi.estimate).not.toHaveBeenCalled();
     const line = screen.getByTestId("sql-estimate");
     expect(line).toHaveTextContent(
-      "Diagnostic ATQL command. Runs without a scan estimate.",
+      "Diagnostic ATQL command. Runs without a scan estimate. It reads whole traces, whatever the time window.",
     );
     expect(line).toHaveAttribute("data-tone", "info");
+  });
+
+  it("asks nothing about a query that is still being typed", async () => {
+    const { rerender } = render(
+      <QueryEstimate projectId="p1" sql="SELECT model FROM" hours={24} />,
+    );
+    await settle(5 * ESTIMATE_DEBOUNCE_MS);
+    expect(sqlApi.estimate).not.toHaveBeenCalled();
+    expect(screen.queryByTestId("sql-estimate")).not.toBeInTheDocument();
+    sqlApi.estimate.mockResolvedValue(within);
+    rerender(
+      <QueryEstimate projectId="p1" sql="SELECT model FROM spans" hours={24} />,
+    );
+    await settle();
+    expect(sqlApi.estimate).toHaveBeenCalledOnce();
   });
 
   it("shows the same line when the server says a query has no estimate", async () => {

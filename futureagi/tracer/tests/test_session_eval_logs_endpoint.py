@@ -26,6 +26,7 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
+from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EvalLogger,
     EvalTargetType,
@@ -39,6 +40,19 @@ AUTH_REQUIRED_STATUS_CODES = (
     status.HTTP_401_UNAUTHORIZED,
     status.HTTP_403_FORBIDDEN,
 )
+
+
+@pytest.fixture
+def custom_eval_config(observe_project, eval_template):
+    """A config of the sessions' own project: only its results are listed."""
+    return CustomEvalConfig.objects.create(
+        name="Test Custom Eval",
+        project=observe_project,
+        eval_template=eval_template,
+        config={"threshold": 0.8},
+        mapping={"input": "input", "output": "output"},
+        filters={},
+    )
 
 
 def _seed(*rows):
@@ -211,6 +225,30 @@ class TestSessionEvalLogsFiltering:
         assert result["total"] == 1
         assert result["items"][0]["id"] == str(s1_row.id)
 
+    def test_does_not_surface_results_of_another_projects_eval(
+        self, auth_client, observe_project, project, custom_eval_config, eval_template
+    ):
+        """An eval result has no project of its own, so one whose config is
+        another project's is not this session's to show."""
+        elsewhere = CustomEvalConfig.objects.create(
+            name="Elsewhere",
+            project=project,
+            eval_template=eval_template,
+            config={},
+            mapping={},
+            filters={},
+        )
+        session = _make_session(observe_project, name="S1")
+        own = _make_session_eval(session, custom_eval_config)
+        _seed(own, _make_session_eval(session, elsewhere))
+
+        response = auth_client.get(f"/tracer/trace-session/{session.id}/eval_logs/")
+
+        assert response.status_code == status.HTTP_200_OK
+        result = _result(response)
+        assert result["total"] == 1
+        assert [item["id"] for item in result["items"]] == [str(own.id)]
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -254,14 +292,8 @@ class TestSessionEvalLogsShape:
         assert detail["target_type"] == "session"
         assert detail["session_id"] == str(session.id)
         assert detail["session_name"] == "My Session"
-        # CH stores output_bool as Nullable(UInt8) → the read path surfaces the
-        # int 1/0, not Python True/False (matches prod). Pin the int-ness
-        # explicitly: `True == 1` in Python, so `== 1` alone wouldn't catch a
-        # regression that surfaced a bool here.
-        assert detail["output_bool"] == 1
-        # `type() is int` (not isinstance): bool subclasses int, so isinstance
-        # would pass for True too — this pins the surfaced value as a plain int.
-        assert type(detail["output_bool"]) is int
+        # The mirror stores the Postgres boolean as a boolean.
+        assert detail["output_bool"] is True
         assert detail["error_message"] is None
         assert "span_id" not in detail
         assert "trace_id" not in detail

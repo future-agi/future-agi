@@ -1,5 +1,5 @@
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import LLMTracingView from "../LLMTracingView";
@@ -255,7 +255,16 @@ vi.mock("src/components/tooltip", () => ({
   default: ({ children }) => children,
 }));
 vi.mock("src/components/traceDetail/AddTagsPopover", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.tagsPopover = props;
+    return null;
+  },
+}));
+vi.mock("src/components/traceDetail/DeleteTracesDialog", () => ({
+  default: (props) => {
+    harness.deleteDialog = props;
+    return null;
+  },
 }));
 vi.mock("src/components/traceDetailDrawer/addToDataset/add-dataset", () => ({
   default: () => null,
@@ -349,6 +358,35 @@ describe("LLMTracingView SelectAllBanner page-slice props", () => {
         totalMatching: 26,
       }),
     );
+  });
+
+  it("reads the traces again after a delete", async () => {
+    harness.traceGridApi = createPagedGridApi("trace");
+    renderView();
+    await waitFor(() => expect(harness.deleteDialog).toBeTruthy());
+    harness.traceGridApi.refreshServerSide.mockClear();
+
+    act(() => harness.deleteDialog.onDeleted());
+
+    expect(harness.traceGridApi.refreshServerSide).toHaveBeenCalledWith({
+      purge: true,
+    });
+    expect(harness.traceGridApi.deselectAll).toHaveBeenCalled();
+  });
+
+  it("reads the rows again after tags were saved, and not after a mere look", async () => {
+    harness.traceGridApi = createPagedGridApi("trace");
+    renderView();
+    await waitFor(() => expect(harness.tagsPopover).toBeTruthy());
+    const { refreshServerSide } = harness.traceGridApi;
+    refreshServerSide.mockClear();
+
+    act(() => harness.tagsPopover.onClose());
+    expect(refreshServerSide).not.toHaveBeenCalled();
+
+    // Closed by now: a save that ends late refreshes at once.
+    act(() => harness.tagsPopover.onSuccess());
+    expect(refreshServerSide).toHaveBeenCalledWith({ purge: true });
   });
 
   it("passes page-sliced visibleCount, pageRowCount, and hasMore to the span SelectAllBanner", async () => {

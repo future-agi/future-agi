@@ -9,7 +9,9 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 from .client import TrajectDbClient
+from .errors import is_read_budget_error
 from .query_service import TrajectDbQueryService
+from .skill_replay_errors import is_skill_replay_overflow
 from .query_builders.base import BaseQueryBuilder
 from .query_builders.eval_metrics import normalize_eval_output_type, selected_pass_fail_value
 from .query_builders import AnnotationGraphQueryBuilder, AgentGraphQueryBuilder, UserTimeSeriesQueryBuilder
@@ -51,7 +53,11 @@ def _run(builder, analytics, deadline):
     return _execute(analytics,*builder.build(),deadline)
 
 def degraded_graph_response(metric_id:str, exc:Exception, *, sample:Any=None, provenance:str|None=None)->dict[str,Any]:
-    return {'metric_name':metric_id,'data':[],**_DEGRADED,'query_provenance':provenance or 'degraded','error':type(exc).__name__,'sample':sample}
+    return {'metric_name':metric_id,'data':[],**_DEGRADED,'query_error_code':'read_budget_exceeded' if _is_too_large(exc) else 'query_failed','query_provenance':provenance or 'degraded','error':type(exc).__name__,'sample':sample}
+def _is_too_large(exc:BaseException)->bool:
+    """Whether a read was refused for its size or ran out of its budget: a
+    narrower one can succeed. A skill filter over too many loads is such one."""
+    return is_read_budget_error(exc) or is_skill_replay_overflow(exc)
 def format_system_metric_graph(ch_data:dict[str,Any], metric_id:str)->dict[str,Any]:
     """One chart out of the bundle, as ``{timestamp, value, primary_traffic}``
     points. A metric the bundle does not have is drawn as latency."""
@@ -90,11 +96,28 @@ def stamp_graph_payload_version(namespace,payload): return _stamp(namespace,payl
 def _label_ids(project_id:str,filters:list[dict])->list[str]|None:
     from tracer.utils.graphs_optimized import _annotation_label_ids
     return _annotation_label_ids(project_id,filters)
+def expand_topic(project_id:str,filters:list[dict]|None)->list[dict]:
+    """The filters with a chosen Insights topic as the ids of its sessions (or
+    traces). A topic with more than a chart reads raises ``TopicTooLarge``."""
+    from tracer.services.topics.observe_filter import holds_topic, refuse_too_large, with_topic_units
+    filters=list(filters or [])
+    if not holds_topic(filters): return filters
+    refuse_too_large(str(project_id),filters)
+    return with_topic_units(str(project_id),filters)
+def _of_traces(analytics,project_id,filters,deadline)->list[dict]:
+    """``expand_topic`` for charts whose filters are read from spans: a merged
+    session is then named by every id its spans carry. The caller has done so
+    for its own filters, but could not for a topic's."""
+    from .trace_session_dict_reader import resolve_session_filter_values
+    expanded=expand_topic(project_id,filters)
+    if expanded==list(filters or []): return expanded
+    return resolve_session_filter_values(expanded,project_ids=[str(project_id)],analytics=_service(analytics),deadline=deadline)
 def _charts(analytics,project_id,filters,interval,timeout_ms,**grid):
     """The reader of the charts beside a list. It needs the app's models."""
     from .query_builders.graph_charts import GridChartReader
-    filters=list(filters or [])
-    return GridChartReader(str(project_id),filters,interval,annotation_label_ids=_label_ids(project_id,filters),service=_Timed(_service(analytics)),deadline=ReadDeadline.start(timeout_ms),**grid)
+    deadline=ReadDeadline.start(timeout_ms)
+    filters=_of_traces(analytics,project_id,filters,deadline) if grid.get('context','trace')=='trace' else expand_topic(project_id,filters)
+    return GridChartReader(str(project_id),filters,interval,annotation_label_ids=_label_ids(project_id,filters),service=_Timed(_service(analytics)),deadline=deadline,**grid)
 class _Timed:
     """A service that gives a read all of its deadline, not the client's default."""
     def __init__(self,service): self._inner=service
@@ -105,18 +128,23 @@ class _Timed:
 def _evidence(charts:dict[str,Any])->dict[str,Any]: return {key:value for key,value in charts.items() if key.startswith('query_')}
 
 def fetch_system_metric_graph_ch(*,analytics:Any,project_id:str,filters:list[dict],interval:str,metric_id:str,observe_type:str='trace',timeout_ms:int=GRAPH_QUERY_TIMEOUT_MS,refresh:bool=False,organization_id:str|None=None,workspace_id:str|None=None)->dict[str,Any]:
-    """One system metric over the spans of the listed traces, or the listed spans."""
+    """One system metric over the spans of the listed traces, the listed spans or
+    the listed calls. The bars count traces, spans or calls."""
     del refresh,organization_id,workspace_id
     reader=_charts(analytics,project_id,filters,interval,timeout_ms,grain=observe_type); charts=reader.system_metrics()
     if metric_id in {'time_to_first_token','agent_talk_percentage'}: charts[metric_id]=reader.derived_metric(metric_id)
     return with_metric_statistic({**format_system_metric_graph(charts,metric_id),**_evidence(charts)},'trace',metric_id)
 def fetch_all_system_metrics_ch(*,analytics:Any,project_id:str,filters:list[dict],interval:str,timeout_ms:int=GRAPH_QUERY_TIMEOUT_MS,refresh:bool=False,organization_id:str|None=None,workspace_id:str|None=None)->dict[str,Any]:
-    """Every system metric's points by its name."""
+    """Every system metric's points by its name. A read that is too large gives
+    empty charts that say so (``query_*``); any other failure raises."""
     del refresh,organization_id,workspace_id
-    return _charts(analytics,project_id,filters,interval,timeout_ms).system_metrics()
+    try: return _charts(analytics,project_id,filters,interval,timeout_ms).system_metrics()
+    except Exception as exc:
+        if not _is_too_large(exc): raise
+        return {'latency':[],'tokens':[],'cost':[],'traffic':[],**_evidence(degraded_graph_response('',exc))}
 def fetch_user_system_metric_graph_ch(*,analytics:Any,project_id:str,filters:list[dict],interval:str,metric_id:str,timeout_ms:int=GRAPH_QUERY_TIMEOUT_MS,refresh:bool=False,organization_id:str|None=None,workspace_id:str|None=None)->dict[str,Any]:
     """One metric of the users that the Users list shows for the filters."""
-    del refresh,workspace_id; filters=list(filters or []); deadline=ReadDeadline.start(timeout_ms)
+    del refresh,workspace_id; deadline=ReadDeadline.start(timeout_ms); filters=expand_topic(project_id,filters)
     users=None
     if any(not BaseQueryBuilder.is_datetime_filter(item) for item in filters):
         from .query_builders.graph_charts import matching_owners

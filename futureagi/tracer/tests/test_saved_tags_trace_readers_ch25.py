@@ -25,10 +25,6 @@ from tracer.services.trajectdb.writers.tags import (
     ENTITY_TRACE,
     write_saved_tags,
 )
-from tracer.tests.test_ch25_trace_detail_v2 import (
-    _FakeAnalytics,
-    _FakeResult,
-)
 
 # The saved-tags writer reads its version from the Postgres clock.
 pytestmark = pytest.mark.django_db
@@ -75,18 +71,6 @@ def _time_filter():
 # --------------------------------------------------------------------------- #
 # Public API
 # --------------------------------------------------------------------------- #
-class _NativeAnalytics:
-    """Runs the public API's statements on the private database."""
-
-    def __init__(self, client):
-        self.client = client
-
-    def execute_ch_query(self, query, params=None, timeout_ms=None, **_):
-        rows, columns = self.client.execute(query, params or {}, with_column_types=True)
-        names = [name for name, _type in columns]
-        return _FakeResult([dict(zip(names, row, strict=True)) for row in rows])
-
-
 # --------------------------------------------------------------------------- #
 # Trace detail
 # --------------------------------------------------------------------------- #
@@ -113,21 +97,6 @@ def _patch_withheld_run(stack):
             lambda: nullcontext(),
         )
     )
-
-
-class _DetailAnalytics(_FakeAnalytics):
-    """Serves the span reads from the fake and the saved-tags reads from the
-    private database."""
-
-    def __init__(self, client, **kwargs):
-        super().__init__(**kwargs)
-        self.client = client
-
-    def execute_ch_query(self, query, params=None, timeout_ms=None, **kwargs):
-        if "saved_entity_type" in (params or {}):
-            result = self.client.query(query, parameters=params)
-            return _FakeResult(list(result.named_results()))
-        return super().execute_ch_query(query, params, timeout_ms, **kwargs)
 
 
 REC_URL = "https://recordings.example.com/call-1/audio.wav"

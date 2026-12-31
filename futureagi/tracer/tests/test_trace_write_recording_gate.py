@@ -55,6 +55,7 @@ def _make_request(method: str, data: dict):
 
 
 @pytest.mark.parametrize("withheld", [True, False])
+@pytest.mark.django_db
 def test_update_project_move_honours_pre_write_recording_gate(withheld: bool):
     instance = _FakeTraceInstance(
         project_id=PROJECT_A,

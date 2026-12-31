@@ -148,7 +148,8 @@ class WiringTest(unittest.TestCase):
         self.assertIn('run: bash .ci/prepare-trajectdb.sh "$WORKERS"\n', prepare)
         job = WORKFLOW.split("\n  test:\n", 1)[1].split("\n  saml-multiworker:\n", 1)[0]
         self.assertLess(
-            job.index("prepare-trajectdb.sh"), job.index("uv run pytest .ci/migrated_db")
+            job.index("prepare-trajectdb.sh"),
+            job.index("uv run pytest .ci/migrated_db"),
         )
 
     def test_every_job_that_restores_the_dump_applies_the_trajectdb_schema(self):

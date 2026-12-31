@@ -152,13 +152,16 @@ say "helm test"
 helm test "$release" --namespace "$ns" --logs --timeout 5m
 
 say "the bootstrap job prepared every datastore"
-tables=$(kubectl -n "$ns" exec "statefulset/$release-trajectdb" -- sh -c \
-  'trajectdb query --url http://127.0.0.1:4318 --format tsv "SELECT 1 FROM default.spans LIMIT 1"')
-[ -n "$tables" ] || fail "TrajectDB has no spans table"
-mirror_status=$(kubectl -n "$ns" exec "deploy/$release-pg-mirror" -- \
-  wget -qO- http://127.0.0.1:8082/status)
-echo "$mirror_status" | grep -q '"status"' || fail "pg-mirror status endpoint is unavailable"
-echo "ok   TrajectDB schema and pg-mirror status"
+# A table of the application's schema: `spans` is there without any. The image
+# has the trajectdb binary and no other HTTP client.
+kubectl -n "$ns" exec "statefulset/$release-trajectdb" -- \
+  trajectdb query --url http://127.0.0.1:4318 --format tsv \
+  "SELECT name FROM system.tables WHERE database = 'default'" | grep -x curated_traces >/dev/null ||
+  fail "the bootstrap job did not create the TrajectDB tables"
+# Ready once it has copied every PostgreSQL table and follows the changes.
+kubectl -n "$ns" exec "deploy/$release-pg-mirror" -- \
+  trajectdb healthcheck --url http://127.0.0.1:8082/readyz || fail "pg-mirror is not ready"
+echo "ok   TrajectDB schema and pg-mirror"
 
 say "a second account with manage.py create_user (install notes, step 3)"
 kubectl -n "$ns" exec "deploy/$release-backend" -c backend -- python manage.py create_user \

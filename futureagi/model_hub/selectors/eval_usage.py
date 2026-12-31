@@ -261,7 +261,10 @@ def read_eval_usage(
     scope = " AND ".join(
         [*predicates, "source_id = {template_id:String}", "status = {success:String}"]
     )
-    params |= {"template_id": template_id, "success": APICallStatusChoices.SUCCESS.value}
+    params |= {
+        "template_id": template_id,
+        "success": APICallStatusChoices.SUCCESS.value,
+    }
     period = {
         "start_ns": datetime_to_ns(start_date),
         "end_ns": datetime_to_ns(end_date),
@@ -312,7 +315,9 @@ def read_eval_usage(
     if int(in_range or 0):
         # Finding the projects that hold a trace reads the spans of every readable
         # project, so it is left out when no run of the period was on a trace.
-        listed_rows = _listed_rows_sql(scope) if int(traced or 0) else _period_rows_sql(scope)
+        listed_rows = (
+            _listed_rows_sql(scope) if int(traced or 0) else _period_rows_sql(scope)
+        )
         readable = set(project_ids)
         listed = {
             **period,

@@ -12,6 +12,7 @@ import React, {
 import PropTypes from "prop-types";
 import { getRandomId } from "src/utils/utils";
 import EmptyContent from "src/components/empty-content";
+import ErrorState from "src/components/error-state";
 import TotalRowsStatusBar from "src/sections/develop-detail/Common/TotalRowsStatusBar";
 import { readQuery, endpoints } from "src/utils/axios";
 import { enqueueSnackbar } from "notistack";
@@ -226,6 +227,8 @@ const SessionGrid = React.forwardRef(
     const rowNavigationContexts = useRef(new WeakMap());
     const { currentWorkspaceId: workspaceId } = useWorkspace();
     const [continuationNotice, setContinuationNotice] = useState(null);
+    // The last read that failed, with the query and the page it was for.
+    const [readError, setReadError] = useState(null);
     const activeListReadsRef = useRef(0);
     const inFlightPageLoads = useRef(new Map());
     const cursorPagination = useRef(createListCursorPagination());
@@ -620,6 +623,11 @@ const SessionGrid = React.forwardRef(
         requestedAttributeKeysKey,
       ],
     );
+    // Not over another query's list, which is on its way, nor another page.
+    const shownReadError =
+      readError?.key === paginationRequestKey && readError.page === page
+        ? readError
+        : null;
     const previousPaginationRequestKeyRef = useRef(paginationRequestKey);
     useEffect(() => {
       if (previousPaginationRequestKeyRef.current !== paginationRequestKey) {
@@ -968,6 +976,7 @@ const SessionGrid = React.forwardRef(
               pageLoadSucceeded = true;
               pageLoadRowCount = rows.length;
               setContinuationNotice(null);
+              setReadError(null);
             } catch (error) {
               if (isExpectedRequestCancellation(error)) {
                 return;
@@ -1000,18 +1009,21 @@ const SessionGrid = React.forwardRef(
                 return;
               }
               setContinuationNotice(null);
-              enqueueSnackbar(
-                isAttributeKeyBudgetError(error)
-                  ? ATTRIBUTE_KEY_BUDGET_MESSAGE
-                  : "Session data could not be loaded. Please retry.",
-                {
-                  variant: "error",
-                },
-              );
-              // Preserve any previously rendered rows on a failed read. The
-              // default AG Grid no-rows overlay would incorrectly present a
-              // degraded/error response as an exact empty result; the retry
-              // snackbar above is the explicit failure state instead.
+              const overBudget = isAttributeKeyBudgetError(error);
+              const message = overBudget
+                ? ATTRIBUTE_KEY_BUDGET_MESSAGE
+                : "Session data could not be loaded. Please retry.";
+              enqueueSnackbar(message, { variant: "error" });
+              // AG Grid's no-rows overlay would present a failed read as an
+              // exact empty result, and without it the grid shows loading
+              // placeholders for good, also where the page had rows before.
+              // So the error takes the grid's place on the page that failed.
+              setReadError({
+                key: paginationRequestKey,
+                page: pageNumber + 1,
+                message,
+                canRetry: !overBudget,
+              });
               finishRequest();
             } finally {
               // A promise settling alone does not release AG Grid's slot.
@@ -1170,10 +1182,33 @@ const SessionGrid = React.forwardRef(
               pending={Boolean(continuationNotice)}
               onContinue={continueCursorSearch}
             />
+            {shownReadError && (
+              <ErrorState
+                role="alert"
+                title="Couldn't load sessions"
+                detail={shownReadError.message}
+                onRetry={
+                  shownReadError.canRetry
+                    ? () => {
+                        setReadError(null);
+                        // A later page is asked for again where it is.
+                        if (page > 1)
+                          retryServerSideCursorLoad(gridApiRef?.current?.api);
+                        else refreshGrid();
+                      }
+                    : undefined
+                }
+                sx={{ flex: 1 }}
+              />
+            )}
             <Box
               ref={gridElementRef}
               className={`ag-theme-quartz ${className} ${cellHeight && cellHeight !== "Short" ? "cell-wrap" : ""}`}
-              style={{ flex: 1, minHeight: 0 }}
+              style={{
+                flex: 1,
+                minHeight: 0,
+                ...(shownReadError && { display: "none" }),
+              }}
             >
               <AgGridReact
                 key={`session-grid-${pageSize}`}

@@ -35,12 +35,18 @@ func TestSenderAttributesCannotFillColumns(t *testing.T) {
 	for _, column := range []string{"attrs_string", "attrs_number", "attrs_bool", "attributes_extra", "resource_attrs"} {
 		names := reflect.ValueOf(row[column]).MapKeys()
 		for _, name := range names {
+			if isMark(name.String()) && column == "attrs_string" {
+				continue // the collector's own, checked below
+			}
 			if ReservedName(name.String()) {
 				t.Errorf("%s holds the column name %q", column, name)
 			}
 		}
 	}
 	stored := row["attrs_string"].(map[string]string)
+	if stored[RootMark] != "1" || stored[TagsMark] != "[]" || stored["attr."+RootMark] != evil || stored["attr."+TagsMark] != evil {
+		t.Errorf("a sender replaced a mark: %v", stored)
+	}
 	if stored["attr.project_id"] != evil || stored["attr.Project_ID"] != evil || stored["attr.id"] != evil || stored["plain"] != "kept" {
 		t.Errorf("attrs_string = %v, want the values under attr.<name>", stored)
 	}

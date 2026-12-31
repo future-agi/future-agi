@@ -528,20 +528,27 @@ def test_values_counted_in_a_sample_say_their_counts_are_about(org_rows):
 
 def test_the_sample_plan():
     # Under the budget: everything whole, as before.
-    assert scope._org_sample_plan({"a": 3_000_000, "b": 900_000}) == (
+    assert scope.ORG_EXACT_SPANS == 1_000_000
+    assert scope._org_sample_plan({"a": 750_000, "b": 225_000}) == (
         ["a", "b"],
         [],
         1,
     )
     whole, sampled, one_in = scope._org_sample_plan(
-        {"a": 30_000_000, "b": 3_000_000, "c": 400_000}
+        {"a": 7_500_000, "b": 750_000, "c": 100_000}
     )
     # The largest until those left hold at most half the budget.
     assert sampled == ["a", "b"] and whole == ["c"]
-    # 33M over the other half (2M): 16.5, up to one trace in 17.
+    # 8.25M over the other half (500k): 16.5, up to one trace in 17.
     assert one_in == 17
     # Nothing left to read whole: the budget's half is still the sample's.
-    assert scope._org_sample_plan({"a": 900_000_000}) == ([], ["a"], 450)
+    assert scope._org_sample_plan({"a": 225_000_000}) == ([], ["a"], 450)
+    # A field read off the root span has a smaller budget of its own.
+    assert scope._org_sample_plan({"a": 750_000}, scope.ORG_EXACT_ROOT_FIELD_SPANS) == (
+        [],
+        ["a"],
+        25,
+    )
 
 
 @pytest.mark.parametrize(

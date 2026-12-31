@@ -43,8 +43,11 @@ from tracer.services.trajectdb.query_builders import (  # noqa: E402
 from tracer.services.trajectdb.query_service import TrajectDbQueryService  # noqa: E402
 from tracer.services.trajectdb.writers.adapter import span_row  # noqa: E402
 
-BINARY = os.environ.get(
-    "TRAJECTDB_BINARY", "/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb"
+BINARY = (
+    os.environ.get("TRAJECTDB_BINARY")
+    or os.environ.get("TRAJECTDB_TEST_BINARY")
+    or shutil.which("trajectdb")
+    or ""
 )
 # Another port gives another server and data directory, so that halves of this
 # file can run side by side.
@@ -52,7 +55,7 @@ PORT = int(os.environ.get("TRAJECTDB_CH09D_PORT", "14463"))
 DATA = Path("/tmp/fagi-tdb-ch09d-test" + ("" if PORT == 14463 else f"-{PORT}"))
 
 pytestmark = pytest.mark.skipif(
-    not Path(BINARY).exists(), reason="needs the TrajectDB binary"
+    not Path(BINARY).is_file(), reason="needs the TrajectDB binary"
 )
 
 D1 = datetime(2026, 12, 1, 10, tzinfo=UTC)
@@ -740,7 +743,12 @@ def test_system_metrics(run, metric, expected):
     [
         (
             "model",
-            {"": (2, None), "gpt": (1, None), "GPT": (1, None), "claude": (None, 1)},
+            {
+                "(not set)": (2, None),
+                "gpt": (1, None),
+                "GPT": (1, None),
+                "claude": (None, 1),
+            },
         ),
         ("status", {"OK": (2, 1), "ERROR": (2, None)}),
         ("span_kind", {"agent": (1, None), "llm": (2, 1), "tool": (1, None)}),
@@ -749,9 +757,9 @@ def test_system_metrics(run, metric, expected):
         ("tag", {"Prod": (1, None), "x": (1, None), "prod": (1, None)}),
         ("session", {S1: (3, None), S2: (1, 1)}),
         ("project", {A: (4, 1)}),
-        ("prompt_name", {"": (3, 1), "Greet": (1, None)}),
-        ("prompt_version", {"": (3, 1), "Greet v2": (1, None)}),
-        ("prompt_label", {"": (3, 1), "Production": (1, None)}),
+        ("prompt_name", {"(not set)": (3, 1), "Greet": (1, None)}),
+        ("prompt_version", {"(not set)": (3, 1), "Greet v2": (1, None)}),
+        ("prompt_label", {"(not set)": (3, 1), "Production": (1, None)}),
         ("environment", {"default": (4, 1)}),
     ],
 )
@@ -1390,8 +1398,8 @@ def test_simulation_metrics(run, metric, expected):
     [
         ("agent_version", {"Bot v3": (2, None)}),
         ("run_test", {"Nightly": (2, None)}),
-        ("persona", {"Zoe": (1, None), "": (1, None)}),
-        ("persona_gender", {"female": (1, None), "": (1, None)}),
+        ("persona", {"Zoe": (1, None), "(not set)": (1, None)}),
+        ("persona_gender", {"female": (1, None), "(not set)": (1, None)}),
         ("status", {"completed": (1, None), "failed": (1, None)}),
     ],
 )

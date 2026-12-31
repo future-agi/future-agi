@@ -16,13 +16,19 @@ statement with one is refused rather than read in two ways.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
-from .catalog import Scope
-from .compiler import UnsafeQuery, compile_query
-from .compiler import SQLGLOT_DIALECT
 from tracer.services.trajectdb.apply_schema import sql_literal
+
+from .catalog import Scope, ownership_predicates
+from .compiler import (
+    SQLGLOT_DIALECT,
+    CompiledSQL,
+    UnsafeQuery,
+    compile_query,
+    compile_span_predicate,
+)
 
 MAX_ATQL_TEXT = 1024
 MAX_CLUSTER_K = 20
@@ -45,6 +51,18 @@ class CompiledATQL:
     tabular: bool
     command: str | None = None
     identifiers: tuple[str, ...] = ()
+
+    @property
+    def pinnable(self) -> bool:
+        """Whether a dashboard widget can show it: the rows of a SELECT. CLUSTER
+        gives rows too, but new clusters under new names with every refresh."""
+        return self.tier == 1
+
+
+NOT_PINNABLE = (
+    "Diagnostic ATQL commands (SHOW TREE, DIFF TRAJECTORIES, CLUSTER) cannot be on a "
+    "dashboard. Use a SELECT ... WHERE TRAJECTORY/MATCHES/SIMILAR_TO query instead."
+)
 
 
 def _clean(statement: str) -> str:
@@ -94,12 +112,35 @@ def _quoted(value: str, label: str) -> str:
     return sql_literal(value)[1:-1]
 
 
+def _check_pattern(pattern: str) -> None:
+    """What TrajectDB would answer only with "parse error" after the run began."""
+    example = "Example: TRAJECTORY 'LLM -> TOOL(ERROR)'."
+    depth = 0
+    steps = [""]
+    i = 0
+    while i < len(pattern):
+        if depth == 0 and pattern[i : i + 2] in {"->", ">>"}:
+            steps.append("")
+            i += 2
+            continue
+        depth += {"(": 1, ")": -1}.get(pattern[i], 0)
+        if depth < 0:
+            break
+        steps[-1] += pattern[i]
+        i += 1
+    if depth:
+        raise UnsafeQuery(f"The TRAJECTORY pattern has an unmatched parenthesis. {example}")
+    if not all(step.strip() for step in steps):
+        raise UnsafeQuery(
+            f"The TRAJECTORY pattern needs a step on both sides of -> and >>. {example}"
+        )
+
+
 def _extract_predicates(sql: str) -> tuple[str, list[str]]:
     """Replace prefix ATQL predicates with SQLGlot-safe function placeholders."""
     out: list[str] = []
     values: list[str] = []
     i = 0
-    upper = sql.upper()
     pattern = re.compile(r"\b(TRAJECTORY|MATCHES|SIMILAR_TO)\b", re.I)
     while i < len(sql):
         match = pattern.search(sql, i)
@@ -149,6 +190,8 @@ def _extract_predicates(sql: str) -> tuple[str, list[str]]:
         if j >= len(sql):
             raise UnsafeQuery("Unterminated ATQL string.")
         value = "".join(chars)
+        if match.group(1).upper() == "TRAJECTORY":
+            _check_pattern(value)
         escaped = _quoted(value, match.group(1).upper())
         slot = len(values)
         values.append(escaped)
@@ -212,11 +255,12 @@ def compile_tier1(sql: str, scope: Scope) -> CompiledATQL:
                 raise UnsafeQuery("ATQL predicates are supported only on spans or traces.")
     # Plain SQL remains protected by the existing dual-pass compiler.  The
     # placeholders are restored only after the physical sources are scoped.
-    compiled = compile_query(rewritten, scope)
+    query = compile_query(rewritten, replace(scope, span_predicates=bool(values)))
+    compiled = str(query)
     restored = 0
     for name in ("trajectory", "matches", "similar_to"):
         token = re.compile(rf"__tdb_atql_{name}\(([0-9]+)\)")
-        def restore(match: re.Match[str]) -> str:
+        def restore(match: re.Match[str], name: str = name) -> str:
             nonlocal restored
             restored += 1
             slot = int(match.group(1))
@@ -232,8 +276,10 @@ def compile_tier1(sql: str, scope: Scope) -> CompiledATQL:
         raise UnsafeQuery("ATQL placeholder validation failed.")
     if "__tdb_atql_" in rewritten and "JOIN" in statement.upper():
         raise UnsafeQuery("ATQL predicates cannot be used with JOIN queries.")
-    return CompiledATQL(compiled, 1, True)
+    return CompiledATQL(CompiledSQL.of(compiled, query.outputs, query.labels), 1, True)
 
+
+_PLACEHOLDER = re.compile(r"'(<[^'>]*>)'")
 
 _SHOW_TREE = re.compile(r"^SHOW\s+TREE\s+'([0-9a-fA-F-]{16,64})'$", re.I)
 _DIFF = re.compile(r"^DIFF\s+TRAJECTORIES\s+'([0-9a-fA-F-]{16,64})'\s+VS\s+'([0-9a-fA-F-]{16,64})'$", re.I)
@@ -246,6 +292,8 @@ def compile_tier2(statement: str, scope: Scope, *, single_node: bool = False) ->
     _deny(statement)
     if "\\" in statement:
         raise UnsafeQuery("This ATQL command cannot contain a backslash.")
+    if match := _PLACEHOLDER.search(statement):
+        raise UnsafeQuery(f"Replace {match.group(1)} with an id from your project.")
     match = _SHOW_TREE.fullmatch(statement)
     if match:
         return CompiledATQL(statement, 2, False, "SHOW TREE", (match.group(1),))
@@ -267,29 +315,24 @@ def compile_tier2(statement: str, scope: Scope, *, single_node: bool = False) ->
             # Validate the optional predicate using the same AST compiler. A
             # scalar expression cannot introduce a relation or a subquery.
             from sqlglot import exp, parse_one
-            from .compiler import _check_node, _rewrite_functions
             try:
                 tree = parse_one(f"SELECT 1 WHERE {predicate}", read=SQLGLOT_DIALECT)
             except Exception as exc:
                 raise UnsafeQuery("CLUSTER WHERE is not a valid predicate.") from exc
-            if not isinstance(tree, exp.Select) or tree.args.get("from") is not None:
+            if not isinstance(tree, exp.Select) or tree.args.get("from_") is not None:
                 raise UnsafeQuery("CLUSTER WHERE may contain only scalar predicates.")
             if any(isinstance(node, exp.Subquery | exp.Table) for node in tree.walk()):
                 raise UnsafeQuery("CLUSTER WHERE may contain only scalar predicates.")
-            try:
-                for node in tree.walk():
-                    _check_node(node)
-            except UnsafeQuery as exc:
-                raise UnsafeQuery("CLUSTER WHERE uses unsupported SQL syntax.") from exc
-            if any(node.name.upper() in {"SYSTEM", "FILE", "URL", "S3"} for node in tree.find_all(exp.Anonymous)):
-                raise UnsafeQuery("CLUSTER WHERE uses a forbidden function.")
-            # Sent as it was parsed, not as it was typed.
-            _rewrite_functions(tree)
-            predicate = tree.args["where"].this.sql(dialect=SQLGLOT_DIALECT, comments=False)
+            # Sent as it was parsed, not as it was typed, and with the catalog's
+            # columns: the statement reads the stored spans, provider call logs
+            # included, and answers NULL for a column that they do not have.
+            predicate = compile_span_predicate(predicate)
+            if "\\" in predicate:
+                raise UnsafeQuery("This ATQL command cannot contain a backslash.")
         start_ns = int(scope.start.timestamp() * 1_000_000_000)
         end_ns = int(scope.end.timestamp() * 1_000_000_000)
         injected = (
-            f"project_id = '{scope.project_id}' AND org_id = '{scope.organization_id}' "
+            f"{ownership_predicates(scope)['spans']} "
             f"AND start_ns >= {start_ns} AND start_ns <= {end_ns}"
         )
         statement = f"CLUSTER {match.group(1).upper()} K = {k} WHERE {injected}"
@@ -308,15 +351,19 @@ def compile_atql(statement: str, scope: Scope, *, single_node: bool = False) -> 
 
 
 def ownership_sql(scope: Scope, identifiers: tuple[str, ...], *, session: bool = False) -> tuple[str, dict[str, str]]:
-    """Return the bounded preflight query for a diagnostic command."""
+    """Return the bounded preflight query for a diagnostic command.
+
+    By project alone: no writer fills in a session's ``org_id``, and for spans
+    see ``ownership_predicates``.
+    """
     column = "trace_session_id" if session else "trace_id"
-    placeholders = ", ".join("{id%d:String}" % i for i in range(len(identifiers)))
+    placeholders = ", ".join(f"{{id{i}:String}}" for i in range(len(identifiers)))
     sql = (
         f"SELECT DISTINCT {column} FROM {('curated_trace_sessions' if session else 'spans')} "
-        "WHERE org_id = {org:String} AND project_id = {project:String} "
+        "WHERE project_id = {project:String} "
         f"AND {column} IN ({placeholders}) LIMIT {len(identifiers)}"
     )
-    params = {"org": str(scope.organization_id), "project": str(scope.project_id)}
+    params = {"project": str(scope.project_id)}
     params.update({f"id{i}": value for i, value in enumerate(identifiers)})
     return sql, params
 

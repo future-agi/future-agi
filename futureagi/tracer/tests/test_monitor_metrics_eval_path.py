@@ -1,32 +1,26 @@
-"""Monitor builder EVALUATION_METRICS query-shape regressions.
-
-Eval reads collapse the latest physical version per id inside a bounded scan,
-then apply live/error/status guards outside that collapse.  Span membership is
-windowed, and the SQL still goes through the v2 rewrite so a spliced
-span-attribute filter fragment is translated to v2 columns.  These are pure
-SQL-string assertions and do not require ClickHouse.
-"""
+"""Which eval results a monitor's EVALUATION_METRICS counts: the completed ones
+of the project's spans, and of its sessions, that were active in the window."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 
 from tracer.models.monitor import MonitorMetricTypeChoices
-from tracer.services.trajectdb.query_builders.monitor_metrics import (
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     MonitorMetricsQueryBuilder,
 )
-from tracer.services.trajectdb.query_builders.monitor_metrics import (
-    MonitorMetricsQueryBuilderV2,
-)
+from tracer.tests._tdb_seed import seed_spans
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 EVAL_CONFIG_ID = "22222222-2222-2222-2222-222222222222"
 START = datetime(2026, 8, 1, tzinfo=UTC)
 END = datetime(2026, 8, 8, tzinfo=UTC)
+HOUR = timedelta(hours=1)
 
-LEGACY_ND = "(deleted = 0 OR deleted IS NULL)"
 ATTR_FILTER = {
     "span_attributes_filters": [
         {
@@ -55,78 +49,115 @@ def _builder(
     )
 
 
-def _eval_sqls(
-    cls: type[MonitorMetricsQueryBuilder] = MonitorMetricsQueryBuilder,
-    filters=None,
-) -> list[str]:
-    b = _builder(cls, filters=filters)
-    return [
-        b.build_metric_value_query(
-            MonitorMetricTypeChoices.EVALUATION_METRICS, START, END
-        )[0],
-        b.build_historical_stats_query(
-            MonitorMetricTypeChoices.EVALUATION_METRICS, START, END
-        )[0],
-        b.build_time_series_query(
-            MonitorMetricTypeChoices.EVALUATION_METRICS, START, END, 3600
-        )[0],
-    ]
+class _Evals:
+    """One project's spans and the results of one eval, on the test server."""
+
+    def __init__(self) -> None:
+        self.project, self.config = str(uuid4()), str(uuid4())
+        self.client = get_trajectdb_client()
+
+    def span(self, *, at=START + HOUR, session=None, project=None) -> str:
+        span_id = uuid4().hex[:16]
+        seed_spans(
+            [
+                {
+                    "id": span_id,
+                    "project_id": project or self.project,
+                    "trace_id": str(uuid4()),
+                    "trace_session_id": session,
+                    "observation_type": "llm",
+                    "start_time": at,
+                    "end_time": at,
+                }
+            ]
+        )
+        return span_id
+
+    def result(self, score, *, span=None, session=None, at=START + HOUR, **fields):
+        self.client.insert_rows(
+            "pg_tracer_eval_logger",
+            [
+                {
+                    "id": str(uuid4()),
+                    "_peerdb_version": 1,
+                    "custom_eval_config_id": self.config,
+                    "observation_span_id": span,
+                    "trace_session_id": session,
+                    "target_type": "session" if session else "span",
+                    "output_float": score,
+                    "status": "completed",
+                    "error": False,
+                    "deleted": False,
+                    "created_at": at.isoformat(),
+                    "updated_at": at.isoformat(),
+                    **fields,
+                }
+            ],
+        )
+
+    def _rows(self, method, *extra):
+        builder = MonitorMetricsQueryBuilder(
+            project_id=self.project,
+            eval_config_id=self.config,
+            eval_output_type="SCORE",
+        )
+        metric = MonitorMetricTypeChoices.EVALUATION_METRICS
+        sql, params = getattr(builder, method)(metric, START, END, *extra)
+        return self.client.query(sql, params).as_dicts()
+
+    def mean(self):
+        """The metric's value, which the historical mean and the one bucket of
+        the series must repeat."""
+        ((value,),) = [row.values() for row in self._rows("build_metric_value_query")]
+        (stats,) = self._rows("build_historical_stats_query")
+        week = int((END - START).total_seconds())
+        series = self._rows("build_time_series_query", week * 100)
+        assert stats["mean"] == value
+        assert [row["value"] for row in series] == [value]
+        return value
 
 
-@pytest.mark.parametrize(
-    "cls", [MonitorMetricsQueryBuilder, MonitorMetricsQueryBuilderV2]
-)
-def test_session_results_join_on_the_sessions_active_in_the_window(cls) -> None:
-    # A session result names no span. It is read beside the span results, once
-    # per active session (per series bucket), with ids resolved on both sides.
-    for sql in _eval_sqls(cls):
-        span_part, session_part = sql.split("UNION ALL", 1)
-        assert "target_type" not in span_part
-        assert session_part.count("target_type = 'session'") == 2
-        assert "observation_span_id" not in session_part
-        assert "FROM spans FINAL" in session_part
-        assert "start_time < %(end_time)s" in session_part
-        assert "latest_eval.evaluated_session_id = eval_session.any_id" in session_part
-        assert "session_span.member_session_id = span_session.any_id" in session_part
-        # The same completed-row guards as the span results.
-        assert sql.count("latest_eval.error = 0") == 2
-        assert sql.count("latest_eval.status NOT IN") == 2
-    value_sql, stats_sql, ts_sql = _eval_sqls(cls)
-    for sql in (value_sql, stats_sql):
-        assert "GROUP BY session_key\n" in sql
-    assert "GROUP BY session_key, span_start_time" in ts_sql
+@pytest.mark.integration
+def test_a_session_result_counts_once_for_a_session_active_in_the_window() -> None:
+    evals = _Evals()
+    active, quiet, foreign = (str(uuid4()) for _ in range(3))
+    # Two spans of the active session: its one result still counts once.
+    evals.result(1.0, span=evals.span(session=active))
+    evals.span(session=active)
+    evals.result(4.0, session=active)
+    evals.span(session=quiet, at=END + HOUR)
+    evals.result(100.0, session=quiet)
+    evals.span(session=foreign, project=str(uuid4()))
+    evals.result(100.0, session=foreign)
+    assert evals.mean() == 2.5
 
 
-def _eval_guards(sql: str) -> str:
-    # Eval-row conditions live in the WHERE after the membership join.
-    return sql.split("ON eval_scan.observation_span_id = sp.id", 1)[1]
+@pytest.mark.integration
+def test_a_result_counts_by_its_spans_time_and_not_its_own() -> None:
+    # "Quality of recent activity", not "evals computed recently": a result
+    # computed long after its span still counts, one of an older span does not.
+    evals = _Evals()
+    evals.result(1.0, span=evals.span(), at=END + timedelta(days=3))
+    evals.result(3.0, span=evals.span())
+    evals.result(100.0, span=evals.span(at=START - HOUR))
+    evals.result(100.0, span=evals.span(at=END))
+    evals.result(100.0, span=evals.span(project=str(uuid4())))
+    assert evals.mean() == 2.0
 
 
-def test_eval_table_window_is_loose_lower_bound_only() -> None:
-    # The eval row's own created_at gets only a skew-padded lower bound
-    # (eval time >= span time >= window start): prunes the eval table
-    # without dropping late-computed evals for in-window spans. No exact or
-    # upper eval-time window — that measured "evals computed recently", not
-    # "quality of recent activity" (8,577 vs 400 evals for the same hour).
-    for sql in _eval_sqls():
-        guards = _eval_guards(sql)
-        assert "eval_scan.created_at >=" in guards
-        assert "%(start_time)s - INTERVAL 1 DAY" in guards
-        assert "eval_scan.created_at < %(end_time)s" not in guards
-        assert "eval_scan.created_at BETWEEN" not in sql
-
-
+@pytest.mark.integration
 def test_eval_rows_exclude_non_completed_statuses() -> None:
-    # Pending/running/skipped/errored work items carry NULL outputs that
-    # would read as failures (a burst of newly-enqueued evals must not
-    # depress the pass rate). Mirrors span_list.py / filters.py.
-    for sql in _eval_sqls():
-        guards = _eval_guards(sql)
-        assert "latest_eval.error = 0" in guards
-        assert "ifNull(latest_eval.output_str, '') != 'ERROR'" in guards
-        for status in ("pending", "running", "skipped", "errored"):
-            assert status in guards
-        assert "'completed'" not in guards  # NOT-IN keeps empty/NULL rows
+    # Queued work must not depress the rate, and a result the app deleted or
+    # that failed says nothing. A row with no status is a completed one.
+    evals = _Evals()
+    evals.result(1.0, span=evals.span())
+    evals.result(3.0, span=evals.span(), status=None)
+    for status in ("pending", "running", "skipped", "errored"):
+        evals.result(100.0, span=evals.span(), status=status)
+    evals.result(100.0, span=evals.span(), error=True)
+    evals.result(100.0, span=evals.span(), output_str="ERROR")
+    evals.result(100.0, span=evals.span(), deleted=True)
+    assert evals.mean() == 2.0
 
 
 @pytest.mark.parametrize("output_type", ["SCORE", "PASS_FAIL", "CHOICES"])

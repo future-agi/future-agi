@@ -16,17 +16,23 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .adapters import ClickHouseSource, TrajectDBTarget, batches, sql_name, sql_text
+from .adapters import AdapterError, ClickHouseSource, TrajectDBTarget, Undecodable, batches, in_order, sql_name, sql_text
 from .content import item_reader, with_full_content
-from .engine import Plan, Superseded, Table, TableReader, Unit, canonical, differences, read_spans, span_units
+from .engine import Plan, Superseded, Table, TableReader, Unit, canonical, differences, keys_listed, read_spans, span_units
 from .journal import EXIT_DRIFT, EXIT_PASS, EXIT_PREFLIGHT_FAIL
-from .rows import LEGACY_ATTRIBUTE, RESERVED_PREFIX, RESERVED_SPAN_ATTRIBUTES, dotted, epoch_ns
-from .tables import SPANS, TENANT_COLUMNS, VECTOR_COLUMNS, VECTORS
+from .postgres import PostgresError
+from .quarantine import ROW_ERRORS, Quarantine, reason_of, row_identity, span_identity
+from .routing import ROUTING_MAP
+from .rows import LEGACY_ATTRIBUTE, RESERVED_PREFIX, RESERVED_SPAN_ATTRIBUTES, SPAN_COLUMNS, dotted, epoch_ns
+from .tables import SPANS, TENANT_COLUMNS, VECTOR_COLUMNS, VECTORS, spec_for
 from .vector_etl import vector_sha256
 
 LEVELS = ("V1", "V2", "V3", "V4", "V5", "V6", "V7")
-PASS, DRIFT, NOT_RUN, SKIPPED = "PASS", "DRIFT", "NOT_RUN", "SKIPPED"
+PASS, DRIFT, NOT_RUN, SKIPPED, ERROR = "PASS", "DRIFT", "NOT_RUN", "SKIPPED", "ERROR"
 _SHOWN = 20
+# Spans of one read from the target. TrajectDB finds the spans of a few hundred
+# ids through its index; for more of them at once the time per span grows.
+_PAGE = 500
 _ERRORS = ("ERROR", "FAILED", "FAIL")
 
 
@@ -40,11 +46,15 @@ class Level:
     details: dict[str, Any] = field(default_factory=dict)
     not_run: str = ""
     skipped: str = ""
+    # Why a part could not be compared. That says nothing about the rows.
+    error: str = ""
 
     @property
     def status(self) -> str:
         if self.mismatches:
             return DRIFT
+        if self.error:
+            return ERROR
         if self.skipped:
             return SKIPPED
         return NOT_RUN if self.not_run or not self.checked else PASS
@@ -56,7 +66,7 @@ class Level:
 
     def as_dict(self) -> dict[str, Any]:
         out = {"level": self.level, "what": self.what, "status": self.status, "checked": self.checked, "mismatches": self.mismatches}
-        for name in ("examples", "details", "not_run", "skipped"):
+        for name in ("examples", "details", "not_run", "skipped", "error"):
             if value := getattr(self, name):
                 out[name] = value
         if self.status == NOT_RUN and not self.not_run:
@@ -76,13 +86,14 @@ class Verification:
         found = {level.status for level in self.levels}
         if DRIFT in found:
             return EXIT_DRIFT
-        if NOT_RUN in found or PASS not in found or self.rows == 0:
+        if {NOT_RUN, ERROR} & found or PASS not in found or self.rows == 0:
             return EXIT_PREFLIGHT_FAIL
         return EXIT_PASS
 
     @property
     def status(self) -> str:
-        return {EXIT_PASS: PASS, EXIT_DRIFT: DRIFT}.get(self.exit_code, NOT_RUN)
+        unfinished = ERROR if any(level.status == ERROR for level in self.levels) else NOT_RUN
+        return {EXIT_PASS: PASS, EXIT_DRIFT: DRIFT}.get(self.exit_code, unfinished)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -179,7 +190,9 @@ def _span(common: dict[str, Any], tags: list[Any], events: list[Any], attributes
 
 def source_span(row: Mapping[str, Any]) -> dict[str, Any]:
     resource = dotted(_object(row.get("resource_attrs")))
-    attributes = {**(row.get("attrs_string") or {}), **(row.get("attrs_number") or {}), **(row.get("attrs_bool") or {})}
+    # A nan or inf, which comes as text or null, is kept beside the numbers.
+    numbers = {k: v for k, v in (row.get("attrs_number") or {}).items() if isinstance(v, (int, float)) and math.isfinite(v)}
+    attributes = {**(row.get("attrs_string") or {}), **numbers, **(row.get("attrs_bool") or {})}
     stored_extra = _object(row.get("attributes_extra"))
     both = bool(_object(row.get("metadata")))
     sent = attributes.get("metadata", stored_extra.pop("metadata", None) if both else None)
@@ -202,10 +215,11 @@ def source_span(row: Mapping[str, Any]) -> dict[str, Any]:
             "parent_span_id": str(row.get("parent_span_id") or "") if str(row.get("parent_span_id") or "").strip("0") else "",
             "observation_type": str(row.get("observation_type") or "unknown").lower(),
             "start": _microseconds(epoch_ns(row["start_time"])),
-            "end": _microseconds(epoch_ns(row.get("end_time"))) or None,
+            # TrajectDB moves an end before the start, as clocks that disagree give, to the start.
+            "end": max(_microseconds(epoch_ns(row["end_time"])), _microseconds(epoch_ns(row["start_time"]))) if row.get("end_time") else None,
             "input_tokens": max(int(row.get("prompt_tokens") or 0), 0),
             "output_tokens": max(int(row.get("completion_tokens") or 0), 0),
-            "cost": float(row.get("cost") or 0),
+            "cost": cost if math.isfinite(cost := float(row.get("cost") or 0)) else 0.0,
             "prompt_version": str(row.get("prompt_version_id") or ""),
             "input": _digest(str(row.get("input") or "")),
             "output": _digest(str(row.get("output") or "")),
@@ -249,15 +263,39 @@ def target_span(row: Mapping[str, Any], optional: Iterable[str], *, has_end: boo
     )
 
 
-def _target_spans(target: TrajectDBTarget, unit: Unit, page: int) -> Iterator[dict[str, Any]]:
-    """The unit in the order of ``read_spans``, a bounded page at a time."""
-    columns, after = ", ".join(f"`{name}`" for name in _TARGET_COLUMNS), ""
-    while True:
-        rows = list(target.query(f"SELECT {columns} FROM spans WHERE {unit.where()}{after} ORDER BY trace_id, span_id LIMIT {page}"))
+def _target_spans(target: TrajectDBTarget, unit: Unit, page: int, workers: int = 1) -> Iterator[dict[str, Any]]:
+    """The unit in the order of ``read_spans``, in bounded parts.
+
+    For a page of ``ORDER BY trace_id, span_id LIMIT n`` TrajectDB sorts the
+    whole day, again for each page. Its ids alone come from the index at once,
+    and so do the spans of a few ids. So the ids are listed and sorted here, and
+    ``workers`` read their spans, a part ahead of the comparison.
+    """
+    columns = ", ".join(f"`{name}`" for name in _TARGET_COLUMNS)
+    ids = sorted((row["trace_id"], row["span_id"]) for row in target.query(f"SELECT trace_id, span_id FROM spans WHERE {unit.target_where()}"))
+
+    def read(part: list[tuple[str, str]]) -> list[dict[str, Any]]:
+        wanted = set(part)
+        try:
+            found = [
+                row for row in target.query(f"SELECT {columns} FROM spans WHERE {unit.target_where()} AND {keys_listed(('trace_id', 'span_id'), part, joined=False)}")
+                if (row["trace_id"], row["span_id"]) in wanted
+            ]
+        except AdapterError as exc:
+            if not exc.too_heavy or len(part) == 1:
+                raise
+            half = len(part) // 2  # Large contents: fewer at a time.
+            return read(part[:half]) + read(part[half:])
+        return sorted(found, key=lambda row: (row["trace_id"], row["span_id"]))
+
+    for rows in in_order(read, batches(ids, page), workers):
         yield from rows
-        if len(rows) < page:
-            return
-        after = f" AND (trace_id, span_id) > ({sql_text(rows[-1]['trace_id'])}, {sql_text(rows[-1]['span_id'])})"
+
+
+class Unreadable(dict):
+    """A legacy span that cannot be converted and that no copy set aside."""
+
+    reason = ""
 
 
 def _paired(left: Iterator[Any], right: Iterator[Any], left_key: Callable, right_key: Callable) -> Iterator[tuple[Any, Any]]:
@@ -300,11 +338,15 @@ class Verifier:
         target_inventory: Mapping[str, Table],
         *,
         sample: int = 10_000,
-        page: int = 1000,
+        page: int = _PAGE,
         vector_queries: int = 5,
         mirror_parity: Callable[[], tuple[bool, dict[str, Any]]] | None = None,
         skip_postgres: str = "",
+        quarantine: Quarantine | None = None,
+        workers: int = 1,
     ):
+        self.quarantine, self.workers = quarantine, workers
+        self.aside: list[dict[str, Any]] = []  # The spans the copy set aside.
         self.source, self.target, self.plan = source, target, plan
         self.sources, self.targets = source_inventory, target_inventory
         self.sample, self.page, self.vector_queries = sample, page, vector_queries
@@ -354,17 +396,27 @@ class Verifier:
         self.compared[SPANS] = 0
         for unit, mark in units.items():
             before = v1.mismatches + v2.mismatches + v3.mismatches + v4.mismatches
+            aside_before = len(self.aside)
             hashes = _Hash(), _Hash()
             sums = {"tokens_in": 0, "tokens_out": 0, "errors": 0}
             costs, traces = [], set()
             for left, right in _paired(
-                self._source_spans(table, unit, superseded), _target_spans(self.target, unit, self.page),
+                self._source_spans(table, unit, superseded), _target_spans(self.target, unit, self.page, self.workers),
                 lambda row: (row["trace_id"], row["id"]), lambda row: (row["trace_id"], row["span_id"]),
             ):
                 name = (left or right)["trace_id"], left["id"] if left else right["span_id"]
                 a = b = None
                 if left:
-                    a = source_span(left)
+                    try:
+                        a = None if isinstance(left, Unreadable) else source_span(left)
+                    except ROW_ERRORS as exc:
+                        left, a = Unreadable(left), None
+                        left.reason = reason_of(exc, SPAN_COLUMNS)
+                    if a is None:  # It never can be equal, and it is no excuse either.
+                        hashes[0].add(name, left.reason)
+                        v4.checked += 1
+                        v4.differ(table=SPANS, unit=unit.name, trace_id=name[0], span_id=name[1], cannot_be_read=left.reason)
+                        continue
                     hashes[0].add(name, a)
                     sums["tokens_in"] += a["input_tokens"]
                     sums["tokens_out"] += a["output_tokens"]
@@ -382,13 +434,13 @@ class Verifier:
                                   missing_in="" if a and b else "target" if a else "source", columns=columns)
             stored = self.target.one(
                 "SELECT count() AS n, sum(input_tokens) AS tokens_in, sum(output_tokens) AS tokens_out, sum(cost_usd) AS cost,"
-                f" uniqExact(trace_id) AS traces FROM spans WHERE {unit.where()}"
+                f" uniqExact(trace_id) AS traces FROM spans WHERE {unit.target_where()}"
             )
             failed = self.target.one(
-                f"SELECT count() AS n FROM spans WHERE {unit.where()} AND status IN ({', '.join(map(sql_text, _ERRORS))})"
+                f"SELECT count() AS n FROM spans WHERE {unit.target_where()} AND status IN ({', '.join(map(sql_text, _ERRORS))})"
             )
             v1.checked += 1
-            counts = {"source": mark["n"], "source_read": hashes[0].rows, "target": int(stored["n"]), "target_read": hashes[1].rows}
+            counts = {"source": mark["n"] - (len(self.aside) - aside_before), "source_read": hashes[0].rows, "target": int(stored["n"]), "target_read": hashes[1].rows}
             if len(set(counts.values())) != 1:
                 v1.differ(table=SPANS, unit=unit.name, **counts)
             v2.checked += 1
@@ -405,23 +457,71 @@ class Verifier:
                 self.drifted.append(unit.name)
         v1.checked += 1
         stored = int(self.target.one("SELECT count() AS n FROM spans")["n"])
-        if stored != total:  # Also finds spans of a project or day the source lacks.
-            v1.differ(table=SPANS, unit="all", source=total, target=stored)
+        if stored != total - len(self.aside):  # Also finds spans of a project or day the source lacks.
+            v1.differ(table=SPANS, unit="all", source=total - len(self.aside), target=stored)
+        self._note_aside(SPANS, len(self.aside))
+
+    def _note_aside(self, table: str, count: int) -> None:
+        if count:
+            self.levels["V1"].details.setdefault("quarantined_not_copied", {})[table] = count
 
     def _source_spans(self, table: Table, unit: Unit, superseded: Superseded) -> Iterator[dict[str, Any]]:
+        """The unit without the spans that the copy set aside in this version.
+        What is wrong with a span is no excuse here: only that list is one."""
         dropped, fetch = superseded.reader(), item_reader(self.source)
+        known = self.quarantine.known(SPANS, unit.name) if self.quarantine else set()
         for batch in batches((row for row in read_spans(self.source, table, unit) if not dropped(row)), 500):
-            yield from with_full_content(batch, fetch)
+            read, wrong = [], {}
+
+            def cannot(row: Mapping[str, Any], error: Exception, wrong: dict = wrong) -> None:
+                wrong[row["trace_id"], row["id"]] = reason_of(error, SPAN_COLUMNS)
+
+            for row in batch:
+                if known and span_identity(row) in known:
+                    self.aside.append(row)
+                    continue
+                if isinstance(row, Undecodable):
+                    cannot(row, ValueError("its text is not UTF-8"))
+                read.append(row)
+            whole = {
+                (row["trace_id"], row["id"]): row
+                for row in with_full_content([row for row in read if not isinstance(row, Undecodable)], fetch, cannot)
+            }
+            for row in read:
+                key = row["trace_id"], row["id"]
+                if key in wrong:
+                    row = Unreadable(row)
+                    row.reason = wrong[key]
+                yield whole.get(key, row)
 
     # -- every other table ---------------------------------------------------
 
     def _table(self, spec: Any) -> None:
         v1, v3, v4, v7 = (self.levels[name] for name in ("V1", "V3", "V4", "V7"))
-        reader = TableReader(self.source, spec, self.sources[spec.source], self.targets[spec.target])
+        known = self.quarantine.known(spec.source) if self.quarantine else set()
+        aside = unreadable = 0
+
+        def cannot(raw: Mapping[str, Any], error: Exception) -> None:
+            nonlocal aside, unreadable
+            if row_identity(raw) in known:
+                aside += 1
+                return
+            unreadable += 1
+            v4.differ(table=spec.source, row=reader.ids(raw), cannot_be_read=reader.reason(error))
+
+        def taken() -> Iterator[dict[str, Any]]:
+            nonlocal aside
+            for raw, row in reader.live_rows():
+                if known and row_identity(raw) in known:  # TrajectDB refused it.
+                    aside += 1
+                else:
+                    yield row
+
+        reader = TableReader(self.source, spec, self.sources[spec.source], self.targets[spec.target], bad=cannot)
         columns, read, wrong = reader.target.columns, 0, 0
         vector = VECTOR_COLUMNS.get(spec.target, "vector") if spec.source in VECTORS else ""
         tenant = TENANT_COLUMNS.get(spec.target, "organization_id")
-        for batch in batches(reader.live(), 500):
+        for batch in batches(taken(), 500):
             stored = reader.lookup(self.target, batch)
             for row in batch:
                 read += 1
@@ -443,29 +543,29 @@ class Verifier:
         live = " WHERE is_deleted = 0" if "is_deleted" in columns else ""
         count = "count()"
         if spec.merged:  # Its rows are partial: one key can have several.
-            count = "uniqExact(" + ", ".join(f"`{name}`" for name in reader.target.key) + ")"
+            # One tuple: of several arguments TrajectDB counts the first and
+            # says nothing of the others.
+            count = "uniqExact((" + ", ".join(f"`{name}`" for name in reader.target.key) + "))"
         there = int(self.target.one(f"SELECT {count} AS n FROM {sql_name(spec.target)}{reader.target.final}{live}")["n"])
         # Counted by the source itself as well, in case the reader lost a row.
         flag = f" WHERE `{reader.table.deleted}` = 0" if reader.table.deleted else ""
-        raw = int(self.source.one(f"SELECT count() AS n FROM {sql_name(spec.source)}{reader.table.final}{flag}")["n"]) - reader.same_key
+        raw = int(self.source.one(f"SELECT count() AS n FROM {sql_name(spec.source)}{reader.table.final}{flag}")["n"]) - reader.same_key - aside
         v1.checked += 1
-        if not raw == there == read:
-            v1.differ(table=spec.source, source=raw, source_read=read, target=there)
+        if not raw == there == read + unreadable:
+            v1.differ(table=spec.source, source=raw, source_read=read + unreadable, target=there)
+        self._note_aside(spec.source, aside)
         v3.checked += read
         v4.checked += read
-        if wrong:
-            v3.differ(table=spec.source, rows=wrong)
+        if wrong or unreadable:
+            v3.differ(table=spec.source, rows=wrong + unreadable)
         self.compared[spec.source] = read
 
     def _left_over(self) -> None:
         """A target table whose source has no rows must be empty as well."""
         v1, copied = self.levels["V1"], {spec.target for spec in self.plan.copied}
-        from .routing import ROUTING_MAP
-        from .tables import spec_for
-
         for name in ROUTING_MAP:
             spec = spec_for(name)
-            if spec is None or spec.source == SPANS or spec.target in copied or name in self.plan.accepted_loss:
+            if spec is None or spec.source == SPANS or spec.target in copied or name in self.plan.accepted_loss or name in self.plan.rebuilt:
                 continue
             table = self.targets.get(spec.target)
             if table is None or table.engine in ("View", "NativeRollup", "Dictionary"):
@@ -487,6 +587,7 @@ class Verifier:
         if not self.compared.get(SPANS):
             return
         live = f"{sql_name(SPANS)} FINAL WHERE is_deleted = 0"
+        lost = self._lost_traces(live)
         for name, column, legacy, new in (
             ("spans by model", "model", f"SELECT model AS k, count() AS n, sum(prompt_tokens) AS a, sum(completion_tokens) AS b FROM {live} GROUP BY k ORDER BY k",
              "SELECT model AS k, count() AS n, sum(input_tokens) AS a, sum(output_tokens) AS b FROM spans GROUP BY model ORDER BY model"),
@@ -496,18 +597,38 @@ class Verifier:
              "SELECT project_id AS k, count() AS n, uniqExact(trace_id) AS a FROM spans GROUP BY project_id ORDER BY project_id"),
         ):
             answers = [
-                {str(row["k"] or ""): tuple(int(row.get(c) or 0) for c in ("n", "a", "b")) for row in store.query(sql)}
-                for store, sql in ((self.source, legacy), (self.target, new))
+                {str(row["k"] or ""): tuple(int(row.get(c) or 0) for c in ("n", "a", "b")) for row in found}
+                for found in (self.source.query(legacy, tolerant=True), self.target.query(new))
             ]
-            for row in self.superseded.rows:  # Its trace stays, with the newest copy.
-                group = row[column] or ("UNSET" if column == "status" else "")
+            # The trace of a superseded copy stays, with the newest one.
+            for row in (*self.superseded.rows, *self.aside):
+                group = row.get(column) or ("UNSET" if column == "status" else "")
                 n, a, b = answers[0][group]
                 tokens = (int(row["prompt_tokens"]), int(row["completion_tokens"])) if column == "model" else (0, 0)
                 answers[0][group] = (n - 1, a - tokens[0], b - tokens[1])
+            if column == "project_id":
+                for project in lost:
+                    n, a, b = answers[0][project]
+                    answers[0][project] = (n, a - 1, b)
             answers[0] = {group: counts for group, counts in answers[0].items() if counts[0]}
             level.checked += 1
             if answers[0] != answers[1]:
                 level.differ(question=name, groups=sorted(k for k in answers[0].keys() | answers[1].keys() if answers[0].get(k) != answers[1].get(k))[:5])
+
+    def _lost_traces(self, live: str) -> list[str]:
+        """The project of each trace that has no span left, because all of its
+        spans were set aside."""
+        gone: dict[tuple[str, str], set[str]] = {}
+        for row in self.aside:
+            gone.setdefault((row["project_id"], row["trace_id"]), set()).add(row["id"])
+        lost = []
+        for part in batches(gone, 500):
+            listed = ", ".join(sorted({sql_text(trace) for _, trace in part}))
+            spans: dict[tuple[str, str], set[str]] = {}
+            for row in self.source.query(f"SELECT DISTINCT toString(project_id) AS project, trace_id, id FROM {live} AND trace_id IN ({listed})", tolerant=True):
+                spans.setdefault((row["project"], row["trace_id"]), set()).add(row["id"])
+            lost += [project for project, trace in part if spans.get((project, trace), set()) <= gone[project, trace]]
+        return lost
 
     def _mirror(self) -> None:
         level = self.levels["V6"]
@@ -517,10 +638,19 @@ class Verifier:
         if self.mirror_parity is None:
             level.not_run = "PostgreSQL is not configured (TRAJECTDB_PG_DSN); --skip-postgres=REASON states that it is migrated apart"
             return
-        same, details = self.mirror_parity()
-        level.checked, level.details = 1, details
-        if not same:
-            level.differ(reason="pg-mirror --verify-parity-deep found differences")
+        try:
+            same, details = self.mirror_parity()
+        except (AdapterError, PostgresError, OSError, ValueError) as exc:
+            level.error = f"PostgreSQL and its mirror were not compared: {exc}"
+            return
+        level.details = details
+        level.checked = 1 if same else len(details.get("different", ()))
+        if tables := [found["table"] for found in details.get("different", ())]:
+            level.differ(reason="PostgreSQL and its mirror differ", tables=tables)
+        if unchecked := details.get("not_checked"):
+            level.error = f"not compared to the end, which says nothing about the rows: {', '.join(sorted(unchecked))}"
+        elif not same and not tables:
+            level.error = "the comparison did not finish"
 
     def _vectors(self) -> None:
         """Exact nearest neighbours of stored vectors inside their tenant."""
@@ -531,11 +661,13 @@ class Verifier:
             if spec.source not in VECTORS or column not in table.columns:
                 continue
             tenant = TENANT_COLUMNS.get(spec.target, "organization_id")
-            reader = TableReader(self.source, spec, self.sources[spec.source], table)
+            # Rows that cannot be read are V1's and V4's to report.
+            reader = TableReader(self.source, spec, self.sources[spec.source], table, bad=lambda raw, error: None)
             if self.sources[spec.source].rows > 200_000:
                 level.details[spec.source] = "too many vectors for an exact search here; their bytes are compared"
                 continue
-            rows = [row for row in reader.live() if row.get(column)]
+            known = self.quarantine.known(spec.source) if self.quarantine else set()
+            rows = [row for raw, row in reader.live_rows() if row.get(column) and not (known and row_identity(raw) in known)]
             step = max(len(rows) // self.vector_queries, 1)
             for query in rows[::step][: self.vector_queries]:
                 near = sorted(
@@ -567,4 +699,4 @@ def _cosine_distance(a: Iterable[float], b: Iterable[float]) -> float:
     return 1.0 - math.fsum(x * y for x, y in zip(a, b)) / size if size else 1.0
 
 
-__all__ = ["DRIFT", "LEVELS", "NOT_RUN", "PASS", "SKIPPED", "Level", "Verification", "Verifier", "canonical", "source_span", "target_span"]
+__all__ = ["DRIFT", "ERROR", "LEVELS", "NOT_RUN", "PASS", "SKIPPED", "Level", "Verification", "Verifier", "canonical", "source_span", "target_span"]

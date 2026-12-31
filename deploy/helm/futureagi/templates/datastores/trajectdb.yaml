@@ -110,7 +110,7 @@ spec:
             - --health-bind
             - 0.0.0.0:8081
             - --max-query-memory-mb
-            - {{ $v.bundled.maxQueryMemoryMb | default 2048 | quote }}
+            - {{ $v.bundled.maxQueryMemoryMb | default 512 | quote }}
             {{- if not $v.bundled.tls.enabled }}
             - --allow-insecure-bind
             {{- else }}
@@ -118,9 +118,9 @@ spec:
             - /run/trajectdb/tls/tls.crt
             - --tls-key
             - /run/trajectdb/tls/tls.key
-            {{- if $v.bundled.tls.clientCaKey }}
+            {{- if $v.bundled.tls.clientAuth.enabled }}
             - --tls-client-ca
-            - /run/trajectdb/tls/ca.crt
+            - /run/trajectdb/tls-client-ca/ca.crt
             {{- end }}
             {{- end }}
             {{- if $v.bundled.auth.enabled }}
@@ -151,7 +151,8 @@ spec:
             - name: health
               containerPort: 8081
           readinessProbe:
-            httpGet: {path: /readyz, port: health}
+            exec:
+              command: ["sh", "-c", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
@@ -175,12 +176,89 @@ spec:
               mountPath: /run/trajectdb/tls
               readOnly: true
             {{- end }}
+            {{- if $v.bundled.tls.clientAuth.enabled }}
+            - name: tls-client-ca
+              mountPath: /run/trajectdb/tls-client-ca
+              readOnly: true
+            {{- end }}
             {{- if $v.bundled.auth.enabled }}
             - name: auth
               mountPath: /run/trajectdb/auth
               readOnly: true
             {{- end }}
-      {{- if or $v.bundled.tls.enabled $v.bundled.auth.enabled }}
+        # A crash leaves lww_unreconciled until the spans table has been
+        # compacted. Keep the pod unready while this helper waits for the
+        # local server and performs the repair with the administrator key.
+        - name: trajectdb-reconcile
+          image: {{ include "futureagi.image" (dict "root" . "image" $v.bundled.image) }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $v.bundled.image) }}
+          command: ["sh", "-c"]
+          args:
+            - |
+              set -eu
+              while true; do
+                if [ ! -e /data/lww_unreconciled ]; then
+                  sleep 5
+                  continue
+                fi
+                until trajectdb healthcheck --url http://127.0.0.1:8081/healthz; do
+                  sleep 2
+                done
+                key="${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:-}}"
+                if [ -z "$key" ] && [ -r /run/trajectdb/auth/api-keys ]; then
+                  key="$(sed -n 's/^admin:\([^,[:space:]]*\).*$/\1/p' /run/trajectdb/auth/api-keys | head -n 1)"
+                fi
+                if [ "{{ $v.bundled.tls.enabled }}" = "true" ]; then
+                  if [ -n "$key" ]; then
+                    TRAJECTDB_CA_CERT=/run/trajectdb/tls/ca.crt trajectdb query --timeout-secs 1800 --url https://{{ $name }}:4318 --api-key "$key" --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  else
+                    TRAJECTDB_CA_CERT=/run/trajectdb/tls/ca.crt trajectdb query --timeout-secs 1800 --url https://{{ $name }}:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  fi
+                elif [ -n "$key" ]; then
+                  trajectdb query --timeout-secs 1800 --url http://127.0.0.1:4318 --api-key "$key" --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                else
+                  trajectdb query --timeout-secs 1800 --url http://127.0.0.1:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                fi
+                while [ -e /data/lww_unreconciled ]; do
+                  sleep 5
+                done
+              done
+          {{- if $serverKeys }}
+          env:
+            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_API_KEY") | nindent 12 }}
+            {{- with include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" . "name" "TRAJECTDB_ADMIN_API_KEY") }}
+            {{- . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "readOnly" true "overrides" $v.bundled.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+              readOnly: true
+            {{- if $v.bundled.tls.enabled }}
+            - name: tls
+              mountPath: /run/trajectdb/tls
+              readOnly: true
+            {{- end }}
+            {{- if $v.bundled.auth.enabled }}
+            - name: auth
+              mountPath: /run/trajectdb/auth
+              readOnly: true
+            {{- end }}
+            {{- if $v.bundled.tls.clientAuth.enabled }}
+            - name: tls-client-ca
+              mountPath: /run/trajectdb/tls-client-ca
+              readOnly: true
+            {{- end }}
+      {{- if or $v.bundled.tls.enabled $v.bundled.auth.enabled $v.bundled.tls.clientAuth.enabled }}
       volumes:
         {{- if $v.bundled.tls.enabled }}
         - name: tls
@@ -191,10 +269,8 @@ spec:
                 path: tls.crt
               - key: {{ $v.bundled.tls.keyKey }}
                 path: tls.key
-              {{- if $v.bundled.tls.clientCaKey }}
-              - key: {{ $v.bundled.tls.clientCaKey }}
+              - key: {{ $v.bundled.tls.caKey }}
                 path: ca.crt
-              {{- end }}
         {{- end }}
         {{- if $v.bundled.auth.enabled }}
         - name: auth
@@ -203,6 +279,14 @@ spec:
             items:
               - key: {{ $v.bundled.auth.apiKeysKey }}
                 path: api-keys
+        {{- end }}
+        {{- if $v.bundled.tls.clientAuth.enabled }}
+        - name: tls-client-ca
+          secret:
+            secretName: {{ required "trajectdb.bundled.tls.clientAuth.existingSecret is required when client authentication is enabled" $v.bundled.tls.clientAuth.existingSecret }}
+            items:
+              - key: {{ $v.bundled.tls.clientAuth.caKey }}
+                path: ca.crt
         {{- end }}
       {{- end }}
   volumeClaimTemplates:

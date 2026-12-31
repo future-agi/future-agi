@@ -270,6 +270,9 @@ def test_the_session_eval_log_does_not_show_the_model_an_agent_ran_on(
     engine,
     stub_cost_log,
 ):
+    # The endpoint lists results of evals of the session's own project.
+    agent_eval.project = trace_session.project
+    agent_eval.save(update_fields=["project"])
     eval_log = _evaluate("session", agent_eval, trace_session=trace_session)
     seed_eval_loggers([eval_log])
 

@@ -871,7 +871,7 @@ class TestFailedReadsAreNotEmptyResults:
         ],
     )
     def test_a_refused_read_is_a_retryable_tool_error(
-        self, project, refusing_store,tool, args
+        self, project, refusing_store, tool, args
     ):
         cluster, _ = _make_cluster(project, "S-REFUSED1")
         agent = _make_agent(cluster, project)
@@ -886,7 +886,7 @@ class TestFailedReadsAreNotEmptyResults:
 
     @pytest.mark.parametrize("source", [ClusterSource.SCANNER, ClusterSource.EVAL])
     def test_the_manifest_does_not_report_an_unknown_span_count_as_zero(
-        self, project, refusing_store,source
+        self, project, refusing_store, source
     ):
         cluster, trace_ids = _make_cluster(project, "S-MANIFEST", source=source)
         agent = _make_agent(cluster, project)

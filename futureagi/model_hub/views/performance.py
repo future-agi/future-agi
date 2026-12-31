@@ -29,7 +29,6 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
-
 # A model's performance was computed from its logged events, a store that is retired.
 # The metrics, properties and tags are in Postgres and are still listed; the charts,
 # rows and export check the request as before and answer that there are none.

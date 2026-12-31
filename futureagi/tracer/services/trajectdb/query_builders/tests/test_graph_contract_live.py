@@ -84,17 +84,19 @@ def test_a_system_metric_is_drawn_beside_the_trace_and_the_span_list(db):
         assert found["metric_name"] == metric
         return points(found)
 
-    # Nine spans on the first day and one on the second.
-    assert graph("traffic") == [(9, 9), (1, 1)]
+    # Five traces of nine spans on the first day and one of one on the second. The
+    # bars count what the list beside the chart lists, the rate is of the spans.
+    assert graph("traffic") == [(5, 5), (1, 1)]
+    assert graph("traffic", observed="span") == [(9, 9), (1, 1)]
     assert graph("tokens")[1] == (4, 1)
-    assert graph("error_rate")[0] == (pytest.approx(200 / 9), 9)
+    assert graph("error_rate")[0] == (pytest.approx(200 / 9), 5)
     assert graph("nothing") == graph("latency")
-    assert graph("time_to_first_token") == [(None, 9), (None, 1)]
+    assert graph("time_to_first_token") == [(None, 5), (None, 1)]
     # A trace list with one of her spans shows the trace, the span list the span.
     pro = only("Plan", "equals", "pro", col_type="SPAN_ATTRIBUTE", filter_type="text")
-    assert graph("traffic", pro) == [(3, 3), (0, 0)]
+    assert graph("traffic", pro) == [(1, 1), (0, 0)]
     assert graph("traffic", pro, observed="span") == [(1, 1), (0, 0)]
-    assert graph("tokens", pro) == [(2020, 3), (0, 0)]
+    assert graph("tokens", pro) == [(2020, 1), (0, 0)]
     assert graph("tokens", pro, observed="span") == [(0, 1), (0, 0)]
     charts = graph_dispatch.fetch_all_system_metrics_ch(**common(db))
     assert [point["value"] for point in charts["tokens"]] == [4034, 4]
@@ -113,17 +115,18 @@ def test_the_default_charts_leave_simulations_out(db):
         span("sim-other", "real", "root", span_attributes=mark, **call),
     ])
 
-    def spans(*filters):
+    def drawn(*filters):
+        """The spans, and the traces (calls) the chart's bars count: two spans each."""
         [row] = read(db, TimeSeriesQueryBuilder(uid("sim"), [DAY, *filters]).build()) or [{"traffic_count": 0}]
-        drawn = graph_dispatch.fetch_system_metric_graph_ch(analytics=TrajectDbQueryService(db), project_id=uid("sim"), filters=[DAY, *filters], interval="day", metric_id="traffic")
-        return row["traffic_count"], drawn["data"][0]["value"]
+        chart = graph_dispatch.fetch_system_metric_graph_ch(analytics=TrajectDbQueryService(db), project_id=uid("sim"), filters=[DAY, *filters], interval="day", metric_id="traffic")
+        return row["traffic_count"], chart["data"][0]["value"]
 
     helpers = trace_view_helpers
-    assert spans() == (6, 6)
-    assert spans(helpers.TRACE_SIMULATION_EXCLUSION_FILTER) == (2, 2)
-    assert spans(helpers.TRACE_SIMULATION_ONLY_FILTER) == (4, 4)
-    assert spans(helpers.VOICE_CALL_SIMULATOR_EXCLUSION_FILTER) == (4, 4)
-    assert spans(helpers.VOICE_CALL_SIMULATOR_ONLY_FILTER) == (2, 2)
+    assert drawn() == (6, 3)
+    assert drawn(helpers.TRACE_SIMULATION_EXCLUSION_FILTER) == (2, 1)
+    assert drawn(helpers.TRACE_SIMULATION_ONLY_FILTER) == (4, 2)
+    assert drawn(helpers.VOICE_CALL_SIMULATOR_EXCLUSION_FILTER) == (4, 2)
+    assert drawn(helpers.VOICE_CALL_SIMULATOR_ONLY_FILTER) == (2, 1)
 
 
 def test_the_voice_filters_are_the_call_lists_own():

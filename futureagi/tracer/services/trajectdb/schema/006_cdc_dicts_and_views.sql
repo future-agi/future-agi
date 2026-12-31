@@ -83,6 +83,19 @@ CREATE TABLE IF NOT EXISTS pg_model_hub_cell (
     column_id Nullable(String), row_id Nullable(String), value Nullable(String), status Nullable(String)
 ) ENGINE = ReplacingMergeTree(_peerdb_version, _peerdb_is_deleted) ORDER BY (id)
 SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+-- Which cells a dataset has. The cells are ordered by id, so one dataset would be read
+-- from the whole table, and past some 100,000 cells that needs more memory than a query may
+-- use. Their own order cannot start with the dataset: a DELETE that the mirror gets names
+-- only the id, and a cell that moves would be there twice. So this is a hint and not the
+-- truth: it keeps the ids of deleted and moved cells. Read the cells by these ids and
+-- compare their `dataset_id` again. It is filled as the mirror writes; the cells of a store
+-- from before come in when the mirror copies the table again (--rebootstrap).
+CREATE TABLE IF NOT EXISTS dataset_cell_ids (
+    dataset_id String, id String, _peerdb_version Int64 DEFAULT 0
+) ENGINE = ReplacingMergeTree(_peerdb_version) ORDER BY (dataset_id, id)
+SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+CREATE MATERIALIZED VIEW IF NOT EXISTS dataset_cell_ids_feed TO dataset_cell_ids AS
+SELECT ifNull(dataset_id, '') AS dataset_id, id, _peerdb_version FROM pg_model_hub_cell;
 
 CREATE TABLE IF NOT EXISTS pg_model_hub_promptversion (
     id String, _peerdb_version Int64 DEFAULT 0, _peerdb_is_deleted Int64 DEFAULT 0,
@@ -164,23 +177,51 @@ CREATE TABLE IF NOT EXISTS pg_simulate_run_test (
 ) ENGINE = ReplacingMergeTree(_peerdb_version, _peerdb_is_deleted) ORDER BY (id)
 SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
 
+-- The only mirrored table whose id is a number. As text it never equals the key
+-- PostgreSQL has, and the mirror's deep parity check reports every row as drift.
 CREATE TABLE IF NOT EXISTS pg_usage_apicalllog (
-    id String, _peerdb_version Int64 DEFAULT 0, _peerdb_is_deleted Int64 DEFAULT 0,
+    id Int64, _peerdb_version Int64 DEFAULT 0, _peerdb_is_deleted Int64 DEFAULT 0,
     _peerdb_synced_at String DEFAULT '', created_at Nullable(String), updated_at Nullable(String),
     deleted Nullable(Bool), deleted_at Nullable(String), log_id Nullable(String),
-    organization_id Nullable(String), workspace_id Nullable(String), api_call_type_id Nullable(String),
+    organization_id Nullable(String), workspace_id Nullable(String), api_call_type_id Nullable(Int64),
     status Nullable(String), source Nullable(String), source_id Nullable(String),
     config String DEFAULT '{}'
 ) ENGINE = ReplacingMergeTree(_peerdb_version, _peerdb_is_deleted) ORDER BY (id)
 SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
 ALTER TABLE pg_usage_apicalllog ADD COLUMN IF NOT EXISTS config String DEFAULT '{}';
+ALTER TABLE pg_usage_apicalllog MODIFY COLUMN id Int64;
+ALTER TABLE pg_usage_apicalllog MODIFY COLUMN api_call_type_id Nullable(Int64);
 
--- A row the application soft-deleted is an ordinary row with `deleted` set.
-CREATE VIEW IF NOT EXISTS dataset_cells AS
+-- A row the application soft-deleted is an ordinary row with `deleted` set, and a
+-- hard-deleted row has `_peerdb_is_deleted = 1` (hidden from mirrored table reads).
+-- Deleting a dataset, column, or row in PostgreSQL does not always leave a visible
+-- parent tombstone row after upgrade, so `dataset_cells` fails closed by requiring
+-- live dataset, column, and row parents in the mirrored tables. REPLACE, because an
+-- upgraded store may have an earlier definition of the view.
+CREATE OR REPLACE VIEW dataset_cells AS
 SELECT
-    id, dataset_id, column_id, row_id, value, status, created_at, updated_at
-FROM pg_model_hub_cell
-WHERE NOT ifNull(deleted, false);
+    c.id AS id,
+    c.dataset_id AS dataset_id,
+    c.column_id AS column_id,
+    c.row_id AS row_id,
+    c.value AS value,
+    c.status AS status,
+    c.created_at AS created_at,
+    c.updated_at AS updated_at
+FROM pg_model_hub_cell AS c
+INNER JOIN (
+    SELECT id FROM pg_model_hub_dataset
+    WHERE NOT ifNull(deleted, false) AND _peerdb_is_deleted = 0
+) AS d ON d.id = c.dataset_id
+INNER JOIN (
+    SELECT id FROM pg_model_hub_column
+    WHERE NOT ifNull(deleted, false) AND _peerdb_is_deleted = 0
+) AS k ON k.id = c.column_id
+INNER JOIN (
+    SELECT id FROM pg_model_hub_row
+    WHERE NOT ifNull(deleted, false) AND _peerdb_is_deleted = 0
+) AS r ON r.id = c.row_id
+WHERE NOT ifNull(c.deleted, false) AND c._peerdb_is_deleted = 0;
 
 CREATE VIEW IF NOT EXISTS simulate_calls AS
 SELECT

@@ -304,7 +304,8 @@ class _TraceStore:
                     "ev_trace_id": trace_id,
                     "ev_resource_mark": int(trace_id in self.resource_marked),
                 }
-                for project_id, trace_id in params["ev_pairs"]
+                for project_id in params["ev_key_projects"]
+                for trace_id in params["ev_key_traces"]
                 if self.evidence.get(trace_id)
             ]
         return evidence_execute_for(self.evidence)(sql, params, settings, timeout_ms)

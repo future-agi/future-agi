@@ -5,6 +5,7 @@ the Temporal integration sync activities to persist Langfuse-format
 traces into the FutureAGI database.
 """
 
+import dataclasses
 from datetime import datetime
 from typing import cast
 
@@ -1207,6 +1208,15 @@ def upsert_langfuse_trace(
             )
             scores_count += 1
 
+    span_starts = [
+        row["start_time"] for row in span_rows if row.get("start_time") is not None
+    ]
+    dim_first_seen = min(span_starts) if span_starts else None
+    if dim_first_seen is not None:
+        if ch_end_user is not None:
+            ch_end_user = dataclasses.replace(ch_end_user, first_seen=dim_first_seen)
+        if ch_session is not None:
+            ch_session = dataclasses.replace(ch_session, first_seen=dim_first_seen)
     store_spans_on_commit(span_rows, previous=previous_span_rows)
     # Also when no span changed: the name is promoted from a root span here.
     store_traces_on_commit([trace.id])

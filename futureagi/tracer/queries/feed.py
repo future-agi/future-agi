@@ -69,12 +69,12 @@ from tracer.services.grouping.human_edits import (
     edit_grouping_issue,
     is_grouping_issue,
 )
+from tracer.services.simulation_recordings import trace_evidence_key
 from tracer.services.trajectdb.span_reader import (
     TrajectDbSpan,
     get_reader,
     merge_span_attributes,
 )
-from tracer.services.simulation_recordings import trace_evidence_key
 from tracer.types.feed_types import (
     CoOccurringIssue,
     DeepAnalysisDispatchResponse,
@@ -527,32 +527,43 @@ def _fetch_users_affected_batch(
     """
     if session_traces is None:
         session_traces = _member_session_traces(members)
-    trace_to_clusters: dict[str, set[str]] = defaultdict(set)
-    project_ids: set[str] = set()
+    # TrajectDB reader methods return trace-id keyed mappings. Keep the
+    # project in the key at every stage so equal client-chosen trace IDs from
+    # different tenants cannot share users or clusters.
+    trace_to_clusters: dict[tuple[str, str], set[str]] = defaultdict(set)
+    trace_ids_by_project: dict[str, set[str]] = defaultdict(set)
     for trace_pk, session_pk, cluster_pk, project_pk in members:
         cid = str(cluster_pk)
         pid = str(project_pk)
-        project_ids.add(pid)
         if trace_pk:
-            trace_to_clusters[str(trace_pk)].add(cid)
+            key = (pid, str(trace_pk))
+            trace_to_clusters[key].add(cid)
+            trace_ids_by_project[pid].add(str(trace_pk))
         elif session_pk:
             for tid in session_traces[pid].get(str(session_pk), []):
-                trace_to_clusters[tid].add(cid)
+                key = (pid, str(tid))
+                trace_to_clusters[key].add(cid)
+                trace_ids_by_project[pid].add(str(tid))
 
     if not trace_to_clusters:
         return {}
 
     # DISTINCT pushed into TrajectDB — only user-ids come back, never span payloads.
+    users_by_trace: dict[tuple[str, str], set[str]] = {}
     with get_reader() as reader:
-        users_by_trace = reader.distinct_end_users_by_trace_ids(
-            list(trace_to_clusters.keys()), list(project_ids) or None
-        )
+        for pid, trace_ids in trace_ids_by_project.items():
+            rows = reader.distinct_end_users_by_trace_ids(
+                list(trace_ids), [pid]
+            )
+            users_by_trace.update(
+                {(pid, str(tid)): users for tid, users in rows.items()}
+            )
 
     # Distinct end_user_id per cluster_id — a trace contributes its users to
     # every cluster it is in (fan-out matches the legacy SQL join).
     users_by_cluster: dict[str, set] = {}
-    for tid, users in users_by_trace.items():
-        for cid in trace_to_clusters.get(tid, ()):
+    for key, users in users_by_trace.items():
+        for cid in trace_to_clusters.get(key, ()):
             users_by_cluster.setdefault(cid, set()).update(users)
 
     return {cid: len(users) for cid, users in users_by_cluster.items() if users}
@@ -568,19 +579,26 @@ def _fetch_sessions_batch(members: Collection[_MemberKey]) -> dict:
     """
     # Trace members (no junction session) get their session from TrajectDB in one batch,
     # scoped to the members' tenants.
-    trace_ids = {str(tid) for tid, sid, _cid, _pid in members if tid and not sid}
-    project_ids = {str(pid) for _tid, _sid, _cid, pid in members if pid}
-    ch_sessions: dict[str, str | None] = {}
-    if trace_ids:
+    trace_ids_by_project: dict[str, set[str]] = defaultdict(set)
+    for tid, sid, _cid, pid in members:
+        if tid and not sid:
+            trace_ids_by_project[str(pid)].add(str(tid))
+    ch_sessions: dict[tuple[str, str], str | None] = {}
+    if trace_ids_by_project:
         with get_reader() as reader:
-            ch_sessions = reader.trace_session_ids_by_trace_ids(
-                list(trace_ids), list(project_ids) or None
-            )
+            for pid, trace_ids in trace_ids_by_project.items():
+                rows = reader.trace_session_ids_by_trace_ids(list(trace_ids), [pid])
+                ch_sessions.update(
+                    {(pid, str(tid)): session_id for tid, session_id in rows.items()}
+                )
 
     sessions_by_cluster: dict[str, set] = {}
     for tid, sid, cluster_pk, _pid in members:
         cid = str(cluster_pk)
-        session_id = str(sid) if sid else (ch_sessions.get(str(tid)) if tid else None)
+        pid = str(_pid)
+        session_id = str(sid) if sid else (
+            ch_sessions.get((pid, str(tid))) if tid else None
+        )
         if session_id:
             sessions_by_cluster.setdefault(cid, set()).add(session_id)
 

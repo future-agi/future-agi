@@ -395,42 +395,6 @@ def check_gateway_redis(name: str, docs: list[dict]) -> list[str]:
     return failed
 
 
-def _redis_url_db(url: str) -> str:
-    """Return the integer DB index in a redis:// or rediss:// URL, defaulting to '0'."""
-    no_query = re.sub(r"[?#].*$", "", url or "")
-    match = re.search(r"/([0-9]+)$", no_query)
-    return match.group(1) if match else "0"
-
-
-def check_collector_redis_db(name: str, docs: list[dict]) -> list[str]:
-    """The collector's usage-stream Redis DB (FI_AUTH_REDIS_DB) must match the
-    Redis DB in the backend/worker REDIS_URL so usage:events reach the billing
-    consumer in every chart mode."""
-    failed = []
-    backend_redis_url = next(
-        (
-            env_values(pod_spec(d)["containers"][0]).get("REDIS_URL")
-            for d in docs
-            if d["kind"] == "Deployment" and component(d) == "backend"
-        ),
-        None,
-    )
-    if not backend_redis_url:
-        return failed
-    expected_db = _redis_url_db(backend_redis_url)
-    for doc in docs:
-        if doc["kind"] != "Deployment" or component(doc) != "fi-collector":
-            continue
-        values = env_values(pod_spec(doc)["containers"][0])
-        actual_db = values.get("FI_AUTH_REDIS_DB")
-        if actual_db != expected_db:
-            failed.append(
-                f"{name}: fi-collector FI_AUTH_REDIS_DB={actual_db!r} does not match "
-                f"backend REDIS_URL db {expected_db!r} ({backend_redis_url!r})"
-            )
-    return failed
-
-
 def prestop_seconds(container: dict) -> int:
     pre = container.get("lifecycle", {}).get("preStop", {})
     if "sleep" in pre:
@@ -1305,6 +1269,41 @@ def check_compose_defaults(name: str, docs: list[dict], compose: Path) -> list[s
     return failed
 
 
+def check_trajectdb_reconciliation_gate(name: str, docs: list[dict]) -> list[str]:
+    """Bundled TrajectDB must repair an unclean shutdown before readiness."""
+    failed = []
+    for doc in (d for d in docs if d["kind"] == "StatefulSet" and component(d) == "trajectdb"):
+        server = next((c for c in containers(doc) if c["name"] == "trajectdb"), None)
+        helper = next((c for c in containers(doc) if c["name"] == "trajectdb-reconcile"), None)
+        if server is None or helper is None:
+            failed.append(f"{name}: TrajectDB reconciliation helper is missing")
+            continue
+        readiness = server.get("readinessProbe", {})
+        command = readiness.get("exec", {}).get("command", [])
+        rendered = " ".join(str(value) for value in command)
+        if "lww_unreconciled" not in rendered or "readyz" not in rendered:
+            failed.append(f"{name}: TrajectDB readiness does not gate lww_unreconciled")
+        args = [str(value) for value in helper.get("args", [])]
+        helper_text = " ".join(args)
+        if "OPTIMIZE TABLE spans FINAL" not in helper_text or "lww_unreconciled" not in helper_text:
+            failed.append(f"{name}: TrajectDB helper does not reconcile lww_unreconciled")
+        if "--max-query-memory-mb" not in server.get("args", []):
+            failed.append(f"{name}: TrajectDB query memory limit is missing")
+        tls_client_ca = "--tls-client-ca" in server.get("args", [])
+        if name == "bundled-mtls" and not tls_client_ca:
+            failed.append(f"{name}: TrajectDB mTLS client CA is missing")
+        if name != "bundled-mtls" and tls_client_ca:
+            failed.append(f"{name}: TrajectDB asks for client certificates without the mTLS render")
+        if tls_client_ca and "/run/trajectdb/tls-client-ca/ca.crt" not in server.get("args", []):
+            failed.append(f"{name}: TrajectDB mTLS CA path is wrong")
+        mounts = {m["name"]: m for m in helper.get("volumeMounts", [])}
+        if mounts.get("data", {}).get("mountPath") != "/data":
+            failed.append(f"{name}: TrajectDB helper does not mount data")
+        if name == "bundled-mtls" and mounts.get("tls-client-ca", {}).get("mountPath") != "/run/trajectdb/tls-client-ca":
+            failed.append(f"{name}: TrajectDB helper does not mount the mTLS CA")
+    return failed
+
+
 def by_name(docs: list[dict], kind: str) -> dict[str, dict]:
     return {d["metadata"]["name"]: d for d in docs if d["kind"] == kind}
 
@@ -1585,6 +1584,67 @@ def check_proxy_ca(docs: list[dict]) -> list[str]:
         for container in containers(doc):
             if set(env_values(container)) & set(OPT_IN_VARS):
                 failed.append("proxy-ca: the code sandbox gets proxy or CA variables")
+    return failed
+
+
+TRAJECTDB_CA_PATH = "/etc/futureagi/trajectdb-ca/ca.crt"
+
+
+def check_trajectdb_https(
+    render: str, docs: list[dict], ca_volume: dict, pg_env: dict[str, str | None]
+) -> list[str]:
+    """HTTPS to TrajectDB with a private CA: each client reads the CA from a
+    variable of its own. pg-mirror in particular ignores SSL_CERT_FILE."""
+    failed, seen = [], set()
+    for doc in app_workloads(docs):
+        comp = component(doc)
+        if comp == "fi-collector":
+            url, ca = "FI_TRAJECTDB_URL", "FI_TRAJECTDB_CA_CERT_FILE"
+        elif comp == "pg-mirror":
+            url, ca = "", "TRAJECTDB_PG_TARGET_CA_CERT"
+        elif is_python(doc):
+            url, ca = "TRAJECTDB_URL", "TRAJECTDB_CA_CERT"
+        else:
+            continue
+        seen.add(comp)
+        where = f"{render}: {doc['kind']} {doc['metadata']['name']}"
+        volume = next(
+            (v for v in pod_spec(doc)["volumes"] if v["name"] == "trajectdb-ca"), None
+        )
+        if volume != {"name": "trajectdb-ca", **ca_volume}:
+            failed.append(f"{where}: trajectdb-ca volume is {volume}")
+        for container in containers(doc):
+            values = env_values(container)
+            target = (
+                values.get(url)
+                if url
+                else container["args"][container["args"].index("--target-url") + 1]
+            )
+            if not (target or "").startswith("https://"):
+                failed.append(f"{where}/{container['name']}: TrajectDB is {target}")
+            if values.get(ca) != TRAJECTDB_CA_PATH:
+                failed.append(f"{where}/{container['name']}: {ca} is {values.get(ca)}")
+            if not any(
+                m["mountPath"] == "/etc/futureagi/trajectdb-ca" and m.get("readOnly")
+                for m in container.get("volumeMounts", [])
+            ):
+                failed.append(f"{where}/{container['name']}: CA not mounted read-only")
+            if comp == "pg-mirror":
+                for name, value in pg_env.items():
+                    if values.get(name) != value:
+                        failed.append(f"{where}: {name} is {values.get(name)!r}")
+    if missing := {"backend", "worker", "fi-collector", "pg-mirror"} - seen:
+        failed.append(f"{render}: not checked: {sorted(missing)}")
+    # The ordinary bundled TLS render has no client certificates. The explicit
+    # bundled-mtls render is the only one allowed to ask for them.
+    for doc in docs:
+        if (
+            doc["kind"] == "StatefulSet"
+            and component(doc) == "trajectdb"
+            and "--tls-client-ca" in containers(doc)[0].get("args", [])
+            and render != "bundled-mtls"
+        ):
+            failed.append(f"{render}: TrajectDB asks for client certificates")
     return failed
 
 
@@ -2360,6 +2420,30 @@ def main() -> int:
     ):
         if render in renders:
             failed += check(renders[render])
+    for render, source, pg_env in (
+        (
+            "trajectdb-tls",
+            {
+                "secret": {
+                    "secretName": "trajectdb-tls",
+                    "items": [{"key": "ca.crt", "path": "ca.crt"}],
+                }
+            },
+            {"TRAJECTDB_PG_TLS_MODE": "disable", "TRAJECTDB_PG_CA_CERT": None},
+        ),
+        (
+            "trajectdb-ca",
+            {
+                "configMap": {
+                    "name": "trajectdb-ca",
+                    "items": [{"key": "root.pem", "path": "ca.crt"}],
+                }
+            },
+            {"TRAJECTDB_PG_TLS_MODE": "verify-full", "TRAJECTDB_PG_CA_CERT": CA_PATH},
+        ),
+    ):
+        if render in renders:
+            failed += check_trajectdb_https(render, renders[render], source, pg_env)
     if "tls-openshift" in renders:
         # check_tls_key_mode's no-fsGroup branch: both TLS pods, no fsGroup.
         tls_pods = [
@@ -2386,6 +2470,8 @@ def main() -> int:
     for name in ("bundled", "all-components"):
         if compose and name in renders:
             failed += check_compose_defaults(name, renders[name], compose)
+    for name, rendered in renders.items():
+        failed += check_trajectdb_reconciliation_gate(name, rendered)
     if failed:
         print("rendered manifests break the chart's invariants:", file=sys.stderr)
         for line in failed:

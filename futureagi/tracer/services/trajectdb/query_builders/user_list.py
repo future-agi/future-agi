@@ -9,9 +9,21 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from .base import BaseQueryBuilder, SPAN_TABLE, USER_TABLE, _column_id, _filter_config, _operator
+from .base import (
+    SPAN_TABLE,
+    USER_TABLE,
+    BaseQueryBuilder,
+    _column_id,
+    _filter_config,
+    _operator,
+)
 from .evals import EVAL_TABLE, evals_of_configs_sql, id_list
-from .filters import TrajectDbFilterCompiler, UnknownFilterColumnError, normalize_filter_op, span_filters
+from .filters import (
+    TrajectDbFilterCompiler,
+    UnknownFilterColumnError,
+    normalize_filter_op,
+    span_filters,
+)
 from .merged_ids import (
     NIL_ID,
     SESSION_REMAP,
@@ -115,6 +127,8 @@ class UserListQueryBuilder(BaseQueryBuilder):
         scope, owned, matching = self.span_scope(params), self._owned(params), span_filters(spans, params)
         ctes = user_usage_ctes(scope, owned, matching, "toStartOfDay(start_ns)")
         users_map, sessions_map = (survivor_map_sql(table, project) for table in (USER_REMAP, SESSION_REMAP))
+        # A CTE is read again wherever it is named, so what takes no usage back asks
+        # ``facts`` and not ``used``.
         return f"""WITH {ctes}, by_trace AS (
             SELECT ifNull(users.survivor, used.owner) AS k, used.trace_id AS trace_id,
                 max(greatest(ifNull(used.last_end_ns, used.last_start_ns), used.last_start_ns)) AS trace_end,
@@ -136,33 +150,37 @@ class UserListQueryBuilder(BaseQueryBuilder):
                 countIf(trace_errors > 0) AS num_traces_with_errors
             FROM by_trace GROUP BY k
         ), timed AS (
-            SELECT user_id AS owner, trace_id, span_id, start_ns, duration_ms
+            SELECT user_id AS owner, trace_id, start_ns, duration_ms
             FROM spans WHERE {scope} AND {owned} AND ({matching})
+        ), begun AS (
+            SELECT owner, trace_id, min(first_ns) AS began FROM facts GROUP BY owner, trace_id
         ), by_latency AS (
             SELECT k, avg(took) AS avg_trace_latency FROM (
                 SELECT ifNull(users.survivor, first_spans.owner) AS k, first_spans.trace_id AS trace_id,
                     argMin(first_spans.took, first_spans.began) AS took
                 FROM (
-                    SELECT owner, trace_id, min(start_ns) AS began,
-                        argMin(duration_ms, tuple(start_ns, -duration_ms, span_id)) AS took
-                    FROM timed GROUP BY owner, trace_id
+                    SELECT timed.owner AS owner, timed.trace_id AS trace_id,
+                        begun.began AS began, max(timed.duration_ms) AS took
+                    FROM timed INNER JOIN begun ON begun.trace_id = timed.trace_id
+                        AND begun.owner = timed.owner AND begun.began = timed.start_ns
+                    GROUP BY owner, trace_id, began
                 ) AS first_spans
                 LEFT JOIN {users_map} AS users ON users.any_id = first_spans.owner
                 GROUP BY k, trace_id
             ) AS traces_of_users GROUP BY k
         ), by_day AS (
-            SELECT ifNull(users.survivor, used.owner) AS k, uniqExact(used.bucket) AS num_active_days
-            FROM used LEFT JOIN {users_map} AS users ON users.any_id = used.owner GROUP BY k
+            SELECT ifNull(users.survivor, facts.owner) AS k, uniqExact(facts.bucket) AS num_active_days
+            FROM facts LEFT JOIN {users_map} AS users ON users.any_id = facts.owner GROUP BY k
         ), by_session AS (
             SELECT k, count() AS num_sessions, avg(seconds) AS avg_session_duration
             FROM (
-                SELECT ifNull(users.survivor, used.owner) AS k,
-                    ifNull(sessions.survivor, used.session) AS sid,
-                    (max(greatest(ifNull(used.last_end_ns, used.last_start_ns), used.last_start_ns))
-                        - min(used.first_ns)) / 1000000000.0 AS seconds
-                FROM used LEFT JOIN {users_map} AS users ON users.any_id = used.owner
-                LEFT JOIN {sessions_map} AS sessions ON sessions.any_id = used.session
-                WHERE used.session != '' AND used.session != '{NIL_ID}' GROUP BY k, sid
+                SELECT ifNull(users.survivor, facts.owner) AS k,
+                    ifNull(sessions.survivor, facts.session) AS sid,
+                    (max(greatest(ifNull(facts.last_end_ns, facts.last_start_ns), facts.last_start_ns))
+                        - min(facts.first_ns)) / 1000000000.0 AS seconds
+                FROM facts LEFT JOIN {users_map} AS users ON users.any_id = facts.owner
+                LEFT JOIN {sessions_map} AS sessions ON sessions.any_id = facts.session
+                WHERE facts.session != '' AND facts.session != '{NIL_ID}' GROUP BY k, sid
             ) AS sessions_of_users GROUP BY k
         ), named AS (
             SELECT ifNull(users.survivor, known.uid) AS k, min(known.pid) AS project_id,

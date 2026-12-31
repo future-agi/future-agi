@@ -16,9 +16,10 @@ from typing import Any, Dict, Optional
 import pytest
 
 from tracer.models.monitor import MonitorMetricTypeChoices
-from tracer.services.trajectdb.query_builders.monitor_metrics import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     MonitorMetricsQueryBuilder,
 )
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 START = datetime(2026, 8, 1, tzinfo=timezone.utc)
@@ -98,8 +99,7 @@ ATTR_FILTER = {
 
 @pytest.mark.parametrize("family", ["value", "historical", "time_series"])
 def test_attr_filter_start_date_bound_in_all_families(family: str) -> None:
-    # Every build method still binds %(start_date)s for the date-scoped
-    # subqueries other filter types (scores/evals/end-user) can emit.
+    # Every build method keeps its spans inside the window beside the filter.
     b = _builder(filters=ATTR_FILTER)
     if family == "value":
         sql, params = b.build_metric_value_query(
@@ -113,7 +113,9 @@ def test_attr_filter_start_date_bound_in_all_families(family: str) -> None:
         sql, params = b.build_time_series_query(
             MonitorMetricTypeChoices.COUNT_OF_ERRORS, START, END, 3600
         )
-    assert params["start_date"] == params["start_time"]
+    assert (params["start_ns"], params["end_ns"]) == (to_ns(START), to_ns(END))
+    assert "start_ns >= {start_ns:Int64} AND start_ns < {end_ns:Int64}" in sql
+    assert "gpt-4o" in params.values() and "gpt-4o" not in sql
 
 
 # --- TH-11542: typed metadata.<key> span-attribute filters ------------------

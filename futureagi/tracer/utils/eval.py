@@ -74,6 +74,8 @@ from tracer.models.observation_span import (
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.services.eval_tasks.entries import soft_delete_eval_results
+from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import TrajectDbError
 from tracer.utils.attribute_accessor import span_raw_log
 from tracer.utils.eval_tags import span_type_eval_tags
 from tracer.utils.helper import (
@@ -378,6 +380,24 @@ def _report_eval_failure(error):
     _log_failure_class("evaluation_run_failed", error)
 
 
+def _input_may_become_readable(error) -> bool:
+    """Whether reading an eval's inputs again can end differently.
+
+    ``EvalTelemetryReadError`` stands for every failed read, also one that was
+    refused for good. It says so itself (``retryable``), or the TrajectDB error
+    it was raised from does."""
+    from tracer.services.trajectdb.errors import is_read_unavailable_error
+    from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
+
+    if not isinstance(error, EvalTelemetryReadError):
+        return is_read_unavailable_error(error)
+    retryable = getattr(error, "retryable", None)
+    if retryable is not None:
+        return bool(retryable)
+    cause = error.__cause__
+    return cause is None or is_read_unavailable_error(cause)
+
+
 def _deferred_input_error(error):
     """The retryable error that ends a run whose inputs could not be read yet,
     or None when the run records its error as before.
@@ -386,20 +406,18 @@ def _deferred_input_error(error):
     while the eval-task engine builds one entry's inputs, becomes
     ``EvalTelemetryReadError``. ``run_entry`` re-raises that error, so the
     run-entry activity's bounded retry policy runs the entry again instead of
-    recording an ERRORED result that is never re-run. Any other error, and
-    every run outside the engine (nothing retries it there), keep the ERRORED
-    result.
+    recording an ERRORED result that is never re-run. A refusal that will not
+    change (a statement or a permission TrajectDB refused, content that is
+    gone), any other error, and every run outside the engine (nothing retries
+    it there) keep the ERRORED result.
     """
     from tracer.services.eval_tasks.entries import in_engine_write_mode
-    from tracer.services.trajectdb.errors import is_read_unavailable_error
     from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
 
-    unread = isinstance(error, EvalTelemetryReadError)
-    if not unread and not is_read_unavailable_error(error):
+    if not _input_may_become_readable(error) or not in_engine_write_mode():
         return None
-    if not in_engine_write_mode():
-        return None
-    reason = type(error).__name__
+    code = getattr(error, "code", None)
+    reason = code if isinstance(code, str) and code else type(error).__name__
     logger.warning("eval_input_not_readable_yet", error_type=reason)
     return EvalTelemetryReadError(
         f"Evaluation input could not be read yet ({reason}); the entry is retried."
@@ -1013,9 +1031,9 @@ def build_trace_context(
     arguments). ``digest`` adds bounded span input/output context.
 
     ``anchor_span_id`` is set by the span handler to pin the originating
-    span — null for trace-level evals. Aggregate query failures fall back
-    to empty values rather than raising; the eval continues without the
-    optional context fields.
+    span — null for trace-level evals. Without ``digest`` a read TrajectDB
+    did not answer raises, so an outage is never judged as an empty trace;
+    any other failure falls back to empty values.
 
     ``digest`` adds ``span_io`` (see build_span_io_digest) and reads the
     spans through the capped, lean ``list_by_trace_bounded``
@@ -1138,6 +1156,10 @@ def build_trace_context(
                 _span_evidence_available = False
 
     except Exception as e:  # noqa: BLE001 - failed read; digest path returns None
+        if not digest and isinstance(e, (TrajectDbError, ReadDeadlineExceeded)):
+            # An empty payload reads as a trace with no spans, and the judge
+            # would score that. The caller fails or retries the run instead.
+            raise
         _agg, _spans, _ch_spans = {}, [], []
         _read_failed = True
         _read_error = type(e).__name__
@@ -1349,7 +1371,8 @@ def build_session_context(
     Same shape the playground produces (model_hub/views/separate_evals.py),
     so the agent gets a consistent payload regardless of which surface
     triggered the eval. Returns None on lookup/aggregation failure rather
-    than raising — the eval continues without the optional context.
+    than raising — the eval continues without the optional context. Without
+    ``digest`` a read TrajectDB did not answer raises instead.
 
     ``capped`` (default: same as ``digest``) reads the session's spans
     through the capped, lean ``list_by_session_bounded``
@@ -1665,6 +1688,10 @@ def build_session_context(
             )
         return payload
     except Exception as e:  # noqa: BLE001 - best-effort context; class logged only
+        if not digest and isinstance(e, (TrajectDbError, ReadDeadlineExceeded)):
+            # As for a trace: without the digest nothing tells the judge that
+            # the session could not be read.
+            raise
         logger.warning(
             "build_session_context_failed",
             session_id=str(getattr(session, "id", None)),

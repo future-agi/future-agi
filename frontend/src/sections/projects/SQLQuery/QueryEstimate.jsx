@@ -4,7 +4,11 @@ import { Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { sqlApi } from "./api";
 import { ESTIMATE_DEBOUNCE_MS, describeEstimate } from "./estimateText";
-import { isStandaloneAtql } from "./queryDialect";
+import {
+  isStandaloneAtql,
+  isUnfinishedQuery,
+  readsWholeTraces,
+} from "./queryDialect";
 import { warningText } from "./queryUiConfig";
 
 export default function QueryEstimate({
@@ -21,7 +25,11 @@ export default function QueryEstimate({
       return undefined;
     }
     if (isStandaloneAtql(dialect, sql)) {
-      setState({ status: "standalone" });
+      setState({ status: "standalone", wholeTraces: readsWholeTraces(sql) });
+      return undefined;
+    }
+    if (isUnfinishedQuery(sql)) {
+      setState({ status: "idle" });
       return undefined;
     }
     const controller = new AbortController();

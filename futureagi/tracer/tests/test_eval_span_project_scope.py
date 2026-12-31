@@ -2,15 +2,10 @@
 
 A span id comes from the client, so a caller can hold a span whose id equals
 a span in another organization's project. ``get_observation_span`` therefore
-filters every Postgres read by the project as well as the id: in the postgres
-source, in an unknown source, and in the non-forced ClickHouse mode when the
-ClickHouse row is missing or the read fails and it falls back to Postgres. A
-ClickHouse hit is read in the given project with no Postgres read. A call
-without a project is refused before anything is read, in every source.
-
-Postgres span ids are a unique primary key, so the shared id is modelled as:
-the other organization's span exists in Postgres with id X, and the caller's
-project is passed with span id X.
+reads TrajectDB by the project as well as the id. It has no second source: a
+span that is not there, or a read that fails, is never answered from Postgres,
+whichever project's row Postgres holds under that id. A call without a project
+is refused before anything is read.
 
 The tag-triggered runner (``eval_observation_span_runner``) takes the project
 from the span's own Postgres row only, never from the configs a version's
@@ -21,7 +16,6 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from django.conf import settings
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -32,20 +26,25 @@ from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
-from tracer.services.trajectdb.eval_loader import get_observation_span
-from tracer.services.trajectdb.span_reader import (
-    TrajectDbSpan as CHSpan,
+from tracer.services.trajectdb import eval_loader
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
+from tracer.services.trajectdb.eval_loader import (
+    EvalTelemetryReadError,
+    get_observation_span,
 )
+from tracer.services.trajectdb.span_reader import UnscopedSpanReadError
+from tracer.tests._tdb_seed import seed_span
 from tracer.utils import eval as eval_module
 
-pytestmark = [pytest.mark.unit, pytest.mark.django_db]
+pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
 
-class _MissingRowReader:
-    """ClickHouse reader stand-in: the span row is not there."""
+class _RecordingReader:
+    """The real reader, with the span reads it was asked for."""
 
     def __init__(self):
         self.calls = []
+        self._reader = eval_loader.TrajectDbSpanReader()
 
     def __enter__(self):
         return self
@@ -55,33 +54,25 @@ class _MissingRowReader:
 
     def get(self, span_id, **kwargs):
         self.calls.append((span_id, kwargs))
-        return None
+        return self._reader.get(span_id, **kwargs)
 
 
-class _FailingReader(_MissingRowReader):
-    """ClickHouse reader stand-in: the point read raises."""
-
+class _FailingReader(_RecordingReader):
     def get(self, span_id, **kwargs):
         self.calls.append((span_id, kwargs))
-        raise RuntimeError("clickhouse unavailable")
+        raise TrajectDbConnectionError("trajectdb unavailable")
 
 
-class _OneRowReader(_MissingRowReader):
-    """ClickHouse reader stand-in holding one span row in one project."""
-
-    def __init__(self, row):
-        super().__init__()
-        self._row = row
-
-    def get(self, span_id, **kwargs):
-        self.calls.append((span_id, kwargs))
-        in_project = kwargs.get("project_id") == self._row.project_id
-        return self._row if span_id == self._row.id and in_project else None
+@pytest.fixture
+def reader(monkeypatch):
+    reader = _RecordingReader()
+    monkeypatch.setattr(eval_loader, "get_reader", lambda: reader)
+    return reader
 
 
 @pytest.fixture
 def other_org_span(db, project):
-    """A Postgres span in another organization's project."""
+    """A span in another organization's project, in Postgres only."""
     other_org = Organization.objects.create(name="Other span organization")
     other_project = Project.objects.create(
         name="Other span project",
@@ -104,184 +95,97 @@ def other_org_span(db, project):
     )
 
 
-@pytest.fixture
-def postgres_source(monkeypatch):
-    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "postgres", raising=False)
+def _stored(span_id, project, name):
+    """A span of ``project`` in TrajectDB, with no Postgres row."""
+    now = timezone.now()
+    seed_span(
+        {
+            "id": span_id,
+            "project_id": str(project.id),
+            "org_id": str(project.organization_id),
+            "trace_id": str(uuid.uuid4()),
+            "name": name,
+            "observation_type": "llm",
+            "start_time": now - timedelta(seconds=5),
+            "end_time": now,
+            "input": {"question": f"question of {name}"},
+            "output": {"answer": f"answer of {name}"},
+        }
+    )
 
 
-@pytest.fixture
-def clickhouse_source(monkeypatch):
-    # Set through settings, not ``eval_read_source``: the per-run override is
-    # the forced mode, which never falls back to Postgres.
-    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "clickhouse", raising=False)
-
-
-@pytest.fixture
-def unknown_source(monkeypatch):
-    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "bogus", raising=False)
-
-
-def _use_reader(monkeypatch, reader):
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
-
-
-class TestPostgresSource:
+class TestStoredSpan:
     def test_span_in_another_organizations_project_is_not_found(
-        self, postgres_source, project, other_org_span
+        self, reader, project, other_org_span
     ):
+        seed_span(other_org_span)
         with pytest.raises(ObservationSpan.DoesNotExist):
             get_observation_span(other_org_span.id, project_id=str(project.id))
+        assert reader.calls == [(other_org_span.id, {"project_id": str(project.id)})]
 
-    def test_span_is_found_in_its_own_project(
-        self, postgres_source, project, other_org_span
-    ):
+    def test_span_is_found_in_its_own_project(self, reader, project, other_org_span):
+        seed_span(other_org_span)
         obj = get_observation_span(
             other_org_span.id,
             select_related=("project", "project__organization"),
             project_id=str(other_org_span.project_id),
         )
         assert obj.pk == other_org_span.pk
-        assert obj.project_id == other_org_span.project_id
+        assert str(obj.project_id) == str(other_org_span.project_id)
+        assert obj.input == other_org_span.input
 
-
-class TestUnknownSource:
-    """An unrecognised source falls back to Postgres, still in the project."""
-
-    def test_span_in_another_organizations_project_is_not_found(
-        self, unknown_source, monkeypatch, project, other_org_span
+    def test_a_shared_id_is_read_in_the_requested_project_without_postgres(
+        self, reader, project, other_org_span, django_assert_num_queries
     ):
-        reader = _MissingRowReader()
-        _use_reader(monkeypatch, reader)
-        with pytest.raises(ObservationSpan.DoesNotExist):
-            get_observation_span(other_org_span.id, project_id=str(project.id))
-        assert reader.calls == []
+        """Both projects hold a span with this id, and Postgres only the other
+        organization's."""
+        seed_span(other_org_span)
+        _stored(other_org_span.id, project, "caller")
+        own_project_id = str(project.id)
 
-    def test_span_is_found_in_its_own_project(
-        self, unknown_source, monkeypatch, project, other_org_span
-    ):
-        reader = _MissingRowReader()
-        _use_reader(monkeypatch, reader)
-        obj = get_observation_span(
-            other_org_span.id, project_id=str(other_org_span.project_id)
-        )
-        assert obj.pk == other_org_span.pk
-        assert obj.project_id == other_org_span.project_id
-        assert reader.calls == []
-
-
-class TestClickhouseMissFallback:
-    def test_fallback_does_not_return_another_organizations_span(
-        self, clickhouse_source, monkeypatch, project, other_org_span
-    ):
-        reader = _MissingRowReader()
-        _use_reader(monkeypatch, reader)
-        with pytest.raises(ObservationSpan.DoesNotExist):
-            get_observation_span(other_org_span.id, project_id=str(project.id))
-        # The ClickHouse read ran, in the requested project, before the fallback.
-        assert reader.calls == [(other_org_span.id, {"project_id": str(project.id)})]
-
-    def test_fallback_returns_the_span_in_its_own_project(
-        self, clickhouse_source, monkeypatch, project, other_org_span
-    ):
-        reader = _MissingRowReader()
-        _use_reader(monkeypatch, reader)
-        own_project_id = str(other_org_span.project_id)
-        obj = get_observation_span(other_org_span.id, project_id=own_project_id)
-        assert obj.pk == other_org_span.pk
-        assert reader.calls == [(other_org_span.id, {"project_id": own_project_id})]
-
-
-class TestClickhouseFailureFallback:
-    def test_fallback_does_not_return_another_organizations_span(
-        self, clickhouse_source, monkeypatch, project, other_org_span
-    ):
-        reader = _FailingReader()
-        _use_reader(monkeypatch, reader)
-        with pytest.raises(ObservationSpan.DoesNotExist):
-            get_observation_span(other_org_span.id, project_id=str(project.id))
-        assert reader.calls == [(other_org_span.id, {"project_id": str(project.id)})]
-
-    def test_fallback_returns_the_span_in_its_own_project(
-        self, clickhouse_source, monkeypatch, project, other_org_span
-    ):
-        reader = _FailingReader()
-        _use_reader(monkeypatch, reader)
-        own_project_id = str(other_org_span.project_id)
-        obj = get_observation_span(other_org_span.id, project_id=own_project_id)
-        assert obj.pk == other_org_span.pk
-        assert reader.calls == [(other_org_span.id, {"project_id": own_project_id})]
-
-
-def _ch_row(span_id, project_id, trace_id, org_id):
-    now = timezone.now()
-    return CHSpan(
-        id=span_id,
-        project_id=project_id,
-        trace_id=trace_id,
-        parent_span_id="",
-        name="Synthetic span",
-        observation_type="llm",
-        operation_name="chat",
-        start_time=now - timedelta(seconds=5),
-        end_time=now,
-        latency_ms=5000,
-        model="synthetic-model",
-        provider="synthetic",
-        prompt_tokens=1,
-        completion_tokens=1,
-        total_tokens=2,
-        cost=0.0,
-        status="OK",
-        status_message="",
-        org_id=org_id,
-        project_version_id=None,
-        end_user_id=None,
-        trace_session_id=None,
-        prompt_version_id=None,
-        prompt_label_id=None,
-        custom_eval_config_id=None,
-        input='{"question": "synthetic question"}',
-        output='{"answer": "synthetic answer"}',
-        tags="[]",
-        span_events="",
-        metadata="{}",
-        resource_attrs="{}",
-        attributes_extra="{}",
-    )
-
-
-class TestClickhouseHit:
-    def test_row_is_read_in_the_requested_project_without_postgres(
-        self,
-        clickhouse_source,
-        monkeypatch,
-        project,
-        other_org_span,
-        django_assert_num_queries,
-    ):
-        """ClickHouse holds the caller's span X in the caller's project, while
-        Postgres holds another organization's span with the same id X. The
-        span comes from ClickHouse in the caller's project, with no Postgres
-        read."""
-        caller_project_id = str(project.id)
-        reader = _OneRowReader(
-            _ch_row(
-                other_org_span.id,
-                caller_project_id,
-                str(uuid.uuid4()),
-                str(project.organization_id),
-            )
-        )
-        _use_reader(monkeypatch, reader)
         with django_assert_num_queries(0):
-            obj = get_observation_span(other_org_span.id, project_id=caller_project_id)
+            obj = get_observation_span(other_org_span.id, project_id=own_project_id)
+
         assert obj.id == other_org_span.id
-        assert str(obj.project_id) == caller_project_id
-        assert reader.calls == [(other_org_span.id, {"project_id": caller_project_id})]
+        assert str(obj.project_id) == own_project_id
+        assert obj.input == {"question": "question of caller"}
+        assert reader.calls == [(other_org_span.id, {"project_id": own_project_id})]
+
+
+class TestNoPostgresFallback:
+    """The span has a Postgres row; it is not used, in any project."""
+
+    @pytest.mark.parametrize("asked", ["own", "foreign"])
+    def test_a_span_that_is_not_stored_is_not_found(
+        self, reader, project, other_org_span, asked
+    ):
+        owner = other_org_span.project if asked == "own" else project
+        with pytest.raises(ObservationSpan.DoesNotExist):
+            get_observation_span(other_org_span.id, project_id=str(owner.id))
+        assert reader.calls == [(other_org_span.id, {"project_id": str(owner.id)})]
+
+    @pytest.mark.parametrize("asked", ["own", "foreign"])
+    def test_a_failed_read_is_an_error_and_not_a_missing_span(
+        self, monkeypatch, project, other_org_span, asked
+    ):
+        reader = _FailingReader()
+        monkeypatch.setattr(eval_loader, "get_reader", lambda: reader)
+        owner = other_org_span.project if asked == "own" else project
+        with pytest.raises(EvalTelemetryReadError):
+            get_observation_span(other_org_span.id, project_id=str(owner.id))
+        assert reader.calls == [(other_org_span.id, {"project_id": str(owner.id)})]
+
+
+@pytest.mark.parametrize("project_id", [None, ""])
+def test_a_read_without_a_project_is_refused_unread(reader, other_org_span, project_id):
+    seed_span(other_org_span)
+    with pytest.raises(UnscopedSpanReadError):
+        get_observation_span(other_org_span.id, project_id=project_id)
+    assert reader.calls == []
 
 
 def test_runner_does_not_score_another_organizations_span_named_by_eval_tags(
-    clickhouse_source, monkeypatch, project, eval_template
+    reader, monkeypatch, project, eval_template
 ):
     """A version's eval tags name a config in another organization's project.
 
@@ -289,7 +193,7 @@ def test_runner_does_not_score_another_organizations_span_named_by_eval_tags(
     name config CB of organization B's project PB. The scheduler dispatched
     the caller's span X (Postgres row in PA) with those tags, and the row was
     deleted before the runner read it. Organization B holds a span with the
-    same client-chosen id X in ClickHouse under PB. The runner must not read
+    same client-chosen id X in TrajectDB under PB. The runner must not read
     X in PB or score it with CB: it treats X as missing.
 
     Control: the caller's own live span with the caller's own config is read
@@ -311,7 +215,6 @@ def test_runner_does_not_score_another_organizations_span_named_by_eval_tags(
         eval_template=eval_template,
         mapping={"input": "input", "output": "output"},
     )
-    other_trace = Trace.objects.create(project=other_project, name="other trace")
 
     span_id = f"span_{uuid.uuid4().hex[:16]}"
     version = ProjectVersion.objects.create(
@@ -339,11 +242,7 @@ def test_runner_does_not_score_another_organizations_span_named_by_eval_tags(
     )
     # Deleted after dispatch: the runner's own-row read no longer finds it.
     ObservationSpan.all_objects.filter(pk=span_id).update(deleted=True)
-
-    reader = _OneRowReader(
-        _ch_row(span_id, str(other_project.id), str(other_trace.id), str(other_org.id))
-    )
-    _use_reader(monkeypatch, reader)
+    _stored(span_id, other_project, "other organization")
     evaluated = []
 
     def _record_evaluation(evaluated_span_id, config_id, project_id=None, **_kw):
@@ -385,6 +284,7 @@ def test_runner_does_not_score_another_organizations_span_named_by_eval_tags(
         eval_status=StatusType.RUNNING.value,
         start_time=timezone.now() - timedelta(seconds=5),
     )
+    seed_span(own_span)
     eval_module.eval_observation_span_runner._original_func(own_span.id, own_tags)
 
     assert reader.calls == [(own_span.id, {"project_id": str(project.id)})]

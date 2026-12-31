@@ -8,9 +8,12 @@ computed in the same unit, so no row is skipped or repeated between pages.
 
 What a filter means:
 
-* Sessions: a leaf holds when any span (or any trace, for an eval or an
-  annotation) of the session satisfies it. ``is_null`` holds when none has the
-  value.
+* Sessions: a leaf holds when any span (any result, any annotation) of the
+  session satisfies it, also a negated one: ``is not A`` finds a session with
+  something that is not A. A span without a model (status, ...) is not A
+  either, and is empty. A custom attribute is empty when no span has it, and an
+  eval or an annotation when a trace has none.
+* A trace name is the sender's, or else the name of the trace's root.
 * Users: a negated attribute, eval or annotation leaf needs the value to be
   present and none of the user's to match. A negated span dimension
   (``status``, ``model``, ...) holds when any span satisfies it.
@@ -24,7 +27,8 @@ What keeps the reads fast (TrajectDB 1.14.2 reads each span whole otherwise,
   ``maxIf``, ``lower(attribute)`` and ``NOT (attribute ILIKE ...)`` leave the
   fast path, so a negation compares two counts instead.
 * ``parent_span_id``, inputs and outputs are read for the rows of a page only,
-  or when a filter or a sort needs them.
+  or when a filter or a sort needs them. A latency reads the roots by their
+  mark (``filters.root_arms``).
 
 Every value and every attribute name is bound. Nothing a caller sends is ever
 written into a statement.
@@ -46,9 +50,11 @@ from tracer.services.trajectdb.query_builders.dashboard_base import (
     bucket_sql,
 )
 from tracer.services.trajectdb.query_builders.filters import (
+    ROOT_MARK_SQL,
     FilterTranslationError,
     TrajectDbFilterCompiler,
     normalize_filter_op,
+    root_arms,
 )
 from tracer.services.trajectdb.query_builders.why_events import (
     EVAL_COMPLETED_PREDICATE,
@@ -112,6 +118,12 @@ SPAN_DIMENSIONS: dict[str, str] = {
     "span_name": "name",
     "trace_name": "attributes['trace_name']",
 }
+# A root whose sender named no trace: its own name is the trace's, as in the
+# trace list. The collector's spans never carry a trace name.
+_UNNAMED_ROOT: Final = (
+    "(attributes['trace_name'] IS NULL OR attributes['trace_name'] = '') "
+    f"AND {ROOT_SQL}"
+)
 
 
 class Statement(NamedTuple):
@@ -486,7 +498,12 @@ _PRICED = (
     "OR attributes['fi.cost.kind'] IN ('provider_reported', 'estimated')))"
 )
 _USAGE_SOURCES = {
-    "tokens": "sumIf(total_tokens, {where})",
+    # A total sent without its input and output is stored as 0 and left in the
+    # attribute (``span_reader.REPORTED_TOKENS_SUM``).
+    "tokens": (
+        "sumIf(total_tokens, {where}) + ifNull(sumIf("
+        "attributes['gen_ai.usage.total_tokens'], {where} AND total_tokens = 0), 0)"
+    ),
     "input_tokens": "sumIf(input_tokens, {where})",
     "output_tokens": "sumIf(output_tokens, {where})",
     "cost": "sumIf(cost_usd, {where})",
@@ -538,6 +555,9 @@ class _Page:
     RAW: str  # the column of ``spans`` that holds the owner's id
     REMAP: str
     NEGATION_IS_ABSENCE: bool  # see the module docstring
+    # Whether a span without a model has a model that is not A. ``_base`` then
+    # has ``spans_count``.
+    EMPTY_IS_ANOTHER = False
 
     def __init__(
         self,
@@ -589,6 +609,50 @@ class _Page:
             parts.append(f"{self.RAW} != '' AND {self.RAW} != '{NIL_UUID}'")
         return " AND ".join(parts)
 
+    def _marked_roots(self, scope: str) -> str:
+        """The marked roots of ``scope`` by ``raw``, trace (``tid``) and minute
+        (``b``): how many (``n``) and their latency together (``took``). Summed
+        over the mark, not one span is kept, which many have no memory for."""
+        marked = f"{ROOT_MARK_SQL} = '1'"
+        return f"""
+            SELECT raw, tid, b, n, took FROM (
+                SELECT {self.RAW} AS raw, trace_id AS tid, toStartOfMinute(start_ns) AS b,
+                    countIf({marked}) AS n, sumIf(duration_ms, {marked}) AS took
+                FROM spans WHERE {scope} GROUP BY raw, tid, b
+            ) AS by_minute WHERE n > 0
+        """  # noqa: S608
+
+    def _root_rows(self, where: str) -> str:
+        return (
+            f"SELECT {self.RAW} AS raw, trace_id AS tid, start_ns AS st, "  # noqa: S608
+            f"duration_ms AS took FROM spans WHERE {where}"
+        )
+
+    def _roots(self, bound: _Bound) -> str:
+        """``raw``, ``n`` and ``took`` of the owned roots, to be added up. The
+        second read is of spans from before the mark (``filters.root_arms``)."""
+        scope = self._scope(bound)
+        older = self._root_rows(f"{scope} AND {root_arms(scope)[1]}")
+        return (
+            f"SELECT raw, n, took FROM ({self._marked_roots(scope)}) AS marked "  # noqa: S608
+            f"UNION ALL SELECT raw, 1 AS n, took FROM ({older}) AS older"
+        )
+
+    def _first_roots(self, bound: _Bound, only: str = "") -> str:
+        """``raw``, ``tid`` and ``took``: the latency of the first owned root of
+        each trace. The one root of a minute is known from the sums; where two
+        began in one minute, the roots of that trace are read."""
+        scope = self._scope(bound) + only
+        minutes, (marked, older) = self._marked_roots(scope), root_arms(scope)
+        shared = f"SELECT tid FROM ({minutes}) AS m WHERE n > 1 GROUP BY tid"  # noqa: S608
+        return f"""
+            SELECT raw, tid, argMin(took, st) AS took FROM (
+                SELECT raw, tid, b AS st, took FROM ({minutes}) AS alone WHERE n = 1
+                UNION ALL {self._root_rows(f"{scope} AND trace_id IN ({shared}) AND {marked}")}
+                UNION ALL {self._root_rows(f"{scope} AND {older}")}
+            ) AS found GROUP BY raw, tid
+        """  # noqa: S608
+
     @staticmethod
     def _map(table: str) -> str:
         return survivor_map_sql(table, "{projects:Array(String)}")
@@ -600,6 +664,14 @@ class _Page:
             f"FROM ({inner}) AS x LEFT JOIN ({self._map(self.REMAP)}) AS ids "
             "ON ids.any_id = x.raw GROUP BY k"
         )
+
+    def _survivors(self, bound: _Bound, table: str, ids: Sequence[Any]) -> str:
+        """The surviving ids of users (sessions) that are asked for by any id."""
+        return f"""(
+            SELECT ifNull(ids.survivor, asked.id)
+            FROM (SELECT arrayJoin({bound.texts(ids)}) AS id) AS asked
+            LEFT JOIN ({self._map(table)}) AS ids ON ids.any_id = asked.id
+        )"""  # noqa: S608
 
     # -- leaves ---------------------------------------------------------------------
 
@@ -717,14 +789,19 @@ class _Page:
 
     def _dimension(self, bound: _Bound, item: Mapping[str, Any]) -> tuple[str, str, bool]:
         """As ``_attribute``, of a span dimension. An empty text is no value."""
-        config = filter_config(item)
-        expression = SPAN_DIMENSIONS[filter_column(item)]
+        config, column = filter_config(item), filter_column(item)
+        expression = SPAN_DIMENSIONS[column]
         op = _filter_op(config)
         present = f"{expression} != ''"
+        if column == "trace_name":
+            present = f"({present}) OR ({_UNNAMED_ROOT} AND name != '')"
         if op in {"is_null", "is_not_null"}:
             return present, present, False
-        positive = _NEGATED.get(op, op)
-        matched = _text_match(bound, expression, positive, _filter_value(config))
+        positive, value = _NEGATED.get(op, op), _filter_value(config)
+        matched = _text_match(bound, expression, positive, value)
+        if column == "trace_name":
+            by_root = _text_match(bound, "name", positive, value)
+            matched = f"({matched}) OR ({_UNNAMED_ROOT} AND ({by_root}))"
         return matched, present, positive != op
 
     def _leaf_joins(
@@ -750,23 +827,34 @@ class _Page:
             ):
                 self._relation_leaf(bound, index, item, join, conditions)
                 continue
+            # Every span is asked, also one that has no value.
+            every = False
             if kind == "SPAN_ATTRIBUTE" or self._is_custom_attribute(item):
                 matched, present, negated = self._attribute(bound, item)
                 absence = self.NEGATION_IS_ABSENCE
             elif column in SPAN_DIMENSIONS:
                 matched, present, negated = self._dimension(bound, item)
                 absence = False
+                # A span below the root says nothing about the trace's name.
+                every = self.EMPTY_IS_ANOTHER and column != "trace_name"
             else:
                 self._other_leaf(bound, index, item, join, conditions)
                 continue
             op = _filter_op(filter_config(item))
             if op == "is_null":
                 alias = join(self._spans_with(bound, present), f"leaf{index}")
-                conditions.append(f"{alias}.k IS NULL")
+                conditions.append(
+                    f"base.spans_count > ifNull({alias}.n, 0)"
+                    if every
+                    else f"{alias}.k IS NULL"
+                )
                 continue
             hit = join(self._spans_with(bound, matched), f"leaf{index}")
             if not negated:
                 conditions.append(f"{hit}.k IS NOT NULL")
+                continue
+            if every:
+                conditions.append(f"base.spans_count > ifNull({hit}.n, 0)")
                 continue
             held = join(self._spans_with(bound, present), f"held{index}")
             if absence:
@@ -810,29 +898,17 @@ class _Page:
             f"WHERE {self._scope(bound)} GROUP BY raw, pid, tid"
         )
 
-    def _owners_of_traces(
-        self, bound: _Bound, traces: str, *, present: bool, without: str | None = None
-    ) -> str:
+    def _owners_of_traces(self, bound: _Bound, traces: str, *, present: bool) -> str:
         """The owners with a trace that is (``present``) or is not in
-        ``traces``, a relation of ``project_id`` and ``trace_id``, and that is
-        not in ``without``."""
-
-        def listed(relation: str, alias: str) -> str:
-            return f"""
-            LEFT JOIN (
-                SELECT trace_id AS hit, groupUniqArray(project_id) AS homes
-                FROM ({relation}) AS listed GROUP BY hit
-            ) AS {alias} ON {alias}.hit = owned.tid"""  # noqa: S608
-
-        joins = listed(traces, "hits")
-        test = f"ifNull(indexOf(hits.homes, owned.pid), 0) {'>' if present else '='} 0"
-        if without is not None:
-            joins += listed(without, "misses")
-            test += " AND ifNull(indexOf(misses.homes, owned.pid), 0) = 0"
+        ``traces``, a relation of ``project_id`` and ``trace_id``."""
         inner = f"""
             SELECT owned.raw AS raw FROM ({self._owned_traces(bound)}) AS owned
-            {joins}
-            WHERE {test} GROUP BY raw
+            LEFT JOIN (
+                SELECT trace_id AS hit, groupUniqArray(project_id) AS homes
+                FROM ({traces}) AS listed GROUP BY hit
+            ) AS hits ON hits.hit = owned.tid
+            WHERE ifNull(indexOf(hits.homes, owned.pid), 0) {">" if present else "="} 0
+            GROUP BY raw
         """  # noqa: S608
         return self._merged(inner, "count() AS n")
 
@@ -855,9 +931,9 @@ class _Page:
             conditions.append(f"{alias}.k IS NOT NULL")
             return
         if filter_col_type(item) == "EVAL_METRIC":
-            matched, held = self._eval_traces(bound, column, config)
+            matched, held, other = self._eval_traces(bound, column, config)
         else:
-            matched, held = self._annotation_leaf(bound, column, config)
+            matched, held, other = self._annotation_leaf(bound, column, config)
         if op == "is_null":
             alias = join(
                 self._owners_of_traces(bound, held, present=self.NEGATION_IS_ABSENCE),
@@ -880,8 +956,7 @@ class _Page:
                 )
                 conditions.append(f"{have}.k IS NOT NULL AND {hit}.k IS NULL")
                 return
-            # A trace that has the value and none that matches.
-            relation = self._owners_of_traces(bound, held, present=True, without=matched)
+            relation = self._owners_of_traces(bound, other, present=True)
         else:
             relation = self._owners_of_traces(bound, matched, present=True)
         conditions.append(f"{join(relation, f'leaf{index}')}.k IS NOT NULL")
@@ -952,18 +1027,19 @@ class _Page:
 
     def _eval_traces(
         self, bound: _Bound, eval_id: str, config: Mapping[str, Any]
-    ) -> tuple[str, str]:
-        """The traces with a matching result of an eval, and with any result."""
+    ) -> tuple[str, str, str]:
+        """The traces with a matching result of an eval, with any result, and
+        with a result that does not match."""
         if self._eval_configs is None:
             raise UnsupportedFilterShapeError("eval filters are not available here")
         configs, output = self._eval_configs(eval_id)
         if not configs:
             # Not an eval of these projects: no trace has it.
-            return _NO_TRACES, _NO_TRACES
+            return _NO_TRACES, _NO_TRACES, _NO_TRACES
         held = self._evaluated(bound, configs, f" AND {EVAL_COMPLETED_PREDICATE}")
         op, value = _filter_op(config), _filter_value(config)
         if op in {"is_null", "is_not_null"}:
-            return held, held
+            return held, held, held
         positive = _NEGATED.get(op, op)
         if output == "PASS_FAIL":
             tokens = {
@@ -1006,38 +1082,56 @@ class _Page:
                 value = _number(value) / 100
             matched = _number_match(bound, "output_float", positive, value)
             held += " AND output_float IS NOT NULL"
-        return f"{held} AND ({matched})", held
+        return f"{held} AND ({matched})", held, f"{held} AND NOT ifNull(({matched}), false)"
 
     def _annotation_leaf(
         self, bound: _Bound, column: str, config: Mapping[str, Any]
-    ) -> tuple[str, str]:
-        """As ``_eval_traces``, of an annotation label or of who annotated."""
+    ) -> tuple[str, str, str]:
+        """As ``_eval_traces``, of an annotation label or of who annotated. As in
+        the trace list, the annotator of a trace is not A when it is annotated
+        and A did none of it; one that names nobody is not by A."""
         op, value, kind = _filter_op(config), _filter_value(config), _filter_type(config)
         if column == "annotator":
-            held = self._annotated(bound, "ifNull(annotator_id, '') != ''")
-            if op in {"is_null", "is_not_null"}:
-                return held, held
-            users = bound.texts(_as_list(value))
-            return self._annotated(bound, f"annotator_id IN {users}"), held
-        label = f"label_id = {bound.value(column.split('**', 1)[0])}"
-        held = self._annotated(bound, label)
+            label, held = "1 = 1", self._annotated(bound, "ifNull(annotator_id, '') != ''")
+        else:
+            label = f"label_id = {bound.value(column.split('**', 1)[0])}"
+            held = self._annotated(bound, label)
         if op in {"is_null", "is_not_null"}:
-            return held, held
-        if kind == "annotator":
+            return held, held, held
+        if column == "annotator" or kind == "annotator":
             users = bound.texts(_as_list(value))
-            return self._annotated(bound, f"{label} AND annotator_id IN {users}"), held
+            return (
+                self._annotated(bound, f"{label} AND annotator_id IN {users}"),
+                held,
+                self._annotated(
+                    bound, label, having=f"countIf(annotator IN {users}) = 0"
+                ),
+            )
         matched, answered = _annotation_match(bound, kind, _NEGATED.get(op, op), value)
-        held = self._annotated(bound, f"{label} AND {answered}")
-        return self._annotated(bound, f"{label} AND {answered} AND ({matched})"), held
+        label = f"{label} AND {answered}"
+        held = self._annotated(bound, label)
+        return (
+            self._annotated(bound, f"{label} AND ({matched})"),
+            held,
+            self._annotated(bound, f"{label} AND NOT ifNull(({matched}), false)"),
+        )
 
     def _annotated(self, bound: _Bound, where: str, *, having: str = "") -> str:
         """The traces with a live annotation that meets ``where``: one of the
-        trace, of a span of it, or of the session that holds it."""
+        trace, of a span of it, or of the session that holds it. ``having`` is
+        over the ``label_id`` and the ``annotator`` of a trace's annotations."""
         live = (
             "NOT ifNull(deleted, false) AND (ifNull(tracer_project_id, '') = '' "
             f"OR tracer_project_id IN {{projects:Array(String)}}) AND ({where})"
         )
-        home = "ifNull(tracer_project_id, '') AS home, label_id"
+        home = (
+            "ifNull(tracer_project_id, '') AS home, label_id, "
+            "ifNull(annotator_id, '') AS annotator"
+        )
+        marked = (
+            "held.pid AS project_id, held.tid AS trace_id, mark.label_id AS label_id, "
+            "mark.annotator AS annotator"
+        )
         # An annotation that names its project counts in that project only.
         same = "(mark.home = '' OR mark.home = held.pid)"
         scope = self._scope(bound, owned=False)
@@ -1061,7 +1155,7 @@ class _Page:
         tail = f" HAVING {having}" if having else ""
         return f"""
             SELECT project_id, trace_id FROM (
-                SELECT held.pid AS project_id, held.tid AS trace_id, mark.label_id AS label_id
+                SELECT {marked}
                 FROM (
                     SELECT trace_id AS tid, {home} FROM {ANNOTATION_TABLE}
                     WHERE {live} AND ifNull(trace_id, '') != ''
@@ -1069,7 +1163,7 @@ class _Page:
                 INNER JOIN ({traces}) AS held ON held.tid = mark.tid
                 WHERE {same}
                 UNION ALL
-                SELECT held.pid AS project_id, held.tid AS trace_id, mark.label_id AS label_id
+                SELECT {marked}
                 FROM (
                     SELECT observation_span_id AS spid, {home} FROM {ANNOTATION_TABLE}
                     WHERE {live} AND ifNull(trace_id, '') = ''
@@ -1078,12 +1172,18 @@ class _Page:
                 INNER JOIN ({spans}) AS held ON held.spid = mark.spid
                 WHERE {same}
                 UNION ALL
-                SELECT held.pid AS project_id, held.tid AS trace_id, mark.label_id AS label_id
+                SELECT {marked}
                 FROM (
-                    SELECT trace_session_id AS sid, {home} FROM {ANNOTATION_TABLE}
-                    WHERE {live} AND ifNull(trace_id, '') = ''
-                      AND ifNull(observation_span_id, '') = ''
-                      AND ifNull(trace_session_id, '') != ''
+                    SELECT ifNull(kept.survivor, named.sid) AS sid, named.home AS home,
+                        named.label_id AS label_id, named.annotator AS annotator
+                    FROM (
+                        SELECT trace_session_id AS sid, {home} FROM {ANNOTATION_TABLE}
+                        WHERE {live} AND ifNull(trace_id, '') = ''
+                          AND ifNull(observation_span_id, '') = ''
+                          AND ifNull(trace_session_id, '') != ''
+                    ) AS named
+                    LEFT JOIN ({self._map(SESSION_REMAP)}) AS kept
+                        ON kept.any_id = named.sid
                 ) AS mark
                 INNER JOIN ({sessions}) AS held ON held.sid = mark.sid
                 WHERE {same}
@@ -1157,8 +1257,11 @@ SESSION_SORTS: dict[str, str] = {
 }
 
 
+# A session's cost is unknown when a price in it is, and so is that of a bucket
+# with such a session: the part that is known is not the total.
+_UNKNOWN_COST: Final = "countIf(shown.total_cost IS NULL) > 0"
 # Session chart -> its value over the sessions of one bucket. Of nothing, a count
-# or a sum is 0 and a mean is unknown.
+# or a sum is 0 and a mean (``_SESSION_MEANS``) is unknown.
 SESSION_SYSTEM_METRICS: dict[str, str] = {
     "latency": "avg(timed.latency)",
     "tokens": "sum(shown.total_tokens)",
@@ -1167,8 +1270,8 @@ SESSION_SYSTEM_METRICS: dict[str, str] = {
     "input_tokens": "sum(shown.input_tokens)",
     "completion_tokens": "sum(shown.output_tokens)",
     "output_tokens": "sum(shown.output_tokens)",
-    "cost": "avg(shown.total_cost)",
-    "total_cost": "sum(shown.total_cost)",
+    "cost": f"if({_UNKNOWN_COST}, NULL, avg(shown.total_cost))",
+    "total_cost": f"if({_UNKNOWN_COST}, NULL, sum(shown.total_cost))",
     "traffic": "count()",
     "session_count": "count()",
     "error_rate": "countIf(shown.errors > 0) * 100 / count()",
@@ -1176,6 +1279,9 @@ SESSION_SYSTEM_METRICS: dict[str, str] = {
     "avg_traces_per_session": "avg(shown.traces_count)",
     "total_traces_count": "sum(shown.traces_count)",
 }
+_SESSION_MEANS = frozenset(
+    {"latency", "cost", "error_rate", "avg_duration", "avg_traces_per_session"}
+)
 
 
 def session_series_points(
@@ -1187,17 +1293,19 @@ def session_series_points(
     """``SessionPage.series`` as chart points, one for every bucket of the
     window."""
     interval = interval if interval in GRANULARITIES else "day"
-    of_nothing = None if SESSION_SYSTEM_METRICS[metric].startswith(("avg", "countIf")) else 0
+    of_nothing = None if metric in _SESSION_MEANS else 0
     found = {int(row["bucket_ns"]): row for row in rows}
     points = []
     moment = _bucket_start(window.start, interval)
     while moment < window.end:
         row = found.get(to_ns(moment))
-        value = row["value"] if row else None
+        value = row["value"] if row else of_nothing
+        if value is None and metric != "total_cost":
+            value = of_nothing
         points.append(
             {
                 "timestamp": moment.isoformat(),
-                "value": of_nothing if value is None else round(value, 9),
+                "value": None if value is None else round(value, 9),
                 "primary_traffic": int(row["traffic"]) if row else 0,
             }
         )
@@ -1253,6 +1361,7 @@ class SessionPage(_Page):
     RAW = "session_id"
     REMAP = SESSION_REMAP
     NEGATION_IS_ABSENCE = False
+    EMPTY_IS_ANOTHER = True
 
     def __init__(
         self,
@@ -1296,14 +1405,14 @@ class SessionPage(_Page):
         inner = (
             "SELECT session_id AS raw, trace_id AS tid, project_id AS pid, "  # noqa: S608
             f"min(start_ns) AS st, max(end_ns) AS en, {_usage_columns()}, "
-            "countIf(status = 'ERROR') AS failed "
+            "count() AS spans_seen, countIf(status = 'ERROR') AS failed "
             f"FROM spans WHERE {self._scope(bound)}{only} GROUP BY raw, tid, pid"
         )
         merged = self._merged(
             inner,
             "min(x.pid) AS project_id, uniqExact(x.pid) AS project_count, "
             "min(x.st) AS first_ns, greatest(max(ifNull(x.en, x.st)), max(x.st)) AS last_ns, "
-            "uniqExact(x.tid) AS traces_count, "
+            "uniqExact(x.tid) AS traces_count, sum(x.spans_seen) AS spans_count, "
             f"{_usage_sum('cost')} AS known_cost, {_usage_sum('unpriced')} AS unpriced, "
             f"{_usage_sum('tokens')} AS total_tokens, "
             f"{_usage_sum('input_tokens')} AS input_tokens, "
@@ -1317,7 +1426,8 @@ class SessionPage(_Page):
                 intDiv(last_ns, 1000) AS session_end_us,
                 (last_ns - first_ns) / 1000000000 AS duration,
                 if(unpriced > 0, NULL, known_cost) AS total_cost,
-                total_tokens, traces_count, source_summaries, observed_request_count
+                total_tokens, traces_count, spans_count, source_summaries,
+                observed_request_count
             FROM ({merged}) AS sums
         """  # noqa: S608
 
@@ -1386,8 +1496,8 @@ class SessionPage(_Page):
             f"{' '.join([*joins, *leaf_joins])} WHERE {where}"
         )
 
-    @staticmethod
-    def _session_ids(bound: _Bound, config: Mapping[str, Any]) -> str:
+    def _session_ids(self, bound: _Bound, config: Mapping[str, Any]) -> str:
+        """The sessions of a session filter, each named by any of its ids."""
         op = _filter_op(config)
         if op in {"is_null", "is_not_null"}:
             return "0 = 1" if op == "is_null" else "1 = 1"
@@ -1397,10 +1507,12 @@ class SessionPage(_Page):
             raise UnsupportedFilterShapeError("unsupported session id operator")
         if not ids:
             return "1 = 1" if negated else "0 = 1"
-        return f"base.k {'NOT ' if negated else ''}IN {bound.texts(ids)}"
+        same = f"base.k IN {self._survivors(bound, SESSION_REMAP, ids)}"
+        return f"NOT ({same})" if negated else same
 
     def _users(self, bound: _Bound, config: Mapping[str, Any]) -> tuple[str, str]:
-        """The sessions of a user filter, whose values are end-user ids."""
+        """The sessions of a user filter, whose values are end-user ids: any id
+        of a merged user names that user."""
         op = _filter_op(config)
         known = f"user_id != '' AND user_id != '{NIL_UUID}'"
         if op in {"is_null", "is_not_null"}:
@@ -1408,15 +1520,17 @@ class SessionPage(_Page):
             return self._spans_with(bound, known), test
         if op not in {"equals", "in", "not_equals", "not_in"}:
             raise UnsupportedFilterShapeError("unsupported user operator")
-        ids = bound.texts(_as_list(_filter_value(config)))
-        negated = "NOT " if op in {"not_equals", "not_in"} else ""
+        asked = self._survivors(bound, USER_REMAP, _as_list(_filter_value(config)))
+        test = f"ifNull(merged.survivor, pairs.uid) IN {asked}"
+        if op in {"not_equals", "not_in"}:
+            test = f"NOT ({test})"
         inner = f"""
             SELECT pairs.raw AS raw FROM (
                 SELECT session_id AS raw, user_id AS uid FROM spans
                 WHERE {self._scope(bound)} AND {known} GROUP BY raw, uid
             ) AS pairs
             LEFT JOIN ({self._map(USER_REMAP)}) AS merged ON merged.any_id = pairs.uid
-            WHERE ifNull(merged.survivor, pairs.uid) {negated}IN {ids} GROUP BY raw
+            WHERE {test} GROUP BY raw
         """  # noqa: S608
         return self._merged(inner, "count() AS n"), "IS NOT NULL"
 
@@ -1432,9 +1546,8 @@ class SessionPage(_Page):
         join = ""
         if metric == "latency":
             took = (
-                "SELECT session_id AS raw, sumIf(duration_ms, "  # noqa: S608
-                f"{ROOT_SQL}) AS took, countIf({ROOT_SQL}) AS roots "
-                f"FROM spans WHERE {self._scope(bound)} GROUP BY raw"
+                "SELECT raw, sum(took) AS took, sum(n) AS roots "  # noqa: S608
+                f"FROM ({self._roots(bound)}) AS of_roots GROUP BY raw"
             )
             merged = self._merged(took, "sum(x.took) / nullIf(sum(x.roots), 0) AS latency")
             join = f"LEFT JOIN ({merged}) AS timed ON timed.k = shown.k"
@@ -2156,11 +2269,7 @@ class UserPage(_Page):
                 f"FROM ({by_session}) AS sessions GROUP BY k"
             )
         if group == "by_latency":
-            inner = (
-                "SELECT user_id AS raw, trace_id AS tid, "  # noqa: S608
-                f"argMinIf(duration_ms, (start_ns, span_id), {ROOT_SQL}) AS took "
-                f"FROM spans WHERE {scope} GROUP BY raw, tid"
-            )
+            inner = self._first_roots(bound, self._only(bound, raw_ids))
             return self._merged(inner, "avg(x.took) AS avg_trace_latency")
         if group == "by_day":
             inner = (
@@ -2451,7 +2560,9 @@ def skill_trace_lookup(
     skill filters select together."""
 
     def traces(items: list[Mapping[str, Any]]) -> Statement:
-        from tracer.services.trajectdb.query_builders.trace_skills import SkillTraceFilter
+        from tracer.services.trajectdb.query_builders.trace_skills import (
+            SkillTraceFilter,
+        )
         from tracer.services.trajectdb.skill_bounds import SkillEvidenceWindow
 
         identities = [tuple(one) for one in verified_identities()]
@@ -2480,6 +2591,65 @@ def skill_trace_lookup(
         return Statement(" UNION ALL ".join(branches), params)
 
     return traces
+
+
+# -- the lists of one project, for what stands beside them ------------------------------------------------
+
+
+def _project_lookups(
+    project_id: str, filters: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """What an eval or a skill filter needs from PostgreSQL, asked only when
+    there is such a filter."""
+
+    def identities() -> Iterable[Sequence[Any]]:
+        from tracer.services.trajectdb.skill_graph import published_versions
+
+        return published_versions(project_id)[0]
+
+    window = RequestWindow.of(filters)
+    return {
+        "project_ids": [project_id],
+        "filters": filters,
+        "window": window,
+        "eval_configs": eval_config_lookup([project_id]),
+        "skill_traces": skill_trace_lookup([project_id], window, filters, identities),
+    }
+
+
+def session_page(project_id: str, filters: Sequence[Mapping[str, Any]]) -> SessionPage:
+    """The Sessions list of a project with these filters, as its page shows it."""
+    labels = None
+    if any(filter_column(item) == "has_annotation" for item in filters):
+        from tracer.utils.helper import get_annotation_labels_for_project
+
+        found = get_annotation_labels_for_project(project_id)
+        labels = [str(label) for label in found.values_list("id", flat=True)]
+    return SessionPage(
+        annotation_labels=labels, **_project_lookups(project_id, filters)
+    )
+
+
+def user_page(
+    project_id: str,
+    filters: Sequence[Mapping[str, Any]],
+    organization_id: str,
+    *,
+    end_user_id: str | None = None,
+) -> UserPage:
+    """The Users list of a project with these filters, as its page shows it."""
+    lookups = _project_lookups(project_id, filters)
+    of_evals = any(
+        is_user_output_filter(item)
+        and USER_COLUMNS[filter_column(item)] in USER_EVAL_METRICS
+        for item in filters
+    )
+    return UserPage(
+        organization_id=organization_id,
+        end_user_id=end_user_id,
+        eval_config_ids=lookups["eval_configs"]("")[0] if of_evals else None,
+        **lookups,
+    )
 
 
 __all__ = [
@@ -2515,6 +2685,7 @@ __all__ = [
     "session_eval_rows",
     "session_name_values",
     "session_newest_user",
+    "session_page",
     "session_series_points",
     "session_totals",
     "session_trace_words",
@@ -2526,4 +2697,5 @@ __all__ = [
     "traces_of_user_names",
     "traces_with_attribute",
     "user_name_values",
+    "user_page",
 ]

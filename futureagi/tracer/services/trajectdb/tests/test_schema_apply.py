@@ -1,9 +1,9 @@
 """Live WS-CH-01 schema verification.
 
-Run with the supplied binary available at ``/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb``
-using ``pytest -q ...``. The test owns port 14405 and an ephemeral data
-folder, applies every numbered SQL statement twice, checks schema history, and
-runs the retention path. Set ``TRAJECTDB_LIVE=0`` to skip in unit-only jobs.
+The binary is ``TRAJECTDB_BINARY``, ``TRAJECTDB_TEST_BINARY`` or ``trajectdb`` on
+``PATH``; without one the live tests are skipped. The test starts a server of its own on a
+free port (or ``TDB_SCHEMA_APPLY_PORT``), applies every numbered SQL statement twice, checks
+schema history, and runs the retention path. Set ``TRAJECTDB_LIVE=0`` to skip in unit-only jobs.
 """
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -22,11 +24,19 @@ from tracer.services.trajectdb.apply_schema import SchemaApplier, TrajectDBHTTP,
 from tracer.services.trajectdb.retention import RetentionItem, purge_trace, run_retention
 
 ROOT = Path(__file__).resolve().parents[5]
-BINARY = Path("/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb")
-PORT = 14405
-HEALTH_PORT = 14406
-DATA = Path("/tmp/tdb-ch01-test")
+BINARY = Path(
+    os.environ.get("TRAJECTDB_BINARY")
+    or os.environ.get("TRAJECTDB_TEST_BINARY")
+    or shutil.which("trajectdb")
+    or ""
+)
 SCHEMA = ROOT / "futureagi/tracer/services/trajectdb/schema"
+
+
+def _free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
 
 
 @pytest.fixture(scope="module")
@@ -34,24 +44,18 @@ def live_client():
     if os.getenv("TRAJECTDB_LIVE", "1").lower() in {"0", "false", "no"}:
         pytest.skip("TRAJECTDB_LIVE disabled")
     if not BINARY.is_file():
-        pytest.skip(f"TrajectDB binary missing at {BINARY}")
-    # This test owns the mandated port and data directory. A stale process is
-    # terminated only when it uses the exact required temporary data path.
-    DATA_PATH = str(DATA)
-    existing = subprocess.run(["pgrep", "-f", f"trajectdb serve --data {DATA_PATH}"], capture_output=True, text=True)
-    for pid in existing.stdout.split():
-        try:
-            os.kill(int(pid), signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    shutil.rmtree(DATA, ignore_errors=True)
-    proc = subprocess.Popen(
-        [str(BINARY), "serve", "--data", str(DATA), "--bind", f"127.0.0.1:{PORT}", "--health-bind", f"127.0.0.1:{HEALTH_PORT}"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    client = TrajectDBHTTP(f"http://127.0.0.1:{PORT}")
+        pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
+    # A port and a folder of its own, so runs side by side leave each other alone.
+    port = int(os.environ.get("TDB_SCHEMA_APPLY_PORT") or _free_port())
+    folder = Path(tempfile.mkdtemp(prefix="tdb-ch01-", dir="/tmp"))
+    log = folder / "server.log"
+    with log.open("w") as output:
+        proc = subprocess.Popen(
+            [str(BINARY), "serve", "--data", str(folder / "db"), "--bind", f"127.0.0.1:{port}", "--health-bind", "127.0.0.1:0"],
+            stdout=output,
+            stderr=subprocess.STDOUT,
+        )
+    client = TrajectDBHTTP(f"http://127.0.0.1:{port}")
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         try:
@@ -59,12 +63,15 @@ def live_client():
             break
         except Exception:
             if proc.poll() is not None:
-                output = proc.stdout.read() if proc.stdout else ""
-                raise RuntimeError(f"TrajectDB exited during startup: {output}")
+                said = log.read_text()
+                shutil.rmtree(folder, ignore_errors=True)
+                raise RuntimeError(f"TrajectDB exited during startup: {said}")
             time.sleep(0.25)
     else:
-        proc.terminate()
-        raise TimeoutError("TrajectDB did not become ready on port 14405")
+        proc.kill()
+        proc.wait(timeout=5)
+        shutil.rmtree(folder, ignore_errors=True)
+        raise TimeoutError(f"TrajectDB did not become ready on port {port}")
     try:
         yield client
     finally:
@@ -74,7 +81,7 @@ def live_client():
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait(timeout=5)
-        shutil.rmtree(DATA, ignore_errors=True)
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def test_every_schema_statement_applies_twice(live_client):
@@ -105,8 +112,10 @@ def test_retention_purge_tombstone_and_cleanup(live_client):
     result = run_retention(live_client, [RetentionItem("project-live", trace_id)], dry_run=False)
     assert result.purged == result.tombstones == 1
     assert set(result.optimized) == {"saved_tags", "feedbacks", "ground_truths", "dataset_embeddings", "trace_input_embeddings", "error_embeddings", "agentcc_semantic_cache"}
-    body = live_client.execute("SELECT project_id, trace_id FROM deleted_traces WHERE trace_id = '11111111111111111111111111111111'")
-    assert "project-live" in body
+    # Recorded with dashes, whatever spelling it was asked with: the collector looks
+    # a late span up by that text.
+    body = live_client.execute("SELECT project_id, trace_id FROM deleted_traces WHERE project_id = 'project-live' FORMAT TSV")
+    assert body.splitlines() == ["project-live\t11111111-1111-1111-1111-111111111111"]
 
 
 def _spans(client, trace_id: str) -> list[tuple[str, str]]:

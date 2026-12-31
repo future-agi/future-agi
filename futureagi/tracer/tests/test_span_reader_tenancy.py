@@ -482,7 +482,7 @@ def test_org_wide_dataset_child_tree_reads_in_the_orgs_projects(
 
     foreign = _foreign_org_project(project)
     reader = _ChildTreeReader()
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
+    monkeypatch.setattr(dataset_tasks, "get_reader", lambda: reader)
 
     dataset_tasks._serialize_span_trees_batch(["span-1"], org_id=str(organization.id))
     expected = {str(project.id)}
@@ -515,7 +515,8 @@ def _unscoped_reader(monkeypatch):
     an unscoped read raises the reader's own ``UnscopedSpanReadError``."""
     client = _RecordingClient()
     monkeypatch.setattr(
-        "tracer.services.trajectdb.span_reader.get_reader", lambda: _reader(client)
+        "tracer.services.trajectdb.span_reader.get_reader",
+        lambda deadline=None: _reader(client),
     )
     return client
 
@@ -826,7 +827,15 @@ class _CappedIdsReader(_ScopeRecordingReader):
     def __init__(self, result=(), error=None):
         super().__init__(result)
         self.caps: list[int | None] = []
+        self.timeout_ms: int | None = None
         self._error = error
+
+    def ids_by_project(self, *args, **kwargs):
+        self.caps.append(self.timeout_ms)
+        self.calls.append(("ids_by_project", args, kwargs))
+        if self._error is not None:
+            raise self._error
+        return list(self._result)
 
 
 def _run_evaluation_post(auth_client, custom_eval_config, version):

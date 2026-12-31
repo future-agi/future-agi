@@ -14,23 +14,59 @@ import json
 import os
 import pathlib
 import ssl
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
 from .journal import require_private_file
 
 MAX_BATCH_BYTES = 3_500_000
+OPTIMIZE_SECONDS = 6 * 3600.0
 RETRYABLE_HTTP = frozenset({408, 429, 500, 502, 503, 504})
+
+
+# The answer to a statement that needs more memory than one query may use. The
+# same statement would get it again; a smaller one may not.
+_OVER_MEMORY = ("Code: 241", "max_query_memory")
+# A store's word on the rows of an insert: another attempt gets the same one.
+_REFUSED_ROWS = frozenset({400, 413, 422})
+_NOT_THE_ROWS = (*_OVER_MEMORY, "Code: 60.", "Code: 81.", "Code: 16.")
 
 
 class AdapterError(RuntimeError):
     """A request that failed for good. Never holds a credential or a row."""
+
+    def __init__(self, message: str, *, status: int = 0, detail: str = ""):
+        super().__init__(message)
+        self.status, self.detail = status, detail
+
+    @property
+    def too_heavy(self) -> bool:
+        """Whether a smaller part of the same question may get an answer."""
+        return self.status in (408, 413, 504) or any(mark in self.detail for mark in _OVER_MEMORY)
+
+    @property
+    def refuses_rows(self) -> bool:
+        """Whether this is about what the rows of an insert say, and not about
+        the server or about a table or database that is not there."""
+        return self.status in _REFUSED_ROWS and not any(mark in self.detail for mark in _NOT_THE_ROWS)
+
+
+class Undecodable(dict):
+    """A row whose text is not UTF-8, with U+FFFD where it is not: enough to
+    name the row, and never to be copied."""
+
+
+class Refusal(ValueError):
+    """Why the target does not take one row."""
 
 
 def sql_text(value: Any) -> str:
@@ -102,11 +138,13 @@ class _Http:
         self._tls = ssl.create_default_context(cafile=ca_cert or None)
 
     def open(
-        self, path: str, body: bytes | None = None, headers: Mapping[str, str] | None = None
+        self, path: str, body: bytes | None = None, headers: Mapping[str, str] | None = None, *, once_within: float = 0
     ) -> Any:
         """The response, after retries of what may succeed later: a connection
-        that failed and a server that is busy. A refused statement never is."""
-        for attempt in range(self._retries + 1):
+        that failed and a server that is busy. A refused statement never is.
+        With ``once_within`` there is one try, and that many seconds for it."""
+        retries, timeout = (0, once_within) if once_within else (self._retries, self._timeout)
+        for attempt in range(retries + 1):
             request = urllib.request.Request(
                 self.url + path,
                 data=body,
@@ -114,14 +152,15 @@ class _Http:
                 method="GET" if body is None else "POST",
             )
             try:
-                return urllib.request.urlopen(request, timeout=self._timeout, context=self._tls)
+                return urllib.request.urlopen(request, timeout=timeout, context=self._tls)
             except urllib.error.HTTPError as exc:
                 text = exc.read(2000).decode("utf-8", "replace").strip().splitlines()
                 detail = text[0][:300] if text else ""
-                if exc.code not in RETRYABLE_HTTP or attempt == self._retries:
-                    raise AdapterError(f"{self.what}: HTTP {exc.code}: {detail}") from None
+                over_memory = any(mark in detail for mark in _OVER_MEMORY)
+                if exc.code not in RETRYABLE_HTTP or over_memory or attempt == retries:
+                    raise AdapterError(f"{self.what}: HTTP {exc.code}: {detail}", status=exc.code, detail=detail) from None
             except (OSError, http.client.HTTPException) as exc:
-                if attempt == self._retries:
+                if attempt == retries:
                     reason = getattr(exc, "reason", exc)
                     raise AdapterError(
                         f"{self.what} is not reachable at {self.url}: {reason}"
@@ -129,14 +168,21 @@ class _Http:
             self._sleep(min(0.25 * 2**attempt, 10.0))
         raise AssertionError("unreachable")
 
-    def rows(self, sql: str, path: str) -> Iterator[dict[str, Any]]:
+    def rows(self, sql: str, path: str, *, tolerant: bool = False) -> Iterator[dict[str, Any]]:
         with self.open(path, f"{sql} FORMAT JSONEachRow".encode()) as response:
             try:
                 for line in response:
                     if not line.strip():
                         continue
                     try:
-                        row = json.loads(line)
+                        try:
+                            row = json.loads(line)
+                        except UnicodeDecodeError:
+                            # A whole row all the same, or else a ValueError again.
+                            row = json.loads(line.decode("utf-8", "replace"))
+                            if not tolerant:
+                                raise AdapterError(f"{self.what} gave a row that is not UTF-8") from None
+                            row = Undecodable(row)
                     except ValueError:
                         # ClickHouse reports a failure after the first bytes of
                         # a 200 answer inside its body.
@@ -182,9 +228,11 @@ class ClickHouseSource(_Http):
         super().__init__(url, "source ClickHouse", headers, timeout=timeout, retries=retries, **kwargs)
         self.database = database
 
-    def query(self, sql: str) -> Iterator[dict[str, Any]]:
-        settings = urllib.parse.urlencode({**self.SETTINGS, "database": self.database})
-        return self.rows(sql, f"/?{settings}")
+    def query(self, sql: str, *, tolerant: bool = False, **settings: str) -> Iterator[dict[str, Any]]:
+        """``tolerant`` gives a row that is not UTF-8 as ``Undecodable``. Only
+        for a reader that looks for those; elsewhere one is an error."""
+        options = urllib.parse.urlencode({**self.SETTINGS, **settings, "database": self.database})
+        return self.rows(sql, f"/?{options}", tolerant=tolerant)
 
     def one(self, sql: str) -> dict[str, Any]:
         found = list(self.query(sql))
@@ -212,6 +260,7 @@ class TrajectDBTarget(_Http):
         # instance after the row was lost: the server would answer the same
         # Idempotency-Key from memory and store nothing.
         self._run, self._sent = uuid.uuid4().hex, 0
+        self._counting = threading.Lock()
 
     def query(self, sql: str) -> Iterator[dict[str, Any]]:
         return self.rows(sql, "/")
@@ -226,6 +275,16 @@ class TrajectDBTarget(_Http):
         with self.open("/", sql.encode()) as response:
             return response.read().decode("utf-8", "replace")
 
+    def optimize(self, table: str) -> str:
+        """Join the versions of each row. It takes as long as the table is large,
+        11 minutes for 3 million spans, and is asked for once: a second one
+        beside a first that still works would only add to the load."""
+        with self.open("/", f"OPTIMIZE TABLE {table} FINAL".encode(), once_within=OPTIMIZE_SECONDS) as response:
+            answer = response.read(1000).decode("utf-8", "replace").strip()
+        if "OPTIMIZED" not in answer.split():
+            raise AdapterError(f"OPTIMIZE TABLE {table} FINAL answered {answer[:200]!r}")
+        return answer
+
     def get(self, path: str) -> str:
         with self.open(path) as response:
             return response.read(10_000).decode("utf-8", "replace")
@@ -238,9 +297,11 @@ class TrajectDBTarget(_Http):
         """
         if not lines:
             return 0
-        self._sent += 1
+        with self._counting:
+            self._sent += 1
+            number = self._sent
         body = f"INSERT INTO {sql_name(table)} FORMAT JSONEachRow\n".encode() + b"".join(lines)
-        key = hashlib.sha256(f"{self._run}:{self._sent}:".encode() + body).hexdigest()
+        key = hashlib.sha256(f"{self._run}:{number}:".encode() + body).hexdigest()
         with self.open("/", body, {"Idempotency-Key": key}) as response:
             answer = response.read(1000).decode("utf-8", "replace").strip()
         if answer != f"OK {len(lines)}":
@@ -257,27 +318,79 @@ def encoded(row: Mapping[str, Any]) -> bytes:
 class Loader:
     """Collects rows of one table and stores them in bounded batches."""
 
-    def __init__(self, target: TrajectDBTarget, table: str, max_rows: int, max_bytes: int = MAX_BATCH_BYTES):
+    def __init__(
+        self,
+        target: TrajectDBTarget,
+        table: str,
+        max_rows: int,
+        max_bytes: int = MAX_BATCH_BYTES,
+        *,
+        refused: Callable[[Any, Exception], None] | None = None,
+    ):
         if max_rows < 1 or not 1 <= max_bytes <= MAX_BATCH_BYTES:
             raise ValueError("batch bounds are out of range")
         self._target, self._table = target, table
         self._max_rows, self._max_bytes = max_rows, max_bytes
-        self._lines: list[bytes] = []
+        # Called with a row's origin and the reason when the target does not
+        # take that row; without it such a row stops the run.
+        self._refused = refused
+        self._rows: list[tuple[bytes, Any]] = []
         self._size = 0
         self.stored = 0
 
-    def add(self, row: Mapping[str, Any]) -> None:
-        line = encoded(row)
-        if self._lines and (
-            len(self._lines) >= self._max_rows or self._size + len(line) > self._max_bytes
+    def add(self, row: Mapping[str, Any], origin: Any = None) -> None:
+        try:
+            line = encoded(row)
+        except ValueError as exc:  # A number or a text that JSON does not have.
+            if self._refused is None:
+                raise
+            self._refused(origin, exc)
+            return
+        if self._rows and (
+            len(self._rows) >= self._max_rows or self._size + len(line) > self._max_bytes
         ):
             self.flush()
-        self._lines.append(line)
+        self._rows.append((line, origin))
         self._size += len(line)
 
     def flush(self) -> None:
-        self.stored += self._target.insert(self._table, self._lines)
-        self._lines, self._size = [], 0
+        rows, self._rows, self._size = self._rows, [], 0
+        self._store(rows)
+
+    def _store(self, rows: list[tuple[bytes, Any]]) -> None:
+        """A refused batch stored nothing, so its halves are sent until the
+        rows that the target does not take are alone."""
+        try:
+            self.stored += self._target.insert(self._table, [line for line, _ in rows])
+        except AdapterError as exc:
+            if self._refused is None or not exc.refuses_rows:
+                raise
+            if len(rows) == 1:
+                self._refused(rows[0][1], Refusal(exc.detail.rpartition("DB::Exception: ")[2] or str(exc)))
+                return
+            half = len(rows) // 2
+            self._store(rows[:half])
+            self._store(rows[half:])
+
+
+def in_order(run: Callable[[Any], Any], items: Iterable[Any], workers: int) -> Iterator[Any]:
+    """``run`` of every item, in the order of the items, with ``workers`` of
+    them at work and never more than twice as many answers waiting."""
+    if workers < 2:
+        yield from map(run, items)
+        return
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        waiting: deque[Future] = deque()
+        try:
+            for item in items:
+                waiting.append(pool.submit(run, item))
+                if len(waiting) >= 2 * workers:
+                    yield waiting.popleft().result()
+            while waiting:
+                yield waiting.popleft().result()
+        finally:
+            for future in waiting:
+                future.cancel()
 
 
 def batches(rows: Iterable[Any], size: int) -> Iterator[list[Any]]:

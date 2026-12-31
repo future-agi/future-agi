@@ -15,14 +15,16 @@ import urllib.request
 import pytest
 
 from futureagi_migrate.cli import main
+from futureagi_migrate.engine import Unit
 from futureagi_migrate.journal import StateJournal
 from futureagi_migrate.tests.mock_clickhouse import MockClickHouse
 
-BINARY = pathlib.Path(os.environ.get("TRAJECTDB_TEST_BINARY", "/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb"))
+# Without one the live tests are skipped: an empty path is a directory and no file.
+BINARY = pathlib.Path(os.environ.get("TRAJECTDB_TEST_BINARY") or os.environ.get("TRAJECTDB_BINARY") or shutil.which("trajectdb") or "")
 # Another port, with a directory of its own, lets parts of this file run side by side.
 PORT = int(os.environ.get("TRAJECTDB_TEST_PORT", "14471"))
-HEALTH = PORT + 1
-DATA = pathlib.Path("/tmp/fagi-tdb-migreal-test" + ("" if PORT == 14471 else f"-{PORT}"))
+HEALTH = int(os.environ.get("TRAJECTDB_TEST_HEALTH_PORT", PORT + 1))
+DATA = pathlib.Path(os.environ.get("TRAJECTDB_TEST_DATA_DIR", "/tmp/fagi-tdb-migreal-test" + ("" if PORT == 14471 else f"-{PORT}")))
 P1, P2 = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
 ORG, EVAL = "99999999-9999-4999-8999-999999999999", "77777777-7777-4777-8777-777777777777"
 UUID, TIME = "UUID", "DateTime64(6, 'UTC')"
@@ -137,7 +139,7 @@ def rows(sql):
 
 @contextlib.contextmanager
 def trajectdb(log_path, **environment):
-    if not BINARY.exists():
+    if not BINARY.is_file():
         pytest.skip("live TrajectDB v1.14.2 binary unavailable")
     for port in (PORT, HEALTH):
         with socket.socket() as probe:
@@ -283,8 +285,31 @@ def test_the_whole_migration(stores, run, tmp_path):
     assert run("catchup")[0] == run("backfill")[0] == 3
     new = {"project_id": P1, "trace_id": "after", "span_id": "after", "id": "after", "start_time": "2026-12-20 00:00:00.000000", "_version": 1, "is_deleted": 0, "ingested_at_ns": time.time_ns(), "attributes": {}}
     target("INSERT INTO spans FORMAT JSONEachRow\n" + json.dumps(new))
-    code, result, _ = run("--output", str(tmp_path / "back"), "rollback")
-    assert code == 0 and result["rows"] == 1 and result["legacy_store_written"] is False
+    # A row of a table that was empty at the source, and two deletions.
+    put("ground_truths", {"organization_id": ORG, "workspace_id": "w", "eval_id": EVAL, "column_name": "c", "item_id": "i", "id": "g", "vector": [1.0], "metadata_json": "{}", "_version": time.time_ns(), "is_deleted": 0})
+    [gone] = rows(f"SELECT project_id, trace_id, span_id, start_ns FROM spans WHERE span_id = '{1:016x}'")
+    put("spans", {**gone, "id": gone["span_id"], "_version": time.time_ns(), "is_deleted": 1, "ingested_at_ns": time.time_ns(), "attributes": {}})
+    [tag] = rows(f"SELECT * FROM saved_tags FINAL WHERE entity_id = '{trace_id(1)}'")
+    put("saved_tags", {**tag, "version": time.time_ns(), "is_deleted": 1})
+
+    back = tmp_path / "back"
+    code, _, err = run("--output", str(back), "--tables", "spans", "--", "rollback")
+    assert code == 3 and "ground_truths" in err and "saved_tags" in err and not back.exists()
+    code, _, err = run("--output", str(back), "--tables", "no_such_table", "--", "rollback")
+    assert code == 3 and "no_such_table" in err
+    code, result, err = run("--output", str(back), "rollback")
+    assert code == 0, err
+    assert result["legacy_store_written"] is False and result["status"] == "EXPORTED_NOT_RESTORED"
+    assert result["rows"]["ground_truths"] == 1 and result["rows"]["feedbacks"] == 0
+    assert {name: n for name, n in result["deleted"].items() if n} == {"spans": 1, "saved_tags": 1}
+    # The other three were seeded with a version that lies after today.
+    assert {json.loads(line)["span_id"] for line in (back / "spans.jsonl").read_text().splitlines()} == {"after", *(f"{n:016x}" for n in (5, 62, 64))}
+    [exported] = map(json.loads, (back / "spans.deleted.jsonl").read_text().splitlines())
+    assert exported["id"] == f"{1:016x}" and exported["project_id"] == gone["project_id"]
+    # Versions that are no time, as here in the legacy traces: every row leaves.
+    assert "curated_traces" in result["whole_tables"] and result["rows"]["curated_traces"] == 13
+    code, result, err = run("--output", str(back), "--accept-loss", "ground_truths", "rollback")
+    assert code == 0 and "ground_truths" not in result["rows"] and result["accepted_loss"] == ["ground_truths"], err
     assert run("decommission")[0] == 3
     state = (tmp_path / "state" / "migration_state.sqlite").read_bytes()
     assert SECRET.encode() not in state
@@ -366,6 +391,35 @@ def test_every_drift_is_exit_code_two(stores, copied, drift, caught_by):
     assert copied("cutover")[0] == 3
 
 
+def test_the_cutover_needs_every_level(copied):
+    assert copied("freeze")[0] == copied("catchup")[0] == copied("populate")[0] == 0
+    code, result, _ = copied("--levels", "V1,V2,V3,V4,V7", "verify")
+    assert code == 0 and "V5" not in levels(result)
+    code, _, err = copied("cutover")
+    assert code == 3 and "did not pass V5" in err
+    assert copied("verify")[0] == copied("cutover")[0] == 0
+
+
+def test_a_day_of_spans_is_the_same_day_in_both_stores(stores, copied):
+    """The two stores are asked for a day by columns of their own."""
+    first, last = "2026-12-05 00:00:00.000000", "2026-12-05 23:59:59.999999"
+    stores.insert("spans", span(90, project_id=P1, start_time=first), span(91, project_id=P1, start_time=last), span(92, project_id=P1, start_time="2026-12-06 00:00:00.000000"))
+    code, result, err = copied("catchup")
+    assert code == 0 and result["tables"]["spans"]["rows"] == 3 and result["tables"]["spans"]["units_copied"] == 2, err
+    day = Unit(P1, "2026-12-05")
+    assert "start_ns" in day.target_where() and "start_time" not in day.target_where()
+    assert {row["span_id"] for row in rows(f"SELECT span_id FROM spans WHERE {day.target_where()}")} == {f"{90:016x}", f"{91:016x}"}
+    # A span the source no longer has is found by the same day, and goes.
+    stores.change("DELETE FROM spans WHERE id = ?", f"{91:016x}")
+    assert copied("catchup")[1]["tables"]["spans"]["tombstones"] == 1
+    code, result, _ = copied("verify")
+    assert code == 0 and all(found["checked"] for found in result["levels"] if found["level"] != "V6"), result
+    # These spans end days before they start. TrajectDB stores the start as the
+    # end, so what the sender said is kept beside it.
+    [skewed] = rows(f"SELECT start_ns, end_ns, attributes_extra FROM spans WHERE span_id = '{90:016x}'")
+    assert skewed["end_ns"] == skewed["start_ns"] and json.loads(skewed["attributes_extra"])["fi.legacy"] == {"end_time": span(90)["end_time"]}
+
+
 def test_an_interrupted_copy_goes_on_where_it_stopped(stores, run, tmp_path):
     stores.break_next = "ORDER BY trace_id, id"
     code, _, err = run("--batch-rows", "3", "backfill")
@@ -400,6 +454,29 @@ def test_rows_deleted_outright_at_the_source_go(stores, copied):
     assert copied("verify")[0] == 0
 
 
+def test_a_release_that_already_ran_keeps_its_own_rows(stores, run):
+    """``bin/install`` starts the new release and names the migration after
+    that, so the target may hold rows of the application before the first copy."""
+    own = {"project_id": P1, "trace_id": "own", "span_id": "own", "id": "own", "start_time": "2026-12-02 12:00:00.000000", "_version": 1, "ingested_at_ns": time.time_ns(), "attributes": {}, "is_deleted": 0}
+    put("spans", own)
+    put("saved_tags", {"project_id": P1, "entity_type": "trace", "entity_id": "own", "tags": '["mine"]', "organization_id": ORG, "version": time.time_ns(), "is_deleted": 0})
+    # The same feedback as a legacy one, embedded again by the new release.
+    again = {"organization_id": ORG, "eval_id": EVAL, "item_key": "f1:question", "id": "again", "vector": [7.0, 7.0, 7.0], "vector_dim": 3, "metadata_json": "{}", "_version": time.time_ns(), "is_deleted": 0}
+    put("feedbacks", again)
+    for phase in ("backfill", "catchup", "catchup"):
+        code, result, err = run(phase)
+        assert code == 0 and result["target_had_rows"] == ["feedbacks", "saved_tags", "spans"], err
+        assert result["tombstones"] == 0
+    stores.change("UPDATE feedbacks SET deleted = 1 WHERE id = ?", feedback(1)["id"])
+    assert run("catchup")[0] == 0
+    assert rows("SELECT count() AS n FROM spans WHERE span_id = 'own'") == [{"n": "1"}]
+    assert rows("SELECT count() AS n FROM saved_tags FINAL WHERE entity_id = 'own'") == [{"n": "1"}]
+    assert rows("SELECT id FROM feedbacks FINAL WHERE item_key = 'f1:question'") == [{"id": "again"}]
+    # Everything else arrived, and the stores are not called equal.
+    assert rows("SELECT count() AS n FROM spans") == [{"n": "68"}]
+    assert run("verify")[0] == 2
+
+
 def test_the_source_must_be_at_rest(stores, copied):
     stores.change("INSERT INTO system_mutations VALUES (0)")
     code, _, err = copied("freeze")
@@ -425,8 +502,12 @@ def test_rows_without_a_way_stop_the_run(stores, run):
     stores.change("UPDATE trajectory_items SET content = 'lost'")
     stores.insert("spans", span(61, _version=1_799_000_000_000_000_000, input_item_hashes=["h" * 32], item_scope_id="scope", payload_encoding="items_v1",
                                 payload_envelope='{"v": 2, "in": {"g": ["", ""], "r": "m", "x": "00"}}'))
-    code, _, err = run("--accept-loss", "customer_notes", "catchup")
-    assert code == 1 and "checksum" in err
+    # A preview never passes for the content: the span is set aside, or stops the run.
+    code, _, err = run("--accept-loss", "customer_notes", "--max-quarantine-rows", "0", "catchup")
+    assert code == 1 and "checksum" in err and f"{61:016x}" in err
+    code, result, _ = run("--accept-loss", "customer_notes", "catchup")
+    assert code == 0 and result["quarantined"]["tables"] == {"spans": 1}
+    assert rows(f"SELECT count() AS n FROM spans WHERE span_id = '{61:016x}'") == [{"n": "0"}]
 
 
 def test_postgres_is_not_passed_over_in_silence(copied):

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import structlog
 from django.db import DatabaseError, transaction
@@ -403,8 +403,6 @@ class GroundTruthService:
                 "required before embedding.",
             )
 
-        # Checked before the soft-delete below, so vectors from an earlier
-        # pass are not thrown away for a pass that cannot write new ones.
         if not serving_available():
             return _mark_failed(gt, SERVING_UNAVAILABLE_MESSAGE)
 
@@ -428,11 +426,37 @@ class GroundTruthService:
         )
 
         manager = EmbeddingManager()
-        manager.soft_delete_vectors(
-            table_name=GROUND_TRUTH_TABLE_NAME,
-            eval_id=eval_id,
-            organization_id=organization_id,
-            workspace_id=workspace_id,
+        # The vectors of an earlier pass stay until every new one is stored.
+        started = manager.version_mark()
+
+        def _remove_vectors(**written: int) -> None:
+            manager.soft_delete_vectors(
+                table_name=GROUND_TRUTH_TABLE_NAME,
+                eval_id=eval_id,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                **written,
+            )
+
+        def _failed(reason: str) -> EmbedDatasetResult:
+            try:
+                _remove_vectors(since=started)
+            except Exception as cleanup_exc:
+                # They stay beside the earlier ones until a pass succeeds.
+                logger.warning(
+                    "ground_truth_partial_vectors_kept",
+                    ground_truth_id=str(gt.id),
+                    error=str(cleanup_exc),
+                )
+            return _mark_failed(gt, reason)
+
+        # Each pass stores its rows under ids of its own. A row that brings an
+        # ``item_id`` would otherwise replace the earlier vector while it is
+        # still needed, unless that column is itself one to embed.
+        rows = (
+            list(data)
+            if "item_id" in mapped_columns
+            else [{**row, "item_id": uuid4().hex} for row in data]
         )
 
         gt_id_for_callback = gt.id
@@ -463,7 +487,7 @@ class GroundTruthService:
         try:
             manager.parallel_process_metadata(
                 eval_id=eval_id,
-                metadatas=list(data),
+                metadatas=rows,
                 inputs_formater=mapped_columns,
                 table_name=GROUND_TRUTH_TABLE_NAME,
                 organization_id=organization_id,
@@ -476,7 +500,7 @@ class GroundTruthService:
                 ground_truth_id=str(gt.id),
                 error=str(exc),
             )
-            return _mark_failed(gt, f"Embedding failed: {exc}")
+            return _failed(f"Embedding failed: {exc}")
 
         rows_embedded = rows_done_max[0]
         rows_expected = len(data)
@@ -487,11 +511,12 @@ class GroundTruthService:
                 rows_embedded=rows_embedded,
                 rows_expected=rows_expected,
             )
-            return _mark_failed(
-                gt,
+            return _failed(
                 f"Embedding failed: only {rows_embedded} of {rows_expected} rows were written. "
                 "Check the embedding-serving service availability.",
             )
+
+        _remove_vectors(before=started)
 
         gt.refresh_from_db(fields=["variable_mapping"])
         mapping_changed_during_embed = (

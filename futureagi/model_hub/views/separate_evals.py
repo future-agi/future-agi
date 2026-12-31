@@ -234,6 +234,7 @@ from tracer.services.exact_aggregation_cache import (
     read_or_schedule_exact_snapshot,
 )
 from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError
 from tracer.services.trajectdb.query_builders.base import (
     BaseQueryBuilder,
     BoundedDateTimeRange,
@@ -8681,6 +8682,61 @@ def _chspan_to_eval_playground_view(span):
     )
 
 
+def _playground_telemetry_refusal_response(exc: BaseException) -> Response | None:
+    """Return the public 503 response for a refused telemetry read.
+
+    The old ClickHouse trajectory classes were converted to TrajectDB reads,
+    while this view still has request-level ``Exception`` boundaries. Keep the
+    typed refusal contract at those boundaries so a failed context read can
+    never become an empty context or a generic 400.
+    """
+    from tracer.services.trajectdb.errors import (
+        TrajectDbError,
+        is_read_unavailable_error,
+    )
+
+    if isinstance(exc, TraceSpansUnavailable):
+        # An outage or a timeout of the recording check passes; only a trace
+        # the store holds no answer for does not.
+        retryable = exc.retryable
+        retry_after = 5 if retryable else None
+    elif isinstance(exc, EvalTelemetryReadError):
+        retryable = bool(getattr(exc, "retryable", False))
+        retry_after = getattr(exc, "retry_after_s", None)
+        if retryable and retry_after is None:
+            retry_after = 5
+    elif isinstance(exc, ReadDeadlineExceeded):
+        retryable = True
+        retry_after = 5
+    elif isinstance(exc, TrajectDbError) and is_read_unavailable_error(exc):
+        retryable = True
+        retry_after = getattr(exc, "retry_after_seconds", None) or 5
+    else:
+        return None
+
+    if retryable:
+        message = "Trace data is temporarily unavailable. Please retry."
+        code = "service_unavailable"
+    else:
+        message = (
+            "This request cannot be answered exactly for this trace data. "
+            "Retrying will not help."
+        )
+        code = "trace_content_unsupported"
+
+    response = Response(
+        build_error_envelope(
+            message,
+            status_code=drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=code,
+        ),
+        status=drf_status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
+    if retry_after is not None:
+        response["Retry-After"] = str(max(1, round(float(retry_after))))
+    return response
+
+
 def _execute_playground_eval(
     *,
     runtime_config,
@@ -8772,6 +8828,13 @@ def _execute_playground_eval(
         )
         return gm.bad_request(msg)
     except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+        telemetry_response = _playground_telemetry_refusal_response(exc)
+        if telemetry_response is not None:
+            logger.warning(
+                "eval_playground_telemetry_unavailable",
+                error_type=type(exc).__name__,
+            )
+            return telemetry_response
         from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
 
         if isinstance(exc, ProviderKeyMissingError):
@@ -8944,6 +9007,9 @@ class EvalPlayGroundAPIView(APIView):
                             ),
                         )
                 except Exception as _e:  # noqa: BLE001 - no span context then
+                    telemetry_response = _playground_telemetry_refusal_response(_e)
+                    if telemetry_response is not None:
+                        return telemetry_response
                     logger.warning(
                         "playground_span_context_unavailable",
                         error_type=type(_e).__name__,
@@ -8956,6 +9022,9 @@ class EvalPlayGroundAPIView(APIView):
                         project_id=_pinned_project_id,
                     )
                 except Exception as _e:  # noqa: BLE001 - no trace context then
+                    telemetry_response = _playground_telemetry_refusal_response(_e)
+                    if telemetry_response is not None:
+                        return telemetry_response
                     logger.warning(
                         "playground_trace_context_unavailable",
                         error_type=type(_e).__name__,
@@ -8975,6 +9044,9 @@ class EvalPlayGroundAPIView(APIView):
                         resolved_out=_resolved_out,
                     )
                 except Exception as _e:  # noqa: BLE001 - no session context then
+                    telemetry_response = _playground_telemetry_refusal_response(_e)
+                    if telemetry_response is not None:
+                        return telemetry_response
                     session_context = None
                     logger.warning(
                         "playground_session_context_unavailable",
@@ -9128,14 +9200,12 @@ class EvalPlayGroundAPIView(APIView):
                         error_type=type(ve).__name__,
                     )
                     return self._gm.bad_request("Session mapping could not be resolved")
-                except TraceSpansUnavailable as _unavailable:
+                except (TraceSpansUnavailable, EvalTelemetryReadError) as _unavailable:
                     logger.warning(
                         "playground_session_mapping_recordings_unavailable",
                         error_type=type(_unavailable).__name__,
                     )
-                    return self._gm.bad_request(
-                        f"Session {_session_id} could not be read"
-                    )
+                    return _playground_telemetry_refusal_response(_unavailable)
                 logger.info(
                     "eval_playground_session_mapping_resolved",
                     extra={
@@ -9233,7 +9303,6 @@ class EvalPlayGroundAPIView(APIView):
                 from tracer.models.project import Project
                 from tracer.models.trace import Trace
                 from tracer.services.trajectdb.eval_loader import (
-                    EvalTelemetryReadError,
                     get_trace,
                 )
                 from tracer.services.trajectdb.span_reader import get_reader
@@ -9310,6 +9379,9 @@ class EvalPlayGroundAPIView(APIView):
                         )
                     )
                 except Exception as _e:  # noqa: BLE001 - read; context skipped
+                    telemetry_response = _playground_telemetry_refusal_response(_e)
+                    if telemetry_response is not None:
+                        return telemetry_response
                     logger.warning(
                         "eval_playground_row_context_ids_failed",
                         error_type=type(_e).__name__,
@@ -9323,6 +9395,9 @@ class EvalPlayGroundAPIView(APIView):
                             _row_trace_id, org, project_id=_row_project_id
                         )
                     except Exception as _e:  # noqa: BLE001 - read; context skipped
+                        telemetry_response = _playground_telemetry_refusal_response(_e)
+                        if telemetry_response is not None:
+                            return telemetry_response
                         logger.warning(
                             "eval_playground_derived_trace_context_failed",
                             error_type=type(_e).__name__,
@@ -9334,6 +9409,9 @@ class EvalPlayGroundAPIView(APIView):
                             _row_session_id, org, project_id=_row_project_id
                         )
                     except Exception as _e:  # noqa: BLE001 - read; context skipped
+                        telemetry_response = _playground_telemetry_refusal_response(_e)
+                        if telemetry_response is not None:
+                            return telemetry_response
                         logger.warning(
                             "eval_playground_derived_session_context_failed",
                             error_type=type(_e).__name__,
@@ -9445,6 +9523,13 @@ class EvalPlayGroundAPIView(APIView):
             )
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
+            telemetry_response = _playground_telemetry_refusal_response(exc)
+            if telemetry_response is not None:
+                logger.warning(
+                    "eval_playground_telemetry_unavailable",
+                    error_type=type(exc).__name__,
+                )
+                return telemetry_response
             logger.error(
                 "eval_playground_request_failed",
                 error_type=type(exc).__name__,

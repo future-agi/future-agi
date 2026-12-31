@@ -1,50 +1,34 @@
 """Sessions cost and token charts sum every live member span, as the list does.
 
-Roots still define a session's membership, window, latency, trace count and
-error flags. Cost and token sums come from a member usage pass over the same
-latest-version rows without the root predicate, reduced per (session, trace)
-by the Sessions list's own reducer and joined onto the root aggregate by
-session id. These are statement-shape, bound and single-flight contracts;
-the live numbers are in ``test_session_graph_member_usage_ch25``.
+Roots still define a session's latency, trace count and error flags. The charts
+are read from sessions stored on the test's TrajectDB, whose child spans use
+more than their roots, so a chart of the roots alone shows other numbers. The
+worker tests below cover what happens when another read of the same sessions is
+already running.
 """
 
-import re
-from datetime import datetime, timedelta
-from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 import pytest
 from django.core.cache import cache
-from django.test import override_settings
 
-from tracer.services.trajectdb import exact_graph_reads as graph
 from tracer.services.exact_aggregation_cache import (
     ExactRefreshBusy,
 )
+from tracer.services.trajectdb import exact_graph_reads as graph
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.services.trajectdb.writers.deletes import delete_spans
+from tracer.tests._tdb_doubles import AnsweringClient
+from tracer.tests._tdb_seed import seed_spans
 
 pytestmark = pytest.mark.unit
 PROJECT = "22222222-2222-4222-8222-222222222222"
-OTHER_PROJECT = "33333333-3333-4333-8333-333333333333"
 START = datetime(2026, 8, 28, 22, 36, 52)
 END = datetime(2026, 9, 5, 6, 59, 59)
-USAGE_METRICS = (
-    "tokens",
-    "total_tokens",
-    "prompt_tokens",
-    "input_tokens",
-    "completion_tokens",
-    "output_tokens",
-    "cost",
-    "total_cost",
-)
-OTHER_METRICS = (
-    "latency",
-    "traffic",
-    "session_count",
-    "error_rate",
-    "avg_duration",
-    "avg_traces_per_session",
-    "total_traces_count",
-)
+DAY = datetime(2026, 8, 30, tzinfo=UTC)
+LATER_DAY = DAY + timedelta(days=2)
+EMPTY_DAY = DAY + timedelta(days=1)
 
 
 @pytest.fixture(autouse=True)
@@ -77,278 +61,191 @@ def _system(column, op, value, filter_type="number"):
     }
 
 
-def _attribute():
+# ---------------------------------------------------------------------------
+# The charts' numbers
+# ---------------------------------------------------------------------------
+
+
+def _span(project, trace, session, *, at, seconds, tokens, cost, **overrides):
+    prompt, completion = tokens
     return {
-        "column_id": "company_id",
-        "filter_config": {
-            "col_type": "SPAN_ATTRIBUTE",
-            "filter_type": "text",
-            "filter_op": "in",
-            "filter_value": ["10000001"],
-        },
+        "id": uuid4().hex[:16],
+        "project_id": project,
+        "trace_id": trace,
+        "trace_session_id": session,
+        "name": "turn",
+        "observation_type": "llm",
+        "status": "OK",
+        "start_time": at,
+        "end_time": at + timedelta(seconds=seconds),
+        "latency_ms": seconds * 1000,
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": prompt + completion,
+        "cost": cost,
+        **overrides,
     }
 
 
-def _source(filters=None, **kwargs):
-    options = {
-        "project_id": PROJECT,
-        "filters": [_window()] if filters is None else filters,
-        "start_date": START,
-        "end_date": END,
-        "include_trace_ids": False,
-        "anchor_by_session_start": True,
-        "member_usage": True,
-        **kwargs,
-    }
-    return graph._session_aggregate_source_sql(**options)
+def _seed_sessions():
+    """Two sessions on ``DAY`` and one on ``LATER_DAY``. The first has two
+    traces, and a child span that uses more than both roots."""
+    project = str(uuid4())
+    long, short, late = (str(uuid4()) for _ in range(3))
+    first_trace = str(uuid4())
+    at = DAY + timedelta(hours=10)
+    deleted = _span(project, first_trace, long, at=at, seconds=1, tokens=(500, 500), cost=9)
+    seed_spans(
+        [
+            _span(
+                project, first_trace, long, at=at, seconds=1, tokens=(10, 5), cost=0.1,
+                id="root", status="ERROR",
+            ),
+            _span(
+                project, first_trace, long, at=at, seconds=1, tokens=(20, 7), cost=0.2,
+                parent_span_id="root",
+            ),
+            deleted,
+            _span(
+                project, str(uuid4()), long, at=at + timedelta(minutes=1), seconds=3,
+                tokens=(1, 1), cost=0.3,
+            ),
+            _span(
+                project, str(uuid4()), short, at=at, seconds=4, tokens=(4, 2), cost=0.4
+            ),
+            _span(
+                project, str(uuid4()), late, at=at + timedelta(days=2), seconds=1,
+                tokens=(2, 1), cost=0.75,
+            ),
+            # Another project's session of the same day.
+            _span(
+                str(uuid4()), str(uuid4()), str(uuid4()), at=at, seconds=9,
+                tokens=(900, 900), cost=9,
+            ),
+        ]
+    )  # fmt: skip
+    delete_spans([(project, first_trace, deleted["id"])])
+    return project
 
 
-def _compact(sql):
-    return " ".join(sql.split())
-
-
-def _between(sql, start, end):
-    return sql.split(start, 1)[1].split(end, 1)[0]
-
-
-def _member_rows(sql):
-    return _between(
-        sql, "session_member_usage_rows AS (", "session_member_trace_usage AS ("
-    )
-
-
-def _root_aggregate(sql):
-    head = sql.split(") AS root_sessions", 1)[0]
-    return head.rsplit("FROM (\n    SELECT", 1)[1]
-
-
-# ---------------------------------------------------------------------------
-# Statement shape
-# ---------------------------------------------------------------------------
-
-
-# The member pass's own relation and alias names, matched as whole
-# identifiers: the trace membership statement has its own, unrelated
-# ``candidate_member_*`` names (``candidate_member_ts_survivor_map``, ...).
-_MEMBER_PASS_MARKERS = (
-    "member_physical_session_ids",
-    "member_session_remap_candidate_array",
-    "member_ts_survivor_map",
-    "member_ts_remap",
-    "session_member_usage_rows",
-    "session_member_trace_usage",
-    "session_member_usage",
-    "member_usage_present",
-)
-_ROOT_USAGE_SUMS = (
-    "sum(rs.total_tokens) AS session_total_tokens",
-    "sum(rs.prompt_tokens) AS session_prompt_tokens",
-    "sum(rs.completion_tokens) AS session_completion_tokens",
-    "sum(rs.cost) AS session_total_cost",
-)
-_USAGE_FILTER_COLUMNS = {
-    "total_cost": "session_total_cost",
-    "total_tokens": "session_total_tokens",
-}
-
-
-def _assert_root_only(sql):
-    for marker in _MEMBER_PASS_MARKERS:
-        assert not re.search(rf"\b{marker}\b", sql), marker
-    for root_sum in _ROOT_USAGE_SUMS:
-        assert root_sum in sql, root_sum
-
-
-@pytest.mark.parametrize(
-    ("metric_id", "filters", "expected"),
-    [
-        *((metric, [_window()], True) for metric in USAGE_METRICS),
-        *((metric, [_window()], False) for metric in OTHER_METRICS),
-        ("latency", [_window(), _system("total_cost", "less_than", 1)], True),
-        ("traffic", [_window(), _system("total_tokens", "greater_than", 1)], True),
-        ("latency", [_window(), _system("duration", "greater_than", 1)], False),
-        (
-            "latency",
-            [
-                _window(),
-                {
-                    "column_id": "total_cost",
-                    "filter_config": {
-                        "col_type": "SPAN_ATTRIBUTE",
-                        "filter_type": "number",
-                        "filter_op": "greater_than",
-                        "filter_value": 1,
-                    },
-                },
-            ],
-            False,
-        ),
-    ],
-)
-def test_one_predicate_decides_where_the_system_chart_runs_the_member_pass(
-    metric_id, filters, expected
-):
-    assert (
-        graph.session_system_graph_needs_member_usage(
-            metric_id=metric_id, filters=filters
-        )
-        is expected
-    )
-
-
-# ---------------------------------------------------------------------------
-# Membership for the Sessions eval and annotation charts stays root-only
-# ---------------------------------------------------------------------------
-
-
-def _membership_calls():
-    """``_session_trace_membership_sql`` exactly as its callers build it."""
-
-    return {
-        # read_exact_eval_graph, session context.
-        "eval": {
-            "candidate_trace_ids_sql": graph._eval_partition_trace_ids_sql(),
-        },
-        # read_exact_annotation_graph, trace- and span-attached scores.
-        "annotation-trace": {"candidate_trace_ids_param": "candidate_trace_ids"},
-        "annotation-span": {
-            "candidate_trace_ids_sql": graph._span_batch_trace_ids_sql(),
-        },
-    }
-
-
-# ---------------------------------------------------------------------------
-# Chart statement and NULL cost
-# ---------------------------------------------------------------------------
-
-
-class _Analytics:
-    """Records each statement; a strict executor has no server-cap keywords."""
-
-    def __init__(self, rows=None, errors=None, *, caps=False):
-        self.calls = []
-        self._rows = rows or []
-        self._errors = list(errors or [])
-        if caps:
-            self.supports_server_rows_to_read_cap = True
-
-    def execute(self, query, params, *, timeout_ms, settings, **caps):
-        self.calls.append(
-            SimpleNamespace(query=query, params=dict(params), caps=dict(caps))
-        )
-        if self._errors:
-            error = self._errors.pop(0)
-            if error is not None:
-                raise error
-        return SimpleNamespace(
-            data=[dict(row) for row in self._rows],
-            columns=["time_bucket", "value", "primary_traffic"],
-        )
-
-
-class _StrictAnalytics(_Analytics):
-    def execute(self, query, params, *, timeout_ms, settings):
-        return super().execute(
-            query, params, timeout_ms=timeout_ms, settings=settings
-        )
-
-
-def _read(analytics, metric_id, filters=None):
+def _read(project, metric_id, filters=(), analytics=None, **limits):
     return graph.read_exact_session_system_graph(
-        analytics=analytics,
-        project_id=PROJECT,
-        filters=filters or [_window()],
+        analytics=analytics or TrajectDbQueryService(),
+        project_id=project,
+        filters=[_window(), *filters],
         interval="day",
         metric_id=metric_id,
+        **limits,
     )
 
 
-@pytest.mark.parametrize("metric_id", USAGE_METRICS)
-def test_cost_and_token_charts_read_the_member_sums(metric_id):
-    analytics = _Analytics()
-
-    _read(analytics, metric_id)
-
-    (call,) = analytics.calls
-    assert "session_member_usage AS (" in call.query
-    assert "LEFT JOIN session_member_usage AS member_usage" in call.query
+def _points(result):
+    return {
+        datetime.fromisoformat(point["timestamp"]): point for point in result["data"]
+    }
 
 
-@pytest.mark.parametrize("metric_id", OTHER_METRICS)
-def test_other_charts_keep_the_root_statement(metric_id):
-    analytics = _Analytics()
-
-    _read(analytics, metric_id)
-
-    (call,) = analytics.calls
-    assert "session_member_usage" not in call.query
-    assert "member_ts_survivor_map" not in call.query
-
-
+@pytest.mark.integration
 @pytest.mark.parametrize(
     ("metric_id", "value"),
     [
-        ("avg_traces_per_session", "avg(session_traces)"),
-        ("total_traces_count", "sum(session_traces)"),
+        ("tokens", 50),
+        ("total_tokens", 50),
+        ("prompt_tokens", 35),
+        ("input_tokens", 35),
+        ("completion_tokens", 15),
+        ("output_tokens", 15),
+        ("cost", 0.5),
+        ("total_cost", 1.0),
     ],
 )
-def test_trace_count_charts_aggregate_the_session_trace_counts(metric_id, value):
-    analytics = _Analytics()
+def test_cost_and_token_charts_read_the_member_sums(metric_id, value):
+    result = _read(_seed_sessions(), metric_id)
 
-    _read(analytics, metric_id)
+    assert result["query_complete"] is True
+    point = _points(result)[DAY]
+    assert point["value"] == pytest.approx(value)
+    assert point["primary_traffic"] == 2
 
-    (call,) = analytics.calls
-    assert f"{value} AS value" in call.query
 
-
+@pytest.mark.integration
 @pytest.mark.parametrize(
-    ("metric_id", "aggregate"), [("cost", "avg"), ("total_cost", "sum")]
+    ("metric_id", "value"),
+    [
+        # The first session's roots took one and three seconds.
+        ("latency", 3000),
+        ("traffic", 2),
+        ("session_count", 2),
+        ("error_rate", 50),
+        ("avg_duration", 33.5),
+    ],
 )
-def test_a_bucket_with_an_unknown_session_cost_is_unknown(metric_id, aggregate):
-    day = START.replace(hour=0, minute=0, second=0)
-    analytics = _Analytics(
-        rows=[
-            {"time_bucket": day, "value": None, "primary_traffic": 2},
-            {
-                "time_bucket": day + timedelta(days=1),
-                "value": 0.75,
-                "primary_traffic": 1,
-            },
+def test_other_charts_count_each_session_once(metric_id, value):
+    point = _points(_read(_seed_sessions(), metric_id))[DAY]
+
+    assert point["value"] == pytest.approx(value)
+    assert point["primary_traffic"] == 2
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("metric_id", "value"), [("avg_traces_per_session", 1.5), ("total_traces_count", 3)]
+)
+def test_trace_count_charts_aggregate_the_session_trace_counts(metric_id, value):
+    assert _points(_read(_seed_sessions(), metric_id))[DAY]["value"] == value
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("metric_id", "usage_filter", "value"),
+    [
+        # Its roots alone cost 0.4 and used 17 tokens.
+        ("latency", _system("total_cost", "less_than", 0.5), 4000),
+        ("traffic", _system("total_tokens", "greater_than", 20), 1),
+    ],
+)
+def test_a_usage_filter_compares_the_member_sums(metric_id, usage_filter, value):
+    point = _points(_read(_seed_sessions(), metric_id, [usage_filter]))[DAY]
+
+    assert point["value"] == value
+    assert point["primary_traffic"] == 1
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("metric_id", ["cost", "total_cost"])
+def test_a_bucket_with_an_unknown_session_cost_is_unknown(metric_id):
+    project = _seed_sessions()
+    seed_spans(
+        [
+            _span(
+                project, str(uuid4()), str(uuid4()), at=DAY + timedelta(hours=11),
+                seconds=1, tokens=(1, 1), cost=None,
+                span_attributes={"fi.cost.kind": "unknown"},
+            )
         ]
-    )
+    )  # fmt: skip
 
-    result = _read(analytics, metric_id)
+    points = _points(_read(project, metric_id))
 
-    (call,) = analytics.calls
-    assert (
-        "if(countIf(isNull(session_total_cost)) > 0, "
-        f"CAST(NULL, 'Nullable(Float64)'), {aggregate}(session_total_cost)) AS value"
-        in call.query
-    )
-    points = {
-        point["timestamp"].removesuffix("+00:00"): point for point in result["data"]
-    }
-    assert points[day.isoformat()]["value"] is None
-    assert points[day.isoformat()]["primary_traffic"] == 2
-    assert points[(day + timedelta(days=1)).isoformat()]["value"] == 0.75
+    assert points[DAY]["value"] is None
+    assert points[DAY]["primary_traffic"] == 3
+    assert points[LATER_DAY]["value"] == 0.75
     # A bucket with no session has a sum, 0, and no average.
-    empty = points[(day + timedelta(days=2)).isoformat()]
-    assert empty["value"] == (None if aggregate == "avg" else 0.0)
-    assert empty["primary_traffic"] == 0
+    assert points[EMPTY_DAY]["value"] == (None if metric_id == "cost" else 0)
+    assert points[EMPTY_DAY]["primary_traffic"] == 0
 
 
 def test_a_null_token_value_is_never_published_as_unknown():
-    day = START.replace(hour=0, minute=0, second=0)
-    analytics = _Analytics(
-        rows=[{"time_bucket": day, "value": None, "primary_traffic": 1}]
+    client = AnsweringClient(
+        lambda _sql, _params: [
+            {"bucket_ns": int(DAY.timestamp()) * 10**9, "value": None, "traffic": 1}
+        ]
     )
 
-    result = _read(analytics, "total_tokens")
+    result = _read(PROJECT, "total_tokens", analytics=TrajectDbQueryService(client))
 
-    points = {
-        point["timestamp"].removesuffix("+00:00"): point for point in result["data"]
-    }
-    assert points[day.isoformat()]["value"] == 0.0
+    assert _points(result)[DAY]["value"] == 0
+    assert _points(result)[DAY]["primary_traffic"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -356,66 +253,17 @@ def test_a_null_token_value_is_never_published_as_unknown():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("metric_id", ["total_cost", "tokens"])
-def test_the_direct_member_statement_carries_both_caps(metric_id):
-    analytics = _Analytics(caps=True)
+@pytest.mark.parametrize("wall_ms", [2_000, 60_000])
+def test_the_statement_ends_with_the_time_the_caller_gave(wall_ms):
+    client = AnsweringClient(lambda _sql, _params: [])
 
-    _read(analytics, metric_id)
-
-    (call,) = analytics.calls
-    assert call.caps["server_rows_to_read_cap"] == 250_000_000
-    # min(remaining wall ~180 s, member cap 60 s).
-    assert call.caps["server_execution_cap_ms"] == 60_000
-
-
-def test_a_statement_without_the_member_pass_sends_no_caps():
-    analytics = _Analytics(caps=True)
-
-    _read(analytics, "latency")
-
-    (call,) = analytics.calls
-    assert call.caps == {}
-
-
-def test_an_executor_without_the_keywords_still_reads_the_member_sums():
-    analytics = _StrictAnalytics()
-
-    result = _read(analytics, "total_cost")
-
-    (call,) = analytics.calls
-    assert "session_member_usage AS (" in call.query
-    assert result["query_complete"] is True
-
-
-def test_the_row_cap_follows_its_registered_setting():
-    with override_settings(EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ=5_000_000):
-        analytics = _Analytics(caps=True)
-        _read(analytics, "total_cost")
-
-    assert analytics.calls[0].caps["server_rows_to_read_cap"] == 5_000_000
-
-
-# ---------------------------------------------------------------------------
-# Single flight per project and window
-# ---------------------------------------------------------------------------
-
-
-def _slot_key(project_id=PROJECT, start=START, end=END):
-    return graph._session_member_slot_key(
-        project_id=project_id, start_date=start, end_date=end
+    _read(
+        PROJECT, "total_cost", analytics=TrajectDbQueryService(client), wall_ms=wall_ms
     )
 
-
-def _recording_claims(monkeypatch):
-    claims = []
-    original = graph.claim_single_flight_slot
-
-    def claim(key, *, timeout_seconds):
-        claims.append((key, timeout_seconds))
-        return original(key, timeout_seconds=timeout_seconds)
-
-    monkeypatch.setattr(graph, "claim_single_flight_slot", claim)
-    return claims
+    (options,) = client.options
+    assert options["deadline"].total_ms == wall_ms
+    assert 0.9 * wall_ms <= options["timeout_seconds"] * 1000 <= wall_ms
 
 
 # ---------------------------------------------------------------------------

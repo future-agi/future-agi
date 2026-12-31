@@ -22,6 +22,7 @@ from tracer.serializers.feed import (
     FeedStatsSerializer,
 )
 from tracer.utils import feed as feed_service
+from tracer.views.feed._failures import failed_response
 from tracer.views.feed._permissions import (
     ErrorFeedLicenseRequired,
     is_authorized_empty_feed_scope,
@@ -119,11 +120,16 @@ class FeedListView(ErrorFeedLicenseRequired, APIView):
                 limit=params.get("limit", 25),
                 offset=params.get("offset", 0),
             )
-        except Exception:
+        except Exception as exc:
             if stages is not None:
                 stages.outcome = "error"
-            logger.exception("feed_list_failed")
-            return self._gm.bad_request("Failed to fetch feed issues")
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_list_failed",
+                "Failed to fetch feed issues",
+            )
 
         if stages is not None:
             stages.move("response")
@@ -161,9 +167,14 @@ class FeedStatsView(ErrorFeedLicenseRequired, APIView):
                 project_ids=project_ids,
                 time_range_days=params.get("time_range_days"),
             )
-        except Exception:
-            logger.exception("feed_stats_failed")
-            return self._gm.bad_request("Failed to fetch feed stats")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_stats_failed",
+                "Failed to fetch feed stats",
+            )
 
         data = FeedStatsSerializer(result).data
         return self._gm.success_response(data)

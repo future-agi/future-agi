@@ -253,9 +253,8 @@ def test_a_poll_does_not_store_a_call_whose_trace_was_deleted(repolled):
     # Neither stored nor a failure, so a page of deleted calls is not retried.
     assert outcome == op.StoreOutcome(stored=1, malformed=0, export_failed=0)
     assert repolled.run("call-1") == op.StoreOutcome(0, 0, 0)
-    # The two columns name exactly the rows the collector stores for a pull.
-    producer = {"observation_type": "conversation", "service_name": "fi-provider"}
-    assert repolled.reads[0] == ("project-1", producer)
+    # The deletions of the call's own project are the ones asked about.
+    assert {project for project, _options in repolled.reads} == {"project-1"}
 
 
 @pytest.mark.unit

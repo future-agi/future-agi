@@ -27,7 +27,10 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.trajectdb.query_builders import why_behaviour as sql
+from tracer.services.trajectdb.query_builders.why_events import SPAN_SCOPE, to_ns
+from tracer.services.trajectdb.writers import deletes
 from tracer.services.why import behaviour, events, pairs
+from tracer.tests._tdb_seed import seed_spans
 from tracer.views.why import WhyBehaviourView
 
 BEHAVIOUR = "/tracer/why/behaviour/"
@@ -168,6 +171,56 @@ TRANSCRIPTS = [
 ]
 
 
+def measure_parts(measures):
+    """The rows the measures statement answers with: one per day and side, and
+    one per tool that side called."""
+    for row in measures:
+        base = {
+            "day": row["day"],
+            "had": row["had"],
+            "tool": "",
+            "calls": 0.0,
+            "calls_sq": 0.0,
+        }
+        sums = {
+            name: value
+            for name, value in row.items()
+            if name not in ("tool_sum", "tool_sq")
+        }
+        yield {**base, **sums, "part": "side"}
+        names, calls = row["tool_sum"]
+        squares = dict(zip(*row["tool_sq"], strict=True))
+        for name, count in zip(names, calls, strict=True):
+            yield {
+                **base,
+                **dict.fromkeys(sums.keys() - {"day", "had"}, 0),
+                "part": "tool",
+                "tool": name,
+                "calls": count,
+                "calls_sq": squares[name],
+            }
+
+
+def path_steps(paths):
+    """The rows the path statement answers with: one per step of a side's
+    path. A step that recorded no time has 0."""
+    for row in paths:
+        times = row.get("step_ms") or [0] * len(row["path"])
+        for place, (name, ms) in enumerate(zip(row["path"], times, strict=True), 1):
+            yield {
+                "had": row["had"],
+                "truncated": row["truncated"],
+                "traces": row["traces"],
+                "place": place,
+                "step_name": name,
+                "step_ms": ms,
+            }
+
+
+def is_arrival_read(query):
+    return "AS arrived" in query
+
+
 def reads(measures, paths=(), matched=(), transcripts=(), arrivals=()):
     """Answer the measures, path, pairs, transcript and arrival reads, and
     record each."""
@@ -175,15 +228,16 @@ def reads(measures, paths=(), matched=(), transcripts=(), arrivals=()):
 
     def run(query, params):
         seen.append((query, params))
-        if "min(created_at) AS arrived" in query:
+        if is_arrival_read(query):
             return list(arrivals)
         if "trace_ids" in params:
             return list(transcripts)
         if "pairs" in params:
             return list(matched)
-        if "groupArraySortedIf" in query:
-            return list(paths)
-        return list(measures)
+        if "AS step_name" in query:
+            return list(path_steps(paths))
+        assert "AS llm_sum" in query, "a read this fake does not know"
+        return list(measure_parts(measures))
 
     return run, seen
 
@@ -552,11 +606,11 @@ def test_the_example_is_the_first_worse_pair_by_hash():
     assert example["after"]["trace_id"] == "b-22"
     assert example["before"]["label"] == "Other models · no error"
     assert example["after"]["label"] == "openai/gpt-5 · error"
-    assert seen[3][1]["trace_ids"] == ("a-22", "b-22")
+    assert seen[3][1]["trace_ids"] == ["a-22", "b-22"]
     # A tie on the hash goes to the lower trace id of the run with the change.
     tied = [{**MATCHED[23], "pair_hash": 22, "b_trace": "b-21"}, *MATCHED]
     result, seen = summarise(PAIRED, PATHS, matched=tied)
-    assert seen[3][1]["trace_ids"] == ("a-23", "b-21")
+    assert seen[3][1]["trace_ids"] == ["a-23", "b-21"]
 
 
 def test_example_turns_are_cut_and_the_differing_turn_is_marked():
@@ -766,9 +820,8 @@ def test_the_transcript_read_is_bounded_to_the_pairs_day():
     window_end = datetime(2026, 12, 9)
     behaviour.summarise(PROJECT, DAY, window_end, MODEL, run=run)
     params = seen[3][1]
-    assert params["start"] == NEXT_DAY
-    assert params["end"] == NEXT_DAY + pairs.TRANSCRIPT_SPAN
-    assert params["spans"] == sql.MAX_TRANSCRIPT_SPANS
+    assert params["start_ns"] == to_ns(NEXT_DAY)
+    assert params["end_ns"] == to_ns(NEXT_DAY + pairs.TRANSCRIPT_SPAN)
     assert params["chars"] == sql.MAX_TEXT_CHARS
 
 
@@ -851,9 +904,11 @@ def test_no_transcript_text_is_logged(caplog):
 
 
 @pytest.mark.parametrize("build", ["measures", "path", "pairs", "transcript"])
-def test_the_window_applies_to_each_spans_newest_copy(build):
-    # A partial-hour window: spans are compared in the whole hours it
-    # touches, and the window is applied after the newest copy is chosen.
+def test_every_read_of_spans_is_bounded_to_live_spans_of_the_project_in_the_window(
+    build,
+):
+    # A partial-hour window is read exactly. TrajectDB keeps one state of a
+    # span, so there is no older copy the window could let back in.
     start, end = datetime(2026, 11, 30, 9, 30), datetime(2026, 11, 30, 11, 15)
     candidate = {"kind": "prompt", "value": "v-new", "peers": ["v-old"]}
     query, params = {
@@ -862,93 +917,104 @@ def test_the_window_applies_to_each_spans_newest_copy(build):
         "pairs": lambda: sql.pairs_query("p1", start, end, candidate, ["2026-11-30"]),
         "transcript": lambda: sql.transcript_query("p1", start, end, ["a-1", "b-1"]),
     }[build]()
-    assert params["scan_start"] == datetime(2026, 11, 30, 9)
-    assert params["scan_end"] == datetime(2026, 11, 30, 12)
-    scan = "start_time >= %(scan_start)s AND start_time < %(scan_end)s"
-    window = "start_time >= %(start)s AND start_time < %(end)s"
-    assert query.count(scan) == query.count("LIMIT 1 BY trace_id, id") >= 1
-    # Every window check follows the collapse it filters.
-    collapse = query.index("LIMIT 1 BY trace_id, id")
-    assert query.index(window) > collapse
-    # A window on the hour scans just its hours.
-    _, on_the_hour = sql.transcript_query("p1", DAY, NEXT_DAY, ["a-1"])
-    assert on_the_hour["scan_start"] == DAY and on_the_hour["scan_end"] == NEXT_DAY
+    assert params["project_id"] == "p1"
+    assert params["start_ns"] == to_ns(start)
+    assert params["end_ns"] == to_ns(end)
+    scope = (
+        "project_id = {project_id:String} AND start_ns >= {start_ns:Int64} "
+        "AND start_ns < {end_ns:Int64} AND is_deleted = 0"
+    )
+    assert SPAN_SCOPE == scope
+    # The read of a model's providers looks further back, for no span of a run.
+    assert query.count("FROM spans") == query.count(f"WHERE {scope}") >= 1
 
 
 def test_the_transcript_read_is_bounded_to_two_traces():
     query, params = sql.transcript_query("p1", DAY, NEXT_DAY, ["a-1", "b-1"])
-    assert params["trace_ids"] == ("a-1", "b-1")
+    assert params["trace_ids"] == ["a-1", "b-1"]
     assert "a-1" not in query and "b-1" not in query
     for bound in (
-        "PREWHERE project_id = %(project_id)s",
-        "start_time >= %(start)s AND start_time < %(end)s",
-        "AND trace_id IN %(trace_ids)s",
-        "substringUTF8(input, 1, %(chars)s)",
-        "substringUTF8(output, 1, %(chars)s)",
-        "LIMIT %(spans)s BY trace_id",
-        "max_bytes_to_read = %(read_bytes)s",
-        "max_result_rows = %(result_rows)s",
-        "max_result_bytes = %(result_bytes)s",
-        "result_overflow_mode = 'throw'",
+        "project_id = {project_id:String}",
+        "start_ns >= {start_ns:Int64} AND start_ns < {end_ns:Int64}",
+        "AND trace_id IN {trace_ids:Array(String)}",
+        "substringUTF8(ifNull(input, ''), 1, {chars:UInt64})",
+        "substringUTF8(ifNull(output, ''), 1, {chars:UInt64})",
+        "row_number() OVER (PARTITION BY trace_id",
+        f"WHERE place <= {sql.MAX_TRANSCRIPT_SPANS}",
+        "LIMIT {result_rows:UInt64}",
     ):
         assert bound in query, bound
     assert params["chars"] == sql.MAX_TEXT_CHARS
-    assert params["spans"] == sql.MAX_TRANSCRIPT_SPANS
-    # Each span by its newest copy, live and of a type a transcript shows.
-    assert "ORDER BY _version DESC" in query
-    assert "LIMIT 1 BY trace_id, id" in query
-    assert "WHERE is_deleted = 0 AND observation_type IN ('llm', 'tool')" in query
-    assert "FINAL" not in query
+    # Live spans of a type a transcript shows.
+    assert "is_deleted = 0" in query
+    assert "AND (kind = 'LLM' OR kind = 'TOOL')" in query
     # When a span arrived is the arrival read's, not the transcript's.
-    assert "created_at" not in query
+    assert "ingested_at_ns" not in query and "created_at" not in query
 
 
-def test_a_run_whose_turn_cannot_be_rebuilt_gives_no_example():
-    # The last reply's full text could not be rebuilt from its items.
-    lost = [dict(span) for span in TRANSCRIPTS]
-    lost[5] = {**lost[5], "output_text": "", "output_unavailable": True}
-    result, _ = summarise(PAIRED, PATHS, matched=MATCHED, transcripts=lost)
-    assert result["flips"] is not None
-    assert result["example_pair"] is None
-    # A side the run's turns do not read changes nothing.
-    unread = [dict(span) for span in TRANSCRIPTS]
-    unread[2] = {**unread[2], "input_text": "", "input_unavailable": True}
-    result, _ = summarise(PAIRED, PATHS, matched=MATCHED, transcripts=unread)
-    assert result["example_pair"] is not None
+def test_an_erased_run_leaves_nothing_for_a_transcript_to_quote():
+    """On the server: the transcript read returns the stored text of the
+    project's own runs, and nothing of a run once it is erased."""
+    project, other = str(uuid.uuid4()), str(uuid.uuid4())
+    kept, gone = str(uuid.uuid4()), str(uuid.uuid4())
+    at = DAY.replace(hour=9, tzinfo=UTC)
+
+    def stored(owner, trace, text):
+        return {
+            "id": uuid.uuid4().hex[:16],
+            "project_id": owner,
+            "trace_id": trace,
+            "name": "plan",
+            "observation_type": "llm",
+            "start_time": at,
+            "end_time": at + timedelta(seconds=1),
+            "input": text,
+            "output": f"reply to {text}",
+        }
+
+    seed_spans(
+        [
+            stored(project, kept, "kept question"),
+            stored(project, gone, "erased question"),
+            stored(other, kept, "another project's question"),
+        ]
+    )
+    statement = sql.transcript_query(project, DAY, NEXT_DAY, [kept, gone])
+    arrival = sql.arrival_query(project, DAY, NEXT_DAY, [kept, gone])
+
+    def quoted():
+        return {
+            (row["trace_id"], row["input_text"], row["output_text"])
+            for row in events.connected_rows(*statement)
+        }
+
+    keeps = (kept, "kept question", "reply to kept question")
+    assert quoted() == {keeps, (gone, "erased question", "reply to erased question")}
+    deletes.delete_traces(project, [gone])
+    assert quoted() == {keeps}
+    assert [
+        row["trace_id"] for row in sql.arrival_rows(events.connected_rows(*arrival))
+    ] == [kept]
 
 
-def test_the_arrival_read_counts_every_stored_copy_of_the_two_traces():
-    # A partial-hour window: every copy in the whole hours the transcript
-    # read scans counts.
+def test_the_arrival_read_covers_the_whole_hours_of_the_two_traces():
+    # A partial-hour window: spans in every whole hour it touches count.
     start = datetime(2026, 11, 30, 9, 30, tzinfo=UTC)
     end = datetime(2026, 11, 30, 11, 15, tzinfo=UTC)
     query, params = sql.arrival_query("p1", start, end, ["a-1", "b-1"])
-    _, transcript = sql.transcript_query("p1", start, end, ["a-1", "b-1"])
-    assert params["trace_ids"] == transcript["trace_ids"] == ("a-1", "b-1")
+    assert params["trace_ids"] == ["a-1", "b-1"]
     assert "a-1" not in query and "b-1" not in query
     assert params["project_id"] == "p1"
-    assert (params["scan_start"], params["scan_end"]) == (
-        transcript["scan_start"],
-        transcript["scan_end"],
-    )
-    assert params["scan_end"] - params["scan_start"] == timedelta(hours=3)
+    assert params["start_ns"] == to_ns(datetime(2026, 11, 30, 9))
+    assert params["end_ns"] == to_ns(datetime(2026, 11, 30, 12))
     for bound in (
-        "project_id = %(project_id)s",
-        "start_time >= %(scan_start)s AND start_time < %(scan_end)s",
-        "AND trace_id IN %(trace_ids)s AND is_deleted = 0",
-        "min(created_at) AS arrived",
+        SPAN_SCOPE,
+        "AND trace_id IN {trace_ids:Array(String)}",
+        "min(if(ingested_at_ns > 0, ingested_at_ns, _version)) AS arrived",
         "GROUP BY trace_id",
-        "max_bytes_to_read = %(read_bytes)s",
-        "max_result_rows = %(result_rows)s",
-        "max_result_bytes = %(result_bytes)s",
-        "result_overflow_mode = 'throw'",
+        "LIMIT {result_rows:UInt64}",
     ):
         assert bound in query, bound
-    # Every stored copy of a span, not only its newest, and no window on a
-    # copy's own start.
-    assert "LIMIT 1 BY" not in query and "_version" not in query
-    assert "%(start)s" not in query and "%(end)s" not in query
-    assert "FINAL" not in query
     # Nothing of the runs' text is read.
     assert not re.search(r"\b(input|output)\b", query)
 
@@ -1124,8 +1190,8 @@ def test_behaviour_api_summarises_a_model(
         "ms": None,
     }
     assert seen[0][1]["project_id"] == str(observe_project.id)
-    assert seen[0][1]["value"] == "openai/gpt-5"
-    assert seen[0][1]["start"] == datetime(2026, 11, 30)
+    assert seen[0][1]["spellings"] == ["openai/gpt-5"]
+    assert seen[0][1]["start_ns"] == to_ns(datetime(2026, 11, 30))
 
     few = {**B, "traces": 3}
     monkeypatch.setattr(events, "connected_rows", reads([A, few])[0])
@@ -1158,10 +1224,11 @@ def test_the_example_keeps_when_the_first_copy_of_its_runs_arrived():
     assert set(pairs.shown(result)["example_pair"]) == {"before", "after"}
     assert len(seen) == 5
     query, params = seen[-1]
-    assert "min(created_at) AS arrived" in query
-    assert params["trace_ids"] == ("a-22", "b-22")
-    assert params["start"] == seen[3][1]["start"]
-    assert params["end"] == seen[3][1]["end"]
+    assert is_arrival_read(query)
+    assert params["trace_ids"] == ["a-22", "b-22"]
+    # The same window: both are whole hours here.
+    assert params["start_ns"] == seen[3][1]["start_ns"]
+    assert params["end_ns"] == seen[3][1]["end_ns"]
     for arrived in (
         arrivals[:1],
         [arrivals[0], {"trace_id": "b-22", "arrived": None}],
@@ -1176,7 +1243,7 @@ def test_an_arrival_read_over_budget_gives_no_example():
     run, seen = reads(PAIRED, PATHS, MATCHED, TRANSCRIPTS)
 
     def budget(query, params):
-        if "min(created_at) AS arrived" in query:
+        if is_arrival_read(query):
             raise ReadDeadlineExceeded("over budget")
         return run(query, params)
 
@@ -1186,7 +1253,7 @@ def test_an_arrival_read_over_budget_gives_no_example():
     assert seen[-1][1]["chars"] == sql.MAX_TEXT_CHARS
 
     def broken(query, params):
-        if "min(created_at) AS arrived" in query:
+        if is_arrival_read(query):
             raise RuntimeError("not a budget error")
         return run(query, params)
 

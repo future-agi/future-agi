@@ -34,12 +34,6 @@ const part = (label, insertText = label) => ({
 });
 const TOP = { ...part("TOP", "TOP ${1:20}"), detail: "Closest spans to keep" };
 
-const CLUSTER_DATASETS = {
-  TRACES: "traces",
-  USERS: "users",
-  SESSIONS: "sessions",
-};
-
 const word = (token) =>
   token?.kind === "word" ? token.value.toUpperCase() : "";
 
@@ -87,9 +81,7 @@ function nextCommandParts(before) {
         ];
       return before.length === 3 ? [part("VS", "VS '${1:trace_b}'")] : [];
     case "ANALYZE":
-      return before.length === 1
-        ? [part("VOICE", "VOICE '${1:session_id}'")]
-        : [];
+      return [];
     case "CLUSTER":
       if (before.length === 1)
         return CLUSTER_TARGETS.map((target) => part(target));
@@ -100,11 +92,12 @@ function nextCommandParts(before) {
   }
 }
 
-// CLUSTER … WHERE filters one dataset, so complete it as that dataset's WHERE.
+// CLUSTER … WHERE filters the spans that are clustered, whatever they are
+// clustered into, so complete it as the WHERE of a query on spans.
 function clusterFilterCompletions(code, cursor, before, datasets) {
   const where = before.find((token) => word(token) === "WHERE");
   if (word(before[0]) !== "CLUSTER" || !where) return null;
-  const head = `SELECT 1 FROM ${CLUSTER_DATASETS[word(before[1])] ?? "spans"} `;
+  const head = "SELECT 1 FROM spans ";
   const shift = where.start - head.length;
   const result = getSQLCompletions(
     head + code.slice(where.start),

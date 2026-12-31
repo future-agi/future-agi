@@ -722,7 +722,7 @@ func TestConvertSkillAttributes(t *testing.T) {
 			a.PutInt("fi.skill.requested_version", 3)
 			a.PutBool("fi.skill.load.cached", cached)
 			a.PutBool("fi.skill.load.root_file", !cached)
-			wantStrings := map[string]string{"fi.skill.version_id": version}
+			wantStrings := map[string]string{"fi.skill.version_id": version, RootMark: "1", TagsMark: "[]"}
 			if source.via != "" {
 				a.PutStr("fi.skill.load.via", source.via)
 				a.PutStr("fi.skill.load.evidence", source.evidence)
@@ -803,6 +803,7 @@ func TestConvertFailedSkillAttributes(t *testing.T) {
 		for key, value := range want {
 			a.PutStr(key, value)
 		}
+		want[RootMark], want[TagsMark] = "1", "[]"
 		rows, err := Convert(traces)
 		if err != nil || len(rows) != 1 {
 			t.Fatalf("convert failed load (error.type=%q): rows=%d err=%v", tc.errorType, len(rows), err)

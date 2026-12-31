@@ -7,6 +7,7 @@ WS-CH-05 builder through the real HTTP client.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import time
 import urllib.request
@@ -49,10 +50,17 @@ def _apply_schema(client: TrajectDbClient) -> None:
 def live_client(tmp_path_factory):
     process = None
     if not _ready():
+        binary = (
+            os.environ.get("TRAJECTDB_BINARY")
+            or os.environ.get("TRAJECTDB_TEST_BINARY")
+            or shutil.which("trajectdb")
+            or ""
+        )
+        if not binary:
+            pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
         data = Path("/tmp/fagi-tdb-ch05-test")
         data.mkdir(parents=True, exist_ok=True)
-        binary = Path("/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb")
-        process = subprocess.Popen([str(binary), "serve", "--data", str(data), "--bind", f"127.0.0.1:{PORT}", "--health-bind", f"127.0.0.1:{PORT + 1}", "--max-query-memory-mb", "512", "--allow-insecure-bind"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        process = subprocess.Popen([binary, "serve", "--data", str(data), "--bind", f"127.0.0.1:{PORT}", "--health-bind", f"127.0.0.1:{PORT + 1}", "--max-query-memory-mb", "512", "--allow-insecure-bind"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(100):
             if _ready():
                 break

@@ -24,6 +24,10 @@ What TrajectDB 1.14.2 does to a span row without an error:
   which is where traceAI puts the span's metadata, a simulation call link
   included. ``merged_metadata`` keeps both.
 * One row with a time outside signed 64-bit nanoseconds refuses the insert.
+* A test of ``parent_span_id`` or ``tags`` reads every span whole, 25 µs each,
+  where one of an attribute is columnar: 4.9 s against 2 ms over 200,000 spans.
+  So every span says in ``ROOT_MARK`` whether it is a root, and repeats its
+  tags in ``TAGS_MARK``. A span without the marks is an older one.
 """
 
 from __future__ import annotations
@@ -61,7 +65,13 @@ _OVERFLOW_KEY_PREFIXES = (
 # Must match typedKeyExceptions in fi-collector/pkg/adapter/adapter.go.
 _TYPED_KEY_EXCEPTIONS = frozenset({"llm.prompt_template.version"})
 
-# Columns a same-named attribute would replace (see the module docstring).
+# "1" for a root and "0" for any other span; its tags as compact JSON. The
+# collector writes the same (``setMarks`` in its converter).
+ROOT_MARK = "fi.is_root"
+TAGS_MARK = "fi.tags"
+
+# Columns a same-named attribute would replace (see the module docstring), and
+# the marks. ``span_reader`` shows none of them as an attribute of the sender.
 GUARDED_COLUMNS = (
     "project_id",
     "workspace_id",
@@ -72,6 +82,8 @@ GUARDED_COLUMNS = (
     "output",
     "trace_name",
     "prompt_version",
+    ROOT_MARK,
+    TAGS_MARK,
 )
 
 _SAFE_INT = 9_007_199_254_740_992
@@ -375,6 +387,18 @@ def tag_names(tags: Any) -> list[str]:
     return names
 
 
+def is_root_parent(parent_span_id: Any) -> bool:
+    """Whether the server stores this parent as none: a blank or all-zero one."""
+    parent = as_text(parent_span_id).strip()
+    return not parent or ("0" in parent and not parent.strip("0-"))
+
+
+def tags_mark(tags: list[str]) -> str:
+    """``tags`` as ``query_builders.filters`` searches them: a quote that opens
+    a tag comes right after ``[`` or ``,``, and one inside a tag after ``\\``."""
+    return json.dumps(tags, ensure_ascii=False, separators=(",", ":"))
+
+
 def _event_time(event: Mapping[str, Any]) -> int:
     for key in ("timestamp_ns", "time_unix_nano", "timeUnixNano"):
         if isinstance(event.get(key), (int, str)) and (ns := as_int(event[key])):
@@ -659,13 +683,18 @@ def span_row(span: Mapping[str, Any], *, ingested_at_ns: int) -> dict[str, Any]:
         "ingested_at_ns": int(ingested_at_ns),
         "is_deleted": 0,
     }
+    guarded = {
+        **row,
+        ROOT_MARK: "1" if is_root_parent(row["parent_span_id"]) else "0",
+        TAGS_MARK: tags_mark(row["tags"]),
+    }
     for column in GUARDED_COLUMNS:
         for attributes in (strings, numbers, booleans):
             if column in attributes:
                 # The sender's own value keeps its name, where it replaces
                 # nothing.
                 overflow.setdefault(column, attributes.pop(column))
-        strings[column] = row[column]
+        strings[column] = guarded[column]
     row["attributes"] = {}
     row["attrs_string"] = strings
     row["attrs_number"] = numbers
@@ -706,7 +735,9 @@ def trace_row(trace: Any, *, version_ns: int) -> dict[str, Any]:
 
 __all__ = [
     "GUARDED_COLUMNS",
+    "ROOT_MARK",
     "SPAN_FIELDS",
+    "TAGS_MARK",
     "AdapterError",
     "as_utc",
     "as_uuid_text",
@@ -716,6 +747,7 @@ __all__ = [
     "event_rows",
     "extract_environment",
     "extract_release",
+    "is_root_parent",
     "json_text",
     "merged_metadata",
     "object_text",
@@ -723,6 +755,7 @@ __all__ = [
     "split_attributes",
     "storable_time",
     "tag_names",
+    "tags_mark",
     "trace_key",
     "trace_row",
 ]

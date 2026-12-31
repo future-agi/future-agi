@@ -1412,10 +1412,10 @@ def test_a_child_span_of_a_trace_whose_call_keeps_recordings_is_unchanged(
 
 
 def test_a_span_whose_trace_evidence_read_fails_is_not_handed_over(
-    preview, call_execution, child_span, monkeypatch
+    playground_post, call_execution, child_span, monkeypatch
 ):
-    # The evidence read of the child's trace runs out of time: no verdict is
-    # reached, so no span context is handed over.
+    # The evidence read of the child's trace runs out of time. The endpoint
+    # refuses the request, so no span context reaches the evaluator.
     from tracer.services import simulation_recordings
     from tracer.services.read_deadlines import ReadDeadlineExceeded
 
@@ -1426,9 +1426,12 @@ def test_a_span_whose_trace_evidence_read_fails_is_not_handed_over(
 
     monkeypatch.setattr(simulation_recordings, "evidence_execute", unavailable)
 
-    call_args, _ = preview(call_execution, **NO_CALL_ID, **fields)
+    response, run_eval = playground_post(call_execution, **NO_CALL_ID, **fields)
 
-    assert call_args.kwargs["span_context"] is None
+    assert response.status_code == 503, response.data
+    assert response.data.get("code") == "service_unavailable", response.data
+    assert response.get("Retry-After")
+    run_eval.assert_not_called()
 
 
 def test_a_span_of_a_trace_over_the_evidence_bound_is_handed_over_with_no_url(

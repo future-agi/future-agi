@@ -50,8 +50,11 @@ from tracer.services.trajectdb.writers.dimensions import (
     session_row,
 )
 
-BINARY = os.environ.get(
-    "TRAJECTDB_BINARY", "/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb"
+BINARY = (
+    os.environ.get("TRAJECTDB_BINARY")
+    or os.environ.get("TRAJECTDB_TEST_BINARY")
+    or shutil.which("trajectdb")
+    or ""
 )
 PORT = int(os.environ.get("TRAJECTDB_CH09C_PORT", "14462"))
 DATA = Path("/tmp/fagi-tdb-ch09c-test")
@@ -98,6 +101,8 @@ def _free_port() -> int:
 @contextlib.contextmanager
 def _server():
     """A TrajectDB of our own; only the process started here is killed."""
+    if not BINARY:
+        pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
     own = _taken(PORT) or DATA.exists()
     port = _free_port() if own else PORT
     data = Path(tempfile.mkdtemp(prefix=f"{DATA.name}-", dir="/tmp")) if own else DATA
@@ -426,7 +431,9 @@ def test_session_sorts(service, column, direction, order):
         (attr("plan", "equals", '{"name": "pro"}', "map"), []),
         (f("status", "equals", "error"), [S1]),
         (f("model", "in", ["gpt-y"]), [S1]),
-        (f("model", "is_null"), [S3, S2]),
+        # A span without a model is one that is not gpt-x, in every session.
+        (f("model", "is_null"), [S3, S2, S1]),
+        (f("model", "not_equals", "gpt-x"), [S3, S2, S1]),
         (f("observation_type", "equals", "agent"), [S2]),
         (f("trace_name", "equals", "Chat"), [S3, S2, S1]),
         (f("latency_ms", "greater_than", 4000, "number"), [S1]),
@@ -595,7 +602,8 @@ def test_neighbours(service):
     ("metric", "value"),
     [
         ("session_count", 3), ("traffic", 3), ("total_traces_count", 4),
-        ("total_tokens", 46), ("output_tokens", 7), ("total_cost", 1.75), ("cost", 0.875),
+        # The price of a call in S3 is not known, so neither is theirs together.
+        ("total_tokens", 46), ("output_tokens", 7), ("total_cost", None), ("cost", None),
         ("avg_duration", 21.666666667), ("avg_traces_per_session", 1.333333333),
         ("error_rate", 33.333333333), ("latency", 1833.333333333),
     ],
@@ -610,6 +618,14 @@ def test_session_series(service, metric, value):
     empty = None if metric in {"cost", "avg_duration", "avg_traces_per_session",
                                "error_rate", "latency"} else 0  # fmt: skip
     assert points[0]["value"] == empty
+
+
+@pytest.mark.parametrize(("metric", "value"), [("total_cost", 1.75), ("cost", 0.875)])
+def test_session_series_of_known_prices(service, metric, value):
+    page = sessions(f("session_id", "in", [S1, S2]))
+    rows = h.read_rows(service, page.series(metric, "hour"))
+    points = h.session_series_points(rows, metric, "hour", page.window)
+    assert [p["value"] for p in points if p["primary_traffic"]] == [value]
 
 
 def test_session_series_buckets_and_filters(service):

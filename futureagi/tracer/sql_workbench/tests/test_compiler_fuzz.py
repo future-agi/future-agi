@@ -16,6 +16,7 @@ CI runs the pinned SQLGlot; run this file with a newer SQLGlot first on
 import random
 import re
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from uuid import uuid4
 
 import pytest
@@ -151,13 +152,11 @@ def scope():
     )
 
 
-def canonical_sources(scope):
+@cache
+def canonical_sources(scope, used):
+    """The server's own sources for a query that has these names in it."""
     rendered = set()
-    templates = [
-        *sources(scope).values(),
-        sources(scope, session_locale=False)["sessions"],
-    ]
-    for text in templates:
+    for text in sources(scope, used).values():
         tree = sqlglot.parse_one(text, read="clickhouse")
         for table in tree.find_all(exp.Table):
             if table.name != "__sql_eval_candidates":
@@ -166,15 +165,22 @@ def canonical_sources(scope):
     return rendered
 
 
-def assert_fully_scoped(compiled, scope, canonical):
+def is_canonical(node, scope):
+    """A source computes only the columns that a query names. What it is made of
+    follows from the columns it gives, so it is built again from those."""
+    if not isinstance(node, exp.Subquery) or not isinstance(node.this, exp.Select):
+        return False
+    used = frozenset(item.output_name for item in node.this.expressions)
+    return node.this.sql(dialect="clickhouse") in canonical_sources(scope, used)
+
+
+def assert_fully_scoped(compiled, scope):
     """Independent structural check of one emitted statement."""
     tree = sqlglot.parse_one(compiled, read="clickhouse")
     remainder, found, pending = [], 0, [tree]
     while pending:
         node = pending.pop()
-        if isinstance(node, exp.Subquery) and node.this.sql(dialect="clickhouse") in (
-            canonical
-        ):
+        if is_canonical(node, scope):
             found += 1
             continue
         remainder.append(node)
@@ -212,7 +218,6 @@ def test_generator_is_deterministic_and_covers_every_dimension():
 
 
 def test_every_variant_is_rejected_or_fully_scoped(scope):
-    canonical = canonical_sources(scope)
     outcomes = {"rejected": 0, "scoped": 0}
     for sql, reads_a_bare_name in variants():
         try:
@@ -223,7 +228,7 @@ def test_every_variant_is_rejected_or_fully_scoped(scope):
         # A bare, quoted or qualified name on the right of IN is a table read
         # in ClickHouse and can never be scoped, so it must never compile.
         assert not reads_a_bare_name, sql
-        assert_fully_scoped(compiled, scope, canonical)
+        assert_fully_scoped(compiled, scope)
         outcomes["scoped"] += 1
     print(f"sqlglot {sqlglot.__version__}: {outcomes}")
     assert outcomes["rejected"] and outcomes["scoped"]

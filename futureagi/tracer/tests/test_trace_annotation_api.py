@@ -35,7 +35,10 @@ from tracer.services.trajectdb.span_reader import TrajectDbSpan as CHSpan
 TRACE_ANNOTATION_URL = "/tracer/trace-annotation/"
 BULK_ANNOTATION_URL = "/tracer/bulk-annotation/"
 GET_ANNOTATION_LABELS_URL = "/tracer/get-annotation-labels/"
-CH_READER_PATH = "tracer.services.trajectdb.span_reader.get_reader"
+# The view binds the reader when it is imported.
+CH_READER_PATH = "tracer.views.annotation.get_reader"
+# The span resolver behind add_annotations looks the reader up on each call.
+SPAN_READER_PATH = "tracer.services.trajectdb.span_reader.get_reader"
 
 
 @pytest.fixture
@@ -622,9 +625,6 @@ class TestTraceAnnotationAPI:
     def test_get_annotation_values_span_excludes_trace_level_scores(
         self, auth_client, user, organization, workspace, project, observation_span
     ):
-        from tracer.tests._tdb_seed import seed_score
-        from tracer.views.annotation import TraceAnnotationView
-
         trace_label = AnnotationsLabels.objects.create(
             name=f"Trace Score {uuid.uuid4().hex[:8]}",
             type=AnnotationTypeChoices.NUMERIC.value,
@@ -641,7 +641,7 @@ class TestTraceAnnotationAPI:
             workspace=workspace,
             project=project,
         )
-        trace_score = Score.objects.create(
+        Score.objects.create(
             trace=observation_span.trace,
             observation_span=None,
             label=trace_label,
@@ -665,47 +665,21 @@ class TestTraceAnnotationAPI:
             workspace=workspace,
             tracer_project_id=project.id,
         )
-        seed_score(trace_score)
-        seed_score(span_score)
 
-        with mock.patch.object(
-            TraceAnnotationView,
-            "_get_annotations_from_postgres",
-            side_effect=TraceAnnotationView._get_annotations_from_postgres,
-            autospec=True,
-        ) as pg_spy:
-            ch_response = auth_client.get(
-                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
-                {"observation_span_id": observation_span.id},
-            )
+        response = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {"observation_span_id": observation_span.id},
+        )
 
-        assert ch_response.status_code == status.HTTP_200_OK, ch_response.data
-        pg_spy.assert_not_called()
-        ch_annotations = ch_response.data["result"]["annotations"]
-        assert [(a["id"], a["annotation_value"]) for a in ch_annotations] == [
-            (str(span_score.id), 7.0)
-        ]
-
-        with mock.patch.object(
-            TraceAnnotationView, "_get_annotations_from_clickhouse", return_value=[]
-        ):
-            pg_response = auth_client.get(
-                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
-                {"observation_span_id": observation_span.id},
-            )
-
-        assert pg_response.status_code == status.HTTP_200_OK, pg_response.data
-        pg_annotations = pg_response.data["result"]["annotations"]
-        assert [(a["id"], a["annotation_value"]) for a in pg_annotations] == [
+        assert response.status_code == status.HTTP_200_OK, response.data
+        annotations = response.data["result"]["annotations"]
+        assert [(a["id"], a["annotation_value"]) for a in annotations] == [
             (str(span_score.id), 7.0)
         ]
 
     def test_get_annotation_values_trace_returns_root_span_scores_only(
         self, auth_client, user, organization, workspace, project, observation_span
     ):
-        from tracer.tests._tdb_seed import seed_score
-        from tracer.views.annotation import TraceAnnotationView
-
         root_span = observation_span
         child_span = ObservationSpan.objects.create(
             id=f"child_{uuid.uuid4().hex[:16]}",
@@ -734,7 +708,7 @@ class TestTraceAnnotationAPI:
             workspace=workspace,
             project=project,
         )
-        child_score = Score.objects.create(
+        Score.objects.create(
             trace=root_span.trace,
             observation_span=child_span,
             label=score_label,
@@ -770,42 +744,19 @@ class TestTraceAnnotationAPI:
             workspace=workspace,
             tracer_project_id=project.id,
         )
-        seed_score(child_score)
-        seed_score(root_score)
-        seed_score(legacy_root_score)
-
         expected = {
             (str(root_score.id), 6.0),
             (str(legacy_root_score.id), 9.0),
         }
 
-        with mock.patch.object(
-            TraceAnnotationView,
-            "_get_annotations_from_postgres",
-            side_effect=TraceAnnotationView._get_annotations_from_postgres,
-            autospec=True,
-        ) as pg_spy:
-            ch_response = auth_client.get(
-                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
-                {"trace_id": str(root_span.trace_id)},
-            )
+        response = auth_client.get(
+            f"{TRACE_ANNOTATION_URL}get_annotation_values/",
+            {"trace_id": str(root_span.trace_id)},
+        )
 
-        assert ch_response.status_code == status.HTTP_200_OK, ch_response.data
-        pg_spy.assert_not_called()
-        ch_annotations = ch_response.data["result"]["annotations"]
-        assert {(a["id"], a["annotation_value"]) for a in ch_annotations} == expected
-
-        with mock.patch.object(
-            TraceAnnotationView, "_get_annotations_from_clickhouse", return_value=[]
-        ):
-            pg_response = auth_client.get(
-                f"{TRACE_ANNOTATION_URL}get_annotation_values/",
-                {"trace_id": str(root_span.trace_id)},
-            )
-
-        assert pg_response.status_code == status.HTTP_200_OK, pg_response.data
-        pg_annotations = pg_response.data["result"]["annotations"]
-        assert {(a["id"], a["annotation_value"]) for a in pg_annotations} == expected
+        assert response.status_code == status.HTTP_200_OK, response.data
+        annotations = response.data["result"]["annotations"]
+        assert {(a["id"], a["annotation_value"]) for a in annotations} == expected
 
     def test_get_annotation_values_excludes_other_workspace_scores(
         self, auth_client, user, organization
@@ -1918,7 +1869,7 @@ class TestAddAnnotationsCollectorSpans:
 
         span = _make_collector_span(project)
 
-        with mock.patch(CH_READER_PATH, return_value=_CollectorReader(span)):
+        with mock.patch(SPAN_READER_PATH, return_value=_CollectorReader(span)):
             response = self._post(
                 auth_client,
                 {
@@ -1952,7 +1903,7 @@ class TestAddAnnotationsCollectorSpans:
     ):
         span = _make_collector_span(project)
 
-        with mock.patch(CH_READER_PATH, return_value=_CollectorReader(span)):
+        with mock.patch(SPAN_READER_PATH, return_value=_CollectorReader(span)):
             for value in (2, 5):
                 response = self._post(
                     auth_client,
@@ -1980,7 +1931,7 @@ class TestAddAnnotationsCollectorSpans:
             for run in (own_run, other_org_run, other_project_run)
         ]
 
-        with mock.patch(CH_READER_PATH, return_value=_CollectorReader(*spans)):
+        with mock.patch(SPAN_READER_PATH, return_value=_CollectorReader(*spans)):
             for span in spans:
                 response = self._post(
                     auth_client,
@@ -2027,7 +1978,7 @@ class TestAddAnnotationsCollectorSpans:
         )
 
         with mock.patch(
-            CH_READER_PATH, return_value=_CollectorTraceReader(root, child)
+            SPAN_READER_PATH, return_value=_CollectorTraceReader(root, child)
         ):
             response = self._post(
                 auth_client,
@@ -2050,7 +2001,9 @@ class TestAddAnnotationsCollectorSpans:
         opened_project = _make_project(organization, workspace)
         collector_copy = _make_collector_span(opened_project, span_id=pg_span.id)
 
-        with mock.patch(CH_READER_PATH, return_value=_CollectorReader(collector_copy)):
+        with mock.patch(
+            SPAN_READER_PATH, return_value=_CollectorReader(collector_copy)
+        ):
             response = self._post(
                 auth_client,
                 {
@@ -2069,7 +2022,9 @@ class TestAddAnnotationsCollectorSpans:
     ):
         foreign = _make_collector_span(_make_other_org_project())
 
-        with mock.patch(CH_READER_PATH, return_value=_UnscopedCollectorReader(foreign)):
+        with mock.patch(
+            SPAN_READER_PATH, return_value=_UnscopedCollectorReader(foreign)
+        ):
             response = self._post(
                 auth_client,
                 {
@@ -2089,7 +2044,7 @@ class TestAddAnnotationsCollectorSpans:
         span = _make_collector_span(project)
         other_project = _make_other_org_project()
 
-        with mock.patch(CH_READER_PATH, return_value=_UnscopedCollectorReader(span)):
+        with mock.patch(SPAN_READER_PATH, return_value=_UnscopedCollectorReader(span)):
             response = self._post(
                 auth_client,
                 {

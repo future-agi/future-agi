@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 from django.core.cache import cache
@@ -14,6 +15,13 @@ from django.core.cache import cache
 from tracer.serializers.dashboard import DashboardFilterValueOptionSerializer
 from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.trajectdb import filter_value_counts as counts
+from tracer.services.trajectdb.errors import (
+    TrajectDbConnectionError,
+    TrajectDbTimeoutError,
+)
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.tests._tdb_doubles import AnsweringClient, RecordingClient
+from tracer.tests._tdb_seed import seed_spans
 
 NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
@@ -26,26 +34,26 @@ def _clear_cache():
     cache.clear()
 
 
-class Analytics:
-    def __init__(self, rows=(), fail=False, raises=None):
-        self.rows = list(rows)
-        self.fail = fail
-        self.raises = raises
-        self.calls = []
+class Analytics(AnsweringClient):
+    def __init__(self, rows=(), raises=None):
+        def answer(_sql, _params):
+            if raises is not None:
+                raise raises
+            return rows
 
-    def execute(self, query, params, **kwargs):
-        self.calls.append((query, params, kwargs))
-        if self.raises is not None:
-            raise self.raises
-        if self.fail:
-            raise TimeoutError("too slow")
-        return SimpleNamespace(data=self.rows)
+        super().__init__(answer)
 
 
-def _count(analytics, metric_name="model", values=("gpt-5.1", "claude"), **kwargs):
+def _count(
+    client,
+    metric_name="model",
+    values=("gpt-5.1", "claude"),
+    project_id=PROJECT_ID,
+    **kwargs,
+):
     return counts.count_system_filter_values(
-        analytics,
-        project_ids=[PROJECT_ID],
+        TrajectDbQueryService(client),
+        project_ids=[project_id],
         metric_name=metric_name,
         values=values,
         now=NOW,
@@ -53,28 +61,66 @@ def _count(analytics, metric_name="model", values=("gpt-5.1", "claude"), **kwarg
     )
 
 
+def _span(project_id, trace_id, session_id=None, **overrides):
+    return {
+        "id": uuid4().hex[:16],
+        "project_id": project_id,
+        "trace_id": trace_id,
+        "trace_session_id": session_id,
+        "name": "answer",
+        "observation_type": "llm",
+        "model": "gpt-5.1",
+        "start_time": NOW - timedelta(days=1),
+        "end_time": NOW - timedelta(days=1),
+        **overrides,
+    }
+
+
+@pytest.mark.integration
 def test_counts_the_sessions_of_each_listed_value_over_the_week():
-    analytics = Analytics([{"val": "gpt-5.1", "n": 1204}, {"val": "claude", "n": 7}])
+    project, other_project, session = str(uuid4()), str(uuid4()), str(uuid4())
+    traces = [str(uuid4()) for _ in range(5)]
+    seed_spans(
+        [
+            # One session of two traces, and a trace of two spans without one.
+            _span(project, traces[0], session),
+            _span(project, traces[1], session),
+            _span(project, traces[2]),
+            _span(project, traces[2]),
+            _span(project, traces[3], model="claude"),
+            # Not listed, before the week, and another project's.
+            _span(project, traces[3], model="o3"),
+            _span(project, traces[4], start_time=NOW - timedelta(days=8)),
+            _span(other_project, str(uuid4())),
+        ]
+    )
+    client = RecordingClient()
 
-    assert _count(analytics) == {"gpt-5.1": 1204, "claude": 7}
+    assert _count(client, project_id=project) == {"gpt-5.1": 2, "claude": 1}
 
-    ((query, params, kwargs),) = analytics.calls
-    assert params["values"] == ("gpt-5.1", "claude")
-    assert params["project_ids"] == (PROJECT_ID,)
-    assert params["window_end"] - params["window_start"] == timedelta(days=7)
-    # Sessions, with a trace that has none counted as one.
-    assert "uniqExact(unit_key)" in query
-    assert "trace_session_id" in query
-    assert kwargs["settings"]["max_result_rows"] == 3
+    ((_query, params),) = client.calls
+    assert params["values"] == ["gpt-5.1", "claude"]
+    assert params["projects"] == [project]
+    assert params["to_ns"] - params["from_ns"] == 7 * 86_400 * 10**9
 
 
+@pytest.mark.integration
 def test_a_trace_name_counts_root_spans_only_as_its_values_are_read():
-    analytics = Analytics()
-    _count(analytics, metric_name="trace_name")
-    _count(analytics, metric_name="span_name")
-    trace_query, span_query = (call[0] for call in analytics.calls)
-    assert "latest_parent_span_id IS NULL" in trace_query
-    assert "latest_parent_span_id IS NULL" not in span_query
+    project, trace = str(uuid4()), str(uuid4())
+    seed_spans(
+        [
+            _span(project, trace, id="root", name="chat"),
+            _span(project, str(uuid4()), parent_span_id="gone", name="chat"),
+        ]
+    )
+
+    def count(metric_name):
+        return _count(
+            RecordingClient(), metric_name, values=["chat"], project_id=project
+        )
+
+    assert count("trace_name") == {"chat": 1}
+    assert count("span_name") == {"chat": 2}
 
 
 @pytest.mark.parametrize("metric_name", ["trace_id", "session", "user", "tag"])
@@ -85,8 +131,9 @@ def test_ids_users_and_tags_are_not_counted(metric_name):
 
 
 def test_a_failed_count_leaves_no_counts_and_the_next_read_tries_again():
-    failing = Analytics(fail=True)
+    failing = Analytics(raises=TimeoutError("too slow"))
     assert _count(failing) == {}
+    assert len(failing.calls) == 1
     working = Analytics([{"val": "claude", "n": 3}])
     assert _count(working) == {"claude": 3}
 
@@ -190,17 +237,16 @@ def test_the_response_option_takes_a_count_additively():
 def test_the_count_statement_is_capped_at_the_count_timeout():
     analytics = Analytics([{"val": "gpt-5.1", "n": 4}])
     assert _count(analytics, values=("gpt-5.1",)) == {"gpt-5.1": 4}
-    ((_query, _params, kwargs),) = analytics.calls
-    assert kwargs["timeout_ms"] == counts.COUNT_TIMEOUT_MS
-    assert kwargs["server_execution_cap_ms"] == counts.COUNT_TIMEOUT_MS
+    # The client sends this limit to the server with the statement.
+    assert [options["timeout_seconds"] for options in analytics.options] == [
+        counts.COUNT_TIMEOUT_MS / 1000
+    ]
 
     short_deadline = SimpleNamespace(remaining_ms=lambda _default: 3000)
     short_analytics = Analytics([{"val": "claude", "n": 2}])
     short_result = _count(short_analytics, values=("claude",), deadline=short_deadline)
     assert short_result == {"claude": 2}
-    ((_query2, _params2, short_kwargs),) = short_analytics.calls
-    assert short_kwargs["timeout_ms"] == 2250
-    assert short_kwargs["server_execution_cap_ms"] == 2250
+    assert [options["timeout_seconds"] for options in short_analytics.options] == [2.25]
 
 
 def test_an_expired_request_sets_no_skip_marker():
@@ -217,13 +263,72 @@ def test_an_expired_request_sets_no_skip_marker():
     assert len(second.calls) == 1
 
 
-def test_a_transport_timeout_sets_no_skip_marker():
-    transport_timeout = ReadDeadlineExceeded("socket timeout")
-    transport_timeout.__cause__ = TimeoutError("socket")
-    failing = Analytics(raises=transport_timeout)
+def test_a_lost_connection_sets_no_skip_marker():
+    failing = Analytics(raises=TrajectDbConnectionError("reset", transient=True))
     assert _count(failing, values=("gpt-5.1",)) == {}
     assert len(failing.calls) == 1
 
     second = Analytics([{"val": "o3", "n": 3}])
     assert _count(second, values=("o3",)) == {"o3": 3}
     assert len(second.calls) == 1
+
+
+def test_a_field_that_took_all_the_time_is_not_counted_again_on_its_next_page():
+    slow = Analytics(raises=TrajectDbTimeoutError("deadline exceeded"))
+    assert _count(slow, values=("gpt-5.1",)) == {}
+    assert len(slow.calls) == 1
+
+    next_page = Analytics([{"val": "o3", "n": 3}])
+    assert _count(next_page, values=("o3",)) == {}
+    assert next_page.calls == []
+    # Only this field.
+    assert _count(next_page, "status", values=("o3",)) == {"o3": 3}
+
+
+def test_a_request_short_of_time_does_not_skip_the_field_for_others():
+    slow = Analytics(raises=TrajectDbTimeoutError("deadline exceeded"))
+    deadline = SimpleNamespace(remaining_ms=lambda _default: 3000)
+    assert _count(slow, values=("gpt-5.1",), deadline=deadline) == {}
+
+    second = Analytics([{"val": "o3", "n": 3}])
+    assert _count(second, values=("o3",)) == {"o3": 3}
+
+
+def test_prompt_counts_forward_organization_and_scope_cache(monkeypatch):
+    seen_orgs: list[object] = []
+
+    def fake_named(_analytics, ids, organization=None):
+        seen_orgs.append(organization)
+        org_id = getattr(organization, "id", organization)
+        if org_id == "org-a":
+            return {raw: "Org Prompt" for raw in ids}
+        return {}
+
+    monkeypatch.setitem(
+        counts.reads.SYSTEM_FIELDS,
+        "prompt_name",
+        counts.reads.SystemField(
+            counts.reads.SYSTEM_FIELDS["prompt_name"].sql,
+            named=fake_named,
+        ),
+    )
+    rows = [
+        {"raw": "pv-1", "trace_id": "t-1", "session_id": "s-1"},
+        {"raw": "pv-1", "trace_id": "t-2", "session_id": "s-2"},
+    ]
+    org_a = SimpleNamespace(id="org-a")
+    org_b = SimpleNamespace(id="org-b")
+
+    assert _count(
+        Analytics(rows),
+        metric_name="prompt_name",
+        values=("Org Prompt",),
+        organization=org_a,
+    ) == {"Org Prompt": 2}
+    assert _count(
+        Analytics(rows),
+        metric_name="prompt_name",
+        values=("Org Prompt",),
+        organization=org_b,
+    ) == {}
+    assert seen_orgs == [org_a, org_b]

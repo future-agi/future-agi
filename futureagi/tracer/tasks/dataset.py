@@ -15,6 +15,11 @@ from django.db.models import Max, Q
 from django.utils import timezone
 
 from tfc.temporal import temporal_activity
+from tracer.services.dataset_recordings import (
+    READ_WALL_MS,
+    without_withheld_recordings,
+)
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.trajectdb.span_reader import (
     ConflictingSpanOwnerError,
     TrajectDbSpanReader,
@@ -869,6 +874,7 @@ def _write_span_rows_and_cells(
     source_context=None,
     before_write=None,
     import_chunk_identity=None,
+    recordings_deadline=None,
 ):
     """Read ``span_ids`` and write one dataset row (and its cells) per span.
     When a span is missing, ``SpansUnavailableForExport`` is raised before
@@ -885,7 +891,7 @@ def _write_span_rows_and_cells(
     needs_metrics = needs_eval_metrics or needs_annotation_metrics
 
     mapped_span_fields = _mapped_span_fields(column_span_mapping_data)
-    mapped_span_fields.update({"trace_id", "trace_session_id"})
+    mapped_span_fields.update({"project_id", "trace_id", "trace_session_id"})
     with get_reader() as reader:
         by_id = {}
         for start in range(0, len(span_ids), CH_EXPORT_READ_BATCH_SIZE):
@@ -979,6 +985,37 @@ def _write_span_rows_and_cells(
         )
         rows_to_create.append(row)
 
+    values: list[tuple[Any, Any, Any]] = []
+    for observation_span in observation_spans:
+        observation_span_id = str(observation_span["id"])
+        source_trace_id = observation_span.get("trace_id")
+        metric_pair = row_pairs.get(observation_span_id)
+        for column_mapping in column_span_mapping_data:
+            field_name = _mapping_field_name(column_mapping)
+            value: Any
+            if not field_name:
+                value = None
+            elif field_name == "child_spans":
+                value = child_spans_cache.get(observation_span_id, [])
+            elif field_name == "eval_metrics":
+                value = dict(eval_metrics_cache.get(metric_pair, {}))
+            elif field_name == "annotation_metrics":
+                value = dict(annotation_metrics_cache.get(metric_pair, {}))
+            elif field_name in _TRACE_FIELDS:
+                used = whole_traces.get(str(source_trace_id), {})
+                value = used.get(field_name)
+            elif field_name in TOPIC_FIELDS:
+                value = topic_values.get(observation_span_id, {}).get(field_name)
+            else:
+                value = _export_span_field_value(observation_span, field_name)
+            values.append(
+                (observation_span.get("project_id") or project_id, source_trace_id, value)
+            )
+    # Before the write: this reads the traces the values come from.
+    cell_values = iter(
+        without_withheld_recordings(org_id, values, deadline=recordings_deadline)
+    )
+
     with transaction.atomic():
         if before_write is not None:
             before_write()
@@ -1013,30 +1050,11 @@ def _write_span_rows_and_cells(
 
         created_rows = Row.objects.bulk_create(rows_to_create)
 
-        for observation_span, row in zip(observation_spans, created_rows, strict=True):
+        for row in created_rows:
             for column_mapping in column_span_mapping_data:
                 column_id = column_mapping["column_id"]
                 field_name = _mapping_field_name(column_mapping)
-
-                observation_span_id = str(observation_span["id"])
-                source_trace_id = observation_span.get("trace_id")
-                metric_pair = row_pairs.get(observation_span_id)
-                value: Any
-                if not field_name:
-                    value = None
-                elif field_name == "child_spans":
-                    value = child_spans_cache.get(observation_span_id, [])
-                elif field_name == "eval_metrics":
-                    value = dict(eval_metrics_cache.get(metric_pair, {}))
-                elif field_name == "annotation_metrics":
-                    value = dict(annotation_metrics_cache.get(metric_pair, {}))
-                elif field_name in _TRACE_FIELDS:
-                    used = whole_traces.get(str(source_trace_id), {})
-                    value = used.get(field_name)
-                elif field_name in TOPIC_FIELDS:
-                    value = topic_values.get(observation_span_id, {}).get(field_name)
-                else:
-                    value = _export_span_field_value(observation_span, field_name)
+                value = next(cell_values)
 
                 cell = Cell(
                     id=uuid.uuid4(),
@@ -1099,6 +1117,8 @@ def write_spans_to_dataset(
         org_id=org_id,
         source_context=source_context,
         import_chunk_identity=identity,
+        # The bulk import calls this with the dataset locked and a person waiting.
+        recordings_deadline=ReadDeadline.start(READ_WALL_MS),
     )
     if created_rows is None:
         return cells_to_create

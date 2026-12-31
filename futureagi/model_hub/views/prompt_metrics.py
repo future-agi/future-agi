@@ -31,6 +31,7 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import workspace_read_allowed
 from tfc.utils.general_methods import GeneralMethods
 from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+from tracer.services.trajectdb.errors import TrajectDbError
 from tracer.utils.sdk_urls import sdk_url_lines
 
 logger = structlog.get_logger(__name__)
@@ -187,7 +188,7 @@ class FetchPromptObserveMetricsView(APIView):
                 str(exc),
                 code="prompt_metrics_scope_too_wide",
             )
-        except (ReadDeadlineExceeded, DatabaseError):
+        except (ReadDeadlineExceeded, DatabaseError, TrajectDbError):
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Prompt metrics are temporarily unavailable. Please retry.",
@@ -246,7 +247,7 @@ class FetchPromptMetricsSpanView(APIView):
                 str(exc),
                 code="prompt_metrics_scope_too_wide",
             )
-        except (ReadDeadlineExceeded, DatabaseError):
+        except (ReadDeadlineExceeded, DatabaseError, TrajectDbError):
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "Prompt metrics are temporarily unavailable. Please retry.",

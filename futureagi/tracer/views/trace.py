@@ -203,6 +203,7 @@ from tracer.services.topics.observe_filter import (
 from tracer.services.trace_source_navigation import classify_trace_source
 from tracer.services.trajectdb.bounded_graph_reads import BoundedGraphReadError
 from tracer.services.trajectdb.errors import (
+    TrajectDbPermissionError,
     is_read_budget_error,
     is_read_unavailable_error,
 )
@@ -246,6 +247,7 @@ from tracer.services.trajectdb.query_builders.trace_view_helpers import (
     read_trace_page_content,
     read_trace_users,
     retrieve_trace_detail,
+    unstamped_score_scope,
     view_cursor_supported,
 )
 from tracer.services.trajectdb.skill_replay_errors import (
@@ -316,6 +318,7 @@ from tracer.utils.request_authority import (
 )
 from tracer.utils.sdk_urls import sdk_url_lines
 from tracer.utils.skill_files_read import nonspan_attributes, stored_file_attributes
+from tracer.utils.trace_ingestion import deleted_traces_among
 from tracer.utils.workspace_scope import request_project_queryset
 from tracer.views.observation_span import _relation_id_key_error, get_observation_spans
 
@@ -614,6 +617,17 @@ def _format_trace_list_created_at(value: datetime) -> str:
     return normalized.isoformat().replace("+00:00", "Z")
 
 
+# The code of a refusal: the credential's role may not read a table.
+_ACCESS_DENIED_CODE = 497
+
+
+def _is_access_denied(exc: BaseException) -> bool:
+    return (
+        isinstance(exc, TrajectDbPermissionError)
+        or getattr(exc, "code", None) == _ACCESS_DENIED_CODE
+    )
+
+
 def _collect_trace_enrichment_futures(
     future_names: dict[concurrent.futures.Future, str],
     *,
@@ -639,10 +653,12 @@ def _collect_trace_enrichment_futures(
         try:
             results[future_name] = future.result()
         except Exception as exc:
-            if future_name != "users" or not is_read_unavailable_error(exc):
+            denied = _is_access_denied(exc)
+            if future_name != "users" or not (denied or is_read_unavailable_error(exc)):
                 raise
             results[future_name] = None
-            user_degradation = (type(exc).__name__, read_error_code(exc))
+            code = getattr(exc, "code", None) if denied else read_error_code(exc)
+            user_degradation = (type(exc).__name__, code)
 
     try:
         for future in concurrent.futures.as_completed(
@@ -3539,6 +3555,12 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                 )
                 if relation_error:
                     raise ValueError(relation_error)
+            # An id that was deleted is not taken again: a trace the collector
+            # stored has no Postgres row that would refuse it.
+            if deleted_traces_among(
+                (trace["project"].id, trace.get("id")) for trace in traces_data
+            ):
+                raise ValueError("Trace is deleted")
             scrub_pii_in_trace_rows(traces_data)
             traces = [Trace(**trace) for trace in traces_data]
             with transaction.atomic(using="default"):
@@ -5062,7 +5084,11 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             timeout_ms=TRACE_NAVIGATION_WALL_DEADLINE_MS,
         )
         builder = TraceViewListBuilder(
-            project_id=str(project_id), filters=resolved_filters
+            project_id=str(project_id),
+            filters=resolved_filters,
+            unstamped_scores=(
+                unstamped_score_scope([project_id]) if resolved_filters else None
+            ),
         )
         neighbors = read_bounded_filter_neighbors(
             builder=builder,
@@ -5486,6 +5512,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             annotation_label_ids=annotation_label_ids,
             annotation_label_ids_by_project=annotation_label_ids_by_project,
             simulation_filter=simulation_filter,
+            unstamped_scores=(
+                unstamped_score_scope(scope_project_ids) if annotation_labels else None
+            ),
         )
         # A filter no cursor can carry is one the list cannot state: the page
         # read below refuses it.
@@ -6540,6 +6569,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             eval_config_ids=eval_config_ids,
             simulation_filter=simulation_filter,
             annotation_label_ids=annotation_label_ids,
+            unstamped_scores=(
+                unstamped_score_scope([project_id]) if annotation_labels else None
+            ),
         )
         voice_request_start, voice_request_end = builder.parse_time_range(filters)
         # A filter no cursor can carry is one the list cannot state: the page
@@ -7285,6 +7317,9 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
             eval_config_ids=eval_config_ids,
             annotation_label_ids=annotation_label_ids,
             project_version_id=str(project_version_id),
+            unstamped_scores=(
+                unstamped_score_scope([project_id]) if annotation_labels else None
+            ),
         )
 
         # Phase 1: the page in its order, and the exact number of traces: a run

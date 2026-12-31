@@ -104,6 +104,7 @@ import {
 import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
 import CursorGridPagination from "./CursorGridPagination";
 import useCursorGridPagination from "./useCursorGridPagination";
+import { useListGridRefresh } from "./listGridRefresh";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
 import { endObserveListTimers } from "./observeActionTimers";
 import useSourceConfirmationHold from "./sourceConfirmationHold";
@@ -506,6 +507,7 @@ const SpanGrid = React.forwardRef(
       },
       [enabled, gridRef, resetPagination],
     );
+    useListGridRefresh(gridRef, refreshGrid, page);
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
       // A deliberate retry, like a manual reload, starts the cadence over.

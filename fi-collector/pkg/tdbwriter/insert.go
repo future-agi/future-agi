@@ -319,6 +319,17 @@ func (w *Writer) Insert(ctx context.Context, rows []map[string]any) error {
 	return w.insertPinned(ctx, rows, nil)
 }
 
+// DeadLetter durably rejects rows without attempting a TrajectDB insert. It is
+// used when a prerequisite write failed and storing the rows would violate a
+// cross-table invariant. Rows remain replayable from the normal span
+// dead-letter file when the prerequisite becomes available again.
+func (w *Writer) DeadLetter(rows []map[string]any, cause error) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	return w.deadLetterSpans(rows, 0, cause)
+}
+
 // InsertConfirmed is Insert, and reports which input positions TrajectDB
 // confirmed. Rows of a failed, unsent or ambiguous insert are false; an error
 // does not invalidate confirmed siblings. The slice is complete only on return,

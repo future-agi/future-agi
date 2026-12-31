@@ -250,7 +250,6 @@ class TestHistoricalWorkflow:
         assert counts["running"] == 0  # nothing left mid-flight
         assert counts["pending"] == 3  # paused before the first claim
 
-
     async def test_pause_signal_stops_launching_mid_batch(
         self, workflow_environment, eval_task, make_pending_entries, monkeypatch
     ):
@@ -756,7 +755,6 @@ class TestContinuousWorkflow:
         await asyncio.sleep(0.2)
         await sync_to_async(close_old_connections)()
         assert await _task_status(task_id) == EvalTaskStatus.RUNNING
-
 
     async def test_drains_then_loops_without_finalizing(
         self, workflow_environment, eval_task, make_pending_entries, monkeypatch

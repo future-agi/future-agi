@@ -6,13 +6,19 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
-from .base import BaseQueryBuilder, SPAN_TABLE, read_columns
-from .evals import ANNOTATION_ROW_COLUMNS, ANNOTATION_TABLE, EVAL_ROW_COLUMNS, EVAL_TABLE, evals_of_configs_sql, id_list
-from .filters import TrajectDbFilterCompiler
+from .base import SPAN_TABLE, BaseQueryBuilder, read_columns
+from .evals import (
+    ANNOTATION_ROW_COLUMNS,
+    ANNOTATION_TABLE,
+    EVAL_ROW_COLUMNS,
+    EVAL_TABLE,
+    evals_of_configs_sql,
+    id_list,
+)
+from .filters import TrajectDbFilterCompiler, union_sql
 from .merged_ids import USER_REMAP, every_id_sql, stored_id
 from .session_list import _seed_bounds
-from .trace_list import _compile, _window
-
+from .trace_list import _compile, _page_sql, _window
 
 _CONTENT_COLUMNS = "project_id, trace_id, span_id AS id, parent_span_id, name, kind, observation_type, input_text, output_text, input, output, start_ns, end_ns, duration_ms, status, cost_usd, input_tokens, output_tokens, total_tokens"
 _IDENTITY_COLUMNS = "project_id, trace_id, span_id AS id, span_id, name, status, start_ns, end_ns, duration_ms"
@@ -33,31 +39,33 @@ class SpanListQueryBuilder(BaseQueryBuilder):
 
     def parse_time_range(self, filters: list[dict[str, Any]]) -> tuple[datetime, datetime]: return BaseQueryBuilder.parse_time_range(filters, strict=True)
 
-    def _where(self, *, windowed: bool = True) -> str:
-        predicates = [self.project_where(), _compile(self, self.filters)]
-        if windowed:
-            predicates.append(_window(self))
+    def _arms(self, *extra: str, windowed: bool = True) -> list[str]:
+        scope = f"{self.project_where()} AND {_window(self)}" if windowed else self.project_where()
+        predicates = [scope]
         if self.end_user_id is not None:
             self.params["end_user_ids"] = [stored_id(self.end_user_id)]
             predicates.append("user_id != '' AND user_id IN " + every_id_sql(USER_REMAP, "{end_user_ids:Array(String)}"))
         if self.project_version_id:
             self.params["project_version_id"] = self.project_version_id
             predicates.append("attributes['project_version_id'] = {project_version_id:String}")
-        return " AND ".join(f"({item})" for item in predicates)
+        shared = " AND ".join(f"({item})" for item in (*predicates, *extra))
+        return [f"{shared} AND ({filters})" for filters in _compile(self, self.filters, scope)]
 
     def build(self, since: Any = None) -> tuple[str, dict[str, Any]]:
         order = TrajectDbFilterCompiler(alias="").sort(self.sort_params)
         columns = read_columns("project_id, trace_id, span_id AS id, span_id, parent_span_id, name, kind, observation_type, service_name, status, start_ns, end_ns, duration_ms, ttft_ms, cost_usd AS cost, cost_unknown, input_tokens, output_tokens, total_tokens, input_text, output_text, input, output, user_id, session_id, trace_session_id, environment, release, eval_status, attributes, attributes_extra, tags")
-        return f"SELECT {columns} FROM {self.TABLE} WHERE {self._where()} ORDER BY {order} {self.pagination(self.page_number, self.page_size, self.params)}", dict(self.params)
+        return _page_sql(columns, self._arms(), order, self), dict(self.params)
 
     def build_id_query(self, *, limit: int | None = None, created_at_floor: datetime | None = None, created_at_ceiling: datetime | None = None, resolved_candidate_spans_table: str | None = None, observation_types: tuple[str, ...] = (), project_eval_config_ids: tuple[str, ...] | None = None) -> tuple[str, dict[str, Any]]:
-        query, params = self.build(); return f"SELECT project_id, trace_id, id, start_ns FROM ({query}) AS page", params
+        query, params = self.build()
+        return f"SELECT project_id, trace_id, id, start_ns FROM ({query}) AS page", params
 
     def build_content_query(self, span_ids: list[str], *, span_identities: list[tuple[str, str, str, Any]] | None = None, include_trajectory: bool = False) -> tuple[str, dict[str, Any]]:
-        params = dict(self.params); params["span_ids"] = tuple(span_ids)
+        params = dict(self.params)
+        params["span_ids"] = tuple(span_ids)
         return f"SELECT {read_columns(_CONTENT_COLUMNS)} FROM {self.TABLE} WHERE {self.project_where()} AND span_id IN {{span_ids:Array(String)}} ORDER BY start_ns, span_id", params
 
-    def build_count_query(self) -> tuple[str, dict[str, Any]]: return f"SELECT count() AS count FROM {self.TABLE} WHERE {self._where()}", dict(self.params)
+    def build_count_query(self) -> tuple[str, dict[str, Any]]: return f"SELECT count() AS count FROM ({union_sql('span_id', self._arms())}) AS listed", dict(self.params)
 
     def build_eval_query(self, span_ids: list[str], created_after: Any = None, *, count_mode: bool = False, **_: Any) -> tuple[str, dict[str, Any]]:
         """As ``TraceListQueryBuilder.build_eval_query``, for a page of spans."""
@@ -92,7 +100,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             raise ValueError("a seed page goes to older spans")
         bounds = _seed_bounds(self.params, "start_ns", "span_id", slice_start, slice_end, before_start_time, before_id)
         self.params["seed_limit"] = int(limit or self.page_size)
-        return f"SELECT {_IDENTITY_COLUMNS} FROM {self.TABLE} WHERE {self._where()} AND {bounds} ORDER BY start_ns DESC, span_id DESC LIMIT {{seed_limit:UInt64}}", dict(self.params)
+        cut = "ORDER BY start_ns DESC, span_id DESC LIMIT {seed_limit:UInt64}"
+        return f"SELECT * FROM ({union_sql(_IDENTITY_COLUMNS, self._arms(bounds), cut)}) AS listed {cut}", dict(self.params)
 
     build_filter_candidate_seed_page = build_filter_seed_page
 
@@ -106,7 +115,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
             return "", {}
         self.params["candidate_ids"] = ids
         windowed = not candidate_full_state or any(map(self.is_datetime_filter, self.filters))
-        return f"SELECT {_IDENTITY_COLUMNS} FROM {self.TABLE} WHERE {self._where(windowed=windowed)} AND span_id IN {{candidate_ids:Array(String)}} ORDER BY start_ns DESC, span_id DESC", dict(self.params)
+        arms = self._arms("span_id IN {candidate_ids:Array(String)}", windowed=windowed)
+        return f"SELECT * FROM ({union_sql(_IDENTITY_COLUMNS, arms)}) AS listed ORDER BY start_ns DESC, span_id DESC", dict(self.params)
 
     def build_filter_match_query_from_seed_rows(self, candidate_rows: list[dict[str, Any]]) -> tuple[str, dict[str, Any]]:
         """As above, of the very spans the rows name: two traces can hold the
@@ -118,7 +128,8 @@ class SpanListQueryBuilder(BaseQueryBuilder):
         return f"SELECT * FROM ({query}) AS matched WHERE concat(trace_id, ' ', id) IN {{candidate_pairs:Array(String)}} ORDER BY start_ns DESC, id DESC", {**params, "candidate_pairs": pairs}
 
     def build_filter_navigation_target_query(self, *, target_id: str, result_limit: int = 2) -> tuple[str, dict[str, Any]]:
-        self.params["target_id"] = target_id; self.params["target_limit"] = result_limit
+        self.params["target_id"] = target_id
+        self.params["target_limit"] = result_limit
         return f"SELECT span_id AS id, start_ns FROM {self.TABLE} WHERE {self.project_where()} AND span_id = {{target_id:String}} LIMIT {{target_limit:UInt64}}", dict(self.params)
 
 

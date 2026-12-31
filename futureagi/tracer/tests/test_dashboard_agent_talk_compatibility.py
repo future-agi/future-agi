@@ -5,18 +5,15 @@ from copy import deepcopy
 
 import pytest
 
-from tracer.services.trajectdb.query_builders.dashboard import (
-    DashboardQueryBuilder,
-    InvalidMetricCombinationError,
-)
-from tracer.services.trajectdb.query_builders.simulation_dashboard import (
-    SimulationQueryBuilder,
-)
 from tracer.services.property_catalog.source_adapters import (
     canonical_system_definitions,
     definition_metric,
 )
-from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    DashboardQueryBuilder,
+    InvalidMetricCombinationError,
+    SimulationQueryBuilder,
+)
 from tracer.utils.property_registry import (
     parse_property_registry_id,
     validate_property_metric_binding,
@@ -30,11 +27,9 @@ SIBLING = "22222222-2222-4222-8222-222222222222"
 FOREIGN = "33333333-3333-4333-8333-333333333333"
 
 
-@pytest.fixture(
-    params=[DashboardQueryBuilder, DashboardQueryBuilderV2], ids=["legacy", "v2"]
-)
-def builder(request):
-    return request.param
+@pytest.fixture
+def builder():
+    return DashboardQueryBuilder
 
 
 @pytest.fixture(
@@ -84,16 +79,13 @@ def _build(builder, metric, config):
     instance = builder(config)
     sql, params = instance.build_metric_query(metric)
     assert (metric, config) == before
-    assert set(re.findall(r"%\((\w+)\)s", sql)) <= params.keys()
-    assert "project_id IN %(project_ids)s" in sql
+    assert set(re.findall(r"\{(\w+):", sql)) <= params.keys()
+    assert "project_id IN {project_ids:Array(String)}" in sql
     assert params["project_ids"] == config["project_ids"]
     assert FOREIGN not in str(params) and FOREIGN not in sql
-    assert "start_time >= %(start_date)s" in sql
-    assert "start_time < %(end_date)s" in sql
-    deleted = (
-        "is_deleted" if builder is DashboardQueryBuilderV2 else "_peerdb_is_deleted"
-    )
-    assert f"{deleted} = 0" in sql
+    assert "start_ns >= {start_ns:Int64}" in sql
+    assert "start_ns < {end_ns:Int64}" in sql
+    assert "is_deleted = 0" in sql
     return instance, sql, params
 
 
@@ -120,10 +112,13 @@ def test_legacy_raw_ratio_is_not_promoted_to_catalog_system_metric(builder, conf
 
 def test_simulation_talk_ratio_retains_its_separate_formula(config):
     metric = _metric("talk_ratio", source="simulation")
-    sql, _ = SimulationQueryBuilder(config).build_metric_query(metric)
+    sql, params = SimulationQueryBuilder(
+        {**config, "workspace_id": SIBLING}
+    ).build_metric_query(metric)
+    assert params["workspace_id"] == SIBLING
     assert metric["property_id"] == "system_attribute:simulation:talk_ratio"
     assert (
-        "avg(if(talk_ratio IS NULL OR talk_ratio <= 0, CAST(NULL, 'Nullable(Float64)'), (talk_ratio / (talk_ratio + 1)) * 100)) AS value"
+        "avg(if(c.talk_ratio > 0, c.talk_ratio / (c.talk_ratio + 1) * 100, NULL)) AS value"
         in sql
     )
     assert "isFinite" not in sql and "call.talk_ratio" not in sql

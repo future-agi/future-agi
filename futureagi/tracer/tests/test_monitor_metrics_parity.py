@@ -9,9 +9,10 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from tracer.models.monitor import MonitorMetricTypeChoices
-from tracer.services.trajectdb.query_builders.monitor_metrics import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     MonitorMetricsQueryBuilder,
 )
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 
 PROJECT_ID = "11111111-1111-1111-1111-111111111111"
 EVAL_CONFIG_ID = "22222222-2222-2222-2222-222222222222"
@@ -62,18 +63,18 @@ def test_window_sum_baseline_widens_short_range_to_one_window() -> None:
         interval_kind="hour",
         bucket_seconds=7200,
     )
-    end_naive = end.replace(tzinfo=None)
-    assert params["start_time"] == end_naive - timedelta(hours=2)
-    assert params["final_scan_start_time"] < start.replace(tzinfo=None)
+    assert params["start_ns"] == to_ns(end - timedelta(hours=2)) < to_ns(start)
+    assert params["end_ns"] == to_ns(end)
 
 
 @pytest.mark.parametrize("metric_type", PER_ROW_HISTORICAL)
 def test_per_row_metrics_ignore_bucket_seconds(metric_type: str) -> None:
-    _, params = _builder().build_historical_stats_query(
+    plain = _builder().build_historical_stats_query(metric_type, START, END)
+    bucketed = _builder().build_historical_stats_query(
         metric_type, START, END, bucket_seconds=300
     )
-    assert "bucket_seconds" not in params
-    assert params["start_time"] == START.replace(tzinfo=None)
+    assert bucketed == plain
+    assert bucketed[1]["start_ns"] == to_ns(START)
 
 
 # --- stddevPop for per-row + eval stats (PG StdDev is population) -------------
@@ -126,8 +127,7 @@ def test_provider_guard_excludes_empty_string_only() -> None:
             MonitorMetricTypeChoices.SERVICE_PROVIDER_ERROR_RATES, START, END, 3600
         ),
     ):
-        assert "provider != ''" in sql
-        assert "provider IS NOT NULL" not in sql
+        assert "ifNull(provider, '') != ''" in sql
 
 
 # --- Eval CHOICES list containment only (PG parity) ---------------------------

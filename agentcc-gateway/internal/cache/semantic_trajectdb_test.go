@@ -88,7 +88,9 @@ func TestTrajectDBBackendDDLAuthAndLifecycle(t *testing.T) {
 	defer s.mu.Unlock()
 	if len(s.queries) < 5 || !strings.Contains(s.queries[0], "Nullable(Vector(256))") ||
 		!strings.Contains(s.queries[0], "allow_experimental_replacing_merge_with_cleanup = 1") ||
-		!strings.Contains(s.queries[0], "ORDER BY (cache_scope, model, cache_entity_sig, entry_id)") {
+		!strings.Contains(s.queries[0], "ENGINE = ReplacingMergeTree(_version)") ||
+		!strings.Contains(s.queries[0], "ORDER BY (cache_scope, model, cache_entity_sig)") ||
+		strings.Contains(s.queries[0], "entry_id         String") {
 		t.Fatalf("DDL query missing required schema: %v", s.queries)
 	}
 	if got := s.params[1]; got["database"] != "cache_db" || got["readonly"] != "2" ||

@@ -3246,9 +3246,6 @@ class SourceRecordingGate:
         (:meth:`_prime_calls`).
         """
         from model_hub.utils.eval_playground_span_context import TraceSpanEvidence
-        from tracer.services.trajectdb.span_reader import (
-            span_to_annotation_source_dict,
-        )
         from tracer.services.simulation_recordings import (
             STRICT_PAGE_BUDGET,
             RecordingLookupUnavailable,
@@ -3257,6 +3254,9 @@ class SourceRecordingGate:
             read_trace_evidence,
             spans_may_link_a_call,
             trace_evidence_key,
+        )
+        from tracer.services.trajectdb.span_reader import (
+            span_to_annotation_source_dict,
         )
 
         items = list(items or ())

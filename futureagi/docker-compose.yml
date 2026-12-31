@@ -359,7 +359,7 @@ services:
       - --bind
       - 0.0.0.0:4318
       - --max-query-memory-mb
-      - "2048"
+      - ${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}
       - --allow-insecure-bind
     environment:
       # Without keys the server refuses any other Host header.
@@ -375,12 +375,42 @@ services:
           cpus: "4.0"
           memory: 12G
     healthcheck:
-      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
+      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 30s
     stop_grace_period: 60s
+    restart: unless-stopped
+
+  trajectdb-reconcile:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        while true; do
+          if [ ! -e /data/lww_unreconciled ]; then
+            sleep 5
+            continue
+          fi
+          until trajectdb healthcheck --url http://trajectdb:4318/healthz; do sleep 2; done
+          if [ -n "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
+            trajectdb query --timeout-secs 1800 --url http://trajectdb:4318 --api-key "$$TRAJECTDB_RECONCILE_API_KEY" --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          else
+            trajectdb query --timeout-secs 1800 --url http://trajectdb:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          fi
+          while [ -e /data/lww_unreconciled ]; do
+            sleep 5
+          done
+        done
+    environment:
+      TRAJECTDB_RECONCILE_API_KEY: ${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:-}}
+    volumes:
+      - trajectdb_data:/data
+    depends_on:
+      trajectdb:
+        condition: service_started
     restart: unless-stopped
 
   # Migrates Postgres, then prepares TrajectDB: its schema, and the tables the

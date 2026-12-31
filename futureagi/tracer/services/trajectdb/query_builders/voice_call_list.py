@@ -8,6 +8,7 @@ from typing import Any
 from .filters import TrajectDbFilterCompiler
 from .trace_list import TraceListQueryBuilder
 
+
 def _internal_flag(column: str, wanted: bool) -> dict[str, Any]:
     return {
         "column_id": column,
@@ -51,4 +52,4 @@ class VoiceCallListQueryBuilder(TraceListQueryBuilder):
 
 VoiceCallListQueryBuilderV2 = VoiceCallListQueryBuilder
 
-__all__ = ["VAPI_PHONE_NUMBERS", "VOICE_CALL_ROOT_FILTER", "VOICE_CALL_SIMULATOR_EXCLUSION_FILTER", "VOICE_CALL_SIMULATOR_ONLY_FILTER", "VoiceCallFilterBuilder", "VoiceCallListQueryBuilder", "VoiceCallListQueryBuilderV2"]
+__all__ = ["VAPI_PHONE_NUMBERS", "VOICE_CALL_ROOT_FILTER", "VOICE_CALL_SIMULATOR_EXCLUSION_FILTER", "VOICE_CALL_SIMULATOR_ONLY_FILTER", "VoiceCallFilterBuilder", "VoiceCallListQueryBuilder", "VoiceCallListQueryBuilderV2"]  # noqa: F822 - __getattr__ reads VAPI_PHONE_NUMBERS

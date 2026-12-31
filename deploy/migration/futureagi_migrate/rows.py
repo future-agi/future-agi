@@ -9,6 +9,7 @@ The legacy store kept them apart. So an old attribute a sender named
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timedelta
@@ -18,15 +19,18 @@ _EPOCH = datetime(1970, 1, 1)
 
 # The names no sender may fill. Must match reservedNames in
 # fi-collector/exporter/trajectdbexporter/reserved.go.
+ROOT_MARK = "fi.is_root"
+TAGS_MARK = "fi.tags"
 RESERVED_SPAN_ATTRIBUTES = frozenset(
     """
     project_id tracer_project_id tenant_id org_id organization_id workspace_id
     customer_id id _version _peerdb_version is_deleted _peerdb_is_deleted
-    ingested_at_ns trace_session_id end_user_id project_version_id
-    observation_type semconv_source input output attributes_extra resource_attrs
-    custom_eval_config_id eval_status cost_unknown input_length output_length
-    payload_encoding payload_envelope item_scope_id tool_def_hashes
-    input_item_hashes output_item_hashes
+    ingested_at_ns trace_session_id trace_name prompt_version end_user_id
+    project_version_id observation_type semconv_source input output
+    attributes_extra resource_attrs custom_eval_config_id eval_status
+    cost_unknown input_length output_length payload_encoding payload_envelope
+    item_scope_id tool_def_hashes input_item_hashes output_item_hashes
+    fi.is_root fi.tags
     """.split()
 )
 RESERVED_PREFIX = "attr."
@@ -48,14 +52,21 @@ def _renamed(attributes: Mapping[str, Any]) -> dict[str, Any]:
     return kept
 
 
+def _is_root_parent(parent_span_id: Any) -> bool:
+    """Whether the server stores this parent as none: blank or all zeros."""
+    parent = str(parent_span_id or "").strip()
+    return not parent or ("0" in parent and not parent.strip("0-"))
+
+
 def protect_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """The row with every reserved attribute name out of the way.
 
     An attribute with such a name is kept as ``attr.<name>``. ``is_deleted``,
     ``_version`` and ``ingested_at_ns`` are always the row's own, and always
     there: one span without ``is_deleted`` takes every aggregate over the table
-    off the server's fast path. A row without a project is refused, because an
-    attribute could then name one.
+    off the server's fast path. ``fi.is_root`` and ``fi.tags`` are stamped so
+    migrated spans hit the fast attribute-index query paths on day 1. A row
+    without a project is refused, because an attribute could then name one.
     """
     row = dict(row)
     if not str(row.get("project_id") or "").strip():
@@ -75,10 +86,14 @@ def protect_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
     row["ingested_at_ns"] = int(row.get("ingested_at_ns") or 0)
     row.setdefault("id", row.get("span_id", ""))
     guards = {name: "" if row.get(name) is None else str(row[name]) for name in _GUARDED}
-    row["attrs_string"] = {**(row.get("attrs_string") or {}), **guards}
+    marks = {
+        ROOT_MARK: "1" if _is_root_parent(row.get("parent_span_id")) else "0",
+        TAGS_MARK: json.dumps(tag_list(row.get("tags")), ensure_ascii=False, separators=(",", ":")),
+    }
+    row["attrs_string"] = {**(row.get("attrs_string") or {}), **guards, **marks}
     if isinstance(row.get("attributes"), Mapping) and row["attributes"]:
-        # It is read before attrs_string, so the guards go there as well.
-        row["attributes"] = {**row["attributes"], **guards}
+        # It is read before attrs_string, so the guards and marks go there as well.
+        row["attributes"] = {**row["attributes"], **guards, **marks}
     return row
 
 
@@ -222,6 +237,10 @@ _ENVIRONMENT_KEYS = ("langfuse.environment", "deployment.environment.name", "dep
 _RELEASE_KEYS = ("langfuse.release", "release", "service.version")
 
 
+def is_finite(value: Any) -> bool:
+    return isinstance(value, (int, float)) and math.isfinite(value)
+
+
 def _first_named(sources: Iterable[Mapping[str, Any]], names: Iterable[str]) -> str:
     return next((text for source in sources for name in names if (text := str(source.get(name) or "").strip())), "")
 
@@ -245,12 +264,16 @@ def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
     if not str(row["id"]).strip("0"):
         # OpenTelemetry's invalid id: TrajectDB would store the span under another.
         raise ValueError(f"a span of trace {row['trace_id']} has the id {row['id']}, which TrajectDB replaces; delete it at the source")
+    if epoch_ns(row["start_time"]) <= 0:
+        raise ValueError("a span that starts at or before 1970-01-01 00:00:00, which TrajectDB refuses")
     out: dict[str, Any] = {name: str(row.get(name) or "") for name in _SPAN_TEXT}
     prompt, completion, total = (max(int(row.get(name) or 0), 0) for name in ("prompt_tokens", "completion_tokens", "total_tokens"))
     if not out["parent_span_id"].strip("0"):
         out["parent_span_id"] = ""
     strings = {str(k): v for k, v in (row.get("attrs_string") or {}).items()}
-    numbers = {str(k): v for k, v in (row.get("attrs_number") or {}).items() if v is not None}
+    numbers = {str(k): v for k, v in (row.get("attrs_number") or {}).items() if is_finite(v)}
+    # nan and inf, which no JSON number can say: ClickHouse writes them as text or null.
+    not_finite = {str(k): "nan or inf" if v is None else str(v) for k, v in (row.get("attrs_number") or {}).items() if not is_finite(v)}
     booleans = {str(k): bool(v) for k, v in (row.get("attrs_bool") or {}).items()}
     if total != prompt + completion and _TOTAL_TOKENS not in strings and _TOTAL_TOKENS not in booleans:
         numbers.setdefault(_TOTAL_TOKENS, total)  # The server stores the sum of the two.
@@ -263,7 +286,12 @@ def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
                 if unmerged is not None:
                     extra["metadata"] = unmerged
                 break
-    if kept := {name: row[name] for name in _SPAN_KEPT if row.get(name)}:
+    kept = {name: row[name] for name in _SPAN_KEPT if row.get(name)}
+    if row.get("end_time") and epoch_ns(row["end_time"]) < epoch_ns(row["start_time"]):
+        kept["end_time"] = row["end_time"]  # The server stores the start instead.
+    if not_finite:
+        kept["not_finite"] = not_finite
+    if kept:
         extra[LEGACY_ATTRIBUTE] = kept
     resource = dotted(_decoded(row.get("resource_attrs"), "resource_attrs"))
     if "environment" not in row:
@@ -282,7 +310,7 @@ def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "input_tokens": prompt,
         "output_tokens": completion,
         "total_tokens": total,
-        "cost_usd": float(row.get("cost") or 0),
+        "cost_usd": float(row.get("cost") or 0) if is_finite(row.get("cost")) else 0.0,
         "cost_unknown": int(strings.get("fi.cost.kind") == "unknown"),
         "prompt_version": str(row.get("prompt_version_id") or ""),
         "tags": tag_list(row.get("tags")),

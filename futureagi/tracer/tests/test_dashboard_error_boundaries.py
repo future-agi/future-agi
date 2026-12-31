@@ -9,7 +9,9 @@ import pytest
 
 from tracer.models.dashboard import Dashboard, DashboardWidget
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    DashboardQueryBuilder,
+)
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE
 from tracer.views.dashboard import (
     DashboardReadQuerySerializer,
@@ -187,7 +189,13 @@ def _canonical_numeric_operator_query(project_id):
     return query
 
 
-@pytest.mark.parametrize("operator, predicate", [("in", "IN"), ("not_in", "NOT IN")])
+@pytest.mark.parametrize(
+    "operator, predicate",
+    [
+        ("in", " AND (ifNull(status, '')) IN {v_4:Array(String)}"),
+        ("not_in", " AND NOT ((ifNull(status, '')) IN {v_4:Array(String)})"),
+    ],
+)
 def test_global_scalar_membership_matches_singleton_list(operator, predicate):
     query = _trace_query(uuid.uuid4())
     query["metrics"].append({"name": "error_rate", "type": "system_metric"})
@@ -209,14 +217,14 @@ def test_global_scalar_membership_matches_singleton_list(operator, predicate):
     singleton = DashboardReadQuerySerializer(data=query)
     assert singleton.is_valid(), singleton.errors
     assert scalar.validated_data == singleton.validated_data
-    builder = DashboardQueryBuilderV2(
+    builder = DashboardQueryBuilder(
         _normalize_dashboard_query_filters(scalar.validated_data)
     )
     assert len(builder.metrics) == 2
     for metric in builder.metrics:
         sql, params = builder.build_metric_query(metric)
-        assert f"status {predicate} %(f_0_val)s" in sql
-        assert params["f_0_val"] == ["OK"]
+        assert predicate in sql
+        assert params["v_4"] == ["OK"]
 
 
 def _malformed_dashboard_collection_query(project_id, location, malformed_value):

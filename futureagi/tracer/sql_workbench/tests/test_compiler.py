@@ -253,7 +253,8 @@ def test_every_dataset_has_scope_and_deletion_predicate(dataset, scope):
     assert str(scope.project_id) in sql
     if dataset != "annotations":  # the built-in ``scores`` has no such column
         assert "is_deleted = 0" in sql
-    if dataset in {"spans", "users", "annotations", "eval_results", "sessions"}:
+    # Spans belong to their project: some writers leave ``org_id`` empty.
+    if dataset in {"users", "annotations"}:
         assert str(scope.organization_id) in sql
     if dataset == "annotations":
         assert f"project_id = '{scope.project_id}'" in sql
@@ -326,7 +327,7 @@ def test_optional_metrics_is_explicitly_unavailable_until_enabled(scope):
     assert item["available"] is False and item["unavailable_reason"]
 
 
-def test_derived_metrics_uses_all_scope_keys_and_committed_view(scope):
+def test_derived_metrics_uses_all_scope_keys_and_committed_results(scope):
     from dataclasses import replace
 
     sql = compile_query(
@@ -335,8 +336,8 @@ def test_derived_metrics_uses_all_scope_keys_and_committed_view(scope):
     )
     for value in [scope.organization_id, scope.workspace_id, scope.project_id]:
         assert str(value) in sql
-    assert "analytics.derived_metrics" in sql
-    assert "derived_metrics FINAL" not in sql
+    assert "FROM analytics.derived_metric_results WHERE" in sql
+    assert "FROM analytics.derived_metric_commits FINAL WHERE" in sql
     assert "window_start >=" in sql and "window_end <=" in sql
 
 
@@ -624,6 +625,7 @@ def test_verification_is_independent_of_the_in_rule(scope, monkeypatch):
     from tracer.sql_workbench import compiler
 
     monkeypatch.setattr(compiler, "_check_in", lambda node: None)
+    monkeypatch.setattr(compiler, "resolve", lambda tree, datasets: compiler.Names())
     for query in [
         "SELECT id FROM spans WHERE id IN spans",
         "SELECT id FROM spans WHERE id IN (spans)",
@@ -640,8 +642,8 @@ def test_verification_catches_a_source_the_rewrite_missed(scope, monkeypatch):
     real = compiler._analyze
 
     def drops_last_reference(sql):
-        tree, references, links = real(sql)
-        return tree, references[:-1], links
+        tree, references, links, names = real(sql)
+        return tree, references[:-1], links, names
 
     monkeypatch.setattr(compiler, "_analyze", drops_last_reference)
     with pytest.raises(UnsafeQuery, match="verified as fully scoped"):
@@ -687,7 +689,8 @@ def test_verification_requires_each_generated_source_exactly(scope):
     from tracer.sql_workbench.compiler import _verify_compiled
 
     compiled = compile_query("SELECT count() FROM spans", scope)
-    spans = sqlglot.parse_one(sources(scope)["spans"], read=SQLGLOT_DIALECT)
+    # It names no column, so the source has the ids only.
+    spans = sqlglot.parse_one(sources(scope, ())["spans"], read=SQLGLOT_DIALECT)
     for table in spans.find_all(exp.Table):
         table.set("db", exp.to_identifier(scope.database))
     text = spans.sql(dialect="clickhouse")

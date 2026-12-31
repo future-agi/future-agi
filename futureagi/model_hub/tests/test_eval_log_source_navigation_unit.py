@@ -394,8 +394,8 @@ def older_log(resolve, monkeypatch):
     monkeypatch.setattr(CustomEvalConfig.all_objects, "filter", config_lookup)
     monkeypatch.setattr(
         navigation,
-        "V2AnalyticsQueryService",
-        Mock(side_effect=AssertionError("older logs open no ClickHouse client")),
+        "TrajectDbQueryService",
+        Mock(side_effect=AssertionError("older logs open no TrajectDB client")),
     )
     resolve.config_lookup = config_lookup
     return resolve

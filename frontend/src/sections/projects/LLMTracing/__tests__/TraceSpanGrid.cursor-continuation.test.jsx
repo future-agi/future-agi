@@ -159,6 +159,7 @@ vi.mock("../LLMTracingSpanDetailDrawer", () => ({ default: () => null }));
 import SpanGrid from "../SpanGrid";
 import TraceGrid from "../TraceGrid";
 import * as listCursorPagination from "src/utils/listCursorPagination";
+import { refreshListGrid } from "../listGridRefresh";
 import { paintedGridRowSignature } from "../useCursorGridPagination";
 import {
   OBSERVE_LIST_REFRESH_EVENT,
@@ -968,6 +969,53 @@ describe.each(["trace", "span"])("%s grid explicit pagination", (kind) => {
       expect(screen.queryByText("Loading page…")).not.toBeInTheDocument();
       expect(gridState.props.loading).toBe(false);
     });
+  });
+
+  it("asks the server again after rows were deleted or tagged", async () => {
+    const listed = (id) =>
+      kind === "trace"
+        ? { trace_id: id, project_id: "project-1" }
+        : {
+            span_id: id,
+            trace_id: id,
+            project_id: "project-1",
+            start_time: "2026-08-08T00:00:00Z",
+          };
+    getMock
+      .mockResolvedValueOnce(
+        listResponse({ rows: [listed("deleted"), listed("kept")] }),
+      )
+      .mockResolvedValueOnce(listResponse({ rows: [listed("kept")] }));
+    const ref = React.createRef();
+    render(
+      renderGridSubject({
+        kind,
+        ref,
+        props: baseProps(),
+        filters: [{ column_id: "created_at" }],
+      }),
+    );
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const first = makeParams();
+    await getRows(first);
+    expect(getMock).toHaveBeenCalledTimes(1);
+
+    // AG Grid's own refresh alone gets the kept page, with the deleted row.
+    const stale = makeParams();
+    await getRows(stale);
+    expect(getMock).toHaveBeenCalledTimes(1);
+    expect(stale.success.mock.calls[0][0].rowData).toHaveLength(2);
+
+    act(() => {
+      refreshListGrid(ref, { purge: true });
+    });
+    expect(stale.api.refreshServerSide).toHaveBeenCalledWith({ purge: true });
+    const fresh = makeParams();
+    await getRows(fresh);
+    expect(getMock).toHaveBeenCalledTimes(2);
+    expect(fresh.success.mock.calls[0][0].rowData).toEqual([
+      expect.objectContaining({ trace_id: "kept" }),
+    ]);
   });
 
   it("reloads rows from page 2 on a manual list-only reload", async () => {

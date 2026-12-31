@@ -63,6 +63,7 @@ def _counts(
     scope: str,
     params: dict[str, Any],
     timeout_ms: int,
+    organization: Any = None,
 ) -> dict[str, int]:
     system = reads.SYSTEM_FIELDS[metric_name]
     service = analytics or TrajectDbQueryService()
@@ -89,7 +90,9 @@ def _counts(
     ).rows
     if len(rows) > _MAX_PAIRS:
         raise ReadDeadlineExceeded("too many sessions to count")
-    names = system.named(analytics, sorted({str(row[0]) for row in rows}))
+    names = system.named(
+        analytics, sorted({str(row[0]) for row in rows}), organization
+    )
     wanted = set(values)
     units: dict[str, set[str]] = {}
     for raw, trace_id, session_id in rows:
@@ -109,6 +112,7 @@ def count_system_filter_values(
     lookback_days: int = 7,
     now: datetime | None = None,
     deadline: Any = None,
+    organization: Any = None,
 ) -> dict[str, int]:
     """``{value: sessions that carried it in the window}``; empty for a field that
     is not counted, for no values, and when counting fails."""
@@ -120,11 +124,12 @@ def count_system_filter_values(
         return {}
     start, end = reads._window(lookback_days=lookback_days, now=now)
     hour = end.isoformat()[:13]
-    key = _key("counts", sorted(projects), metric_name, sorted(wanted), hour)
+    org_id = reads._organization_id(organization)
+    key = _key("counts", sorted(projects), metric_name, sorted(wanted), hour, org_id)
     hit = cache.get(key)
     if isinstance(hit, dict):
         return hit
-    skip = _key("counts-skip", sorted(projects), metric_name, hour)
+    skip = _key("counts-skip", sorted(projects), metric_name, hour, org_id)
     if cache.get(skip):
         return {}
     timeout_ms = COUNT_TIMEOUT_MS
@@ -138,7 +143,9 @@ def count_system_filter_values(
         timeout_ms = min(timeout_ms, remaining - MIN_REMAINING_MS // 2)
     scope, params = reads._span_scope(projects, start, end)
     try:
-        counts = _counts(analytics, metric_name, wanted, scope, params, timeout_ms)
+        counts = _counts(
+            analytics, metric_name, wanted, scope, params, timeout_ms, organization
+        )
     except Exception as exc:  # noqa: BLE001 - counts are extra; the values stand
         if timeout_ms == COUNT_TIMEOUT_MS and isinstance(exc, ReadDeadlineExceeded):
             cache.set(skip, True, CACHE_SECONDS)

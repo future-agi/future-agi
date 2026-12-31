@@ -36,6 +36,11 @@ logger = structlog.get_logger(__name__)
 
 _READ_TIMEOUT_MS = 10_000
 _SEARCH_TRACES = 32
+_SEARCH_MAX_TRACE_BATCHES = 512
+_SEARCH_MAX_SPANS = 100_000
+_MAX_PAGE_OFFSET = 100_000
+_MAX_PAGE_SIZE = 1_000
+_MAX_GROUP_BUCKETS = 10_000
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -133,6 +138,27 @@ def _in_order(row: Row) -> tuple[Any, ...]:
     return row["trace_id"], row["start_time"], row["id"]
 
 
+def _page_bounds(limit: int, offset: int) -> tuple[int, int]:
+    """Keep page statements bounded even when a caller bypasses the agent."""
+    return min(max(0, int(limit)), _MAX_PAGE_SIZE), min(
+        max(0, int(offset)), _MAX_PAGE_OFFSET
+    )
+
+
+def _trace_predicates(
+    scope: SpanReadScope, ids: list[str], params: dict[str, Any]
+) -> list[str]:
+    params["trace_ids"] = ids
+    return [*scope.where(params), "trace_id IN {trace_ids:Array(String)}", LIVE_SQL]
+
+
+def _count_query(reader: TrajectDbSpanReader, predicates: list[str], params: dict) -> int:
+    row = reader.query(
+        f"SELECT count() FROM spans WHERE {' AND '.join(predicates)}", params
+    )
+    return int(row[0][0]) if row else 0
+
+
 # -- one trace or span -------------------------------------------------------------------
 
 
@@ -170,9 +196,28 @@ def list_spans_in_traces(
     ids = _ids(trace_ids)
     if not ids:
         return [], 0
+    limit, offset = _page_bounds(limit, offset)
     reader, scope = _open(project_id)
-    spans = sorted(reader.index(scope, "trace_id", ids), key=_in_order)
-    return _agent_spans(reader, scope, spans[offset : offset + limit]), len(spans)
+    params: dict[str, Any] = {
+        "page_limit": limit,
+        "page_offset": offset,
+    }
+    predicates = _trace_predicates(scope, ids, params)
+    # Only identities are returned by this statement. Content is loaded for the
+    # page below, so a million-span cluster never enters Python memory.
+    identities = reader.rows(
+        ["project_id", "trace_id", "id", "start_time"],
+        predicates[:-1],
+        params,
+        tail=(
+            "ORDER BY trace_id ASC, start_time ASC, id ASC "
+            "LIMIT {page_limit:UInt64} OFFSET {page_offset:UInt64}"
+        ),
+    )
+    params = {"trace_ids": ids}
+    predicates = _trace_predicates(scope, ids, params)
+    total = _count_query(reader, predicates, params)
+    return _agent_spans(reader, scope, identities), total
 
 
 # What a group is called -> the column, and the spans that count.
@@ -202,11 +247,22 @@ def aggregate_span_field(
         return [], 0
     column, only = _SPAN_GROUPS[group_by]
     reader, scope = _open(project_id)
-    spans = reader.index(scope, "trace_id", ids, fields=[column, "observation_type"])
-    counts = Counter(
-        row[column] for row in spans if only in (None, row["observation_type"])
+    params: dict[str, Any] = {"bucket_limit": _MAX_GROUP_BUCKETS}
+    predicates = _trace_predicates(scope, ids, params)
+    if only is not None:
+        params["only"] = only
+        predicates.append("observation_type = {only:String}")
+    grouped = reader.query(
+        f"SELECT {column} AS bucket, count() AS n FROM spans "
+        f"WHERE {' AND '.join(predicates)} "
+        f"GROUP BY {column} ORDER BY n DESC, {column} ASC "
+        "LIMIT {bucket_limit:UInt64}",
+        params,
     )
-    return _buckets(counts), counts.total()
+    buckets = [
+        {"key": row[0] or "(none)", "count": int(row[1])} for row in grouped
+    ]
+    return buckets, _count_query(reader, predicates, params)
 
 
 @_required
@@ -223,12 +279,17 @@ def aggregate_trace_field(
     if not ids:
         return [], 0
     reader, scope = _open(project_id)
-    values: dict[str, Any] = {}
-    for row in sorted(
-        reader.index(scope, "trace_id", ids, fields=[column]), key=_in_order
-    ):
-        if not values.get(row["trace_id"]):
-            values[row["trace_id"]] = row[column] or None
+    params: dict[str, Any] = {"trace_limit": _SEARCH_MAX_SPANS}
+    predicates = _trace_predicates(scope, ids, params)
+    values: dict[str, Any] = {
+        str(row[0]): row[1] or None
+        for row in reader.query(
+            f"SELECT trace_id, argMin({column}, tuple(start_time, id)) AS value "
+            f"FROM spans WHERE {' AND '.join(predicates)} GROUP BY trace_id "
+            "ORDER BY trace_id ASC LIMIT {trace_limit:UInt64}",
+            params,
+        )
+    }
     if group_by == "session_id":
         kept = reader.resolve_session_ids_to_canonical(
             value for value in values.values() if value
@@ -355,20 +416,28 @@ def error_messages_in_traces(
     ids = _ids(trace_ids)
     if not ids:
         return [], 0
+    limit, offset = _page_bounds(limit, offset)
     reader, scope = _open(project_id)
-    failed = reader.index(
-        scope,
-        "trace_id",
-        ids,
-        where=["status = {failed:String}"],
-        params={"failed": "ERROR"},
+    params: dict[str, Any] = {
+        "failed": "ERROR",
+        "page_limit": limit,
+    }
+    predicates = _trace_predicates(scope, ids, params)
+    predicates.extend(["status = {failed:String}", "status_message != ''"])
+    grouped = reader.query(
+        "SELECT status_message AS bucket, count() AS n FROM spans "
+        f"WHERE {' AND '.join(predicates)} GROUP BY status_message "
+        "ORDER BY n DESC, status_message ASC "
+        "LIMIT {page_limit:UInt64} OFFSET {bucket_offset:UInt64}",
+        {**params, "bucket_offset": offset},
     )
-    messages = Counter(
-        row["status_message"]
-        for row in reader.load(scope, failed, ["status_message"])
-        if row["status_message"]
+    rows = [{"key": row[0], "count": int(row[1])} for row in grouped]
+    total_rows = reader.query(
+        "SELECT uniqExact(status_message) FROM spans "
+        f"WHERE {' AND '.join(predicates)}",
+        params,
     )
-    return _buckets(messages)[offset : offset + limit], len(messages)
+    return rows, int(total_rows[0][0]) if total_rows else 0
 
 
 # -- text search ---------------------------------------------------------------------------
@@ -406,23 +475,119 @@ def _matching(
 
 
 def _search(
-    project_id: str, ids: list[str], query: str, enough: Callable[[list[Row]], bool]
-) -> tuple[TrajectDbSpanReader, SpanReadScope, list[Row] | None, bool]:
+    project_id: str,
+    ids: list[str],
+    query: str,
+    enough: Callable[[list[Row]], bool],
+    minimum: int = 1,
+) -> tuple[TrajectDbSpanReader, SpanReadScope, list[Row] | None, bool, bool]:
     """``(reader, scope, the matches, whether those are all)``. The matches are
-    None when the read failed before there were ``enough`` for the page."""
+    None when the read failed before there were ``enough`` for the page. The
+    final flag is true when the hard scan budget, rather than a page stop, was
+    reached."""
     reader, scope = _open(project_id)
     found: list[Row] = []
+    batches_seen = 0
+    spans_seen = 0
     try:
         for rows in _matching(reader, scope, ids, query):
+            batches_seen += 1
+            spans_seen += len(rows)
+            if batches_seen > _SEARCH_MAX_TRACE_BATCHES or spans_seen > _SEARCH_MAX_SPANS:
+                logger.warning(
+                    "cluster_rca_search_scan_budget_exhausted",
+                    batches=batches_seen,
+                    spans=spans_seen,
+                )
+                return (
+                    reader,
+                    scope,
+                    found if enough(found) or len(found) >= minimum else None,
+                    False,
+                    True,
+                )
             found.extend(rows)
+            # A page only needs one look-ahead row. This avoids issuing further
+            # trace-batch statements while retaining the existing page contract.
+            if enough(found):
+                return reader, scope, found, False, False
     except Exception as exc:  # noqa: BLE001 - told apart by the caller
         logger.warning(
             "cluster_rca_search_incomplete",
             error_class=type(exc).__name__,
             matches=len(found),
         )
-        return reader, scope, found if enough(found) else None, False
-    return reader, scope, found, True
+        return (
+            reader,
+            scope,
+            found if enough(found) or len(found) >= minimum else None,
+            False,
+            True,
+        )
+    return reader, scope, found, True, False
+
+
+def _matching_counts(
+    reader: TrajectDbSpanReader, scope: SpanReadScope, ids: list[str], query: str
+) -> tuple[int, int] | None:
+    """Count matches in TrajectDB without materializing matching spans."""
+    total = traces = 0
+    for group_number, group in enumerate(batches(sorted(ids), _SEARCH_TRACES), 1):
+        if group_number > _SEARCH_MAX_TRACE_BATCHES:
+            return None
+        params: dict[str, Any] = {"needle": query}
+        where = " AND ".join([*scope.where(params), LIVE_SQL])
+        branches = []
+        for number, trace_id in enumerate(group):
+            params[f"trace_{number}"] = trace_id
+            branches.append(
+                "SELECT trace_id FROM spans "
+                f"WHERE trace_id = {{trace_{number}:String}} AND {where} "
+                f"AND ({_FOUND})"
+            )
+        rows = reader.query(
+            "SELECT count(), uniqExact(trace_id) FROM ("
+            + " UNION ALL ".join(branches)
+            + ")",
+            params,
+        )
+        if not rows:
+            continue
+        total += int(rows[0][0])
+        traces += int(rows[0][1])
+    return total, traces
+
+
+def _matching_session_counts(
+    reader: TrajectDbSpanReader, scope: SpanReadScope, ids: list[str], query: str
+) -> tuple[list[str], int] | None:
+    """Return ordered canonical sessions and named matching traces."""
+    named: list[tuple[str, str]] = []
+    for group_number, group in enumerate(batches(sorted(ids), _SEARCH_TRACES), 1):
+        if group_number > _SEARCH_MAX_TRACE_BATCHES:
+            return None
+        params: dict[str, Any] = {"needle": query}
+        where = " AND ".join([*scope.where(params), LIVE_SQL])
+        branches = []
+        for number, trace_id in enumerate(group):
+            params[f"trace_{number}"] = trace_id
+            branches.append(
+                "SELECT trace_id, trace_session_id, start_time FROM spans "
+                f"WHERE trace_id = {{trace_{number}:String}} AND {where} "
+                f"AND ifNull(trace_session_id, '') != '' AND ({_FOUND})"
+            )
+        rows = reader.query(
+            "SELECT trace_id, trace_session_id, min(start_time) AS first_start "
+            "FROM (" + " UNION ALL ".join(branches) + ") "
+            "GROUP BY trace_id, trace_session_id ORDER BY first_start, trace_id",
+            params,
+        )
+        named.extend((str(row[0]), str(row[1])) for row in rows)
+    if not named:
+        return [], 0
+    kept = reader.resolve_session_ids_to_canonical(session for _, session in named)
+    sessions = _ids(kept.get(session, session) for _, session in named)
+    return sessions, len({trace for trace, _ in named})
 
 
 def search_spans_in_traces(
@@ -436,11 +601,21 @@ def search_spans_in_traces(
     ids = _ids(trace_ids)
     if not ids or not query_text:
         return [], (0, 0)
-    reader, scope, found, whole = _search(
-        project_id, ids, query_text, lambda rows: len(rows) >= limit
+    reader, scope, found, whole, budget_exhausted = _search(
+        project_id,
+        ids,
+        query_text,
+        lambda rows: len(rows) >= limit + 1,
+        limit,
     )
     if found is None:
         return None, None
+    counts = None
+    if not whole and not budget_exhausted:
+        try:
+            counts = _matching_counts(reader, scope, ids, query_text)
+        except Exception as exc:  # noqa: BLE001 - count is an optimization
+            logger.warning("cluster_rca_search_count_failed", error_class=type(exc).__name__)
     if not whole:
         # The time is used up; the page itself still has to be read.
         reader, scope = _open(project_id)
@@ -449,8 +624,9 @@ def search_spans_in_traces(
     except Exception as exc:  # noqa: BLE001 - see the docstring
         logger.warning("cluster_rca_search_failed", error_class=type(exc).__name__)
         return None, None
-    counts = (len(found), len({row["trace_id"] for row in found}))
-    return page, counts if whole else None
+    if counts is None and whole:
+        counts = (len(found), len({row["trace_id"] for row in found}))
+    return page, counts
 
 
 def search_trace_ids(
@@ -461,15 +637,22 @@ def search_trace_ids(
     ids = _ids(trace_ids)
     if not ids or not query_text:
         return [], 0
-    _, _, found, whole = _search(
+    reader, scope, found, whole, budget_exhausted = _search(
         project_id,
         ids,
         query_text,
-        lambda rows: len({row["trace_id"] for row in rows}) >= limit,
+        lambda rows: len({row["trace_id"] for row in rows}) >= limit + 1,
+        limit,
     )
     if found is None:
         return None, None
     matched = _ids(row["trace_id"] for row in found)
+    if not whole and not budget_exhausted:
+        try:
+            counts = _matching_counts(reader, scope, ids, query_text)
+            return matched[:limit], counts[1]
+        except Exception as exc:  # noqa: BLE001 - count is an optimization
+            logger.warning("cluster_rca_search_count_failed", error_class=type(exc).__name__)
     return matched[:limit], len(matched) if whole else None
 
 
@@ -482,11 +665,21 @@ def search_sessions_in_traces(
     ids = _ids(trace_ids)
     if not ids or not query_text:
         return [], (0, 0)
-    reader, scope, found, whole = _search(project_id, ids, query_text, bool)
+    reader, scope, found, whole, budget_exhausted = _search(
+        project_id, ids, query_text, bool
+    )
     if found is None:
         return None, None
     if not found:
         return [], (0, 0)
+    if not whole and not budget_exhausted:
+        try:
+            sessions, matched_traces = _matching_session_counts(
+                reader, scope, ids, query_text
+            )
+            return sessions[:limit], (len(sessions), matched_traces)
+        except Exception as exc:  # noqa: BLE001 - count is an optimization
+            logger.warning("cluster_rca_search_count_failed", error_class=type(exc).__name__)
     if not whole:
         reader, scope = _open(project_id)
     try:

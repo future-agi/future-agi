@@ -205,8 +205,22 @@ class _Span:
 
 class _Reader:
     def __init__(self, spans, fail=None):
-        self.spans, self.asked, self.fail, self.cap_ms = spans, None, fail, None
+        self.spans, self.asked, self.fail = spans, None, fail
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def list_by_trace_ids(
+        self, trace_ids, *, project_id=None, include_heavy=True, limit=None
+    ):
+        self.asked = (trace_ids, project_id)
+        self.include_heavy, self.limit = include_heavy, limit
+        if self.fail:
+            raise self.fail
+        return [_Span(one) for one in self.spans][:limit]
 
     def close(self):
         pass
@@ -265,7 +279,9 @@ def test_a_call_keeps_its_worker_timeline_with_the_declared_workers(
         patch(
             "simulate.services.harness_workers.list_run_traces", return_value=_traced()
         ),
-        patch("simulate.services.harness_workers.get_reader", return_value=reader),
+        patch(
+            "simulate.services.harness_workers.get_reader", return_value=reader
+        ) as get_reader,
     ):
         timeline = harness_workers.record_call_workers(str(call.id))
 
@@ -277,7 +293,9 @@ def test_a_call_keeps_its_worker_timeline_with_the_declared_workers(
     assert stored["project_id"] == "p1"
     # The read is lean, bounded in rows and in time.
     assert reader.include_heavy is False
-    assert reader.cap_ms == harness_workers.SPAN_READ_CAP_MS
+    assert reader.limit == harness_workers.MAX_SPANS + 1
+    (deadline,) = get_reader.call_args.args
+    assert deadline.total_ms == harness_workers.SPAN_READ_CAP_MS
     assert stored["collection"] == "complete"
 
     # More spans than the bound: the earliest are kept and the timeline says it is partial.

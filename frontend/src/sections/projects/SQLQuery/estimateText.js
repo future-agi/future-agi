@@ -3,6 +3,7 @@
 export const ESTIMATE_DEBOUNCE_MS = 800;
 const UNAVAILABLE = "Estimate unavailable. Run is not affected.";
 const STANDALONE = "Diagnostic ATQL command. Runs without a scan estimate.";
+const WHOLE_TRACES = "It reads whole traces, whatever the time window.";
 const count = new Intl.NumberFormat("en-US");
 
 function plural(value, word) {
@@ -33,7 +34,10 @@ export function describeEstimate(state) {
   }
   // The client skips known standalone commands; the server may name others.
   if (state.status === "standalone" || state.value?.supported === false) {
-    return { tone: "info", text: STANDALONE };
+    return {
+      tone: "info",
+      text: state.wholeTraces ? `${STANDALONE} ${WHOLE_TRACES}` : STANDALONE,
+    };
   }
   const value = state.value;
   if (!value || value.status !== "ok") {

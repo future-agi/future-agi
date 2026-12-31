@@ -42,6 +42,7 @@ from .access import (
 )
 from .catalog import (
     CATALOG_VERSION,
+    COMMANDS_NOT_FILLED,
     EVAL_CONFIG_LIMIT_MESSAGE,
     MAX_CONFIGS,
     NOT_FILLED,
@@ -50,7 +51,7 @@ from .catalog import (
     Scope,
 )
 from .compiler import MAX_RESULT_BYTES, MAX_RESULT_ROWS, compile_query, validate
-from .atql_compiler import compile_atql
+from .atql_compiler import NOT_PINNABLE, compile_atql
 from .runner import QUERY_SETTINGS, QueryUnavailable, connection_config
 from .types import ExecutionSnapshot
 
@@ -173,6 +174,22 @@ def _datasets(sql, dialect):
     return {table.name for table in references}
 
 
+def _compile(sql, scope, dialect):
+    """``(statement, tier, whether a dashboard can show it)`` of a query that can
+    also be answered. One over a dataset or a command that nothing fills would
+    give zeros and empty tables, which read as an answer."""
+    if dialect == "atql":
+        compiled = compile_atql(sql, scope)
+        if compiled.command in COMMANDS_NOT_FILLED:
+            raise CatalogUnavailable(COMMANDS_NOT_FILLED[compiled.command])
+        result = compiled.statement, compiled.tier, compiled.pinnable
+    else:
+        result = compile_query(sql, scope), 1, True
+    for name in sorted(_datasets(sql, dialect) & set(NOT_FILLED)):
+        raise CatalogUnavailable(NOT_FILLED[name])
+    return result
+
+
 def query_scope(actor, project, start, end, sql, dialect="sql"):
     from .metric_retention import require_source
 
@@ -228,7 +245,8 @@ def result_cache_key(actor, project, scope, sql, dialect="sql"):
         from .compiler import SQLGLOT_DIALECT
         canonical_sql = tree.sql(dialect=SQLGLOT_DIALECT, comments=False)
     else:
-        canonical_sql = " ".join(sql.split())
+        # As typed: ``MATCHES 'a  b'`` and ``MATCHES 'a b'`` are two questions.
+        canonical_sql = sql.strip()
     payload = {
         "catalog_version": CATALOG_VERSION,
         "actor": [
@@ -328,13 +346,7 @@ def submit_receipt(
         raise QueryUnavailable("Unknown SQL Workbench dialect.")
     project = authorize(actor, project_id)
     scope = query_scope(actor, project, start, end, sql, dialect)
-    if dialect == "atql":
-        compile_atql(sql, scope)
-    else:
-        compile_query(sql, scope)
-    # Zeros and empty tables would read as an answer.
-    for name in sorted(_datasets(sql, dialect) & set(NOT_FILLED)):
-        raise CatalogUnavailable(NOT_FILLED[name])
+    _compile(sql, scope, dialect)
     connection_config()  # Fail before admitting jobs on unconfigured installations.
     task_queue = require_exact_aggregation_task_queue()
     now = timezone.now()
@@ -851,10 +863,7 @@ def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours,
         sql,
         dialect,
     )
-    if dialect == "atql":
-        compile_atql(sql, scope)
-    else:
-        compile_query(sql, scope)
+    _compile(sql, scope, dialect)
     saved = SavedSQLQuery.no_workspace_objects.create(
         project=project,
         created_by_id=actor.user_id,
@@ -869,6 +878,14 @@ def save_query(actor, *, project_id, name, sql, visibility, chart, window_hours,
     for flag in ("is_owner", "can_manage"):
         setattr(saved, flag, True)
     return saved
+
+
+def _is_pinned(saved) -> bool:
+    return DashboardWidget.no_workspace_objects.filter(
+        query_config__source="sql",
+        query_config__saved_query_id=str(saved.id),
+        dashboard__deleted=False,
+    ).exists()
 
 
 def update_saved(
@@ -906,10 +923,14 @@ def update_saved(
         sql,
         effective_dialect,
     )
-    if effective_dialect == "atql":
-        compile_atql(sql, scope)
-    else:
-        compile_query(sql, scope)
+    _, _, pinnable = _compile(sql, scope, effective_dialect)
+    changed_query = (sql, effective_dialect) != (saved.sql, saved.dialect)
+    if changed_query and not pinnable and _is_pinned(saved):
+        # The widget runs whatever the saved query is by then.
+        raise ValueError(
+            f"This saved query is on a dashboard. {NOT_PINNABLE} To keep this "
+            "command, save it as a new query."
+        )
     saved.name, saved.sql = name, sql
     changed = ["name", "sql"]
     if dialect is not None:
@@ -943,21 +964,18 @@ def add_widget(actor, project_id, saved_id, dashboard_id):
         raise AccessDenied(
             "Share this query with the project before adding it to a dashboard."
         )
-    if saved.dialect == "atql":
-        end = timezone.now()
-        scope = query_scope(
-            actor,
-            saved.project,
-            end - timedelta(hours=saved.window_hours),
-            end,
-            saved.sql,
-            "atql",
-        )
-        if not compile_atql(saved.sql, scope).tabular:
-            raise ValueError(
-                "Diagnostic ATQL commands cannot be pinned as dashboard charts. "
-                "Use a SELECT ... WHERE TRAJECTORY/MATCHES/SIMILAR_TO query instead."
-            )
+    end = timezone.now()
+    scope = query_scope(
+        actor,
+        saved.project,
+        end - timedelta(hours=saved.window_hours),
+        end,
+        saved.sql,
+        saved.dialect,
+    )
+    # A query saved before a rule was made is checked against it here.
+    if not _compile(saved.sql, scope, saved.dialect)[2]:
+        raise ValueError(NOT_PINNABLE)
     dashboard_id = object_id(dashboard_id)
     if dashboard_id is None:
         raise AccessDenied("Dashboard not available.")

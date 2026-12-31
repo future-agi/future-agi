@@ -3,12 +3,14 @@ package curatedwriter
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,6 +53,12 @@ func fakeTrajectDB(t *testing.T, fail bool, sink *[]captured) *httptest.Server {
 	return tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		table := tdbtest.Table(r)
 		body, _ := io.ReadAll(r.Body)
+		if !tdbtest.IsInsert(r) { // the read of the stored first_seen
+			if fail {
+				w.WriteHeader(http.StatusInternalServerError)
+			}
+			return
+		}
 		var rows []map[string]any
 		for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
 			if line == "" {
@@ -78,6 +86,78 @@ func find(sink []captured, table string) (captured, bool) {
 		}
 	}
 	return captured{}, false
+}
+
+// statefulDimensionDB is a small ReplacingMergeTree-like fake used by the
+// concurrency tests. It answers stored-row lookups and applies only the
+// highest-version insert for each dimension id.
+type statefulDimensionDB struct {
+	sync.Mutex
+	rows map[string]map[string]map[string]any
+}
+
+func newStatefulDimensionDB(t *testing.T) (*statefulDimensionDB, *httptest.Server) {
+	t.Helper()
+	state := &statefulDimensionDB{rows: map[string]map[string]map[string]any{
+		tableEndUsers: {}, tableTraceSessions: {},
+	}}
+	srv := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if tdbtest.IsInsert(r) {
+			table := tdbtest.Table(r)
+			lines := 0
+			state.Lock()
+			for _, line := range strings.Split(strings.TrimSpace(string(body)), "\n") {
+				if line == "" {
+					continue
+				}
+				lines++
+				var row map[string]any
+				if err := json.Unmarshal([]byte(line), &row); err != nil {
+					t.Errorf("stateful server: bad row: %v", err)
+					continue
+				}
+				idColumn := "end_user_id"
+				if table == tableTraceSessions {
+					idColumn = "trace_session_id"
+				}
+				id, _ := row[idColumn].(string)
+				version, _ := row["version"].(float64)
+				old, exists := state.rows[table][id]
+				oldVersion, _ := old["version"].(float64)
+				if !exists || version >= oldVersion {
+					state.rows[table][id] = row
+				}
+			}
+			state.Unlock()
+			_, _ = fmt.Fprintf(w, "OK %d\n", lines)
+			return
+		}
+		table := ""
+		if strings.Contains(string(body), "FROM "+tableEndUsers) {
+			table = tableEndUsers
+		} else if strings.Contains(string(body), "FROM "+tableTraceSessions) {
+			table = tableTraceSessions
+		}
+		if table == "" {
+			return
+		}
+		state.Lock()
+		defer state.Unlock()
+		for id, row := range state.rows[table] {
+			out := map[string]any{
+				"id":      id,
+				"seen":    row["first_seen"],
+				"deleted": row["is_deleted"],
+			}
+			if table == tableEndUsers {
+				out["hash"], out["traits"] = row["user_id_hash"], row["metadata"]
+			}
+			encoded, _ := json.Marshal(out)
+			_, _ = w.Write(append(encoded, '\n'))
+		}
+	}))
+	return state, srv
 }
 
 // --------------------------------------------------------------------------
@@ -334,14 +414,89 @@ func TestWrite_EmptyTypeIsNotNull(t *testing.T) {
 	}
 }
 
+func TestWrite_PartialEndUserUpdatesPreserveStoredFields(t *testing.T) {
+	state, srv := newStatefulDimensionDB(t)
+	defer srv.Close()
+	cw := New(newTestWriter(t, srv.URL))
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	eu := EndUser{ProjectID: "p", EndUserID: "eu-1", OrganizationID: "o", UserID: "u", UserIDType: "email", UserIDHash: "h1", Metadata: `{"a":1}`, FirstSeen: base}
+	b := NewBatch()
+	b.AddEndUser(eu)
+	if err := cw.Write(context.Background(), b, base); err != nil {
+		t.Fatalf("initial Write: %v", err)
+	}
+
+	partialHash := NewBatch()
+	partialHash.AddEndUser(EndUser{ProjectID: "p", EndUserID: "eu-1", OrganizationID: "o", UserID: "u", UserIDType: "email", UserIDHash: "h2", Metadata: "{}", FirstSeen: base.Add(time.Minute)})
+	if err := cw.Write(context.Background(), partialHash, base.Add(time.Minute)); err != nil {
+		t.Fatalf("hash-only Write: %v", err)
+	}
+	partialMetadata := NewBatch()
+	partialMetadata.AddEndUser(EndUser{ProjectID: "p", EndUserID: "eu-1", OrganizationID: "o", UserID: "u", UserIDType: "email", Metadata: `{"b":2}`, FirstSeen: base.Add(2 * time.Minute)})
+	if err := cw.Write(context.Background(), partialMetadata, base.Add(2*time.Minute)); err != nil {
+		t.Fatalf("metadata-only Write: %v", err)
+	}
+
+	state.Lock()
+	row := state.rows[tableEndUsers]["eu-1"]
+	state.Unlock()
+	if row["user_id_hash"] != "h2" || row["metadata"] != `{"b":2}` {
+		t.Fatalf("partial updates lost fields: hash=%#v metadata=%#v", row["user_id_hash"], row["metadata"])
+	}
+}
+
+func TestWrite_ConcurrentDrainsKeepEarliestFirstSeenAndFields(t *testing.T) {
+	state, srv := newStatefulDimensionDB(t)
+	defer srv.Close()
+	cw := New(newTestWriter(t, srv.URL))
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	seed := NewBatch()
+	seed.AddEndUser(EndUser{ProjectID: "p", EndUserID: "eu-race", OrganizationID: "o", UserID: "u", UserIDType: "email", UserIDHash: "h1", Metadata: `{"a":1}`, FirstSeen: base.Add(time.Hour)})
+	seed.AddSession(Session{ProjectID: "p", TraceSessionID: "s-race", ExternalSessionID: "s", FirstSeen: base.Add(time.Hour)})
+	if err := cw.Write(context.Background(), seed, base.Add(time.Hour)); err != nil {
+		t.Fatalf("seed Write: %v", err)
+	}
+
+	start := make(chan struct{})
+	errs := make(chan error, 2)
+	for _, eu := range []EndUser{
+		{ProjectID: "p", EndUserID: "eu-race", OrganizationID: "o", UserID: "u", UserIDType: "email", UserIDHash: "h2", FirstSeen: base},
+		{ProjectID: "p", EndUserID: "eu-race", OrganizationID: "o", UserID: "u", UserIDType: "email", Metadata: `{"b":2}`, FirstSeen: base},
+	} {
+		go func(eu EndUser) {
+			<-start
+			batch := NewBatch()
+			batch.AddEndUser(eu)
+			batch.AddSession(Session{ProjectID: "p", TraceSessionID: "s-race", ExternalSessionID: "s", FirstSeen: base})
+			errs <- cw.Write(context.Background(), batch, base.Add(2*time.Hour))
+		}(eu)
+	}
+	close(start)
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("concurrent Write: %v", err)
+		}
+	}
+
+	state.Lock()
+	user := state.rows[tableEndUsers]["eu-race"]
+	session := state.rows[tableTraceSessions]["s-race"]
+	state.Unlock()
+	if user["user_id_hash"] != "h2" || user["metadata"] != `{"b":2}` {
+		t.Fatalf("concurrent drains lost fields: hash=%#v metadata=%#v", user["user_id_hash"], user["metadata"])
+	}
+	if user["first_seen"] != formatDateTime64(base) || session["first_seen"] != formatDateTime64(base) {
+		t.Fatalf("concurrent drains lost earliest first_seen: user=%v session=%v", user["first_seen"], session["first_seen"])
+	}
+}
+
 // --------------------------------------------------------------------------
-// Best-effort: a forced curated-write error does NOT panic / does NOT escalate.
-// The writer dead-letters and returns an error for awareness, but the CALLER
-// (server.drainNow) swallows it — proven here by asserting Write merely returns
-// (no panic) and the span path is untouched.
+// A stored-dimension lookup failure does not fall through to an insert. The
+// caller receives the error and can retry the whole drain without advancing
+// first_seen from a partial read.
 // --------------------------------------------------------------------------
 
-func TestWrite_BestEffort_ErrorDoesNotPanic(t *testing.T) {
+func TestWrite_StoredLookupErrorDoesNotInsertDimensions(t *testing.T) {
 	var sink []captured
 	srv := fakeTrajectDB(t, true /*fail*/, &sink)
 	defer srv.Close()
@@ -351,23 +506,20 @@ func TestWrite_BestEffort_ErrorDoesNotPanic(t *testing.T) {
 	b.AddEndUser(EndUser{ProjectID: "p", EndUserID: "eu-1", OrganizationID: "o", UserID: "u1", Metadata: "{}"})
 	b.AddSession(Session{ProjectID: "p", TraceSessionID: "s-1", ExternalSessionID: "x"})
 
-	// Must not panic; returns the best-effort error for awareness. Both targets
-	// are still attempted despite the first failing.
+	// Must not panic. The failed lookup is returned and neither dimension table
+	// is written from an incomplete view of the stored rows.
 	err := cw.Write(context.Background(), b, time.Now().UTC())
 	if err == nil {
-		t.Fatal("expected a non-nil error from the forced failure (best-effort returns it for the caller to swallow)")
+		t.Fatal("expected a non-nil stored lookup error")
 	}
-	// Every table's error is returned, not only the first.
-	for _, table := range []string{tableEndUsers, tableTraceSessions} {
-		if !strings.Contains(err.Error(), "curated insert into "+table) {
-			t.Errorf("err %q does not report the %s failure", err, table)
-		}
+	if !strings.Contains(err.Error(), "read first_seen") {
+		t.Errorf("err %q does not report the stored lookup failure", err)
 	}
-	if _, ok := find(sink, tableEndUsers); !ok {
-		t.Error("end_users insert should have been attempted")
+	if _, ok := find(sink, tableEndUsers); ok {
+		t.Error("end_users insert must not run after a stored lookup failure")
 	}
-	if _, ok := find(sink, tableTraceSessions); !ok {
-		t.Error("trace_sessions insert should have been attempted even though end_users failed")
+	if _, ok := find(sink, tableTraceSessions); ok {
+		t.Error("trace_sessions insert must not run after a stored lookup failure")
 	}
 }
 

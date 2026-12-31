@@ -3,9 +3,9 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from tracer.services.trajectdb.client import get_trajectdb_client
 from ee.agenthub.traceerroragent.prompts import ERROR_TAXONOMY
 from tracer.queries.error_analysis import TraceErrorAnalysisDB
+from tracer.services.trajectdb.client import get_trajectdb_client
 
 
 class ErrorClusterer:
@@ -611,10 +611,18 @@ class ErrorEmbeddingClusterer:
                 rows = db.query(query, {"project_id": str(project_id)}).rows
                 out: list[tuple[str, list[float], dict[str, Any]]] = []
                 for rid, vec, error_detail_pk, error_id, trace_id, category in rows:
-                    out.append((str(rid), list(vec or []), {
-                        "error_detail_pk": str(error_detail_pk), "error_id": str(error_id),
-                        "trace_id": str(trace_id), "category": str(category),
-                    }))
+                    out.append(
+                        (
+                            str(rid),
+                            list(vec or []),
+                            {
+                                "error_detail_pk": str(error_detail_pk),
+                                "error_id": str(error_id),
+                                "trace_id": str(trace_id),
+                                "category": str(category),
+                            },
+                        )
+                    )
                 return out
             except Exception:
                 return []

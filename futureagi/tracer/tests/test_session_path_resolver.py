@@ -37,7 +37,7 @@ import model_hub.tasks  # noqa: F401, E402
 from tracer.models.observation_span import ObservationSpan  # noqa: E402
 from tracer.models.trace import Trace  # noqa: E402
 from tracer.models.trace_session import TraceSession  # noqa: E402
-from tracer.tests._tdb_seed import seed_spans
+from tracer.tests._tdb_seed import seed_spans, seed_traces
 from tracer.utils.eval import _MISSING, _resolve_session_path  # noqa: E402
 
 
@@ -123,6 +123,8 @@ class TestResolveSessionPathTraceOrdering:
         seed_spans(
             ObservationSpan.objects.filter(id__in=["root_alpha", "root_beta"])
         )
+        # A trace's own input is a row of its own.
+        seed_traces([alpha, beta])
 
         return session, alpha, beta, alpha_start, beta_start
 
@@ -176,8 +178,10 @@ class TestResolveSessionPathTraceOrdering:
         )
         # Override beta's root to start exactly when alpha's does.
         ObservationSpan.objects.filter(id="root_beta").update(
-            start_time=ObservationSpan.objects.get(id="root_alpha").start_time
+            start_time=ObservationSpan.objects.get(id="root_alpha").start_time,
+            updated_at=timezone.now(),
         )
+        seed_spans(ObservationSpan.objects.filter(id="root_beta"))
 
         resolved = _resolve_session_path(session, "traces.0.input")
 
@@ -240,6 +244,7 @@ class TestResolveSessionPathTraceOrdering:
         seed_spans(
             ObservationSpan.objects.filter(id__in=["child_early", "root_late"])
         )
+        seed_traces([early, late])
 
         resolved = _resolve_session_path(session, "traces.0.input")
 

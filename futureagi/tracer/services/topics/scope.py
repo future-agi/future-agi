@@ -489,9 +489,7 @@ def matching_unit_ids(
                 joined = _read_in_weeks(project_id, unit, narrowing, (start, end))
                 if joined is not None:
                     return joined
-            return _read_unit_ids(
-                project_id, unit, narrowing, (start, end), limit, key
-            )
+            return _read_unit_ids(project_id, unit, narrowing, (start, end), limit, key)
         except ScopeUnavailable as exc:
             exc.read = key
             if owner:

@@ -11,7 +11,9 @@ from uuid import uuid4
 import pytest
 from django.core import signing
 
-from tracer.services import simulation_recordings
+from tracer.services.property_catalog.attribute_catalog_codec import (
+    encode_catalog_scalar,
+)
 from tracer.services.property_catalog.cursor import (
     PROPERTY_CATALOG_CURSOR_SALT,
     PropertyCatalogCursorError,
@@ -32,6 +34,8 @@ from tracer.services.property_catalog.value_cursor import (
 from tracer.services.property_catalog.value_reader import (
     PropertyCatalogValueReader,
 )
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.tests._tdb_doubles import query_result
 
 ORG, WS, PROJECT = (str(uuid4()) for _ in range(3))
 # Fixed, not uuid4(): this value is part of the pytest ids. Every CI shard
@@ -65,7 +69,7 @@ class Executor:
 
     def execute(self, sql, params, **kwargs):
         self.calls.append((sql, params.copy(), kwargs))
-        return SimpleNamespace(data=next(self.results))
+        return query_result(next(self.results))
 
 
 def no_rows(sql, params, settings, timeout_ms):
@@ -183,7 +187,7 @@ def test_observed_keys_use_string_scope_grouped_history_not_current_types():
         [
             {
                 "attribute_key": "key",
-                "key_folded": "key",
+                "folded": "key",
                 "attribute_types": ["number", "string"],
             }
         ]
@@ -200,55 +204,86 @@ def test_observed_keys_use_string_scope_grouped_history_not_current_types():
     assert metric["attribute_types_exact"] is False
     assert set(metric["allowed_aggregations"]) == {"count", "count_distinct"}
     sql, params, _ = executor.calls[0]
-    assert "observed_attribute_keys" in sql and "FINAL" not in sql
-    assert "GROUP BY k.attribute_key" in sql and "min(k.key_folded)" in sql
+    assert "observed_attribute_keys" in sql
+    assert "GROUP BY attribute_key" in sql
     assert params["organization_id"] == ORG and params["workspace_id"] == WS
-    assert params["project_ids"] == (PROJECT,)
-    assert "toUUID" not in sql and "catalog_epoch" not in sql
+    assert params["project_ids"] == [PROJECT]
 
 
-@pytest.mark.parametrize("read", ["keys", "category_counts", "value_types", "values"])
+@pytest.mark.integration
 @pytest.mark.parametrize(
-    "field,predicate,expected",
-    [
-        ("organization_id", "k.organization_id = %(organization_id)s", ORG),
-        ("workspace_id", "k.workspace_id = %(workspace_id)s", WS),
-        ("project_ids", "k.project_id IN %(project_ids)s", (PROJECT,)),
-    ],
-    # ORG and WS are random per process; keep them out of the ids.
-    ids=["organization", "workspace", "project"],
+    "field", ["organization_id", "workspace_id", "project_ids"]
 )
-def test_observed_catalog_sql_enforces_each_tenant_boundary(
-    read, field, predicate, expected
-):
-    if read in {"keys", "category_counts"}:
-        executor = Executor([], [{"total": 0}])
+def test_observed_catalog_enforces_each_tenant_boundary(field):
+    """On the server: what differs from the caller's scope in one id only, is
+    in neither the keys, their count, the types nor the values."""
+    mine = {
+        **SCOPE,
+        "organization_id": str(uuid4()),
+        "workspace_id": str(uuid4()),
+        "project_ids": [str(uuid4())],
+    }
+    changed = str(uuid4())
+    theirs = {**mine, field: [changed] if field == "project_ids" else changed}
+
+    def index(scope, key):
+        row = {
+            "organization_id": scope["organization_id"],
+            "workspace_id": scope["workspace_id"],
+            "project_id": scope["project_ids"][0],
+            "attribute_key": key,
+            "attribute_type": "string",
+        }
+        value = encode_catalog_scalar(f"value of {key}")
+        client = get_trajectdb_client()
+        client.insert_rows("fi_observed_attribute_keys", [{**row, "key_folded": key}])
+        client.insert_rows(
+            "fi_observed_attribute_values",
+            [
+                {
+                    **row,
+                    "value_fingerprint": value.fingerprint,
+                    "value_json": value.value_json,
+                    "value_search_text_folded": value.search_text.casefold(),
+                }
+            ],
+        )
+
+    index(mine, "mine")
+    index(theirs, "theirs")
+
+    def read_keys(scope):
         native = Mock()
         native.read_page.return_value = ()
         native.category_counts.return_value = {"custom_attribute": 0}
-        PropertyCatalogReader(
-            executor, catalog_database="test_index", definition_source=native
-        ).read_page(scope=SCOPE, query=QUERY, page_size=1, include_counts=True)
-    else:
-        executor = Executor([{"attribute_type": "string"}], [])
-        PropertyCatalogValueReader(executor, catalog_database="test_index").read_page(
-            scope=SCOPE, query=VALUE_QUERY, page_size=1
+        page = PropertyCatalogReader(definition_source=native).read_page(
+            scope=scope, query=QUERY, page_size=10, include_counts=True
         )
-    sql, params, _ = executor.calls[read in {"category_counts", "values"}]
-    prewhere = " ".join(sql.split()).split("PREWHERE ", 1)[1]
-    prewhere = prewhere.split(" WHERE ", 1)[0].split(" ORDER BY ", 1)[0]
-    assert predicate in prewhere.split(" AND ")
-    assert params[field] == expected
+        names = {metric["property_id"] for metric in page.metrics}
+        return names, page.category_counts["custom_attribute"]
+
+    def read_types(scope, key):
+        query = {**VALUE_QUERY, "property_id": f"custom_attribute:{key}"}
+        page = PropertyCatalogValueReader().read_page(
+            scope=scope, query=query, page_size=10
+        )
+        return page.attribute_types, page.values
+
+    assert read_keys(mine) == ({"custom_attribute:mine"}, 1)
+    assert read_keys(theirs) == ({"custom_attribute:theirs"}, 1)
+    assert read_types(mine, "theirs") == ((), ())
+    # Control: it is there, in its own scope.
+    assert read_types(theirs, "theirs")[0] == ("string",)
 
 
 def test_catalog_counts_cover_search_not_page_or_selected_category():
     row = {
         "attribute_key": "call.key",
-        "key_folded": "call.key",
+        "folded": "call.key",
         "attribute_types": ["number"],
     }
     executor = Executor(
-        [row, {**row, "attribute_key": "call.next", "key_folded": "call.next"}],
+        [row, {**row, "attribute_key": "call.next", "folded": "call.next"}],
         [{"total": 516}],
         [],
     )
@@ -278,16 +313,17 @@ def test_catalog_counts_cover_search_not_page_or_selected_category():
     }
     assert native.category_counts.call_args.kwargs["query"]["category"] == ""
     sql, params, options = executor.calls[1]
-    assert "GROUP BY k.attribute_key" in sql and "FINAL" not in sql
+    assert "GROUP BY attribute_key" in sql
+    # Only the keys that are metrics are counted.
+    assert "HAVING countIf(attribute_type != 'number') = 0" in sql
     assert "LIMIT" not in sql and "after" not in params
     assert params == {
         "organization_id": ORG,
         "workspace_id": WS,
-        "project_ids": (PROJECT,),
+        "project_ids": [PROJECT],
         "search": "%call%",
-        "role": "metric",
     }
-    assert options["settings"]["max_result_rows"] == 1
+    assert 0 < options["timeout_ms"]
     second = reader.read_page(
         scope=SCOPE,
         query=query,
@@ -784,7 +820,6 @@ _URL_KEY = "page.url"
 _URL_QUERY = {"property_id": f"custom_attribute:{_URL_KEY}", "source": "traces"}
 _MODEL_QUERY = {"property_id": "system_attribute:traces:model", "source": "traces"}
 _LINK_KEY = "fi.simulator.call_execution_id"
-_SOURCE_MARK = "AS sv_value"
 _EVIDENCE_MARK = "groupUniqArrayIf"
 _TENANT_COLUMNS = [
     "organization_id",
@@ -1086,67 +1121,6 @@ def _hold_urls(store, project, urls, *, link=None):
 
 def _cursor_payload(token):
     return signing.loads(token, salt=PROPERTY_CATALOG_VALUE_CURSOR_SALT)
-
-
-class _SourceDriver:
-    """The native driver behind the trace store's client: records each
-    statement as sent, answers the source statement with one trace holding
-    ``value``, and the probe and evidence statements of that trace with no
-    evidence."""
-
-    def __init__(self, value, project, trace):
-        self.value = value
-        self.project = project
-        self.trace = trace
-        self.sent = []
-
-    def execute(self, query, params, *, with_column_types, settings):
-        self.sent.append((query, params, settings))
-        keys = [("ev_project_id", "String"), ("ev_trace_id", "String")]
-        if _SOURCE_MARK in query:
-            columns = [
-                ("sv_value", "String"),
-                ("sv_project_id", "String"),
-                ("sv_trace_id", "String"),
-                ("sv_last", "DateTime64(6, 'UTC')"),
-            ]
-            return [(self.value, self.project, self.trace, _AT)], columns
-        setting_values = (
-            *("throw" for _ in simulation_recordings.PROBE_OVERFLOW_SETTINGS),
-            0,
-            "{}",
-            0,
-            0,
-            "",
-        )
-        setting_columns = [
-            (name, "String")
-            for name, _ in (
-                *simulation_recordings.PROBE_OVERFLOW_SETTINGS,
-                *simulation_recordings.PROBE_ROW_SETTINGS,
-            )
-        ]
-        if "AS ev_rows" in query:
-            return (
-                [(self.project, self.trace, 1, *setting_values)],
-                [*keys, ("ev_rows", "UInt64"), *setting_columns],
-            )
-        columns = [
-            *keys,
-            ("evidence_rows", "UInt64"),
-            ("evidence", "Array(String)"),
-            *setting_columns,
-        ]
-        return [(self.project, self.trace, 0, [], *setting_values)], columns
-
-
-def _settings_named(clause):
-    """The settings a statement's own ``SETTINGS`` clause names, as sent."""
-    named = {}
-    for part in clause.split(", "):
-        name, value = part.split(" = ")
-        named[name] = value.strip("'") if value.startswith("'") else int(value)
-    return named
 
 
 # --- Values that only deleted spans hold ------------------------------------------

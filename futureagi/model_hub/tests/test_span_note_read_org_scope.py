@@ -316,15 +316,6 @@ def _relational_span(project, span_id):
 
 
 @pytest.fixture
-def no_ch_annotations(monkeypatch):
-    """Keep the annotation values read off ClickHouse: no score rows there."""
-    monkeypatch.setattr(
-        "tracer.views.annotation.TraceAnnotationView._get_annotations_from_clickhouse",
-        lambda *args, **kwargs: [],
-    )
-
-
-@pytest.fixture
 def other_org_client(notes_on_one_span_id):
     from conftest import WorkspaceAwareAPIClient
 
@@ -345,7 +336,7 @@ def _annotation_values_notes(client, span_id):
 
 @pytest.mark.django_db
 def test_annotation_values_notes_hide_another_orgs_note_on_own_span(
-    notes_on_one_span_id, other_org_client, no_ch_annotations
+    notes_on_one_span_id, other_org_client
 ):
     other = notes_on_one_span_id.other
     span_id = notes_on_one_span_id.span_id
@@ -360,7 +351,7 @@ def test_annotation_values_notes_hide_another_orgs_note_on_own_span(
 
 @pytest.fixture
 def own_span_notes(
-    auth_client, organization, workspace, notes_on_one_span_id, no_ch_annotations
+    auth_client, organization, workspace, notes_on_one_span_id
 ):
     """The annotation values read's notes for the reading organization, which
     holds the span id's relational row."""
@@ -377,7 +368,7 @@ def test_annotation_values_notes_keep_own_orgs_note(own_span_notes):
 
 @pytest.mark.django_db
 def test_annotation_values_notes_keep_the_span_project_scope(
-    organization, workspace, notes_on_one_span_id, other_org_client, no_ch_annotations
+    organization, workspace, notes_on_one_span_id, other_org_client
 ):
     span_id = notes_on_one_span_id.span_id
     _relational_span(_project(organization, workspace), span_id)

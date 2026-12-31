@@ -33,10 +33,8 @@ from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
-from tracer.services.simulation_recordings import (
-    TraceEvidenceUnavailable,
-    recording_resource_marks,
-)
+from tracer.services.simulation_recordings import TraceEvidenceUnavailable
+from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_recording_base_verdicts import RUN_TEST_ID_KEY
 from tracer.tests.test_recording_trace_detail_parity import (
     NO_RECORDINGS,
@@ -59,34 +57,7 @@ def _fresh_cache():
     cache.clear()
 
 
-def _evidence_execute(spans_by_trace: dict[str, list[tuple[Any, ...]]], sent=None):
-    """Evidence executor handling size probe, resource-mark probe, and evidence read."""
-    base = evidence_execute_for(spans_by_trace, sent=sent)
-
-    def execute(sql, params, settings, timeout_ms):
-        if "AS ev_resource_mark" in sql:
-            if sent is not None:
-                sent.append((sql, params, settings, timeout_ms))
-            rows = []
-            for project_id, trace_id in params["ev_pairs"]:
-                spans = spans_by_trace.get(trace_id) or ()
-                marked = any(
-                    bool(recording_resource_marks(span[2]))
-                    for span in spans
-                    if len(span) >= 3 and span[2]
-                )
-                if marked:
-                    rows.append(
-                        {
-                            "ev_project_id": project_id,
-                            "ev_trace_id": trace_id,
-                            "ev_resource_mark": 1,
-                        }
-                    )
-            return rows
-        return base(sql, params, settings, timeout_ms)
-
-    return execute
+_evidence_execute = evidence_execute_for
 
 
 def _make_project_version(organization, workspace, *, eval_config=None):
@@ -548,52 +519,25 @@ def test_patch_span_fails_closed_503_when_evidence_unavailable(
 # --- 4. non-Observe list_spans -------------------------------------------------
 
 
-class _FakeListSpansAnalytics:
-    def __init__(self, page_rows, content_rows):
-        self.page_rows = page_rows
-        self.content_rows = content_rows
-
-    def get_eval_config_ids_with_data_ch(self, *args, **kwargs):
-        return []
-
-    def execute_ch_query(self, query, params=None, timeout_ms=None, **kwargs):
-        sql = str(query)
-        if "COUNT(" in sql.upper() and " AS total" in sql:
-            return SimpleNamespace(data=[{"total": len(self.page_rows)}])
-        if "has_resource_mark" in sql or "attributes_extra" in sql:
-            return SimpleNamespace(data=[dict(r) for r in self.content_rows])
-        return SimpleNamespace(data=[dict(r) for r in self.page_rows])
-
-
-def _ch_list_rows(project_id, trace_id, span_id, *, has_resource_mark=0):
+def _stored_span(version, span_id, run):
+    """A stored span of the version that holds recordings, and whose resource
+    attributes alone name ``run``."""
     now = datetime.now(UTC)
-    page_row = {
-        "project_id": project_id,
-        "trace_id": trace_id,
+    return {
         "id": span_id,
-        "start_time": now,
-        "observation_type": "llm",
-        "service_name": "app",
+        "project_id": str(version.project_id),
+        "project_version_id": str(version.id),
+        "trace_id": str(uuid.uuid4()),
         "name": "llm-step",
-        "status": "OK",
-    }
-    content_row = {
-        "project_id": project_id,
-        "trace_id": trace_id,
-        "id": span_id,
-        "start_time": now,
         "observation_type": "llm",
-        "service_name": "app",
-        "input": json.dumps({"audio": RECORDING_URL}),
-        "output": json.dumps({"clip": OTHER_URL, "audio": RECORDING_URL}),
-        "metadata": "{}",
-        "attributes_extra": json.dumps({"note": "ok"}),
-        "attrs_string": {},
-        "attrs_number": {},
-        "attrs_bool": {},
-        "has_resource_mark": has_resource_mark,
+        "start_time": now,
+        "end_time": now,
+        "status": "OK",
+        "input": {"audio": RECORDING_URL},
+        "output": {"clip": OTHER_URL, "audio": RECORDING_URL},
+        "span_attributes": {"note": "ok"},
+        "resource_attributes": _marked({}, {RUN_TEST_ID_KEY: run.id}),
     }
-    return page_row, content_row
 
 
 def test_list_spans_non_observe_withholds_and_triggers_on_has_resource_mark(
@@ -601,43 +545,17 @@ def test_list_spans_non_observe_withholds_and_triggers_on_has_resource_mark(
 ):
     unkept_run, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
     kept_run, _ = _run(organization, workspace, RECORDINGS, calls=0)
-    project, version = _make_project_version(organization, workspace)
-    pid = str(project.id)
-    w_trace, k_trace = str(uuid.uuid4()), str(uuid.uuid4())
-    w_page, w_content = _ch_list_rows(pid, w_trace, "span-w", has_resource_mark=1)
-    k_page, k_content = _ch_list_rows(pid, k_trace, "span-k", has_resource_mark=1)
-
-    monkeypatch.setattr(
-        span_views,
-        "V2AnalyticsQueryService",
-        lambda: _FakeListSpansAnalytics([w_page, k_page], [w_content, k_content]),
+    _, version = _make_project_version(organization, workspace)
+    seed_spans(
+        [
+            _stored_span(version, "span-w", unkept_run),
+            _stored_span(version, "span-k", kept_run),
+        ]
     )
     # Force organization_has_calls=False so only has_resource_mark triggers the read.
     monkeypatch.setattr(
         "simulate.utils.recording_visibility.organization_has_calls",
         lambda org, memo=None: False,
-    )
-    monkeypatch.setattr(
-        simulation_recordings,
-        "evidence_execute",
-        _evidence_execute(
-            {
-                w_trace: [
-                    (
-                        {},
-                        {},
-                        _marked({}, {RUN_TEST_ID_KEY: unkept_run.id}),
-                    )
-                ],
-                k_trace: [
-                    (
-                        {},
-                        {},
-                        _marked({}, {RUN_TEST_ID_KEY: kept_run.id}),
-                    )
-                ],
-            }
-        ),
     )
 
     resp = auth_client.post(
@@ -655,17 +573,9 @@ def test_list_spans_non_observe_withholds_and_triggers_on_has_resource_mark(
 def test_list_spans_non_observe_fails_closed_503_on_evidence_unavailable(
     auth_client, organization, workspace, monkeypatch
 ):
-    _run(organization, workspace, NO_RECORDINGS, calls=0)
-    project, version = _make_project_version(organization, workspace)
-    pid = str(project.id)
-    trace_id = str(uuid.uuid4())
-    p_row, c_row = _ch_list_rows(pid, trace_id, "span-err", has_resource_mark=1)
-
-    monkeypatch.setattr(
-        span_views,
-        "V2AnalyticsQueryService",
-        lambda: _FakeListSpansAnalytics([p_row], [c_row]),
-    )
+    unkept_run, _ = _run(organization, workspace, NO_RECORDINGS, calls=0)
+    _, version = _make_project_version(organization, workspace)
+    seed_spans([_stored_span(version, "span-err", unkept_run)])
 
     def _boom(*args, **kwargs):
         raise TraceEvidenceUnavailable("unavailable")

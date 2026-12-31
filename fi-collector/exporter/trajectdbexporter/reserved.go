@@ -1,6 +1,7 @@
 package trajectdbexporter
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -27,12 +28,39 @@ var reservedNames = map[string]struct{}{
 	// Identity, version and deletion.
 	"id": {}, "_version": {}, "_peerdb_version": {}, "is_deleted": {}, "_peerdb_is_deleted": {}, "ingested_at_ns": {},
 	// Written by the collector.
-	"trace_session_id": {}, "end_user_id": {}, "project_version_id": {}, "observation_type": {}, "semconv_source": {},
+	"trace_session_id": {}, "trace_name": {}, "prompt_version": {}, "end_user_id": {}, "project_version_id": {}, "observation_type": {}, "semconv_source": {},
 	"input": {}, "output": {}, "attributes_extra": {}, "resource_attrs": {},
 	// Written by the backend.
 	"custom_eval_config_id": {}, "eval_status": {}, "cost_unknown": {}, "input_length": {}, "output_length": {},
 	"payload_encoding": {}, "payload_envelope": {}, "item_scope_id": {},
 	"tool_def_hashes": {}, "input_item_hashes": {}, "output_item_hashes": {},
+	// Written by both, for the readers (setMarks).
+	RootMark: {}, TagsMark: {},
+}
+
+// RootMark and TagsMark are attributes every span carries: "1" for a root and
+// "0" for any other span, and the span's tags as JSON. TrajectDB reads a whole
+// span to test `parent_span_id` or `tags`, 25 µs each, but only the values of
+// an attribute. The names and the values must match ROOT_MARK and TAGS_MARK in
+// futureagi/tracer/services/trajectdb/writers/adapter.py.
+const (
+	RootMark = "fi.is_root"
+	TagsMark = "fi.tags"
+)
+
+func isMark(name string) bool {
+	return strings.EqualFold(name, RootMark) || strings.EqualFold(name, TagsMark)
+}
+
+// setMarks adds both marks to the span's text attributes, which TrajectDB
+// prefers to the same name anywhere else. Call renameMarks on every map first.
+// The server stores a parent id of zeros as none.
+func setMarks(attrs map[string]string, parentID string, tags json.RawMessage) {
+	attrs[RootMark] = "0"
+	if strings.Trim(parentID, "0") == "" {
+		attrs[RootMark] = "1"
+	}
+	attrs[TagsMark] = string(tags)
 }
 
 // ReservedName reports whether name is a column that a span or resource
@@ -50,11 +78,19 @@ func ReservedName(name string) bool {
 func ReservedNames() []string { return slices.Collect(maps.Keys(reservedNames)) }
 
 // RenameReserved stores attrs' values with a reserved name under `attr.<name>`.
-// An attribute the sender already named that way keeps its value.
+// An attribute the sender already named that way keeps its value. The marks
+// stay: a row that is sent again from the dead-letter file has them.
 func RenameReserved[V any](attrs map[string]V) {
+	rename(attrs, func(name string) bool { return ReservedName(name) && !isMark(name) })
+}
+
+// renameMarks does it with a sender's attributes named like the marks.
+func renameMarks[V any](attrs map[string]V) { rename(attrs, isMark) }
+
+func rename[V any](attrs map[string]V, reserved func(string) bool) {
 	var clash []string
 	for name := range attrs {
-		if ReservedName(name) {
+		if reserved(name) {
 			clash = append(clash, name)
 		}
 	}

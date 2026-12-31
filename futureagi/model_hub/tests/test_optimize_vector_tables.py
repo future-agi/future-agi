@@ -6,7 +6,11 @@ import os
 
 import pytest
 
-from model_hub.tasks.optimize_vector_tables import VECTOR_TABLES, optimize_vector_tables
+from model_hub.tasks.optimize_vector_tables import (
+    COMPACTED_TABLES,
+    VECTOR_TABLES,
+    optimize_vector_tables,
+)
 
 
 class FakeClient:
@@ -24,10 +28,17 @@ class FakeClient:
 def test_optimizer_runs_every_table_and_isolates_errors():
     client = FakeClient({"syn"})
     result = optimize_vector_tables(client=client)
+    # Not CLEANUP: on TrajectDB 1.14.2 an older write that arrived after it made a
+    # deleted vector visible again (test_w5_datasets_evals_vectors_live.py,
+    # test_maintenance_never_brings_a_deleted_vector_back).
     assert [call[0] for call in client.calls] == [
-        f"OPTIMIZE TABLE {table} FINAL CLEANUP" for table in VECTOR_TABLES
+        f"OPTIMIZE TABLE {table} FINAL" for table in COMPACTED_TABLES
     ]
-    assert result["succeeded"] == len(VECTOR_TABLES) - 1
+    assert set(COMPACTED_TABLES) - set(VECTOR_TABLES) == {
+        "fi_observed_attribute_keys",
+        "fi_observed_attribute_values",
+    }
+    assert result["succeeded"] == len(COMPACTED_TABLES) - 1
     assert result["failed"] == 1
     assert result["tables"][3]["ok"] is False
 
@@ -37,7 +48,7 @@ def test_optimizer_rejects_unsafe_names():
     result = optimize_vector_tables(tables=["good", "bad-name"], client=client)
     assert result["succeeded"] == 1
     assert result["failed"] == 1
-    assert client.calls == [("OPTIMIZE TABLE good FINAL CLEANUP", client.calls[0][1])]
+    assert client.calls == [("OPTIMIZE TABLE good FINAL", client.calls[0][1])]
 
 
 def test_consecutive_runs_use_fresh_idempotency_keys():

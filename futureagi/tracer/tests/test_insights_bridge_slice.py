@@ -3,8 +3,8 @@ sessions are bound into the read, inside the window the run read, and the
 answer is always a subset of them. Behind the Topics explore switch and the
 Insights licence.
 
-ClickHouse is stubbed at the one function that runs a statement; the
-statements themselves are the Sessions list builder's own."""
+The sessions are stored on the test's TrajectDB and read by the Sessions
+list's own statements."""
 
 import uuid
 from datetime import UTC, datetime
@@ -17,7 +17,10 @@ from accounts.models.organization import Organization
 from model_hub.models.ai_model import AIModel
 from tracer.models.insights import InsightConfig, InsightRun, InsightUnit
 from tracer.models.project import Project
+from tracer.selectors.eval_tasks.eligible_rows import EligibleRow
 from tracer.services import instant_eval_rows as rows_service
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_insights_api import insight_enabled as insight_enabled
 from tracer.tests.test_instant_eval_insights_roles import viewer as viewer
 from tracer.views import insights as insight_views
@@ -58,29 +61,47 @@ def explore_on(settings):
 
 @pytest.fixture
 def reads(monkeypatch):
-    """Each statement run, answered as though the sessions in
-    ``reads.matching`` match; ``reads.answers`` names the id a bound session
-    is answered under, when it differs, and ``reads.extra`` are ids every
-    statement also answers. No id has been merged into another."""
-    asked = SimpleNamespace(statements=[], matching=set(), answers={}, extra=[])
+    """Each read of the sessions that match, as ``(ids asked about, filters)``,
+    answered by TrajectDB. ``reads.extra`` are rows every read also answers,
+    and ``reads.error`` is raised instead."""
+    asked = SimpleNamespace(statements=[], extra=[], error=None)
+    view_rows = rows_service.view_rows
 
-    def read(sql, params, *, cap_ms):
-        asked.statements.append((sql, params))
-        bound = params.get("candidate_filter_session_ids") or ()
-        rows = [
-            {"session_id": asked.answers.get(sid, sid), "start_time": None}
-            for sid in bound
-            if sid in asked.matching
-        ]
-        return rows + [{"session_id": sid, "start_time": None} for sid in asked.extra]
+    def recorded(project_id, row_type, filters):
+        view = view_rows(project_id, row_type, filters)
+        among = view.among
 
-    monkeypatch.setattr(insights_bridge, "_read", read)
-    monkeypatch.setattr(
-        rows_service,
-        "_resolve",
-        lambda row_type, ids: ({i: [i] for i in ids}, {i: i for i in ids}),
-    )
+        def read(ids, *, deadline):
+            asked.statements.append(([str(one) for one in ids], filters))
+            if asked.error is not None:
+                raise asked.error
+            return [*among(ids, deadline=deadline), *asked.extra]
+
+        view.among = read
+        return view
+
+    monkeypatch.setattr(rows_service, "view_rows", recorded)
     return asked
+
+
+def store_session(project, session_id, *, status_text="Rechazado", day=3, month=10):
+    """One span of the session, with the attribute the filter reads."""
+    at = datetime(2026, month, day, 12, tzinfo=UTC)
+    seed_spans(
+        [
+            {
+                "id": uuid.uuid4().hex[:16],
+                "project_id": str(project.id),
+                "trace_id": str(uuid.uuid4()),
+                "trace_session_id": session_id,
+                "name": "turn",
+                "observation_type": "chain",
+                "start_time": at,
+                "end_time": at,
+                "span_attributes": {"final_status": status_text},
+            }
+        ]
+    )
 
 
 def make_run(project, n=8, *, unit="sessions", scope=None, organization=None):
@@ -105,7 +126,7 @@ def make_run(project, n=8, *, unit="sessions", scope=None, organization=None):
         status="completed",
         scope={"window": WINDOW, "preset": "7D"} if scope is None else scope,
     )
-    ids = [str(uuid.UUID(int=i + 1)) for i in range(n + 2)]
+    ids = [str(uuid.uuid4()) for _ in range(n + 2)]
     InsightUnit.objects.bulk_create(
         [
             InsightUnit(
@@ -130,20 +151,8 @@ def slice_url(run):
     return f"{RUNS}{run.id}/slice/"
 
 
-def _utc(value):
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-    if value.tzinfo is not None:
-        value = value.astimezone(UTC).replace(tzinfo=None)
-    return value
-
-
 def _bound(reads) -> list[str]:
-    return [
-        sid
-        for _, params in reads.statements
-        for sid in params["candidate_filter_session_ids"]
-    ]
+    return [sid for ids, _ in reads.statements for sid in ids]
 
 
 # ─── No filters ──────────────────────────────────────────────────────────────
@@ -194,10 +203,17 @@ def test_matches_are_a_subset_of_the_runs_sessions_in_its_order(
     auth_client, observe_project, reads
 ):
     run, kept = make_run(observe_project)
-    reads.matching = {kept[5], kept[1]}
+    for session_id in kept:
+        matching = session_id in (kept[5], kept[1])
+        store_session(
+            observe_project,
+            session_id,
+            status_text="Rechazado" if matching else "Aceptado",
+        )
     # A session outside the run, answered anyway, is never one of its units.
     stranger = str(uuid.uuid4())
-    reads.extra = [stranger]
+    store_session(observe_project, stranger)
+    reads.extra = [EligibleRow(stranger, datetime(2026, 10, 3, tzinfo=UTC))]
 
     response = auth_client.post(slice_url(run), {"filters": [REJECTED]}, format="json")
     assert response.status_code == status.HTTP_200_OK, response.json()
@@ -210,47 +226,53 @@ def test_matches_are_a_subset_of_the_runs_sessions_in_its_order(
     # Only the run's kept sessions are asked about: never the left-out or
     # failed units, never any other session.
     assert sorted(_bound(reads)) == sorted(kept)
-    # The filter itself reaches every statement.
-    for sql, params in reads.statements:
-        assert "rechazado" in (sql + repr(params)).lower()
+    # The filter itself reaches every read.
+    for _, filters in reads.statements:
+        assert "rechazado" in repr(filters).lower()
 
 
 @pytest.mark.django_db
 def test_the_window_comes_from_the_run_scope(auth_client, observe_project, reads):
     run, kept = make_run(observe_project)
-    reads.matching = {kept[0]}
+    store_session(observe_project, kept[0])
+    # Matches outside the run's week: after it, and in the range asked for.
+    store_session(observe_project, kept[1], day=20)
+    store_session(observe_project, kept[2], day=15, month=1)
 
     response = auth_client.post(
         slice_url(run), {"filters": [LAST_YEAR, REJECTED]}, format="json"
     )
     assert response.status_code == status.HTTP_200_OK, response.json()
     assert response.json()["result"]["unit_ids"] == [kept[0]]
-    _, params = reads.statements[0]
+    _, filters = reads.statements[0]
     # The run's week, not the date range the request carried.
-    assert _utc(params["start_date"]) == _utc(WINDOW[0])
-    assert _utc(params["end_date"]) == _utc(WINDOW[1])
+    assert "2026-10-01" in repr(filters) and "2026-10-08" in repr(filters)
+    assert "2025-01-01" not in repr(filters)
 
 
 @pytest.mark.django_db
 def test_a_session_read_under_a_merged_id_still_matches(
-    auth_client, observe_project, reads, monkeypatch
+    auth_client, observe_project, reads
 ):
     """A match is answered under the session's surviving id."""
     run, kept = make_run(observe_project)
-    survivor = str(uuid.uuid4())
-    reads.matching = {kept[2]}
-    reads.answers = {kept[2]: survivor}
-    resolved = []
-
-    def resolve(row_type, ids):
-        resolved.append((row_type, list(ids)))
-        return {survivor: [kept[2]]}, {kept[2]: survivor}
-
-    monkeypatch.setattr(rows_service, "_resolve", resolve)
+    newer = str(uuid.uuid4())
+    get_trajectdb_client().insert_rows(
+        "trace_session_id_remap",
+        [
+            {
+                "old_id": kept[2],
+                "new_id": newer,
+                "project_id": str(observe_project.id),
+                "version": 1,
+            }
+        ],
+    )
+    # Only the id the run did not read has a span that matches.
+    store_session(observe_project, newer)
     response = auth_client.post(slice_url(run), {"filters": [REJECTED]}, format="json")
     assert response.status_code == status.HTTP_200_OK, response.json()
     assert response.json()["result"]["unit_ids"] == [kept[2]]
-    assert resolved and resolved[0][0] == "sessions"
 
 
 # ─── Refusals ────────────────────────────────────────────────────────────────
@@ -436,14 +458,11 @@ def test_past_the_hourly_bound_nothing_is_read(
 
 @pytest.mark.django_db
 def test_a_statement_stopped_at_its_cap_answers_too_slow(
-    auth_client, observe_project, monkeypatch
+    auth_client, observe_project, reads
 ):
     from tracer.services.read_deadlines import ReadDeadlineExceeded
 
-    def read(sql, params, *, cap_ms):
-        raise ReadDeadlineExceeded("server cap")
-
-    monkeypatch.setattr(insights_bridge, "_read", read)
+    reads.error = ReadDeadlineExceeded("server cap")
     run, _ = make_run(observe_project)
     response = auth_client.post(slice_url(run), {"filters": [REJECTED]}, format="json")
     assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE

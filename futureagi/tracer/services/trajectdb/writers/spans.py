@@ -199,11 +199,15 @@ def write_spans(
     spans: Iterable[Mapping[str, Any]],
     *,
     moved: Iterable[SpanIdentity] = (),
+    late: bool = False,
     client: TrajectDbClient | None = None,
     timeout_seconds: float | None = None,
 ) -> int:
     """Write stored spans (``span_fields`` or ``stored_spans``) and return how
     many live ones were stored. Raises ``TrajectDbError``.
+
+    Spans that a sender sent may be ``late``: those of a trace deleted since are
+    left out (``without_deleted_traces``).
 
     A span marked deleted is erased, and so are the ``moved`` identities, once
     the live rows are in. A span that cannot be converted is logged and left
@@ -216,6 +220,10 @@ def write_spans(
     from tracer.services.simulation_recordings import PROVENANCE_TABLE, provenance_row
 
     client = client or get_trajectdb_client()
+    if late:
+        spans = without_deleted_traces(
+            spans, client=client, timeout_seconds=timeout_seconds
+        )
     now = time.time_ns()
     rows: list[dict[str, Any]] = []
     named: list[dict[str, Any]] = []
@@ -242,12 +250,46 @@ def write_spans(
     return stored
 
 
+def without_deleted_traces(
+    spans: Iterable[Mapping[str, Any]],
+    *,
+    client: TrajectDbClient | None = None,
+    timeout_seconds: float | None = None,
+) -> list[Mapping[str, Any]]:
+    """``spans`` without the late ones: those of a trace that was deleted, which
+    storing them would bring back. Postgres does not know every deleted trace,
+    since one the collector stored has no row there.
+
+    A span that is itself marked deleted is kept: writing it erases it. Raises
+    ``TrajectDbError`` when TrajectDB cannot say; then nothing may be stored.
+    """
+    spans = list(spans)
+    gone = deletes.tombstoned_traces(
+        {_identity(span)[:2] for span in spans if not span.get("deleted")},
+        timeout_ms=int((timeout_seconds or REQUEST_TIMEOUT_SECONDS) * 1000),
+        client=client,
+    )
+    if not gone:
+        return spans
+    kept = [
+        span for span in spans if span.get("deleted") or _identity(span)[:2] not in gone
+    ]
+    # Counts only: never log raw span payloads or ids.
+    logger.warning(
+        "trajectdb_late_spans_of_deleted_traces_dropped",
+        n_spans=len(spans) - len(kept),
+        n_traces=len(gone),
+    )
+    return kept
+
+
 def store_spans(
     spans: Iterable[Mapping[str, Any]],
     *,
     previous: Iterable[Mapping[str, Any]] = (),
 ) -> bool:
     """Write spans Postgres has committed; queue a retried job if that fails.
+    A late span of a deleted trace is not written.
 
     ``previous`` are the fields the spans had before, for those that moved to
     another trace or project. Returns whether they are stored now. Raises only
@@ -258,7 +300,9 @@ def store_spans(
         return True
     moved = _left_behind(spans, previous)
     try:
-        write_spans(spans, moved=moved, timeout_seconds=REQUEST_TIMEOUT_SECONDS)
+        write_spans(
+            spans, moved=moved, late=True, timeout_seconds=REQUEST_TIMEOUT_SECONDS
+        )
         return True
     except TrajectDbError as error:
         logger.warning(
@@ -339,7 +383,8 @@ def resend_spans(span_ids: Iterable[Any], moved: Iterable[Sequence[str]] = ()) -
     for start in range(0, len(ids), STORED_ROWS_CHUNK):
         spans = stored_spans(ids[start : start + STORED_ROWS_CHUNK])
         current.update(_identity(span) for span in spans if not span["deleted"])
-        stored += write_spans(spans)
+        # The trace can have been deleted since the job was queued.
+        stored += write_spans(spans, late=True)
     # A span can have moved back since the job was queued.
     old = [(str(project), str(trace), str(span)) for project, trace, span in moved]
     deletes.delete_spans([identity for identity in old if identity not in current])
@@ -356,5 +401,6 @@ __all__ = [
     "store_spans_on_commit",
     "store_stored_spans_on_commit",
     "stored_spans",
+    "without_deleted_traces",
     "write_spans",
 ]

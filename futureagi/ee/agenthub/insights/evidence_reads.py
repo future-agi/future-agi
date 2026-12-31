@@ -46,6 +46,8 @@ STORAGE_ATTRIBUTES = (
     "end_user_id",
     "environment",
     "eval_status",
+    "fi.is_root",
+    "fi.tags",
     "id",
     "ingested_at_ns",
     "input",
@@ -254,9 +256,7 @@ class EvidenceQueryBuilder:
             params,
         )
 
-    def trace_stats_query(
-        self, trace_ids: Sequence[str]
-    ) -> tuple[str, dict[str, Any]]:
+    def trace_stats_query(self, trace_ids: Sequence[str]) -> tuple[str, dict[str, Any]]:
         """Span and error counts and the time span of each trace, all its live
         spans counted. ``late_spans`` are those written after the cutoff: a
         trace with any is counted again by ``trace_stats_as_of_query``."""
@@ -285,7 +285,9 @@ class EvidenceQueryBuilder:
         """``trace_stats_query`` without the spans written after the cutoff; a
         trace with no other span has no row."""
         params: dict[str, Any] = {}
-        branches = self._each_trace(_STATS_COLUMNS, trace_ids, params, "GROUP BY trace_id")
+        branches = self._each_trace(
+            _STATS_COLUMNS, trace_ids, params, "GROUP BY trace_id"
+        )
         return f"/* insights_evidence:trace_stats_as_of */\n{branches}", params
 
     def _each_trace(

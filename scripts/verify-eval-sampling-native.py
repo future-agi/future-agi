@@ -25,7 +25,6 @@ import sys
 import tempfile
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -88,10 +87,6 @@ def build_cases() -> list[SimpleNamespace]:
         unit_hash,
         validate_policy,
     )
-    from tracer.services.eval_tasks.sampling.query import (
-        SamplingQuery,
-        native_parameters,
-    )
 
     def identity(name):
         return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
@@ -140,26 +135,19 @@ def build_cases() -> list[SimpleNamespace]:
         task = SimpleNamespace(
             project_id=PROJECT, row_type=row_type, filters=filters or {}
         )
-        scan_window = policy["window"] if policy.get("mode") == "live" else None
-        if scan_window:
-            policy = {**policy, "window": {"start": scan_window["start"], "end": None}}
-        clean = validate_policy(policy, now=NOW, row_type=row_type)
-        query = SamplingQuery(task, clean, "native-proof", NOW, scan_window=scan_window)
-        if method == "witnesses":
-            from tracer.services.eval_tasks.sampling.witnesses import TraceWitnessReader
-
-            sql, parameters = TraceWitnessReader(task).build_query(
-                sorted({row["trace"] for row in rows})
-            )
-        else:
-            sql, parameters = getattr(query, method)(**(row_options or {}))
+        if policy.get("mode") == "live":
+            window = {"start": policy["window"]["start"], "end": None}
+            policy = {**policy, "window": window}
         cases.append(
             SimpleNamespace(
                 name=name,
                 rows=span_rows(rows),
+                traces=sorted({row["trace"] for row in rows}),
                 remap=remap,
-                sql=sql,
-                parameters=native_parameters(parameters),
+                task=task,
+                policy=validate_policy(policy, now=NOW, row_type=row_type),
+                method=method,
+                row_options=row_options or {},
                 expected=expected,
             )
         )
@@ -427,8 +415,9 @@ def free_port() -> int:
 
 
 @contextlib.contextmanager
-def server(binary: str, data: Path):
-    """A client of a TrajectDB on ``data``; the server is killed at the end."""
+def server(binary: str, data: Path, *, keep: bool = False):
+    """A client of a TrajectDB on ``data``. The server is killed at the end, or
+    shut down in order when its data is used again (``keep``)."""
     from tracer.services.trajectdb.client import TrajectDbClient
     from tracer.services.trajectdb.errors import TrajectDbError
 
@@ -465,12 +454,65 @@ def server(binary: str, data: Path):
         yield client, address
     finally:
         client.close()
-        process.terminate()
+        if keep:
+            process.terminate()
+        else:
+            process.kill()
         try:
             process.wait(timeout=20)
         except subprocess.TimeoutExpired:
             process.kill()
             process.wait()
+
+
+@contextlib.contextmanager
+def application_on(url: str):
+    """The application's own readers, pointed at ``url``."""
+    from django.conf import settings
+    from django.test import override_settings
+
+    from tracer.services.trajectdb.client import close_trajectdb_clients
+
+    # A server of ours has no credentials, whatever the caller's settings hold.
+    config = {
+        key: "" if "KEY" in key or "CA_CERT" in key else value
+        for key, value in settings.TRAJECTDB.items()
+    }
+    close_trajectdb_clients()
+    try:
+        with override_settings(TRAJECTDB={**config, "TRAJECTDB_URL": url}):
+            yield
+    finally:
+        close_trajectdb_clients()
+
+
+def ask(case: SimpleNamespace) -> list[dict]:
+    """What the application answers for a case, as rows ``check`` can read."""
+    from tracer.services.eval_tasks.sampling.query import SamplingQuery
+    from tracer.services.eval_tasks.sampling.witnesses import TraceWitnessReader
+
+    if case.method == "witnesses":
+        found = TraceWitnessReader(case.task).read(case.traces)
+        return [{"witness_span_id": witness.span_id} for witness in found]
+    query = SamplingQuery(case.task, case.policy, "native-proof", NOW)
+    if case.method == "preview":
+        fields = ("stratum", "eligible_units", "eligible_rows", "expected_units")
+        fields += ("expected_rows", "selected_units", "selected_rows")
+        return [dict(zip(fields, cell, strict=True)) for cell in query.preview()]
+    if case.method == "members":
+        fields = ("unit_id", "stratum", "inclusion_probability", "population_size")
+        return [
+            dict(zip(fields, member, strict=True))
+            for block in query.members()
+            for member in block
+        ]
+    if case.policy["mode"] == "closed":
+        blocks = query.member_rows(**case.row_options)
+        return [{"row_id": row_id} for block in blocks for row_id, _ in block]
+    rows = [row for block in query.live_rows(None) for row in block]
+    decided = query.live_decisions(sorted({unit for _, unit in rows}))
+    selected = {decision.unit_id: decision.selected for decision in decided}
+    return [{"row_id": row_id, "selected": selected[unit]} for row_id, unit in rows]
 
 
 def check(expected: dict, rows: list[dict]) -> None:
@@ -488,7 +530,7 @@ def check(expected: dict, rows: list[dict]) -> None:
         assert sorted(row["row_id"] for row in rows) == expected["row_ids"], rows
     elif "witness_span_ids" in expected:
         assert (
-            sorted(row["filter_witness_0"][0] for row in rows)
+            sorted(row["witness_span_id"] for row in rows)
             == expected["witness_span_ids"]
         ), rows
     elif "selected_row_ids" in expected:
@@ -504,20 +546,19 @@ def check(expected: dict, rows: list[dict]) -> None:
 
 def verify(binary: str) -> None:
     from tracer.services.trajectdb.apply_schema import main as apply_schema
-    from tracer.services.trajectdb.errors import TrajectDbError
 
     def run(case: SimpleNamespace) -> bool:
         data = directory / case.name
         shutil.copytree(empty, data)
-        with server(binary, data) as (client, _):
+        with server(binary, data) as (client, address):
             client.insert_rows("spans", case.rows)
             if case.remap:
                 client.insert_rows(*case.remap)
             try:
-                check(
-                    case.expected, client.query(case.sql, case.parameters).as_dicts()
-                )
-            except (AssertionError, KeyError, TrajectDbError) as error:
+                with application_on(f"http://{address}"):
+                    check(case.expected, ask(case))
+            # Whatever a case raises is its failure, and the others still run.
+            except Exception as error:  # noqa: BLE001
                 # The client keeps the server's own words out of its message.
                 said = getattr(error, "detail", "")
                 reason = f"{type(error).__name__}: {str(error)[:600]} {said}"
@@ -531,11 +572,11 @@ def verify(binary: str) -> None:
         directory = Path(temporary)
         # The schema pack is applied once; every case starts from a copy.
         empty = directory / "empty"
-        with server(binary, empty) as (_, address):
+        with server(binary, empty, keep=True) as (_, address):
             if apply_schema(["--url", f"http://{address}"]):
                 raise SystemExit("The TrajectDB schema pack did not apply")
-        with ThreadPoolExecutor(max_workers=4) as pool:
-            failed = list(pool.map(run, cases)).count(False)
+        # One at a time: the application has one TrajectDB per process.
+        failed = [run(case) for case in cases].count(False)
     if failed:
         raise SystemExit(f"FAIL {failed} of {len(cases)} TrajectDB sampling cases")
     print(

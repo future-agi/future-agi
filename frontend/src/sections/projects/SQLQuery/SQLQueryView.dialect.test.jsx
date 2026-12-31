@@ -315,7 +315,7 @@ describe("ATQL templates and syntax", () => {
     expect(names()).toEqual(["Use example: Cost by model"]);
     type("SELECT 'my draft'");
     choose("ATQL");
-    expect(names()).toHaveLength(8);
+    expect(names()).toHaveLength(7);
     expect(screen.queryByText("Cost by model")).toBeNull();
     type("SHOW TREE 'my draft'");
     click("Use example: Cluster recent failures");
@@ -381,6 +381,45 @@ describe("Saved and past queries by dialect", () => {
     await renderPage("/observe/project/query?saved=saved");
     await waitFor(() => expect(editor()).toHaveValue("CLUSTER FAILURES K = 3"));
     expect(editor()).toHaveAccessibleName("ATQL query editor");
+  });
+
+  it("opens the trace tree of a Trace Detail link, and leaves running it to the reader", async () => {
+    await renderPage(`/observe/project/query?dialect=atql&trace=${TRACE}`);
+    expect(editor()).toHaveAccessibleName("ATQL query editor");
+    expect(editor()).toHaveValue(`SHOW TREE '${TRACE}'`);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sqlApi.run).not.toHaveBeenCalled();
+    choose("SQL");
+    expect(editor().value).toMatch(/^SELECT model/);
+  });
+
+  it.each([
+    "x'; DROP TABLE spans; --",
+    "SELECT * FROM spans",
+    `${TRACE}' OR '1'='1`,
+    "short",
+  ])("never puts the text of a link into the editor: %s", async (trace) => {
+    await renderPage(
+      `/observe/project/query?dialect=atql&trace=${encodeURIComponent(trace)}`,
+    );
+    expect(editor()).toHaveAccessibleName("ATQL query editor");
+    expect(editor()).toHaveValue(INITIAL_ATQL);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This link has no valid trace ID.",
+    );
+  });
+
+  it("reads no query from a link", async () => {
+    await renderPage(
+      "/observe/project/query?dialect=atql&sql=SELECT%201&query=SELECT%201",
+    );
+    expect(editor()).toHaveValue(INITIAL_ATQL);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("ignores a trace without the ATQL dialect", async () => {
+    await renderPage(`/observe/project/query?trace=${TRACE}`);
+    expect(editor()).toHaveAccessibleName("SQL query editor");
   });
 
   it("restores the dialect of a past run; older runs open as SQL", async () => {

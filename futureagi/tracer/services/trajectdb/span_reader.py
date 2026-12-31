@@ -242,6 +242,8 @@ class ConflictingSpanOwnerError(ValueError):
 # -- decoding ------------------------------------------------------------------
 
 _COST_KIND = "attrs_string['fi.cost.kind']"
+_CONTRIBUTION = "attrs_string['fi.usage.contribution']"
+_REPORTED_TOTAL = "attributes['gen_ai.usage.total_tokens']"
 _NO_ID = (None, "", "NULL", NIL_UUID)
 
 # The server keeps an added column, and what ``writers.adapter`` guards, among
@@ -388,6 +390,19 @@ def _count(value: Any) -> int:
     return int(value or 0)
 
 
+def _total_tokens(row: _Row) -> int:
+    """The span's total. The server stores input + output, so a total sent
+    without them is left only in the attribute the sender gave it in."""
+    stored = _count(row["total_tokens"])
+    if stored or row[_CONTRIBUTION] == "none":
+        return stored
+    try:
+        reported = float(row[_REPORTED_TOTAL] or 0)
+    except (TypeError, ValueError):
+        return 0
+    return int(reported) if 0 < reported < 2**63 else 0
+
+
 def _optional_number(key: str, kind: type) -> Callable[[_Row], Any]:
     def decode(row: _Row) -> Any:
         value = row.typed.numbers.get(key)
@@ -414,11 +429,15 @@ _FIELDS: dict[str, tuple[tuple[str, ...], Callable[[_Row], Any]]] = {
     "provider": _column("provider", text),
     "prompt_tokens": _column("input_tokens", _count),
     "completion_tokens": _column("output_tokens", _count),
-    "total_tokens": _column("total_tokens", _count),
+    "total_tokens": (("total_tokens", _REPORTED_TOTAL, _CONTRIBUTION), _total_tokens),
+    # A span whose usage counts elsewhere adds a known nothing: its price is 0,
+    # as on the trace page, and only the price of a span that counts is unknown.
     "cost": (
-        ("cost_usd", _COST_KIND),
+        ("cost_usd", _COST_KIND, _CONTRIBUTION),
         lambda row: (
-            None if row[_COST_KIND] == "unknown" else float(row["cost_usd"] or 0.0)
+            None
+            if row[_COST_KIND] == "unknown" and row[_CONTRIBUTION] != "none"
+            else float(row["cost_usd"] or 0.0)
         ),
     ),
     "status": _column("status", text),
@@ -495,6 +514,7 @@ _NARROW_FIELDS = frozenset(
         "end_time",
         "latency_ms",
         "model",
+        "provider",
         "prompt_tokens",
         "completion_tokens",
         "total_tokens",
@@ -676,6 +696,15 @@ UNKNOWN_COST_SQL = (
     "OR kind = 'LLM' OR attrs_string['fi.usage.scope'] = 'turn'))"
 )
 _COST_COLUMNS = f"countIf({UNKNOWN_COST_SQL}), sum(cost_usd)"
+
+# The totals senders gave without an input and an output (``_total_tokens``). As
+# a ``sumIf`` over the bare attribute it is as fast as the column, and text that
+# is no number adds nothing. Any function around the attribute reads whole spans.
+REPORTED_TOKENS_SUM = (
+    f"ifNull(sumIf({_REPORTED_TOTAL}, total_tokens = 0 AND "
+    f"({_CONTRIBUTION} IS NULL OR {_CONTRIBUTION} != 'none')), 0)"
+)
+TOTAL_TOKENS_SUM = f"sum(total_tokens) + {REPORTED_TOKENS_SUM}"
 
 
 def _complete_cost(unknown: Any, cost: Any) -> float | None:
@@ -2063,6 +2092,9 @@ class TrajectDbSpanReader:
     def _count(
         self, where: Iterable[str], params: Mapping[str, Any], what: str = "count()"
     ) -> int:
+        where = list(where)
+        if not any(part.startswith(("project_id = {", "project_id IN {")) for part in where):
+            raise UnscopedSpanReadError("a count of spans needs its project")
         rows = self.query(
             f"SELECT {what} FROM spans "  # noqa: S608 - fixed SQL
             f"WHERE {' AND '.join([*where, LIVE_SQL])}",
@@ -2070,13 +2102,37 @@ class TrajectDbSpanReader:
         )
         return int(rows[0][0] or 0) if rows else 0
 
-    def count_by_trace(self, trace_id: str) -> int:
-        return self._count(
-            ["trace_id = {trace_id:String}"], {"trace_id": str(trace_id)}
-        )
+    def count_by_trace(
+        self,
+        trace_id: str,
+        *,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
+    ) -> int:
+        """The live spans of a trace in these projects. Another project can hold
+        the same trace id: without a project this raises
+        ``UnscopedSpanReadError``."""
+        scope = SpanReadScope.of(project_id=project_id, project_ids=project_ids)
+        scope.require("count_by_trace")
+        if scope.empty:
+            return 0
+        params: dict[str, Any] = {"trace_id": str(trace_id)}
+        where = [*scope.where(params), "trace_id = {trace_id:String}"]
+        return self._count(where, params)
 
-    def exists_for_trace(self, trace_id: str) -> bool:
-        return self.count_by_trace(trace_id) > 0
+    def exists_for_trace(
+        self,
+        trace_id: str,
+        *,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
+    ) -> bool:
+        return (
+            self.count_by_trace(
+                trace_id, project_id=project_id, project_ids=project_ids
+            )
+            > 0
+        )
 
     def has_root_spans_of_type(self, project_id: str, observation_type: str) -> bool:
         params: dict[str, Any] = {}
@@ -2288,7 +2344,7 @@ class TrajectDbSpanReader:
         }
 
     _SUMS = (
-        "count(), sum(input_tokens), sum(output_tokens), sum(total_tokens), "
+        f"count(), sum(input_tokens), sum(output_tokens), {TOTAL_TOKENS_SUM}, "
         f"{_COST_COLUMNS}, min(start_ns), max(end_ns), sum(duration_ms)"
     )
 
@@ -2389,7 +2445,7 @@ class TrajectDbSpanReader:
         for batch in batches(_unique(trace_ids), _INDEX_BATCH):
             params: dict[str, Any] = {"ids": batch}
             rows = self.query(
-                "SELECT trace_id, model, sum(total_tokens), count() FROM spans "
+                f"SELECT trace_id, model, {TOTAL_TOKENS_SUM}, count() FROM spans "
                 f"WHERE {' AND '.join(scope.where(params))} "  # noqa: S608
                 f"AND trace_id IN {{ids:Array(String)}} AND {LIVE_SQL} "
                 "GROUP BY trace_id, model",
@@ -2933,7 +2989,7 @@ class TrajectDbSpanReader:
         return list(dict.fromkeys(groups.get(value, value) for value in ids))
 
     _WINDOW = (
-        "count(), countIf(status = 'ERROR'), sum(total_tokens), sum(cost_usd), "
+        f"count(), countIf(status = 'ERROR'), {TOTAL_TOKENS_SUM}, sum(cost_usd), "
         "avg(duration_ms)"
     )
 
@@ -3094,7 +3150,7 @@ class TrajectDbSpanReader:
         rows = self.query(
             f"SELECT {version}, count(), uniqExact(trace_id), "
             f"avgIf(duration_ms, {ROOT_SQL}), avg(duration_ms), avg(cost_usd), "
-            "sum(total_tokens), sum(cost_usd) FROM spans "
+            f"{TOTAL_TOKENS_SUM}, sum(cost_usd) FROM spans "
             f"WHERE {' AND '.join([*where, LIVE_SQL])} "  # noqa: S608 - fixed SQL
             f"GROUP BY {version}",
             params,
@@ -3355,17 +3411,21 @@ def _is_usage_summary(span: Mapping[str, Any]) -> bool:
     )
 
 
-def _repeated_summaries(spans: Sequence[Mapping[str, Any]]) -> set[str]:
-    """The spans of one trace that repeat the usage of model calls below them.
+def repeated_summary_ids(spans: Sequence[Mapping[str, Any]]) -> set[str]:
+    """The ids of one trace's spans that repeat the usage of model calls below
+    them.
 
     Such a span's cost and tokens equal the sum of those calls, all four numbers.
     A Pydantic run is compared with its direct children, a GenAI agent with every
     model call beneath it.
+
+    An id can stand for several spans. Each call with it counts, and it is an
+    id of a summary only when every summary that has it repeats its calls.
     """
     children: dict[str, list[Mapping[str, Any]]] = {}
     for span in spans:
         children.setdefault(span.get("parent_span_id") or "", []).append(span)
-    repeated = set()
+    repeated, own = set(), set()
     for span in spans:
         if not _is_usage_summary(span) or span["contribution"] == "none":
             continue
@@ -3373,14 +3433,15 @@ def _repeated_summaries(spans: Sequence[Mapping[str, Any]]) -> set[str]:
         if span["name"] != _USAGE_SUMMARY_NAME:
             below, pending, seen = [], [span["id"]], {span["id"]}
             while pending:
+                # Every child is a call of its own; only the walk down is once
+                # for an id, so that a loop of parents ends.
                 for child in children.get(pending.pop(), ()):
-                    if child["id"] in seen:
-                        continue
-                    seen.add(child["id"])
-                    pending.append(child["id"])
                     if child["kind"] == "LLM":
                         below.append(child)
-        if below and all(
+                    if child["id"] not in seen:
+                        seen.add(child["id"])
+                        pending.append(child["id"])
+        if not below or not all(
             math.isclose(
                 span[name] or 0,
                 math.fsum(child[name] or 0 for child in below),
@@ -3389,8 +3450,10 @@ def _repeated_summaries(spans: Sequence[Mapping[str, Any]]) -> set[str]:
             )
             for name in ("cost", "total_tokens", "prompt_tokens", "completion_tokens")
         ):
+            own.add(span["id"])
+        else:
             repeated.add(span["id"])
-    return repeated
+    return repeated - own
 
 
 def billable_spans(
@@ -3399,11 +3462,13 @@ def billable_spans(
     """The spans of one trace whose usage counts, and whether the price of one of
     them is unknown. A span is a row with the narrow fields; those of a trace
     with a summary span hold ``parent_span_id`` too."""
-    repeated = _repeated_summaries(spans)
+    repeated = repeated_summary_ids(spans)
+    # A model call is no summary, whatever id it shares with one.
     counted = [
         span
         for span in spans
-        if span["contribution"] != "none" and span["id"] not in repeated
+        if span["contribution"] != "none"
+        and (span["kind"] == "LLM" or span["id"] not in repeated)
     ]
     unknown = any(
         span["cost"] is None

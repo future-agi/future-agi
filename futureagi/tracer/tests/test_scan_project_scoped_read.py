@@ -5,8 +5,10 @@ return another tenant's. These tests pin the project scoping onto the reads that
 hold a project_id, so a revert that drops the filter fails loudly here.
 """
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 import pytest
 
@@ -14,6 +16,7 @@ from tracer.queries.feed import _project_cluster_inputs_corpus
 from tracer.queries.scan_clustering import get_trace_input_data
 from tracer.queries.trace_scanner import fetch_trace_data
 from tracer.services.trajectdb.span_reader import TrajectDbSpanReader as CHSpanReader
+from tracer.tests._tdb_seed import seed_spans
 
 
 class _RecordingClient:
@@ -97,31 +100,63 @@ def test_list_by_trace_ids_project_ids_scope_binds_an_in_predicate():
 
 
 # ─── reader level: heavy (default) vs lean projection ─────────────────────────
-def test_list_by_trace_ids_limits_rows_only_when_asked():
-    client = _RecordingClient()
-    _reader_with(client).list_by_trace_ids(["t1"], project_id="p")
-    assert "LIMIT" not in client.sql
-    _reader_with(client).list_by_trace_ids(["t1"], project_id="p", limit=5001)
-    # Bound as a parameter, never put into the SQL text.
-    assert "LIMIT" in client.sql and "5001" not in client.sql
-    assert 5001 in client.params.values()
-
-
-def test_list_by_trace_ids_caps_child_spans_of_each_trace():
-    client = _RecordingClient()
-    _reader_with(client).list_by_trace_ids(
-        ["t1", "t2"], project_id="p", child_types=["agent", "llm"], limit_per_trace=40
+@pytest.fixture
+def two_traces():
+    """Two traces of one project, each a root and three children a second
+    apart, and the same trace ids in another project."""
+    project, other = str(uuid4()), str(uuid4())
+    traces = sorted(str(uuid4()) for _ in range(2))
+    at = datetime(2026, 12, 1, 9, tzinfo=UTC)
+    kinds = ("chain", "llm", "tool", "agent")
+    seed_spans(
+        {
+            "id": f"{kind}-{owner[:8]}",
+            "project_id": owner,
+            "trace_id": trace,
+            "parent_span_id": f"chain-{owner[:8]}" if second else None,
+            "name": kind,
+            "observation_type": kind,
+            "start_time": at + timedelta(seconds=second),
+        }
+        for owner in (project, other)
+        for trace in traces
+        for second, kind in enumerate(kinds)
     )
-    assert client.sql.rstrip().endswith("BY trace_id")
-    assert 40 in client.params.values()
-    assert ["agent", "llm"] in [
-        list(value)
-        for value in client.params.values()
-        if not isinstance(value, (str, int))
+
+    def names(**options):
+        with CHSpanReader() as reader:
+            found = reader.list_by_trace_ids(traces, project_id=project, **options)
+        assert {span.project_id for span in found} <= {project}
+        return [(traces.index(span.trace_id), span.name) for span in found]
+
+    return names
+
+
+@pytest.mark.integration
+def test_list_by_trace_ids_limits_rows_only_when_asked(two_traces):
+    everything = two_traces()
+    assert everything == [
+        (trace, name) for trace in (0, 1) for name in ("chain", "llm", "tool", "agent")
     ]
+    assert two_traces(limit=5) == everything[:5]
 
 
-# ─── FINAL skip-index safety: setting on, is_deleted predicate off ────────────
+@pytest.mark.integration
+def test_list_by_trace_ids_caps_child_spans_of_each_trace(two_traces):
+    kinds = ["chain", "agent", "llm"]
+    # Children only, so never the root, and the earliest of each trace.
+    assert two_traces(child_types=kinds) == [
+        (0, "llm"),
+        (0, "agent"),
+        (1, "llm"),
+        (1, "agent"),
+    ]
+    assert two_traces(child_types=kinds, limit_per_trace=1) == [(0, "llm"), (1, "llm")]
+    assert two_traces(child_types=kinds, limit_per_trace=2, limit=3) == [
+        (0, "llm"),
+        (0, "agent"),
+        (1, "llm"),
+    ]
 
 
 # ─── scanner fetch path forwards project_id ───────────────────────────────────

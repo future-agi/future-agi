@@ -432,6 +432,7 @@ def trajectdb_schema(log: Callable[[str], None], timeout: int) -> None:
         f"TrajectDB schema done in {time.monotonic() - started:.1f}s "
         f"(applied: {', '.join(fresh) or 'nothing new'})"
     )
+    metrics_schema(log)
 
 
 # deploy/standalone/bin/bootstrap.py calls the schema steps by these names. The
@@ -440,7 +441,24 @@ clickhouse_native_schema = trajectdb_schema
 
 
 def metrics_schema(log: Callable[[str], None]) -> None:
-    """Part of trajectdb_schema."""
+    """The columns Metrics stores beside those of its schema file, while
+    METRICS_ENABLED is on. With Metrics off this does nothing, and turning it on
+    later adds them on the next bootstrap. trajectdb_schema ends with it, so every
+    install path has it.
+
+    Advisory: a failure leaves only Metrics unavailable (its API answers
+    metric_schema_not_installed); the rest of the install still starts."""
+    # A plain import: `from package import module` turns a missing module
+    # into an ImportError ("cannot import name") without its name.
+    import tracer.services.derived_metrics.schema_install as schema_install
+    from tracer.services.derived_metrics.feature_flag import metrics_enabled
+
+    if not metrics_enabled():
+        return
+    log("Metrics schema ...")
+    started = time.monotonic()
+    schema_install.main(["--apply", "--advisory"])
+    log(f"Metrics schema done in {time.monotonic() - started:.1f}s")
 
 
 def property_catalog(log: Callable[[str], None]) -> None:

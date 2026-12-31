@@ -18,7 +18,8 @@ import json
 import re
 import threading
 import uuid as _uuid
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import structlog
 from django.core.exceptions import ValidationError
@@ -110,7 +111,6 @@ from tracer.services.trajectdb.span_attribute_lookups import (
 from tracer.services.trajectdb.span_reader import get_reader
 from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
 
-
 # Type alias for the streaming-events callback the caller can pass in.
 # Callable[(event_type: str, payload: dict)] → bool | None
 # Payloads are produced from the typed AgentEvent dataclasses in types.py.
@@ -181,6 +181,7 @@ _SPAN_IO_FIELD_CAP = 1024  # per span, per field, on a default read
 _TRACE_IO_BUDGET = 48_000  # total inline span I/O for one trace
 _TRACE_IO_BUDGET_FULL = 160_000  # same, for the opted-in forensic depth
 _MAX_SPANS_RENDERED = 400  # span-count ceiling; the tail is elided and counted
+_MAX_RCA_PAGE_OFFSET = 100_000
 
 
 def _clamp(value: Any, lo: int, hi: int) -> int:
@@ -1082,13 +1083,13 @@ class ClusterAnalysisAgent:
                 # non-streaming on purpose: Vertex omits thought summaries from
                 # streamGenerateContent on tool-calling turns, so streaming
                 # would gut the per-turn reasoning this agent is built to surface.
-                create_kwargs = dict(
-                    model=self.model,
-                    messages=messages,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                    tools=CLUSTER_RCA_TOOLS,
-                )
+                create_kwargs = {
+                    "model": self.model,
+                    "messages": messages,
+                    "temperature": self.temperature,
+                    "max_tokens": self.max_tokens,
+                    "tools": CLUSTER_RCA_TOOLS,
+                }
                 if self.thinking_budget:
                     # OpenAI-compat client rejects unknown top-level kwargs;
                     # provider-specific thinking config rides in extra_body.
@@ -1359,13 +1360,13 @@ class ClusterAnalysisAgent:
             # so the model gets the rejection (and its re-injected evidence)
             # back once before the deterministic last resort is used.
             for _attempt in range(2):
-                create_kwargs = dict(
-                    model=self.model,
-                    messages=forced_messages,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                    tools=submit_only,
-                )
+                create_kwargs = {
+                    "model": self.model,
+                    "messages": forced_messages,
+                    "temperature": self.temperature,
+                    "max_tokens": self.max_tokens,
+                    "tools": submit_only,
+                }
                 if self.thinking_budget:
                     create_kwargs["extra_body"] = {
                         "thinking_budget": self.thinking_budget
@@ -1912,10 +1913,15 @@ class ClusterAnalysisAgent:
             return tool_error(
                 ERROR_CODE_INVALID_ARGS, f"Unknown dimension: {dimension}"
             )
-        # Clamp to [1,100]/[0,∞): a negative limit otherwise reaches the ORM as
+        # Clamp to [1,100]/[0,100000]: a negative limit otherwise reaches the ORM as
         # a negative slice ("Negative indexing not supported"), surfacing as a
-        # cryptic crash instead of a sane page.
-        return handler(filter or {}, _clamp(limit, 1, 100), max(offset, 0))
+        # cryptic crash instead of a sane page. A bounded offset prevents a
+        # client from turning pagination into an unbounded server-side scan.
+        return handler(
+            filter or {},
+            _clamp(limit, 1, 100),
+            _clamp(offset, 0, _MAX_RCA_PAGE_OFFSET),
+        )
 
     def _tool_search(
         self,
@@ -2703,6 +2709,11 @@ class ClusterAnalysisAgent:
             "matched_traces": total_count,
             "searched_traces": len(trace_uuids),
             "has_more": has_more,
+            **(
+                {"count_incomplete": True, "truncated": True}
+                if total_count is None
+                else {}
+            ),
         }
 
     def _search_spans(self, query: str, filter: dict, limit: int) -> dict:
@@ -2763,6 +2774,11 @@ class ClusterAnalysisAgent:
             "matched_traces": matched_traces,
             "searched_traces": len(trace_uuids),
             "has_more": has_more,
+            **(
+                {"count_incomplete": True, "truncated": True}
+                if counts is None
+                else {}
+            ),
         }
 
     def _search_sessions(self, query: str, filter: dict, limit: int) -> dict:
@@ -2810,6 +2826,11 @@ class ClusterAnalysisAgent:
             "matched_traces": matched_traces,
             "searched_traces": len(trace_uuids),
             "has_more": has_more,
+            **(
+                {"count_incomplete": True, "truncated": True}
+                if counts is None
+                else {}
+            ),
         }
 
     def _search_scan_issues(self, query: str, filter: dict, limit: int) -> dict:

@@ -176,7 +176,7 @@ The Future AGI Helm chart (`deploy/helm/futureagi`) runs the gateway with the re
 <td>
 
 - **6 exact-cache backends**<br>memory · redis · disk · s3 · gcs · azure-blob
-- **4 semantic backends** (self-hosted, gateway-wide)<br>memory · pinecone · qdrant · weaviate
+- **2 semantic backends**<br>memory · TrajectDB
 - TTL, LRU eviction
 - Entries keyed per organization
 - Semantic matches need the same words in the same order
@@ -878,9 +878,7 @@ A cache hit is not charged and has no `x-agentcc-cost` header (it is absent, not
 | Exact    | `gcs`        | Google Cloud Storage | archival                                                                                                                        |
 | Exact    | `azure-blob` | Azure Blob           | archival                                                                                                                        |
 | Semantic | `memory`     | in-process           | prototyping                                                                                                                     |
-| Semantic | `pinecone`   | managed vector       |                                                                                                                                 |
-| Semantic | `qdrant`     | self-hosted vector   |                                                                                                                                 |
-| Semantic | `weaviate`   | self-hosted vector   |                                                                                                                                 |
+| Semantic | `trajectdb`  | TrajectDB            |                                                                                                                                 |
 
 Set per gateway: the default TTL and the maximum entries of the exact tier, and the semantic tier's backend and vector dimensions.
 
@@ -1250,11 +1248,11 @@ cache:
     address: "redis:6379"
   semantic: # self-hosted tier, for each org that turns on its own cache.semantic.enabled
     enabled: true
-    backend: qdrant
+    backend: trajectdb
     threshold: 0.85
-    qdrant:
-      url: "http://qdrant:6333"
-      collection: "agentcc-cache"
+    trajectdb:
+      url: "http://trajectdb:4318"
+      table: "agentcc_semantic_cache"
 
 guardrails:
   enabled: true

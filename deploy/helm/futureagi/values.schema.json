@@ -856,6 +856,24 @@
           "type": "string",
           "description": "Key of the token-signing secret in existingSecret. It may be missing: SQL Workbench then cannot run queries."
         },
+        "caCert": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "configMap": {
+              "type": "string",
+              "description": "ConfigMap holding the CA as PEM. Use `configMap` or `secret`, not both. Both empty: a bundled server's own TLS Secret (`trajectdb.bundled.tls.caKey`), else `global.caBundle`, else the public CAs."
+            },
+            "secret": {
+              "type": "string",
+              "description": "Secret holding the CA as PEM."
+            },
+            "key": {
+              "type": "string",
+              "description": "Key of the CA in the ConfigMap or Secret."
+            }
+          }
+        },
         "external": {
           "type": "object",
           "additionalProperties": false,
@@ -878,7 +896,7 @@
             },
             "tls": {
               "type": "boolean",
-              "description": "Use HTTPS for the external TrajectDB endpoint."
+              "description": "Use HTTPS for the external TrajectDB endpoint. A certificate of a private CA needs `trajectdb.caCert` or `global.caBundle`."
             }
           }
         },
@@ -922,7 +940,47 @@
             },
             "tls": {
               "type": "object",
-              "description": "Optional TLS and API-key authentication for the bundled server."
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Enable TLS on the bundled server."
+                },
+                "existingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret containing the server certificate, key and CA."
+                },
+                "certKey": {
+                  "type": "string",
+                  "description": "Key in tls.existingSecret containing the server certificate."
+                },
+                "keyKey": {
+                  "type": "string",
+                  "description": "Key in tls.existingSecret containing the server private key."
+                },
+                "clientAuth": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean",
+                      "description": "Require a client certificate when the bundled server uses TLS."
+                    },
+                    "existingSecret": {
+                      "type": "string",
+                      "description": "Existing Secret containing the CA that signs TrajectDB client certificates."
+                    },
+                    "caKey": {
+                      "type": "string",
+                      "description": "Key in clientAuth.existingSecret containing the CA PEM."
+                    }
+                  }
+                },
+                "caKey": {
+                  "type": "string",
+                  "description": "Key in tls.existingSecret containing the server CA."
+                }
+              }
             },
             "auth": {
               "type": "object",

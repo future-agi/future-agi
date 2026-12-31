@@ -26,17 +26,48 @@ services:
     profiles: [isolated-trajectdb]
     image: ghcr.io/future-agi/trajectdb:v1.14.2
     container_name: ${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}
-    command: ["serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "2048"]
+    command: ["serve", "--data", "/data", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}"]
     environment:
       TRAJECTDB_ALLOWED_HOSTS: "${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb},localhost,127.0.0.1"
     ports: ["127.0.0.1:${SLOT_TRAJECTDB_PORT:?SLOT_TRAJECTDB_PORT is required}:4318"]
     volumes: ["slot-trajectdb-data:/data"]
     networks: [slots]
     healthcheck:
-      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz"]
+      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 10s
       timeout: 5s
       retries: 15
+    restart: unless-stopped
+
+  isolated-trajectdb-reconcile:
+    profiles: [isolated-trajectdb]
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        while true; do
+          if [ ! -e /data/lww_unreconciled ]; then
+            sleep 5
+            continue
+          fi
+          until trajectdb healthcheck --url http://${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}:4318/healthz; do sleep 2; done
+          if [ -n "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
+            trajectdb query --timeout-secs 1800 --url http://${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}:4318 --api-key "$$TRAJECTDB_RECONCILE_API_KEY" --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          else
+            trajectdb query --timeout-secs 1800 --url http://${SLOT_ISOLATED_TRAJECTDB_NAME:-futureagi-slot-${SLOT_ID:?SLOT_ID is required}-trajectdb}:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          fi
+          while [ -e /data/lww_unreconciled ]; do
+            sleep 5
+          done
+        done
+    environment:
+      TRAJECTDB_RECONCILE_API_KEY: ${TRAJECTDB_RECONCILE_API_KEY:-}
+    volumes: ["slot-trajectdb-data:/data"]
+    networks: [slots]
+    depends_on:
+      isolated-trajectdb:
+        condition: service_started
     restart: unless-stopped
 
   isolated-redis:

@@ -71,7 +71,7 @@ services:
   # The base file publishes it on ${TRAJECTDB_PORT}, 24318 in this stack, and
   # starts it with --allow-insecure-bind (plain HTTP on the Compose network).
   trajectdb:
-    # Seatbelt on 16GB CI runners: above the server's own 2048 MB query limit.
+    # Seatbelt on 16GB CI runners: above the server's own 512 MB query limit.
     mem_limit: 3g
     healthcheck:
       interval: 5s

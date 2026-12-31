@@ -403,6 +403,33 @@ func TestSharedEnvironmentLimitsAndScopeEdges(t *testing.T) {
 	}
 }
 
+func TestExtractSkipsInternalTrajectDBMarksWithoutGaps(t *testing.T) {
+	span := testSpan()
+	span.Row["attrs_string"] = map[string]string{
+		"fi.is_root": "1",
+		"fi.tags":    `["prod"]`,
+		"FI.IS_ROOT": "0",
+		"env":        "staging",
+	}
+	batch, report, err := Extract(span, DefaultLimits())
+	if err != nil {
+		t.Fatalf("Extract failed: %v", err)
+	}
+	if !report.Complete {
+		t.Fatalf("internal marks must not record gaps: %+v", report)
+	}
+	for _, k := range batch.Keys {
+		if strings.EqualFold(k.AttributeKey, "fi.is_root") || strings.EqualFold(k.AttributeKey, "fi.tags") {
+			t.Fatalf("internal mark leaked into observed keys: %+v", k)
+		}
+	}
+	for _, v := range batch.Values {
+		if strings.EqualFold(v.AttributeKey, "fi.is_root") || strings.EqualFold(v.AttributeKey, "fi.tags") {
+			t.Fatalf("internal mark leaked into observed values: %+v", v)
+		}
+	}
+}
+
 func TestSpoolDiscardsOnlyInterruptedTemporaryFiles(t *testing.T) {
 	directory := filepath.Join(t.TempDir(), "new", "nested", "spool")
 	w, err := NewWriter(SpoolConfig{Directory: directory}, DefaultLimits())

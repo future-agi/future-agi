@@ -171,14 +171,15 @@ def test_servers_are_bounded_probed_and_off_the_collector_port(name, key, servic
     production = name == PRODUCTION
     assert option(command, "--data") == "/data"
     assert option(command, "--bind") == "0.0.0.0:4318"
-    assert option(command, "--max-query-memory-mb") == ("4096" if production else "2048")
+    assert option(command, "--max-query-memory-mb") == "${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}"
     # Plain HTTP on a container network needs the flag; production has TLS instead.
     assert ("--allow-insecure-bind" in command) is not production
     assert ("--tls-cert" in command) is production
     if production:
         return
     assert service["healthcheck"]["test"] == [
-        "CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/readyz",
+        "CMD-SHELL",
+        "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz",
     ]
     # The test stacks start empty every time.
     if key != "test-trajectdb":
@@ -350,8 +351,13 @@ def test_production_speaks_tls_to_every_client():
         assert mount["source"] == f"{TLS_DIR}/{name}"
         assert mount["read_only"] is True
     # The image's health listener, plain HTTP inside the container and not published.
-    assert server["healthcheck"]["test"][-1] == "http://127.0.0.1:8081/readyz"
+    assert server["healthcheck"]["test"] == [
+        "CMD-SHELL",
+        "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz",
+    ]
+    assert option(server["command"], "--health-bind") == "0.0.0.0:8081"
     assert [port["target"] for port in server["ports"]] == [4318]
+    assert len(server["ports"]) == 1
 
     seen = set()
     for name, service in services.items():

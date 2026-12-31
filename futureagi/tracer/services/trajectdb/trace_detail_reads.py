@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 import structlog
 
@@ -240,17 +240,80 @@ def _read_evals(
     return evals
 
 
+class UnstampedScores(NamedTuple):
+    """Whose scores without a project may be shown: those of this organization.
+    ``project_ids`` are all its projects, since a score is shown only when one
+    of them alone holds what was scored."""
+
+    organization_id: str
+    project_ids: tuple[str, ...]
+
+
+def _read_unstamped_annotations(
+    reader: TrajectDbSpanReader,
+    project_id: str,
+    trace_id: str,
+    span_ids: set[str],
+    label_ids: list[str] | None,
+    scope: UnstampedScores,
+) -> list[tuple[Any, ...]]:
+    """The trace's scores that name no project, as ``_read_annotations`` reads
+    them. The rule is that of the trace list (``trace_view_helpers``): of the
+    organization's projects this one alone holds the span."""
+    params: dict[str, Any] = {
+        "organization_id": scope.organization_id,
+        "trace_id": trace_id,
+        "span_ids": sorted(span_ids),
+    }
+    labels = ""
+    if label_ids is not None:
+        labels = "AND label_id IN {label_ids:Array(String)} "
+        params["label_ids"] = label_ids
+    rows = reader.query(
+        "SELECT observation_span_id, label_id, value, id, ifNull(trace_id, '') "  # noqa: S608
+        f"FROM {SCORE_TABLE} WHERE ifNull(tracer_project_id, '') = '' "
+        "AND organization_id = {organization_id:String} "
+        "AND observation_span_id IN {span_ids:Array(String)} "
+        f"AND ifNull(trace_id, '') IN ('', {{trace_id:String}}) {labels}"
+        f"AND {_NOT_DELETED} LIMIT {_MAX_ANNOTATION_ROWS + 1}",
+        params,
+    )
+    if not rows:
+        return []
+    holders: dict[str, set[tuple[str, str]]] = {}
+    for project, trace, span in reader.query(
+        "SELECT project_id, trace_id, span_id FROM spans "
+        "WHERE project_id IN {project_ids:Array(String)} AND is_deleted = 0 "
+        "AND span_id IN {span_ids:Array(String)}",
+        {
+            "project_ids": list(scope.project_ids),
+            "span_ids": sorted({row[0] for row in rows}),
+        },
+    ):
+        holders.setdefault(span, set()).add((project, trace))
+    return [
+        row[:4]
+        for row in rows
+        if {p for p, trace in holders.get(row[0], ()) if row[4] in ("", trace)}
+        == {project_id}
+    ]
+
+
 def _read_annotations(
     reader: TrajectDbSpanReader,
     project_id: str,
     trace_id: str,
     span_ids: set[str],
     label_ids: list[str] | None,
+    unstamped: UnstampedScores | None = None,
 ) -> list[dict[str, Any]]:
-    """``{span_id, label_id, value}`` of the trace's scores, by span and label."""
+    """``{span_id, label_id, value}`` of the trace's scores, by span and label.
+    One that names no project is shown only with ``unstamped``."""
+    if label_ids is not None and len(label_ids) > MAX_TRACE_DETAIL_ANNOTATION_LABELS:
+        label_ids = None
     params: dict[str, Any] = {"project_id": project_id, "trace_id": trace_id}
     labels = ""
-    if label_ids is not None and len(label_ids) <= MAX_TRACE_DETAIL_ANNOTATION_LABELS:
+    if label_ids is not None:
         labels = "AND label_id IN {label_ids:Array(String)} "
         params["label_ids"] = label_ids
     rows = reader.query(
@@ -260,6 +323,10 @@ def _read_annotations(
         f"AND {_NOT_DELETED} LIMIT {_MAX_ANNOTATION_ROWS + 1}",
         params,
     )
+    if unstamped is not None and span_ids:
+        rows += _read_unstamped_annotations(
+            reader, project_id, trace_id, span_ids, label_ids, unstamped
+        )
     if len(rows) > _MAX_ANNOTATION_ROWS:
         raise TraceDetailReadUnavailable("annotation_limit_exceeded")
     rows = sorted(
@@ -281,6 +348,7 @@ def read_trace_detail(
     annotation_label_ids_resolver: (
         Callable[[str], Iterable[str] | None] | None
     ) = None,
+    unstamped_scores_resolver: Callable[[str], UnstampedScores | None] | None = None,
     include_annotations: bool = True,
     deadline_ms: int = TRACE_DETAIL_DEADLINE_MS,
 ) -> TraceDetailRead:
@@ -289,7 +357,8 @@ def read_trace_detail(
 
     The resolvers get that project's id and return the eval configs and the
     labels it may show. Without an eval resolver no eval is read; a label
-    resolver that returns None allows every label.
+    resolver that returns None allows every label. ``unstamped_scores_resolver``
+    says whose scores that name no project are shown; without it none are.
     """
     scope = detail_scope(project_ids)
     if scope.empty:
@@ -301,6 +370,7 @@ def read_trace_detail(
         str(trace_id),
         eval_config_ids_resolver,
         annotation_label_ids_resolver,
+        unstamped_scores_resolver,
         include_annotations,
     )
 
@@ -311,6 +381,7 @@ def _read_detail(
     trace_id: str,
     eval_config_ids_resolver: Callable[[str], Iterable[str]] | None,
     annotation_label_ids_resolver: Callable[[str], Iterable[str] | None] | None,
+    unstamped_scores_resolver: Callable[[str], UnstampedScores | None] | None,
     include_annotations: bool,
 ) -> TraceDetailRead:
     from tracer.services.simulation_recordings import recording_resource_marks
@@ -351,8 +422,13 @@ def _read_detail(
         labels = None if allowed is None else _unique(allowed)
         if labels is None or labels:
             with _optional("annotations", unavailable, trace_id):
+                unstamped = (
+                    unstamped_scores_resolver(project_id)
+                    if unstamped_scores_resolver
+                    else None
+                )
                 annotations = _read_annotations(
-                    reader, project_id, trace_id, span_ids, labels
+                    reader, project_id, trace_id, span_ids, labels, unstamped
                 )
     deadline = reader.deadline
     return TraceDetailRead(
@@ -403,6 +479,7 @@ def read_span_detail(
     annotation_label_ids_resolver: (
         Callable[[str], Iterable[str] | None] | None
     ) = None,
+    unstamped_scores_resolver: Callable[[str], UnstampedScores | None] | None = None,
     include_annotations: bool = True,
     deadline_ms: int = TRACE_DETAIL_DEADLINE_MS,
 ) -> TraceDetailRead:
@@ -425,6 +502,7 @@ def read_span_detail(
         held["trace_id"],
         eval_config_ids_resolver,
         annotation_label_ids_resolver,
+        unstamped_scores_resolver,
         include_annotations,
     )
 
@@ -568,6 +646,7 @@ __all__ = [
     "TraceDetailNotFound",
     "TraceDetailRead",
     "TraceDetailReadUnavailable",
+    "UnstampedScores",
     "detail_row",
     "detail_scope",
     "read_saved_tags",

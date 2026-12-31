@@ -341,5 +341,3 @@ class TestSearchScanIssuesPrevalence:
             "searched_traces": 0,
             "has_more": False,
         }
-
-

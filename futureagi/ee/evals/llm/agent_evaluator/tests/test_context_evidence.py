@@ -572,7 +572,9 @@ def test_failed_trace_read_is_reported_missing_then_recovers(monkeypatch, settin
         TimeoutError("synthetic"),
         BoundedSpanList(spans=rows, total=len(rows)),
     ]
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", lambda: reader
+    )
     flags = {"run_config": {"data_injection": {"trace_context": True}}}
 
     with eval_context_cache():

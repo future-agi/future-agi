@@ -20,7 +20,11 @@ candidates, and ``read_evidence`` runs it.
    statement selects the spans that may name something, by the keys they have
    and the words in their JSON, and returns only the fields a name can be in.
    What they name is decided by the one link resolver of every surface
-   (``simulation_recordings.span_call_links``), never by the SQL.
+   (``simulation_recordings.span_call_links``), never by the SQL. Spans that
+   only mention a simulation are all returned: ``EVIDENCE_CAP`` bounds what a
+   trace names, not how many texts it holds.
+5. The last statement also lists the traces the page's sessions have by then.
+   A session whose traces changed after the probe is served in strict mode.
 
 Nothing here answers "names nothing" for want of an answer. Every trace asked
 for must come back counted, a page session without a trace has no verdict, and
@@ -91,6 +95,11 @@ _FIELDS = (*_LINKS, *recordings.PROVIDER_CALL_ID_KEYS, _NESTED)
 # escaped. They only select what the resolver reads.
 _WORDS = (*(key.rsplit(".", 1)[-1] for key in _LINKS), "simulator", "simulation")
 _WINDOW = "window_start_ns", "window_end_ns"
+# The spans that name one of the page's sessions in the discovery window.
+_NAMED_SPANS = (
+    "project_id IN {ev_projects:Array(String)} AND is_deleted = 0 "
+    f"AND session_id IN {{ev_names:Array(String)}} AND {WINDOW_BOUNDS}"
+)
 
 
 def session_evidence_key(value: Any) -> str:
@@ -187,6 +196,8 @@ def _candidate_sql() -> str:
 
 
 _NO_TEXTS = "CAST([] AS Array(String))"
+# The JSON texts of a value that is not there.
+_NO_VALUE = ("", "null")
 
 
 def _evidence_columns() -> tuple[dict[str, str], dict[str, str]]:
@@ -229,7 +240,7 @@ def _evidence_columns() -> tuple[dict[str, str], dict[str, str]]:
 
 def _decoded(raw: Any) -> Any:
     """The value of a raw JSON text, ``None`` for none."""
-    if raw in (None, "", "null"):
+    if raw is None or raw in _NO_VALUE:
         return None
     try:
         return json.loads(raw)
@@ -327,8 +338,7 @@ class SessionTraceEvidenceQuery:
         FROM (
             SELECT DISTINCT project_id, trace_id, session_id AS session
             FROM spans
-            WHERE project_id IN {{ev_projects:Array(String)}} AND is_deleted = 0
-              AND session_id IN {{ev_names:Array(String)}} AND {WINDOW_BOUNDS}
+            WHERE {_NAMED_SPANS}
         ) AS named
         INNER JOIN (
             SELECT project_id, trace_id, count() AS span_rows
@@ -342,15 +352,49 @@ class SessionTraceEvidenceQuery:
         """  # noqa: S608 - fragments built in code; values are bound
         return sql, {**self._params, "ev_names": list(names)}
 
-    def evidence(self, keys: Sequence[TraceKey]) -> Statement:
+    def evidence(
+        self, keys: Sequence[TraceKey], names: Iterable[str] = ()
+    ) -> Statement:
         """Two kinds of row (``ev_part``) of the traces ``keys``: one 'trace'
-        row each, which says it was read, and its distinct candidate spans, at
-        most ``EVIDENCE_CAP`` and one more."""
+        row each, which says it was read, and its distinct candidate spans.
+
+        Of the candidates that differ only in their first link, the value of
+        ``_LINKS[0]``, at most ``EVIDENCE_CAP`` and one more are returned.
+        Every other candidate is, so a cut always leaves more than
+        ``EVIDENCE_CAP`` first links, which ``_decide`` withholds. With
+        ``names``, one 'session' row more for each session id of ``names`` and
+        project: ``ev_traces``, the traces that name it in the window."""
         scope = (
             "project_id IN {ev_key_projects:Array(String)} "
             "AND trace_id IN {ev_key_traces:Array(String)} AND is_deleted = 0"
         )
         columns, blanks = _evidence_columns()
+        # A LIMIT BY on an arm of the UNION would cut the whole of it, so it
+        # stays inside the arm's own subquery.
+        alike = ", ".join(
+            [
+                "ev_project_id",
+                "ev_trace_id",
+                f"indexOf({_array(_NO_VALUE)}, ev_values[1]) > 0",
+                "arraySlice(ev_values, 2)",
+                *(name for name in columns if name != "ev_values"),
+            ]
+        )
+        params: dict[str, Any] = {
+            "ev_key_projects": sorted({project for project, _ in keys}),
+            "ev_key_traces": list(dict.fromkeys(trace for _, trace in keys)),
+        }
+        no_session = listing = ""
+        if names := list(names):
+            params |= {**self._params, "ev_names": names}
+            no_session = f", '' AS ev_session, {_NO_TEXTS} AS ev_traces"
+            listing = f"""
+            UNION ALL
+            SELECT 'session' AS ev_part, project_id AS ev_project_id,
+                '' AS ev_trace_id, {", ".join(f"{v} AS {n}" for n, v in blanks.items())},
+                session_id AS ev_session, groupUniqArray(trace_id) AS ev_traces
+            FROM spans WHERE {_NAMED_SPANS}
+            GROUP BY project_id, session_id"""  # noqa: S608 - as below
 
         def listed(values: Mapping[str, str]) -> str:
             return ",\n                ".join(
@@ -360,24 +404,24 @@ class SessionTraceEvidenceQuery:
         sql = f"""
         SELECT * FROM (
             SELECT 'trace' AS ev_part, project_id AS ev_project_id,
-                trace_id AS ev_trace_id, {listed(blanks)}
+                trace_id AS ev_trace_id, {listed(blanks)}{no_session}
             FROM spans WHERE {scope}
             GROUP BY project_id, trace_id
             UNION ALL
             SELECT 'span' AS ev_part, ev_project_id, ev_trace_id,
-                {", ".join(columns)}
+                {", ".join(columns)}{no_session}
             FROM (
-                SELECT DISTINCT project_id AS ev_project_id, trace_id AS ev_trace_id,
+                SELECT * FROM (
+                    SELECT DISTINCT project_id AS ev_project_id,
+                    trace_id AS ev_trace_id,
                 {listed(columns)}
-                FROM spans WHERE {scope} AND {_candidate_sql()}
-                LIMIT {recordings.EVIDENCE_CAP + 1} BY ev_project_id, ev_trace_id
-            ) AS candidates
+                    FROM spans WHERE {scope} AND {_candidate_sql()}
+                ) AS found
+                LIMIT {recordings.EVIDENCE_CAP + 1} BY {alike}
+            ) AS candidates{listing}
         ) AS parts
         """  # noqa: S608 - fragments built in code; values are bound
-        return sql, {
-            "ev_key_projects": sorted({project for project, _ in keys}),
-            "ev_key_traces": list(dict.fromkeys(trace for _, trace in keys)),
-        }
+        return sql, params
 
     # --- The read ------------------------------------------------------------
 
@@ -420,11 +464,16 @@ class SessionTraceEvidenceQuery:
         keys = sorted({key for found in kept.values() for key in found})
         elements: dict[TraceKey, tuple[SpanEvidence, ...]] = {}
         strict: dict[TraceKey, str] = {}
+        # The traces each session has when the last trace is read.
+        latest: dict[str, set[TraceKey]] = {}
         for start in range(0, len(keys), INDEXED_IDS):
             part = keys[start : start + INDEXED_IDS]
-            rows = run(self.evidence(part))
+            last = start + INDEXED_IDS >= len(keys)
+            rows = run(self.evidence(part, names if last else ()))
             if rows is not None:
                 _decide(rows, part, elements, strict)
+                if last:
+                    latest = self._listed(rows, names)
                 continue
             for key in part:
                 rows = run(self.evidence([key]))
@@ -432,11 +481,31 @@ class SessionTraceEvidenceQuery:
                     strict[key] = STRICT_CAP_OVERRUN
                 else:
                     _decide(rows, [key], elements, strict)
+            if last:
+                # Its listing was lost with it: ask the probe once more.
+                probed = run(self.probe(names))
+                if probed is None or len(probed) > MAX_PAGE_TRACES:
+                    return TraceEvidence(strict_sessions=frozenset(self._sessions))
+                latest = {
+                    session: set(sizes)
+                    for session, sizes in self._traces(probed, names).items()
+                }
+        # A trace that joined a session after the first probe was not read. One
+        # that is gone is no reason to trust the list, so it counts as well.
+        changed = {
+            session for session, found in kept.items() if latest[session] != found
+        }
+        if changed:
+            logger.info("session_evidence_traces_changed", sessions=len(changed))
         return TraceEvidence(
             elements=elements,
             strict=strict,
-            session_traces=kept,
-            strict_sessions=frozenset(strict_sessions),
+            session_traces={
+                session: found
+                for session, found in kept.items()
+                if session not in changed
+            },
+            strict_sessions=frozenset(strict_sessions | changed),
         )
 
     def _names(self, remapped: Iterable[Mapping[str, Any]] | None) -> dict[str, str]:
@@ -472,6 +541,21 @@ class SessionTraceEvidenceQuery:
             raise TraceEvidenceUnavailable("session evidence row missing")
         return traces
 
+    def _listed(
+        self, rows: Iterable[Mapping[str, Any]], names: Mapping[str, str]
+    ) -> dict[str, set[TraceKey]]:
+        """The traces of each page session, by the 'session' rows of ``rows``."""
+        traces: dict[str, set[TraceKey]] = {one: set() for one in self._sessions}
+        for row in rows:
+            if row["ev_part"] != "session":
+                continue
+            session = names[str(row["ev_session"])]
+            for trace in row["ev_traces"]:
+                key = trace_evidence_key(row["ev_project_id"], trace)
+                if (key[0], session) in self._pairs:
+                    traces[session].add(key)
+        return traces
+
 
 def _set_aside(traces: Mapping[str, Mapping[TraceKey, int]]) -> set[str]:
     """The sessions served in strict mode by the size rules: each whose
@@ -502,7 +586,9 @@ def _decide(
     elements: dict[TraceKey, tuple[SpanEvidence, ...]],
     strict: dict[TraceKey, str],
 ) -> None:
-    """Enter what each of ``keys`` names, or that it names too much to hold."""
+    """Enter what each of ``keys`` names, or that it names too much to hold: more
+    than ``EVIDENCE_CAP`` things, or first links, where the statement may have
+    left some out."""
     wanted = set(keys)
     read: set[TraceKey] = set()
     spans: dict[TraceKey, list[Mapping[str, Any]]] = {}
@@ -520,13 +606,16 @@ def _decide(
         raise TraceEvidenceUnavailable("trace evidence row missing")
     for key in keys:
         found = spans.get(key, ())
-        if len(found) > recordings.EVIDENCE_CAP:
+        first_links = {row["ev_values"][0] for row in found}.difference(_NO_VALUE)
+        named = {
+            one: None
+            for one in map(span_evidence, found)
+            if one.links or one.provider_call_id or one.origin
+        }
+        if max(len(first_links), len(named)) > recordings.EVIDENCE_CAP:
             strict[key] = STRICT_OVERFLOW
-            continue
-        named = dict.fromkeys(map(span_evidence, found))
-        elements[key] = tuple(
-            one for one in named if one.links or one.provider_call_id or one.origin
-        )
+        else:
+            elements[key] = tuple(named)
 
 
 def session_trace_evidence_query(

@@ -2,7 +2,6 @@
 from __future__ import annotations
 import hashlib, os, pathlib, re, ssl, urllib.error, urllib.request
 from typing import Iterable
-from .journal import EXIT_ERROR
 DEFAULT_SCHEMA_DIR = pathlib.Path(__file__).parents[3] / "futureagi" / "tracer" / "services" / "trajectdb" / "schema"
 def split_sql(text: str) -> list[str]:
     out=[]; buf=[]; quote=None; line=False; block=False; i=0

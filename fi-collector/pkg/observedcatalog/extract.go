@@ -88,6 +88,9 @@ func Extract(span ScopedSpan, limits Limits) (Batch, Report, error) {
 			gaps[attributecatalog.GapInvalidAttributeKey] = true
 			return true
 		}
+		if strings.EqualFold(key, "fi.is_root") || strings.EqualFold(key, "fi.tags") {
+			return true
+		}
 		if len(key) > MaxKeyBytes {
 			gaps["key_too_large"] = true
 			return true

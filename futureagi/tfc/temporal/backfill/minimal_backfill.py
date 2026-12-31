@@ -352,7 +352,9 @@ def _is_retryable(exc: Exception) -> bool:
     }
 
 
-def _span_call_id(attrs: dict[str, str], extra_call_id: str | None = None) -> str | None:
+def _span_call_id(
+    attrs: dict[str, str], extra_call_id: str | None = None
+) -> str | None:
     """Resolve Vapi call identity from current and historical span attribute names."""
     value = (
         attrs.get("vapi.call_id")
@@ -1017,9 +1019,7 @@ def _pending_sql() -> str:
         for key in keys
     ]
     texts.append("ifNull(attributes_extra, '')")
-    return (
-        "(" + " OR ".join(f"multiSearchAny({t}, {markers}) > 0" for t in texts) + ")"
-    )
+    return "(" + " OR ".join(f"multiSearchAny({t}, {markers}) > 0" for t in texts) + ")"
 
 
 def _day_text(day: int) -> str:
@@ -1238,9 +1238,7 @@ def vapi_observability_backfill_batch(inp: VapiBackfillInput) -> VapiBackfillRes
                     # Drop recording bytes immediately — never hold batch audio in RAM.
                     audio = None
                 replacements[old] = new
-                patch.update(
-                    {name: new for name in keys if attrs.get(name) == old}
-                )
+                patch.update({name: new for name in keys if attrs.get(name) == old})
                 out.changed += 1
             except Exception as exc:
                 if _is_retryable(exc):

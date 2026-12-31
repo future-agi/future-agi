@@ -5,8 +5,8 @@ and only a preview in ``spans.input`` and ``spans.output``
 (``payload_encoding = 'items_v1'``). TrajectDB has no such split, so the
 migration joins them again: each side is the envelope's literal gaps with the
 item contents in slot order, and must match the checksum the collector stored.
-A side that cannot be rebuilt stops the run, since its preview would pass for
-the content.
+A span with a side that cannot be rebuilt is never copied, since its preview
+would pass for the content.
 """
 
 from __future__ import annotations
@@ -83,7 +83,10 @@ def _restore_promoted(row: dict[str, Any], pointer: bool) -> None:
     if isinstance(extra, str):
         if "__fi_promoted_" not in extra:
             return
-        values = json.loads(extra)
+        try:
+            values = json.loads(extra)
+        except ValueError:
+            raise ContentError("attributes_extra is not JSON") from None
     if not isinstance(values, Mapping):
         return
     values = dict(values)
@@ -104,45 +107,66 @@ def _restore_promoted(row: dict[str, Any], pointer: bool) -> None:
 def with_full_content(
     rows: Iterable[Mapping[str, Any]],
     fetch: Callable[[str, set[tuple[str, str]]], Mapping[tuple[str, str], str]],
+    bad: Callable[[Mapping[str, Any], Exception], None] | None = None,
 ) -> list[dict[str, Any]]:
     """``rows`` with their whole input and output, and no pointer to items.
 
-    ``fetch(project, {(scope, hash)})`` gives the contents of items.
+    ``fetch(project, {(scope, hash)})`` gives the contents of items. A row that
+    cannot be rebuilt goes to ``bad(row, why)`` and is not in the result;
+    without ``bad`` it stops the run. An error of ``fetch`` always does.
     """
-    rows = [dict(row) for row in rows]
-    pointers: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    given = list(rows)
+    whole: list[dict[str, Any] | None] = [dict(row) for row in given]
+    pointers: list[tuple[int, dict[str, Any]]] = []
     wanted: dict[str, set[tuple[str, str]]] = {}
-    for row in rows:
-        encoding = row.get("payload_encoding")
-        if encoding in _INLINE:
-            if row.get("payload_envelope"):
-                raise ContentError(f"span {row.get('id')} is inline and has an envelope")
-            _restore_promoted(row, pointer=False)
-            continue
+
+    def rebuild(at: int, step: Callable[[dict[str, Any]], Any]) -> Any:
         try:
+            return step(whole[at])
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            error = ContentError(f"span {given[at].get('id')}: {exc}")
+            if bad is None:
+                raise error from None
+            whole[at] = None
+            bad(given[at], error)
+            return None
+
+    def first(row: dict[str, Any]) -> dict[str, Any] | None:
+        encoding = row.get("payload_encoding")
+        if encoding not in _INLINE:
             if encoding != ITEMS_ENCODING:
-                raise ContentError(f"unknown payload encoding {encoding!r}")
-            sides = _sides(row)
-        except ContentError as exc:
-            raise ContentError(f"span {row.get('id')}: {exc}") from None
-        pointers.append((row, sides))
-        for _, refs in sides.values():
-            wanted.setdefault(str(row["project_id"]), set()).update(refs)
+                raise ContentError("unknown payload encoding")
+            return _sides(row)
+        if row.get("payload_envelope"):
+            raise ContentError("it is inline and has an envelope")
+        _restore_promoted(row, pointer=False)
+        return None
+
+    for at in range(len(whole)):
+        if (sides := rebuild(at, first)) is not None:
+            pointers.append((at, sides))
+            for _, refs in sides.values():
+                wanted.setdefault(str(given[at]["project_id"]), set()).update(refs)
     items = {project: fetch(project, refs) for project, refs in wanted.items() if refs}
-    for row, sides in pointers:
-        contents = items.get(str(row["project_id"]), {})
-        for column, (side, refs) in sides.items():
-            if missing := [ref for ref in refs if ref not in contents]:
-                raise ContentError(f"span {row.get('id')}: {len(missing)} items of its {column} are gone")
-            text = side["g"][0] + "".join(contents[ref] + gap for ref, gap in zip(refs, side["g"][1:]))
-            if hashlib.sha256(text.encode()).digest()[:16].hex() != side.get("x"):
-                raise ContentError(f"span {row.get('id')}: its {column} does not match its checksum")
-            row[column] = text
-        _restore_promoted(row, pointer=True)
-    for row in rows:
+    for at, sides in pointers:
+        contents = items.get(str(given[at]["project_id"]), {})
+        rebuild(at, lambda row, sides=sides, contents=contents: _join(row, sides, contents))
+    result = [row for row in whole if row is not None]
+    for row in result:
         for name in _POINTERS:
             row.pop(name, None)
-    return rows
+    return result
+
+
+def _join(row: dict[str, Any], sides: Mapping[str, Any], contents: Mapping[tuple[str, str], str]) -> None:
+    for column, (side, refs) in sides.items():
+        if missing := [ref for ref in refs if ref not in contents]:
+            raise ContentError(f"{len(missing)} items of its {column} are gone")
+        text = side["g"][0] + "".join(contents[ref] + gap for ref, gap in zip(refs, side["g"][1:]))
+        if hashlib.sha256(text.encode()).digest()[:16].hex() != side.get("x"):
+            raise ContentError(f"its {column} does not match its checksum")
+        row[column] = text
+    _restore_promoted(row, pointer=True)
 
 
 def item_reader(source: ClickHouseSource) -> Callable[[str, set[tuple[str, str]]], dict[tuple[str, str], str]]:
@@ -154,7 +178,8 @@ def item_reader(source: ClickHouseSource) -> Callable[[str, set[tuple[str, str]]
             asked = set(part)
             for row in source.query(
                 "SELECT scope_id, toString(item_hash) AS item_hash, content FROM trajectory_items FINAL"
-                f" WHERE project_id = {sql_text(project)} AND scope_id IN ({scopes}) AND item_hash IN ({hashes})"
+                f" WHERE project_id = {sql_text(project)} AND scope_id IN ({scopes}) AND item_hash IN ({hashes})",
+                tolerant=True,  # Such an item does not match its checksum.
             ):
                 key = (str(row["scope_id"]), str(row["item_hash"]).rstrip("\0"))
                 if key in asked:

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -134,8 +135,12 @@ func TestNamesOutliveAnOverwriteLive(t *testing.T) {
 
 func TestNamesThatCannotBeStoredAreKeptForReplay(t *testing.T) {
 	inserts, _, dir := drainNamed(t, http.StatusBadRequest)
-	if inserts[len(inserts)-1] != "spans" {
-		t.Errorf("inserts %v, want the spans stored all the same", inserts)
+	if slices.Contains(inserts, "spans") {
+		t.Errorf("inserts %v, want no spans after provenance failure", inserts)
+	}
+	spanDL, err := os.ReadFile(filepath.Join(dir, "dl.jsonl"))
+	if err != nil || !strings.Contains(string(spanDL), `"trace_id":"live"`) {
+		t.Errorf("span dead letter %q (%v), want the rejected span", spanDL, err)
 	}
 	files, _ := filepath.Glob(filepath.Join(dir, "curated_*"))
 	if len(files) != 1 {

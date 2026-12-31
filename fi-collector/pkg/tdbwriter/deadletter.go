@@ -413,15 +413,23 @@ func (w *Writer) writeDeadLetterTo(file **os.File, path string, rows []map[strin
 			return nil, errors.New("tdbwriter: dead-letter path is not a regular file")
 		}
 		// OpenFile's mode applies only on creation. Restrict the open file
-		// before appending, including when it was created by an older writer,
-		// with the startup checks: a foreign owner, a multiply-linked file or a
-		// non-regular file keeps its mode, even for a privileged collector.
-		// Losing dead-letter rows would be worse than a looser mode, so the
-		// write goes ahead and the operator is told.
+		// before appending, including when it was created by an older writer.
+		// A foreign owner, a multiply-linked file, or a non-regular file is an
+		// unsafe sink. Close it and refuse the write. In particular, never let
+		// a privileged collector append payloads to an inode that this check
+		// refused to secure.
 		if err := restrictOwnedMode(int(f.Fd()), unix.S_IFREG, 0o600); err != nil {
-			w.logger().Warn("dead-letter file mode could not be restricted to 0600; appending anyway")
+			f.Close()
+			return nil, fmt.Errorf("tdbwriter: dead-letter file failed ownership/mode validation: %w", err)
 		}
 		*file = f
+	} else if err := restrictOwnedMode(int((*file).Fd()), unix.S_IFREG, 0o600); err != nil {
+		// The inode can become unsafe after it was opened, for example when a
+		// hard link is added or ownership changes. Revalidate the descriptor
+		// before every append and discard it on failure.
+		(*file).Close()
+		*file = nil
+		return nil, fmt.Errorf("tdbwriter: dead-letter file failed ownership/mode validation: %w", err)
 	}
 
 	for i, r := range rows {

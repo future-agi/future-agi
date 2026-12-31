@@ -22,16 +22,46 @@ services:
 
   trajectdb:
     image: ghcr.io/future-agi/trajectdb:v1.14.2
-    command: ["serve", "--data", "/var/lib/trajectdb", "--bind", "0.0.0.0:4318", "--allow-insecure-bind"]
+    command: ["serve", "--data", "/var/lib/trajectdb", "--bind", "0.0.0.0:4318", "--allow-insecure-bind", "--max-query-memory-mb", "${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}"]
     ports:
       - "127.0.0.1:14318:4318"
     volumes:
       - trajectdb-data:/var/lib/trajectdb
     healthcheck:
-      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:4318/health"]
+      test: ["CMD-SHELL", "test ! -e /var/lib/trajectdb/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:4318/readyz"]
       interval: 2s
       timeout: 2s
       retries: 30
+
+  trajectdb-reconcile:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        while true; do
+          if [ ! -e /var/lib/trajectdb/lww_unreconciled ]; then
+            sleep 5
+            continue
+          fi
+          until trajectdb healthcheck --url http://trajectdb:4318/healthz; do sleep 2; done
+          if [ -n "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
+            trajectdb query --timeout-secs 1800 --url http://trajectdb:4318 --api-key "$$TRAJECTDB_RECONCILE_API_KEY" --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          else
+            trajectdb query --timeout-secs 1800 --url http://trajectdb:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          fi
+          while [ -e /var/lib/trajectdb/lww_unreconciled ]; do
+            sleep 5
+          done
+        done
+    environment:
+      TRAJECTDB_RECONCILE_API_KEY: ${TRAJECTDB_RECONCILE_API_KEY:-}
+    volumes:
+      - trajectdb-data:/var/lib/trajectdb
+    depends_on:
+      trajectdb:
+        condition: service_started
+    restart: unless-stopped
 
   fi-collector:
     build:

@@ -1,9 +1,9 @@
 """Session mapping reads only trace rows of the session's own project.
 
 A session's trace ids come from its spans, and a client can stamp any trace id
-on a span. These tests give a session in project A the id of a trace that only
-exists in another organization's project B, and check that no read on the
-mapping path returns B's trace.
+on a span. These tests give a session in project A the id of a trace that
+another organization's project B holds, and check that no read on the mapping
+path returns B's trace. Both projects' data is stored on the test's TrajectDB.
 """
 
 from datetime import timedelta
@@ -17,14 +17,16 @@ import model_hub.tasks  # noqa: F401, E402
 from accounts.models.organization import Organization  # noqa: E402
 from model_hub.models.choices import OwnerChoices  # noqa: E402
 from model_hub.models.evals_metric import EvalTemplate  # noqa: E402
-from tracer.models.observation_span import ObservationSpan  # noqa: E402
 from tracer.models.project import Project  # noqa: E402
 from tracer.models.trace import Trace  # noqa: E402
 from tracer.models.trace_session import TraceSession  # noqa: E402
+from tracer.services.trajectdb import eval_loader  # noqa: E402
 from tracer.services.trajectdb.eval_loader import (  # noqa: E402
     filter_observation_spans_by_trace,
     get_trace,
 )
+from tracer.services.trajectdb.span_reader import UnscopedSpanReadError  # noqa: E402
+from tracer.tests._tdb_seed import seed_spans, seed_traces  # noqa: E402
 from tracer.utils.eval import (  # noqa: E402
     _MISSING,
     _find_anchor_span,
@@ -33,58 +35,80 @@ from tracer.utils.eval import (  # noqa: E402
     _resolve_session_path,
 )
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
 OWN_MARKER = "own-session-trace-marker"
 OTHER_MARKER = "other-org-trace-marker"
 
 
-class _SessionReader:
-    """CH reader stand-in: the session's spans name both trace ids, and the CH
-    ``traces`` table has neither row, so CH mode falls back to Postgres."""
-
-    def __init__(self, trace_ids):
-        self.trace_ids = [str(t) for t in trace_ids]
-        self.session_calls = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def session_trace_ids(self, project_id, session_id):
-        self.session_calls.append((project_id, session_id))
-        return list(self.trace_ids)
-
-    def per_trace_root_span_start_times(self, trace_ids, project_ids=None):
-        return {}
-
-    def get_trace_row(self, trace_id, project_id=None):
-        return None
+def _span(project, trace_id, name, marker, *, session_id=None, start_time=None):
+    start = start_time or timezone.now()
+    return {
+        "id": f"span_{uuid4().hex[:16]}",
+        "project_id": str(project.id),
+        "trace_id": str(trace_id),
+        "trace_session_id": session_id and str(session_id),
+        "name": name,
+        "observation_type": "llm",
+        "input": {"q": marker},
+        "start_time": start,
+        "end_time": start + timedelta(seconds=1),
+    }
 
 
 @pytest.fixture
-def scoped(observe_project, organization, monkeypatch):
+def scoped(observe_project, organization):
+    """A session of the caller's project that names its own trace, and the id
+    of a trace only the other project holds content of."""
     other_project = Project.objects.create(
         name=f"other-org-project-{uuid4()}",
         organization=Organization.objects.create(name="Other mapping organization"),
         model_type="GenerativeLLM",
         trace_type="observe",
     )
-    own_trace = Trace.objects.create(
-        project=observe_project, name="own", input={"q": OWN_MARKER}
+    own_trace = Trace(
+        id=uuid4(), project=observe_project, name="own", input={"q": OWN_MARKER}
     )
-    other_trace = Trace.objects.create(
-        project=other_project, name="other", input={"q": OTHER_MARKER}
+    other_trace = Trace(
+        id=uuid4(), project=other_project, name="other", input={"q": OTHER_MARKER}
     )
-    reader = _SessionReader([own_trace.id, other_trace.id])
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
     session = TraceSession(
         id=uuid4(),
         project_id=observe_project.id,
         name="mapping-session",
         bookmarked=False,
+    )
+    now = timezone.now()
+    seed_traces([own_trace, other_trace])
+    seed_spans(
+        [
+            _span(
+                observe_project,
+                own_trace.id,
+                "own span",
+                OWN_MARKER,
+                session_id=session.id,
+                start_time=now - timedelta(seconds=20),
+            ),
+            # The caller's own span, stamped with the other trace's id.
+            _span(
+                observe_project,
+                other_trace.id,
+                "stamped span",
+                "stamped",
+                session_id=session.id,
+                start_time=now - timedelta(seconds=10),
+            ),
+            # The other project's span also names the caller's session.
+            _span(
+                other_project,
+                other_trace.id,
+                "other span",
+                OTHER_MARKER,
+                session_id=session.id,
+                start_time=now - timedelta(seconds=30),
+            ),
+        ]
     )
     template = EvalTemplate.no_workspace_objects.create(
         name=f"session-mapping-template-{uuid4()}",
@@ -97,30 +121,31 @@ def scoped(observe_project, organization, monkeypatch):
         "other_project": other_project,
         "own_trace": own_trace,
         "other_trace": other_trace,
-        "reader": reader,
         "session": session,
         "template": template,
     }
 
 
-def test_postgres_session_traces_skip_other_project_trace(scoped, settings):
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
-    session = scoped["session"]
+def test_session_traces_are_the_projects_own_copies(scoped):
+    session, own_project_id = scoped["session"], str(scoped["own_project"].id)
 
     traces = _resolve_session_path(session, "traces")
 
-    assert scoped["reader"].session_calls == [
-        (str(scoped["own_project"].id), str(session.id))
+    # The stamped id is a trace of the caller's project too, with what the
+    # caller's own span says, never what the other project stored under it.
+    assert [str(t.id) for t in traces] == [
+        str(scoped["own_trace"].id),
+        str(scoped["other_trace"].id),
     ]
-    assert [str(t.id) for t in traces] == [str(scoped["own_trace"].id)]
-    assert _resolve_session_path(session, "traces.1.input") is _MISSING
+    assert {str(t.project_id) for t in traces} == {own_project_id}
+    assert OTHER_MARKER not in str(_resolve_session_path(session, "traces.1.input"))
+    assert _resolve_session_path(session, "traces.2.input") is _MISSING
     transcript = _resolve_session_path(session, "transcript")
     assert OWN_MARKER in transcript
     assert OTHER_MARKER not in transcript
 
 
-def test_postgres_session_mapping_returns_nothing_from_other_project(scoped, settings):
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
+def test_session_mapping_returns_nothing_from_other_project(scoped):
     session = scoped["session"]
     template_id = scoped["template"].id
 
@@ -130,135 +155,69 @@ def test_postgres_session_mapping_returns_nothing_from_other_project(scoped, set
     assert OWN_MARKER in resolved["input"]
     assert OTHER_MARKER not in resolved["input"]
 
+    stamped = _process_session_mapping(
+        {"input": "traces.1.input"}, session, template_id
+    )
+    assert OTHER_MARKER not in str(stamped)
     with pytest.raises(ValueError, match="not found"):
-        _process_session_mapping({"input": "traces.1.input"}, session, template_id)
+        _process_session_mapping({"input": "traces.2.input"}, session, template_id)
 
 
-def test_clickhouse_fallback_get_trace_is_pinned_to_project(scoped, settings):
-    # Not forced: a CH miss falls back to Postgres, which is the read under test.
-    settings.EVAL_SPAN_READ_SOURCE = "clickhouse"
-    other_trace = scoped["other_trace"]
+def test_get_trace_is_pinned_to_project(scoped):
+    own_trace = scoped["own_trace"]
 
     with pytest.raises(Trace.DoesNotExist):
-        get_trace(str(other_trace.id), project_id=str(scoped["own_project"].id))
+        get_trace(str(own_trace.id), project_id=str(scoped["other_project"].id))
 
     # Control: the row is found in its own project.
-    in_own_project = get_trace(
-        str(other_trace.id), project_id=str(scoped["other_project"].id)
-    )
-    assert str(in_own_project.id) == str(other_trace.id)
+    found = get_trace(str(own_trace.id), project_id=str(scoped["own_project"].id))
+    assert str(found.id) == str(own_trace.id)
+    assert found.input == {"q": OWN_MARKER}
 
 
-def test_clickhouse_fallback_session_traces_skip_other_project_trace(scoped, settings):
-    settings.EVAL_SPAN_READ_SOURCE = "clickhouse"
-    session = scoped["session"]
-
-    traces = _resolve_session_path(session, "traces")
-
-    assert [str(t.id) for t in traces] == [str(scoped["own_trace"].id)]
-    transcript = _resolve_session_path(session, "transcript")
-    assert OWN_MARKER in transcript
-    assert OTHER_MARKER not in transcript
-
-
-def test_clickhouse_fallback_spans_are_pinned_to_project(scoped, settings):
-    # Not forced: the stand-in reader has no span read, so the span read falls
-    # back to Postgres, which is the read under test.
-    settings.EVAL_SPAN_READ_SOURCE = "clickhouse"
+def test_a_shared_trace_id_reads_each_projects_own_spans(scoped):
     other_trace = scoped["other_trace"]
-    ObservationSpan.objects.create(
-        id=f"span_{uuid4().hex[:16]}",
-        project=scoped["other_project"],
-        trace=other_trace,
-        name="other span",
-        observation_type="llm",
-        input={"q": OTHER_MARKER},
-    )
 
-    spans = filter_observation_spans_by_trace(
-        str(other_trace.id), project_id=str(scoped["own_project"].id)
-    )
-    assert spans == []
+    def names(project):
+        spans = filter_observation_spans_by_trace(
+            str(other_trace.id), project_id=str(project.id)
+        )
+        return [span.name for span in spans]
 
-    # Control: the span is found in its own project.
-    in_own_project = filter_observation_spans_by_trace(
-        str(other_trace.id), project_id=str(scoped["other_project"].id)
-    )
-    assert [s.name for s in in_own_project] == ["other span"]
+    assert names(scoped["own_project"]) == ["stamped span"]
+    assert names(scoped["other_project"]) == ["other span"]
 
 
-@pytest.mark.parametrize("source", ["postgres", "clickhouse"])
-def test_get_trace_without_a_project_reads_nothing(
-    scoped, settings, monkeypatch, source
-):
-    # With no project there is no read at all, ClickHouse or Postgres, even for
-    # an id that exists.
-    settings.EVAL_SPAN_READ_SOURCE = source
-
-    reader_calls = []
+@pytest.mark.parametrize("missing", [None, ""])
+def test_a_read_without_a_project_reads_nothing(scoped, monkeypatch, missing):
+    """There is no read at all, even for an id that exists."""
 
     def _no_reader():
-        # Recorded, not raised: get_trace catches reader errors and falls back.
-        reader_calls.append(True)
-        raise RuntimeError("a trace read without a project reached ClickHouse")
+        raise AssertionError("a read without a project reached TrajectDB")
 
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _no_reader)
-    for missing in (None, ""):
-        with pytest.raises(Trace.DoesNotExist):
-            get_trace(str(scoped["own_trace"].id), project_id=missing)
-    assert reader_calls == []
-
-
-def _span(project, trace, name, marker, start_time=None):
-    return ObservationSpan.objects.create(
-        id=f"span_{uuid4().hex[:16]}",
-        project=project,
-        trace=trace,
-        name=name,
-        observation_type="llm",
-        input={"q": marker},
-        start_time=start_time,
-    )
+    monkeypatch.setattr(eval_loader, "get_reader", _no_reader)
+    trace_id = str(scoped["own_trace"].id)
+    with pytest.raises(Trace.DoesNotExist):
+        get_trace(trace_id, project_id=missing)
+    with pytest.raises(UnscopedSpanReadError):
+        filter_observation_spans_by_trace(trace_id, project_id=missing)
 
 
-def test_postgres_trace_spans_skip_another_projects_span(scoped, settings):
+def test_the_anchor_span_is_the_projects_own(scoped):
     # A span stored under another project can name this project's trace id.
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
-    own_trace = scoped["own_trace"]
-    now = timezone.now()
-    _span(scoped["own_project"], own_trace, "own span", OWN_MARKER, now)
     # Earlier, so without the project filter it would sort first and anchor.
-    _span(
-        scoped["other_project"],
-        own_trace,
-        "other span",
-        OTHER_MARKER,
-        now - timedelta(seconds=5),
+    own_trace = scoped["own_trace"]
+    seed_spans(
+        [
+            _span(
+                scoped["other_project"],
+                own_trace.id,
+                "foreign span",
+                OTHER_MARKER,
+                start_time=timezone.now() - timedelta(minutes=5),
+            )
+        ]
     )
 
     assert [s.name for s in _ordered_trace_spans(own_trace)] == ["own span"]
     assert _find_anchor_span(own_trace).name == "own span"
-
-
-@pytest.mark.parametrize("source", ["postgres", "clickhouse"])
-def test_trace_span_read_without_a_project_is_refused(scoped, settings, source):
-    from tracer.services.trajectdb.span_reader import UnscopedSpanReadError
-
-    settings.EVAL_SPAN_READ_SOURCE = source
-    for missing in (None, ""):
-        with pytest.raises(UnscopedSpanReadError):
-            filter_observation_spans_by_trace(
-                str(scoped["own_trace"].id), project_id=missing
-            )
-
-
-def test_postgres_trace_span_read_is_pinned_to_project(scoped, settings):
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
-    own_trace = scoped["own_trace"]
-    _span(scoped["own_project"], own_trace, "own span", OWN_MARKER)
-    _span(scoped["other_project"], own_trace, "other span", OTHER_MARKER)
-
-    spans = filter_observation_spans_by_trace(
-        str(own_trace.id), project_id=str(scoped["own_project"].id)
-    )
-    assert [s.name for s in spans] == ["own span"]

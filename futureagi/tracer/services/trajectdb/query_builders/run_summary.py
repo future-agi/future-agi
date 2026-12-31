@@ -59,7 +59,8 @@ class RunSummaryQueryBuilder(BaseQueryBuilder):
     def build_run_summary(self) -> Statement:
         """``project_id_text``, ``runs``, ``errors``, ``latency_p50``,
         ``latency_p95``, ``last_run_at``, ``usd_span_count`` and ``usd_total``
-        per project. Read the rows with ``run_summary_rows``.
+        per project. Read the rows with ``run_summary_rows``: the server gives
+        a time as a number of nanoseconds, whatever the statement casts it to.
 
         The spans of the whole hours the window touches are read; the exact
         half-open window then applies to the root, so a trace whose earliest

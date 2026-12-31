@@ -13,10 +13,11 @@ from typing import Any
 
 from django.utils import timezone
 
+from tracer.services.public_query.service import _execute
 from tracer.services.trajectdb.query_builders.run_summary import (
     RunSummaryQueryBuilderV2,
+    run_summary_rows,
 )
-from tracer.services.public_query.service import _execute
 
 RUN_SUMMARY_WINDOWS: dict[str, timedelta] = {
     "24h": timedelta(hours=24),
@@ -97,10 +98,8 @@ def project_run_summaries(
         window_start=window.start,
         window_end=window.end,
     ).build_run_summary()
-    rows = {
-        str(row["project_id_text"]): row
-        for row in _execute(query, params, max_result_rows=len(project_ids))
-    }
+    found = _execute(query, params, max_result_rows=len(project_ids))
+    rows = {str(row["project_id_text"]): row for row in run_summary_rows(found)}
     return [
         _summary(project_id, window, rows.get(project_id)) for project_id in project_ids
     ]

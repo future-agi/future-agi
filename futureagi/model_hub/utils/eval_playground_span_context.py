@@ -279,7 +279,17 @@ def _span_gate(
 class TraceSpansUnavailable(RuntimeError):
     """The evidence read of a span's trace, or the resource mark probe that
     starts it, failed or ran out of time, or the read found no row of the
-    trace, so no verdict was reached."""
+    trace, so no verdict was reached.
+
+    ``retryable`` says whether the same request can succeed later. It is true
+    unless the caller knows better: a read that failed or timed out says
+    nothing about the trace. It is false where a read completed and holds no
+    answer for the trace.
+    """
+
+    def __init__(self, *args: object, retryable: bool = True) -> None:
+        super().__init__(*args)
+        self.retryable = retryable
 
 
 # The wall of the evidence read of one span's trace where its caller gives no
@@ -376,7 +386,7 @@ def read_trace_spans(
         return TraceSpanEvidence(strict=True)
     if key not in evidence.elements:
         # The read decided nothing of the trace: no verdict is reached.
-        raise TraceSpansUnavailable("span_limit_exceeded")
+        raise TraceSpansUnavailable("span_limit_exceeded", retryable=False)
     return TraceSpanEvidence(elements=tuple(evidence.elements[key]))
 
 
@@ -660,7 +670,7 @@ def read_trace_context_evidence(
     if key in evidence.strict:
         return TraceSpanEvidence(strict=True)
     if key not in evidence.elements:
-        raise TraceSpansUnavailable("span_limit_exceeded")
+        raise TraceSpansUnavailable("span_limit_exceeded", retryable=False)
     return TraceSpanEvidence(elements=evidence.elements[key])
 
 

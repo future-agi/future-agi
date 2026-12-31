@@ -17,16 +17,16 @@ import threading
 import time
 import uuid
 from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
-from urllib.parse import urljoin
 
 try:
     import requests
 except ImportError:  # pragma: no cover - tiny stdlib fallback for smoke tooling
+    import urllib.error
     import urllib.parse
     import urllib.request
-    import urllib.error
 
     class _Response:
         def __init__(self, raw):
@@ -106,7 +106,7 @@ _TABLE_SCHEMAS: dict[str, tuple[tuple[str, str], ...]] = {
         ("organization_id", "String"), ("eval_id", "String"),
         ("file_id", "String"), ("chunk_id", "String"), ("id", "String"),
         ("item_id", "String"), ("source_dataset_id", "String"),
-        ("chunk_text", "String"), ("vector", "Nullable(Vector(384))"),
+        ("chunk_text", "String"), ("vector", "Array(Float32)"),
         ("metadata_json", "String"), ("_version", "Int64"),
         ("is_deleted", "UInt8"),
     ),
@@ -126,6 +126,265 @@ _ORDER_KEYS = {
     "syn": "(organization_id, eval_id, file_id, chunk_id)",
     "dataset_embeddings": "(organization_id, dataset_id, cell_id)",
 }
+
+# What a row holds of the customer's content. A lookup leaves it out: TrajectDB
+# reads a selected column of every row the scope matches, whatever the LIMIT. A
+# delete row holds none of it.
+_CONTENT_DEFAULTS = {
+    "vector": [], "vector_dim": 0, "metadata_json": "{}", "chunk_text": "", "media_url": "",
+}
+
+# TrajectDB has no vector index for a table of our own, so a search reads every
+# vector in its scope. It needs about 26 bytes of query memory for each number, so
+# the scope is read in ranges of the sort key of this many numbers (some 65 MB), a
+# few at a time. One statement over 55,000 vectors of 384 fails at 512 MB.
+_SCAN_NUMBERS = 2_500_000
+# One search owns one admission slot at a time. A per-search fanout of four
+# multiplied by four concurrent searches used to make all workers wait on the
+# same four-slot semaphore until their admission deadlines expired.
+_SCAN_WORKERS = 1
+_SCAN_SAMPLES_PER_RANGE = 16
+_SEARCH_DEADLINE_SECONDS = 30.0
+_MAX_TOP_K = 10_000
+_HYDRATE_ROWS = 200
+_MEMORY_LIMIT = "Code: 241"
+
+
+def _scope_constrains_column(scope: str, column: str) -> bool:
+    return bool(
+        re.search(
+            rf"\b{re.escape(column)}\b\s*(?:=|!=|<=|>=|<|>|IN\b|NOT\s+IN\b|LIKE\b)",
+            scope,
+            re.IGNORECASE,
+        )
+    )
+
+
+def _partition_clause(bounds: tuple[tuple[str, str | None, str | None], ...]) -> tuple[str, dict[str, str]]:
+    clauses: list[str] = []
+    params: dict[str, str] = {}
+    for index, (column, low, high) in enumerate(bounds):
+        if low is not None:
+            name = f"__scan_low_{index}"
+            clauses.append(f"{column} >= {{{name}:String}}")
+            params[name] = low
+        if high is not None:
+            name = f"__scan_high_{index}"
+            clauses.append(f"{column} < {{{name}:String}}")
+            params[name] = high
+    return " AND ".join(clauses), params
+
+
+def _partition_values(
+    execute_read,
+    *,
+    table_name: str,
+    column: str,
+    scope: str,
+    params: Mapping[str, Any],
+    bounds: tuple[tuple[str, str | None, str | None], ...],
+) -> list[str]:
+    clause, bound = _partition_clause(bounds)
+    where = f"{scope} AND {clause}" if clause else scope
+    rows = execute_read(
+        f"SELECT DISTINCT {column} FROM {table_name} WHERE {where} ORDER BY {column}",
+        {**params, **bound},
+    )
+    return sorted({str(row[0]) for row in rows if row and row[0] is not None})
+
+
+def _partition_count(
+    execute_read,
+    *,
+    table_name: str,
+    scope: str,
+    params: Mapping[str, Any],
+    bounds: tuple[tuple[str, str | None, str | None], ...],
+) -> int:
+    clause, bound = _partition_clause(bounds)
+    where = f"{scope} AND {clause}" if clause else scope
+    rows = execute_read(f"SELECT count() FROM {table_name} WHERE {where}", {**params, **bound})
+    return int(rows[0][0]) if rows else 0
+
+
+def _bounded_partitions(
+    execute_read,
+    *,
+    table_name: str,
+    scope: str,
+    params: Mapping[str, Any],
+    total: int,
+    size: int,
+) -> list[tuple[tuple[str, str | None, str | None], ...]]:
+    """Build disjoint keyset ranges over every unconstrained sort column.
+
+    ``syn`` is ordered by organization, eval, file and chunk. Restricting only
+    the final chunk column is unsafe because thousands of files commonly share
+    ``chunk_id='0'``. We first split on the earliest unconstrained sort column
+    with useful cardinality, then recursively split oversized ranges on the
+    later columns. ``id`` is the final fallback when a single sort-key value
+    still contains more rows than the budget.
+    """
+    if total <= size:
+        return [()]
+    candidates = [
+        column
+        for column in _sort_columns(table_name)
+        if not _scope_constrains_column(scope, column)
+    ]
+    if not _scope_constrains_column(scope, "id"):
+        candidates.append("id")
+
+    def split(
+        bounds: tuple[tuple[str, str | None, str | None], ...],
+        remaining: list[str],
+        count: int,
+    ) -> list[tuple[tuple[str, str | None, str | None], ...]]:
+        if count <= size:
+            return [bounds]
+        for position, column in enumerate(remaining):
+            values = _partition_values(
+                execute_read,
+                table_name=table_name,
+                column=column,
+                scope=scope,
+                params=params,
+                bounds=bounds,
+            )
+            if len(values) <= 1:
+                continue
+            groups = min(len(values), max(2, (count + size - 1) // size))
+            width = max(1, (len(values) + groups - 1) // groups)
+            result: list[tuple[tuple[str, str | None, str | None], ...]] = []
+            for start in range(0, len(values), width):
+                stop = min(len(values), start + width)
+                child = bounds + ((column, values[start], values[stop] if stop < len(values) else None),)
+                child_count = _partition_count(
+                    execute_read,
+                    table_name=table_name,
+                    scope=scope,
+                    params=params,
+                    bounds=child,
+                )
+                result.extend(split(child, remaining[position + 1 :], child_count))
+            if result:
+                return result
+        # Every candidate had one value. There is no safe way to reduce this
+        # keyset further without reading the rows, so keep one range and let the
+        # memory-limit retry choose a smaller plan if the server rejects it.
+        return [bounds]
+
+    return split((), candidates, total)
+
+
+def _bounded_nearest(
+    execute_read,
+    *,
+    table_name: str,
+    key: str,
+    scope: str,
+    params: Mapping[str, Any],
+    top_k: int,
+    dim: int,
+    select: str,
+) -> list[tuple[Any, ...]]:
+    """Run a vector scan in dimension-sized ranges.
+
+    ``cosineDistance`` materializes the vectors selected by a statement.  A
+    single ``ORDER BY`` over a tenant can therefore exceed TrajectDB's per
+    query limit even when its final result is small.  Keep each statement to a
+    bounded number of scalar values and merge the small candidate sets here.
+    ``execute_read`` is deliberately injected so the legacy AgentHub stores
+    use the same protection as the main vector adapter.
+    """
+    deadline = time.monotonic() + _SEARCH_DEADLINE_SECONDS
+    counted = execute_read(f"SELECT count() FROM {table_name} WHERE {scope}", params)
+    total = int(counted[0][0]) if counted else 0
+    if not total:
+        return []
+
+    def read(bounds: tuple[tuple[str, str | None, str | None], ...]) -> list[tuple[Any, ...]]:
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"the search of {table_name} took over {_SEARCH_DEADLINE_SECONDS:.0f}s")
+        bound = {**params, "top_k": top_k}
+        sql = select
+        partition, partition_params = _partition_clause(bounds)
+        if partition:
+            sql = f"{sql} AND {partition}"
+            bound.update(partition_params)
+        return execute_read(f"{sql} ORDER BY distance ASC LIMIT {{top_k:UInt32}}", bound)
+
+    for share in (1, 4, 16):
+        ranges = _bounded_partitions(
+            execute_read,
+            table_name=table_name,
+            scope=scope,
+            params=params,
+            total=total,
+            size=max(1, _SCAN_NUMBERS // max(1, dim) // share),
+        )
+        try:
+            if len(ranges) == 1:
+                return read(ranges[0])
+            if _SCAN_WORKERS <= 1:
+                return [row for bounds in ranges for row in read(bounds)]
+            with ThreadPoolExecutor(max_workers=_SCAN_WORKERS) as pool:
+                return [row for rows in pool.map(read, ranges) for row in rows]
+        except Exception as exc:
+            if _MEMORY_LIMIT not in str(exc) or share == 16:
+                raise
+    return []
+
+
+def bounded_vector_search(
+    execute_read,
+    *,
+    table_name: str,
+    key: str,
+    query_vector: list[float],
+    scope: str,
+    params: Mapping[str, Any],
+    top_k: int,
+    select: str,
+) -> list[tuple[Any, ...]]:
+    """Public bounded-scan entry point for custom vector table adapters."""
+    rows = _bounded_nearest(
+        execute_read,
+        table_name=table_name,
+        key=key,
+        scope=scope,
+        params=params,
+        top_k=min(int(top_k), _MAX_TOP_K),
+        dim=len(query_vector),
+        select=select,
+    )
+    # Each range applies its own LIMIT. Merge those candidate lists before
+    # returning so callers receive the true nearest global top-k.
+    return sorted(rows, key=lambda row: float(row[-1] if row[-1] is not None else 1.0))[: min(int(top_k), _MAX_TOP_K)]
+
+
+def _bounded_ranges(
+    execute_read,
+    *,
+    table_name: str,
+    key: str,
+    scope: str,
+    params: Mapping[str, Any],
+    total: int,
+    size: int,
+) -> list[tuple[tuple[str, str | None, str | None], ...]]:
+    # Keep this compatibility helper for callers that used the old one-column
+    # API, while making its plan use every unconstrained sort-key column. The
+    # ``key`` argument remains accepted because older callers still provide it.
+    _ = key
+    return _bounded_partitions(
+        execute_read,
+        table_name=table_name,
+        scope=scope,
+        params=params,
+        total=total,
+        size=size,
+    )
 
 
 def _next_version() -> int:
@@ -151,7 +410,7 @@ def _setting(name: str, default: Any = None) -> Any:
         except Exception:
             configured = None
     if isinstance(configured, Mapping):
-        for key in (name, name.upper(), name.lower()):
+        for key in (f"TRAJECTDB_{name.upper()}", name, name.upper(), name.lower()):
             if key in configured and configured[key] not in (None, ""):
                 return configured[key]
     elif configured is not None:
@@ -168,9 +427,16 @@ def get_trajectdb_config() -> dict[str, Any]:
     # always posts SQL to the root endpoint, as required by v1.14.2.
     if url.endswith("/query"):
         url = url[:-6]
+    # A mounted key file wins over the plain key, as for ``TrajectDbClient``.
+    key_file = str(_setting("api_key_file", "") or "").strip()
+    if key_file:
+        with open(key_file, encoding="utf-8") as mounted:
+            api_key = mounted.read().strip()
+    else:
+        api_key = str(_setting("api_key", "") or "")
     return {
         "url": url or "http://trajectdb:4318",
-        "api_key": str(_setting("api_key", "") or ""),
+        "api_key": api_key,
         "database": str(_setting("database", "default") or "default"),
         "ca_cert": str(_setting("ca_cert", "") or ""),
     }
@@ -191,6 +457,18 @@ def _table_schema(table_name: str) -> tuple[tuple[str, str], ...]:
 
 def _schema_columns(table_name: str) -> list[str]:
     return [name for name, _ in _table_schema(table_name)]
+
+
+def _lookup_columns(table_name: str) -> list[str]:
+    return [name for name in _schema_columns(table_name) if name not in _CONTENT_DEFAULTS]
+
+
+def _sort_columns(table_name: str) -> list[str]:
+    return _ORDER_KEYS.get(table_name, "(organization_id, eval_id, item_key)").strip("()").split(", ")
+
+
+def _sort_key(table_name: str, row: Mapping[str, Any]) -> tuple[str, ...]:
+    return tuple(str(row.get(column) or "") for column in _sort_columns(table_name))
 
 
 def _ddl(table_name: str) -> str:
@@ -314,7 +592,7 @@ class TrajectDBVectorDB:
         self._created_tables: set[str] = set()
 
     @property
-    def client(self) -> "TrajectDBVectorDB":
+    def client(self) -> TrajectDBVectorDB:
         """Compatibility property for callers that previously used a driver client."""
         return self
 
@@ -449,9 +727,7 @@ class TrajectDBVectorDB:
         chunk_bytes = len(query) + 1
         for row in rows:
             normalized = {column: row.get(column) for column in columns}
-            # JSON null is valid only for the Nullable syn vector.  Other
-            # tombstones use the empty Array(Float32) value.
-            if table_name != "syn" and normalized.get("vector") is None:
+            if normalized.get("vector") is None:
                 normalized["vector"] = []
             encoded = (json.dumps(normalized, default=_json_default, ensure_ascii=False) + "\n").encode()
             if chunk and (chunk_bytes + len(encoded) > _MAX_WRITE_BYTES or len(chunk) >= _MAX_WRITE_ROWS):
@@ -481,10 +757,10 @@ class TrajectDBVectorDB:
 
     def _row_from_metadata(self, table_name: str, *, id_: str, eval_id: Any, vector: Any, metadata: Mapping[str, Any], version: int, is_deleted: int = 0) -> dict[str, Any]:
         metadata = dict(metadata)
-        values: dict[str, Any] = {column: "" for column in _schema_columns(table_name)}
+        values: dict[str, Any] = dict.fromkeys(_schema_columns(table_name), "")
         values.update({"id": str(id_), "_version": int(version), "is_deleted": int(is_deleted), "metadata_json": _metadata_json(metadata)})
-        values["vector"] = _coerce_vector(vector) if table_name != "syn" or is_deleted == 0 else None
-        values["vector_dim"] = len(values["vector"] or [])
+        values["vector"] = _coerce_vector(vector)
+        values["vector_dim"] = len(values["vector"])
         if table_name == "feedbacks":
             values.update({"organization_id": str(metadata.get("organization_id", "")), "eval_id": str(eval_id), "workspace_id": str(metadata.get("workspace_id", "")), "feedback_id": str(metadata.get("feedback_id", "")), "feedback_revision": str(metadata.get("feedback_revision", "")), "feedback_input": str(metadata.get("feedback_input", metadata.get("input_column", ""))), "item_id": str(metadata.get("item_id", "")), "input_type": str(metadata.get("input_type", "text"))})
             # With the revision, a new embedding is a row of its own beside the
@@ -502,7 +778,7 @@ class TrajectDBVectorDB:
             values.update({"organization_id": str(metadata.get("organization_id", "")), "eval_id": str(eval_id), "item_key": str(metadata.get("item_key", metadata.get("item_id", id_))), "input_type": str(metadata.get("input_type", "text"))})
         return values
 
-    def _matching_rows(self, table_name: str, filters: Mapping[str, Any], *, eval_id: Any | None = None) -> list[dict[str, Any]]:
+    def _matching_rows(self, table_name: str, filters: Mapping[str, Any], *, eval_id: Any | None = None, columns: list[str] | None = None) -> list[dict[str, Any]]:
         clauses = ["is_deleted = 0"]
         params: dict[str, Any] = {}
         if eval_id is not None and "eval_id" in _schema_columns(table_name):
@@ -518,21 +794,33 @@ class TrajectDBVectorDB:
             else:
                 clauses.append(f"{key} = {{{name}:String}}")
                 params[name] = str(value)
-        sql = f"SELECT * FROM {_safe_identifier(table_name)} WHERE {' AND '.join(clauses)}"
+        columns = columns or _schema_columns(table_name)
+        sql = f"SELECT {', '.join(columns)} FROM {_safe_identifier(table_name)} WHERE {' AND '.join(clauses)}"
         rows = self.execute_read(sql, params)
-        columns = _schema_columns(table_name)
         return [dict(zip(columns, row, strict=False)) for row in rows]
 
     def _tombstones(self, table_name: str, rows: Iterable[Mapping[str, Any]]) -> None:
+        """Delete ``rows``. The delete rows stay in the table (see
+        ``model_hub.tasks.optimize_vector_tables``), so they keep the ids only."""
         tombstones = []
         for old in rows:
-            row = dict(old)
-            row["_version"] = _next_version()
-            row["is_deleted"] = 1
-            row["vector"] = None if table_name == "syn" else []
-            row["vector_dim"] = 0
-            tombstones.append(row)
+            row = {column: old.get(column, "") for column in _lookup_columns(table_name)}
+            tombstones.append({**row, **_CONTENT_DEFAULTS, "_version": _next_version(), "is_deleted": 1})
         self._write_rows(table_name, tombstones)
+
+    def _replace(self, table_name: str, old: Iterable[Mapping[str, Any]], new: list[dict[str, Any]], before_write=None) -> None:
+        """Write ``new``, then delete ``old``: a write that fails loses nothing.
+
+        An old row under the sort key of a new one is replaced by it. A delete row
+        of that key would be the newer version and hide the new row."""
+        if before_write:
+            before_write()
+        self._write_rows(table_name, new)
+        written = {_sort_key(table_name, row) for row in new}
+        gone = {_sort_key(table_name, row): row for row in old}
+        if before_write:
+            before_write()
+        self._tombstones(table_name, [row for key, row in gone.items() if key not in written])
 
     def upsert_vector(self, table_name: str, eval_id: str, vector: list[float], metadata: Mapping[str, Any], unique_keys: list[str], exclude_keys: list[str] | None = None, mark_existing_deleted: bool = True) -> str:
         table_name = _safe_identifier(table_name)
@@ -540,12 +828,12 @@ class TrajectDBVectorDB:
         filters = {key: metadata[key] for key in unique_keys if key in metadata}
         if table_name == "ground_truths" and metadata.get("column_name"):
             filters["column_name"] = metadata["column_name"]
+        old: list[dict[str, Any]] = []
         if mark_existing_deleted and filters:
-            old = self._matching_rows(table_name, filters, eval_id=eval_id)
+            old = self._matching_rows(table_name, filters, eval_id=eval_id, columns=_lookup_columns(table_name))
             if exclude_keys:
                 old = [r for r in old if not any(str(r.get(k, "")) == str(metadata.get(k, "")) for k in exclude_keys)]
-            self._tombstones(table_name, old)
-        self._write_rows(table_name, [self._row_from_metadata(table_name, id_=new_id, eval_id=eval_id, vector=vector, metadata=metadata, version=_next_version())])
+        self._replace(table_name, old, [self._row_from_metadata(table_name, id_=new_id, eval_id=eval_id, vector=vector, metadata=metadata, version=_next_version())])
         return new_id
 
     def bulk_upsert_vectors(self, table_name: str, eval_id: str, vectors: list[list[float]], metadata_list: list[Mapping[str, Any]], unique_keys: list[str], exclude_keys: list[str] | None = None, *, before_write=None) -> list[str]:
@@ -557,36 +845,35 @@ class TrajectDBVectorDB:
             if table_name == "ground_truths" and metadata.get("column_name"):
                 filters["column_name"] = metadata["column_name"]
             if filters:
-                old.extend(self._matching_rows(table_name, filters, eval_id=eval_id))
+                old.extend(self._matching_rows(table_name, filters, eval_id=eval_id, columns=_lookup_columns(table_name)))
         if exclude_keys:
             old = [r for r in old if not any(str(r.get(k, "")) == str(m.get(k, "")) for m in metadata_list for k in exclude_keys)]
-        if before_write:
-            before_write()
-        unique_old: list[dict[str, Any]] = []
-        seen_ids: set[str] = set()
-        for row in old:
-            marker = str(row.get("id", ""))
-            if marker not in seen_ids:
-                seen_ids.add(marker)
-                unique_old.append(row)
-        self._tombstones(table_name, unique_old)
         ids = [str(uuid.uuid4()) for _ in vectors]
         rows = [self._row_from_metadata(table_name, id_=id_, eval_id=eval_id, vector=vector, metadata=metadata, version=_next_version()) for id_, vector, metadata in zip(ids, vectors, metadata_list, strict=True)]
-        if before_write:
-            before_write()
-        self._write_rows(table_name, rows)
+        self._replace(table_name, old, rows, before_write)
         return ids
 
-    def mark_deleted_by_metadata(self, table_name: str, filters: Mapping[str, Any], eval_id: str | None = None, exclude_filters: Mapping[str, Any] | None = None) -> None:
+    @staticmethod
+    def version_mark() -> int:
+        """A version between every row written before now and every later one."""
+        return _next_version()
+
+    def mark_deleted_by_metadata(self, table_name: str, filters: Mapping[str, Any], eval_id: str | None = None, exclude_filters: Mapping[str, Any] | None = None, *, before: int | None = None, since: int | None = None) -> None:
+        """Delete what the filters match: with ``before`` or ``since`` (a
+        ``version_mark``), only what was written before it or since."""
         if not filters:
             raise ValueError("At least one metadata filter is required")
         # ``_matching_rows`` skips a filter that is no column. A search then finds
         # too much; a delete would take vectors nobody named.
         if unknown := set(filters) - set(_schema_columns(table_name)):
             raise ValueError(f"not a {table_name} column: {sorted(unknown)}")
-        rows = self._matching_rows(table_name, filters, eval_id=eval_id)
+        rows = self._matching_rows(table_name, filters, eval_id=eval_id, columns=_lookup_columns(table_name))
         for key, value in (exclude_filters or {}).items():
             rows = [r for r in rows if str(r.get(key, "")) != str(value)]
+        if before is not None:
+            rows = [r for r in rows if int(r["_version"]) < before]
+        if since is not None:
+            rows = [r for r in rows if int(r["_version"]) > since]
         self._tombstones(table_name, rows)
 
     def mark_file_chunks_deleted(self, table_name: str, kb_id: str, file_id: str, organization_id: str) -> None:
@@ -620,15 +907,17 @@ class TrajectDBVectorDB:
             pass
         return {}
 
-    def _search_rows(self, table_name: str, query_vector: list[float], filters: Mapping[str, Any], eval_id: str | None, top_k: int, threshold: float | None = None) -> list[tuple[dict[str, Any], float]]:
-        dim = len(query_vector)
-        if table_name == "syn":
-            clauses = ["is_deleted = 0", "vector IS NOT NULL", "length(vector) = {dim:UInt16}"]
-        else:
-            clauses = ["is_deleted = 0", "vector_dim = {dim:UInt16}", "length(vector) = {dim:UInt16}"]
-        qvec_literal = _float_array_literal(query_vector)
-        params: dict[str, Any] = {"dim": dim, "top_k": int(top_k)}
-        if eval_id is not None and table_name in {"feedbacks", "ground_truths", "syn"}:
+    def _search_rows(self, table_name: str, query_vector: list[float], filters: Mapping[str, Any], eval_id: str | None, top_k: int, threshold: float | None = None, *, columns: list[str] | None = None) -> list[tuple[dict[str, Any], float]]:
+        """The ``top_k`` rows nearest to ``query_vector`` in the scope, exact and
+        nearest first. Vectors of another length are not compared."""
+        table_name = _safe_identifier(table_name)
+        dim, top_k = len(query_vector), min(int(top_k), _MAX_TOP_K)
+        distance = f"cosineDistance(vector, {_float_array_literal(query_vector)})"
+        if top_k < 1:
+            return []
+        clauses = ["is_deleted = 0"]
+        params: dict[str, Any] = {}
+        if eval_id is not None and "eval_id" in _schema_columns(table_name):
             clauses.append("eval_id = {eval_id:String}")
             params["eval_id"] = str(eval_id)
         for index, (key, value) in enumerate(filters.items()):
@@ -643,42 +932,71 @@ class TrajectDBVectorDB:
             else:
                 clauses.append(f"{key} = {{{name}:String}}")
                 params[name] = str(value)
-        threshold_clause = ""
+        if not params:
+            # Every table holds the vectors of all customers.
+            raise ValueError(f"a search of {table_name} needs its organization or its eval")
+        scope = " AND ".join(clauses)
+        test = f"length(vector) = {dim}"
         if threshold is not None:
-            threshold_clause = f" AND cosineDistance(vector, {qvec_literal}) <= {{threshold:Float64}}"
-            params["threshold"] = float(threshold)
-        sql = (f"SELECT *, cosineDistance(vector, {qvec_literal}) AS distance FROM {_safe_identifier(table_name)} WHERE {' AND '.join(clauses)}{threshold_clause} "
-               "ORDER BY distance ASC LIMIT {top_k:UInt32}")
-        rows = self.execute_read(sql, params)
-        columns = _schema_columns(table_name)
-        scored: list[tuple[dict[str, Any], float]] = []
-        # TrajectDB returns the computed distance only when requested.  Add a
-        # local fallback for simple HTTP mocks that return only SELECT *.
-        for raw in rows:
-            row = dict(zip(columns, raw, strict=False))
-            distance = None
-            if len(raw) > len(columns):
-                distance = raw[-1]
-            if distance is None:
-                candidate = row.get("vector") or []
-                if len(candidate) != dim:
-                    continue
-                dot = sum(a * b for a, b in zip(candidate, query_vector, strict=True))
-                norm_a = sum(a * a for a in candidate) ** 0.5
-                norm_b = sum(b * b for b in query_vector) ** 0.5
-                distance = 1.0 - dot / (norm_a * norm_b) if norm_a and norm_b else 1.0
-            scored.append((row, float(distance)))
-        scored.sort(key=lambda item: item[1])
-        return scored[:top_k]
+            test += f" AND {distance} <= {float(threshold)!r}"
+        key = _sort_columns(table_name)[-1]
+        nearest = self._nearest(
+            table_name, key, scope, params, top_k, dim,
+            f"SELECT {key}, id, {distance} AS distance FROM {table_name} WHERE {scope} AND {test}",
+        )
+        columns = list(dict.fromkeys([key, "id", *(columns or _schema_columns(table_name))]))
+        rows: dict[tuple[str, str], dict[str, Any]] = {}
+        for start in range(0, len(nearest), _HYDRATE_ROWS):
+            # The final sort-key component is not unique for ``syn``. Hydrate
+            # by id so chunk_id='0' across many files cannot pull every file's
+            # vector back into one request.
+            wanted = sorted({found[1] for found in nearest[start : start + _HYDRATE_ROWS]})
+            for raw in self.execute_read(
+                f"SELECT {', '.join(columns)} FROM {table_name} WHERE {scope} AND id IN {{wanted:Array(String)}}",
+                {**params, "wanted": wanted},
+            ):
+                row = dict(zip(columns, raw, strict=False))
+                rows[(str(row.get(key, "")), str(row["id"]))] = row
+        # A row deleted since it was found is left out.
+        return [(rows[(key_, id_)], found) for key_, id_, found in nearest if (key_, id_) in rows]
 
-    def vector_similarity_search(self, table_name: str, query_vector: list[float], filter_by: Mapping[str, Any] | None = None, metadata_column_not_null: str | None = None, eval_id: str | None = None, top_k: int = 5, syn_data_flag: bool = False):
+    def _nearest(self, table_name: str, key: str, scope: str, params: Mapping[str, Any], top_k: int, dim: int, select: str) -> list[tuple[str, str, float]]:
+        """``(sort key, id, distance)`` of the nearest rows, read range by range."""
+        found = _bounded_nearest(
+            self.execute_read,
+            table_name=table_name,
+            key=key,
+            scope=scope,
+            params=params,
+            top_k=top_k,
+            dim=dim,
+            select=select,
+        )
+        nearest = [(str(key_), str(id_), 1.0 if distance is None else float(distance)) for key_, id_, distance in found]
+        return sorted(nearest, key=lambda item: item[2])[:top_k]
+
+    def _ranges(self, table_name: str, key: str, scope: str, params: Mapping[str, Any], total: int, size: int) -> list[tuple[tuple[str, str | None, str | None], ...]]:
+        """Disjoint multi-column bounds that keep each scan near ``size`` rows."""
+        return _bounded_ranges(
+            self.execute_read,
+            table_name=table_name,
+            key=key,
+            scope=scope,
+            params=params,
+            total=total,
+            size=size,
+        )
+
+    def vector_similarity_search(self, table_name: str, query_vector: list[float], filter_by: Mapping[str, Any] | None = None, metadata_column_not_null: str | None = None, eval_id: str | None = None, top_k: int = 5, syn_data_flag: bool = False, *, with_vectors: bool = True):
+        """``(id, vector, metadata, cosine distance)``, nearest first. A distance
+        is smaller for a better match. ``with_vectors=False`` leaves them empty."""
         filters = dict(filter_by or {})
         if metadata_column_not_null and metadata_column_not_null in _schema_columns(table_name):
             filters.setdefault(metadata_column_not_null, "__NOT_EMPTY__")
         if syn_data_flag and eval_id:
             filters["id"] = eval_id if isinstance(eval_id, str) else str(eval_id)
             eval_id = None
-        return [(str(row.get("id")), row.get("vector") or [], self._row_metadata(row) | {k: row.get(k) for k in ("item_id", "column_name", "input_type", "chunk_text") if k in row and row.get(k) not in (None, "")}, distance) for row, distance in self._search_rows(table_name, query_vector, filters, eval_id, int(top_k))]
+        return [(str(row.get("id")), row.get("vector") or [], self._row_metadata(row) | {k: row.get(k) for k in ("item_id", "column_name", "input_type", "chunk_text") if k in row and row.get(k) not in (None, "")}, distance) for row, distance in self._search_rows(table_name, query_vector, filters, eval_id, int(top_k), columns=None if with_vectors else [c for c in _schema_columns(table_name) if c != "vector"])]
 
     def vector_similarity_search_with_threshold(self, table_name: str, query_vector: list[float], filter_by: Mapping[str, Any] | None = None, metadata_column_not_null: str | None = None, dataset_id: str | None = None, top_k: int | None = None, threshold: float = 0.75):
         filters = dict(filter_by or {})
@@ -691,7 +1009,7 @@ class TrajectDBVectorDB:
         return [{"id": str(row.get("id")), "dataset_id": str(row.get("dataset_id", dataset_id or "")), "vector": row.get("vector") or [], "metadata": self._row_metadata(row) | {k: row.get(k) for k in ("item_id", "column_name", "input_type", "chunk_text") if k in row and row.get(k) not in (None, "")}, "similarity": distance} for row, distance in rows]
 
     def get_num_vectors(self, doc_ids: Iterable[Any], table_name: str):
-        rows = self._matching_rows(table_name, {"id": [str(v) for v in doc_ids]})
+        rows = self._matching_rows(table_name, {"id": [str(v) for v in doc_ids]}, columns=["id"])
         return [(len(rows),)]
 
     def get_random_examples(self, doc_ids: list[str], table_name: str, limit: int) -> list[tuple[Any, ...]]:
@@ -703,7 +1021,9 @@ class TrajectDBVectorDB:
         return self.execute_read(sql, {"ids": ids, "seed": str(time.time_ns()), "limit": int(limit)})
 
     def optimize(self, table_name: str) -> None:
-        self._request(f"OPTIMIZE TABLE {_safe_identifier(table_name)} FINAL CLEANUP")
+        """Drop replaced versions. Delete rows stay: without them an older write
+        that arrives late would show again."""
+        self._request(f"OPTIMIZE TABLE {_safe_identifier(table_name)} FINAL")
 
     def close(self) -> None:
         if self._owns_session and self.session is not None:

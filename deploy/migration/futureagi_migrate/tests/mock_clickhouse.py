@@ -19,6 +19,10 @@ from urllib.parse import parse_qs, urlsplit
 STRUCTURED = ("Map(", "Array(", "JSON")
 
 
+# In a row that is inserted: two bytes that are no UTF-8 in every answer.
+NOT_UTF8 = "<not utf-8>"
+
+
 class _Uniq:
     def __init__(self):
         self.seen = set()
@@ -140,5 +144,6 @@ class MockClickHouse:
         if self.break_next and self.break_next in sql:
             self.break_next = ""
             lines = lines[: len(lines) // 2] + ["Code: 241. DB::Exception: Memory limit exceeded"]
-        send(200, "".join(line + "\n" for line in lines).encode())
+        # ClickHouse gives a String's bytes as they are, UTF-8 or not.
+        send(200, "".join(line + "\n" for line in lines).encode().replace(NOT_UTF8.encode(), b"\xff\xfe"))
         return None

@@ -39,8 +39,8 @@ from accounts.models.user import User
 from model_hub.models.choices import AnnotationTypeChoices, ScoreSource
 from model_hub.models.score import Score
 from tracer.services import score_analytics as base
-from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.postgres_read_policy import application_postgres_reads
+from tracer.services.read_deadlines import ReadDeadline
 from tracer.services.score_stats import (
     is_ahead,
     is_apart,

@@ -27,7 +27,17 @@ from sqlglot.optimizer.scope import traverse_scope
 # terminology through the SQL Workbench API.
 SQLGLOT_DIALECT = "".join(("click", "house"))
 
-from .catalog import COLUMNS, SOURCE_CTES, CatalogUnavailable, Scope, sources
+from .catalog import (
+    COLUMNS,
+    SOURCE_CTES,
+    SPAN_COLUMNS,
+    CatalogUnavailable,
+    Scope,
+    sources,
+    span_source,
+)
+from .names import DAY, TYPES, Names, UnknownColumn, resolve
+from .privacy import attribute_sql
 
 MAX_SQL_BYTES = 32_768
 MAX_AST_NODES = 1500
@@ -242,6 +252,23 @@ class UnsafeQuery(ValueError):
     pass
 
 
+class CompiledSQL(str):
+    """A statement for TrajectDB, and the types of its output columns that are
+    times: ``(name, type or None)`` in order. The reply often has another type
+    for them, see ``names``."""
+
+    outputs: tuple[tuple[str, str | None], ...] = ()
+    # What a name made by the compiler stands for: an expression without an
+    # alias gives its column that name.
+    labels: dict[str, str] = {}
+
+    @classmethod
+    def of(cls, text: str, outputs, labels) -> "CompiledSQL":
+        compiled = cls(text)
+        compiled.outputs, compiled.labels = tuple(outputs), dict(labels)
+        return compiled
+
+
 def _identifier(value):
     if not isinstance(value, str) or not IDENTIFIER.fullmatch(value):
         raise UnsafeQuery(
@@ -264,6 +291,17 @@ def _function_name(node):
         )
         else node.sql_name()
     )
+
+
+def _typed_name(node):
+    """The function as this dialect writes it: ``arrayJoin``, where SQLGlot's own
+    name is EXPLODE."""
+    name = _function_name(node)
+    try:
+        written = node.sql(dialect=SQLGLOT_DIALECT).partition("(")[0]
+    except Exception:
+        return name
+    return written if IDENTIFIER.fullmatch(written) else name
 
 
 def _level(value):
@@ -312,7 +350,8 @@ def _check_aggregate_parameters(node):
 _ATQL_ARITIES = {
     "search_text": (1, 1),
     "any_attr_contains": (1, 1),
-    "bm25_score": (2, 2),
+    # Over the whole span, or over one text column.
+    "bm25_score": (1, 2),
     "cosine_distance": (2, 2),
     "l2_distance": (2, 2),
     "dot_product": (2, 2),
@@ -489,7 +528,9 @@ def _check_node(node, *, approved_functions=True):
             or name.lower().startswith(("dict", "joinget"))
             or (approved_functions and name.lower() not in FUNCTIONS | FUNCTION_ALIASES)
         ):
-            raise UnsafeQuery(f"Function {name} is not in the approved catalog.")
+            raise UnsafeQuery(
+                f"Function {_typed_name(node)} is not in the approved catalog."
+            )
     else:
         raise UnsafeQuery(f"SQL construct {type(node).__name__} is not supported.")
     if approved_functions:
@@ -578,12 +619,84 @@ def _check_node(node, *, approved_functions=True):
                 )
 
 
+ATQL_MARKER = "__tdb_atql_"
+# Functions that TrajectDB answers from its indexes of whole spans.
+SPAN_FUNCTIONS = frozenset({"search_text", "any_attr_contains", "bm25_score"})
+
+
+def _is_span_predicate(node):
+    name = _function_name(node).lower()
+    return name.startswith(ATQL_MARKER) or (
+        name in SPAN_FUNCTIONS and len(node.expressions) == 1
+    )
+
+
+def _bind_span_predicates(tree):
+    """Put every whole-span predicate where TrajectDB answers it.
+
+    It does so over a relation made straight from ``spans`` only. Over another
+    one, ``traces`` and a JOIN included, it finds nothing and reports no error.
+    So a predicate on ``traces`` becomes the question it stands for: whether the
+    trace is among those whose spans match. Elsewhere it is refused.
+    """
+    ctes = {cte.alias for cte in tree.find_all(exp.CTE)}
+    for node in [n for n in tree.find_all(exp.Anonymous) if _is_span_predicate(n)]:
+        label = _function_name(node).lower().removeprefix(ATQL_MARKER).upper()
+        select = node.find_ancestor(exp.Select)
+        source = select.args.get("from_") if select is not None else None
+        table = source.this if source is not None else None
+        if (
+            not isinstance(table, exp.Table)
+            or table.name not in {"spans", "traces"}
+            or table.name in ctes
+            or select.args.get("joins")
+        ):
+            raise UnsafeQuery(
+                f"{label} works on spans or traces directly: SELECT ... FROM spans "
+                f"WHERE {label} ..., without a JOIN or a subquery in FROM."
+            )
+        if table.name == "spans":
+            continue
+        where = node.find_ancestor(exp.Where)
+        if label == "BM25_SCORE" or where is None or where.parent is not select:
+            raise UnsafeQuery(
+                f"On traces, {label} is not available here. "
+                + (
+                    "It ranks spans, so select from spans."
+                    if label == "BM25_SCORE"
+                    else "Use it in WHERE."
+                )
+            )
+        matching = (
+            exp.select("trace_id").from_("spans", copy=False).where(node.copy(), copy=False)
+        )
+        node.replace(
+            exp.In(
+                this=exp.column("id", table=table.alias_or_name),
+                query=exp.Subquery(this=matching),
+            )
+        )
+
+
+def _without_backticks(sql: str) -> str:
+    """The query with spaces for the backticks around plain names, as the editor
+    inserts them: ``SELECT `status```. Any other quoted name is still quoted for
+    ``_check_node``, which refuses it."""
+    text = list(sql)
+    for token in sqlglot.tokenize(sql, read=SQLGLOT_DIALECT):
+        start, end = token.start, token.end
+        if text[start] == "`" == text[end] and IDENTIFIER.fullmatch(sql[start + 1 : end]):
+            text[start] = text[end] = " "
+    return "".join(text)
+
+
 def _analyze(sql: str):
-    """Return the tree, catalog references and (table, CTE) reference links."""
+    """Return the tree, catalog references, (table, CTE) reference links and what
+    the query's names stand for."""
     if not isinstance(sql, str) or not sql.strip() or len(sql.encode()) > MAX_SQL_BYTES:
         raise UnsafeQuery("Enter one SELECT query of at most 32 KiB.")
     try:
-        statements = sqlglot.parse(sql, read=SQLGLOT_DIALECT, error_level=ErrorLevel.RAISE)
+        statements = sqlglot.parse(_without_backticks(sql), read=SQLGLOT_DIALECT, error_level=ErrorLevel.RAISE)
     except (SqlglotError, RecursionError) as exc:
         raise UnsafeQuery("Invalid TrajectDB SELECT syntax.") from exc
     if len(statements) != 1 or not isinstance(statements[0], exp.Select | exp.Union):
@@ -594,6 +707,7 @@ def _analyze(sql: str):
         raise UnsafeQuery("The query is too complex.")
     for node in nodes:
         _check_node(node)
+    _bind_span_predicates(tree)
     try:
         scopes = list(traverse_scope(tree))
         references = []
@@ -630,12 +744,152 @@ def _analyze(sql: str):
         if isinstance(exc, UnsafeQuery):
             raise
         raise UnsafeQuery("Ambiguous or unsupported table references.") from exc
-    return tree, references, cte_links
+    try:
+        names = resolve(tree, COLUMNS)
+    except UnknownColumn as exc:
+        raise UnsafeQuery(str(exc)) from exc
+    except RecursionError as exc:
+        raise UnsafeQuery("The query is too complex.") from exc
+    return tree, references, cte_links, names
 
 
 def validate(sql: str):
-    tree, references, _ = _analyze(sql)
+    tree, references, _, _ = _analyze(sql)
     return tree, references
+
+
+ATTRIBUTE_COLUMN = "__sql_attribute_"
+# Beyond these the map is read, so that a source stays small.
+MAX_ATTRIBUTE_COLUMNS = 24
+
+
+def _read_attributes(tree, names: Names):
+    """Read ``attrs_string['key']`` as a column of its own, see ``attribute_sql``.
+
+    Gives the added columns of each table reference, ``{id(table): {name: SQL}}``,
+    and what each name stands for.
+    """
+    read: dict[int, dict[str, str]] = {}
+    labels: dict[str, str] = {}
+    known: dict[tuple, str] = {}
+    for found in names.attributes:
+        wanted = (id(found.table), found.column, found.key)
+        if wanted not in known:
+            if len(known) == MAX_ATTRIBUTE_COLUMNS:
+                continue
+            name = known[wanted] = f"{ATTRIBUTE_COLUMN}{len(known)}"
+            labels[name] = f"{found.column}['{found.key}']"
+            read.setdefault(id(found.table), {})[name] = attribute_sql(
+                found.key, numbers=found.column == "attrs_number"
+            )
+        found.node.replace(
+            exp.column(known[wanted], table=found.node.this.args.get("table"))
+        )
+    # A star shows the columns of the catalog only. In a JOIN also ``a.*`` shows
+    # those of the other side that ``a`` does not have.
+    for select in tree.find_all(exp.Select) if read else ():
+        added = [
+            name
+            for part in (select.args.get("from_"), *(select.args.get("joins") or ()))
+            if part is not None
+            for name in read.get(id(part.this), ())
+        ]
+        for star in filter(None, map(_star, select.expressions)):
+            for name in added:
+                star.append("except_", exp.column(name))
+    return read, labels
+
+
+def _expand_stars(names: Names):
+    """Write out what each star stands for.
+
+    TrajectDB loses what a computed column is made of behind a star: a key of
+    ``attrs_string`` read through a CTE that is ``SELECT *`` is NULL.
+    """
+    for item, columns in names.stars:
+        select = item.parent
+        select.set(
+            "expressions",
+            [
+                written
+                for each in select.expressions
+                for written in (columns if each is item else [each])
+            ],
+        )
+
+
+def _text_literal(node):
+    return isinstance(node, exp.Literal) and node.is_string
+
+
+def _rewrite_names(names: Names):
+    """What the meaning of a name asks for.
+
+    ``kind = 'tool'`` compares with the stored ``TOOL``. ``toString(start_time)``
+    is ISO text; TrajectDB gives the digits of the nanoseconds.
+    """
+    for column in names.upper_case:
+        parent = column.parent
+        if isinstance(parent, exp.EQ | exp.NEQ):
+            values = [parent.this, parent.expression]
+        elif isinstance(parent, exp.In) and column.arg_key == "this":
+            values = parent.expressions
+        else:
+            continue
+        for value in values:
+            if _text_literal(value):
+                value.set("this", value.this.upper())
+    # The innermost first: a replacement copies what the node holds by then.
+    for node, kind in sorted(names.time_texts, key=lambda item: -item[0].depth):
+        time = node.this if isinstance(node, exp.Cast) else node.expressions[0]
+        if time.find(exp.Query):
+            raise UnsafeQuery(
+                "toString() of a time from a subquery is not supported; select the "
+                "time itself."
+            )
+
+        def call(name, *arguments):
+            return exp.Anonymous(this=name, expressions=list(arguments))
+
+        if kind == DAY:
+            text = call("formatDateTime", time.copy(), exp.Literal.string("%Y-%m-%d"))
+        else:
+            # Nanoseconds since 1970 have 19 digits until the year 2286, and the
+            # microseconds are the 11th to the 16th of them.
+            text = call(
+                "concat",
+                call("formatDateTime", time.copy(), exp.Literal.string("%Y-%m-%dT%H:%M:%S")),
+                exp.Literal.string("."),
+                call(
+                    "substring",
+                    call("toString", call("toInt64", time.copy())),
+                    exp.Literal.number(11),
+                    exp.Literal.number(6),
+                ),
+                exp.Literal.string("Z"),
+            )
+        empty = exp.Is(this=exp.paren(time.copy()), expression=exp.Null())
+        node.replace(call("if", empty, exp.Null(), text))
+
+
+# Codes of formatDateTime that TrajectDB 1.14.2 fills in, and what the others
+# that stand for something it can write become. It copies the rest as they are.
+TIME_CODES = frozenset("YmdHMSTFjbyVu%")
+TIME_CODE_TEXT = {"i": "%M", "s": "%S", "R": "%H:%M", "D": "%m/%d/%y", "e": "%d"}
+
+
+def _time_format(text):
+    parts = re.split(r"(%.?)", text)
+    for index in range(1, len(parts), 2):
+        code = parts[index][1:]
+        if code not in TIME_CODES:
+            if code not in TIME_CODE_TEXT:
+                raise UnsafeQuery(
+                    f"formatDateTime does not support %{code} here. Use %Y %m %d %H %i "
+                    "%S %T %F %R %j %b %y %V or %u."
+                )
+            parts[index] = TIME_CODE_TEXT[code]
+    return "".join(parts)
 
 
 def _rename_ctes(tree, cte_links):
@@ -759,6 +1013,8 @@ def _rewrite_functions(tree):
     for node in reversed(list(tree.walk())):
         if isinstance(node, exp.DateDiff | exp.TimestampTrunc | exp.DateTrunc):
             node.replace(_native_date_function(node))
+        elif isinstance(node, exp.TimeToStr) and _text_literal(node.args.get("format")):
+            node.args["format"].set("this", _time_format(node.args["format"].this))
         elif isinstance(node, exp.Trim):
             position = str(node.args.get("position") or "BOTH").upper()
             if position in {"LEADING", "TRAILING"}:
@@ -1147,14 +1403,49 @@ def _verify_compiled(compiled: str, canonical_sources):
         raise UnsafeQuery(UNVERIFIABLE)
 
 
-def compile_query(sql: str, scope: Scope) -> str:
-    tree, references, cte_links = _analyze(sql)
-    # Conservatively retain enrichment for locale references and projected stars
-    # anywhere (including CTEs/subqueries). COUNT(*) does not read locale.
-    session_locale = any(
-        column.name == "locale" for column in tree.find_all(exp.Column)
-    ) or any(not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star))
-    scoped_sources = sources(scope, session_locale=session_locale)
+def compile_span_predicate(predicate: str) -> str:
+    """A WHERE expression over ``spans`` for a statement that reads the stored
+    spans itself. Each column becomes what the catalog's source makes of it, so
+    it means the same as in a query and reaches nothing that a query cannot."""
+    tree, references, _, names = _analyze(f"SELECT 1 FROM spans WHERE {predicate}")
+    where = tree.args.get("where") if isinstance(tree, exp.Select) else None
+    if (
+        where is None
+        or len(references) != 1
+        or any(isinstance(node, exp.Query) for node in where.walk())
+        or any(tree.args.get(key) for key in ("group", "having", "order", "limit"))
+    ):
+        raise UnsafeQuery("CLUSTER WHERE may contain only scalar predicates.")
+    _rewrite_names(names)
+    for found in names.attributes:
+        value = attribute_sql(found.key, numbers=found.column == "attrs_number")
+        found.node.replace(exp.paren(sqlglot.parse_one(value, read=SQLGLOT_DIALECT)))
+    for column in list(where.find_all(exp.Column)):
+        if column.name == "attributes":
+            continue  # Of the expression above; a user's was refused.
+        name = column.name.lower()
+        value = sqlglot.parse_one(SPAN_COLUMNS.get(name, name), read=SQLGLOT_DIALECT)
+        column.replace(value if isinstance(value, exp.Column) else exp.paren(value))
+    _rewrite_functions(tree)
+    return tree.args["where"].this.sql(dialect=SQLGLOT_DIALECT, comments=False)
+
+
+def compile_query(sql: str, scope: Scope) -> CompiledSQL:
+    tree, references, cte_links, names = _analyze(sql)
+    _expand_stars(names)
+    read, labels = _read_attributes(tree, names)
+    # A source computes the columns that are named anywhere in the query and no
+    # others: TrajectDB would compute them all, for every span. COUNT(*) reads
+    # none. A star that is still there may stand for any of them.
+    starred = any(
+        not isinstance(star.parent, exp.Count) for star in tree.find_all(exp.Star)
+    )
+    used = (
+        None
+        if starred
+        else {str(name.this).lower() for name in tree.find_all(exp.Identifier)}
+    )
+    scoped_sources = sources(scope, used)
     for table in references:
         if table.name not in scoped_sources:
             raise CatalogUnavailable(
@@ -1165,6 +1456,7 @@ def compile_query(sql: str, scope: Scope) -> str:
         MAX_COMPILED_BYTES * 11 // 10
     ):
         raise UnsafeQuery(TOO_LARGE)
+    _rewrite_names(names)
     _rename_ctes(tree, cte_links)
     _rewrite_windows(tree)
     _rewrite_functions(tree)
@@ -1177,15 +1469,22 @@ def compile_query(sql: str, scope: Scope) -> str:
             if alias
             else exp.TableAlias(this=exp.to_identifier(table.name))
         )
-        if table.name not in parsed:
-            source = sqlglot.parse_one(scoped_sources[table.name], read=SQLGLOT_DIALECT)
+        attributes = read.get(id(table), {})
+        wanted = (table.name, *attributes)
+        if wanted not in parsed:
+            source = sqlglot.parse_one(
+                span_source(scope, used, attributes)
+                if attributes
+                else scoped_sources[table.name],
+                read=SQLGLOT_DIALECT,
+            )
             _rewrite_functions(source)
             # Qualification prevents user CTE names from shadowing physical sources.
             for physical in source.find_all(exp.Table):
                 if physical.name not in SOURCE_CTES:
                     physical.set("db", exp.to_identifier(scope.database))
-            parsed[table.name] = (source, source.sql(dialect=SQLGLOT_DIALECT))
-        source, text = parsed[table.name]
+            parsed[wanted] = (source, source.sql(dialect=SQLGLOT_DIALECT))
+        source, text = parsed[wanted]
         canonical[text] += 1
         table.replace(exp.Subquery(this=source.copy(), alias=alias))
     try:
@@ -1200,4 +1499,6 @@ def compile_query(sql: str, scope: Scope) -> str:
     # SQLGlot's TrajectDB renderer spells native window functions as
     # ``lagInFrame``/``leadInFrame``. TrajectDB v1.14.2 exposes LAG/LEAD.
     compiled = re.sub(r"\b(lag|lead)InFrame\s*\(", lambda m: m.group(1).upper() + "(", compiled, flags=re.I)
-    return compiled
+    return CompiledSQL.of(
+        compiled, [(name, TYPES.get(kind)) for name, kind in names.outputs], labels
+    )

@@ -870,9 +870,7 @@ def deleted_units(project_id, unit: str, unit_ids, *, live=()) -> set[str]:
     return gone | {
         unit_id
         for unit_id, spellings in stored.items()
-        if every_span_deleted(
-            counts[one] for one in spellings if one in counts
-        )
+        if every_span_deleted(counts[one] for one in spellings if one in counts)
     }
 
 

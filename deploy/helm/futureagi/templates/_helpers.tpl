@@ -307,9 +307,13 @@ Datastore endpoints
 {{- if eq .Values.trajectdb.mode "bundled" -}}8081{{- else -}}{{ .Values.trajectdb.external.healthPort | default 8081 }}{{- end -}}
 {{- end -}}
 
+{{/* "true" when the pods reach TrajectDB over HTTPS. */}}
+{{- define "futureagi.trajectdb.https" -}}
+{{- if or (and (eq .Values.trajectdb.mode "bundled") .Values.trajectdb.bundled.tls.enabled) (and (eq .Values.trajectdb.mode "external") .Values.trajectdb.external.tls) -}}true{{- end -}}
+{{- end -}}
+
 {{- define "futureagi.trajectdb.url" -}}
-{{- $scheme := "http" -}}
-{{- if or (and (eq .Values.trajectdb.mode "bundled") .Values.trajectdb.bundled.tls.enabled) (and (eq .Values.trajectdb.mode "external") .Values.trajectdb.external.tls) }}{{ $scheme = "https" }}{{ end -}}
+{{- $scheme := ternary "https" "http" (eq (include "futureagi.trajectdb.https" .) "true") -}}
 {{- printf "%s://%s:%s" $scheme (include "futureagi.trajectdb.host" .) (include "futureagi.trajectdb.port" .) -}}
 {{- end -}}
 

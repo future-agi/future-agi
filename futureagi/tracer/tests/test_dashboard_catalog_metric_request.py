@@ -10,9 +10,8 @@ from copy import deepcopy
 import pytest
 
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     DashboardQueryBuilder,
-    DashboardQueryBuilderV2,
 )
 from tracer.views.dashboard import _normalize_dashboard_query_filters
 
@@ -52,7 +51,7 @@ def _payload(name):
 
 
 @pytest.mark.parametrize("name", NAMES)
-@pytest.mark.parametrize("builder", [DashboardQueryBuilder, DashboardQueryBuilderV2])
+@pytest.mark.parametrize("builder", [DashboardQueryBuilder])
 @pytest.mark.parametrize("placement", ["global", "per-metric"])
 def test_catalog_metric_filter_and_breakdown_survive_request_normalization(
     name, builder, placement

@@ -13,6 +13,9 @@ used only for an id that no other project holds; a shared one is deleted with a
 statement that names the project. TrajectDB 1.14.2 cannot delete ``scores`` of
 one project only, so those of a shared id stay.
 
+The tags people saved on a deleted trace and on its spans (``saved_tags``) go
+with it.
+
 What the spans of a trace named of a simulation call
 (``simulation_recording_provenance``) goes with the whole trace only
 (``delete_traces``). ``clear_traces`` and ``delete_spans`` keep it: the trace
@@ -59,6 +62,24 @@ def _trace_ids(trace_ids: Iterable[Any]) -> list[str]:
     return list(dict.fromkeys(trace_key(value) for value in trace_ids if value))
 
 
+def _trace_forms(trace_ids: Iterable[str]) -> list[str]:
+    """The ids, and each UUID's 32 digits. In ``spans`` the server finds a trace
+    under either form; in a table of ours an id is only its text."""
+    forms: dict[str, None] = {}
+    for trace_id in trace_ids:
+        forms[trace_id] = None
+        if len(trace_id) == 36 and trace_id.count("-") == 4:
+            forms[trace_id.replace("-", "")] = None
+    return list(forms)
+
+
+def _session_id(value: Any) -> str:
+    """A stored session id, ``""`` for none. The all-zero id is none too: every
+    span without a session can carry it."""
+    text = str(value or "")
+    return text if text.strip("0-") else ""
+
+
 def _ids(values: Iterable[Any]) -> list[str]:
     return list(dict.fromkeys(str(value) for value in values if value))
 
@@ -77,7 +98,8 @@ def _live_keys(
     trace_ids: Sequence[str],
     timeout_ms: int,
 ) -> Iterator[tuple[str, str, str]]:
-    """``(trace id, span id, session id)`` of each live span, in pages."""
+    """``(trace id, span id, session id)`` of each live span, in pages. The
+    trace id is its ``trace_key``, whichever form the span holds."""
     after = ("", "")
     while True:
         rows = client.query(
@@ -102,7 +124,7 @@ def _live_keys(
             timeout_seconds=timeout_ms / 1000,
         ).rows
         for trace_id, span_id, session_id in rows:
-            yield str(trace_id), str(span_id), str(session_id or "")
+            yield trace_key(trace_id), str(span_id), _session_id(session_id)
         if len(rows) < _KEYS_PAGE:
             return
         after = (str(rows[-1][0]), str(rows[-1][1]))
@@ -131,7 +153,10 @@ def live_span_counts(
             {"project_id": str(project_id), "trace_ids": list(chunk)},
             timeout_seconds=timeout_ms / 1000,
         ).rows
-        counts.update((str(trace_id), int(n)) for trace_id, n in rows if n)
+        for trace_id, n in rows:
+            if n:
+                key = trace_key(trace_id)
+                counts[key] = counts.get(key, 0) + int(n)
     return counts
 
 
@@ -177,12 +202,48 @@ def _tombstones(
     return [
         (
             str(trace_id),
-            source[len(_SESSION_PREFIX) :]
+            _session_id(source[len(_SESSION_PREFIX) :])
             if str(source).startswith(_SESSION_PREFIX)
             else "",
         )
         for trace_id, source in rows
     ]
+
+
+def tombstoned_traces(
+    identities: Iterable[tuple[Any, Any]],
+    *,
+    timeout_ms: int = READ_TIMEOUT_MS,
+    client: TrajectDbClient | None = None,
+) -> set[tuple[str, str]]:
+    """Those of the ``(project, trace)`` pairs that were deleted, as ``(project
+    id, trace_key)``. A span that arrives later must not be stored.
+
+    This is the rule the collector has (``deletedTracesQuery``): whatever the
+    reason, and also when a span of the trace is there again, or one that got
+    through would let in every span after it. ``deleted_trace_ids`` answers a
+    narrower question. Raises what the read raises, so a failed read is never
+    taken for "not deleted".
+    """
+    by_project: dict[str, list[Any]] = {}
+    for project_id, trace_id in identities:
+        if project_id and trace_id:
+            by_project.setdefault(str(project_id), []).append(trace_id)
+    if not by_project:
+        return set()
+    client = client or get_trajectdb_client()
+    found: set[tuple[str, str]] = set()
+    for project_id, trace_ids in by_project.items():
+        for chunk in _chunks(_trace_ids(trace_ids), _TRACE_CHUNK):
+            rows = client.query(
+                "SELECT DISTINCT trace_id FROM deleted_traces"
+                " WHERE project_id = {project_id:String}"
+                " AND trace_id IN {trace_ids:Array(String)}",
+                {"project_id": project_id, "trace_ids": _trace_forms(chunk)},
+                timeout_seconds=timeout_ms / 1000,
+            ).rows
+            found.update((project_id, trace_key(row[0])) for row in rows)
+    return found
 
 
 def deleted_trace_ids(
@@ -231,7 +292,7 @@ def session_ids_of_traces(
             {"project_id": str(project_id), "trace_ids": list(chunk)},
             timeout_seconds=READ_TIMEOUT_MS / 1000,
         ).rows
-        sessions.update(str(row[0]) for row in rows)
+        sessions.update(_session_id(row[0]) for row in rows)
         sessions.update(
             session_id
             for _, session_id in _tombstones(client, str(project_id), trace_ids=chunk)
@@ -325,7 +386,11 @@ def every_span_deleted(counts: Iterable[tuple[int, int]]) -> bool:
 def _held_elsewhere(
     client: TrajectDbClient, project_id: str, trace_ids: Sequence[str]
 ) -> set[str]:
-    """Those of ``trace_ids`` another project has spans or scores under."""
+    """Those of ``trace_ids`` another project has spans or scores under.
+
+    The server finds a trace id in any of its forms and answers with the one
+    stored, so the answer is normalised: ``PURGE TRACE`` would erase the other
+    project's spans under either form."""
     held: set[str] = set()
     for table in ("spans", "scores"):
         rows = client.query(
@@ -338,7 +403,7 @@ def _held_elsewhere(
             {"project_id": project_id, "trace_ids": list(trace_ids)},
             timeout_seconds=READ_TIMEOUT_MS / 1000,
         ).rows
-        held.update(str(row[0]) for row in rows)
+        held.update(trace_key(row[0]) for row in rows)
     return held
 
 
@@ -349,7 +414,52 @@ def _scored(client: TrajectDbClient, trace_ids: Sequence[str]) -> set[str]:
         {"trace_ids": list(trace_ids)},
         timeout_seconds=READ_TIMEOUT_MS / 1000,
     ).rows
-    return {str(row[0]) for row in rows}
+    return {trace_key(row[0]) for row in rows}
+
+
+def _delete_saved_tags(
+    client: TrajectDbClient,
+    project_id: str,
+    trace_ids: Sequence[str],
+    span_ids: Iterable[str],
+) -> None:
+    """Erase the tags people saved on these traces and on their spans. A tag is
+    text a person typed, so it goes with what it was typed on.
+
+    A span's tags are kept under its id alone: they stay when another trace of
+    the project has a live span with that id.
+    """
+
+    def erase(entity_type: str, ids: Sequence[str]) -> None:
+        if ids:
+            client.command(
+                "DELETE FROM saved_tags WHERE project_id = {project_id:String}"
+                " AND entity_type = {entity_type:String}"
+                " AND entity_id IN {ids:Array(String)}",
+                {"project_id": project_id, "entity_type": entity_type, "ids": list(ids)},
+            )
+
+    erase("trace", _trace_forms(trace_ids))
+    gone = set(trace_ids)
+    for chunk in _chunks(_ids(span_ids), _KEYS_PAGE):
+        # Few spans are tagged: ask which, rather than delete by every id.
+        tagged = client.query(
+            "SELECT DISTINCT entity_id FROM saved_tags"
+            " WHERE project_id = {project_id:String} AND entity_type = 'span'"
+            " AND entity_id IN {ids:Array(String)}",
+            {"project_id": project_id, "ids": list(chunk)},
+            timeout_seconds=READ_TIMEOUT_MS / 1000,
+        ).rows
+        for ids in _chunks([str(row[0]) for row in tagged], _TRACE_CHUNK):
+            holders = client.query(
+                "SELECT DISTINCT span_id, trace_id FROM spans"
+                " WHERE project_id = {project_id:String}"
+                " AND span_id IN {ids:Array(String)}",
+                {"project_id": project_id, "ids": list(ids)},
+                timeout_seconds=READ_TIMEOUT_MS / 1000,
+            ).rows
+            kept = {str(span) for span, trace in holders if trace_key(trace) not in gone}
+            erase("span", [span_id for span_id in ids if span_id not in kept])
 
 
 def record_deleted_traces(
@@ -401,16 +511,20 @@ def delete_traces(
     for chunk in _chunks(_trace_ids(trace_ids), _TRACE_CHUNK):
         sessions_of: dict[str, set[str]] = {trace_id: set() for trace_id in chunk}
         live: set[str] = set()
+        span_ids: set[str] = set()
         for trace_id, span_id, session_id in _live_keys(
             client, project, chunk, READ_TIMEOUT_MS
         ):
             live.add(trace_id)
+            span_ids.add(span_id)
             removed += 1
             if session_id:
                 sessions_of[trace_id].add(session_id)
             if collect is not None:
                 collect.setdefault(trace_id, set()).add(span_id)
         record_deleted_traces(project, sessions_of, reason=reason, client=client)
+        # Before the spans: a repeated call can no longer find which they were.
+        _delete_saved_tags(client, project, chunk, span_ids)
         held = _held_elsewhere(client, project, chunk)
         for trace_id in sorted(live | _scored(client, chunk)):
             # An all-zero id is the one every malformed trace shares.
@@ -427,7 +541,7 @@ def delete_traces(
             "DELETE FROM simulation_recording_provenance"
             " WHERE project_id = {project_id:String}"
             " AND trace_id IN {trace_ids:Array(String)}",
-            {"project_id": project, "trace_ids": list(chunk)},
+            {"project_id": project, "trace_ids": _trace_forms(chunk)},
         )
     return removed
 
@@ -496,12 +610,28 @@ def retire_trace_rows(
 
     A row written after ``written_before`` (the deletion time) is newer than
     this and stays: it is of a trace that was stored again.
+
+    A migrated row can hold its id in another form. Only a row with the same
+    text replaces it, so the forms that are stored are hidden as well.
     """
     ids = _trace_ids(trace_ids)
     if not ids:
         return 0
+    client = client or get_trajectdb_client()
+    for chunk in _chunks(tuple(ids), _TRACE_CHUNK):
+        others = [form for form in _trace_forms(chunk) if form not in chunk]
+        if not others:
+            continue
+        stored = client.query(
+            "SELECT DISTINCT trace_id FROM curated_traces"
+            " WHERE project_id = {project_id:String}"
+            " AND trace_id IN {trace_ids:Array(String)}",
+            {"project_id": str(project_id), "trace_ids": others},
+            timeout_seconds=READ_TIMEOUT_MS / 1000,
+        ).rows
+        ids.extend(str(row[0]) for row in stored if str(row[0]) not in chunk)
     version = epoch_ns(written_before) if written_before else time.time_ns()
-    return (client or get_trajectdb_client()).insert_rows(
+    return client.insert_rows(
         "curated_traces",
         (
             {
@@ -748,4 +878,5 @@ __all__ = [
     "session_ids_of_traces",
     "span_counts",
     "spans_only_in_sessions",
+    "tombstoned_traces",
 ]

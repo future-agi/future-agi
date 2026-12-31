@@ -5,7 +5,7 @@ import math
 import re
 import uuid
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,6 +32,9 @@ from tracer.services.trajectdb.deterministic_id import (
     deterministic_end_user_id,
     deterministic_trace_session_id,
 )
+from tracer.services.trajectdb.errors import TrajectDbError
+from tracer.services.trajectdb.writers.adapter import trace_key
+from tracer.services.trajectdb.writers.deletes import tombstoned_traces
 from tracer.services.trajectdb.writers.dimensions import (
     CuratedEndUser,
     CuratedSession,
@@ -719,6 +722,7 @@ def _resolve_session_ids(
     """
     session_id_map: dict[tuple, uuid.UUID] = {}
     curated: list[CuratedSession] = []
+    curated_index: dict[tuple, int] = {}
 
     for d in parsed_data_list:
         session_name = d.get("session_name")
@@ -726,15 +730,24 @@ def _resolve_session_ids(
         if not (session_name and project):
             continue
         key = (session_name, project.id)
+        span_start = (d.get("observation_span") or {}).get("start_time")
         if key in session_id_map:
+            index = curated_index[key]
+            prev_seen = curated[index].first_seen
+            if span_start is not None and (prev_seen is None or span_start < prev_seen):
+                curated[index] = dataclasses.replace(
+                    curated[index], first_seen=span_start
+                )
             continue
         ts_id = deterministic_trace_session_id(project.id, session_name)
         session_id_map[key] = ts_id
+        curated_index[key] = len(curated)
         curated.append(
             CuratedSession(
                 project_id=project.id,
                 trace_session_id=ts_id,
                 external_session_id=session_name,
+                first_seen=span_start,
             )
         )
 
@@ -780,15 +793,19 @@ def _resolve_end_user_ids(
         )
         user_id_hash = _sanitize_nonfinite_floats(end_user.get("user_id_hash"))
         metadata = _sanitize_nonfinite_floats(end_user.get("metadata", {}))
+        span_start = (d.get("observation_span") or {}).get("start_time")
         if key in end_user_id_map:
             # One row per user: a later span's hash / metadata replace the
-            # earlier ones only when it carries them.
+            # earlier ones only when it carries them; first_seen keeps earliest.
             index = curated_index[key]
             changes: dict[str, Any] = {}
             if end_user_carries_hash(user_id_hash):
                 changes["user_id_hash"] = user_id_hash
             if end_user_carries_metadata(metadata):
                 changes["metadata"] = metadata
+            prev_seen = curated[index].first_seen
+            if span_start is not None and (prev_seen is None or span_start < prev_seen):
+                changes["first_seen"] = span_start
             if changes:
                 curated[index] = dataclasses.replace(curated[index], **changes)
             continue
@@ -809,6 +826,7 @@ def _resolve_end_user_ids(
                 user_id_type=user_id_type,
                 user_id_hash=user_id_hash,
                 metadata=metadata,
+                first_seen=span_start,
             )
         )
 
@@ -1118,6 +1136,52 @@ def _prepare_trace_update_data(
         traces_to_update[trace_id_str]["tags"] = _merge_trace_tags(
             traces_to_update[trace_id_str].get("tags"), span_tags
         )
+
+
+# How long a request or a batch waits to hear which of its traces were deleted.
+_DELETED_TRACES_TIMEOUT_MS = 5_000
+
+
+def deleted_traces_among(
+    identities: Iterable[tuple[Any, Any]],
+) -> set[tuple[str, str]]:
+    """Those of the ``(project id, trace id)`` pairs that were deleted in
+    TrajectDB, as ``(project id, dashed trace id)``. A trace the collector
+    stored has no Postgres row, so ``Trace.deleted`` says nothing about it.
+
+    For a caller about to write Postgres rows. When TrajectDB cannot answer the
+    set is empty: ``writers.spans.store_spans`` asks again after the commit, and
+    stores no span until it is told.
+    """
+    try:
+        return tombstoned_traces(identities, timeout_ms=_DELETED_TRACES_TIMEOUT_MS)
+    except TrajectDbError as exc:
+        logger.warning(
+            "trace_ingestion_deleted_traces_unread", error_type=type(exc).__name__
+        )
+        return set()
+
+
+def _without_deleted_traces(
+    parsed_data_list: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """The batch without the late spans of deleted traces. Before any trace row
+    is made, or the batch would leave a new, empty trace in Postgres."""
+
+    def identity(parsed_data: dict[str, Any]) -> tuple[str, str]:
+        return str(parsed_data["project"].id), trace_key(parsed_data.get("trace"))
+
+    gone = deleted_traces_among(map(identity, parsed_data_list))
+    if not gone:
+        return parsed_data_list
+    kept = [data for data in parsed_data_list if identity(data) not in gone]
+    # Counts only, as in ``_eligible_trace_spans``.
+    logger.warning(
+        "trace_ingestion_deleted_trace_spans_skipped",
+        skipped_spans=len(parsed_data_list) - len(kept),
+        skipped_traces=len(gone),
+    )
+    return kept
 
 
 def _eligible_trace_spans(parsed_data_list, all_traces):
@@ -1824,6 +1888,7 @@ def bulk_create_observation_span_task(
             # row (writers.traces reads it back). EndUser / TraceSession do NOT —
             # their DETERMINISTIC ids are computed (no PG create) and the curated
             # rows go to TrajectDB only.
+            parsed_data_list = _without_deleted_traces(parsed_data_list)
             all_traces = _fetch_or_create_traces(parsed_data_list)
             parsed_data_list = _eligible_trace_spans(parsed_data_list, all_traces)
             if settings.ID_TOKEN_SECRET:

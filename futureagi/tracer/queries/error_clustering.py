@@ -7,6 +7,7 @@ import hashlib
 from typing import Any
 
 import structlog
+from django.db import transaction
 
 # Activity-aware stub: used inside Temporal trace-clustering activities.
 from tfc.ee_stub import _ee_activity_stub as _ee_stub
@@ -15,16 +16,16 @@ try:
     from ee.agenthub.traceerroragent.error_cluster import ErrorEmbeddingClusterer
 except ImportError:
     ErrorEmbeddingClusterer = _ee_stub("ErrorEmbeddingClusterer")
-from tracer.services.trajectdb import clustering_tables
-from tracer.services.trajectdb.client import get_trajectdb_client
-
-logger = structlog.get_logger(__name__)
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import (
     ErrorClusterTraces,
     TraceErrorDetail,
     TraceErrorGroup,
 )
+from tracer.services.trajectdb import clustering_tables
+from tracer.services.trajectdb.client import get_trajectdb_client
+
+logger = structlog.get_logger(__name__)
 
 
 class ErrorClusteringDB:
@@ -88,12 +89,27 @@ class ErrorClusteringDB:
 
             # 2. Get existing cluster centroids
             existing_clusters = self.get_existing_cluster_centroids(project_id)
+            project_org_id = Project.objects.filter(id=project_id).values_list(
+                "organization_id", flat=True
+            ).first()
 
             # 3. Try to match unclustered errors to existing clusters
             unmatched = []
-            matched = []
+            committed_embedding_ids: list[str] = []
 
             for emb_data in unclustered:
+                if (
+                    emb_data.get("organization_id")
+                    and project_org_id
+                    and str(emb_data["organization_id"]) != str(project_org_id)
+                ):
+                    # A stale embedding with a foreign organization is left
+                    # unclustered for quarantine and retry. It must never be
+                    # attached to this project's cluster.
+                    result["errors"].append(
+                        f"embedding {emb_data.get('id')} organization mismatch"
+                    )
+                    continue
                 error_detail_pk = emb_data["error_detail_pk"]
                 vector = emb_data["vector"]
                 family = emb_data["family"]
@@ -114,36 +130,39 @@ class ErrorClusteringDB:
 
                 if best_cluster:
                     # Add to existing cluster
-                    self.add_to_existing_cluster(
+                    committed_id = self.add_to_existing_cluster(
                         cluster_id=best_cluster["cluster_id"],
                         error_detail_pk=error_detail_pk,
                         vector=vector,
                         clusterer=clusterer,
+                        project_id=project_id,
+                        embedding_id=str(emb_data.get("id")) if emb_data.get("id") else None,
                     )
-                    matched.append(emb_data)
-                    result["matched_to_existing"] = (
-                        result.get("matched_to_existing", 0) + 1
-                    )
+                    if committed_id:
+                        committed_embedding_ids.append(committed_id)
+                        result["matched_to_existing"] += 1
+                    else:
+                        unmatched.append(emb_data)
                 else:
                     unmatched.append(emb_data)
 
             # 4. Cluster unmatched errors using HDBSCAN
             unmatched_list = unmatched if isinstance(unmatched, list) else []
             if unmatched_list:
-                new_clusters = self.cluster_unmatched_errors(
+                new_embedding_ids = self.cluster_unmatched_errors(
                     unmatched_list,
                     project_id,
                     include_singletons,
                     clusterer,
                 )
-                result["new_clusters"] = len(new_clusters)
+                committed_embedding_ids.extend(new_embedding_ids)
+                result["new_clusters"] = len(new_embedding_ids)
 
             # 5. Mark all processed embeddings as clustered
-            processed_embedding_ids = [
-                e["id"] for e in matched + unmatched if "id" in e
-            ]
-            if processed_embedding_ids:
-                self.mark_embeddings_as_clustered(processed_embedding_ids, project_id)
+            if committed_embedding_ids:
+                self.mark_embeddings_as_clustered(
+                    committed_embedding_ids, project_id
+                )
 
         except Exception as e:
             logger.exception(f"Error in clustering: {str(e)}")
@@ -159,7 +178,7 @@ class ErrorClusteringDB:
         rows = clustering_tables.read_rows(
             get_trajectdb_client(),
             f"""
-            SELECT id, vector, error_detail_pk, error_id, trace_id, category
+            SELECT organization_id, id, vector, error_detail_pk, error_id, trace_id, category
             FROM {self.table_name}
             WHERE project_id = {{project_id:String}}
             AND clustered = 0
@@ -170,18 +189,27 @@ class ErrorClusteringDB:
             """,
             {"project_id": project_id},
         )
-        return [
-            {
-                "id": row_id,
-                "vector": vector,
-                "error_detail_pk": error_detail_pk,
-                "error_id": error_id,
-                "trace_id": trace_id,
-                "family": clusterer._normalize_category_family(category),
-                "category": category,
-            }
-            for row_id, vector, error_detail_pk, error_id, trace_id, category in rows
-        ]
+        embeddings = []
+        for row in rows:
+            # Older test doubles and pre-W5C mirrors omitted organization_id.
+            if len(row) == 7:
+                organization_id, row_id, vector, error_detail_pk, error_id, trace_id, category = row
+            else:
+                organization_id = ""
+                row_id, vector, error_detail_pk, error_id, trace_id, category = row
+            embeddings.append(
+                {
+                    "organization_id": organization_id,
+                    "id": row_id,
+                    "vector": vector,
+                    "error_detail_pk": error_detail_pk,
+                    "error_id": error_id,
+                    "trace_id": trace_id,
+                    "family": clusterer._normalize_category_family(category),
+                    "category": category,
+                }
+            )
+        return embeddings
 
     def get_existing_cluster_centroids(self, project_id: str) -> dict[str, list[dict]]:
         """Get centroids of existing clusters from the TrajectDB centroid table."""
@@ -220,96 +248,109 @@ class ErrorClusteringDB:
         error_detail_pk: str,
         vector: list[float],
         clusterer,
-    ) -> None:
+        *,
+        project_id: str | None = None,
+        embedding_id: str | None = None,
+    ) -> str | None:
         """Add an error to an existing cluster and update centroid."""
 
         try:
-            detail = TraceErrorDetail.objects.get(id=error_detail_pk)
-            project_id = detail.analysis.project_id
-            cluster = TraceErrorGroup.objects.get(
-                cluster_id=cluster_id, project_id=project_id
+            cluster_query = TraceErrorGroup.objects.filter(cluster_id=cluster_id)
+            if project_id is None:
+                project_ids = list(
+                    cluster_query.values_list("project_id", flat=True)[:2]
+                )
+                if len(project_ids) != 1:
+                    return None
+                project_id = str(project_ids[0])
+            cluster = cluster_query.filter(project_id=project_id).first()
+            if cluster is None:
+                return None
+
+            details = TraceErrorDetail.objects.filter(
+                id=error_detail_pk, analysis__project_id=project_id
             )
+            detail = details.select_related("analysis").first()
+            if detail is None:
+                return None
+            resolved_project_id = str(detail.analysis.project_id)
+            if project_id is not None and resolved_project_id != str(project_id):
+                return None
 
-            # Update cluster error_ids
-            if detail.error_id and detail.error_id not in cluster.error_ids:
-                cluster.error_ids.append(detail.error_id)
-
-            # Update metrics
-            cluster.error_count += 1
-            cluster.total_events = (cluster.total_events or 0) + len(
-                detail.location_spans or []
-            )
-
-            # Use trace_id directly; ClickHouse-only traces have no PG row.
-            tid = detail.analysis.trace_id
-
-            # Prepare junction entries for bulk creation
-            junction_entries = []
-            if detail.location_spans:
-                # Create entries for each span
+            with transaction.atomic():
+                # Use trace_id directly; ClickHouse-only traces have no PG row.
+                tid = detail.analysis.trace_id
+                span_ids = detail.location_spans or [None]
+                if all(
+                    ErrorClusterTraces.objects.filter(
+                        cluster=cluster, trace_id=tid, span_id=span_id
+                    ).exists()
+                    for span_id in span_ids
+                ):
+                    # A retry after a successful cluster write but before the
+                    # embedding acknowledgement is already committed.
+                    return embedding_id or str(error_detail_pk)
                 junction_entries = [
-                    ErrorClusterTraces(cluster=cluster, trace_id=tid, span_id=span_id)
-                    for span_id in detail.location_spans
+                    ErrorClusterTraces(
+                        cluster=cluster, trace_id=tid, span_id=span_id
+                    )
+                    for span_id in span_ids
                 ]
-            else:
-                # Create entry for trace without specific span
-                junction_entries = [
-                    ErrorClusterTraces(cluster=cluster, trace_id=tid, span=None)
-                ]
+                if junction_entries:
+                    ErrorClusterTraces.objects.bulk_create(
+                        junction_entries, ignore_conflicts=True
+                    )
 
-            # Bulk create with ignore_conflicts to handle duplicates
-            if junction_entries:
-                ErrorClusterTraces.objects.bulk_create(
-                    junction_entries, ignore_conflicts=True
+                if detail.error_id and detail.error_id not in cluster.error_ids:
+                    cluster.error_ids.append(detail.error_id)
+                cluster.error_count += 1
+                cluster.total_events = (cluster.total_events or 0) + len(
+                    detail.location_spans or []
+                )
+                cluster.unique_traces = cluster.clusters.values("trace").distinct().count()
+                if cluster.first_seen is None or detail.created_at < cluster.first_seen:
+                    cluster.first_seen = detail.created_at
+                if cluster.last_seen is None or detail.created_at > cluster.last_seen:
+                    cluster.last_seen = detail.created_at
+
+                client = get_trajectdb_client()
+                rows = clustering_tables.read_rows(
+                    client,
+                    f"""
+                    SELECT centroid, member_count, _version
+                    FROM {clustering_tables.CENTROIDS_TABLE}
+                    WHERE project_id = {{project_id:String}}
+                    AND cluster_id = {{cluster_id:String}}
+                    AND is_deleted = 0
+                    """,
+                    {"project_id": resolved_project_id, "cluster_id": cluster_id},
+                )
+                if rows:
+                    old_centroid, old_member_count, old_version = rows[0]
+                    new_centroid = clusterer._update_centroid_incremental(
+                        old_centroid, vector, old_member_count
+                    )
+                else:
+                    new_centroid, old_member_count, old_version = vector, 0, 0
+                # Persist Django-side membership before the external centroid
+                # write. If the centroid write fails, atomic() rolls this back
+                # and the embedding remains eligible for retry.
+                cluster.save()
+                clustering_tables.write_centroid(
+                    client,
+                    project_id=resolved_project_id,
+                    cluster_id=cluster_id,
+                    family=clusterer._normalize_category_family(cluster.error_type),
+                    centroid=new_centroid,
+                    member_count=old_member_count + 1,
+                    after_version=old_version,
                 )
 
-            # Update unique traces count from junction table
-            cluster.unique_traces = cluster.clusters.values("trace").distinct().count()
-
-            # Update timestamps (manually since we're not using auto_now)
-            if cluster.first_seen is None or detail.created_at < cluster.first_seen:
-                cluster.first_seen = detail.created_at
-            if cluster.last_seen is None or detail.created_at > cluster.last_seen:
-                cluster.last_seen = detail.created_at
-
-            cluster.save()
-
-            # Update centroid in TrajectDB
-            client = get_trajectdb_client()
-            rows = clustering_tables.read_rows(
-                client,
-                f"""
-                SELECT centroid, member_count, _version
-                FROM {clustering_tables.CENTROIDS_TABLE}
-                WHERE project_id = {{project_id:String}}
-                AND cluster_id = {{cluster_id:String}}
-                AND is_deleted = 0
-                """,
-                {"project_id": str(cluster.project_id), "cluster_id": cluster_id},
-            )
-            if rows:
-                old_centroid, old_member_count, old_version = rows[0]
-                new_centroid = clusterer._update_centroid_incremental(
-                    old_centroid, vector, old_member_count
-                )
-            else:
-                # First member
-                new_centroid = vector
-                old_member_count = 0
-                old_version = 0
-
-            clustering_tables.write_centroid(
-                client,
-                project_id=cluster.project_id,
-                cluster_id=cluster_id,
-                family=clusterer._normalize_category_family(cluster.error_type),
-                centroid=new_centroid,
-                member_count=old_member_count + 1,
-                after_version=old_version,
-            )
+            return embedding_id or str(error_detail_pk)
 
         except Exception as e:
             logger.exception(f"Failed to add to cluster {cluster_id}: {str(e)}")
+            return None
 
     def cluster_unmatched_errors(
         self,
@@ -333,7 +374,7 @@ class ErrorClusteringDB:
                 by_family[family] = []
             by_family[family].append(emb)
 
-        new_cluster_ids = []
+        committed_embedding_ids: list[str] = []
 
         for family, family_embeddings in by_family.items():
             if len(family_embeddings) < 2:
@@ -346,9 +387,11 @@ class ErrorClusteringDB:
                         vectors=[emb["vector"]],
                         family=family,
                         clusterer=clusterer,
+                        embedding_ids=[str(emb["id"])] if emb.get("id") else [],
+                        return_embedding_ids=True,
                     )
                     if cluster_id:
-                        new_cluster_ids.append(cluster_id)
+                        committed_embedding_ids.extend(cluster_id)
                 continue
 
             # Extract vectors for HDBSCAN
@@ -386,11 +429,17 @@ class ErrorClusteringDB:
                     vectors=cluster_data["vectors"],
                     family=family,
                     clusterer=clusterer,
+                    embedding_ids=[
+                        str(emb["id"])
+                        for emb in family_embeddings
+                        if emb["error_detail_pk"] in cluster_data["pks"] and emb.get("id")
+                    ],
+                    return_embedding_ids=True,
                 )
                 if cluster_id:
-                    new_cluster_ids.append(cluster_id)
+                    committed_embedding_ids.extend(cluster_id)
 
-        return new_cluster_ids
+        return committed_embedding_ids
 
     def create_new_cluster(
         self,
@@ -399,7 +448,10 @@ class ErrorClusteringDB:
         vectors: list[list[float]],
         family: str,
         clusterer,
-    ) -> str | None:
+        *,
+        embedding_ids: list[str] | None = None,
+        return_embedding_ids: bool = False,
+    ) -> str | list[str] | None:
         """Create a new TraceErrorGroup cluster."""
 
         try:
@@ -409,11 +461,14 @@ class ErrorClusteringDB:
             cluster_id = f"K-{h.upper()}"
 
             # Omit analysis__trace join so CH-only traces are not dropped.
-            details = TraceErrorDetail.objects.filter(
-                id__in=error_detail_pks
-            ).select_related("analysis")
+            details = list(
+                TraceErrorDetail.objects.filter(
+                    id__in=error_detail_pks,
+                    analysis__project_id=project_id,
+                ).select_related("analysis")
+            )
 
-            if not details:
+            if not details or len(details) != len(set(error_detail_pks)):
                 return None
 
             # Compute centroid
@@ -456,14 +511,18 @@ class ErrorClusteringDB:
             desc = (first_detail_desc or "").strip()
             title = desc.splitlines()[0][:200] if desc else f"Error cluster in {family}"
 
-            # Get project
+            # Get project and reject any stale detail whose analysis crossed
+            # the project boundary before writing either store.
             project = Project.objects.get(id=project_id)
+            if any(str(detail.analysis.project_id) != str(project.id) for detail in details):
+                return None
 
             # Create the cluster
-            cluster, created = TraceErrorGroup.objects.get_or_create(
-                project=project,
-                cluster_id=cluster_id,
-                defaults={
+            with transaction.atomic():
+                cluster, created = TraceErrorGroup.objects.get_or_create(
+                    project=project,
+                    cluster_id=cluster_id,
+                    defaults={
                     "error_type": family,
                     "error_ids": error_ids,
                     "combined_impact": combined_impact,
@@ -478,43 +537,43 @@ class ErrorClusteringDB:
                     "last_seen": (
                         max(d.created_at for d in details) if details else None
                     ),
-                },
-            )
-
-            # Create junction table entries
-            junction_entries = []
-            seen_pairs = set()  # To avoid duplicates
-
-            for trace_id, span_id in trace_span_pairs:
-                pair = (trace_id, span_id)
-                if pair not in seen_pairs:
-                    seen_pairs.add(pair)
-                    junction_entries.append(
-                        ErrorClusterTraces(
-                            cluster=cluster, trace_id=trace_id, span_id=span_id
-                        )
-                    )
-
-            # Bulk create junction entries
-            if junction_entries:
-                ErrorClusterTraces.objects.bulk_create(
-                    junction_entries, ignore_conflicts=True
+                    },
                 )
 
-            # Update unique_traces count
-            cluster.unique_traces = cluster.clusters.values("trace").distinct().count()
-            cluster.save(update_fields=["unique_traces"])
+                # Create junction table entries
+                junction_entries = []
+                seen_pairs = set()  # To avoid duplicates
 
-            clustering_tables.write_centroid(
-                get_trajectdb_client(),
-                project_id=project_id,
-                cluster_id=cluster_id,
-                family=family,
-                centroid=centroid,
-                member_count=len(details),
-            )
+                for trace_id, span_id in trace_span_pairs:
+                    pair = (trace_id, span_id)
+                    if pair not in seen_pairs:
+                        seen_pairs.add(pair)
+                        junction_entries.append(
+                            ErrorClusterTraces(
+                                cluster=cluster, trace_id=trace_id, span_id=span_id
+                            )
+                        )
 
-            return cluster_id
+                # Bulk create junction entries
+                if junction_entries:
+                    ErrorClusterTraces.objects.bulk_create(
+                        junction_entries, ignore_conflicts=True
+                    )
+
+                # Update unique_traces count
+                cluster.unique_traces = cluster.clusters.values("trace").distinct().count()
+                cluster.save(update_fields=["unique_traces"])
+
+                clustering_tables.write_centroid(
+                    get_trajectdb_client(),
+                    project_id=project_id,
+                    cluster_id=cluster_id,
+                    family=family,
+                    centroid=centroid,
+                    member_count=len(details),
+                )
+
+            return embedding_ids if return_embedding_ids else cluster_id
 
         except Exception as e:
             logger.exception(f"Failed to create new cluster: {str(e)}")

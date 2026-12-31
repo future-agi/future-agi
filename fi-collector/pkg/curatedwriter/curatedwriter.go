@@ -30,17 +30,26 @@
 // version 0 (endUserVersion) so it never erases a stored row's values.
 // is_deleted is always 0 — a freshly-ingested entity is never soft-deleted.
 //
-// CROSS-BATCH DUPLICATES need no handling here: ReplacingMergeTree collapses
-// them by version. Only WITHIN-batch dedup is done (see Batch) so one insert carries
+// FIRST SEEN. The table keeps a whole row, so the newest upload would also
+// replace first_seen. Write reads the stored rows of the batch's users and
+// sessions first and sends the earlier time (firstSeen).
+//
+// Other CROSS-BATCH DUPLICATES need no handling here: ReplacingMergeTree
+// collapses them by version. Only WITHIN-batch dedup is done (see Batch) so one insert carries
 // one row per distinct key: EndUserID / TraceSessionID for the curated
 // dimensions, and (ProjectID, ID) for traces.
 package curatedwriter
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
@@ -106,6 +115,10 @@ type EndUser struct {
 	UserIDType     string // "" for a user without a type
 	UserIDHash     string
 	Metadata       string
+	FirstSeen      time.Time // start of the user's earliest span; zero if unknown
+	// keepVersionZero preserves the bare-span version contract after a stored
+	// lookup merges fields for a non-earlier update.
+	keepVersionZero bool
 }
 
 // Session is one `curated_trace_sessions` identity to mirror: the deterministic
@@ -116,6 +129,7 @@ type Session struct {
 	ProjectID         string
 	TraceSessionID    string
 	ExternalSessionID string
+	FirstSeen         time.Time // start of the session's earliest span; zero if unknown
 }
 
 type Trace struct {
@@ -155,9 +169,9 @@ type Batch struct {
 	endUsers []EndUser
 	sessions []Session
 	traces   []Trace
-	euSeen   map[string]int      // index into endUsers keyed by EndUserID
-	sessSeen map[string]struct{} // dedup set keyed by TraceSessionID
-	trcIdx   map[traceKey]int    // dedup index keyed by (ProjectID, trace ID)
+	euSeen   map[string]int   // index into endUsers keyed by EndUserID
+	sessSeen map[string]int   // index into sessions keyed by TraceSessionID
+	trcIdx   map[traceKey]int // dedup index keyed by (ProjectID, trace ID)
 	// Not deduped: two states of one span may name two calls.
 	provenance []Provenance
 }
@@ -166,15 +180,16 @@ type Batch struct {
 func NewBatch() *Batch {
 	return &Batch{
 		euSeen:   make(map[string]int),
-		sessSeen: make(map[string]struct{}),
+		sessSeen: make(map[string]int),
 		trcIdx:   make(map[traceKey]int),
 	}
 }
 
 // AddEndUser records a distinct end_user identity. The FIRST occurrence of an
 // EndUserID keeps its identity fields; a later duplicate in the same batch only
-// replaces UserIDHash / Metadata when it carries them, so one row per user still
-// holds the last value set in the batch (N spans across M users → exactly M rows).
+// replaces UserIDHash / Metadata when it carries them, and FirstSeen when it is
+// earlier, so one row per user still holds the last value set in the batch (N
+// spans across M users → exactly M rows).
 func (b *Batch) AddEndUser(eu EndUser) {
 	if eu.EndUserID == "" {
 		return
@@ -186,6 +201,7 @@ func (b *Batch) AddEndUser(eu EndUser) {
 		if eu.carriesMetadata() {
 			b.endUsers[idx].Metadata = eu.Metadata
 		}
+		b.endUsers[idx].FirstSeen = earlier(b.endUsers[idx].FirstSeen, eu.FirstSeen)
 		return
 	}
 	b.euSeen[eu.EndUserID] = len(b.endUsers)
@@ -199,16 +215,25 @@ func (eu EndUser) carriesHash() bool { return eu.UserIDHash != "" }
 
 func (eu EndUser) carriesMetadata() bool { return eu.Metadata != "" && eu.Metadata != "{}" }
 
+// earlier is the earlier of two times; a zero one is unknown.
+func earlier(a, b time.Time) time.Time {
+	if a.IsZero() || (!b.IsZero() && b.Before(a)) {
+		return b
+	}
+	return a
+}
+
 // AddSession records a distinct trace_session identity (first-occurrence wins,
-// same rationale as AddEndUser).
+// but for the earliest FirstSeen; same rationale as AddEndUser).
 func (b *Batch) AddSession(s Session) {
 	if s.TraceSessionID == "" {
 		return
 	}
-	if _, dup := b.sessSeen[s.TraceSessionID]; dup {
+	if idx, dup := b.sessSeen[s.TraceSessionID]; dup {
+		b.sessions[idx].FirstSeen = earlier(b.sessions[idx].FirstSeen, s.FirstSeen)
 		return
 	}
-	b.sessSeen[s.TraceSessionID] = struct{}{}
+	b.sessSeen[s.TraceSessionID] = len(b.sessions)
 	b.sessions = append(b.sessions, s)
 }
 
@@ -362,6 +387,10 @@ func (b *Batch) Empty() bool {
 // never the pinned span table.
 type Writer struct {
 	w *tdbwriter.Writer
+	// Dimension reads and inserts must be one critical section. Concurrent
+	// drains otherwise can read the same old first_seen and overwrite it.
+	dimensionMu          sync.Mutex
+	lastDimensionVersion uint64
 }
 
 // New builds a curated Writer over an existing tdbwriter.Writer, whose pinned
@@ -410,9 +439,8 @@ func provenanceRow(p Provenance) map[string]any {
 // NOT let that error drop the span batch — the span insert is a separate,
 // already-completed operation. A nil batch or an empty one is a no-op.
 //
-// `now` fills version and first_seen; the caller passes time.Now().UTC() in
-// production. Both curated tables get the same `now`, so a row's version and
-// first_seen agree.
+// `now` fills version, and first_seen where neither the batch nor the table
+// knows an earlier time; the caller passes time.Now().UTC() in production.
 //
 // Every insert is attempted even if an earlier one fails, so an end-user
 // hiccup doesn't suppress the later writes. Each joined error names its
@@ -423,20 +451,54 @@ func (cw *Writer) Write(ctx context.Context, b *Batch, now time.Time) error {
 		return nil
 	}
 	var errs error
+	// A drain's dimension read, merge and insert are serialized. Trace writes
+	// stay outside this lock so a dimension lookup cannot block provenance or
+	// curated trace throughput.
+	cw.dimensionMu.Lock()
+	dimensionVersion := cw.nextDimensionVersion(now)
+	var (
+		endUsersKnown map[string]storedRow
+		sessionsKnown map[string]storedRow
+		lookupErr     error
+	)
 	if eus := b.EndUsers(); len(eus) > 0 {
-		rows := make([]map[string]any, 0, len(eus))
-		for _, eu := range eus {
-			rows = append(rows, endUserRow(eu, now))
+		ids := make([]string, len(eus))
+		for i, eu := range eus {
+			ids[i] = eu.EndUserID
 		}
-		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableEndUsers, rows))
+		var err error
+		endUsersKnown, err = cw.stored(ctx, tableEndUsers, "end_user_id", ids)
+		lookupErr = errors.Join(lookupErr, err)
+		errs = errors.Join(errs, err)
 	}
 	if ss := b.Sessions(); len(ss) > 0 {
-		rows := make([]map[string]any, 0, len(ss))
-		for _, s := range ss {
-			rows = append(rows, sessionRow(s, now))
+		ids := make([]string, len(ss))
+		for i, s := range ss {
+			ids[i] = s.TraceSessionID
 		}
-		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableTraceSessions, rows))
+		var err error
+		sessionsKnown, err = cw.stored(ctx, tableTraceSessions, "trace_session_id", ids)
+		lookupErr = errors.Join(lookupErr, err)
+		errs = errors.Join(errs, err)
 	}
+	if lookupErr == nil {
+		if eus := b.EndUsers(); len(eus) > 0 {
+			rows := make([]map[string]any, 0, len(eus))
+			for _, eu := range eus {
+				rows = append(rows, endUserRowAtVersion(eu.startedAt(endUsersKnown[eu.EndUserID], now), now, dimensionVersion))
+			}
+			errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableEndUsers, rows))
+		}
+		if ss := b.Sessions(); len(ss) > 0 {
+			rows := make([]map[string]any, 0, len(ss))
+			for _, s := range ss {
+				s.FirstSeen = earlier(s.FirstSeen, sessionsKnown[s.TraceSessionID].firstSeen)
+				rows = append(rows, sessionRowAtVersion(s, now, dimensionVersion))
+			}
+			errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableTraceSessions, rows))
+		}
+	}
+	cw.dimensionMu.Unlock()
 	if ts := b.Traces(); len(ts) > 0 {
 		rows := make([]map[string]any, 0, len(ts))
 		for _, t := range ts {
@@ -447,18 +509,131 @@ func (cw *Writer) Write(ctx context.Context, b *Batch, now time.Time) error {
 	return errs
 }
 
+func (cw *Writer) nextDimensionVersion(now time.Time) uint64 {
+	n := now.UnixNano()
+	candidate := uint64(1)
+	if n > 0 {
+		candidate = uint64(n)
+	}
+	if candidate <= cw.lastDimensionVersion {
+		candidate = cw.lastDimensionVersion + 1
+	}
+	cw.lastDimensionVersion = candidate
+	return candidate
+}
+
+const (
+	storedIDsPerQuery  = 1000
+	storedMaxRespBytes = 16 << 20
+	storedTimeout      = 5 * time.Second
+	timeLayout         = "2006-01-02 15:04:05.000000"
+)
+
+// storedRow is what a curated table holds of one user or session.
+type storedRow struct {
+	firstSeen        time.Time
+	userHash, traits string
+	deleted          bool
+}
+
+// stored reads the rows of ids, by id: 10 ms for 1000 of 200,000. An id that is
+// not there is absent. A failed or malformed read is returned to Write, which
+// skips that dimension insert so a partial response cannot advance first_seen.
+func (cw *Writer) stored(ctx context.Context, table, idColumn string, ids []string) (map[string]storedRow, error) {
+	ctx, cancel := context.WithTimeout(ctx, storedTimeout)
+	defer cancel()
+	values := ", '' AS hash, '' AS traits"
+	if table == tableEndUsers {
+		values = ", user_id_hash AS hash, metadata AS traits"
+	}
+	found := make(map[string]storedRow, len(ids))
+	for page := range slices.Chunk(ids, storedIDsPerQuery) {
+		// In the statement, since a parameter has to fit in the request line.
+		list := strings.Trim(tdbwriter.StringArray(page), "[]")
+		body, err := cw.w.Query(ctx, "SELECT "+idColumn+" AS id, toString(first_seen) AS seen, is_deleted AS deleted"+values+
+			" FROM "+table+" WHERE "+idColumn+" IN ("+list+") FORMAT JSONEachRow", nil, storedMaxRespBytes)
+		if err != nil {
+			return found, fmt.Errorf("curatedwriter: read first_seen of %s: %w", table, err)
+		}
+		dec := json.NewDecoder(bytes.NewReader(body))
+		for {
+			var row struct {
+				ID      string `json:"id"`
+				Seen    string `json:"seen"`
+				Deleted int    `json:"deleted"`
+				Hash    string `json:"hash"`
+				Traits  string `json:"traits"`
+			}
+			if err := dec.Decode(&row); errors.Is(err, io.EOF) {
+				break
+			} else if err != nil {
+				return found, fmt.Errorf("curatedwriter: read first_seen of %s: answer is not JSON rows", table)
+			}
+			seen, err := time.Parse(timeLayout, row.Seen)
+			if err != nil {
+				return found, fmt.Errorf("curatedwriter: read first_seen of %s: invalid timestamp for %q: %w", table, row.ID, err)
+			}
+			found[row.ID] = storedRow{firstSeen: seen, userHash: row.Hash, traits: row.Traits, deleted: row.Deleted != 0}
+		}
+	}
+	return found, nil
+}
+
+// startedAt is the user with the earlier first_seen of its spans and the stored
+// row. A user without hash and metadata does not replace a row that has them
+// (endUserVersion), so to move that row's time back it takes them over.
+func (eu EndUser) startedAt(known storedRow, now time.Time) EndUser {
+	own := eu.FirstSeen
+	if own.IsZero() {
+		own = now
+	}
+	hasStored := !known.firstSeen.IsZero() || known.userHash != "" || known.traits != "" || known.deleted
+	if hasStored && !known.deleted {
+		carriesHash, carriesMetadata := eu.carriesHash(), eu.carriesMetadata()
+		if !carriesHash {
+			eu.UserIDHash = known.userHash
+		}
+		if !carriesMetadata {
+			eu.Metadata = known.traits
+		}
+		// A bare row that is not earlier must retain version 0 even though its
+		// output is populated with the stored fields. An earlier bare row is a
+		// real first_seen repair and therefore gets a fresh version.
+		if !carriesHash && !carriesMetadata && !own.Before(known.firstSeen) {
+			eu.keepVersionZero = true
+		}
+	}
+	eu.FirstSeen = earlier(own, known.firstSeen)
+	return eu
+}
+
+// firstSeen is the first_seen text of a row: the start of its earliest span, but
+// never a time to come, which a sender's clock can give.
+func firstSeen(earliest, now time.Time) string {
+	if earliest.IsZero() || earliest.After(now) {
+		earliest = now
+	}
+	return formatDateTime64(earliest)
+}
+
 // endUserRow maps an EndUser → a `curated_end_users` row:
 //
 //   - project_id / end_user_id / org_id : canonical lowercase-dashed UUIDs.
 //   - user_id_type      : "" for a user without a type.
 //   - user_id_hash      : "" when absent.
 //   - metadata          : JSON text, "{}" when absent.
-//   - first_seen        : `now` (the entity's first observed activity in this
-//     stream).
+//   - first_seen        : the start of the user's earliest span (firstSeen).
 //   - version           : `now` (latest-wins; see pkg doc), or 0 for a row
 //     without hash and metadata (endUserVersion).
 //   - is_deleted        : 0 (freshly ingested → never soft-deleted).
 func endUserRow(eu EndUser, now time.Time) map[string]any {
+	return endUserRowAtVersion(eu, now, endUserVersion(eu, now))
+}
+
+func endUserRowAtVersion(eu EndUser, now time.Time, version uint64) map[string]any {
+	if eu.keepVersionZero || (!eu.carriesHash() && !eu.carriesMetadata()) {
+		version = 0
+	}
 	return map[string]any{
 		"project_id":   eu.ProjectID,
 		"end_user_id":  eu.EndUserID,
@@ -467,8 +642,8 @@ func endUserRow(eu EndUser, now time.Time) map[string]any {
 		"user_id_type": eu.UserIDType,
 		"user_id_hash": eu.UserIDHash,
 		"metadata":     eu.Metadata,
-		"first_seen":   formatDateTime64(now),
-		"version":      endUserVersion(eu, now),
+		"first_seen":   firstSeen(eu.FirstSeen, now),
+		"version":      version,
 		"is_deleted":   uint8(0),
 	}
 }
@@ -477,11 +652,10 @@ func endUserRow(eu EndUser, now time.Time) map[string]any {
 // metadata: that row gets 0, so it creates the user when no row exists but
 // never replaces a stored row and erases its values (the table keeps whole
 // rows).
-//
-// TODO: a later-batch row carrying only one of hash / metadata still replaces
-// the stored row and blanks the other field; that needs a per-field owner
-// (per-field versions or an aggregate table).
 func endUserVersion(eu EndUser, now time.Time) uint64 {
+	if eu.keepVersionZero {
+		return 0
+	}
 	if eu.carriesHash() || eu.carriesMetadata() {
 		return uint64(now.UnixNano())
 	}
@@ -489,14 +663,19 @@ func endUserVersion(eu EndUser, now time.Time) uint64 {
 }
 
 // sessionRow maps a Session → a `curated_trace_sessions` row.
-// external_session_id is the session's name; first_seen and version are `now`.
+// external_session_id is the session's name, first_seen the start of its
+// earliest span (firstSeen) and version `now`.
 func sessionRow(s Session, now time.Time) map[string]any {
+	return sessionRowAtVersion(s, now, uint64(now.UnixNano()))
+}
+
+func sessionRowAtVersion(s Session, now time.Time, version uint64) map[string]any {
 	return map[string]any{
 		"project_id":          s.ProjectID,
 		"trace_session_id":    s.TraceSessionID,
 		"external_session_id": s.ExternalSessionID,
-		"first_seen":          formatDateTime64(now),
-		"version":             uint64(now.UnixNano()),
+		"first_seen":          firstSeen(s.FirstSeen, now),
+		"version":             version,
 		"is_deleted":          uint8(0),
 	}
 }
@@ -540,5 +719,5 @@ func traceRow(t Trace, now time.Time) map[string]any {
 // import the exporter package, preserving the converter→curatedwriter dep
 // direction).
 func formatDateTime64(t time.Time) string {
-	return t.UTC().Format("2006-01-02 15:04:05.000000")
+	return t.UTC().Format(timeLayout)
 }

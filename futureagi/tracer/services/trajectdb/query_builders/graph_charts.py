@@ -13,12 +13,17 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from .dashboard_view_helpers import (
+    _CHART_TRACE_MARGIN,
     _NUMERIC_COLUMNS,
     ObserveChartReader,
     bucket_sql,
 )
-from .merged_ids import SESSION_REMAP, USER_REMAP, every_id_sql
+from .dashboard_base import bucket_sql as bucket_sql_ns
+from .merged_ids import NIL_ID, SESSION_REMAP, USER_REMAP, every_id_sql, survivor_map_sql
 from .trace_view_helpers import SpanViewListBuilder
+from .user_time_series import UserDetailTimeSeriesQueryBuilder
+from .user_usage import one_user_sql, user_usage_ctes
+
 
 def _renamed(sql: str, params: Mapping[str, Any], prefix: str) -> tuple[str, dict[str, Any]]:
     """A statement of another builder, whose parameters may be named as ours."""
@@ -30,29 +35,49 @@ def _renamed(sql: str, params: Mapping[str, Any], prefix: str) -> tuple[str, dic
 def matching_owners(context: str, project_id: str, filters: Sequence[Mapping[str, Any]], organization_id: str | None) -> tuple[str, dict[str, Any]]:
     """The ids of the users (``context`` ``user``) or sessions that their own
     page lists for these filters, each by its surviving id."""
-    from .session_user_view_helpers import SessionPage, UserPage
+    from .session_user_view_helpers import session_page, user_page
 
+    page: Any
     if context == "session":
-        page: Any = SessionPage(project_ids=[project_id], filters=filters)
+        page = session_page(project_id, filters)
     else:
         if not organization_id:
             from tracer.models.project import Project
 
             found = Project.no_workspace_objects.filter(id=project_id)
             organization_id = found.values_list("organization_id", flat=True).get()
-        page = UserPage(project_ids=[project_id], filters=filters, organization_id=str(organization_id))
+        page = user_page(project_id, filters, str(organization_id))
     bound = page._start()
     return _renamed(f"SELECT base.k AS asked_id {page._matching(bound)}", bound.params, "owner_")
 
 
+# The span a voice call is listed by; its turns are the spans below it.
+_CALL_ROOT = "parent_span_id IS NULL AND attributes['observation_type'] = 'conversation'"
+
+
+def _is_voice_list(filters: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the filters are of the voice call list: it adds a private one
+    that keeps the traces to those whose root is a call."""
+    return any(item.get("_eval_task_trace_root") is True and item.get("column_id") == "observation_type" for item in filters)
+
+
 class GridChartReader(ObserveChartReader):
-    """``grain`` is what the list is of: ``trace`` or ``span``. ``context`` says
-    whose filters they are: the list's own, or a ``session``'s or ``user``'s."""
+    """``grain`` is what the list is of: ``trace``, ``span`` or ``voice``. A
+    ``session``'s charts are of its traces. ``context`` says whose filters they
+    are: the list's own, or a ``session``'s or ``user``'s.
+
+    Beside a trace list the lines are of the traces' spans and the bars count
+    the traces that began in the bucket. A voice call is its root alone: the
+    turns below it are neither calls nor as long as one."""
 
     def __init__(self, *args: Any, grain: str = "trace", context: str = "trace", organization_id: str | None = None, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        if grain not in {"trace", "span", "voice"} or context not in {"trace", "session", "user"}:
+        if grain not in {"trace", "span", "voice", "session"} or context not in {"trace", "session", "user"}:
             raise ValueError("unsupported graph grain or context")
+        if grain == "session":
+            grain = "trace"
+        if grain == "trace" and _is_voice_list(self.filters):
+            grain = "voice"
         self.grain, self.context = grain, context
         self.organization_id = organization_id
 
@@ -81,7 +106,44 @@ class GridChartReader(ObserveChartReader):
         params.update(found[1])
         return found[0]
 
+    def traffic_query(self) -> tuple[str, dict[str, Any]]:
+        """Per bucket the traces that began in it, each once, by its first span.
+        That is its root; asking for the root itself takes 2 s for 100,000 spans
+        instead of 0.02 s. A trace that began before the window is not of it."""
+        from .why_events import to_ns
+
+        params: dict[str, Any] = {
+            "project_id": self.project_id,
+            **self._window_params(),
+            "trace_floor_ns": to_ns(self.start - _CHART_TRACE_MARGIN),
+        }
+        among = f" AND trace_id IN ({self._scored_traces(params)})" if self.narrowing else ""
+        when = ["began >= {chart_start_ns:Int64} AND began < {chart_end_ns:Int64}"]
+        for number, (first, last) in enumerate(self.exclusions):
+            params[f"unasked_from_{number}"], params[f"unasked_to_{number}"] = to_ns(first), to_ns(last)
+            when.append(f"(began < {{unasked_from_{number}:Int64}} OR began >= {{unasked_to_{number}:Int64}})")
+        return (
+            f"SELECT {bucket_sql(self.interval, 'began', self.start, self.end)} AS time_bucket, count() AS traces FROM ("
+            "SELECT trace_id, min(start_ns) AS began FROM spans WHERE project_id = {project_id:String} AND is_deleted = 0 "
+            f"AND start_ns >= {{trace_floor_ns:Int64}} AND start_ns < {{chart_end_ns:Int64}}{among} GROUP BY trace_id"
+            f") AS begun WHERE {' AND '.join(when)} GROUP BY time_bucket ORDER BY time_bucket",
+            params,
+        )
+
+    def system_metrics(self) -> dict[str, Any]:
+        charts = super().system_metrics()
+        # The one span of a call is the call, so the calls are counted already.
+        if self.grain != "trace" or not charts["query_rows_returned"]:
+            return charts
+        rows = self._rows(self.traffic_query())
+        traces = {row["time_bucket"].isoformat(): row["traces"] for row in rows}
+        charts["traffic"] = self._points(traces, "traffic")
+        charts["query_count"] += 1
+        return charts
+
     def _chosen_spans(self, only: str = "1 = 1", flags: str = "") -> tuple[str, str, dict[str, Any]]:
+        if self.grain == "voice":
+            only = f"({only}) AND {_CALL_ROOT}"
         if self.grain == "span" or not self.narrowing:
             return super()._chosen_spans(only, flags)
         # All spans of the traces: read as if nothing narrowed, then kept to them.
@@ -125,4 +187,62 @@ class GridChartReader(ObserveChartReader):
         return self._points({row["time_bucket"].isoformat(): row["value"] for row in rows}, "value", fill=None)
 
 
-__all__ = ["GridChartReader", "matching_owners"]
+def _is_of_trace(item: Mapping[str, Any]) -> bool:
+    """Whether a filter is on an eval or an annotation."""
+    config = item.get("filter_config") or item.get("filterConfig") or {}
+    kind = str(config.get("col_type") or config.get("colType") or "").upper()
+    named = item.get("column_id") or item.get("columnId")
+    return kind in {"EVAL_METRIC", "ANNOTATION"} or (
+        kind != "SPAN_ATTRIBUTE" and named in {"has_eval", "has_annotation", "my_annotations", "annotator"}
+    )
+
+
+class UserDetailChartBuilder(UserDetailTimeSeriesQueryBuilder):
+    """One user over time, over the user's spans that the span list shows for the
+    filters. An eval or an annotation is of a trace: a filter on one keeps all
+    of the user's spans in the traces that the trace list shows for it.
+
+    The plain builder knows neither of them, nor a list attribute. A filter that
+    the lists do not take raises ``UnsupportedFilterShapeError``."""
+
+    def _matching(self, params: dict[str, Any]) -> str:
+        from tracer.utils.graphs_optimized import _annotation_label_ids
+
+        times, of_trace, of_span = [], [], []
+        for item in self.filters:
+            kind = times if self.is_datetime_filter(item) else of_trace if _is_of_trace(item) else of_span
+            kind.append(item)
+        project_id, tests = str(self.project_id), []
+        if of_span:
+            chosen, values = GridChartReader(project_id, [*times, *of_span], "day", grain="span").chosen_spans()
+            params.update(values)
+            tests.append(f"span_id IN ({chosen})")
+        if of_trace:
+            labels = _annotation_label_ids(project_id, of_trace)
+            found = GridChartReader(project_id, [*times, *of_trace], "day", annotation_label_ids=labels).chosen_traces()
+            assert found is not None  # there is a filter
+            chosen, values = _renamed(*found, "of_")
+            params.update(values)
+            tests.append(f"trace_id IN ({chosen})")
+        return " AND ".join(tests)
+
+    def build(self) -> tuple[str, dict[str, Any]]:
+        if all(self.is_datetime_filter(item) for item in self.filters):
+            return super().build()
+        params = {**self.params, "end_user_ids": [self.end_user_id], "organization_id": self.organization_id}
+        project = self.project_predicate()
+        owned = one_user_sql("{end_user_ids:Array(String)}", project)
+        ctes = user_usage_ctes(self.span_scope(params), owned, self._matching(params), bucket_sql_ns(self.interval))
+        sql = f"""WITH {ctes}
+        SELECT used.bucket AS time_bucket,
+            uniqExactIf(ifNull(sessions.survivor, used.session), used.session != '' AND used.session != '{NIL_ID}') AS session_count,
+            uniqExact(used.trace_id) AS trace_count,
+            round(sum(used.cost), 12) AS cost, round(sum(used.cost), 12) AS cost_known_subtotal,
+            sum(used.priced) AS known_cost_fact_count, sum(used.unpriced) AS unknown_cost_fact_count,
+            sum(used.input_tokens) AS input_tokens, sum(used.output_tokens) AS output_tokens
+        FROM used LEFT JOIN {survivor_map_sql(SESSION_REMAP, project)} AS sessions ON sessions.any_id = used.session
+        GROUP BY time_bucket ORDER BY time_bucket"""
+        return sql, params
+
+
+__all__ = ["GridChartReader", "UserDetailChartBuilder", "matching_owners"]

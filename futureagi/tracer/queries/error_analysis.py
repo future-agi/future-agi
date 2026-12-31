@@ -36,10 +36,17 @@ from tracer.services.trajectdb.clustering_tables import (
     read_rows,
     write_error_embeddings,
 )
+from tracer.services.trajectdb.errors import TrajectDbUnavailableError
 from tracer.services.trajectdb.span_reader import TrajectDbSpan, get_reader
 from tracer.utils.sql_queries import SQL_query_handler
 
 logger = structlog.get_logger(__name__)
+
+
+class ErrorFeedUnavailable(TrajectDbUnavailableError):
+    """The error-feed store could not answer a read."""
+
+    summary = "Error feed data is unavailable"
 
 
 class TraceErrorAnalysisDB:
@@ -778,9 +785,15 @@ class TraceErrorAnalysisDB:
             cutoff_date = timezone.now() - timedelta(days=days)
 
             # Get total count first (without limit/offset)
-            total_count = SQL_query_handler.get_error_clusters_count(
-                cutoff_date=cutoff_date, project_ids=project_ids or []
-            )
+            # Count the same project-scoped rows returned below. The legacy
+            # SQL helper counted only distinct cluster_id, which merges equal
+            # IDs from different projects.
+            total_count = TraceErrorGroup.objects.filter(
+                first_seen__gte=cutoff_date,
+                project_id__in=project_ids or [],
+                target_type="error_feed",
+                deleted=False,
+            ).count()
 
             # Use the SQL query handler method with pagination
             rows = SQL_query_handler.get_error_clusters_for_feed(
@@ -812,10 +825,15 @@ class TraceErrorAnalysisDB:
 
         except Exception as e:
             logger.exception(f"Error in get_clusters_for_feed: {str(e)}")
-            return {"clusters": [], "total_count": 0}
+            raise ErrorFeedUnavailable("error cluster feed read failed") from e
 
     def get_cluster_trend_data_hourly(
-        self, cluster_id: str, hours: int = 24
+        self,
+        cluster_id: str,
+        hours: int = 24,
+        *,
+        project_id: str | None = None,
+        cluster_pk: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Get hourly event counts for trend visualization
@@ -826,10 +844,15 @@ class TraceErrorAnalysisDB:
             start_time = now - timedelta(hours=hours)
 
             # Get hourly counts from ErrorClusterTraces
+            cluster_filter = {"created_at__gte": start_time}
+            if cluster_pk:
+                cluster_filter["cluster_id"] = cluster_pk
+            else:
+                cluster_filter["cluster__cluster_id"] = cluster_id
+                if project_id:
+                    cluster_filter["cluster__project_id"] = project_id
             hourly_data = (
-                ErrorClusterTraces.objects.filter(
-                    cluster__cluster_id=cluster_id, created_at__gte=start_time
-                )
+                ErrorClusterTraces.objects.filter(**cluster_filter)
                 .annotate(hour=TruncHour("created_at"))
                 .values("hour")
                 .annotate(count=Count("id"))
@@ -856,20 +879,13 @@ class TraceErrorAnalysisDB:
 
         except Exception as e:
             logger.exception(f"Error in get_cluster_trend_data_hourly: {str(e)}")
-            # Return empty trend data for the requested hours
-            result = []
-            start_time = timezone.now() - timedelta(hours=hours)
-            current_hour = start_time.replace(minute=0, second=0, microsecond=0)
-            end_time = timezone.now()
-
-            while current_hour <= end_time:
-                result.append({"timestamp": current_hour.isoformat(), "value": 0})
-                current_hour += timedelta(hours=1)
-
-            return result
+            raise ErrorFeedUnavailable("error cluster hourly trend read failed") from e
 
     def get_cluster_detail_data(
-        self, cluster_id: str, organization_id: str | None = None
+        self,
+        cluster_id: str,
+        organization_id: str | None = None,
+        project_id: str | None = None,
     ) -> TraceErrorGroup | None:
         """
         Get cluster detail with access validation
@@ -882,10 +898,31 @@ class TraceErrorAnalysisDB:
             TraceErrorGroup instance if found and accessible, None otherwise
         """
         try:
+            if project_id:
+                try:
+                    uuid.UUID(str(project_id))
+                except (TypeError, ValueError):
+                    return None
             # Get cluster
-            cluster = TraceErrorGroup.objects.filter(
-                cluster_id=cluster_id, target_type="error_feed"
-            ).first()
+            query = TraceErrorGroup.objects.filter(
+                cluster_id=cluster_id,
+                target_type="error_feed",
+                deleted=False,
+            )
+            if project_id:
+                query = query.filter(project_id=project_id)
+            if organization_id:
+                query = query.filter(project__organization_id=organization_id)
+
+            # A caller that omitted project_id can only use an unambiguous
+            # organization-scoped cluster. Never let .first() choose one of
+            # duplicate IDs from different projects.
+            if not project_id:
+                candidates = list(query.values_list("pk", flat=True)[:2])
+                if len(candidates) != 1:
+                    return None
+                query = query.filter(pk=candidates[0])
+            cluster = query.first()
 
             if not cluster:
                 return None
@@ -901,10 +938,15 @@ class TraceErrorAnalysisDB:
 
         except Exception as e:
             logger.exception(f"Error in get_cluster_detail_data: {str(e)}")
-            return None
+            raise ErrorFeedUnavailable("error cluster detail read failed") from e
 
     def get_cluster_trace_navigation(
-        self, cluster_id: str, current_trace_id: str | None = None
+        self,
+        cluster_id: str,
+        current_trace_id: str | None = None,
+        *,
+        project_id: str | None = None,
+        cluster_pk: str | None = None,
     ) -> dict[str, Any]:
         """
         Get trace navigation for a cluster (next, previous, first, latest)
@@ -918,8 +960,15 @@ class TraceErrorAnalysisDB:
         """
         try:
             # Get unique trace_ids ordered by when they first appeared in the cluster
+            cluster_filter = {}
+            if cluster_pk:
+                cluster_filter["cluster_id"] = cluster_pk
+            else:
+                cluster_filter["cluster__cluster_id"] = cluster_id
+                if project_id:
+                    cluster_filter["cluster__project_id"] = project_id
             traces_with_first_seen = (
-                ErrorClusterTraces.objects.filter(cluster__cluster_id=cluster_id)
+                ErrorClusterTraces.objects.filter(**cluster_filter)
                 .exclude(trace=None)
                 .values("trace_id")
                 .annotate(first_seen=Min("created_at"))
@@ -982,17 +1031,15 @@ class TraceErrorAnalysisDB:
 
         except Exception as e:
             logger.exception(f"Error in get_cluster_trace_navigation: {str(e)}")
-            return {
-                "first": None,
-                "latest": None,
-                "next": None,
-                "previous": None,
-                "current_index": 0,
-                "total": 0,
-            }
+            raise ErrorFeedUnavailable("error cluster navigation read failed") from e
 
     def get_cluster_trend_data(
-        self, cluster_id: str, days: int = 30
+        self,
+        cluster_id: str,
+        days: int = 30,
+        *,
+        project_id: str | None = None,
+        cluster_pk: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Get daily event counts for trend visualization
@@ -1003,10 +1050,15 @@ class TraceErrorAnalysisDB:
             start_date = now - timedelta(days=days)
 
             # Get daily counts from ErrorClusterTraces
+            cluster_filter = {"created_at__gte": start_date}
+            if cluster_pk:
+                cluster_filter["cluster_id"] = cluster_pk
+            else:
+                cluster_filter["cluster__cluster_id"] = cluster_id
+                if project_id:
+                    cluster_filter["cluster__project_id"] = project_id
             daily_data = (
-                ErrorClusterTraces.objects.filter(
-                    cluster__cluster_id=cluster_id, created_at__gte=start_date
-                )
+                ErrorClusterTraces.objects.filter(**cluster_filter)
                 .annotate(date=TruncDate("created_at"))
                 .values("date")
                 .annotate(count=Count("id"))
@@ -1038,20 +1090,7 @@ class TraceErrorAnalysisDB:
 
         except Exception as e:
             logger.exception(f"Error in get_cluster_trend_data: {str(e)}")
-            # Return empty trend data for the requested days
-            result = []
-            current_date = (timezone.now() - timedelta(days=days)).date()
-            end_date = timezone.now().date()
-
-            while current_date <= end_date:
-                from datetime import datetime as dt
-
-                timestamp = timezone.make_aware(dt.combine(current_date, dt.min.time()))
-
-                result.append({"timestamp": timestamp.isoformat(), "value": 0})
-                current_date += timedelta(days=1)
-
-            return result
+            raise ErrorFeedUnavailable("error cluster trend read failed") from e
 
     # ============= Falcon Tool Methods =============
 

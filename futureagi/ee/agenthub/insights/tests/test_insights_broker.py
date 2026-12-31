@@ -375,17 +375,17 @@ class TestSnapshotCache:
 
     def test_built_as_ingested_when_the_run_was_created(self, world):
         late = span("T1", "late", at=2, parent="root", output="after the run began")
-        world.analytics.rows.append(
-            {**late, "_version": evidence.version_of(CREATED) + 1}
-        )
+        cutoff = evidence.epoch_ns(CREATED)
+        world.analytics.rows.append({**late, "ingested_at_ns": cutoff + 1})
 
         built = broker.snapshot(world.run, SimpleNamespace(pk=17, unit_id="T1"))
 
         names = [s["name"] for s in built.document["manifest"]["spans"]]
         assert names == ["root", "tool"]
         assert all(
-            c.params["evidence_version_cutoff"] == evidence.version_of(CREATED)
+            c.params["evidence_ingest_cutoff"] == cutoff
             for c in world.analytics.calls
+            if "evidence_ingest_cutoff" in c.params
         )
 
     def test_ended_and_expired_runs_are_swept_without_a_write(self, world):

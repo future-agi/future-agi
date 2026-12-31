@@ -25,6 +25,9 @@ from tracer.services.attachments.session_deletion import (
     deleted_survivor_ids,
     sweep_deleted_sessions,
 )
+from tracer.services.trajectdb.client import TrajectDbClient
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
+from tracer.services.trajectdb.writers import deletes as trajectdb_deletes
 from tracer.tests import test_attachment_core as core
 from tracer.tests import test_attachment_lifecycle as life
 from tracer.tests import test_attachment_playback as media
@@ -89,14 +92,20 @@ def collector_recording(setup, user, monkeypatch, parser_probe):
             "trace_session_id": str(session_id),
         }
     ]
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
-    writer = Mock()
     monkeypatch.setattr(
-        "tracer.services.trajectdb.span_reader.curated_writer._get_client", lambda: writer
+        "tracer.services.trajectdb.span_reader.get_reader",
+        lambda *_args, **_kwargs: reader,
     )
+    # The stored session's deletion marker goes through this client.
+    writer = Mock(spec=TrajectDbClient)
     monkeypatch.setattr(
-        "tracer.services.trajectdb.span_reader.curated_writer._reset_client", lambda: None
+        "tracer.services.trajectdb.client.get_trajectdb_client",
+        lambda *_args, **_kwargs: writer,
     )
+    # The erasure of the session's spans is a queued job with its own tests;
+    # here only that it is queued, and for which session.
+    span_erasure = Mock(spec=trajectdb_deletes.delete_sessions_on_commit)
+    monkeypatch.setattr(trajectdb_deletes, "delete_sessions_on_commit", span_erasure)
     # Keep _resolve_ch_session_fields real: its org/workspace gate must still run.
     monkeypatch.setattr(
         "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields",
@@ -131,6 +140,7 @@ def collector_recording(setup, user, monkeypatch, parser_probe):
         grant=grant,
         reader=reader,
         writer=writer,
+        span_erasure=span_erasure,
         store=media.RangeStoreDouble(core.wav_bytes(), identity),
         objects=store,
     )
@@ -152,6 +162,17 @@ def test_collector_session_delete_denies_and_erases(
     assert media.response(r, method="HEAD").status_code == 200
     response = auth_client.delete(f"/tracer/trace-session/{r.session_id}/")
     assert response.status_code == 204
+    if not pg_session:
+        r.span_erasure.assert_called_once()
+        project_id, session_ids = r.span_erasure.call_args.args
+        assert (str(project_id), session_ids) == (
+            str(r.scope.project_id),
+            [str(r.session_id)],
+        )
+        ((table, (marker,)), _) = r.writer.insert_rows.call_args
+        assert table == "curated_trace_sessions"
+        assert marker["trace_session_id"] == str(r.session_id)
+        assert marker["is_deleted"] == 1
     assert (
         playback.resolve(
             r.viewer, r.authority, r.items, media_session_id=str(r.session.id)
@@ -184,11 +205,15 @@ def test_cleanup_outage_cannot_reauthorize_and_sweep_retries(
     collector_recording, auth_client, monkeypatch
 ):
     r = collector_recording
-    r.reader.list_by_ids.side_effect = RuntimeError("CH read unavailable")
-    r.writer.insert.side_effect = RuntimeError("CH write unavailable")
+    outage = TrajectDbConnectionError("TrajectDB unavailable")
+    r.reader.list_by_ids.side_effect = outage
+    r.writer.insert_rows.side_effect = outage
     assert (
         auth_client.delete(f"/tracer/trace-session/{r.session_id}/").status_code == 204
     )
+    # Both were tried, so the outage is what the delete survived.
+    r.reader.list_by_ids.assert_called()
+    r.writer.insert_rows.assert_called_once()
     r.row.refresh_from_db()
     assert (
         r.row.deleted_at is None
@@ -283,7 +308,8 @@ def test_inaccessible_session_delete_does_not_create_marker(
     assert not TraceSessionOverlay._base_manager.filter(
         trace_session_id=r.session_id
     ).exists()
-    r.writer.insert.assert_not_called()
+    r.writer.insert_rows.assert_not_called()
+    r.span_erasure.assert_not_called()
     r.reader.list_by_ids.assert_not_called()
     assert not AttachmentOutbox.objects.filter(event="erase").exists()
     r.row.refresh_from_db()

@@ -1,0 +1,15 @@
+# CI only, over examples/external.yaml: an external TrajectDB over HTTPS with a
+# private CA, and PostgreSQL verify-full with a CA from global.caBundle.
+# hack/rendered_checks.py asserts that no client mixes up the two.
+global:
+  caBundle:
+    secret: corp-ca
+postgres:
+  external:
+    sslMode: verify-full
+trajectdb:
+  caCert:
+    configMap: trajectdb-ca
+    key: root.pem
+  external:
+    tls: true

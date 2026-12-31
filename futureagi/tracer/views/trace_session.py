@@ -106,6 +106,7 @@ from tracer.services.trajectdb.exact_graph_reads import (
 from tracer.services.trajectdb.graph_dispatch import (
     degraded_graph_response,
     enforce_exact_graph_data_contract,
+    expand_topic,
     fetch_annotation_graph_ch,
     fetch_eval_graph_ch,
     graph_payload_is_publishable,
@@ -428,6 +429,7 @@ def _session_system_graph(
 ) -> dict[str, Any]:
     """One session metric over time, of the sessions the list shows with these
     filters, each in the bucket it started in."""
+    filters = expand_topic(project_id, filters)
     labels = None
     if any((item.get("column_id") or item.get("columnId")) == "has_annotation" for item in filters):
         labels = [str(label.id) for label in get_annotation_labels_for_project(project_id)]

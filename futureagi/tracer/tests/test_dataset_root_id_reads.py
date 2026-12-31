@@ -1,7 +1,9 @@
 """Unit tests for bounded ids-only root span lookups in dataset add flows."""
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from rest_framework.exceptions import NotFound, ValidationError
@@ -12,57 +14,53 @@ from tracer.services.trajectdb.span_reader import (
     TrajectDbSpanReader as CHSpanReader,
     UnscopedSpanReadError,
 )
+from tracer.tests._tdb_doubles import RecordingClient
+from tracer.tests._tdb_seed import seed_spans
 from tracer.views import dataset as dataset_views
 
 
-class _RecordingClient:
-    def __init__(self, rows=None):
-        self.rows = list(rows or [])
-        self.calls: list[dict] = []
-
-    def query(self, sql, parameters=None, settings=None):
-        self.calls.append({"sql": sql, "parameters": parameters, "settings": settings})
-        return SimpleNamespace(result_rows=self.rows)
-
-
-def _reader_with(client) -> CHSpanReader:
-    reader = CHSpanReader.__new__(CHSpanReader)
-    reader._client = client
-    return reader
-
-
+@pytest.mark.integration
 def test_all_root_ids_by_trace_ids_selects_ids_only_and_requires_scope():
-    client = _RecordingClient(
+    org, other_org = str(uuid4()), str(uuid4())
+    project, other_project = str(uuid4()), str(uuid4())
+    first, second = sorted(str(uuid4()) for _ in range(2))
+    at = datetime(2026, 12, 1, 9, tzinfo=UTC)
+
+    def span(span_id, trace, *, owner=(project, org), parent=None, second=0):
+        return {
+            "id": span_id,
+            "project_id": owner[0],
+            "org_id": owner[1],
+            "trace_id": trace,
+            "parent_span_id": parent,
+            "observation_type": "chain",
+            "start_time": at + timedelta(seconds=second),
+            "input": "content",
+        }
+
+    seed_spans(
         [
-            ("s1", "t1", "p1"),
-            ("s2", "t1", "p1"),
-            ("s3", "t2", "p1"),
+            span("s2", first, second=2),
+            span("s1", first, second=1),
+            span("child", first, parent="s1"),
+            span("s3", second),
+            span("foreign", first, owner=(other_project, other_org)),
         ]
     )
-    reader = _reader_with(client)
+    client = RecordingClient()
+    reader = CHSpanReader(client)
 
     with pytest.raises(UnscopedSpanReadError):
-        reader.all_root_ids_by_trace_ids(["t1"])
+        reader.all_root_ids_by_trace_ids([first])
+    assert client.calls == []
 
-    deadline = ReadDeadline.start(3_000)
     rows = reader.all_root_ids_by_trace_ids(
-        ["t1", "t2"], org_id="org-1", deadline=deadline
+        [first, second], org_id=org, deadline=ReadDeadline.start(3_000)
     )
-    assert rows == [("s1", "p1"), ("s2", "p1"), ("s3", "p1")]
-    call = client.calls[0]
-    sql = call["sql"]
-    assert sql.startswith(
-        "SELECT id, toString(trace_id) AS trace_id_str, "
-        "toString(project_id) AS project_id_str FROM spans FINAL"
-    )
-    assert "input" not in sql.lower()
-    assert "output" not in sql.lower()
-    assert "org_id = %(oid)s" in sql
-    assert call["parameters"]["oid"] == "org-1"
-    assert call["settings"]["use_skip_indexes_if_final"] == 1
-    assert "max_execution_time" in call["settings"]
-    assert "max_threads" not in call["settings"]
-    assert "max_memory_usage" not in call["settings"]
+    assert rows == [("s1", project), ("s2", project), ("s3", project)]
+    for sql, params in client.calls:
+        assert "input" not in sql.lower() and "output" not in sql.lower()
+        assert org in params.values() and org not in sql
 
 
 def test_filtered_select_all_splits_wall_between_resolve_and_root_lookup(monkeypatch):

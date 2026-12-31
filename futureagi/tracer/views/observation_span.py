@@ -243,6 +243,7 @@ from tracer.services.trajectdb.query_builders.trace_view_helpers import (
     read_page_content,
     read_page_evals,
     read_span_annotations,
+    unstamped_score_scope,
     view_cursor_supported,
 )
 from tracer.services.trajectdb.skill_replay_errors import (
@@ -266,6 +267,7 @@ from tracer.services.trajectdb.trace_detail_reads import (
 from tracer.services.trajectdb.trace_session_dict_reader import (
     resolve_session_filter_values,
 )
+from tracer.services.trajectdb.writers.adapter import trace_key
 from tracer.services.trajectdb.writers.spans import (
     store_stored_spans_on_commit,
     stored_spans,
@@ -332,12 +334,15 @@ from tracer.utils.skill_files_read import (
     stored_file_attributes,
 )
 from tracer.utils.sql_queries import SQL_query_handler
+from tracer.utils.trace_ingestion import deleted_traces_among
 
 logger = structlog.get_logger(__name__)
 
 # The answer to a span payload conversion refuses. Fixed: the error's own text
 # can quote a value from the request.
 OTEL_SPAN_PAYLOAD_UNREADABLE = "The span payload could not be read."
+# The answer to a late span: storing it would bring its deleted trace back.
+DELETED_TRACE_REFUSAL = "Trace is deleted"
 
 SPAN_LIST_WALL_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 SPAN_LIST_CANDIDATE_DEADLINE_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
@@ -2328,6 +2333,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
 
                 observation_span["cost"] = cost
 
+            if deleted_traces_among(
+                (span["project"].pk, span["trace"].pk) for span in observation_span_data
+            ):
+                return self._gm.bad_request(DELETED_TRACE_REFUSAL)
+
             # No adapter runs on this path, so a skill-read marker a row carries
             # was sent with it: drop it for every project, before the scrub.
             _drop_bulk_skill_read_markers(observation_span_data)
@@ -2451,6 +2461,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             if not serializer.is_valid():
                 return self._gm.bad_request(serializer.errors)
             fields = {"id": request.data["id"]} if "id" in request.data else {}
+            trace = serializer.validated_data.get("trace")
+            if trace is not None and deleted_traces_among([(trace.project_id, trace.pk)]):
+                return self._gm.bad_request(DELETED_TRACE_REFUSAL)
             span = self._save_span(serializer, **fields)
             return self._gm.success_response({"id": span.id}, status=201)
         except (OperationalError, InterfaceError):
@@ -2575,6 +2588,25 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 sent_index = {id(p): index for index, p in enumerate(parsed_spans)}
                 stored_spans = []
                 store_error = None
+                # A trace the collector stored has no Postgres row that says it
+                # was deleted. Its late spans are left out here, before one of
+                # them makes the trace anew.
+                identities = [
+                    (
+                        str(getattr(p.get("project"), "pk", None) or ""),
+                        trace_key(p.get("trace")),
+                    )
+                    for p in parsed_spans
+                ]
+                gone = deleted_traces_among(identities)
+                if gone:
+                    parsed_spans = [
+                        p
+                        for p, identity in zip(parsed_spans, identities, strict=True)
+                        if identity not in gone
+                    ]
+                    if not parsed_spans:
+                        return self._gm.bad_request(DELETED_TRACE_REFUSAL)
                 if settings.ID_TOKEN_SECRET and len(parsed_spans) > 1:
                     traces = Trace.all_objects.using("default").in_bulk(
                         [p["trace"] for p in parsed_spans]
@@ -3472,6 +3504,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             annotation_labels = list(get_annotation_labels_for_project(project_id))
         annotation_label_ids = [str(lbl.id) for lbl in annotation_labels]
         label_types = {str(lbl.id): lbl.type for lbl in annotation_labels}
+        unstamped_scores = (
+            unstamped_score_scope(scope_project_ids) if annotation_labels else None
+        )
 
         cursor_supported = view_cursor_supported(
             filters, grain="span", project_ids=scope_project_ids
@@ -3491,6 +3526,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             eval_config_ids=eval_config_ids,
             annotation_label_ids=annotation_label_ids,
             annotation_label_ids_by_project=annotation_label_ids_by_project,
+            unstamped_scores=unstamped_scores,
         )
         # A filter no cursor can carry is one the list cannot state: the page
         # read below refuses it.
@@ -3670,6 +3706,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 analytics,
                 span_identities,
                 annotation_label_ids,
+                unstamped=unstamped_scores,
                 timeout_ms=_remaining_ms(),
             )
             return _stats(rows, rows, True)
@@ -4165,6 +4202,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         annotation_labels = get_annotation_labels_for_project(project_id)
         annotation_label_ids = [str(lbl.id) for lbl in annotation_labels]
         label_types = {str(lbl.id): lbl.type for lbl in annotation_labels}
+        unstamped_scores = (
+            unstamped_score_scope([project_id]) if annotation_labels else None
+        )
 
         builder = SpanViewListBuilder(
             project_id=project_id,
@@ -4173,6 +4213,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             page_size=page_size,
             eval_config_ids=eval_config_ids,
             annotation_label_ids=annotation_label_ids,
+            unstamped_scores=unstamped_scores,
             project_version_id=str(project_version_id),
         )
 
@@ -4261,6 +4302,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     analytics,
                     span_identities,
                     annotation_label_ids,
+                    unstamped=unstamped_scores,
                     timeout_ms=read_deadline.remaining_ms(5_000),
                 ),
                 label_types,
@@ -5895,6 +5937,9 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             project_id=str(project_id),
             filters=resolved_filters,
             project_version_id=project_version_id,
+            unstamped_scores=(
+                unstamped_score_scope([project_id]) if resolved_filters else None
+            ),
         )
         neighbors = read_bounded_filter_neighbors(
             builder=builder,

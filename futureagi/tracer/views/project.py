@@ -103,15 +103,18 @@ from tracer.services.trajectdb.graph_dispatch import (
     graph_payload_is_publishable,
 )
 from tracer.services.trajectdb.project_live_spans import project_has_live_span
+from tracer.services.trajectdb.query_builders.graph_charts import (
+    UserDetailChartBuilder,
+)
+from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+    read_rows,
+    user_page,
+)
 from tracer.services.trajectdb.query_builders.time_series import (
     graph_cost_coverage_series,
 )
 from tracer.services.trajectdb.query_builders.trace_skills import (
     UnsupportedFilterShapeError,
-)
-from tracer.services.trajectdb.query_builders.user_list import UserListQueryBuilder
-from tracer.services.trajectdb.query_builders.user_time_series import (
-    UserDetailTimeSeriesQueryBuilder,
 )
 from tracer.services.trajectdb.query_service import TrajectDbQueryService
 from tracer.services.trajectdb.span_reader import from_ns, to_ns
@@ -186,6 +189,35 @@ _PROJECT_LAST_ACTIVE_DAYS = 90
 _PROJECT_TRACE_COUNT_WINDOW_DAYS = 30
 
 _PROJECT_HAS_TRACES_TIMEOUT_MS = 2_000
+
+# The columns of a user's row that the Users list reads only when asked.
+_USER_DETAIL_METRICS = (
+    "num_sessions",
+    "avg_session_duration",
+    "avg_trace_latency",
+    "num_active_days",
+)
+
+
+def _user_detail_metrics(row: dict) -> dict:
+    """The numbers above a user's detail page, from ``UserPage.page``. A price
+    that is not known is left out of the total."""
+    last_active = row["last_active"]
+    return {
+        "user_id": row["user_id"],
+        "user_id_type": row["user_id_type"],
+        "user_id_hash": row["user_id_hash"] or None,
+        "active_days": int(row["num_active_days"] or 0),
+        "last_active": last_active.isoformat() if last_active else None,
+        "total_cost": round(float(row["total_cost"] or 0), 6),
+        "total_tokens": int(row["total_tokens"] or 0),
+        "avg_session_duration": round(row["avg_session_duration"] or 0, 2),
+        "avg_trace_latency": round(row["avg_trace_latency"] or 0, 2),
+        "num_llm_calls": int(row["num_llm_calls"] or 0),
+        "num_guardrails_triggered": int(row["num_guardrails_triggered"] or 0),
+        "num_traces_with_errors": int(row["num_traces_with_errors"] or 0),
+        "num_sessions": int(row["num_sessions"] or 0),
+    }
 
 
 def _project_has_traces(project_id: str) -> bool | None:
@@ -1353,40 +1385,25 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 return finish(
                     self._gm.forbidden_response("Organization context is required.")
                 )
-            _org_id = str(_org.id)
-            builder = UserListQueryBuilder(
-                project_id,
-                organization_id=_org_id,
-                filters=filters,
-                end_user_id=end_user_id,
+            # The user's row of the Users list, so every filter that list takes
+            # works here too and both show the same numbers.
+            with graph_action_postgres_budget(deadline):
+                statement = user_page(
+                    project_id,
+                    filters,
+                    str(_org.id),
+                    end_user_id=end_user_id,
+                ).page(limit=1, metrics=_USER_DETAIL_METRICS)
+            rows = read_rows(
+                TrajectDbQueryService(),
+                statement,
+                cap_ms=graph_action_remaining_ms(deadline),
             )
-            query, params = builder.build()
-            result = TrajectDbQueryService().execute(
-                query, params, timeout_ms=graph_action_remaining_ms(deadline)
-            )
-            output = []
-            for row in builder.format_rows(result.as_dicts())["table"]:
-                output.append(
-                    {
-                        "user_id": row.get("user_id"),
-                        "user_id_type": row.get("user_id_type"),
-                        "user_id_hash": row.get("user_id_hash"),
-                        "active_days": row.get("num_active_days", 0),
-                        "last_active": row.get("last_active"),
-                        "total_cost": row.get("total_cost", 0),
-                        "total_tokens": row.get("total_tokens", 0),
-                        "avg_session_duration": row.get("avg_session_duration", 0),
-                        "avg_trace_latency": row.get("avg_trace_latency", 0),
-                        "num_llm_calls": row.get("num_llm_calls", 0),
-                        "num_guardrails_triggered": row.get(
-                            "num_guardrails_triggered", 0
-                        ),
-                        "num_traces_with_errors": row.get("num_traces_with_errors", 0),
-                        "num_sessions": row.get("num_sessions", 0),
-                    }
-                )
+            output = [_user_detail_metrics(row) for row in rows]
 
             return finish(self._gm.success_response(output))
+        except UnsupportedFilterShapeError:
+            return self._gm.bad_request("User filter configuration is invalid")
         except GraphActionUnavailable:
             if deadline_injected:
                 raise
@@ -1604,6 +1621,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request(
                 "Annotation label is not available for this project"
             )
+        except UnsupportedFilterShapeError:
+            return self._gm.bad_request("Graph filter configuration is invalid")
         except GraphActionUnavailable:
             if deadline_injected:
                 raise
@@ -1679,14 +1698,15 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     return finish(
                         self._gm.forbidden_response("Organization context is required.")
                     )
-                builder = UserDetailTimeSeriesQueryBuilder(
+                builder = UserDetailChartBuilder(
                     project_id=project_id,
                     organization_id=str(_org.id),
                     end_user_id=end_user_id,
                     filters=filters,
                     interval=interval,
                 )
-                query, params = builder.build()
+                with graph_action_postgres_budget(deadline):
+                    query, params = builder.build()
                 start_date = builder.start_date
                 end_date = builder.end_date
                 assert start_date is not None and end_date is not None
@@ -1738,6 +1758,8 @@ class ProjectView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             except Project.DoesNotExist:
                 return self._gm.bad_request("Project not found.")
+            except UnsupportedFilterShapeError:
+                return self._gm.bad_request("Graph filter configuration is invalid")
             except GraphActionUnavailable:
                 raise
             except Exception as exc:

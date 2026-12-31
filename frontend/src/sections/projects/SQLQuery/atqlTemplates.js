@@ -75,14 +75,6 @@ ORDER BY failed_spans DESC, model`,
     sql: "CLUSTER FAILURES K = 5",
     datasets: ["spans"],
   },
-  {
-    id: "atql-analyze-voice",
-    title: "Voice session analysis",
-    description:
-      "Turn latency and interruptions of one voice session. Replace <session_id>.",
-    sql: "ANALYZE VOICE '<session_id>'",
-    datasets: ["sessions"],
-  },
 ].map((template) => ({ ...template, dialect: "atql" }));
 
 // The catalog API owns the examples it sends. These templates stand in only

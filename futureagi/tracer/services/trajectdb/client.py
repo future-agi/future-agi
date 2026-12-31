@@ -89,6 +89,7 @@ _MAX_BACKOFF_SECONDS = 5.0
 _PROBE_TIMEOUT_SECONDS = 3.0
 _KILL_TIMEOUT_SECONDS = 3.0
 _MAX_CONCURRENT_KILLS = 4
+_KILL_REFUSED_SECONDS = 300.0
 _READ_CHUNK_BYTES = 65_536
 # The server refuses a request line over 8,192 bytes with 414.
 _MAX_TARGET_BYTES = 7_500
@@ -291,7 +292,8 @@ class TrajectDbClient:
     file can write whatever its name says.
 
     ``admin_credential`` is only used to cancel a query that outlived its
-    deadline. Without one such a query runs on until the server's own limit.
+    deadline. Without one such a query runs to its end: TrajectDB 1.14.2 does
+    not stop when the caller leaves, and it ignores ``max_execution_time``.
     """
 
     def __init__(
@@ -337,6 +339,7 @@ class TrajectDbClient:
         self._pid = os.getpid()
         self._breaker = _CircuitBreaker(_BREAKER_FAILURES, _BREAKER_COOLDOWN_SECONDS)
         self._kill_slots = threading.BoundedSemaphore(_MAX_CONCURRENT_KILLS)
+        self._kill_refused_until = 0.0
         self._table_columns: dict[tuple[str, str], frozenset[str]] = {}
         options: dict[str, Any] = {"ca_certs": self._ca_cert} if self._ca_cert else {}
         self._pool = urllib3.PoolManager(
@@ -830,6 +833,8 @@ class TrajectDbClient:
 
     def _can_kill(self) -> bool:
         """KILL QUERY needs an admin role, unless the server runs without auth."""
+        if time.monotonic() < self._kill_refused_until:
+            return False
         return self._admin_credential is not None or (
             self._credential is None and not self._require_auth_token
         )
@@ -876,6 +881,16 @@ class TrajectDbClient:
         def run() -> None:
             try:
                 self.kill_query(query_id)
+            except TrajectDbPermissionError:
+                # Not asked again for a while: the comment that marks a query
+                # also keeps its answer out of the server's result cache.
+                self._kill_refused_until = time.monotonic() + _KILL_REFUSED_SECONDS
+                logger.warning(
+                    "trajectdb_kill_query_refused",
+                    query_id=query_id,
+                    hint="the key has no admin role: set TRAJECTDB_ADMIN_API_KEY,"
+                    " or timed-out queries run to their end",
+                )
             except Exception as exc:  # noqa: BLE001 - the caller already failed
                 logger.warning(
                     "trajectdb_kill_query_failed",
@@ -1231,7 +1246,9 @@ def _client_from_settings(role: Role) -> TrajectDbClient:
     return TrajectDbClient(
         config["TRAJECTDB_URL"],
         credential=credentials[role],
-        admin_credential=admin,
+        # With one key for everything it is an admin key (Compose, Helm). A key
+        # that is not gets a refusal, and the client stops asking for a while.
+        admin_credential=admin or app,
         database=config["TRAJECTDB_DATABASE"],
         read_only=role in ("reader", "sql_workbench"),
         # Workbench statements are user text: with auth on they only run under

@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 import pytest
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
@@ -20,6 +21,7 @@ from model_hub.services.dataset_imports import map_rows
 from tracer.models.project import Project
 from tracer.serializers.dataset import AddToNewDatasetObserveSerializer
 from tracer.tasks.dataset import _serialize_cell_value
+from tracer.tests._tdb_seed import seed_span
 
 
 @pytest.mark.parametrize("key", ["input", "question", "prompt", "text", "content"])
@@ -228,6 +230,18 @@ class TestAddToNewDatasetBulkSyncSessions:
             "input": json.dumps({"question": "How do I upgrade?"}),
             "output": json.dumps({"text": "Go to Plans", "meta": {"v": 2}}),
         }
+        # The recording check reads the span's trace from the store itself.
+        seed_span(
+            {
+                "id": span_id,
+                "trace_id": trace_id,
+                "project_id": str(project.id),
+                "org_id": str(org.id),
+                "start_time": timezone.now(),
+                "input": export_row["input"],
+                "output": export_row["output"],
+            }
+        )
 
         class FakeReader:
             def roots_by_session_ids(self, ids, project_id=None):
@@ -271,6 +285,7 @@ class TestAddToNewDatasetBulkSyncSessions:
         with (
             patch("tracer.views.dataset.get_reader", fake_get_reader),
             patch("tracer.services.dataset_bulk.get_reader", fake_get_reader),
+            patch("tracer.tasks.dataset.get_reader", fake_get_reader),
             patch(
                 "tracer.services.dataset_bulk.reader_with_server_cap",
                 lambda _cap, _factory: fake_get_reader(),

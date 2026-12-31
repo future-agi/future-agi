@@ -30,14 +30,14 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from tracer.services.read_deadlines.list_cursor import (
-    decode_list_cursor,
-    encode_list_cursor,
-)
 from tracer.services.public_query.service import (
     PublicPage,
     _iso,
     cursor_scope,
+)
+from tracer.services.read_deadlines.list_cursor import (
+    decode_list_cursor,
+    encode_list_cursor,
 )
 
 CURSOR_RESOURCE = "public_users"

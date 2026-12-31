@@ -1775,17 +1775,27 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `trajectdb.existingSecretReaderApiKeyKey` | `"TRAJECTDB_READER_API_KEY"` | Key of the reader API key in existingSecret. |
 | `trajectdb.existingSecretAdminApiKeyKey` | `"TRAJECTDB_ADMIN_API_KEY"` | Key of the administrator API key in existingSecret. |
 | `trajectdb.existingSecretOidcHs256SecretKey` | `"TRAJECTDB_OIDC_HS256_SECRET"` | Key of the token-signing secret in existingSecret. It may be missing: SQL Workbench then cannot run queries. |
+| `trajectdb.caCert.configMap` | `""` | ConfigMap holding the CA as PEM. Use `configMap` or `secret`, not both. Both empty: a bundled server's own TLS Secret (`trajectdb.bundled.tls.caKey`), else `global.caBundle`, else the public CAs. |
+| `trajectdb.caCert.secret` | `""` | Secret holding the CA as PEM. |
+| `trajectdb.caCert.key` | `"ca.crt"` | Key of the CA in the ConfigMap or Secret. |
 | `trajectdb.external.host` | `""` | [TRAJECTDB_URL] external HTTP endpoint host. Port is normally 4318. |
 | `trajectdb.external.port` | `4318` | External TrajectDB HTTP port. |
 | `trajectdb.external.healthPort` | `8081` | External TrajectDB health listener port. |
-| `trajectdb.external.tls` | `false` | Use HTTPS for the external TrajectDB endpoint. |
+| `trajectdb.external.tls` | `false` | Use HTTPS for the external TrajectDB endpoint. A certificate of a private CA needs `trajectdb.caCert` or `global.caBundle`. |
 | `trajectdb.bundled.image.registry` | `"ghcr.io"` | Registry of the bundled TrajectDB image. |
 | `trajectdb.bundled.image.repository` | `"future-agi/trajectdb"` | Repository of the bundled TrajectDB image. |
 | `trajectdb.bundled.image.tag` | `"v1.14.2"` | Exact bundled TrajectDB image tag. |
 | `trajectdb.bundled.image.digest` | `""` | Optional digest for the bundled TrajectDB image. |
 | `trajectdb.bundled.persistence` | `{"size": "50Gi", "storageClass": ""}` | Persistent data volume mounted at /data. |
-| `trajectdb.bundled.maxQueryMemoryMb` | `2048` | TrajectDB query memory ceiling in MiB. |
-| `trajectdb.bundled.tls` | see values.yaml | Optional TLS and API-key authentication for the bundled server. |
+| `trajectdb.bundled.maxQueryMemoryMb` | `512` | TrajectDB query memory ceiling in MiB. |
+| `trajectdb.bundled.tls.enabled` | `false` | Enable TLS on the bundled server. |
+| `trajectdb.bundled.tls.existingSecret` | `""` | Existing Secret containing the server certificate, key and CA. |
+| `trajectdb.bundled.tls.certKey` | `"tls.crt"` | Key in tls.existingSecret containing the server certificate. |
+| `trajectdb.bundled.tls.keyKey` | `"tls.key"` | Key in tls.existingSecret containing the server private key. |
+| `trajectdb.bundled.tls.clientAuth.enabled` | `false` | Require a client certificate when the bundled server uses TLS. |
+| `trajectdb.bundled.tls.clientAuth.existingSecret` | `""` | Existing Secret containing the CA that signs TrajectDB client certificates. |
+| `trajectdb.bundled.tls.clientAuth.caKey` | `"ca.crt"` | Key in clientAuth.existingSecret containing the CA PEM. |
+| `trajectdb.bundled.tls.caKey` | `"ca.crt"` | Key in tls.existingSecret containing the server CA. |
 | `trajectdb.bundled.auth.enabled` | `false` | Enable API-key authentication for the bundled server. |
 | `trajectdb.bundled.auth.existingSecret` | `""` | Existing Secret containing the API-key file. |
 | `trajectdb.bundled.auth.apiKeysKey` | `"api-keys"` | Key in the auth Secret containing the API-key file. |

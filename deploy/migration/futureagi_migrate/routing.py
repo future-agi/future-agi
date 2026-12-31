@@ -29,6 +29,14 @@ PG_TABLES = ("tracer_eval_logger", "trace_annotation", "model_hub_score", "model
 VECTOR_TABLES = ("feedbacks", "ground_truths", "dataset_embeddings", "syn", "cluster_centroids", "trace_input_embeddings", "error_embeddings", "f6_grouping_features", "f6_grouping_buckets", "all_tags")
 LEGACY_VECTOR_TABLES = ("all_tags_properties", "insights_key", "insights_value", "events_embedding")
 CUSTOM_HTTP_TABLES = ("saved_tags", "falcon_analysis_log", "property_catalog.observed_attribute_keys", "property_catalog.observed_attribute_values", "observed_attribute_keys", "observed_attribute_values", "fi_observed_attribute_keys", "fi_observed_attribute_values", "derived_metric_inputs", "derived_metric_results", "derived_metric_commits", "metric_field_values", "metric_field_values_checkpoint", "metric_bucket_totals", "metric_bucket_totals_checkpoint", "metric_bucket_retired_parts", "metric_unit_state", "metric_source_dependencies", "derived_metric_snapshot_units", "derived_metric_snapshot_buckets", "list_current_root_facts", "list_current_members", "list_current_user_activity", "agentcc_semantic_cache", "simulation_recording_provenance", "deleted_traces")
+# Derived metrics, by whether the application can make them again.
+# What a user saved: the inputs of a frozen snapshot, the results of a run and
+# which of them counts. A saved snapshot cannot be run again, so these are copied.
+SAVED_METRIC_TABLES = ("derived_metric_inputs", "derived_metric_results", "derived_metric_commits")
+# What the metrics worker computes from spans, or from the saved inputs. It keeps
+# part of it as aggregate states and in other columns, which cannot be copied row
+# by row, and a part without the rest would be read as a complete one.
+REBUILT_METRIC_TABLES = ("metric_field_values", "metric_field_values_checkpoint", "metric_bucket_totals", "metric_bucket_totals_checkpoint", "metric_bucket_retired_parts", "metric_unit_state", "metric_source_dependencies", "list_current_root_facts", "list_current_members", "list_current_user_activity", "derived_metric_snapshot_units", "derived_metric_snapshot_buckets")
 RETIRED_OBJECTS = ("spans_v2_dead_letter", "backfill_checkpoints", "schema_versions", "events", "llm_logs", "spans_v1", "traces_v1", "scores_v1", "spans_hourly", "trace_rollups", "list_current_projects", "list_current_traces", "list_current_spans", "dataset_cdc", "dataset_cdc_dead_letter", "peerdb_stats", "oss_outbox_cdc", "clickhouse_schema_versions", "backfill_checkpoint_v1", "trace_items_v1", "span_items_v1", "legacy_events_archive", "legacy_llm_logs_archive", "metric_buckets_v1", "metric_units_v1", "metric_results_v1", "metric_inputs_v1", "metric_commits_v1", "property_catalog_v1", "derived_metrics", "metric_field_values_v2", "metric_bucket_totals_v2", "trace_dict", "end_users_dict", "trace_sessions_dict", "fi_observed_attributes_v1", "spans_v2", "traces_v2", "scores_v2")
 @dataclass(frozen=True)
 class RoutingRule:

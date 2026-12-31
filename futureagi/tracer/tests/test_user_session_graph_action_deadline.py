@@ -404,15 +404,12 @@ def _call_session_graph(
     return response, events, dispatched
 
 
-class _UserMetricsBuilder:
-    def __init__(self, **_kwargs):
+class _UserMetricsPage:
+    def __init__(self, *_args, **_kwargs):
         pass
 
-    def build(self):
-        return "SELECT bounded user metrics", {}
-
-    def format_rows(self, _rows):
-        return {"table": []}
+    def page(self, **_kwargs):
+        return SimpleNamespace(sql="SELECT bounded user metrics", params={})
 
 
 class _UserDetailBuilder:
@@ -459,12 +456,8 @@ def _call_project_user_action(
         "validate_property_graph_namespace",
         lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(project_view, "UserListQueryBuilder", _UserMetricsBuilder)
-    monkeypatch.setattr(
-        project_view,
-        "UserDetailTimeSeriesQueryBuilder",
-        _UserDetailBuilder,
-    )
+    monkeypatch.setattr(project_view, "user_page", _UserMetricsPage)
+    monkeypatch.setattr(project_view, "UserDetailChartBuilder", _UserDetailBuilder)
     if metric_type == "EVAL":
         eval_scope = MagicMock()
         eval_scope.exists.side_effect = lambda: events.append("config_read") or True

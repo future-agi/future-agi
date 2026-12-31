@@ -89,7 +89,7 @@ def _read(
         reader.activity_by_trace_ids.side_effect = activity_error
     else:
         reader.activity_by_trace_ids.return_value = rows
-    with patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader):
+    with patch("tracer.selectors.observe_evidence.get_reader", return_value=reader):
         return observe_evidence(project, source_kind, ids), reader
 
 
@@ -192,7 +192,7 @@ class TestContentUnavailable:
         reader.trace_ids_for_span_ids.return_value = {}
         reader.activity_by_trace_ids.return_value = []
         reader.list_by_trace_ids.return_value = children
-        with patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader):
+        with patch("tracer.selectors.observe_evidence.get_reader", return_value=reader):
             return observe_evidence(project, "trace", [trace])
 
     @staticmethod
@@ -254,7 +254,7 @@ class TestContentUnavailable:
         reader.trace_ids_for_span_ids.return_value = {}
         reader.activity_by_trace_ids.return_value = []
         reader.list_by_trace_ids.side_effect = list_by_trace_ids
-        with patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader):
+        with patch("tracer.selectors.observe_evidence.get_reader", return_value=reader):
             found = observe_evidence(project, "trace", [large, small])
 
         assert [t.text for t in found[large].turns] == ["Refund order 42", "Refunded."]
@@ -1065,7 +1065,7 @@ class TestTracesInSessions:
         reader.__exit__ = MagicMock(return_value=False)
         reader.trace_units.return_value = units
         reader.remap_groups.return_value = survivors
-        with patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader):
+        with patch("tracer.selectors.observe_evidence.get_reader", return_value=reader):
             return traces_in_sessions("p", trace_ids, session_ids), reader
 
     def test_a_trace_is_paired_only_with_its_own_session(self):

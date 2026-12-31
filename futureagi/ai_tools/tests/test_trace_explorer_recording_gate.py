@@ -106,7 +106,9 @@ def test_fetch_full_span_withholds_when_unserved_stored_row_carries_resource_mar
     """An org with no simulation calls still checks trace evidence across stored rows."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
     marked_resource = {
         RESOURCE_MARK_KEY: SIMULATION_ORIGIN_VALUE,
         SIMULATION_RUN_ID_KEY: str(uuid.uuid4()),
@@ -139,7 +141,9 @@ def test_fetch_full_span_withholds_when_pg_trace_row_metadata_links_not_served_c
     trace.metadata = {SIMULATION_MARK_KEY: str(call.id)}
     trace.save(update_fields=["metadata"])
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -174,7 +178,9 @@ def test_fetch_full_span_withholds_when_pg_only_sibling_span_carries_mark(
         },
     )
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -196,7 +202,9 @@ def test_fetch_full_span_serves_recordings_for_kept_trace(
     kept_call = linked_call(organization, workspace, "full")
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -258,7 +266,9 @@ def test_fetch_full_span_scans_pg_spans_under_the_lookup_timeout(
     under its own statement timeout."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -289,7 +299,9 @@ def test_fetch_full_span_fails_closed_when_pg_span_scan_times_out(
     """A Postgres sibling-span scan that times out serves no span."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -315,7 +327,9 @@ def test_fetch_full_span_fails_closed_when_evidence_fails_without_org_calls(
     """Evidence failure fails closed even when the organization has no simulation calls."""
     trace = make_trace(tool_context)
     span = _clean_span(trace)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
 
     def failing(sql, params, settings, timeout_ms):
         raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")
@@ -354,7 +368,9 @@ def test_fetch_full_span_fails_closed_when_pg_sibling_rows_exceed_cap(
         )
     span = _clean_span(trace)
     monkeypatch.setattr(trace_explorer, "_EXPLORER_PG_SPAN_CAP", 1)
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
     monkeypatch.setattr(
         simulation_recordings,
         "evidence_execute",
@@ -417,7 +433,9 @@ def test_list_trace_spans_fails_closed_when_evidence_fails(tool_context, monkeyp
     """list_trace_spans returns a fixed error when trace evidence cannot be verified."""
     trace = make_trace(tool_context)
     span = _clean_span(trace, name=f"Play {RECORDING_URL} kept label")
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", _reader_for([span]))
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.span_reader.get_reader", _reader_for([span])
+    )
 
     def failing(sql, params, settings, timeout_ms):
         raise simulation_recordings.TraceEvidenceUnavailable("evidence unavailable")

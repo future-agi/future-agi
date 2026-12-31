@@ -118,6 +118,7 @@ spec:
             - name: data
               mountPath: /var/lib/fi-collector
             {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" $) "indent" 12) }}
+            {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.caVolumeMount" $) "indent" 12) }}
             {{- with $c.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -131,6 +132,7 @@ spec:
             sizeLimit: 1Gi
           {{- end }}
         {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" $) "indent" 8) }}
+        {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.caVolume" $) "indent" 8) }}
         {{- with $c.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

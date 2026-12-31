@@ -361,11 +361,10 @@ const withGridRefApi = (gridRef, callback) =>
   withLiveGridApi(getLiveGridRefApi(gridRef), callback);
 const deselectGridRef = (gridRef) =>
   withGridRefApi(gridRef, (api) => api.deselectAll?.());
-const refreshGridRef = (gridRef, options) =>
-  withGridRefApi(gridRef, (api) => api.refreshServerSide?.(options));
 
 // Eagerly load the trace grid (always visible)
 import TraceGrid from "./TraceGrid";
+import { refreshListGrid as refreshGridRef } from "./listGridRefresh";
 import { supportsRuntimeLatencySort } from "./usageSort";
 import SpanGrid from "./SpanGrid";
 import {
@@ -886,6 +885,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
   const [openAddDataset, setOpenAddDataset] = useState(false);
   const [tagsAnchorEl, setTagsAnchorEl] = useState(null);
   const [tagsBulkItems, setTagsBulkItems] = useState([]);
+  // Whether the open tags popover saved something.
+  const tagsSavedRef = useRef(false);
+  const refreshTaggedRows = () => {
+    if (projectSource === PROJECT_SOURCE.SIMULATOR) return;
+    refreshGridRef(
+      selectedTab === "trace" ? primaryTraceGridRef : primarySpanGridRef,
+      { purge: true },
+    );
+  };
   const [tagsFetching, setTagsFetching] = useState(false);
   const [queueAnchorEl, setQueueAnchorEl] = useState(null);
   // Filter-mode selection opt-in — one flag per grid. When
@@ -5896,6 +5904,12 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
               <AddTagsPopover
                 open={Boolean(tagsAnchorEl)}
                 anchorEl={tagsAnchorEl}
+                onSuccess={() => {
+                  // The rows are read again when the popover closes, or now
+                  // for a save that ends after it was closed.
+                  if (tagsAnchorEl) tagsSavedRef.current = true;
+                  else refreshTaggedRows();
+                }}
                 onClose={() => {
                   // onClose (not onSuccess) does the deselect/refresh —
                   // the popover stays open across multiple tag adds; we
@@ -5905,13 +5919,15 @@ const LLMTracingView = ({ mode = "project", userIdForUserMode = null }) => {
                     primaryCallLogsGridRef.current?.deselectAll?.();
                     compareCallLogsGridRef.current?.deselectAll?.();
                     setSelectedCallIds([]);
-                  } else if (selectedTab === "trace") {
-                    refreshGridRef(primaryTraceGridRef, { purge: true });
-                    deselectGridRef(primaryTraceGridRef);
                   } else {
-                    refreshGridRef(primarySpanGridRef, { purge: true });
-                    deselectGridRef(primarySpanGridRef);
+                    deselectGridRef(
+                      selectedTab === "trace"
+                        ? primaryTraceGridRef
+                        : primarySpanGridRef,
+                    );
                   }
+                  if (tagsSavedRef.current) refreshTaggedRows();
+                  tagsSavedRef.current = false;
                   setTagsAnchorEl(null);
                   setTagsBulkItems([]);
                 }}

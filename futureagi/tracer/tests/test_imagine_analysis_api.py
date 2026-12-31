@@ -1,6 +1,7 @@
 import uuid
 
 import pytest
+from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
@@ -14,6 +15,7 @@ from tracer.models.imagine_analysis import ImagineAnalysis
 from tracer.models.project import Project
 from tracer.models.saved_view import SavedView
 from tracer.models.trace import Trace
+from tracer.tests._tdb_seed import seed_spans
 
 
 IMAGINE_ANALYSIS_PATH = "/tracer/imagine-analysis/"
@@ -989,6 +991,35 @@ def test_imagine_analysis_rerun_restarts_completed_row(
     assert len(workflow_calls) == 1
 
 
+def store_collector_trace(project, trace_id):
+    """A trace as the collector stores it: TrajectDB only."""
+    seed_spans(
+        {
+            "id": uuid.uuid4().hex[:16],
+            "project_id": str(project.id),
+            "trace_id": trace_id,
+            "observation_type": kind,
+            "start_time": timezone.now(),
+        }
+        for kind in ("chain", "llm")
+    )
+
+
+def record_span_lookups(monkeypatch):
+    """The view's lookups of a trace's live spans, answered by TrajectDB."""
+    from tracer.views import imagine_analysis as view
+
+    lookups = []
+    lookup = view.live_span_counts
+
+    def recorded(project_id, trace_ids, **options):
+        lookups.append((str(project_id), list(trace_ids)))
+        return lookup(project_id, trace_ids, **options)
+
+    monkeypatch.setattr(view, "live_span_counts", recorded)
+    return lookups
+
+
 @pytest.mark.django_db
 def test_imagine_analysis_allows_collector_ingested_trace_in_authorized_project(
     auth_client,
@@ -998,18 +1029,10 @@ def test_imagine_analysis_allows_collector_ingested_trace_in_authorized_project(
     workflow_calls,
     monkeypatch,
 ):
-    from tracer.services.trajectdb.writers import deletes
-
     saved_view = create_imagine_saved_view(observe_project, workspace, user)
     collector_trace_id = str(uuid.uuid4())
-    lookup_calls = []
-
-
-    def fake_live_span_counts(project_id, trace_ids, **_kwargs):
-        lookup_calls.append((str(project_id), list(trace_ids)))
-        return {collector_trace_id: 2}
-
-    monkeypatch.setattr(deletes, "live_span_counts", fake_live_span_counts)
+    store_collector_trace(observe_project, collector_trace_id)
+    lookup_calls = record_span_lookups(monkeypatch)
 
     trigger_response = post_trigger(auth_client, saved_view, collector_trace_id)
     assert trigger_response.status_code == status.HTTP_200_OK
@@ -1044,14 +1067,9 @@ def test_imagine_analysis_refuses_tombstoned_and_cross_workspace_collector_trace
 
     saved_view = create_imagine_saved_view(observe_project, workspace, user)
     tombstoned_trace_id = str(uuid.uuid4())
-    lookup_calls = []
-
-
-    def fake_live_span_counts(project_id, trace_ids, **_kwargs):
-        lookup_calls.append((str(project_id), list(trace_ids)))
-        return {}
-
-    monkeypatch.setattr(deletes, "live_span_counts", fake_live_span_counts)
+    store_collector_trace(observe_project, tombstoned_trace_id)
+    deletes.delete_traces(observe_project.id, [tombstoned_trace_id])
+    lookup_calls = record_span_lookups(monkeypatch)
 
     response = post_trigger(auth_client, saved_view, tombstoned_trace_id)
     assert_refused(response, saved_view, workflow_calls)
@@ -1068,6 +1086,8 @@ def test_imagine_analysis_refuses_tombstoned_and_cross_workspace_collector_trace
         organization, other_workspace, "Imagine Collector Other Project"
     )
     crossed_view = create_imagine_saved_view(other_project, workspace, user)
-    crossed_response = post_trigger(auth_client, crossed_view, str(uuid.uuid4()))
+    crossed_trace_id = str(uuid.uuid4())
+    store_collector_trace(other_project, crossed_trace_id)
+    crossed_response = post_trigger(auth_client, crossed_view, crossed_trace_id)
     assert_refused(crossed_response, crossed_view, workflow_calls)
     assert lookup_calls == []

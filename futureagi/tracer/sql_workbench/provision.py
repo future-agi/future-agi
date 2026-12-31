@@ -11,11 +11,14 @@ SAFE_NAME = re.compile(r"[a-z][a-z0-9_]{0,47}\Z")
 TABLES = (
     "spans",
     "traces",
+    "curated_traces",
     "curated_trace_sessions",
     "curated_end_users",
     "tracer_eval_logger_v2",
     "scores",
     "derived_metrics",
+    "derived_metric_results",
+    "derived_metric_commits",
 )
 
 
@@ -41,7 +44,7 @@ def service_access_ddl(*, database="default", principal="ro_sql_workbench", pass
         raise ValueError("The SQL Workbench service role must be ro_sql_workbench.")
     statements = [f"CREATE ROLE {principal}", f"GRANT SELECT ON {database}.spans TO {principal}"]
     for table in TABLES[1:]:
-        if table == "derived_metrics" and not include_derived_metrics:
+        if table.startswith("derived_metric") and not include_derived_metrics:
             continue
         statements.append(f"GRANT SELECT ON {database}.{table} TO {principal}")
     return statements

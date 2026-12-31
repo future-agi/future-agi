@@ -5,6 +5,11 @@ TrajectDB as ``pg_<table>``. Its own status listener says how far it is behind:
 no table is scanned here. Exact row counts are the mirror's job too
 (``trajectdb pg-mirror --verify-parity``).
 
+``--verify-parity-deep`` compares keys with their type. In a store whose
+``pg_usage_apicalllog.id`` is still text it calls every row of that table missing
+and extra, and ``--heal-drift`` would act on all of them: never use that there.
+The migration's V6 compares such a table by content instead.
+
 Checks report an error's type and never its text. The mirror's ``last_error``
 quotes hosts and statements, so it is left out as well.
 """

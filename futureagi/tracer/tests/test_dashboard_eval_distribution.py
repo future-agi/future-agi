@@ -11,10 +11,10 @@ from tracer.serializers.dashboard import (
     DashboardQuerySerializer,
     DashboardWidgetSerializer,
 )
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    DashboardQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
 from tracer.views.dashboard import _normalize_dashboard_query_filters
 
 _TEMPLATE_ID = str(uuid.uuid4())
@@ -74,7 +74,7 @@ def _config(query_mode=None, **metric_overrides):
 
 
 def _build(query_mode=None, **metric_overrides):
-    builder = DashboardQueryBuilderV2(_config(query_mode, **metric_overrides))
+    builder = DashboardQueryBuilder(_config(query_mode, **metric_overrides))
     # The public endpoint reads latest span state; build the same statement.
     builder._latest_state_spans_required = True
     return builder.build_metric_query(builder.metrics[0])
@@ -88,7 +88,7 @@ def _rows(*counts, low=0.0, high=1.0):
 
 
 def _format(rows, **metric_info):
-    builder = DashboardQueryBuilderV2(_config("distribution"))
+    builder = DashboardQueryBuilder(_config("distribution"))
     info = {"id": "quality", "name": "Quality", **metric_info}
     return builder.format_distribution_results([(info, rows)])
 
@@ -99,20 +99,23 @@ class TestDistributionQueryParity:
         distribution_sql, distribution_params = _build("distribution")
 
         population = series_sql[
-            series_sql.index("\nFROM ") : series_sql.rindex("\nGROUP BY ")
+            series_sql.index("\nFROM ") + 1 : series_sql.rindex("\nGROUP BY ")
         ]
-        assert "e.source" in population
-        assert "mapContains(attrs_bool" in population
-        assert population in distribution_sql
-        assert distribution_params == series_params
-        assert "count() AS dist_rows" in distribution_sql
-        assert "GROUP BY dist_score" in distribution_sql
-        # One scan of the eval rows: bounds come from a window, not a re-read.
-        assert distribution_sql.count("FROM usage_apicalllog AS usage_main_scan") == 1
+        assert "e.source IN {v_5:Array(String)}" in population
+        # The filter on the trace's root span.
+        assert "FROM spans" in population and "is_final" in series_params.values()
+        # One read of the eval rows: bounds come from a window, not a re-read.
+        assert distribution_sql.count(population) == 1
+        assert distribution_sql.count("FROM pg_usage_apicalllog") == series_sql.count(
+            "FROM pg_usage_apicalllog"
+        )
+        # Only the series caps its result rows.
+        assert distribution_params == {
+            name: value for name, value in series_params.items() if name != "result_rows"
+        }
 
     def test_count_series_has_no_distribution_wrapper(self):
-        assert "dist_score" not in _build()[0]
-
+        assert "bucket_index" not in _build()[0]
 
     @pytest.mark.parametrize(
         "metric_overrides",

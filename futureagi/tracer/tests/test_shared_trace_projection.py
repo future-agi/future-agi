@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import uuid
-from contextlib import nullcontext
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
+from tracer.tests._tdb_seed import seed_span
 from tracer.utils import shared_trace_projection
 from tracer.views import shared_link
 
@@ -315,32 +316,24 @@ def test_signed_url_query_params_vs_s3_presigned(monkeypatch) -> None:
 def test_resolve_resource_trace_applies_projection_and_policy_failure_hides(
     monkeypatch,
 ) -> None:
-    from tracer.services.trajectdb.span_reader import (
-        TrajectDbSpanReader as CHSpanReader,
-    )
-
     project_id = str(uuid.uuid4())
     trace_id = str(uuid.uuid4())
-    raw_span = {
-        "id": "span-1",
-        "trace_id": trace_id,
-        "parent_id": None,
-        "name": "root",
-        "input": f"hello {_SAMPLE_TOKEN}",
-        "output": "world",
-        "metadata": {"api_key": _SAMPLE_TOKEN},
-    }
-    # The link reads a bounded number of spans (SHARED_TRACE_MAX_SPANS).
-    reader = SimpleNamespace(
-        list_by_trace=lambda trace_id, project_id=None, limit=None: [raw_span]
+    seed_span(
+        {
+            "id": "span-1",
+            "project_id": project_id,
+            "trace_id": trace_id,
+            "name": "root",
+            "observation_type": "chain",
+            "start_time": datetime(2026, 12, 1, 9, tzinfo=UTC),
+            "input": f"hello {_SAMPLE_TOKEN}",
+            "output": "world",
+            "metadata": {"api_key": _SAMPLE_TOKEN},
+        }
     )
     monkeypatch.setattr(
         shared_link, "_get_shared_trace_project_id", lambda *_: project_id
     )
-    monkeypatch.setattr(
-        "tracer.services.trajectdb.span_reader.get_reader", lambda: nullcontext(reader)
-    )
-    monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: dict(s)))
     monkeypatch.setattr(
         "tracer.models.trace.Trace.no_workspace_objects",
         SimpleNamespace(

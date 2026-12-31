@@ -144,7 +144,7 @@ def _call_graph_action(
         "validate_property_graph_namespace",
         lambda *_args, **_kwargs: None,
     )
-    monkeypatch.setattr(graph_view, "V2AnalyticsQueryService", MagicMock)
+    monkeypatch.setattr(graph_view, "TraceViewQueryService", MagicMock)
 
     if metric_type == "EVAL":
         eval_scope = MagicMock()

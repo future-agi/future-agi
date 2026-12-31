@@ -30,15 +30,16 @@ SOURCE = Path(__file__).resolve().parents[1] / 'helm/futureagi/hack/kind-smoke.s
 BASH = os.environ.get('HELM_SMOKE_BASH') or shutil.which('bash')
 KUBECTL = shutil.which('kubectl')
 ADMIN_MARKER = b'first admin smoke-admin@example.com already exists: left unchanged'
-TEMPORAL_MARKER = b'outbox-cdc-drain'
+SCHEMA_MARKER = b'curated_traces'
 FAILURES = {
     'bootstrap': 'the pre-upgrade bootstrap job did not leave the first admin as it was',
-    'temporal': 'the outbox CDC drain schedule is not registered',
+    'schema': 'the bootstrap job did not create the TrajectDB tables',
 }
 COMMANDS = {
     'bootstrap': ['-n', 'futureagi', 'logs', 'job/futureagi-bootstrap'],
-    'temporal': ['-n', 'futureagi', 'exec', 'statefulset/futureagi-temporal', '--',
-                 'temporal', 'schedule', 'list', '--address', '127.0.0.1:7233'],
+    'schema': ['-n', 'futureagi', 'exec', 'statefulset/futureagi-trajectdb', '--',
+               'trajectdb', 'query', '--url', 'http://127.0.0.1:4318', '--format', 'tsv',
+               "SELECT name FROM system.tables WHERE database = 'default'"],
 }
 # Much larger than a pipe buffer; the marker precedes all this output.
 TAIL = b'unrelated successful output after the marker\n' * 32768
@@ -323,12 +324,16 @@ class SyntheticBootstrapStreamTests(SyntheticStreamCases, AssertionHarness):
                 self.check_result(result, self.kind, False, 0)
 
 
-class SyntheticTemporalStreamTests(SyntheticStreamCases, AssertionHarness):
-    # Deliberately separate coverage: these are schedule-list stdout fixtures,
-    # not evidence that real Temporal/kubectl exec was exercised.
-    kind = 'temporal'
-    marker = TEMPORAL_MARKER
-    consumer = 'grep outbox-cdc-drain >/dev/null'
+class SyntheticSchemaStreamTests(SyntheticStreamCases, AssertionHarness):
+    # Deliberately separate coverage: these are table-list stdout fixtures,
+    # not evidence that real TrajectDB/kubectl exec was exercised.
+    kind = 'schema'
+    marker = SCHEMA_MARKER
+    consumer = 'grep -x curated_traces >/dev/null'
+
+    def test_a_store_with_the_builtin_tables_only_fails(self):
+        result = self.synthetic(self.kind, b'name\nspans\ntraces\nold_curated_traces\n')
+        self.check_result(result, self.kind, False, 0)
 
 
 @unittest.skipUnless(KUBECTL, 'real kubectl loopback probes require the client binary')

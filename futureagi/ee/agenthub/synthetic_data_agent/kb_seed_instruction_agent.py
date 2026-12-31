@@ -3,7 +3,7 @@ import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 import json_repair
@@ -11,21 +11,21 @@ import pandas as pd
 from openai import OpenAI
 from pydantic import BaseModel, Field
 
-from ee.agenthub.synthetic_data_agent.prompts import (
-    INSTRUCTION_GENERATION_PROMPT,
-    TASK_CLASSIFICATION_PROMPT,
-    query_distillation_prompt,
-)
-from ee.agenthub.synthetic_data_agent.taxonomy import TASK_CATEGORIES
 from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
 
 # from ee.agenthub.feedback_agent_updated.utils import RAG
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.model_config import ModelConfigs
+from ee.agenthub.synthetic_data_agent.prompts import (
+    INSTRUCTION_GENERATION_PROMPT,
+    TASK_CLASSIFICATION_PROMPT,
+    query_distillation_prompt,
+)
+from ee.agenthub.synthetic_data_agent.taxonomy import TASK_CATEGORIES
 
 
-class TaskCategories(str, Enum):
+class TaskCategories(StrEnum):
     READING_COMPREHENSION = "Reading comprehension"
     TEXT_MODIFICATION = "Text modification"
     CODING = "Coding"
@@ -125,7 +125,13 @@ class KBSeedInstructionAgent:
         )
         rows = self.db_client.execute_read(
             sql,
-            {"doc_ids": [str(doc_id) for doc_id in self.doc_ids], "seed": str(os.getenv("KB_SAMPLE_SEED") or __import__("time").time_ns()), "limit": int(limit or 0)},
+            {
+                "doc_ids": [str(doc_id) for doc_id in self.doc_ids],
+                "seed": str(
+                    os.getenv("KB_SAMPLE_SEED") or __import__("time").time_ns()
+                ),
+                "limit": int(limit or 0),
+            },
         )
         normalized = []
         for row in rows:
@@ -138,14 +144,27 @@ class KBSeedInstructionAgent:
                 metadata = {}
             metadata.setdefault("chunk_text", chunk_text or "")
             metadata.setdefault("chunk_id", chunk_id or row_id)
-            normalized.append((row_id, eval_id, embedding or [], list(metadata), list(metadata.values()), chunk_text or ""))
+            normalized.append(
+                (
+                    row_id,
+                    eval_id,
+                    embedding or [],
+                    list(metadata),
+                    list(metadata.values()),
+                    chunk_text or "",
+                )
+            )
         return normalized
 
     def fetch_random_seeds(self, percentage: float) -> list[dict[str, Any]]:
         """Fetch a deterministic sipHash64 sample from the knowledge base."""
         total_vectors = len(self._seed_rows())
         fraction = min(percentage / 100, 1)
-        limit = total_vectors if total_vectors < 20 else max(20, int(total_vectors * fraction))
+        limit = (
+            total_vectors
+            if total_vectors < 20
+            else max(20, int(total_vectors * fraction))
+        )
         return self._seed_rows(limit)
 
     def _classify_task(self, seed_data_point: dict[str, Any]) -> list[str]:
@@ -348,7 +367,7 @@ class KBSeedInstructionAgent:
             try:
                 query = json.loads(query)
                 queries.append(query.get("Query", ""))
-            except:
+            except Exception:
                 print("unable to get query distilled")
 
             # print("THE QUERIES ARE",queries)

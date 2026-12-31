@@ -113,11 +113,11 @@ def read_observe_page(job, cursor):
         resolve_topic_filter_within_cap,
         topic_too_large_message,
     )
+    from tracer.services.export_destination import ExportConfigurationError
+    from tracer.services.read_deadlines import ReadDeadline
     from tracer.services.read_deadlines.list_cursor import (
         list_cursor_boundary_fingerprint,
     )
-    from tracer.services.read_deadlines import ReadDeadline
-    from tracer.services.export_destination import ExportConfigurationError
     from tracer.utils.workspace_scope import project_queryset_for_request
     from tracer.views.observation_span import ObservationSpanView
     from tracer.views.trace import TraceView

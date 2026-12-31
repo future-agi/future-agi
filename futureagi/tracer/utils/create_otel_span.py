@@ -1691,6 +1691,7 @@ def _store_otel_span(
                 user_id_type=end_user_data.get("user_id_type"),
                 user_id_hash=sanitize_nonfinite_floats(raw_hash),
                 metadata=sanitize_nonfinite_floats(raw_meta),
+                first_seen=val.get("start_time"),
             )
 
     if (
@@ -1771,6 +1772,7 @@ def _store_otel_span(
             project_id=observation_span.project.id,
             trace_session_id=ts_id,
             external_session_id=parsed_data["session_name"],
+            first_seen=observation_span.start_time,
         )
 
         project = observation_span.project

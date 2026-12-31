@@ -59,8 +59,11 @@ from tracer.services.trajectdb.writers.adapter import SPAN_FIELDS, span_row
 from tracer.services.trajectdb.writers.dimensions import CuratedEndUser, end_user_row
 from tracer.services.trajectdb.writers.spans import write_spans
 
-BINARY = os.environ.get(
-    "TRAJECTDB_BINARY", "/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb"
+BINARY = (
+    os.environ.get("TRAJECTDB_BINARY")
+    or os.environ.get("TRAJECTDB_TEST_BINARY")
+    or shutil.which("trajectdb")
+    or ""
 )
 PORT = int(os.environ.get("TRAJECTDB_W4PROV_PORT", "14468"))
 DATA = Path("/tmp/fagi-tdb-w4prov-test")
@@ -100,6 +103,8 @@ def _free_port() -> int:
 def _server():
     """``(client, database directory)`` of a TrajectDB of our own with the whole
     schema; only the process started here is killed."""
+    if not BINARY:
+        pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
     beside = _taken(PORT) or DATA.exists()
     port = _free_port() if beside else PORT
     folder = (
@@ -575,6 +580,9 @@ def test_sessions_are_found_by_the_name_of_a_merged_user(tdb):
 
 
 @pytest.mark.skipif(shutil.which("go") is None, reason="needs the Go toolchain")
+@pytest.mark.skipif(
+    not BINARY, reason="no trajectdb binary: set TRAJECTDB_TEST_BINARY"
+)
 def test_the_collector_records_names_before_the_spans():
     """The collector's own tests of it, one of them against this binary, then
     its whole suite."""

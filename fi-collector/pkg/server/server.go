@@ -1275,6 +1275,13 @@ func (s *Server) drainNow(ctx context.Context) {
 	// Before the spans: see WriteProvenance.
 	if err := s.curated.WriteProvenance(ctx, curated); err != nil {
 		s.logWriteError(curatedwriter.TableProvenance, len(curated.Provenance()), err)
+		// Recording provenance is a prerequisite for safely storing a span. A
+		// later replacement without its call link could otherwise expose a
+		// recording, so reject the whole batch and retain it for replay.
+		if deadErr := s.writer.DeadLetter(batch, err); deadErr != nil {
+			s.logWriteError(s.writer.Policy().Table, len(batch), deadErr)
+		}
+		return
 	}
 	confirmed, err := s.writer.InsertConfirmed(ctx, batch)
 	// The writer dead-letters what it does not store, unless the dead-letter

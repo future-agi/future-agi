@@ -908,15 +908,12 @@ def test_the_span_export_reads_each_trace_once_however_many_pages(
     for row in rows.values():
         assert_no_recording(row)
     probed = [
-        pair
+        trace
         for sql, params, _settings, _timeout_ms in sent
         if "AS ev_rows" in sql
-        for pair in params["ev_pairs"]
-        if pair != ("", "")
+        for trace in params["ev_key_traces"]
     ]
-    assert sorted(trace for _project, trace in probed) == sorted(
-        seeded.trace_ids.values()
-    )
+    assert sorted(probed) == sorted(seeded.trace_ids.values())
 
 
 def test_the_span_export_is_unavailable_where_its_trace_evidence_read_fails(

@@ -2260,7 +2260,8 @@ def test_a_scoped_question_around_a_release_reads_inside_the_filters(
 
     def connected_rows(sql, params):
         reads.append(params)
-        selected = params.get("scope_service_0") == "checkout"
+        assert "service_name" in sql
+        selected = params.get("scope_value_0") == "checkout"
         return [
             {
                 "t": T0 + timedelta(hours=hour),
@@ -2277,7 +2278,7 @@ def test_a_scoped_question_around_a_release_reads_inside_the_filters(
     explanation = _scoped(observe_project, filters=(CHECKOUT,), compare=compare)
     explanations.read_series(str(explanation.id), now=END + timedelta(hours=2))
     explanation.refresh_from_db()
-    assert len(reads) == 1 and reads[0]["scope_service_0"] == "checkout"
+    assert len(reads) == 1 and reads[0]["scope_value_0"] == "checkout"
     points = explanation.result["series"]["points"]
     before = {p["value"] for p in points if explanations._at(p["t"]) < ONSET}
     after = {p["value"] for p in points if explanations._at(p["t"]) >= ONSET}

@@ -33,6 +33,7 @@ from tracer.models.observation_span import (
     EvalEntryStatus,
     EvalLogger,
 )
+from tracer.tests._tdb_seed import seed_span
 from tracer.tests.eval_task_factories import make_fresh_span, make_row, make_task
 
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -338,6 +339,7 @@ def _after_freeze_span_and_config(project, eval_template):
     assert not ObservationSpan.objects.filter(pk=span.pk).exists()
     assert not Trace.objects.filter(pk=trace.pk).exists()
     assert not CustomEvalConfig.objects.filter(pk=config.pk).exists()
+    seed_span(span)
     return trace, span, config
 
 
@@ -461,7 +463,6 @@ def test_recalculate_on_experiment_span_saves_a_new_result(
     when both are newer than the replica."""
     from tracer.models.observation_span import ObservationSpan
 
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
     lagging_replica.freeze()
     span = ObservationSpan.objects.create(
         id=f"span_{uuid.uuid4().hex[:16]}",
@@ -473,6 +474,7 @@ def test_recalculate_on_experiment_span_saves_a_new_result(
         input={"question": "What is the capital of France?"},
         output={"answer": "Paris"},
     )
+    seed_span(span)
     with force_primary():
         old = _result(trace, span, custom_eval_config)
     feedback = _feedback(user, span, custom_eval_config)

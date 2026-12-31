@@ -30,6 +30,7 @@ from tracer.services.simulation_recordings import (
 )
 from tracer.types.feed_types import FeedUpdatePayload
 from tracer.utils import feed as feed_service
+from tracer.views.feed._failures import failed_response
 from tracer.views.feed._permissions import (
     ErrorFeedLicenseRequired,
     resolve_requested_project_ids,
@@ -76,9 +77,15 @@ class FeedDetailView(ErrorFeedLicenseRequired, APIView):
             # No recording verdict for the issue's traces: nothing of them
             # is served, as the trace detail answers it.
             return self._recordings_unavailable(cluster_id, exc)
-        except Exception:
-            logger.exception("feed_detail_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to fetch feed detail")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_detail_failed",
+                "Failed to fetch feed detail",
+                cluster_id=cluster_id,
+            )
 
         if detail is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
@@ -123,9 +130,15 @@ class FeedDetailView(ErrorFeedLicenseRequired, APIView):
             )
         except (InvalidFeedAssignee, InvalidFeedStatusTransition) as exc:
             return self._gm.bad_request(str(exc))
-        except Exception:
-            logger.exception("feed_update_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to update feed issue")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_update_failed",
+                "Failed to update feed issue",
+                cluster_id=cluster_id,
+            )
 
         if detail is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
@@ -168,9 +181,15 @@ class FeedRedirectView(ErrorFeedLicenseRequired, APIView):
             return self._gm.forbidden_response("Access denied to this project")
         try:
             redirect = resolve_issue_redirect(cluster_id, project_ids)
-        except Exception:
-            logger.exception("feed_redirect_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to resolve issue redirect")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_redirect_failed",
+                "Failed to resolve issue redirect",
+                cluster_id=cluster_id,
+            )
         if redirect is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
         return self._gm.success_response(FeedRedirectSerializer(redirect).data)

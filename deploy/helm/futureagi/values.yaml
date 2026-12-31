@@ -381,6 +381,14 @@ trajectdb:
   existingSecretAdminApiKeyKey: TRAJECTDB_ADMIN_API_KEY
   # -- Key of the token-signing secret in existingSecret. It may be missing: SQL Workbench then cannot run queries.
   existingSecretOidcHs256SecretKey: TRAJECTDB_OIDC_HS256_SECRET
+  # The CA that signed TrajectDB's HTTPS certificate, mounted read-only at /etc/futureagi/trajectdb-ca/ca.crt in the backend, workers, bootstrap job, fi-collector and pg-mirror [TRAJECTDB_CA_CERT, FI_TRAJECTDB_CA_CERT_FILE, TRAJECTDB_PG_TARGET_CA_CERT].
+  caCert:
+    # -- ConfigMap holding the CA as PEM. Use `configMap` or `secret`, not both. Both empty: a bundled server's own TLS Secret (`trajectdb.bundled.tls.caKey`), else `global.caBundle`, else the public CAs.
+    configMap: ""
+    # -- Secret holding the CA as PEM.
+    secret: ""
+    # -- Key of the CA in the ConfigMap or Secret.
+    key: ca.crt
   external:
     # -- [TRAJECTDB_URL] external HTTP endpoint host. Port is normally 4318.
     host: ""
@@ -388,7 +396,7 @@ trajectdb:
     port: 4318
     # -- External TrajectDB health listener port.
     healthPort: 8081
-    # -- Use HTTPS for the external TrajectDB endpoint.
+    # -- Use HTTPS for the external TrajectDB endpoint. A certificate of a private CA needs `trajectdb.caCert` or `global.caBundle`.
     tls: false
   bundled:
     image:
@@ -405,14 +413,29 @@ trajectdb:
       size: 50Gi
       storageClass: ""
     # -- TrajectDB query memory ceiling in MiB.
-    maxQueryMemoryMb: 2048
-    # -- Optional TLS and API-key authentication for the bundled server.
+    maxQueryMemoryMb: 512
+    # TLS of the bundled server. The certificate Secret is also the default
+    # source for the CA that clients use to verify the Service.
     tls:
+      # -- Enable TLS on the bundled server.
       enabled: false
+      # -- Existing Secret containing the server certificate, key and CA.
       existingSecret: ""
+      # -- Key in tls.existingSecret containing the server certificate.
       certKey: tls.crt
+      # -- Key in tls.existingSecret containing the server private key.
       keyKey: tls.key
-      clientCaKey: ca.crt
+      # Optional client-authentication CA. Enabling this makes the server
+      # require client certificates.
+      clientAuth:
+        # -- Require a client certificate when the bundled server uses TLS.
+        enabled: false
+        # -- Existing Secret containing the CA that signs TrajectDB client certificates.
+        existingSecret: ""
+        # -- Key in clientAuth.existingSecret containing the CA PEM.
+        caKey: ca.crt
+      # -- Key in tls.existingSecret containing the server CA.
+      caKey: ca.crt
     auth:
       # -- Enable API-key authentication for the bundled server.
       enabled: false

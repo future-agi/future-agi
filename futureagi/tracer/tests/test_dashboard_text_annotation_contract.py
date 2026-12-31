@@ -10,15 +10,12 @@ from tracer.serializers.dashboard import (
     DashboardQuerySerializer,
     DashboardWidgetSerializer,
 )
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.property_catalog.source_adapters import _annotation_definition
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     DashboardQueryBuilder,
+    DatasetQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.trajectdb.query_builders.dataset_dashboard import (
-    DatasetQueryBuilder,
-)
-from tracer.services.property_catalog.source_adapters import _annotation_definition
-from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
 from tracer.services.dashboard_metrics_catalog import _annotation_label_metric_entry
 from tracer.views.dashboard import DashboardReadQuerySerializer
 
@@ -90,7 +87,7 @@ def test_dataset_text_aggregation_uses_the_requested_operation(
 
 
 @pytest.mark.parametrize(
-    "builder_class", [DashboardQueryBuilder, DashboardQueryBuilderV2]
+    "builder_class", [DashboardQueryBuilder]
 )
 @pytest.mark.parametrize("grouped", [False, True])
 @pytest.mark.parametrize(
@@ -99,7 +96,7 @@ def test_dataset_text_aggregation_uses_the_requested_operation(
         ("count", "count()"),
         (
             "count_distinct",
-            "uniqExact(JSONExtract(a.value, 'text', 'Nullable(String)'))",
+            "uniqExact(JSONExtractString(a.value, 'text'))",
         ),
     ],
 )
@@ -125,7 +122,7 @@ def test_trace_text_aggregation_is_not_silently_substituted(
 
 @pytest.mark.parametrize(
     "builder_class",
-    [DashboardQueryBuilder, DashboardQueryBuilderV2, DatasetQueryBuilder],
+    [DashboardQueryBuilder, DatasetQueryBuilder],
 )
 @pytest.mark.parametrize(
     "aggregation", [op for op in DASHBOARD_AGGREGATIONS if op not in COUNT_OPERATIONS]

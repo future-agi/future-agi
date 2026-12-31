@@ -110,13 +110,40 @@ def sessions(day, passed, failed):
     return {**cell(day, False, passed, failed, member=False), "session_row": 1}
 
 
+def statement_rows(cells):
+    """``cells`` as the comparison statement returns them: a row per cell, one
+    more with the items by hour of a cell that has them, each at the cell's own
+    value, and one per level the sides ran."""
+    folded = ("item_hours", "own_hours", "side_levels")
+    empty = {"hours": [], "own_level": "", "with_n": 0, "without_n": 0}
+    for one in cells:
+        row = {name: value for name, value in one.items() if name not in folded}
+        yield {**row, **empty, "part": "cell"}
+        if one["item_hours"]:
+            value = one["y_sum"] / one["m_sum"]
+            spent = [
+                (hour * 10**9, value * items, items, items if one["own_hours"] else 0)
+                for hour, items in zip(*one["item_hours"], strict=True)
+            ]
+            yield {**row, **empty, "part": "hours", "hours": spent}
+        for level, with_n, without_n in one["side_levels"]:
+            yield {
+                **row,
+                **empty,
+                "part": "level",
+                "own_level": level,
+                "with_n": with_n,
+                "without_n": without_n,
+            }
+
+
 def reads(cells):
     """Answer the comparison statement with ``cells``, and keep each one."""
     seen: list[tuple[str, dict]] = []
 
     def run(query, params):
         seen.append((query, params))
-        return list(cells)
+        return list(statement_rows(cells))
 
     return run, seen
 
@@ -914,7 +941,8 @@ def test_the_comparison_read_gets_its_own_longer_cap():
 
     def run(query, params):
         caps.append(events.read_cap_ms())
-        return [cell(DAY1, True, 30, 20), cell(DAY1, False, 25, 25)]
+        cells = [cell(DAY1, True, 30, 20), cell(DAY1, False, 25, 25)]
+        return list(statement_rows(cells))
 
     compare.compare(PROJECT, PASS_RATE, START, END, MODEL, (), run)
     assert caps == [compare.READ_CAP_MS]
@@ -1045,8 +1073,8 @@ def test_compare_api_compares_a_score_eval_in_points(
     assert result["with"]["value"] == 60.0 and result["without"]["value"] == 50.0
     assert result["unit"] == "%"
     # The statement reads the score, times 100, not a pass/fail verdict.
-    assert "assumeNotNull(output_float) * 100 AS item" in seen[0][0]
-    assert "output_bool" not in seen[0][0]
+    assert "output_float * 100 AS item" in seen[0][0]
+    assert "if(output_bool" not in seen[0][0]
 
 
 TRACED = [

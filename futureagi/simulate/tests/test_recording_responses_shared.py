@@ -13,7 +13,7 @@ answer cannot be read, nothing it would withhold is served.
 
 import json
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -42,7 +42,7 @@ from simulate.utils.agent_optimiser import (
     get_latest_optimiser_result,
 )
 from simulate.views import run_results_v3
-from tracer.services.trajectdb.span_reader import TrajectDbSpanReader as CHSpanReader
+from tracer.tests._tdb_seed import seed_spans
 from tracer.views import shared_link
 
 pytestmark = pytest.mark.django_db
@@ -308,22 +308,27 @@ def _trace_spans():
 def test_a_shared_trace_whose_link_organization_is_unknown_serves_no_url(
     monkeypatch,
 ):
-    spans = _trace_spans()
-    reader = SimpleNamespace(list_by_trace=lambda trace_id, project_id=None: spans)
-    monkeypatch.setattr(
-        shared_link, "_get_shared_trace_project_id", lambda *_: str(uuid.uuid4())
+    project_id, trace_id = str(uuid.uuid4()), str(uuid.uuid4())
+    seed_spans(
+        {
+            **span,
+            "project_id": project_id,
+            "trace_id": trace_id,
+            "observation_type": "tool",
+            "start_time": timezone.now(),
+        }
+        for span in _trace_spans()
     )
     monkeypatch.setattr(
-        "tracer.services.trajectdb.span_reader.get_reader", lambda: nullcontext(reader)
+        shared_link, "_get_shared_trace_project_id", lambda *_: project_id
     )
-    monkeypatch.setattr(CHSpanReader, "to_django_dict", staticmethod(lambda s: s))
     monkeypatch.setattr(
         "tracer.utils.shared_trace_projection._policy_mode", lambda _pid: None
     )
     link = SimpleNamespace(
         id=uuid.uuid4(),
         resource_type="trace",
-        resource_id=str(uuid.uuid4()),
+        resource_id=trace_id,
         organization=None,
         workspace=None,
     )

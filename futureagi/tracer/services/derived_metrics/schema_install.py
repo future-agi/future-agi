@@ -133,7 +133,9 @@ def _apply() -> int:
         config["TRAJECTDB_ADMIN_API_KEY"], config["TRAJECTDB_ADMIN_API_KEY_FILE"]
     ) or credential_from(config["TRAJECTDB_API_KEY"], config["TRAJECTDB_API_KEY_FILE"])
     runner = TrajectDBHTTP(
-        config["TRAJECTDB_URL"], api_key=credential() if credential else ""
+        config["TRAJECTDB_URL"],
+        api_key=credential() if credential else "",
+        ca_cert=config["TRAJECTDB_CA_CERT"],
     )
     _say(f"applying {', '.join(FILES)}")
     try:
@@ -221,6 +223,14 @@ def _run(args: argparse.Namespace) -> int:
     if not metrics_enabled():
         _say("METRICS_ENABLED is off; nothing to do")
         return 0
+    from django.apps import apps
+
+    if not apps.ready:
+        # The probe imports the metric models. As a command of its own (HINT, the
+        # Compose job) nothing has loaded the apps yet.
+        import django
+
+        django.setup()
     if args.apply:
         code = _apply()
         if code:

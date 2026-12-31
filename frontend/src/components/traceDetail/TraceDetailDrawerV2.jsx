@@ -91,6 +91,7 @@ import {
 import { useNavigate } from "react-router";
 import { paths } from "src/routes/paths";
 import TraceFilterPanel from "src/sections/projects/LLMTracing/TraceFilterPanel";
+import { showTreeQuery } from "src/sections/projects/SQLQuery/queryDialect";
 import ImagineTab from "src/components/imagine/ImagineTab";
 import ConfirmDialog from "src/components/custom-dialog/confirm-dialog";
 import useImagineStore from "src/components/imagine/useImagineStore";
@@ -192,6 +193,11 @@ const ACTION_ITEMS = [
     label: "Add to annotation queue",
     icon: "solar:list-plus-linear",
     write: true,
+  },
+  {
+    id: "atql-tree",
+    label: "Inspect Tree in ATQL",
+    icon: "solar:code-square-linear",
   },
 ];
 
@@ -1144,9 +1150,13 @@ const TraceDetailDrawerV2 = ({
       if (item.id === "workbench" && !canWrite && !hasPromptTemplate) {
         return false;
       }
+      // SQL Bench belongs to a project and takes a well-formed trace ID only.
+      if (item.id === "atql-tree") {
+        return Boolean(projectId && showTreeQuery(traceId));
+      }
       return true;
     });
-  }, [selectedSpanData, canWrite]);
+  }, [selectedSpanData, canWrite, projectId, traceId]);
 
   const handleAction = useCallback(
     (actionId, anchorEl) => {
@@ -1176,6 +1186,12 @@ const TraceDetailDrawerV2 = ({
       }
 
       switch (actionId) {
+        case "atql-tree":
+          // The query view writes the statement itself from the trace ID.
+          navigate(
+            `/dashboard/observe/${encodeURIComponent(projectId)}/query?dialect=atql&trace=${encodeURIComponent(traceId)}`,
+          );
+          break;
         case "queue":
           setQueueAnchorEl(actionsAnchorEl);
           break;

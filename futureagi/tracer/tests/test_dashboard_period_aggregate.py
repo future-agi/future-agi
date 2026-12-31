@@ -2,24 +2,25 @@
 
 A Metric card or pie slice shows one number per series. For distinct counts,
 averages and percentiles that number cannot be derived from bucket values, so
-the trace query adds a whole-window grouping set and the formatter publishes it.
-
-Synthetic rows only; the ClickHouse-backed proof lives in
-``integration/test_dashboard_period_aggregate_ch.py``.
+the trace query adds one row per series over the whole window and the formatter
+publishes it.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pytest
 from django.conf import settings
 
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     DashboardQueryBuilder,
     rank_and_cap_series,
 )
-from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
+from tracer.services.trajectdb.query_builders.why_events import to_ns
+from tracer.tests._tdb_seed import seed_spans
 
 pytestmark = pytest.mark.unit
 
@@ -77,14 +78,10 @@ MEASUREMENT_BREAKDOWN = {
 
 
 def _builder(config, *, period=True):
-    builder = DashboardQueryBuilderV2(config)
+    builder = DashboardQueryBuilder(config)
     builder._latest_state_spans_required = True
     builder.include_period_aggregate = period
     return builder
-
-
-def _compact(sql):
-    return " ".join(sql.split())
 
 
 def _format(rows, *, metric=TRACE_COUNT, breakdowns=None, project_names=None):
@@ -106,66 +103,46 @@ def _format(rows, *, metric=TRACE_COUNT, breakdowns=None, project_names=None):
 class TestPeriodAggregateSql:
 
 
-    def test_custom_attribute_adds_the_window_grouping_set(self):
-        metric = _custom_attr("p95")
-        config = _config([metric], [MEASUREMENT_BREAKDOWN])
-        sql, _ = _builder(config).build_metric_query(metric)
-        compact = _compact(sql)
-        assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
-        assert (
-            "GROUP BY GROUPING SETS ((time_bucket, breakdown_value), "
-            "(breakdown_value))" in compact
-        )
+    # Two days of one spike: the average of the days is not that of the window.
+    VALUES = ((DAYS[0], (1, 1, 1)), (DAYS[1], (9,)))
 
-
-    def test_grouped_metrics_keep_one_scan_and_their_breakdown(self):
-        metrics = [_custom_attr(agg) for agg in ("avg", "p25", "p50")]
-        builder = _builder(_config(metrics, [MEASUREMENT_BREAKDOWN]))
-        prepared = tuple(
-            (metric, *builder.build_metric_query(metric)) for metric in metrics
-        )
-
-        groups = builder.group_prepared_metric_queries(prepared)
-
-        assert len(groups) == 1
-        _indices, plan = groups[0]
-        assert plan is not None
-        assert plan.has_breakdown is True
-        compact = _compact(plan.sql)
-        assert "is_period_aggregate" in compact
-        assert "quantilesExact(0.25, 0.5)" in compact
-        assert "GROUP BY GROUPING SETS" in compact
-
-
-    def test_group_results_carry_the_period_flag(self):
-        metrics = [_custom_attr(agg) for agg in ("avg", "max")]
-        builder = _builder(_config(metrics, [MEASUREMENT_BREAKDOWN]))
-        prepared = tuple(
-            (metric, *builder.build_metric_query(metric)) for metric in metrics
-        )
-        ((_indices, plan),) = builder.group_prepared_metric_queries(prepared)
-        rows = [
+    def _read(self, config, metric, **attributes):
+        """``{(day, series): value}`` and ``{series: value of the window}``."""
+        project = str(uuid4())
+        seed_spans(
             {
-                "time_bucket": DAYS[0],
-                "is_period_aggregate": 0,
-                "breakdown_value": "a",
-                "dashboard_metric_value_0": 1.0,
-                "dashboard_metric_value_1": 2.0,
-            },
-            {
-                "time_bucket": datetime(1970, 1, 1, tzinfo=UTC),
-                "is_period_aggregate": 1,
-                "breakdown_value": "a",
-                "dashboard_metric_value_0": 5.0,
-                "dashboard_metric_value_1": 9.0,
-            },
-        ]
+                "id": uuid4().hex[:16],
+                "project_id": project,
+                "trace_id": str(uuid4()),
+                "observation_type": "llm",
+                "start_time": day,
+                "end_time": day + timedelta(milliseconds=value),
+                "span_attributes": {"latency_ms": value, **attributes},
+            }
+            for day, values in self.VALUES
+            for value in values
+        )
+        sql, params = _builder({**config, "project_ids": [project]}).build_metric_query(
+            metric
+        )
+        days, window = {}, {}
+        for row in get_trajectdb_client().query(sql, params).as_dicts():
+            series = row["breakdown_value"]
+            if row["is_period_aggregate"]:
+                window[series] = row["value"]
+            else:
+                days[row["time_bucket"], series] = row["value"]
+        return days, window
 
-        _complete, results = builder.metric_group_results(plan, rows)
-
-        for _info, metric_rows in results:
-            assert [row["is_period_aggregate"] for row in metric_rows] == [0, 1]
-            assert all(row["breakdown_value"] == "a" for row in metric_rows)
+    @pytest.mark.integration
+    @pytest.mark.parametrize("aggregation,whole", [("avg", 3.0), ("max", 9.0)])
+    def test_custom_attribute_adds_the_value_of_the_window(self, aggregation, whole):
+        metric = _custom_attr(aggregation)
+        days, window = self._read(
+            _config([metric], [MEASUREMENT_BREAKDOWN]), metric, measurement="a"
+        )
+        assert days == {(to_ns(DAYS[0]), "a"): 1.0, (to_ns(DAYS[1]), "a"): 9.0}
+        assert window == {"a": whole}
 
 
 # ---------------------------------------------------------------------------
@@ -319,22 +296,24 @@ class TestGroupByPeriodAggregate:
             "workspace_id": "33333333-3333-4333-8333-333333333333",
         }
 
-    def test_sql_and_row_bound_include_the_period_row(self):
+    @pytest.mark.integration
+    def test_each_group_gets_its_window_value_within_the_row_bound(self):
         payload = self._payload()
         on = _builder(payload)
         off = _builder(payload, period=False)
-
-        sql, params = on.build_metric_query(payload["metrics"][0])
-
-        compact = _compact(sql)
-        assert "GROUPING(time_bucket) AS is_period_aggregate" in compact
-        assert (
-            "GROUP BY GROUPING SETS ((time_bucket, breakdown_value), "
-            "(breakdown_value))" in compact
-        )
         # One extra (period) bucket per group-by series, Other included.
-        assert on._group_by_row_bound() == off._group_by_row_bound() + (self.LIMIT + 1)
-        assert params["group_by_max_rows"] == on._group_by_row_bound()
+        assert on.group_by_row_bound() == off.group_by_row_bound() + (self.LIMIT + 1)
+        _, params = on.build_metric_query(payload["metrics"][0])
+        assert on.group_by_row_bound() in params.values()
+
+        days, window = TestPeriodAggregateSql()._read(
+            payload, payload["metrics"][0], **{"customer.tier": "gold"}
+        )
+        assert days == {
+            (to_ns(DAYS[0]), "value:gold"): 1.0,
+            (to_ns(DAYS[1]), "value:gold"): 9.0,
+        }
+        assert window == {"value:gold": 3.0}
 
     def test_each_labelled_series_gets_its_window_value(self):
         payload = self._payload()

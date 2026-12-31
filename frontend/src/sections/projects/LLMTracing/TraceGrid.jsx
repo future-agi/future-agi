@@ -91,6 +91,7 @@ import { isExpectedRequestCancellation } from "src/utils/cacheUtils";
 import { isGridApiLive, withLiveGridApi } from "src/utils/gridApi";
 import CursorGridPagination from "./CursorGridPagination";
 import useCursorGridPagination from "./useCursorGridPagination";
+import { useListGridRefresh } from "./listGridRefresh";
 import { getTraceGridRowId } from "./traceGridRowId";
 import { supportsUsageSort, USAGE_SORT_COLUMNS } from "./usageSort";
 import useImmediateGridQueryTransition from "./useImmediateGridQueryTransition";
@@ -724,6 +725,7 @@ const TraceGrid = React.forwardRef(
       },
       [enabled, gridRef, resetPagination, listSortKey],
     );
+    useListGridRefresh(gridRef, refreshGrid, page);
     const continueCursorSearch = useCallback(() => {
       if (!continuationNotice) return;
       if (retryServerSideCursorLoad(gridRef?.current?.api)) {

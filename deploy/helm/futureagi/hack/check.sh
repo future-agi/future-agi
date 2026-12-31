@@ -89,6 +89,9 @@ value_sets=(
   "tls-openshift|examples/bundled.yaml ci/tls.yaml ci/openshift.yaml"
   # The TrajectDB and pg-mirror deployment contract.
   "trajectory|examples/external.yaml ci/trajectory.yaml"
+  # HTTPS to TrajectDB with a private CA, bundled and external.
+  "trajectdb-tls|examples/bundled.yaml ci/trajectdb-tls.yaml"
+  "trajectdb-ca|examples/external.yaml ci/trajectdb-ca.yaml"
 )
 
 echo "== chart defaults: refuse to render, with guidance"
@@ -177,6 +180,9 @@ refused=(
   "two license sources|set license.existingSecret or license.key, not both|--set license.key=k --set license.existingSecret=s"
   "noProxy without a proxy|global.proxy.noProxy is set without|--set global.proxy.noProxy=.corp"
   "a proxy that is not a URL|re:httpsProxy.*oes not match pattern|--set global.proxy.httpsProxy=proxy:3128"
+  "bundled TrajectDB TLS without its CA|trajectdb.bundled.tls.enabled needs the CA that signed its certificate|--set trajectdb.bundled.tls.enabled=true --set trajectdb.bundled.tls.existingSecret=tdb --set trajectdb.bundled.tls.caKey="
+  "a TrajectDB CA over plain HTTP|trajectdb.caCert is set but the pods reach TrajectDB over plain HTTP|--set trajectdb.caCert.secret=ca"
+  "two TrajectDB CA sources|trajectdb.caCert.configMap or trajectdb.caCert.secret, not both|--set trajectdb.bundled.tls.enabled=true --set trajectdb.bundled.tls.existingSecret=tdb --set trajectdb.caCert.configMap=a --set trajectdb.caCert.secret=b"
   "two CA bundle sources|global.caBundle.configMap or global.caBundle.secret, not both|--set global.caBundle.configMap=a --set global.caBundle.secret=b"
   "air-gapped serving without its volume|global.airgap with serving.enabled needs serving.persistence.enabled|--set global.airgap=true --set serving.enabled=true"
   "half an OAuth client|auth.google needs both clientId and clientSecret|--set auth.google.clientId=x"

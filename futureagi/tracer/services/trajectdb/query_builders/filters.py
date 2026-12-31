@@ -17,9 +17,13 @@ columnar path (see ``base``), 0.9 s instead of 0.025 s. Array tag checks use
 
 from __future__ import annotations
 
+import json
+import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
+
+from tracer.services.trajectdb.writers.adapter import ROOT_MARK, TAGS_MARK
 
 from .base import _column_id, _filter_config, _operator, datetime_to_ns, read_column
 from .env_release_sql import environment_read_sql, release_read_sql
@@ -46,6 +50,10 @@ _TEXT_OPS = {
 _NEGATED_OPS = {
     "not_equals": "equals", "not_in": "in", "not_contains": "contains", "not_like": "like",
 }
+_TAG_COLUMNS = frozenset({"saved_tags", "tags", "trace_tags"})
+# A span's root flag and tags as every writer repeats them among its attributes.
+ROOT_MARK_SQL = f"attributes['{ROOT_MARK}']"
+TAGS_MARK_SQL = f"attributes['{TAGS_MARK}']"
 # Filter times are whole microseconds; ``start_ns`` can be finer.
 _MICROSECOND_NS = 1_000
 
@@ -56,6 +64,26 @@ class FilterTranslationError(ValueError):
 
 class UnknownFilterColumnError(FilterTranslationError):
     """The filter names a column this compiler does not know."""
+
+
+# The server reads a bound number from here on as an integer, and refuses one
+# that no integer type holds.
+LARGE_NUMBER = 2.0**63
+
+
+def is_large_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and abs(value) >= LARGE_NUMBER
+
+
+def large_number_sql(value: float, bind: Callable[[float], str]) -> str:
+    """A number of a filter as a product, which the server keeps a float.
+    ``bind`` returns the placeholder of a ``Float64``."""
+    fraction, exponent = math.frexp(float(value))
+    # Powers of two keep the number exact. They are written as floats, since
+    # whole numbers would be multiplied as such, and not as ``pow``, next to
+    # which a text among the values refuses the whole statement.
+    steps = [62] * (exponent // 62) + [exponent % 62]
+    return f"({' * '.join([bind(fraction), *(f'{2**step}.0' for step in steps)])})"
 
 
 def normalize_filter_op(op: str | None) -> str | None:
@@ -98,6 +126,50 @@ def _like_pattern(op: str, value: Any) -> str:
         text = text.replace(special, "\\" + special)
     before = "%" if op in {"contains", "ends_with"} else ""
     return f"{before}{text}{'%' if op in {'contains', 'starts_with'} else ''}"
+
+
+def _unmarked_sql(mark: str, scope: str) -> str:
+    """The spans without ``mark``, for an arm whose spans all meet ``scope``.
+
+    Whether there are any is asked first: the server then leaves the arm out.
+    Else its test of a whole column still reads each span that is not on disk
+    yet, 230 ms for the last 20,000."""
+    some = f"SELECT span_id FROM spans WHERE {scope} AND {mark} IS NULL LIMIT 1"  # noqa: S608
+    return f"(SELECT count() FROM ({some}) AS unmarked) > 0 AND {mark} IS NULL"  # noqa: S608
+
+
+def root_arms(scope: str) -> list[str]:
+    """The root spans of ``scope`` as arms for ``union_sql``: those with the
+    mark, and the older ones without, whose parent is read. One test with an
+    ``OR`` reads every span whole: over 9 s for 200,000 spans, where the two
+    arms take 20 ms when all have the mark."""
+    return [
+        f"{ROOT_MARK_SQL} = '1'",
+        f"{_unmarked_sql(ROOT_MARK_SQL, scope)} AND parent_span_id IS NULL",
+    ]
+
+
+def union_sql(columns: str, arms: Iterable[str], tail: str = "") -> str:
+    """``columns`` of the spans that meet one of ``arms``, predicates no two of
+    which one span meets. ``tail``, an order with a limit, is of each arm: the
+    caller orders and cuts them all together again."""
+    reads = [f"SELECT {columns} FROM spans WHERE {arm}" for arm in arms]  # noqa: S608
+    if tail:
+        reads = [f"SELECT * FROM ({read} {tail}) AS arm_{n}" for n, read in enumerate(reads)]  # noqa: S608
+    return " UNION ALL ".join(reads)
+
+
+def _tag_patterns(tag: str) -> list[str]:
+    """``LIKE`` patterns of a ``TAGS_MARK`` text that lists ``tag``: first, or
+    after another. A quote inside a tag has a backslash before it, so neither
+    matches within one. Go writes U+2028 and U+2029 as escapes, Python does not."""
+    text = json.dumps(tag, ensure_ascii=False)
+    escaped = text.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    patterns = []
+    for spelled in dict.fromkeys((text, escaped)):
+        plain = _like_pattern("equals", spelled)
+        patterns += [f"[{plain}%", f"%,{plain}%"]
+    return patterns
 
 
 def _joined(conditions: list[str], word: str) -> str:
@@ -144,7 +216,9 @@ def _typed(value: Any, kind: str) -> Any:
 _COLUMNS = {
     "id": "span_id", "span_id": "span_id", "trace_id": "trace_id",
     "parent_span_id": "parent_span_id", "session_id": "session_id",
-    "trace_session_id": "trace_session_id", "user_id": "user_id",
+    # The server fills ``session_id`` from either writer's rows. Among the
+    # attributes, where an added column is read, only the Python writer's are.
+    "trace_session_id": "session_id", "user_id": "user_id",
     "end_user_id": "user_id", "name": "name", "span_name": "name",
     "trace_name": "trace_name", "status": "status", "model": "model",
     "provider": "provider", "kind": "kind", "span_kind": "kind",
@@ -208,12 +282,18 @@ class TrajectDbFilterCompiler:
         self.query_mode = query_mode
         self.project = project
         self.eval_config_ids = None if eval_config_ids is None else [str(value) for value in eval_config_ids]
+        # Whether a tag filter reads ``TAGS_MARK``, which older spans lack.
+        self.marked_tags = False
 
     def _param(self, value: Any, hint: str, *, array: bool = False) -> str:
-        self._counter += 1
-        name = f"{_safe_name(hint)}_{self._counter}"
         if array:
             value = tuple(value or ())
+            if any(map(is_large_number, value)) and _array_type(value) == "Array(Float64)":
+                return f"[{', '.join(self._param(float(one), hint) for one in value)}]"
+        elif is_large_number(value):
+            return large_number_sql(value, lambda part: self._param(part, hint))
+        self._counter += 1
+        name = f"{_safe_name(hint)}_{self._counter}"
         self.params[name] = value
         kind = _array_type(value) if array else _scalar_type(value)
         return f"{{{name}:{kind}}}"
@@ -249,7 +329,7 @@ class TrajectDbFilterCompiler:
         value = _value(config)
         if (key := _attribute_key(item, column, config)) is not None:
             return self._compile_attribute(key, config, op, value)
-        if column in {"saved_tags", "tags", "trace_tags"}:
+        if column in _TAG_COLUMNS:
             return self._compile_tags(op, value)
         if column in {"environment", "env"}:
             return self._compare(environment_read_sql(self.prefix), op, value, "environment")
@@ -276,6 +356,8 @@ class TrajectDbFilterCompiler:
             return self._compare(read_column("eval_status", self.prefix), op, value, "eval_status")
         if column in {"user", "user_id", "end_user_id"}:
             return self._compile_user(op, value)
+        if column == "trace_name":
+            return self._compile_trace_name(op, value)
         # Common frontend system-metric aliases arrive with a source suffix.
         expression = native_column(column, self.prefix) or native_column(
             column.removesuffix("_value"), self.prefix
@@ -285,6 +367,15 @@ class TrajectDbFilterCompiler:
         if column in _TIME_COLUMNS:
             return self._compile_time(expression, op, value)
         return self._compare(expression, op, value, column)
+
+    def _compile_trace_name(self, op: str, value: Any) -> str:
+        """The name a list shows for the trace: the span's own when the trace has
+        none, which is every span the collector stored. Two plain tests rather
+        than one ``if``, which would read every span whole."""
+        given, own = f"{self.prefix}trace_name", f"{self.prefix}name"
+        unnamed = f"({given} = '' OR {given} IS NULL)"
+        named = self._compare(given, op, value, "trace_name")
+        return f"({given} != '' AND ({named})) OR ({unnamed} AND ({self._compare(own, op, value, 'trace_name')}))"
 
     def _compile_simulated(self, column: str, wanted: bool) -> str:
         """Whether the span is of a simulated trace. Only some spans of one carry
@@ -383,13 +474,16 @@ class TrajectDbFilterCompiler:
         values = tuple(str(v) for v in values if v is not None)
         if not values:
             return "0 = 1" if op not in {"not_exists", "is_null"} else "1 = 1"
+        negated = op in {"not_equals", "not_in", "not_contains"}
+        if self.marked_tags:
+            mark, word = f"{self.prefix}{TAGS_MARK_SQL}", "NOT LIKE" if negated else "LIKE"
+            patterns = [pattern for tag in values for pattern in _tag_patterns(tag)]
+            return _joined([f"{mark} {word} {self._param(one, 'tag')}" for one in patterns], "AND" if negated else "OR")
         placeholder = self._param(values, "tags", array=True)
         # ``has`` on an Array(String) parameter is case-insensitive in this
         # release. Compare each element directly to retain exact case.
         membership = f"arrayExists(tag -> arrayExists(wanted -> tag = wanted, {placeholder}), ifNull({self.prefix}tags, []))"
-        if op in {"not_equals", "not_in", "not_contains"}:
-            return f"NOT {membership}"
-        return membership
+        return f"NOT {membership}" if negated else membership
 
     def _compare_text(self, expression: str, op: str, value: Any, hint: str, *, negated: bool = False) -> str:
         """Whether the value is (contains, ...) one of the texts, whatever their
@@ -484,6 +578,22 @@ def span_filters(filters: Iterable[dict[str, Any]] | None, params: dict[str, Any
     return predicate
 
 
+def span_filter_arms(filters: Iterable[dict[str, Any]] | None, params: dict[str, Any], *, scope: str, eval_config_ids: Iterable[Any] | None = None) -> list[str]:
+    """``span_filters`` of the spans of ``scope`` as arms for ``union_sql``: two
+    with a tag filter, since only the spans without ``TAGS_MARK`` need the slow
+    read of ``tags``."""
+    filters = list(filters or ())
+    compiler = TrajectDbFilterCompiler(alias="", project=_bound_project(params), eval_config_ids=eval_config_ids)
+    tagged = any(isinstance(item, dict) and _column_id(item) in _TAG_COLUMNS for item in filters)
+    arms = [compiler.compile(filters)[0]]
+    if tagged:
+        compiler.marked_tags = True
+        marked = compiler.compile(filters)[0]
+        arms = [f"{TAGS_MARK_SQL} IS NOT NULL AND {marked}", f"{_unmarked_sql(TAGS_MARK_SQL, scope)} AND {arms[0]}"]
+    params.update(compiler.params)
+    return arms
+
+
 def span_filter_leaves(filters: Iterable[dict[str, Any]] | None, params: dict[str, Any], *, project: str | None = None, eval_config_ids: Iterable[Any] | None = None) -> list[str]:
     """``span_filters`` as one predicate per filter, for a target that meets
     each with any of its spans."""
@@ -498,4 +608,4 @@ TrajectDbFilterBuilder = TrajectDbFilterCompiler
 ClickHouseFilterBuilderV2 = TrajectDbFilterCompiler
 
 
-__all__ = ["ClickHouseFilterBuilderV2", "FilterCompiler", "FilterTranslationError", "TrajectDbFilterBuilder", "TrajectDbFilterCompiler", "UnknownFilterColumnError", "compile_filters", "native_column", "normalize_filter_op", "span_filter_leaves", "span_filters"]
+__all__ = ["ROOT_MARK_SQL", "TAGS_MARK_SQL", "ClickHouseFilterBuilderV2", "FilterCompiler", "FilterTranslationError", "TrajectDbFilterBuilder", "TrajectDbFilterCompiler", "UnknownFilterColumnError", "compile_filters", "native_column", "normalize_filter_op", "root_arms", "span_filter_arms", "span_filter_leaves", "span_filters", "union_sql"]

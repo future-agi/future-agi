@@ -1,7 +1,7 @@
 from datetime import timedelta
 
-from django.http import HttpResponse
 from django.conf import settings
+from django.http import HttpResponse
 from django.utils import timezone
 from drf_yasg import openapi
 from rest_framework.decorators import action
@@ -15,8 +15,8 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
 from tracer.serializers.sql_query import (
-    SQLCatalogSerializer,
     SQLCatalogQuerySerializer,
+    SQLCatalogSerializer,
     SQLEstimateSerializer,
     SQLExecutionSerializer,
     SQLExportSerializer,
@@ -143,7 +143,7 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
                     "single_node_commands": bool(getattr(settings, "SQL_WORKBENCH_TRAJECTDB_SINGLE_NODE", False)),
                     "predicates": ["TRAJECTORY", "MATCHES", "SIMILAR_TO"],
                     "functions": ["SEARCH_TEXT", "ANY_ATTR_CONTAINS", "BM25_SCORE", "COSINE_DISTANCE", "L2_DISTANCE", "DOT_PRODUCT", "RRF", "PASS_AT_K", "PASS_POW_K", "MERKLE_LCA", "MERKLE_PREFIX_SHARE"],
-                    "commands": ["SHOW TREE", "DIFF TRAJECTORIES", "CLUSTER FAILURES", "CLUSTER SPANS", "CLUSTER TRACES", "ANALYZE VOICE"],
+                    "commands": ["SHOW TREE", "DIFF TRAJECTORIES", "CLUSTER FAILURES", "CLUSTER SPANS", "CLUSTER TRACES"],
                 },
                 # Vetted examples: ordinary SQL, compiled and scoped like any query.
                 "examples": list(examples()),

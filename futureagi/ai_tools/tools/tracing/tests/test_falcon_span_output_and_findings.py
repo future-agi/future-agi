@@ -80,7 +80,9 @@ def test_read_trace_span_default_and_exact_preserve_output_for_model():
 
     with (
         patch("tracer.models.trace.Trace.objects.get", return_value=fake_trace),
-        patch("tracer.services.trajectdb.span_reader.get_reader", return_value=fake_reader),
+        patch(
+            "tracer.services.trajectdb.span_reader.get_reader", return_value=fake_reader
+        ),
         patch(
             "ai_tools.tools.tracing.read_trace_span._span_content_as_served",
             return_value={
@@ -102,7 +104,9 @@ def test_read_trace_span_default_and_exact_preserve_output_for_model():
     big_output = ("Z" * 10000) + sentinel + ("Y" * (20000 - 10000 - len(sentinel)))
     with (
         patch("tracer.models.trace.Trace.objects.get", return_value=fake_trace),
-        patch("tracer.services.trajectdb.span_reader.get_reader", return_value=fake_reader),
+        patch(
+            "tracer.services.trajectdb.span_reader.get_reader", return_value=fake_reader
+        ),
         patch(
             "ai_tools.tools.tracing.read_trace_span._span_content_as_served",
             return_value={

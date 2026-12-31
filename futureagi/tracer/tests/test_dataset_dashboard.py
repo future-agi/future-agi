@@ -13,20 +13,20 @@ Covers:
 - Dataset-specific aggregations (pass_rate, fail_rate, true_rate)
 """
 
+import re
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
 
 from model_hub.models.develop_dataset import Dataset
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    DatasetQueryBuilder,
     InvalidMetricCombinationError,
 )
-from tracer.services.trajectdb.query_builders.dataset_dashboard import (
-    DatasetQueryBuilder,
-)
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 from tracer.views.dashboard import (
     DashboardWidgetViewSet,
     _normalize_dashboard_query_filters,
@@ -35,6 +35,12 @@ from tracer.views.dashboard import (
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+
+def bound(sql, params, predicate):
+    """The value of the parameter that follows ``predicate`` in the statement."""
+    (name,) = re.findall(re.escape(predicate) + r"\{(\w+):", sql)
+    return params[name]
 
 
 @pytest.fixture
@@ -166,7 +172,7 @@ class TestDatasetSystemMetricQueries:
         ]
         builder = DatasetQueryBuilder(base_query_config)
         sql, _ = builder.build_metric_query(base_query_config["metrics"][0])
-        assert "avg(prompt_tokens)" in sql
+        assert "avg(c.prompt_tokens)" in sql
 
     def test_response_time_p90(self, base_query_config):
         base_query_config["metrics"] = [
@@ -174,7 +180,7 @@ class TestDatasetSystemMetricQueries:
         ]
         builder = DatasetQueryBuilder(base_query_config)
         sql, _ = builder.build_metric_query(base_query_config["metrics"][0])
-        assert "quantileExact(0.9)(response_time)" in sql
+        assert "quantileExact(0.9)(c.response_time)" in sql
 
     def test_cell_error_rate_avg(self, base_query_config):
         base_query_config["metrics"] = [
@@ -182,7 +188,7 @@ class TestDatasetSystemMetricQueries:
         ]
         builder = DatasetQueryBuilder(base_query_config)
         sql, _ = builder.build_metric_query(base_query_config["metrics"][0])
-        assert "CASE WHEN status = 'error'" in sql
+        assert "avg(if(ifNull(c.status, '') = 'error'," in sql
 
     def test_dataset_string_metric_defaults_to_count_distinct(self, base_query_config):
         base_query_config["metrics"] = [
@@ -198,8 +204,8 @@ class TestDatasetSystemMetricQueries:
         queries = builder.build_all_queries()
         sql, _, metric_info = queries[0]
 
-        assert "uniqExactIf(" in sql
-        assert "dataset_dict" in sql
+        assert "uniqExactIf(ifNull(d.name, '')" in sql
+        assert "FROM pg_model_hub_dataset" in sql
         assert metric_info["aggregation"] == "count_distinct"
 
     def test_dataset_string_metric_count_counts_present_values(self, base_query_config):
@@ -215,8 +221,8 @@ class TestDatasetSystemMetricQueries:
 
         sql, _ = builder.build_metric_query(base_query_config["metrics"][0])
 
-        assert "countIf(" in sql
-        assert "dataset_dict" in sql
+        assert "countIf(ifNull(d.name, '') != '')" in sql
+        assert "FROM pg_model_hub_dataset" in sql
 
     def test_column_source_string_metric_is_queryable(self, base_query_config):
         base_query_config["metrics"] = [
@@ -231,9 +237,8 @@ class TestDatasetSystemMetricQueries:
 
         sql, _ = builder.build_metric_query(base_query_config["metrics"][0])
 
-        assert "uniqExactIf(" in sql
-        assert "column_dict" in sql
-        assert "source" in sql
+        assert "uniqExactIf(ifNull(k.source, '')" in sql
+        assert "FROM pg_model_hub_column" in sql
 
     def test_total_tokens_sum(self, base_query_config):
         base_query_config["metrics"] = [
@@ -241,7 +246,9 @@ class TestDatasetSystemMetricQueries:
         ]
         builder = DatasetQueryBuilder(base_query_config)
         sql, _ = builder.build_metric_query(base_query_config["metrics"][0])
-        assert "COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0)" in sql
+        assert (
+            "sum(ifNull(c.prompt_tokens, 0) + ifNull(c.completion_tokens, 0))" in sql
+        )
 
     def test_workspace_scoping(self, system_metric_config):
         builder = DatasetQueryBuilder(system_metric_config)
@@ -261,27 +268,34 @@ class TestDatasetSystemMetricQueries:
     def test_time_range_filter(self, system_metric_config):
         builder = DatasetQueryBuilder(system_metric_config)
         sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "start_date" in params
-        assert "end_date" in params
-        assert "created_at >= %(start_date)s" in sql
-        assert "created_at < %(end_date)s" in sql
+        assert params["end_ns"] - params["start_ns"] == 7 * 86_400 * 10**9
+        assert ">= {start_ns:Int64}" in sql
+        assert "< {end_ns:Int64}" in sql
 
     def test_granularity_day(self, system_metric_config):
         builder = DatasetQueryBuilder(system_metric_config)
         sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "toStartOfDay" in sql
+        assert "intDiv(c.created_ns, 86400000000000) * 86400000000000" in sql
 
     def test_granularity_hour(self, system_metric_config):
         system_metric_config["granularity"] = "hour"
         builder = DatasetQueryBuilder(system_metric_config)
         sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "toStartOfHour" in sql
+        assert "intDiv(c.created_ns, 3600000000000) * 3600000000000" in sql
 
     def test_granularity_month(self, system_metric_config):
+        # A calendar month has no fixed length: each month in the window is a
+        # branch of its own, on its first day.
         system_metric_config["granularity"] = "month"
+        system_metric_config["time_range"] = {
+            "custom_start": "2026-10-15T00:00:00Z",
+            "custom_end": "2026-12-15T00:00:00Z",
+        }
         builder = DatasetQueryBuilder(system_metric_config)
         sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
-        assert "toStartOfMonth" in sql
+        bucket = sql.split(" AS time_bucket", 1)[0]
+        for month in (10, 11, 12):
+            assert str(to_ns(datetime(2026, month, 1, tzinfo=UTC))) in bucket
 
 
 # ============================================================================
@@ -296,11 +310,9 @@ class TestDatasetEvalMetricQueries:
     def test_score_avg(self, eval_score_config):
         builder = DatasetQueryBuilder(eval_score_config)
         sql, params = builder.build_metric_query(eval_score_config["metrics"][0])
-        assert "toFloat64OrNull(c.value)" in sql
-        assert "avg(" in sql
-        assert "column_dict" in sql
-        assert "source" in sql
-        assert "eval_config_id" in params
+        assert "avg(toFloat64OrNull(c.value))" in sql
+        assert "FROM pg_model_hub_column" in sql
+        assert "k.source = 'evaluation'" in sql
 
     def test_score_p90(self, eval_score_config):
         eval_score_config["metrics"][0]["aggregation"] = "p90"
@@ -351,10 +363,10 @@ class TestDatasetEvalMetricQueries:
     def test_eval_filters_by_source_and_source_id(self, eval_score_config):
         builder = DatasetQueryBuilder(eval_score_config)
         sql, params = builder.build_metric_query(eval_score_config["metrics"][0])
-        assert "source" in sql
         assert "'evaluation'" in sql
-        assert "source_id" in sql
-        assert "eval_config_id" in params
+        assert bound(sql, params, "k.source_id = ") == (
+            eval_score_config["metrics"][0]["config_id"]
+        )
 
 
 # ============================================================================
@@ -374,7 +386,8 @@ class TestDatasetAnnotationMetricQueries:
         assert "toFloat64OrNull(c.value)" in sql
         assert "avg(" in sql
         assert "'annotation_label'" in sql
-        assert "annotation_label_id" in params
+        label_id = annotation_numeric_config["metrics"][0]["label_id"]
+        assert label_id in params.values() and label_id not in sql
 
     def test_thumbs_defaults_to_true_rate(self, base_query_config):
         label_id = str(uuid.uuid4())
@@ -422,7 +435,6 @@ class TestDatasetCustomColumnQueries:
         sql, params = builder.build_metric_query(custom_column_config["metrics"][0])
         assert "toFloat64OrNull(c.value)" in sql
         assert "avg(" in sql
-        assert "custom_column_id" in params
 
     def test_boolean_column_defaults_to_true_rate(self, base_query_config):
         col_id = str(uuid.uuid4())
@@ -442,8 +454,9 @@ class TestDatasetCustomColumnQueries:
     def test_column_id_filter(self, custom_column_config):
         builder = DatasetQueryBuilder(custom_column_config)
         sql, params = builder.build_metric_query(custom_column_config["metrics"][0])
-        assert "column_id = toUUID" in sql
-        assert "custom_column_id" in params
+        assert bound(sql, params, "c.column_id = ") == (
+            custom_column_config["metrics"][0]["column_id"]
+        )
 
 
 # ============================================================================
@@ -590,6 +603,12 @@ class TestDatasetQueryValidation:
         return data
 
     @staticmethod
+    def _builder(serializer):
+        """As the view builds it: the workspace is the request's own."""
+        query = _normalize_dashboard_query_filters(serializer.validated_data)
+        return DatasetQueryBuilder({**query, "workspace_id": str(uuid.uuid4())})
+
+    @staticmethod
     def _filter(*, column_id, col_type, property_id=None):
         item = {
             "column_id": column_id,
@@ -619,17 +638,14 @@ class TestDatasetQueryValidation:
         serializer = DashboardQuerySerializer(data=data)
         assert serializer.is_valid(), serializer.errors
 
-        builder = DatasetQueryBuilder(
-            _normalize_dashboard_query_filters(serializer.validated_data)
-        )
+        builder = self._builder(serializer)
         sql, params = builder.build_metric_query(builder.metrics[0])
-        predicate = "c.status IN %(df_0_val)s"
+        filtered = re.findall(r"ifNull\(c\.status, ''\) IN \{(\w+):", sql)
         if source in ("simulation", "traces"):
-            assert predicate not in sql
-            assert "df_0_val" not in params
+            assert filtered == []
+            assert ["value"] not in params.values()
         else:
-            assert predicate in sql
-            assert params["df_0_val"] == ["value"]
+            assert [params[name] for name in filtered] == [["value"]]
 
     @pytest.mark.parametrize("default_workflow", [False, True])
     @pytest.mark.parametrize("source", [None, "simulation", "dataset", "datasets"])
@@ -652,13 +668,10 @@ class TestDatasetQueryValidation:
             return
 
         assert serializer.is_valid(), serializer.errors
-        builder = DatasetQueryBuilder(
-            _normalize_dashboard_query_filters(serializer.validated_data)
-        )
+        builder = self._builder(serializer)
         sql, params = builder.build_metric_query(builder.metrics[0])
         assert "scenario" not in sql
-        assert "df_" not in sql
-        assert not any(key.startswith("df_") for key in params)
+        assert ["value"] not in params.values()
 
     @pytest.mark.django_db
     @pytest.mark.parametrize(
@@ -993,11 +1006,20 @@ class TestDatasetUnknownMetricType:
 class TestDatasetNoWorkspace:
     """Test behavior without workspace_id."""
 
-    def test_no_workspace_id_omits_workspace_filter(self, system_metric_config):
+    def test_neither_workspace_nor_datasets_is_refused(self, system_metric_config):
         system_metric_config["workspace_id"] = ""
         builder = DatasetQueryBuilder(system_metric_config)
-        sql, _ = builder.build_metric_query(system_metric_config["metrics"][0])
+        with pytest.raises(ValueError, match="needs its datasets or workspace"):
+            builder.build_metric_query(system_metric_config["metrics"][0])
+
+    def test_authorized_datasets_alone_scope_the_read(self, system_metric_config):
+        system_metric_config["workspace_id"] = ""
+        system_metric_config["dataset_ids"] = [str(uuid.uuid4())]
+        builder = DatasetQueryBuilder(system_metric_config)
+        sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
         assert "workspace_id" not in sql
+        assert "dataset_id IN {dataset_ids:Array(String)}" in sql
+        assert params["dataset_ids"] == system_metric_config["dataset_ids"]
 
 
 # ============================================================================
@@ -1035,8 +1057,8 @@ class TestDatasetQueryBuilderSecurity:
         with pytest.raises(ValueError):
             builder.build_metric_query(base_query_config["metrics"][0])
 
-    def test_filter_prefix_uses_df(self, system_metric_config):
-        """Verify dataset filter params use df_ prefix not f_."""
+    def test_filter_value_is_bound(self, system_metric_config):
+        """A dataset filter's value is a parameter of the statement."""
         system_metric_config["filters"] = [
             {
                 "metric_type": "system_metric",
@@ -1047,8 +1069,6 @@ class TestDatasetQueryBuilderSecurity:
         ]
         builder = DatasetQueryBuilder(system_metric_config)
         sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
-        # Should use df_ prefix for dataset filters
-        df_keys = [k for k in params if k.startswith("df_")]
-        assert len(df_keys) > 0, "Expected df_ prefixed params for dataset filters"
-        f_keys = [k for k in params if k.startswith("f_") and not k.startswith("df_")]
-        assert len(f_keys) == 0, "Should not have bare f_ prefix params in dataset"
+        # A filter's value never enters the text.
+        assert "my-dataset" not in sql
+        assert "my-dataset" in repr(params)

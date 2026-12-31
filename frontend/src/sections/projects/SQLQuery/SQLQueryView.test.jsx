@@ -1440,13 +1440,12 @@ describe("SQL workbench page", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "Run query", exact: true }),
     );
-    await waitFor(() =>
-      expect(
-        screen.getAllByText(
-          "SQL workbench read-only TrajectDB connection is not configured.",
-        ).length,
-      ).toBeGreaterThanOrEqual(2),
-    );
+    // Once, where the results would be.
+    expect(
+      await screen.findAllByText(
+        "SQL workbench read-only TrajectDB connection is not configured.",
+      ),
+    ).toHaveLength(1);
     expect(
       screen.queryByText(/Waiting for query results/i),
     ).not.toBeInTheDocument();

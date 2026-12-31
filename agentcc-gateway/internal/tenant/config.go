@@ -607,34 +607,11 @@ type GCSCacheConfig struct {
 
 // SemanticCacheConfig holds L2 semantic/vector cache settings.
 type SemanticCacheConfig struct {
-	Enabled    bool            `json:"enabled"`
-	Backend    string          `json:"backend,omitempty"`   // "qdrant", "weaviate", "pinecone"
-	Threshold  float64         `json:"threshold,omitempty"` // accepted, has no effect
-	Dimensions int             `json:"dimensions,omitempty"`
-	MaxEntries int             `json:"max_entries,omitempty"`
-	Qdrant     *QdrantConfig   `json:"qdrant,omitempty"`
-	Weaviate   *WeaviateConfig `json:"weaviate,omitempty"`
-	Pinecone   *PineconeConfig `json:"pinecone,omitempty"`
-}
-
-// QdrantConfig holds Qdrant vector DB settings.
-type QdrantConfig struct {
-	URL        string `json:"url,omitempty"`
-	Collection string `json:"collection,omitempty"`
-	APIKey     string `json:"api_key,omitempty"`
-}
-
-// WeaviateConfig holds Weaviate vector DB settings.
-type WeaviateConfig struct {
-	URL    string `json:"url,omitempty"`
-	Class  string `json:"class,omitempty"`
-	APIKey string `json:"api_key,omitempty"`
-}
-
-// PineconeConfig holds Pinecone vector DB settings.
-type PineconeConfig struct {
-	URL    string `json:"url,omitempty"`
-	APIKey string `json:"api_key,omitempty"`
+	Enabled    bool    `json:"enabled"`
+	Backend    string  `json:"backend,omitempty"`   // "trajectdb"
+	Threshold  float64 `json:"threshold,omitempty"` // accepted, has no effect
+	Dimensions int     `json:"dimensions,omitempty"`
+	MaxEntries int     `json:"max_entries,omitempty"`
 }
 
 // EdgeCacheConfig holds CDN edge caching settings.

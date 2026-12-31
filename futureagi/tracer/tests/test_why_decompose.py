@@ -26,6 +26,7 @@ from tracer.models.project import Project
 from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.trajectdb.query_builders import why_decompose
 from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL, SCORE
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 from tracer.services.why import decompose, events
 from tracer.views.why import WhyDecomposeView
 
@@ -758,9 +759,9 @@ def test_decompose_api_splits_a_project_metric(
     assert len(result["segments"]) == 5 and result["unit"] == "%"
     _, params = reads[0]
     assert params["attribute_key"] == "channel"
-    assert params["start"] == datetime(2026, 11, 20)
-    assert params["after_start"] == datetime(2026, 11, 27)
-    assert params["end"] == datetime(2026, 12, 1)
+    assert params["start_ns"] == to_ns(datetime(2026, 11, 20))
+    assert params["after_start_ns"] == to_ns(datetime(2026, 11, 27))
+    assert params["end_ns"] == to_ns(datetime(2026, 12, 1))
 
     for refused in (
         {"metric": {"type": "system_metric", "id": "latency_p95"}},
@@ -789,7 +790,7 @@ def test_decompose_api_splits_a_cost_change_into_factors(
 
     def rows(sql, params):
         seen.append(params)
-        return [cost()] if "trace_usage_metrics" in sql else ROWS
+        return [cost()] if "trace_usage" in sql else ROWS
 
     monkeypatch.setattr(events, "connected_rows", rows)
     request = body(observe_project, metric=COST)
@@ -804,7 +805,7 @@ def test_decompose_api_splits_a_cost_change_into_factors(
     assert factors["tokens_per_trace"]["change"] == pytest.approx(0.09)
     assert set(factors["cost_per_token"]) == {"before", "after", "change"}
     assert seen[0]["project_id"] == str(observe_project.id)
-    assert seen[0]["after_start"] == datetime(2026, 11, 27)
+    assert seen[0]["after_start_ns"] == to_ns(datetime(2026, 11, 27))
     # Cost reads no segment: it needs no key, and a candidate that owns the
     # key sent is not refused.
     request.pop("segment_key")

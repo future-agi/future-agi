@@ -99,6 +99,19 @@ export const numericColumns = (columns, rows) =>
       ),
   );
 
+// The axes a chart opens with: the first column, and the first measure that is
+// another one. A cluster is known by its label; its id is only a number.
+export function defaultAxes(columns, numeric) {
+  const label =
+    columns[0]?.name === "cluster_id" &&
+    columns.find((c) => c.name === "root_cause_label");
+  const x = (label || columns[0])?.name || "";
+  const measures = numeric.filter(
+    (c) => c.name !== x && c.name !== "cluster_id",
+  );
+  return { x, y: (measures[0] ?? numeric[0])?.name || "" };
+}
+
 // `text` is the readable answer of a standalone ATQL command and `detail` its
 // structured form. Any rows beside it only summarise it, so it opens on the
 // text and offers no chart. Derived on every render: a result arrives after
@@ -139,8 +152,9 @@ export default function QueryResults({
   const numericIndexes = new Set(
     columns.flatMap((c, i) => (numeric.includes(c) ? [i] : [])),
   );
-  const xName = columns.some((c) => c.name === x) ? x : columns[0]?.name || "";
-  const yName = numeric.some((c) => c.name === y) ? y : numeric[0]?.name || "";
+  const axes = defaultAxes(columns, numeric);
+  const xName = columns.some((c) => c.name === x) ? x : axes.x;
+  const yName = numeric.some((c) => c.name === y) ? y : axes.y;
   const xi = columns.findIndex((c) => c.name === xName);
   const yi = columns.findIndex((c) => c.name === yName);
   const data = rows

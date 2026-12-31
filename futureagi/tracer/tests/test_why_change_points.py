@@ -20,6 +20,7 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.services.trajectdb.query_builders import why_series
 from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 from tracer.services.why import change_points, events, lookup, series
 from tracer.views.why import WhyChangePointsView, WhySeriesView
 
@@ -767,7 +768,7 @@ def test_an_attribute_key_shaped_like_sql_is_bound_never_written():
     )
     assert key not in sql and value not in sql and value.lower() not in sql
     names = [name for name, bound in params.items() if bound == key]
-    assert names and all(f"%({name})s" in sql for name in names)
+    assert names and all(f"{{{name}:String}}" in sql for name in names)
     assert value.lower() in params.values()
 
 
@@ -779,14 +780,8 @@ def test_an_unscoped_series_reads_as_it_always_did():
     )
     empty = why_series.system_series_query("p1", "error_rate", start, end, "hour", ())
     assert empty == (plain_sql, plain_params)
-    assert "service_name" not in plain_sql and "span_attr" not in plain_sql
-    assert set(plain_params) == {
-        "project_id",
-        "start",
-        "end",
-        "read_bytes",
-        "result_rows",
-    }
+    assert "service_name" not in plain_sql and "attributes" not in plain_sql
+    assert set(plain_params) == {"project_id", "start_ns", "end_ns", "result_rows"}
 
 
 def test_series_build_narrows_system_metrics_only():
@@ -799,9 +794,12 @@ def test_series_build_narrows_system_metrics_only():
 
     metric = {"type": "system_metric", "id": "error_rate"}
     series.build(project, metric, T0, T0 + HOUR, "hour", run=run, filters=SCOPE)
-    assert reads[-1][1]["scope_service_1"] == "checkout"
+    narrowed, params = reads[-1]
+    assert "lowerUTF8(ifNull(service_name, '')) = {scope_value_1:String}" in narrowed
+    assert params["scope_value_1"] == "checkout"
     series.build(project, metric, T0, T0 + HOUR, "hour", run=run)
-    assert "scope_service_1" not in reads[-1][1]
+    assert "service_name" not in reads[-1][0]
+    assert "scope_value_1" not in reads[-1][1]
     evals = {"type": "eval_metric", "id": "c1", "output": PASS_FAIL}
     with pytest.raises(ValueError):
         series.build(project, evals, T0, T0 + HOUR, "hour", run=run, filters=SCOPE)
@@ -889,14 +887,14 @@ def test_series_api_reads_a_project_metric(
     assert [(p["value"], p["n"]) for p in result["points"]] == [(1.5, 40)]
     assert result["points"][0]["t"].startswith("2026-11-02T10:00:00")
     assert reads[0]["project_id"] == str(observe_project.id)
-    assert reads[0]["start"] == datetime(2026, 11, 2, 10)
-    assert reads[0]["end"] == datetime(2026, 11, 3, 10)
+    assert reads[0]["start_ns"] == to_ns(datetime(2026, 11, 2, 10))
+    assert reads[0]["end_ns"] == to_ns(datetime(2026, 11, 3, 10))
 
     # Day buckets are UTC days, whatever offset the window is sent in.
     day = {**body, "bucket": "day", "start": "2026-11-02T03:30:00+05:30"}
     assert auth_client.post(SERIES, day, format="json").status_code == 200
-    assert reads[-1]["start"] == datetime(2026, 11, 1)
-    assert reads[-1]["end"] == datetime(2026, 11, 4)
+    assert reads[-1]["start_ns"] == to_ns(datetime(2026, 11, 1))
+    assert reads[-1]["end_ns"] == to_ns(datetime(2026, 11, 4))
 
     other_eval = {"type": "eval_metric", "id": "00000000-0000-4000-8000-000000000001"}
     missing = auth_client.post(SERIES, {**body, "metric": other_eval}, format="json")

@@ -1,11 +1,14 @@
 """Tenant-reauthorization guards for asynchronous exact Observe reads."""
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 import pytest
 from django.core.cache import cache
 from django.core.exceptions import ObjectDoesNotExist
+
+from tracer.tests._tdb_seed import seed_spans
 
 
 @pytest.mark.unit
@@ -86,22 +89,39 @@ def test_exact_observe_worker_rejects_invalid_scope_before_clickhouse(
     reader.assert_not_called()
 
 
-@pytest.mark.unit
-def test_exact_observe_dispatch_serializes_trusted_tenant_scope():
+@pytest.mark.integration
+def test_the_agent_graph_is_read_at_once_in_the_given_project_only():
+    """No job is queued, so nothing has to authorize the project again: the
+    request that was authorized reads it."""
     from tracer.services.trajectdb import graph_dispatch
 
     cache.clear()
+    mine, theirs, trace = str(uuid4()), str(uuid4()), str(uuid4())
+    at = datetime.now(UTC) - timedelta(hours=1)
+    seed_spans(
+        {
+            "id": f"{name}-{owner[:8]}",
+            "project_id": owner,
+            "trace_id": trace,
+            "parent_span_id": parent and f"{parent}-{owner[:8]}",
+            "name": f"{name} {label}",
+            "observation_type": kind,
+            "start_time": at,
+            "end_time": at + timedelta(seconds=1),
+        }
+        for owner, label in ((mine, "mine"), (theirs, "theirs"))
+        for name, kind, parent in (("root", "agent", None), ("search", "tool", "root"))
+    )
     with patch(
         "tracer.tasks.exact_aggregation.refresh_exact_aggregation_snapshot.apply_async"
     ) as enqueue:
-        graph_dispatch.fetch_agent_graph_ch(
-            project_id="11111111-1111-4111-8111-111111111111",
+        graph = graph_dispatch.fetch_agent_graph_ch(
+            project_id=mine,
             filters=[],
-            organization_id="22222222-2222-4222-8222-222222222222",
-            workspace_id="33333333-3333-4333-8333-333333333333",
+            organization_id=str(uuid4()),
+            workspace_id=str(uuid4()),
         )
 
-    identity = enqueue.call_args.kwargs["kwargs"]["identity"]
-    assert identity["project_id"] == "11111111-1111-4111-8111-111111111111"
-    assert identity["organization_id"] == "22222222-2222-4222-8222-222222222222"
-    assert identity["workspace_id"] == "33333333-3333-4333-8333-333333333333"
+    enqueue.assert_not_called()
+    assert graph["query_complete"] is True
+    assert {node["name"] for node in graph["nodes"]} == {"root mine", "search mine"}

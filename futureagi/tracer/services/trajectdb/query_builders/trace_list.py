@@ -8,13 +8,48 @@ from typing import Any
 
 from tracer.services.simulation_visibility import marked_row_sql, unmarked_row_sql
 
-from .base import BaseQueryBuilder, SPAN_TABLE, read_columns
-from .evals import ANNOTATION_ROW_COLUMNS, ANNOTATION_TABLE, EVAL_ROW_COLUMNS, EVAL_TABLE, evals_of_configs_sql, id_list
-from .filters import TrajectDbFilterCompiler, span_filters
+from .base import SPAN_TABLE, BaseQueryBuilder, read_columns
+from .evals import (
+    ANNOTATION_ROW_COLUMNS,
+    ANNOTATION_TABLE,
+    EVAL_ROW_COLUMNS,
+    EVAL_TABLE,
+    evals_of_configs_sql,
+    id_list,
+)
+from .filters import TrajectDbFilterCompiler, root_arms, span_filter_arms, union_sql
 
 
-def _compile(builder: BaseQueryBuilder, filters: list[dict[str, Any]]) -> str:
-    return span_filters(filters, builder.params, eval_config_ids=getattr(builder, "project_eval_config_ids", None))
+def _compile(builder: BaseQueryBuilder, filters: list[dict[str, Any]], scope: str) -> list[str]:
+    """The filters as arms for ``union_sql``, of spans that all meet ``scope``."""
+    return span_filter_arms(filters, builder.params, scope=scope, eval_config_ids=getattr(builder, "project_eval_config_ids", None))
+
+
+def _page_sql(columns: str, arms: list[str], order: str, builder: BaseQueryBuilder) -> str:
+    """One page of ``columns`` in ``order``, terms over ``spans``. An arm gives
+    all that the page can need of it."""
+    pagination = builder.pagination(builder.page_number, builder.page_size, builder.params)
+    if len(arms) == 1:
+        return f"SELECT {columns} FROM spans WHERE {arms[0]} ORDER BY {order} {pagination}"
+    builder.params["arm_limit"] = (builder.page_number + 1) * builder.page_size
+    terms = [term.rsplit(" ", 1) for term in order.split(", ")]
+    names = [column.rsplit(" AS ", 1)[-1].strip() for column in split_columns(columns)]
+    keys = ", ".join(f"{name} AS order_{n}" for n, (name, _) in enumerate(terms))
+    read = union_sql(f"{columns}, {keys}", arms, f"ORDER BY {order} LIMIT {{arm_limit:UInt64}}")
+    outer = ", ".join(f"order_{n} {word}" for n, (_, word) in enumerate(terms))
+    return f"SELECT {', '.join(names)} FROM ({read}) AS every_arm ORDER BY {outer} {pagination}"
+
+
+def split_columns(columns: str) -> list[str]:
+    """The items of a select list, a comma inside brackets left alone."""
+    items, depth = [""], 0
+    for char in columns:
+        depth += (char == "(") - (char == ")")
+        if char == "," and not depth:
+            items.append("")
+        else:
+            items[-1] += char
+    return items
 
 
 def _window(builder: BaseQueryBuilder) -> str:
@@ -49,32 +84,30 @@ class TraceListQueryBuilder(BaseQueryBuilder):
     def parse_time_range(self, filters: list[dict[str, Any]]) -> tuple[datetime, datetime]:
         return BaseQueryBuilder.parse_time_range(filters, strict=True)
 
-    def _where(self) -> str:
-        predicates = [self.project_where(), "ifNull(parent_span_id, '') = ''", _window(self)]
+    def _arms(self) -> list[str]:
+        scope = f"{self.project_where()} AND {_window(self)}"
+        predicates = [scope]
         if simulated := _simulation_predicate(self.simulation_filter):
             predicates.append(simulated)
-        predicates.append(_compile(self, self.filters))
         if self.project_version_id:
             self.params["project_version_id"] = self.project_version_id
             predicates.append("attributes['project_version_id'] = {project_version_id:String}")
         if self.search:
             self.params["search"] = self.search
             predicates.append("(positionCaseInsensitive(ifNull(trace_name, ''), {search:String}) > 0 OR positionCaseInsensitive(ifNull(name, ''), {search:String}) > 0)")
-        return " AND ".join(f"({predicate})" for predicate in predicates)
+        shared = " AND ".join(f"({predicate})" for predicate in predicates)
+        return [f"{shared} AND ({filters}) AND {root}" for filters in _compile(self, self.filters, scope) for root in root_arms(scope)]
 
     def build(self, *, include_root_identity: bool = False, root_row_metrics: bool = False) -> tuple[str, dict[str, Any]]:
         metrics = ", cost_usd AS total_cost" if root_row_metrics else ""
         identity = ", span_id AS root_span_id, start_ns AS root_start_ns" if include_root_identity else ""
         order = TrajectDbFilterCompiler(alias="").sort(self.sort_params)
-        query = f"""SELECT project_id, trace_id, span_id AS id,
-            ifNull(trace_name, name) AS name, name AS span_name,
+        columns = f"""project_id, trace_id, span_id AS id,
+            if(ifNull(trace_name, '') = '', name, trace_name) AS name, name AS span_name,
             status, start_ns, end_ns, duration_ms, cost_usd,
             input_tokens, output_tokens, total_tokens, user_id, session_id, tags,
-            {read_columns("cost_unknown, trace_session_id, environment, release, eval_status")}{identity}{metrics}
-        FROM {self.TABLE}
-        WHERE {self._where()}
-        ORDER BY {order}
-        {self.pagination(self.page_number, self.page_size, self.params)}"""
+            {read_columns("cost_unknown, trace_session_id, environment, release, eval_status")}{identity}{metrics}"""
+        query = _page_sql(columns, self._arms(), order, self)
         return query, dict(self.params)
 
     def build_id_query(self, *, created_at_floor: datetime | None = None, created_at_ceiling: datetime | None = None, project_eval_config_ids: tuple[str, ...] | None = None) -> tuple[str, dict[str, Any]]:
@@ -93,10 +126,11 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         return (f"SELECT trace_id, span_id AS id, attributes, attributes['attributes_extra'] AS attributes_extra FROM {self.TABLE} WHERE {self.project_where()} AND trace_id IN {{trace_ids:Array(String)}}", params)
 
     def build_count_query(self, *, root_row_metrics: bool = False, exact: bool = False) -> tuple[str, dict[str, Any]]:
-        return f"SELECT count() AS count FROM {self.TABLE} WHERE {self._where()}", dict(self.params)
+        return f"SELECT count() AS count FROM ({union_sql('span_id', self._arms())}) AS roots", dict(self.params)
 
     def build_span_count_query(self, trace_ids: list[str]) -> tuple[str, dict[str, Any]]:
-        params = dict(self.params); params["trace_ids"] = tuple(trace_ids)
+        params = dict(self.params)
+        params["trace_ids"] = tuple(trace_ids)
         return f"SELECT trace_id, count() AS span_count FROM {self.TABLE} WHERE {self.project_where()} AND trace_id IN {{trace_ids:Array(String)}} GROUP BY trace_id", params
 
     def build_eval_query(self, trace_ids: list[str], *, count_mode: bool = False, **_: Any) -> tuple[str, dict[str, Any]]:
@@ -121,7 +155,8 @@ class TraceListQueryBuilder(BaseQueryBuilder):
         return f"SELECT trace_id, observation_span_id AS span_id, {ANNOTATION_ROW_COLUMNS} FROM {ANNOTATION_TABLE} WHERE {project} AND NOT ifNull(deleted, false) AND trace_id IN {{trace_ids:Array(String)}} AND label_id IN {{label_ids:Array(String)}} ORDER BY trace_id, created_ns, score_id", params
 
     def build_user_id_query(self, trace_ids: list[str], **_: Any) -> tuple[str, dict[str, Any]]:
-        params = dict(self.params); params["trace_ids"] = tuple(trace_ids)
+        params = dict(self.params)
+        params["trace_ids"] = tuple(trace_ids)
         return f"SELECT trace_id, any(user_id) AS user_id FROM {self.TABLE} WHERE {self.project_where()} AND trace_id IN {{trace_ids:Array(String)}} GROUP BY trace_id", params
 
     def bounded_filter_row_identity(self, row: Mapping[str, Any]) -> tuple[str, str]: return (str(row.get("trace_id", "")), str(row.get("id", row.get("span_id", ""))))

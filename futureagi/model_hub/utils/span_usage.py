@@ -2,14 +2,31 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from typing import Any
+
+
+def _attributes(span: Mapping[str, Any]) -> dict[str, Any]:
+    """The span's attributes in every shape a caller holds: by type in
+    ``attrs_string``, all together in ``span_attributes``, or there only the
+    rest of them, as JSON text."""
+    named = span.get("span_attributes")
+    if isinstance(named, str):
+        try:
+            named = json.loads(named)
+        except ValueError:
+            named = None
+    return {
+        **(named if isinstance(named, Mapping) else {}),
+        **(span.get("attrs_string") or {}),
+    }
 
 
 def usage_row(span: Mapping[str, Any]) -> dict[str, Any]:
     """A span of a trace detail, or ``vars`` of a ``TrajectDbSpan``, under the names
     ``span_reader.billable_spans`` and ``span_reader.trace_usage`` read."""
-    attributes = span.get("attrs_string") or {}
+    attributes = _attributes(span)
     return {
         "id": span["id"],
         "parent_span_id": span.get("parent_span_id") or "",

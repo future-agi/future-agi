@@ -1571,7 +1571,9 @@ class EvalTaskFiltersField(serializers.JSONField):
                         ],
                         strict=True,
                     )
-                    return f"{exact_start.isoformat()}Z"
+                    # The bound is UTC with its offset; written as one "Z", so
+                    # that this value passes its own check when it is read again.
+                    return exact_start.isoformat().replace("+00:00", "Z")
 
                 if "date_range" in value:
                     value["date_range"] = [

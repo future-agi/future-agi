@@ -69,12 +69,14 @@ services:
       - /data
       - --bind
       - 0.0.0.0:4318
+      - --health-bind
+      - 0.0.0.0:8081
       - --tls-cert
       - /run/trajectdb/tls.crt
       - --tls-key
       - /run/trajectdb/tls.key
       - --max-query-memory-mb
-      - "4096"
+      - ${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}
     environment:
       TRAJECTDB_API_KEYS: "admin:${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:?must be set for production}}${TRAJECTDB_ADMIN_API_KEY:+,app:${TRAJECTDB_API_KEY:-}}${TRAJECTDB_READER_API_KEY:+,reader:${TRAJECTDB_READER_API_KEY:-}}"
       TRAJECTDB_OIDC_HS256_SECRET: ${TRAJECTDB_OIDC_HS256_SECRET:?must be set for production}
@@ -83,7 +85,41 @@ services:
       - ${TRAJECTDB_TLS_DIR:?set to the absolute path of the directory with TrajectDB's ca.crt, tls.crt and tls.key}/tls.key:/run/trajectdb/tls.key:ro
     healthcheck:
       # The health listener inside the container speaks plain HTTP.
-      test: ["CMD", "trajectdb", "healthcheck", "--url", "http://127.0.0.1:8081/readyz"]
+      test: ["CMD-SHELL", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
+    restart: always
+
+  trajectdb-reconcile:
+    image: ghcr.io/future-agi/trajectdb:v1.14.2
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        while true; do
+          if [ ! -e /data/lww_unreconciled ]; then
+            sleep 5
+            continue
+          fi
+          until trajectdb healthcheck --url http://trajectdb:8081/healthz; do
+            sleep 2
+          done
+          if [ -z "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
+            echo "TrajectDB has lww_unreconciled but no administrator API key" >&2
+            sleep 5
+            continue
+          fi
+          TRAJECTDB_CA_CERT=/run/trajectdb/ca.crt trajectdb query --timeout-secs 1800 --url https://trajectdb:4318 --api-key "$$TRAJECTDB_RECONCILE_API_KEY" --format tsv "OPTIMIZE TABLE spans FINAL" || true
+          while [ -e /data/lww_unreconciled ]; do
+            sleep 5
+          done
+        done
+    environment:
+      TRAJECTDB_RECONCILE_API_KEY: ${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:?must be set for production}}
+    volumes:
+      - trajectdb-data:/data
+      - ${TRAJECTDB_TLS_DIR:?set to the absolute path of the directory with TrajectDB's ca.crt, tls.crt and tls.key}/ca.crt:/run/trajectdb/ca.crt:ro
+    depends_on:
+      trajectdb:
+        condition: service_started
     restart: always
 
   trajectdb-pg-mirror:

@@ -17,12 +17,12 @@ from django.db.models import Count, Q
 
 from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
+from tracer.services.public_query.service import PublicPage, _iso, cursor_scope
 from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     decode_list_cursor,
     encode_list_cursor,
 )
-from tracer.services.public_query.service import PublicPage, _iso, cursor_scope
 
 QUEUE_CURSOR_RESOURCE = "public_annotation_queues"
 ITEM_CURSOR_RESOURCE = "public_annotation_queue_items"

@@ -3,7 +3,7 @@ from datetime import timedelta
 import humanize
 import structlog
 from django.utils import timezone
-from rest_framework import serializers
+from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
@@ -13,7 +13,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis_task import TraceErrorTaskStatus
-from tracer.queries.error_analysis import TraceErrorAnalysisDB
+from tracer.queries.error_analysis import ErrorFeedUnavailable, TraceErrorAnalysisDB
 from tracer.queries.projects import projects_for_config_request
 
 logger = structlog.get_logger(__name__)
@@ -349,12 +349,16 @@ class ErrorClusterFeedView(APIView):
                     # Convert to hours (e.g. 0.25 days = 6 hours)
                     hours = int(trend_days * 24)
                     trends = self.db.get_cluster_trend_data_hourly(
-                        cluster_id=cluster["cluster_id"], hours=hours
+                        cluster_id=cluster["cluster_id"],
+                        project_id=str(cluster["project_id"]),
+                        hours=hours,
                     )
                 else:
                     # Use daily data for 1 or more days
                     trends = self.db.get_cluster_trend_data(
-                        cluster_id=cluster["cluster_id"], days=int(trend_days)
+                        cluster_id=cluster["cluster_id"],
+                        project_id=str(cluster["project_id"]),
+                        days=int(trend_days),
                     )
 
                 category, error_name = parse_error_type_and_name(cluster["error_type"])
@@ -398,6 +402,12 @@ class ErrorClusterFeedView(APIView):
 
             return self._gm.success_response(response_data)
 
+        except ErrorFeedUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Error feed data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as e:
             logger.exception("feed_api_error")
             return self._gm.internal_server_error_response(
@@ -430,6 +440,7 @@ class ErrorClusterDetailView(APIView):
             # Get query parameters
             current_trace_id = request.query_params.get("current_trace_id")
             trend_days = float(request.query_params.get("trend_days", 7))
+            project_id = request.query_params.get("project_id")
 
             # Get cluster with access check from DB layer
             org_id = (
@@ -438,7 +449,9 @@ class ErrorClusterDetailView(APIView):
                 else None
             )
             cluster = self.db.get_cluster_detail_data(
-                cluster_id=cluster_id, organization_id=org_id
+                cluster_id=cluster_id,
+                organization_id=org_id,
+                project_id=project_id,
             )
 
             if not cluster:
@@ -446,18 +459,22 @@ class ErrorClusterDetailView(APIView):
 
             # Get trace navigation data
             trace_navigation = self.db.get_cluster_trace_navigation(
-                cluster_id=cluster_id, current_trace_id=current_trace_id
+                cluster_id=cluster_id,
+                current_trace_id=current_trace_id,
+                cluster_pk=str(cluster.pk),
             )
 
             # Get trend data
             if trend_days < 1:
                 hours = int(trend_days * 24)
                 trends = self.db.get_cluster_trend_data_hourly(
-                    cluster_id=cluster_id, hours=hours
+                    cluster_id=cluster_id, cluster_pk=str(cluster.pk), hours=hours
                 )
             else:
                 trends = self.db.get_cluster_trend_data(
-                    cluster_id=cluster_id, days=int(trend_days)
+                    cluster_id=cluster_id,
+                    cluster_pk=str(cluster.pk),
+                    days=int(trend_days),
                 )
 
             # Format timestamps
@@ -500,7 +517,17 @@ class ErrorClusterDetailView(APIView):
             return self._gm.success_response(response_data)
 
         except ValueError:
-            return self._gm.bad_request("Invalid trend_days parameter")
+            return self._gm.custom_error_response(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Invalid trend_days parameter",
+                code="invalid_parameter",
+            )
+        except ErrorFeedUnavailable:
+            return self._gm.custom_error_response(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Error feed data is temporarily unavailable. Please retry.",
+                code="service_unavailable",
+            )
         except Exception as e:
             logger.exception(f"Error fetching cluster data: {str(e)}")
             return self._gm.internal_server_error_response(

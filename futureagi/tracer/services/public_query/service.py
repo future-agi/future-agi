@@ -282,7 +282,9 @@ def _resolve_media_fields(records, project, budget=None):
     return [_resolve_media_fields(record, project, budget) for record in records]
 
 
-def _thread_record(row: Mapping[str, Any], name: str | None, project_id, fields) -> dict:
+def _thread_record(
+    row: Mapping[str, Any], name: str | None, project_id, fields
+) -> dict:
     payload = {
         "id": str(row["session_id"]),
         "name": _blank_none(name),
@@ -597,7 +599,9 @@ def _records(
         records = [_run_record(row, fields) for row in spans]
     else:
         tags = _trace_tags(reader, builder, spans, fields)
-        records = [_trace_record(row, tags.get(row["trace_id"]), fields) for row in spans]
+        records = [
+            _trace_record(row, tags.get(row["trace_id"]), fields) for row in spans
+        ]
     return cast(list[dict[str, Any]], _resolve_media_fields(records, project))
 
 
@@ -904,9 +908,7 @@ def metrics_query(
     if group == "end_user":
         names_of_users, others = _user_names(reader, project, top)
         top = [*top, *others]
-    points = (
-        read(interval, top, MAX_SERIES_POINTS + 1, names_of_users) if top else []
-    )
+    points = read(interval, top, MAX_SERIES_POINTS + 1, names_of_users) if top else []
     if len(points) > MAX_SERIES_POINTS:
         raise ValueError("the request asks for too many points")
     series: dict[str | None, list[dict[str, Any]]] = {}

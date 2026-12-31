@@ -243,7 +243,8 @@ def test_the_view_refuses_a_session_whose_recordings_cannot_be_checked(
 
     response = preview.post()
 
-    assert response.status_code == 400
-    assert "could not be read" in str(response.data)
+    assert response.status_code == 503, response.data
+    assert response.data.get("code") == "service_unavailable", response.data
+    assert response.get("Retry-After")
     assert "span_limit_exceeded" not in str(response.data)
     preview.run_eval.assert_not_called()

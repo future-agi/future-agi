@@ -16,8 +16,8 @@ explorer's span read, which serve one span of a trace, then ask one bounded
 probe of the trace's key for a resource mark path, as the lists do: a trace
 marked only in the resource attributes of another span is read and served
 with no URL at all, an unmarked trace sends the probe alone and is served as
-stored, and a probe that fails is answered as a failed read is (no span
-context; no span).
+stored, and a probe that fails is answered as a failed read is (the playground
+refuses the run with a 503 that may be retried; the explorer gives no span).
 """
 
 from __future__ import annotations
@@ -46,7 +46,12 @@ from model_hub.utils.eval_playground_span_context import (
 from model_hub.views import separate_evals as playground
 from tracer.models.trace import Trace
 from tracer.services import simulation_recordings
+from tracer.services.read_deadlines import ReadDeadlineExceeded
 from tracer.services.trajectdb import trace_detail_reads
+from tracer.services.trajectdb.errors import (
+    TrajectDbTimeoutError,
+    TrajectDbUnavailableError,
+)
 from tracer.services.trajectdb.span_reader import TrajectDbSpanReader as CHSpanReader
 from tracer.services.simulation_recordings import recording_resource_marks
 from tracer.tests.test_recording_responses_tracer import _docs_row, _statement_kind
@@ -84,6 +89,7 @@ WITHHELD = "withheld"
 KEPT = "kept"
 WITHHELD_ON_CHILD = "withheld-on-child"
 KEPT_ON_CHILD = "kept-on-child"
+STORE_FAILURE = "the trace store is unavailable"
 
 
 @pytest.fixture(autouse=True)
@@ -425,18 +431,17 @@ def _other_span_resources(marked: bool) -> dict[str, Any]:
     return _marked({}, {RUN_TEST_ID_KEY: uuid.uuid4()}) if marked else {}
 
 
-def _playground_span_context_in_trace(
+def _playground_run_in_trace(
     client: Any,
     project: Any,
     monkeypatch: pytest.MonkeyPatch,
     *,
     other_resources: dict[str, Any],
     failure: Exception | None = None,
-) -> tuple[Any, list[str]]:
-    """The span context the eval playground hands the judge for a voice span
-    that names nothing, whose trace holds one more span with
-    ``other_resources`` as its resource attributes, and the kind of each
-    evidence statement sent."""
+) -> tuple[Any, Mock, list[str]]:
+    """An eval playground run on a voice span that names nothing, whose trace
+    holds one more span with ``other_resources`` as its resource attributes:
+    the response, the judge, and the kind of each evidence statement sent."""
     template = SimpleNamespace(config={}, model=None)
     monkeypatch.setattr(
         playground, "_get_accessible_eval_template", lambda *_a, **_k: template
@@ -486,6 +491,21 @@ def _playground_span_context_in_trace(
         },
         format="json",
     )
+    return response, judge, sent
+
+
+def _playground_span_context_in_trace(
+    client: Any,
+    project: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    other_resources: dict[str, Any],
+) -> tuple[Any, list[str]]:
+    """The span context ``_playground_run_in_trace`` hands the judge, and the
+    kind of each evidence statement sent."""
+    response, judge, sent = _playground_run_in_trace(
+        client, project, monkeypatch, other_resources=other_resources
+    )
     assert response.status_code == status.HTTP_200_OK, response.data
     judge.assert_called_once()
     return judge.call_args.kwargs["span_context"], sent
@@ -530,24 +550,77 @@ def test_the_playground_reads_a_trace_marked_only_in_another_spans_resources(
     assert served["recording_url"] == RECORDING_URL
 
 
+def _assert_refused(response: Any, judge: Mock) -> None:
+    """No judge ran, and the reply holds no recording and no server text."""
+    assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, response.data
+    judge.assert_not_called()
+    assert RECORDING_URL not in _text(response.data)
+    assert "span_limit_exceeded" not in _text(response.data)
+    assert STORE_FAILURE not in _text(response.data)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError(STORE_FAILURE),
+        TrajectDbUnavailableError(STORE_FAILURE, status=503),
+        TrajectDbTimeoutError(STORE_FAILURE),
+        ReadDeadlineExceeded(STORE_FAILURE),
+    ],
+    ids=["broken", "unavailable", "server-timeout", "deadline"],
+)
 def test_the_playground_hands_no_span_context_where_the_resource_mark_probe_fails(
     auth_client: Any,
     observe_project: Any,
     organization: Any,
     monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
 ) -> None:
     _assert_no_run(organization)
 
-    span_context, sent = _playground_span_context_in_trace(
+    response, judge, sent = _playground_run_in_trace(
         auth_client,
         observe_project,
         monkeypatch,
         other_resources=_other_span_resources(True),
-        failure=RuntimeError("the trace store is unavailable"),
+        failure=failure,
     )
 
     assert sent == ["resource_mark"]
-    assert span_context is None
+    _assert_refused(response, judge)
+    assert response.data["code"] == "service_unavailable"
+    assert (
+        response.data["message"]
+        == "Trace data is temporarily unavailable. Please retry."
+    )
+    assert int(response.headers["Retry-After"]) > 0
+
+
+def test_the_playground_offers_no_retry_where_the_trace_holds_no_answer(
+    auth_client: Any,
+    observe_project: Any,
+    organization: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The evidence read completes and decides nothing of the trace.
+    _assert_no_run(organization)
+    monkeypatch.setattr(
+        simulation_recordings,
+        "read_trace_evidence",
+        lambda *_args, **_kwargs: simulation_recordings.TraceEvidence(),
+    )
+
+    response, judge, sent = _playground_run_in_trace(
+        auth_client,
+        observe_project,
+        monkeypatch,
+        other_resources=_other_span_resources(True),
+    )
+
+    assert sent == ["resource_mark", "provenance"]
+    _assert_refused(response, judge)
+    assert response.data["code"] == "trace_content_unsupported"
+    assert "Retry-After" not in response.headers
 
 
 def _explorer_row(span_id: str, trace_id: str) -> dict[str, Any]:

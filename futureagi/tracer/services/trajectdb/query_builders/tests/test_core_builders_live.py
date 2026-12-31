@@ -11,11 +11,11 @@ sidecar.  The default is the requested ephemeral ``14424`` endpoint.
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import time
 import urllib.request
-from pathlib import Path
 
 import pytest
 
@@ -52,10 +52,17 @@ def live_client(tmp_path_factory: pytest.TempPathFactory):
     url = os.environ.get("TRAJECTDB_TEST_URL", "http://127.0.0.1:14424")
     process: subprocess.Popen[str] | None = None
     if not _ready(url):
+        binary = (
+            os.environ.get("TRAJECTDB_BINARY")
+            or os.environ.get("TRAJECTDB_TEST_BINARY")
+            or shutil.which("trajectdb")
+            or ""
+        )
+        if not binary:
+            pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
         data = tmp_path_factory.mktemp("tdb-ch04-test")
-        binary = Path("/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb")
         process = subprocess.Popen(
-            [str(binary), "serve", "--data", str(data), "--bind", "127.0.0.1:14424", "--health-bind", "127.0.0.1:14425", "--allow-insecure-bind"],
+            [binary, "serve", "--data", str(data), "--bind", "127.0.0.1:14424", "--health-bind", "127.0.0.1:14425", "--allow-insecure-bind"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             text=True,

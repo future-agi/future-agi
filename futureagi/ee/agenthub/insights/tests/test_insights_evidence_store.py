@@ -824,7 +824,7 @@ class TestCutoff:
         # Ingested after the run was created, then the stored copy is lost.
         late = span("T1", "late", at=2, parent="root", output="after the run began")
         world.analytics.rows.append(
-            {**late, "_version": evidence.version_of(CREATED) + 1}
+            {**late, "ingested_at_ns": evidence.epoch_ns(CREATED) + 1}
         )
         storage.objects.clear()
         evidence_store._recent.clear()

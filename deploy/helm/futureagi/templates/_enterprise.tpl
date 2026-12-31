@@ -156,6 +156,59 @@ Proxy, CA bundle and air-gap
 {{- end -}}
 {{- end -}}
 
+{{/* The CA that signed TrajectDB's HTTPS certificate, for its three clients: the
+Python pods, fi-collector and pg-mirror. A file of its own and not only part of
+global.caBundle, because pg-mirror does not read SSL_CERT_FILE at all.
+JSON {kind, name, key}: trajectdb.caCert, else the bundled server's own TLS
+Secret; {} when neither names one. */}}
+{{- define "futureagi.trajectdb.caSource" -}}
+{{- $t := .Values.trajectdb -}}
+{{- $ca := $t.caCert | default dict -}}
+{{- if ne (include "futureagi.trajectdb.https" .) "true" -}}{}
+{{- else if $ca.configMap -}}
+{{- dict "kind" "configMap" "name" $ca.configMap "key" ($ca.key | default "ca.crt") | toJson -}}
+{{- else if $ca.secret -}}
+{{- dict "kind" "secret" "name" $ca.secret "key" ($ca.key | default "ca.crt") | toJson -}}
+{{- else if and (eq $t.mode "bundled") $t.bundled.tls.existingSecret $t.bundled.tls.caKey -}}
+{{- dict "kind" "secret" "name" $t.bundled.tls.existingSecret "key" $t.bundled.tls.caKey | toJson -}}
+{{- else -}}{}
+{{- end -}}
+{{- end -}}
+
+{{/* Where a pod finds it: its own mount, else global.caBundle. Empty over HTTP,
+and when the certificate is to be checked against the public CAs. */}}
+{{- define "futureagi.trajectdb.caPath" -}}
+{{- if get (include "futureagi.trajectdb.caSource" . | fromJson) "name" -}}/etc/futureagi/trajectdb-ca/ca.crt
+{{- else if and (eq (include "futureagi.trajectdb.https" .) "true") (include "futureagi.caBundle.enabled" .) -}}
+{{- include "futureagi.caBundle.path" . -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.trajectdb.caVolume" -}}
+{{- $ca := include "futureagi.trajectdb.caSource" . | fromJson -}}
+{{- if $ca.name -}}
+- name: trajectdb-ca
+  {{- if eq $ca.kind "configMap" }}
+  configMap:
+    name: {{ $ca.name }}
+  {{- else }}
+  secret:
+    secretName: {{ $ca.name }}
+  {{- end }}
+    items:
+      - key: {{ $ca.key }}
+        path: ca.crt
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.trajectdb.caVolumeMount" -}}
+{{- if get (include "futureagi.trajectdb.caSource" . | fromJson) "name" -}}
+- name: trajectdb-ca
+  mountPath: /etc/futureagi/trajectdb-ca
+  readOnly: true
+{{- end -}}
+{{- end -}}
+
 {{/* NO_PROXY: localhost, the cluster's service suffixes, every Service of the
 release, the PostgreSQL, TrajectDB, Redis and Temporal hosts, then
 global.proxy.noProxy. An external object-storage endpoint is left out: a
@@ -210,6 +263,18 @@ frontend. A component's extraEnv wins over all of it. */}}
 {{- if and (has $kind (list "python" "collector")) (eq $v.postgres.mode "external") (has $v.postgres.external.sslMode (list "verify-ca" "verify-full")) -}}
 {{- $_ := set $out "PGSSLROOTCERT" $path -}}
 {{- end -}}
+{{- if and (eq $kind "pg-mirror") (eq $v.postgres.mode "external") -}}
+{{- $_ := set $out "TRAJECTDB_PG_CA_CERT" $path -}}
+{{- end -}}
+{{- end -}}
+{{- $trajectdbCaEnv := get (dict "python" "TRAJECTDB_CA_CERT" "collector" "FI_TRAJECTDB_CA_CERT_FILE" "pg-mirror" "TRAJECTDB_PG_TARGET_CA_CERT") $kind -}}
+{{- with include "futureagi.trajectdb.caPath" $root -}}
+{{- if $trajectdbCaEnv }}{{ $_ := set $out $trajectdbCaEnv . }}{{ end -}}
+{{- end -}}
+{{- if eq $kind "pg-mirror" -}}
+{{- /* The mirror has no "allow", and wherever it ends up with TLS it checks the certificate and the host name. */ -}}
+{{- $sslMode := ternary "disable" $v.postgres.external.sslMode (eq $v.postgres.mode "bundled") -}}
+{{- $_ := set $out "TRAJECTDB_PG_TLS_MODE" (ternary "prefer" $sslMode (eq $sslMode "allow")) -}}
 {{- end -}}
 {{- if eq (toString $v.global.airgap) "true" -}}
 {{- if has $kind (list "python" "serving") -}}

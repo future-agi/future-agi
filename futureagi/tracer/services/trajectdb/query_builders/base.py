@@ -7,7 +7,8 @@ span is read whole: 2 to 4 s instead of 0.02 s for 60,000 spans (1.14.2).
 * ``is_deleted = 0``, not ``ifNull(is_deleted, 0) = 0``. Every writer sends it.
 * Buckets are ``toStartOfHour(start_ns)``, without ``toDateTime``.
 * A column our schema added is read from ``attributes``, which holds it too:
-  ``attributes['observation_type']`` (``read_column``, ``read_columns``).
+  ``attributes['observation_type']`` (``read_column``, ``read_columns``). The
+  session and the user are the exception: ``session_id`` and ``user_id``.
 * A row is read as plain columns and computed on outside: ``ifNull(end_ns, 0)``
   next to ``FROM spans`` reads every span whole, an aggregate does not.
 * ``parent_span_id``, inputs and outputs are always slow, except for one
@@ -46,25 +47,30 @@ COST_SUM = "round(sum(cost_usd), 12)"
 # Columns ``schema/001`` added to ``spans``.
 _ADDED_COLUMNS = frozenset(
     {
-        "attributes_extra", "cost_unknown", "custom_eval_config_id", "end_user_id",
+        "attributes_extra", "cost_unknown", "custom_eval_config_id",
         "environment", "eval_status", "input_length", "metadata",
         "observation_type", "org_id", "output_length", "project_version_id",
         "release", "resource_attrs", "semconv_source", "service_name",
-        "trace_session_id", "workspace_id",
+        "workspace_id",
     }
 )
+# Added too, but the server fills a column of its own from each. Only the Python
+# writer repeats them in ``attributes``: there they are NULL for the collector.
+_BUILT_IN_COLUMNS = {"end_user_id": "user_id", "trace_session_id": "session_id"}
 
 
 def read_column(name: str, prefix: str = "") -> str:
     """The fast expression for a column of ``spans``."""
-    return f"{prefix}attributes['{name}']" if name in _ADDED_COLUMNS else f"{prefix}{name}"
+    if name in _ADDED_COLUMNS:
+        return f"{prefix}attributes['{name}']"
+    return f"{prefix}{_BUILT_IN_COLUMNS.get(name, name)}"
 
 
 def read_columns(names: str) -> str:
     """A select list. A ``WHERE`` beside it must not name an added column bare:
     it would mean this alias, which finds nothing."""
-    listed = [name.strip() for name in names.split(",")]
-    return ", ".join(f"{read_column(n)} AS {n}" if n in _ADDED_COLUMNS else n for n in listed)
+    listed = [(name.strip(), read_column(name.strip())) for name in names.split(",")]
+    return ", ".join(name if read == name else f"{read} AS {name}" for name, read in listed)
 
 
 def _parse_datetime(value: Any) -> datetime | None:

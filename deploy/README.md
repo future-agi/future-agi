@@ -85,7 +85,11 @@ Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://
   production overlay) and, for `bin/update`, v2.25.0
 - A reverse proxy that terminates TLS in front of the frontend (Caddy / nginx / Traefik / ALB)
 - (Optional) Managed Postgres and S3-compatible object store if you don't want the bundled `postgres` / `minio` containers. A managed Postgres needs `wal_level=logical` and a user that may create replication slots and publications: `trajectdb-pg-mirror` reads its changes
-- 4+ vCPU and 16 GB RAM on the host: one TrajectDB query may use up to 4 GB
+- 4+ vCPU and enough RAM for the store: 2–4 GiB is for a small single-user or
+  development store. A multi-reader store with 500k–2M+ spans needs 16–32 GiB
+  of RAM headroom on TrajectDB v1.14.2. `--max-query-memory-mb 512` is a
+  per-query cap, not a global server limit. TrajectDB v1.14.16 is expected to
+  add `--max-total-query-memory-mb` for a total cap.
 
 ### Required initialization boundary
 
@@ -202,8 +206,12 @@ copied by the mirror.
    is done and checked. `up` neither removes nor changes them.
 2. Run `./deploy/setup.sh --skip-up` on the existing env file. It adds the three
    missing TrajectDB settings and makes the certificate.
-3. Run the first-install steps above on the new images.
-4. Move the old traces with [the migration guide](../docs/MIGRATION_TRAJECTDB.md).
+3. Move the old traces with [the migration guide](../docs/MIGRATION_TRAJECTDB.md),
+   **before the new release starts**: transfer while the old release runs, verify
+   with the writers stopped, then stop ClickHouse. No release writes to both
+   stores. A new release that starts first writes beside the missing old data, and
+   the two stores can no longer be proven equal.
+4. Run the first-install steps above on the new images.
 5. Once PeerDB is stopped for good, drop the replication slots it left in
    Postgres. A slot nobody reads keeps WAL on disk without limit:
 
@@ -1320,16 +1328,19 @@ Self-hosted installs that customize per-organization Omega product admission (`c
 | serving         | 512 MB     | 0.5 core      |
 | code-executor   | 1 GB (cap) | 2 cores (cap) |
 | postgres        | 1–2 GB     | 1 core        |
-| trajectdb       | 4–6 GB     | 2 cores       |
+| trajectdb       | 16–32 GB headroom | 2 cores       |
 | trajectdb-pg-mirror | up to 1 GB | 0.5 core  |
 | redis           | 256 MB     | 0.5 core      |
 | minio           | 512 MB     | 0.5 core      |
 | temporal        | 512 MB     | 0.5 core      |
-| **total**       | **~13 GB** | **~10 cores** |
+| **total**       | **~25–45 GB** | **~10 cores** |
 
-The TrajectDB rows are estimates: one query may use up to 4 GB
-(`--max-query-memory-mb 4096` in the overlay), and no production load has been
-measured yet.
+`--max-query-memory-mb 512` limits each query independently on v1.14.2. It does
+not cap the whole server, so concurrent readers can use substantially more RAM.
+Use the 2–4 GiB profile only for small single-user or development stores and
+plan 16–32 GiB of headroom for multi-reader stores with 500k–2M+ spans.
+TrajectDB v1.14.16 is expected to add `--max-total-query-memory-mb` for a
+server-wide limit.
 
 ## Pre-flight checklist
 

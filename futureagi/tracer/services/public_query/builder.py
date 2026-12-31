@@ -10,6 +10,10 @@ picks the page's spans, and ``TrajectDbSpanReader`` loads them. A trace is
 listed at its earliest live root in the window, whatever the order or filter, so
 that every trace is listed once: see ``service``.
 
+The ClickHouse migration merged sessions, and a span keeps the session id it was
+written with. A session is asked for by any of its ids and read under all of
+them; a list shows it once, by the smallest old one (``merged_ids``).
+
 How the filters of a trace work: its name, status, latency, tokens and cost are
 those of that root. Any other field, and any attribute, is met when some span
 of the trace meets it.
@@ -24,6 +28,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple
 
 from tracer.services.public_query.fields import SPAN_OWN_TAGS_COLUMN, OrderSpec
+from tracer.services.trajectdb.query_builders.merged_ids import (
+    SESSION_REMAP,
+    every_id_sql,
+    stored_id,
+    survivor_map_sql,
+)
 from tracer.services.trajectdb.span_reader import (
     LIVE_SQL,
     ROOT_SQL,
@@ -125,8 +135,7 @@ def _time_range(operator: str, value: Any) -> tuple[int, int]:
 def _is_window_item(item: dict[str, Any]) -> bool:
     return (
         item["column_id"] in _TIME_COLUMNS
-        and str(item["filter_config"].get("col_type") or "").upper()
-        != "SPAN_ATTRIBUTE"
+        and str(item["filter_config"].get("col_type") or "").upper() != "SPAN_ATTRIBUTE"
     )
 
 
@@ -196,9 +205,7 @@ class _Compiled:
 
 def _like(value: Any, *, inside: bool = False) -> str:
     """An ILIKE pattern that finds ``value`` itself, whatever its case."""
-    plain = (
-        str(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    )
+    plain = str(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{plain}%" if inside else plain
 
 
@@ -302,6 +309,15 @@ class PublicObserveQueryBuilder:
         if operator in _NEGATED:
             return f"({column} != '' AND {column} NOT IN {listed})"
         return f"{column} IN {listed}"
+
+    def _session(self, params: dict[str, Any], operator: str, value: Any) -> str:
+        """``_identity`` of a session, under every id it was merged with."""
+        asked = value if isinstance(value, list) else [value]
+        values = self._bind(params, [stored_id(item) for item in asked], "Array(String)")
+        listed = every_id_sql(SESSION_REMAP, values)
+        if operator in _NEGATED:
+            return f"(trace_session_id != '' AND trace_session_id NOT IN {listed})"
+        return f"(trace_session_id != '' AND trace_session_id IN {listed})"
 
     def _number(
         self, params: dict[str, Any], column: str, operator: str, value: Any
@@ -419,7 +435,7 @@ class PublicObserveQueryBuilder:
                 compiled.row.append(self._identity(params, column, operator, value))
                 continue
             elif column == "session_id":
-                condition = self._identity(params, "trace_session_id", operator, value)
+                condition = self._session(params, operator, value)
             elif column == "environment":
                 values = value if isinstance(value, list) else [value]
                 condition = self._identity(
@@ -522,7 +538,9 @@ class PublicObserveQueryBuilder:
         # (a, b) < (x, y), written so that the first column prunes.
         after = f"{columns[-1]} {comparator} {bound[-1]}"
         for column, value in zip(columns[-2::-1], bound[-2::-1], strict=True):
-            after = f"({column} {comparator} {value} OR ({column} = {value} AND {after}))"
+            after = (
+                f"({column} {comparator} {value} OR ({column} = {value} AND {after}))"
+            )
         return [f"{columns[0]} {comparator}= {bound[0]}", after]
 
     def build_page(
@@ -752,18 +770,35 @@ class PublicObserveQueryBuilder:
         "total_tokens",
         "cost",
     )
+    # The runs of one trace under one stored session id. Grouped before the ids
+    # are merged: a join on ``spans`` itself reads every span whole.
+    _THREAD_PARTS_SQL = ", ".join(
+        (
+            "trace_session_id AS part_session",
+            "trace_id AS part_trace",
+            "min(start_ns) AS part_start",
+            "max(ifNull(end_ns, start_ns)) AS part_end",
+            "count() AS part_runs",
+            "countIf(status = 'ERROR') AS part_errors",
+            f"sumIf(input_tokens, {_ADDITIVE_SQL}) AS part_prompt_tokens",
+            f"sumIf(output_tokens, {_ADDITIVE_SQL}) AS part_completion_tokens",
+            f"sumIf(total_tokens, {_ADDITIVE_SQL}) AS part_total_tokens",
+            f"sumIf(cost_usd, {_ADDITIVE_SQL}) AS part_cost",
+        )
+    )
+    # Rounded: a sum of floats depends on their order, and a page goes on after
+    # the cost of the last row of the one before.
     _THREADS_SQL = ", ".join(
         (
-            "trace_session_id AS session_id",
-            "min(start_ns) AS session_start",
-            "max(ifNull(end_ns, start_ns)) AS session_end",
-            "uniqExact(trace_id) AS trace_count",
-            "count() AS run_count",
-            "countIf(status = 'ERROR') AS error_count",
-            f"sumIf(input_tokens, {_ADDITIVE_SQL}) AS prompt_tokens",
-            f"sumIf(output_tokens, {_ADDITIVE_SQL}) AS completion_tokens",
-            f"sumIf(total_tokens, {_ADDITIVE_SQL}) AS total_tokens",
-            f"sumIf(cost_usd, {_ADDITIVE_SQL}) AS cost",
+            "min(part_start) AS session_start",
+            "max(part_end) AS session_end",
+            "uniqExact(part_trace) AS trace_count",
+            "sum(part_runs) AS run_count",
+            "sum(part_errors) AS error_count",
+            "sum(part_prompt_tokens) AS prompt_tokens",
+            "sum(part_completion_tokens) AS completion_tokens",
+            "sum(part_total_tokens) AS total_tokens",
+            "round(sum(part_cost), 12) AS cost",
         )
     )
     # Column of a session filter -> column of the thread.
@@ -774,16 +809,37 @@ class PublicObserveQueryBuilder:
         "traces_count": "trace_count",
     }
 
-    def _threads(self, where: Iterable[str], thread_where: Iterable[str]) -> str:
+    def _threads(
+        self,
+        where: Iterable[str],
+        thread_where: Iterable[str],
+        *,
+        session: str | None = None,
+    ) -> str:
+        """The sessions of the spans that meet ``where``, a merged one as one row
+        with its surviving id. ``session`` says instead that all those spans are
+        of one session, and is the id to show for it."""
         columns = ", ".join(
             f"intDiv(session_end - session_start, {_US * 1000}) AS latency_ms"
             if name == "latency_ms"
             else name
             for name in self.THREAD_COLUMNS
         )
+        parts = (
+            f"SELECT {self._THREAD_PARTS_SQL} FROM spans "  # noqa: S608
+            f"WHERE {' AND '.join(where)} AND trace_session_id != '' "
+            "GROUP BY part_session, part_trace"
+        )
+        merged = ""
+        if session is None:
+            session = "ifNull(merged.survivor, parts.part_session)"
+            survivors = survivor_map_sql(
+                SESSION_REMAP, "project_id = {project_id:String}"
+            )
+            merged = f"LEFT JOIN {survivors} AS merged ON merged.any_id = parts.part_session "
         inner = (
-            f"SELECT {self._THREADS_SQL} FROM spans WHERE {' AND '.join(where)} "  # noqa: S608
-            "AND trace_session_id != '' GROUP BY session_id"
+            f"SELECT {session} AS session_id, {self._THREADS_SQL} "
+            f"FROM ({parts}) AS parts {merged}GROUP BY session_id"
         )
         return (
             f"SELECT {', '.join(self.THREAD_COLUMNS)} FROM "  # noqa: S608
@@ -805,7 +861,7 @@ class PublicObserveQueryBuilder:
             column, config = item["column_id"], item["filter_config"]
             operator, value = config["filter_op"], config.get("filter_value")
             if column == "session_id":
-                where.append(self._identity(params, "trace_session_id", operator, value))
+                where.append(self._session(params, operator, value))
                 continue
             if column not in self._THREAD_FILTERS or operator not in _COMPARATORS:
                 raise ValueError(f"unsupported public thread filter {column!r}")
@@ -823,13 +879,11 @@ class PublicObserveQueryBuilder:
         )
 
     def build_public_thread(self, session_id: str) -> tuple[str, dict[str, Any]]:
-        """One session, over all its live runs."""
+        """One session, over all its live runs, by the id it was asked for."""
         params: dict[str, Any] = {}
-        where = [
-            self._scope(params),
-            self._identity(params, "trace_session_id", "equals", str(session_id)),
-        ]
-        return self._threads(where, ()), params
+        where = [self._scope(params), self._session(params, "equals", session_id)]
+        shown = self._bind(params, stored_id(session_id), "String")
+        return self._threads(where, (), session=shown), params
 
 
 __all__ = [

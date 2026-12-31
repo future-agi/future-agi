@@ -1,4 +1,5 @@
--- Vector stores. Mixed dimensions use Array(Float32) with vector_dim predicates.
+-- Vector stores. A table that holds the vectors of a configurable embedding model
+-- uses Array(Float32), and its reads compare vectors of one length only.
 CREATE TABLE IF NOT EXISTS feedbacks (
     organization_id String, eval_id String, item_key String, id String, workspace_id String DEFAULT '',
     feedback_id String DEFAULT '', feedback_revision String DEFAULT '', feedback_input String DEFAULT '', item_id String DEFAULT '',
@@ -14,10 +15,13 @@ CREATE TABLE IF NOT EXISTS ground_truths (
 SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
 CREATE TABLE IF NOT EXISTS syn (
     organization_id String, eval_id String, file_id String, chunk_id String, id String, item_id String DEFAULT '', source_dataset_id String DEFAULT '',
-    chunk_text String DEFAULT '', vector Nullable(Vector(384)), metadata_json String DEFAULT '{}', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0,
+    chunk_text String DEFAULT '', vector Array(Float32), metadata_json String DEFAULT '{}', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0,
     INDEX idx_syn_chunk_text chunk_text TYPE text GRANULARITY 1
 ) ENGINE = ReplacingMergeTree(_version) ORDER BY (organization_id, eval_id, file_id, chunk_id)
 SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
+-- The first version of this file fixed the size at 384, so a store that has the
+-- table from then refuses the vectors of any other embedding model.
+ALTER TABLE syn MODIFY COLUMN vector Array(Float32);
 CREATE TABLE IF NOT EXISTS dataset_embeddings (
     organization_id String, dataset_id String, cell_id String, id String, input_type String DEFAULT 'text', vector_dim UInt16 DEFAULT 0,
     vector Array(Float32), media_url String DEFAULT '', processed_timestamp String DEFAULT '', metadata_json String DEFAULT '{}', _version Int64 DEFAULT 0, is_deleted UInt8 DEFAULT 0

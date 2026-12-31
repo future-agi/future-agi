@@ -16,6 +16,10 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.project import Project
 from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.query_builders.why_events import (
+    from_ns,
+    model_ramp_rows,
+)
 from tracer.services.why import events, explain, lanes, topic_compare
 from tracer.services.why.collectors import model, prompt
 
@@ -40,7 +44,24 @@ def prow(hour, n, version_id="", name="", version=""):
 
 
 def mrow(hour, model_name, provider, n):
-    return {"hour": hour, "model": model_name, "provider": provider, "n": n}
+    return {
+        "hour": hour,
+        "model_name": model_name,
+        "provider_name": provider,
+        "n": n,
+    }
+
+
+def is_prompt_read(query):
+    return "AS version_id" in query
+
+
+def is_linked_read(query):
+    return "prompt_version AS version_id" in query
+
+
+def is_model_read(query):
+    return "AS model_name" in query
 
 
 def prompt_reads(rows):
@@ -48,10 +69,18 @@ def prompt_reads(rows):
     the rest."""
 
     def run(query, _params):
-        linked = "prompt_version_id IS NOT NULL" in query
+        assert is_prompt_read(query)
+        linked = is_linked_read(query)
         return [row for row in rows if bool(row["version_id"]) == linked]
 
     return run
+
+
+def read_window(params):
+    """The window a statement is bound to, as naive UTC times."""
+    return tuple(
+        from_ns(params[name]).replace(tzinfo=None) for name in ("start_ns", "end_ns")
+    )
 
 
 def window():
@@ -311,7 +340,7 @@ def test_prompt_reads_start_a_lookback_before_the_window(observe_project):
     reads = []
 
     def run(query, params):
-        reads.append(params["start"])
+        reads.append(read_window(params)[0])
         return []
 
     start, end = window()
@@ -945,9 +974,9 @@ def test_a_model_that_ran_in_the_lookback_is_not_new():
     reads = []
 
     def run(rows):
-        def read(_query, params):
-            reads.append(params["start"])
-            return rows
+        def read(query, params):
+            reads.append(read_window(params)[0])
+            return rows if is_model_read(query) else []
 
         return read
 
@@ -983,9 +1012,9 @@ def _two_months(*, late=False):
     reads = []
 
     def run(query, params):
-        since, until = params["start"], params["end"]
+        since, until = read_window(params)
         reads.append(until - since)
-        if "prompt_version_id" in query:
+        if not is_model_read(query):
             return []
         if late and until.replace(tzinfo=UTC) == first + 67 * DAY:
             raise ReadDeadlineExceeded("budget")
@@ -1047,8 +1076,10 @@ def test_lanes_without_data_or_a_collector_are_not_connected():
 @pytest.mark.django_db
 def test_a_lane_over_its_read_budget_is_unavailable_and_the_others_answer():
     def run(query, _params):
-        if "prompt_version_id" in query:
+        if is_prompt_read(query):
             raise ReadDeadlineExceeded("budget")
+        if not is_model_read(query):
+            return []
         return [mrow(H0, "gpt-4o", "openai", 2), mrow(H1, "claude-x", "", 2)]
 
     result = events.collect(Project(), *window(), run=run)
@@ -1077,10 +1108,10 @@ def test_every_lane_reads_the_same_whole_hours(observe_project, user, workspace)
     reads = []
 
     def run(query, params):
-        reads.append((params["start"], params["end"]))
-        if "prompt_version_id IS NOT NULL" in query:
+        reads.append(read_window(params))
+        if is_linked_read(query):
             return [prow(EARLIER, 4, str(v1.id)), prow(H0, 4, str(v1.id))]
-        if "prompt_version_id" in query:
+        if not is_model_read(query):
             return []
         return [mrow(EARLIER, "gpt-4o", "openai", 4), mrow(H0, "claude-x", "", 4)]
 
@@ -1098,10 +1129,12 @@ def test_every_lane_reads_the_same_whole_hours(observe_project, user, workspace)
 @pytest.mark.django_db
 def test_events_of_every_lane_come_in_time_order(observe_project):
     def run(query, _params):
-        if "prompt_version_id IS NOT NULL" in query:
+        if is_linked_read(query):
             return []
-        if "prompt_version_id" in query:
+        if is_prompt_read(query):
             return [prow(H0, 4), prow(H2, 4, name="Billing", version="3")]
+        if not is_model_read(query):
+            return []
         return [mrow(H0, "gpt-4o", "openai", 4), mrow(H1, "claude-x", "", 4)]
 
     found = events.collect(observe_project, *window(), run=run)["events"]
@@ -1121,7 +1154,7 @@ def test_a_key_below_the_minimum_share_is_not_a_change():
         mrow(H2, "gpt-4o", "openai", 9),
         mrow(H2, "mini", "", 1),
     ]
-    found = lanes.appeared(rows, model._key, window()[0])
+    found = lanes.appeared(model_ramp_rows(rows), model._key, window()[0])
     # "tiny" never reaches 5% of an hour; "mini" does in its second hour, and
     # its change starts at its first.
     assert [(key, first) for key, first, _ in found] == [
@@ -1135,13 +1168,13 @@ def test_a_lane_with_too_many_new_keys_is_over_its_budget(monkeypatch):
     monkeypatch.setattr(lanes, "MAX_NEW_KEYS", 2)
     rows = [mrow(H0, "gpt-4o", "openai", 3)]
     rows += [mrow(H1, name, "", 1) for name in ("a", "b")]
-    assert len(lanes.appeared(rows, model._key, window()[0])) == 2
+    assert len(lanes.appeared(model_ramp_rows(rows), model._key, window()[0])) == 2
     rows.append(mrow(H1, "c", "", 1))
     with pytest.raises(lanes.TooManyKeys):
-        lanes.appeared(rows, model._key, window()[0])
+        lanes.appeared(model_ramp_rows(rows), model._key, window()[0])
 
     def run(query, _params):
-        return [] if "prompt_version_id" in query else rows
+        return rows if is_model_read(query) else []
 
     result = events.collect(Project(), *window(), run=run)
     states = {row["source"]: row["state"] for row in result["sources"]}

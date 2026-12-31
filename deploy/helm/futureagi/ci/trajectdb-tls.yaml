@@ -1,0 +1,9 @@
+# CI only, over examples/bundled.yaml: the bundled TrajectDB serves HTTPS with a
+# certificate of a private CA, as cert-manager writes it into one Secret.
+# hack/rendered_checks.py asserts that every client gets that CA.
+trajectdb:
+  apiKey: ci-trajectdb-tls-api-key
+  bundled:
+    tls:
+      enabled: true
+      existingSecret: trajectdb-tls

@@ -47,6 +47,7 @@ from tracer.services.simulation_recordings import (
     request_recording_memo,
 )
 from tracer.utils import feed as feed_service
+from tracer.views.feed._failures import failed_response
 from tracer.views.feed._permissions import (
     ErrorFeedLicenseRequired,
     resolve_requested_project_ids,
@@ -116,9 +117,15 @@ class FeedOverviewView(ErrorFeedLicenseRequired, APIView):
             return _recordings_unavailable_response(
                 self._gm, "overview", cluster_id, exc
             )
-        except Exception:
-            logger.exception("feed_overview_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to fetch overview")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_overview_failed",
+                "Failed to fetch overview",
+                cluster_id=cluster_id,
+            )
 
         if result is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
@@ -153,9 +160,15 @@ class FeedTracesView(ErrorFeedLicenseRequired, APIView):
             )
         except (TraceEvidenceUnavailable, RecordingLookupUnavailable) as exc:
             return _recordings_unavailable_response(self._gm, "traces", cluster_id, exc)
-        except Exception:
-            logger.exception("feed_traces_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to fetch traces")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_traces_failed",
+                "Failed to fetch traces",
+                cluster_id=cluster_id,
+            )
 
         if result is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
@@ -184,9 +197,15 @@ class FeedTrendsView(ErrorFeedLicenseRequired, APIView):
             result = feed_service.get_trends_tab(
                 cluster_id, project_ids, days=days, tz=tz
             )
-        except Exception:
-            logger.exception("feed_trends_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to fetch trends")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_trends_failed",
+                "Failed to fetch trends",
+                cluster_id=cluster_id,
+            )
 
         if result is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
@@ -236,9 +255,15 @@ class FeedSidebarView(ErrorFeedLicenseRequired, APIView):
                 "Sidebar is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
-        except Exception:
-            logger.exception("feed_sidebar_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to fetch sidebar")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_sidebar_failed",
+                "Failed to fetch sidebar",
+                cluster_id=cluster_id,
+            )
 
         if result is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
@@ -288,13 +313,16 @@ class FeedRootCauseView(ErrorFeedLicenseRequired, APIView):
                 "Root cause analysis is temporarily unavailable. Please retry.",
                 code="service_unavailable",
             )
-        except Exception:
-            logger.exception(
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
                 "feed_root_cause_failed",
+                "Failed to fetch deep analysis",
                 cluster_id=cluster_id,
                 trace_id=trace_id,
             )
-            return self._gm.bad_request("Failed to fetch deep analysis")
 
         if result is None:
             return self._gm.not_found(
@@ -332,13 +360,16 @@ class FeedDeepAnalysisView(ErrorFeedLicenseRequired, APIView):
             result = feed_service.dispatch_deep_analysis(
                 cluster_id, project_ids, trace_id=trace_id, force=force
             )
-        except Exception:
-            logger.exception(
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
                 "feed_deep_analysis_dispatch_failed",
+                "Failed to dispatch deep analysis",
                 cluster_id=cluster_id,
                 trace_id=trace_id,
             )
-            return self._gm.bad_request("Failed to dispatch deep analysis")
 
         if result is None:
             return self._gm.not_found(
@@ -366,9 +397,15 @@ class FeedRcaTraceView(ErrorFeedLicenseRequired, APIView):
 
         try:
             trace = feed_service.get_rca_trace(cluster_id, project_ids)
-        except Exception:
-            logger.exception("feed_rca_trace_failed", cluster_id=cluster_id)
-            return self._gm.bad_request("Failed to fetch RCA trace")
+        except Exception as exc:
+            return failed_response(
+                self._gm,
+                logger,
+                exc,
+                "feed_rca_trace_failed",
+                "Failed to fetch RCA trace",
+                cluster_id=cluster_id,
+            )
 
         if trace is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")

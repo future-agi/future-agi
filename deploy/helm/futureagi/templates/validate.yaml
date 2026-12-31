@@ -29,6 +29,25 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.trajectdb.mode "bundled") (not $v.trajectdb.bundled.auth.enabled) (not $v.trajectdb.existingSecret) (not $v.trajectdb.apiKey) (or $v.trajectdb.readerApiKey $v.trajectdb.adminApiKey) }}
 {{- $errors = append $errors "trajectdb.apiKey is required with trajectdb.readerApiKey or trajectdb.adminApiKey: with any key the bundled TrajectDB refuses the pods that send none" -}}
 {{- end }}
+{{- $trajectdbCa := $v.trajectdb.caCert | default dict -}}
+{{- if and $trajectdbCa.configMap $trajectdbCa.secret }}
+{{- $errors = append $errors "set trajectdb.caCert.configMap or trajectdb.caCert.secret, not both" -}}
+{{- end }}
+{{- if and (or $trajectdbCa.configMap $trajectdbCa.secret) (ne (include "futureagi.trajectdb.https" .) "true") }}
+{{- $errors = append $errors "trajectdb.caCert is set but the pods reach TrajectDB over plain HTTP: set trajectdb.external.tls=true or trajectdb.bundled.tls.enabled=true" -}}
+{{- end }}
+{{- if and (eq $v.trajectdb.mode "bundled") $v.trajectdb.bundled.tls.enabled (not (include "futureagi.trajectdb.caPath" .)) }}
+{{- $errors = append $errors "trajectdb.bundled.tls.enabled needs the CA that signed its certificate, since no public CA signs the name of an in-cluster Service: set trajectdb.bundled.tls.existingSecret with its CA under trajectdb.bundled.tls.caKey, or trajectdb.caCert, or global.caBundle" -}}
+{{- end }}
+{{- if and (eq $v.trajectdb.mode "bundled") $v.trajectdb.bundled.tls.enabled (not $v.trajectdb.bundled.auth.enabled) (not $v.trajectdb.existingSecret) (not $v.trajectdb.apiKey) (not $v.trajectdb.bundled.tls.clientAuth.enabled) }}
+{{- $errors = append $errors "trajectdb.bundled.tls.enabled requires API-key authentication (trajectdb.apiKey, trajectdb.existingSecret, or trajectdb.bundled.auth.enabled) or trajectdb.bundled.tls.clientAuth.enabled: TLS must not run unauthenticated" -}}
+{{- end }}
+{{- if and $v.trajectdb.bundled.tls.clientAuth.enabled (not $v.trajectdb.bundled.tls.enabled) }}
+{{- $errors = append $errors "trajectdb.bundled.tls.clientAuth.enabled requires trajectdb.bundled.tls.enabled" -}}
+{{- end }}
+{{- if and $v.trajectdb.bundled.tls.clientAuth.enabled (not $v.trajectdb.bundled.tls.clientAuth.existingSecret) }}
+{{- $errors = append $errors "trajectdb.bundled.tls.clientAuth.existingSecret is required when client authentication is enabled" -}}
+{{- end }}
 {{- $expectedBroadcast := list "end_users" "trace_sessions" "model_hub_promptversion" "model_hub_prompttemplate" "model_hub_promptlabel" "model_hub_column" "model_hub_dataset" "simulate_scenarios" "simulate_agent_definition" "simulate_agent_version" "simulate_run_test" "simulate_test_execution" -}}
 {{- if and $v.trajectdb.oidcHs256Secret (lt (len $v.trajectdb.oidcHs256Secret) 32) }}
 {{- $errors = append $errors "trajectdb.oidcHs256Secret must have at least 32 characters" -}}

@@ -17,12 +17,12 @@ from typing import Any
 
 from django.db.models import Q
 
+from tracer.services.public_query.scores import _keyset
+from tracer.services.public_query.service import PublicPage, _iso, cursor_scope
 from tracer.services.read_deadlines.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )
-from tracer.services.public_query.scores import _keyset
-from tracer.services.public_query.service import PublicPage, _iso, cursor_scope
 
 CURSOR_RESOURCE = "public_comments"
 DEFAULT_COMMENTS_LIMIT = 50

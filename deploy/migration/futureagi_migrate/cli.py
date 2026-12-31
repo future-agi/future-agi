@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import pathlib
+import sqlite3
 import sys
 from typing import Any
 
@@ -24,11 +25,11 @@ from .journal import (
 from .live_verify import LEVELS
 from .oss import cutover_steps, topology_plan
 from .phases import (
-    Context, DeltaReader, Refused, apply, bulk, copy, cutover, freeze, populate, preflight, smoke, verify,
+    Context, Refused, apply, bulk, copy, cutover, freeze, populate, preflight, rollback, smoke, verify,
 )
-from .postgres import Mirror, PostgresError
+from .postgres import MAX_WAL_LAG_BYTES, Mirror, PostgresError
+from .quarantine import DEFAULT_LIMIT, Quarantine
 from .reconcile import run_ladder
-from .rollback import export_reverse_delta
 from .routing import ROUTING_MAP, plan_rows
 from .schema import DEFAULT_SCHEMA_DIR
 
@@ -47,7 +48,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--state-dir", type=pathlib.Path, default=pathlib.Path("."), help="journal, lock and receipts; the same one for every phase")
     p.add_argument("--journal", type=pathlib.Path)
     p.add_argument("--lock", type=pathlib.Path)
-    p.add_argument("--break-lock", action="store_true")
+    p.add_argument("--break-lock", action="store_true", help="take over the lock of a run on another host; that of a dead process of this host needs no option, and a running one is never replaced")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="only say what the phase would do")
     mode.add_argument("--execute", action="store_true", help="the default; kept for scripts that name it")
@@ -61,8 +62,11 @@ def _parser() -> argparse.ArgumentParser:
     stores.add_argument("--schema-dir", type=pathlib.Path)
     copying = p.add_argument_group("copying")
     copying.add_argument("--batch-rows", type=int, default=2000)
+    copying.add_argument("--workers", type=int, default=4, help="project days, and other tables, that are copied at the same time; `verify` reads the target with as many (default: %(default)s)")
+    copying.add_argument("--max-quarantine-rows", type=int, default=DEFAULT_LIMIT, help="rows that cannot be copied are set aside, and named in quarantine.jsonl in the state directory; one more than this stops the run, 0 stops at the first (default: %(default)s)")
+    copying.add_argument("--skip-rebuildable-derived-metrics", action="store_true", help="leave out the 12 metric tables that the metrics worker computes from spans again; pass it to every phase from `preflight` to `rollback`")
     copying.add_argument("--retries", type=int, default=5)
-    copying.add_argument("--accept-loss", action="append", default=[], metavar="TABLE", help="do not copy this table although it has rows (repeatable; recorded in the receipts)")
+    copying.add_argument("--accept-loss", action="append", default=[], metavar="TABLE", help="do not copy this table although it has rows; with `rollback`, do not export it (repeatable; recorded in the receipts)")
     copying.add_argument("--mode", choices=("http", "bulk"), default="http", help="bulk: `backfill` converts the spans to shard files instead of inserting them")
     copying.add_argument("--bulk-out-dir", type=pathlib.Path)
     copying.add_argument("--shards", type=int, default=1)
@@ -74,7 +78,8 @@ def _parser() -> argparse.ArgumentParser:
     pg.add_argument("--mirror-status-url", default=env("TRAJECTDB_PG_MIRROR_STATUS_URL", ""), help="a pg-mirror service that already runs")
     pg.add_argument("--mirror-checkpoint", type=pathlib.Path, help="the checkpoint file of the pg-mirror service")
     pg.add_argument("--mirror-max-lag-ms", type=int, default=1000)
-    pg.add_argument("--mirror-timeout", type=float, default=3600)
+    pg.add_argument("--mirror-max-wal-lag-bytes", type=int, default=MAX_WAL_LAG_BYTES, help="how much of PostgreSQL's log may still wait when `populate` calls the mirror ready (default: %(default)s)")
+    pg.add_argument("--mirror-timeout", type=float, default=3600, help="seconds `populate` waits for the mirror, and `verify` for the mirror's own check")
     pg.add_argument("--mirror-arg", action="append", default=[], metavar="OPTION", help="one more pg-mirror argument, as --mirror-arg=--allow-private-endpoints")
     p.add_argument("--trajectdb-binary", default=env("TRAJECTDB_BINARY", "trajectdb"))
     checking = p.add_argument_group("checking")
@@ -85,7 +90,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--output", type=pathlib.Path)
     p.add_argument("--topology", choices=("standalone-compose", "distributed-compose", "self-hosted-helm"), default="standalone-compose")
     p.add_argument("--t-cut-ns", type=int, default=0, help="default: the time in the cutover receipt")
-    p.add_argument("--tables", nargs="*", default=["spans"])
+    p.add_argument("--tables", nargs="+", help="rollback: only these tables of TrajectDB; refused while another one changed since the cutover (default: all)")
     p.add_argument("command", choices=COMMANDS)
     return p
 
@@ -106,6 +111,7 @@ def _context(args: argparse.Namespace, journal: StateJournal) -> Context:
             slot=os.environ.get("TRAJECTDB_PG_SLOT", "futureagi_pg_mirror"),
             publication=os.environ.get("TRAJECTDB_PG_PUBLICATION", "futureagi_publication"),
             binary=args.trajectdb_binary, version=args.target_version, status_url=args.mirror_status_url, extra=tuple(args.mirror_arg),
+            workers=args.workers, check_timeout=args.mirror_timeout,
         )
     return Context(
         source=ClickHouseSource(args.source_url, credentials, database=args.source_database, **common) if args.source_url else None,
@@ -113,6 +119,7 @@ def _context(args: argparse.Namespace, journal: StateJournal) -> Context:
         journal=journal, schema_dir=args.schema_dir or DEFAULT_SCHEMA_DIR, mirror=mirror, skip_postgres=args.skip_postgres,
         accept_loss=tuple(args.accept_loss), batch_rows=args.batch_rows, target_version=args.target_version,
         target_data_dir=args.target_data_dir, report=lambda event: print(json.dumps(event, default=str), file=sys.stderr),
+        workers=args.workers, max_quarantine_rows=args.max_quarantine_rows, skip_rebuildable=args.skip_rebuildable_derived_metrics,
     )
 
 
@@ -123,7 +130,7 @@ def _dry_run(ctx: Context, args: argparse.Namespace) -> dict[str, Any]:
         plan, sources, _ = ctx.plan()
         out |= {
             "would_copy": {spec.source: {"to": spec.target, "rows": sources[spec.source].rows} for spec in plan.copied},
-            "from_postgres": plan.postgres, "not_copied": plan.not_copied, "problems": plan.problems,
+            "from_postgres": plan.postgres, **plan.left_out(), "problems": plan.problems,
         }
     else:
         out["steps"] = list(cutover_steps(args.topology))
@@ -161,16 +168,33 @@ def _levels(args: argparse.Namespace) -> list[str]:
     return levels
 
 
+def _look(args: argparse.Namespace, lock: MigrationLock) -> int:
+    """``status`` and ``report``: what the journal says, without the lock and
+    without a word of their own in it."""
+    try:
+        journal = StateJournal(args.journal or args.state_dir / "migration_state.sqlite", read_only=True)
+        try:
+            receipts = journal.read("SELECT name,payload,created_at FROM receipts ORDER BY created_at")
+            if args.command == "report":
+                _show({"phase": "report", "receipts": [{"name": x[0], "payload": json.loads(x[1]), "created_at": x[2]} for x in receipts]})
+                return EXIT_PASS
+            events = journal.read("SELECT phase,event,created_at FROM migration_events ORDER BY id DESC LIMIT 20")
+            # A journal of an earlier version of this tool has no such table.
+            aside = Quarantine(journal).by_table() if journal.read("SELECT 1 FROM sqlite_master WHERE name = 'quarantine'") else {}
+        finally:
+            journal.close()
+    except (sqlite3.Error, OSError, ValueError) as exc:
+        print(f"{args.command} failed: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    _show({
+        "phase": "status", "lock": lock.owner(), "receipts": {x[0]: x[2] for x in receipts}, "quarantined": aside,
+        "events": [{"phase": x[0], "event": x[1], "created_at": x[2]} for x in events],
+    })
+    return EXIT_PASS
+
+
 def _run(args: argparse.Namespace, journal: StateJournal) -> int:
     command, target = args.command, "TrajectDB v" + ".".join(map(str, version_key(args.target_version)))
-    if command == "status":
-        rows = journal.db.execute("SELECT phase,event,created_at FROM migration_events ORDER BY id DESC LIMIT 20").fetchall()
-        _show({"phase": "status", "events": [{"phase": x[0], "event": x[1], "created_at": x[2]} for x in rows]})
-        return EXIT_PASS
-    if command == "report":
-        rows = journal.db.execute("SELECT name,payload,created_at FROM receipts ORDER BY created_at").fetchall()
-        _show({"phase": "report", "receipts": [{"name": x[0], "payload": json.loads(x[1]), "created_at": x[2]} for x in rows]})
-        return EXIT_PASS
     if command == "plan":
         result = {"schema": "futureagi.migration-plan.v1", "version": __version__, "target": target, "cutoff_ts": None, "objects": plan_rows(args.target_version), "object_count": len(ROUTING_MAP), "zero_dual_write": True}
         _show(result)
@@ -190,20 +214,15 @@ def _run(args: argparse.Namespace, journal: StateJournal) -> int:
         _show(result)
         return EXIT_PASS if result["ok"] else EXIT_PREFLIGHT_FAIL
     if command == "verify":
-        found = verify(ctx, _levels(args), sample=args.sample)
+        found = verify(ctx, _levels(args), sample=args.sample, read_only=args.dry_run)
         _show({"phase": "verify", **found.as_dict()})
         return found.exit_code
     if command == "decommission":
         plan = topology_plan(args.topology)
         raise Refused(f"removing the old store is not automated. After the rollback period, take down by hand: {', '.join(plan.retired_services)}")
     if command == "rollback":
-        since = args.t_cut_ns or ctx.receipt("cutover").get("t_cut_ns", 0)
-        if ctx.target is None or not since:
-            raise Refused("rollback needs --target-url, and --t-cut-ns or the receipt of a cutover")
-        directory = args.output or args.state_dir / "rollback"
-        receipt = export_reverse_delta(DeltaReader(ctx.target), t_cut_ns=since, tables=args.tables, output_dir=directory)
-        _show({**receipt.as_dict(), "phase": "rollback", "legacy_store_written": False})
-        return EXIT_PASS if receipt.verified else EXIT_ERROR
+        _show(rollback(ctx, t_cut_ns=args.t_cut_ns, tables=args.tables, output_dir=args.output or args.state_dir / "rollback"))
+        return EXIT_PASS
     if command == "backfill" and args.mode == "bulk":
         if not args.bulk_out_dir or not args.cutoff_ts:
             raise Refused("--mode bulk needs --bulk-out-dir and --cutoff-ts")
@@ -214,7 +233,9 @@ def _run(args: argparse.Namespace, journal: StateJournal) -> int:
             "backfill": lambda: copy(ctx, "backfill"),
             "catchup": lambda: copy(ctx, "catchup"),
             "freeze": lambda: freeze(ctx, quiet_seconds=args.quiet_seconds),
-            "populate": lambda: populate(ctx, max_lag_ms=args.mirror_max_lag_ms, timeout=args.mirror_timeout),
+            "populate": lambda: populate(
+                ctx, max_lag_ms=args.mirror_max_lag_ms, max_wal_lag_bytes=args.mirror_max_wal_lag_bytes, timeout=args.mirror_timeout
+            ),
             "cutover": lambda: cutover(ctx),
             "smoke": lambda: {"phase": "smoke", **smoke(ctx)},
         }[command]()
@@ -224,11 +245,15 @@ def _run(args: argparse.Namespace, journal: StateJournal) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    args.state_dir.mkdir(parents=True, exist_ok=True)
     lock = MigrationLock(args.lock or args.state_dir / "migration.lock")
+    if args.command in ("status", "report"):  # They only look, also while another run works.
+        return _look(args, lock)
+    args.state_dir.mkdir(parents=True, exist_ok=True)
     journal = None
     try:
         lock.acquire(phase=args.command, break_lock=args.break_lock)
+        if lock.replaced:
+            print(json.dumps({"warning": "the lock of a run that is gone was replaced", **lock.replaced}), file=sys.stderr)
         journal = StateJournal(args.journal or args.state_dir / "migration_state.sqlite")
         journal.event(args.command, "started", {"dry_run": args.dry_run})
         code = _run(args, journal)
@@ -240,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
     except (AdapterError, MigrationError, PostgresError, Refused, ValueError, OSError, RuntimeError, KeyError) as exc:
         refused = isinstance(exc, Refused) or args.command == "preflight"
         if journal is not None:
-            journal.event(args.command, "refused" if refused else "failed", {"error": str(exc)[:500]})
+            journal.event(args.command, "refused" if refused else "failed", {"error": str(exc)})
         print(f"{args.command} {'refused' if refused else 'failed'}: {exc}", file=sys.stderr)
         return EXIT_PREFLIGHT_FAIL if refused else EXIT_ERROR
     finally:

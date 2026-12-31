@@ -54,8 +54,11 @@ from tracer.services.trajectdb.query_builders import (
 from tracer.services.trajectdb.query_service import TrajectDbQueryService
 from tracer.services.trajectdb.writers.adapter import span_row
 
-BINARY = os.environ.get(
-    "TRAJECTDB_BINARY", "/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb"
+BINARY = (
+    os.environ.get("TRAJECTDB_BINARY")
+    or os.environ.get("TRAJECTDB_TEST_BINARY")
+    or shutil.which("trajectdb")
+    or ""
 )
 PORT = int(os.environ.get("TRAJECTDB_CH06_PORT", "14433"))
 DATA = Path("/tmp/fagi-tdb-ch06-test")
@@ -103,6 +106,8 @@ def _free_port() -> int:
 @contextlib.contextmanager
 def _server():
     """A TrajectDB of our own; only the process started here is killed."""
+    if not BINARY:
+        pytest.skip("no trajectdb binary: set TRAJECTDB_TEST_BINARY")
     # Parallel workers would race for one port and one directory, and another
     # run may own them: never share or remove those.
     own = "PYTEST_XDIST_WORKER" in os.environ or _taken(PORT) or DATA.exists()

@@ -1,56 +1,50 @@
-"""``get_trace``'s Postgres reads are scoped to the caller's project.
+"""``get_trace`` returns a trace only in the project passed in.
 
-Both Postgres reads -- the Postgres read source, and the fallback after a
-ClickHouse miss when ClickHouse is not forced -- return the trace only in the
-project passed in. A trace held by another project raises
-``Trace.DoesNotExist``, the same as a missing trace.
+A trace held by another project raises ``Trace.DoesNotExist``, the same as a
+missing trace. TrajectDB is the only source: a trace it does not hold is
+missing, also when Postgres has a row for it.
 """
 
 from __future__ import annotations
 
 import pytest
-from django.conf import settings
 
 from tracer.models.trace import Trace
-from tracer.services.trajectdb.eval_loader import get_trace
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
+from tracer.services.trajectdb.eval_loader import EvalTelemetryReadError, get_trace
+from tracer.tests._tdb_seed import seed_trace
 
-pytestmark = [pytest.mark.unit, pytest.mark.django_db]
+pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
 
-class _MissReader:
-    """A ClickHouse reader that holds no trace row."""
+class _Reader:
+    """An open reader that holds no trace row, or cannot answer."""
 
-    def __init__(self):
+    def __init__(self, error=None):
         self.project_ids: list[str] = []
+        self.error = error
 
     def get_trace_row(self, _trace_id, *, project_id):
         self.project_ids.append(project_id)
+        if self.error is not None:
+            raise self.error
         return None
 
 
-@pytest.fixture
-def pg_source(monkeypatch):
-    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "postgres", raising=False)
-
-
-@pytest.fixture
-def ch_unforced_source(monkeypatch):
-    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "clickhouse", raising=False)
-
-
-def test_pg_source_returns_the_trace_in_its_project(pg_source, project):
+def test_returns_the_trace_in_its_project(project):
     trace = Trace.objects.create(project=project, name="t")
+    seed_trace(trace)
     got = get_trace(
         str(trace.id), select_related=("project",), project_id=str(project.id)
     )
-    assert got.id == trace.id
-    assert got.project_id == project.id
+    assert str(got.id) == str(trace.id)
+    assert str(got.project_id) == str(project.id)
+    assert got.name == "t"
 
 
-def test_pg_source_trace_in_another_project_does_not_exist(
-    pg_source, project, observe_project
-):
+def test_a_trace_in_another_project_does_not_exist(project, observe_project):
     trace = Trace.objects.create(project=project, name="t")
+    seed_trace(trace)
     with pytest.raises(Trace.DoesNotExist):
         get_trace(
             str(trace.id),
@@ -59,22 +53,21 @@ def test_pg_source_trace_in_another_project_does_not_exist(
         )
 
 
-def test_ch_miss_fallback_returns_the_trace_in_its_own_project(
-    ch_unforced_source, project
+@pytest.mark.parametrize("asked", ["own", "another"])
+def test_a_postgres_row_never_stands_in_for_a_missing_trace(
+    project, observe_project, asked
 ):
     trace = Trace.objects.create(project=project, name="t")
-    reader = _MissReader()
-    got = get_trace(str(trace.id), reader=reader, project_id=str(project.id))
-    assert reader.project_ids == [str(project.id)]  # read CH first, then PG
-    assert got.id == trace.id
-    assert got.project_id == project.id
-
-
-def test_ch_miss_fallback_trace_in_another_project_does_not_exist(
-    ch_unforced_source, project, observe_project
-):
-    trace = Trace.objects.create(project=project, name="t")
-    reader = _MissReader()
+    owner = project if asked == "own" else observe_project
+    reader = _Reader()
     with pytest.raises(Trace.DoesNotExist):
-        get_trace(str(trace.id), reader=reader, project_id=str(observe_project.id))
-    assert reader.project_ids == [str(observe_project.id)]
+        get_trace(str(trace.id), reader=reader, project_id=str(owner.id))
+    assert reader.project_ids == [str(owner.id)]
+
+
+def test_a_failed_read_is_an_error_and_not_a_missing_trace(project):
+    trace = Trace.objects.create(project=project, name="t")
+    reader = _Reader(TrajectDbConnectionError("trajectdb unavailable"))
+    with pytest.raises(EvalTelemetryReadError):
+        get_trace(str(trace.id), reader=reader, project_id=str(project.id))
+    assert reader.project_ids == [str(project.id)]

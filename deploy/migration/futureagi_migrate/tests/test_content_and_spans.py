@@ -106,7 +106,9 @@ def test_a_plan_names_every_table():
     }
     plan = make_plan(source, {**target, "metric_unit_state": table("metric_unit_state")})
     assert [spec.source for spec in plan.copied] == ["spans"]
-    assert {p.split(":")[0] for p in plan.problems} == {"saved_tags", "traces", "unheard_of", "end_users", "metric_unit_state"}
+    *problems, guidance = plan.problems
+    assert {p.split(":")[0] for p in problems} == {"saved_tags", "traces", "unheard_of", "end_users", "metric_unit_state"}
+    assert guidance.startswith("--skip-rebuildable-derived-metrics") and "metric_unit_state" in guidance
     assert plan.postgres == {"tracer_eval_logger": 1} and set(plan.not_copied) == {"spans_hourly_rollup"}
     assert "no spans table" in make_plan({}, target).problems[0]
     assert "cannot name spans" in str(make_plan(source, target, ["spans"]).problems)

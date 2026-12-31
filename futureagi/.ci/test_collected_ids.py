@@ -388,7 +388,9 @@ class RuntimeSkipRulesTest(unittest.TestCase):
                     else pair["file"],
                     pair["reason"],
                 )
-                for pair in (measured or self.without_clickhouse(self.MEASURED))["pairs"]
+                for pair in (measured or self.without_clickhouse(self.MEASURED))[
+                    "pairs"
+                ]
                 for _ in range(pair["tests"])
             ],
             runs=runs,
@@ -428,7 +430,9 @@ class RuntimeSkipRulesTest(unittest.TestCase):
             sum(pair["tests"] for pair in self.MEASURED["pairs"]),
             self.MEASURED["total"],
         )
-        error, report, _ = self.report(self.measured_rows(), files=self.measured_files())
+        error, report, _ = self.report(
+            self.measured_rows(), files=self.measured_files()
+        )
         self.assertIsNone(error)
         self.assertEqual(report["tests"], [])
         self.assertEqual(report["rule_problems"], [])

@@ -251,9 +251,7 @@ def deployment_rows(rows) -> list[dict]:
     ``observed_at`` as a UTC datetime."""
     found = []
     for row in timed_rows(rows, ("observed_at",)):
-        attributes = {
-            key: row[f"attr_{index}"] for index, key in enumerate(_SPAN_KEYS)
-        }
+        attributes = {key: row[f"attr_{index}"] for index, key in enumerate(_SPAN_KEYS)}
         if attributes["environment"] == _NO_ENVIRONMENT:
             del attributes["environment"]
         found.append(

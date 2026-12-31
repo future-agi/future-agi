@@ -19,12 +19,12 @@ from typing import Any
 from django.db.models import Max, Q
 
 from tracer.models.monitor import UserAlertMonitor, UserAlertMonitorLog
+from tracer.services.public_query.scores import _keyset
+from tracer.services.public_query.service import PublicPage, _iso, cursor_scope
 from tracer.services.read_deadlines.list_cursor import (
     decode_list_cursor,
     encode_list_cursor,
 )
-from tracer.services.public_query.scores import _keyset
-from tracer.services.public_query.service import PublicPage, _iso, cursor_scope
 
 CURSOR_RESOURCE = "public_monitors"
 DEFAULT_MONITORS_LIMIT = 50

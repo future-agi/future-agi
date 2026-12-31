@@ -53,6 +53,7 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 from tfc.temporal import temporal_activity
+from tracer.services.dataset_recordings import without_withheld_recordings
 
 MAX_BYTES = 1_000_000
 # Each preview stores up to MAX_BYTES of rows and a generated one calls a model, so
@@ -328,6 +329,13 @@ def trace_rows(request, project, source):
             read("trace_session_id", None) or read("session_id", None)
         )
         rows.append(row)
+    fields = [(row, field) for row in rows for field in ("input", "output")]
+    copied = without_withheld_recordings(
+        project.organization_id,
+        [(project.id, row["trace_id"], row[field]) for row, field in fields],
+    )
+    for (row, field), value in zip(fields, copied, strict=True):
+        row[field] = value
     return rows
 
 
@@ -384,6 +392,18 @@ def session_rows(request, project, source):
     return _session_export(project, ids)
 
 
+def _session_turn(spans, root, project):
+    from tracer.tasks.dataset import _export_span_field_value
+    from tracer.utils.media_offload import resolve_media
+
+    # Offloaded media lands in the turns as data URIs, never as tokens.
+    span = resolve_media(spans[str(root.id)], project.pk)
+    return {
+        "input": _export_span_field_value(span, "input"),
+        "output": _export_span_field_value(span, "output"),
+    }
+
+
 def _session_export(project, ids):
     """One row per session: its sent id, user, metrics and every turn, in order."""
     from tracer.services.trajectdb.end_user_dict_reader import resolve_user_ids
@@ -391,8 +411,6 @@ def _session_export(project, ids):
     from tracer.services.trajectdb.trace_session_dict_reader import (
         resolve_session_fields,
     )
-    from tracer.tasks.dataset import _export_span_field_value
-    from tracer.utils.media_offload import resolve_media
 
     project_id = str(project.id)
     with get_reader() as reader:
@@ -436,22 +454,26 @@ def _session_export(project, ids):
         }
     )
     sent = resolve_session_fields(ids, project_id=project_id)
+    exported = [root for roots in grouped.values() for root in roots]
+    turn_of = dict(
+        zip(
+            [str(root.id) for root in exported],
+            without_withheld_recordings(
+                project.organization_id,
+                [
+                    (project_id, root.trace_id, _session_turn(spans, root, project))
+                    for root in exported
+                ],
+            ),
+            strict=True,
+        )
+    )
     rows = []
     for sid in ids:
         roots = sorted(
             grouped[sid], key=lambda r: (r.start_time, str(r.trace_id), str(r.id))
         )
         user = next((str(r.end_user_id) for r in roots if r.end_user_id), None)
-        turns = []
-        for root in roots:
-            # Offloaded media lands in the turns as data URIs, never as tokens.
-            span = resolve_media(spans[str(root.id)], project.pk)
-            turns.append(
-                {
-                    "input": _export_span_field_value(span, "input"),
-                    "output": _export_span_field_value(span, "output"),
-                }
-            )
         rows.append(
             {
                 # The session id the trace sent; a session without one keeps its own.
@@ -466,7 +488,7 @@ def _session_export(project, ids):
                 ),
                 "user_id": users.get(user) if user else None,
                 "metrics": aggregates.get(sid, {}),
-                "turns": turns,
+                "turns": [turn_of[str(root.id)] for root in roots],
             }
         )
     return rows
@@ -909,6 +931,27 @@ def _trace_value(item, field):
     return item.get(field)
 
 
+def _copied_trace_values(project, items, rules):
+    """``{(span id, trace id, field): value}`` of what the mapping writes."""
+    fields = {rule["field"] for rule in rules if not rule.get("empty")} & set(
+        TRACE_FIELDS
+    )
+    asked = [(item, field) for item in items for field in sorted(fields)]
+    if not asked:
+        return {}
+    values = without_withheld_recordings(
+        project.organization_id,
+        [
+            (project.id, item["trace_id"], _trace_value(item, field))
+            for item, field in asked
+        ],
+    )
+    return {
+        (item["span_id"], item["trace_id"], field): value
+        for (item, field), value in zip(asked, values, strict=True)
+    }
+
+
 def match_rows(dataset, columns, items, data, project):
     """Which row each trace belongs to. Never a guess: a trace whose key names no
     row, or more than one, is listed as unmatched; a row with more traces than
@@ -931,6 +974,9 @@ def match_rows(dataset, columns, items, data, project):
         per_row.setdefault(found[0].id, []).append(item)
     out, superseded = [], 0
     by_id = {row.id: row for row in rows}
+    copied = _copied_trace_values(
+        project, [traces[-1] for traces in per_row.values()], mapping.values()
+    )
     for index, (row_id, traces) in enumerate(per_row.items()):
         kept = traces[-max_trials:]
         superseded += len(traces) - len(kept)
@@ -941,7 +987,7 @@ def match_rows(dataset, columns, items, data, project):
             else:
                 if rule["field"] not in TRACE_FIELDS:
                     raise ValidationError("Mapping source field not found.")
-                value = _trace_value(kept[-1], rule["field"])
+                value = copied[(kept[-1]["span_id"], kept[-1]["trace_id"], rule["field"])]
             kind = names[target].data_type
             if value is not None and not valid_value(value, kind):
                 if kind != "text":

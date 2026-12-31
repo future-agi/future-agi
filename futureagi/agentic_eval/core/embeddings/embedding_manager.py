@@ -12,7 +12,6 @@ from io import BytesIO
 
 import numpy as np
 import structlog
-from django.db import close_old_connections
 from PIL import Image
 
 from agentic_eval.core.database.tdb_vector import TrajectDBVectorDB
@@ -25,11 +24,11 @@ from tfc.telemetry import wrap_for_thread
 
 logger = structlog.get_logger(__name__)
 
-from analytics.utils import mixpanel_slack_notfy
-from model_hub.models.choices import DataTypeChoices
-from model_hub.models.develop_dataset import Cell
-from model_hub.utils.eval_input_validation import is_empty_value
-from tfc.utils.storage import (
+from analytics.utils import mixpanel_slack_notfy  # noqa: E402
+from model_hub.models.choices import DataTypeChoices  # noqa: E402
+from model_hub.models.develop_dataset import Cell  # noqa: E402
+from model_hub.utils.eval_input_validation import is_empty_value  # noqa: E402
+from tfc.utils.storage import (  # noqa: E402
     image_bytes_from_url_or_base64,
     open_image_from_url,
     upload_image_to_s3,
@@ -256,7 +255,9 @@ class EmbeddingManager:
                 params["workspace_id"] = str(workspace_id)
             sql = f"SELECT COUNT(*) FROM feedbacks WHERE {' AND '.join(where)}"
             result = self.db_client.execute_read(sql, params)
-            return result[0][0] if result else 0
+            # A count is a 64-bit integer, which TrajectDB sends as text: '0' is
+            # neither 0 nor false.
+            return int(result[0][0]) if result else 0
         except Exception as e:
             logger.warning("get_feedback_count failed", eval_id=eval_id, error=str(e))
             return 0
@@ -839,11 +840,12 @@ class EmbeddingManager:
         for key in input_keys:
             all_item_ids.update(results_dict[key].keys())
 
-        # Store items with their highest similarity
+        # Store items with their best match. ``similarity`` holds the cosine
+        # distance: the smallest is the best.
         union_items = []
 
         for item_id in all_item_ids:
-            best_similarity = -float("inf")
+            best_similarity = float("inf")
             best_item = None
 
             for key in input_keys:
@@ -851,7 +853,7 @@ class EmbeddingManager:
                     similarity = results_dict[key][item_id][-1]
                     item = results_dict[key][item_id][-2]
 
-                    if similarity > best_similarity:
+                    if similarity < best_similarity:
                         best_similarity = similarity
                         best_item = item
 
@@ -864,7 +866,7 @@ class EmbeddingManager:
                     }
                 )
 
-        # Sort by highest similarity
+        # Closest first
         union_items.sort(key=lambda x: x["similarity"])
 
         # Extract the full items for the top_k results
@@ -1134,7 +1136,8 @@ class EmbeddingManager:
             all_items = []
             for _input_key, items in results.items():
                 all_items.extend(items)
-            top_results = sorted(all_items, key=lambda x: x["similarity"], reverse=True)[:top_k]
+            # ``similarity`` holds the cosine distance: the smallest is the best.
+            top_results = sorted(all_items, key=lambda x: x["similarity"])[:top_k]
         else:
             top_results = self.get_top_union_items(results, top_k)
         end_time = datetime.now()
@@ -1165,10 +1168,11 @@ class EmbeddingManager:
             eval_id (str): The evaluation ID to associate with the new chunks.
             rag_type (str, optional): Type of RAG to use. Defaults to "normal".
             filter_by (dict, optional): Additional filters to apply. Defaults to {}.
-            top_k (int, optional): Number of top similar items to retrieve. Defaults to 100.
+            top_k (int, optional): Number of nearest chunks the cut-off is chosen from.
 
         Returns:
-            str: The new doc_id created in the same table
+            list: The ids (or, with ``metadata_data``, the metadata) of the chunks
+            most relevant to the query, the most relevant first.
         """
         if filter_by is None:
             filter_by = {}
@@ -1195,12 +1199,19 @@ class EmbeddingManager:
                     metadata_column_not_null=input_cols,
                     eval_id=eval_id,
                     top_k=top_k,
+                    with_vectors=False,
                 )
             except Exception as e:
                 traceback.print_exc()
                 logger.exception(f"Error in vector similarity search: {e}")
                 return new_doc_id
 
+            # The search answers a cosine distance, smallest for the best match;
+            # everything below keeps the highest values, so it needs a similarity.
+            similar_chunks = [
+                (*chunk[:3], 1.0 - chunk[3])
+                for chunk in sorted(similar_chunks, key=lambda chunk: chunk[3])
+            ]
             filtered_chunks = []
             # Process and filter similar chunks using knee detection for adaptive threshold
             similarities = [chunk[3] for chunk in similar_chunks]
@@ -1391,16 +1402,25 @@ class EmbeddingManager:
 
             db_client.drop_table(f"{table_name}_{i}")
 
+    @staticmethod
+    def version_mark() -> int:
+        """See ``TrajectDBVectorDB.version_mark``."""
+        return TrajectDBVectorDB.version_mark()
+
     def soft_delete_vectors(
         self,
         table_name: str,
         eval_id: str,
         organization_id: str,
         workspace_id: str | None = None,
+        *,
+        before: int | None = None,
+        since: int | None = None,
     ) -> None:
-        """Mark vectors as deleted. Waits for the mutation to settle on the
-        local replica so a re-embed (insert-after-delete) does not race the
-        soft-delete and leave the prior rows readable.
+        """Mark vectors as deleted. With ``before`` or ``since`` (a
+        ``version_mark``), only those written before it or since: a re-embed
+        removes the earlier vectors once the new ones are stored, or its own
+        when it fails.
         """
         table_rows = self.db_client.execute_read(
             "SELECT count() FROM system.tables WHERE name = {t:String}",
@@ -1419,6 +1439,8 @@ class EmbeddingManager:
             table_name,
             {"organization_id": str(organization_id), **({"workspace_id": str(workspace_id)} if workspace_id else {})},
             eval_id=str(eval_id),
+            before=before,
+            since=since,
         )
         logger.info(
             "vectors_soft_deleted",

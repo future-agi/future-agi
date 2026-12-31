@@ -28,11 +28,11 @@ from ee.agenthub.cluster_rca.agent import (
     ClusterAnalysisAgent,
     _budgeted_field,
 )
+from tracer.services.trajectdb.errors import TrajectDbError
 from tracer.services.trajectdb.span_attribute_lookups import (
     TraceAttribute,
     TraceAttributesUnavailable,
 )
-from tracer.services.trajectdb.errors import TrajectDbError
 
 TRACE_UUID = "11111111-1111-1111-1111-111111111111"
 

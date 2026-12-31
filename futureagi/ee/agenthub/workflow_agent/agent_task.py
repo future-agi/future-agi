@@ -1,15 +1,22 @@
 import json
 import time
-import uuid
 import traceback
+import uuid
 
+from agentic_eval.core.database.tdb_vector import bounded_vector_search
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
 from agentic_eval.core.llm.llm import LLM
-from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core.utils.functions import camel_or_snake_to_normal
-
+from agentic_eval.core.utils.model_config import ModelConfigs
 from tracer.services.trajectdb.client import get_trajectdb_client
 from tracer.services.trajectdb.params import identifier
+
+from .prompts import (
+    EXPLANATION_PROMPT,
+    EXTRACTING_VALUE_FROM_CHAT_PROMPT,
+    PARSE_DISTRIBUTION_PROMPT,
+    PARSE_FILTER_PROMPT,
+)
 
 
 class _WorkflowVectorStore:
@@ -48,7 +55,9 @@ class _WorkflowVectorStore:
         clauses = ["is_deleted = 0"]
         params = {}
         for i, (key, value) in enumerate(filters.items()):
-            clauses.append(f"JSONExtractString(metadata_json, '{key}') = {{value{i}:String}}")
+            clauses.append(
+                f"JSONExtractString(metadata_json, '{key}') = {{value{i}:String}}"
+            )
             params[f"key{i}"] = key
             params[f"value{i}"] = str(value)
         result = self.client.query(
@@ -58,39 +67,76 @@ class _WorkflowVectorStore:
         return self._decode(result)
 
     def upsert_vector(self, table_name, eval_id, vector, metadata, unique_keys, **_):
-        old = self._matching(table_name, {key: metadata[key] for key in unique_keys if key in metadata})
+        old = self._matching(
+            table_name, {key: metadata[key] for key in unique_keys if key in metadata}
+        )
         if old:
-            self.client.insert_rows(table_name, [{**row, "embedding": None, "_version": self._next_version(), "is_deleted": 1} for row in old])
-        self.client.insert_rows(table_name, [{
-            "id": str(uuid.uuid4()), "embedding": [float(v) for v in vector],
-            "metadata_json": json.dumps(dict(metadata), ensure_ascii=False, separators=(",", ":")),
-            "_version": self._next_version(), "is_deleted": 0,
-        }])
+            self.client.insert_rows(
+                table_name,
+                [
+                    {
+                        **row,
+                        "embedding": None,
+                        "_version": self._next_version(),
+                        "is_deleted": 1,
+                    }
+                    for row in old
+                ],
+            )
+        self.client.insert_rows(
+            table_name,
+            [
+                {
+                    "id": str(uuid.uuid4()),
+                    "embedding": [float(v) for v in vector],
+                    "metadata_json": json.dumps(
+                        dict(metadata), ensure_ascii=False, separators=(",", ":")
+                    ),
+                    "_version": self._next_version(),
+                    "is_deleted": 0,
+                }
+            ],
+        )
 
-    def vector_similarity_search(self, table_name, query_vector, filter_by=None, top_k=5, **_):
+    def vector_similarity_search(
+        self, table_name, query_vector, filter_by=None, top_k=5, **_
+    ):
         filters = filter_by or {}
         clauses = ["is_deleted = 0", "embedding IS NOT NULL"]
-        params = {"query_vector": [float(v) for v in query_vector], "limit": int(top_k)}
+        params = {"query_vector": [float(v) for v in query_vector]}
         for i, (key, value) in enumerate(filters.items()):
-            clauses.append(f"JSONExtractString(metadata_json, '{key}') = {{value{i}:String}}")
+            clauses.append(
+                f"JSONExtractString(metadata_json, '{key}') = {{value{i}:String}}"
+            )
             params[f"key{i}"] = key
             params[f"value{i}"] = str(value)
-        result = self.client.query(
-            f"SELECT id, embedding, metadata_json, cosineDistance(embedding, {{query_vector:Array(Float32)}}) AS distance FROM {identifier(table_name)} WHERE {' AND '.join(clauses)} ORDER BY distance LIMIT {{limit:UInt32}}",
-            params,
+        table = identifier(table_name)
+        rows = bounded_vector_search(
+            lambda sql, bound: self.client.query(sql, bound).rows,
+            table_name=table,
+            key="id",
+            query_vector=query_vector,
+            scope=" AND ".join(clauses),
+            params=params,
+            top_k=top_k,
+            select=(
+                "SELECT id, embedding, metadata_json, cosineDistance(embedding, "
+                "{query_vector:Array(Float32)}) AS distance "
+                f"FROM {table} WHERE {' AND '.join(clauses)}"
+            ),
         )
-        return [(str(row[0]), row[1] or [], self._meta({"metadata_json": row[2]}), float(row[3])) for row in result.rows]
+        return [
+            (
+                str(row[0]),
+                row[1] or [],
+                self._meta({"metadata_json": row[2]}),
+                float(row[3]),
+            )
+            for row in rows
+        ]
 
     def execute_read(self, sql, params=None):
         return self.client.query(sql, params).rows
-
-
-from .prompts import (
-    EXPLANATION_PROMPT,
-    EXTRACTING_VALUE_FROM_CHAT_PROMPT,
-    PARSE_DISTRIBUTION_PROMPT,
-    PARSE_FILTER_PROMPT,
-)
 
 
 class AgentTask:

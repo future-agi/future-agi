@@ -52,7 +52,7 @@ def field(**kwargs):
         "value_bool": 0,
         "value_number": None,
         "value_text": None,
-        "is_deleted": 0,
+        "row_deleted": 0,
         **kwargs,
     }
 
@@ -193,7 +193,7 @@ def test_configs_preserve_order_visibility_without_mutation_and_drop_unavailable
             "no_value",
             "invalid_probability",
         ),
-        ({"is_deleted": 1}, "no_value", "deleted"),
+        ({"row_deleted": 1}, "no_value", "deleted"),
         ({"value_bool": None}, "no_value", "attribute_absent"),
     ],
 )

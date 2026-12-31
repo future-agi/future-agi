@@ -323,6 +323,8 @@ func TestLegacyCostDoesNotInjectProvenance(t *testing.T) {
 				t.Fatal(err)
 			}
 			attrs := rows[0]["attrs_string"].(map[string]string)
+			delete(attrs, RootMark) // every span has the marks, which no reader shows
+			delete(attrs, TagsMark)
 			if len(attrs) != 1 || attrs["fi.span.kind"] != kind {
 				t.Fatalf("legacy attributes changed: %#v", attrs)
 			}

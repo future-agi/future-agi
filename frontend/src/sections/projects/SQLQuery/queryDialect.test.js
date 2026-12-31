@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   dialectLabel,
   isStandaloneAtql,
+  isUnfinishedQuery,
   normalizeDialect,
+  readsWholeTraces,
   showTreeQuery,
 } from "./queryDialect";
 import { ATQL_TEMPLATES, examplesFor, INITIAL_ATQL } from "./atqlTemplates";
@@ -58,6 +60,42 @@ describe("query dialect", () => {
   ])("never turns the cell value %s into query text", (value) => {
     expect(showTreeQuery(value)).toBeNull();
   });
+
+  it.each([
+    "",
+    "-- only a note",
+    "SELECT",
+    "SELECT model",
+    "SELECT model,",
+    "SELECT count( FROM spans",
+    "SELECT model FROM",
+    "SELECT model FROM spans WHERE",
+    "SELECT model FROM spans WHERE status =",
+    "SELECT model FROM spans WHERE status = 'O",
+    "SELECT s. FROM spans AS s WHERE s.",
+    "SELECT model FROM spans WHERE attrs_string['a'",
+    "SELECT model FROM spans WHERE TRAJECTORY",
+  ])("knows a query that is still being typed: %s", (text) => {
+    expect(isUnfinishedQuery(text)).toBe(true);
+  });
+  it.each([
+    INITIAL_ATQL,
+    "SELECT * FROM spans",
+    "SELECT modle FROM spans -- a note",
+    "SELECT count(*) FROM spans WHERE name = '(' ORDER BY 1 DESC;",
+    ...ATQL_TEMPLATES.map(({ sql }) => sql).filter((sql) =>
+      sql.startsWith("SELECT"),
+    ),
+  ])("lets the server judge a whole query: %s", (text) => {
+    expect(isUnfinishedQuery(text)).toBe(false);
+  });
+
+  it("knows the commands that read past the time window", () => {
+    expect(readsWholeTraces("-- a\nshow tree 'x'")).toBe(true);
+    expect(readsWholeTraces("DIFF TRAJECTORIES 'a' VS 'b'")).toBe(true);
+    expect(readsWholeTraces("CLUSTER FAILURES K = 5")).toBe(false);
+    expect(readsWholeTraces("")).toBe(false);
+  });
 });
 
 describe("ATQL templates", () => {
@@ -66,16 +104,11 @@ describe("ATQL templates", () => {
   );
 
   it("offers four SELECT queries and one of each standalone command", () => {
-    expect(ATQL_TEMPLATES).toHaveLength(8);
-    expect(new Set(ATQL_TEMPLATES.map(({ id }) => id)).size).toBe(8);
+    expect(ATQL_TEMPLATES).toHaveLength(7);
+    expect(new Set(ATQL_TEMPLATES.map(({ id }) => id)).size).toBe(7);
     expect(
       standalone.map(({ sql }) => sql.split(" ").slice(0, 2).join(" ")),
-    ).toEqual([
-      "SHOW TREE",
-      "DIFF TRAJECTORIES",
-      "CLUSTER FAILURES",
-      "ANALYZE VOICE",
-    ]);
+    ).toEqual(["SHOW TREE", "DIFF TRAJECTORIES", "CLUSTER FAILURES"]);
     const selects = ATQL_TEMPLATES.map(({ sql }) => sql).join("\n");
     for (const predicate of [
       "WHERE TRAJECTORY '",

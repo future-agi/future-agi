@@ -2457,6 +2457,12 @@ wins over the plain variable.
     text = "How long the app waits for a statement whose caller names no limit (0.1 to 600), and for a connection (0.1 to 60). The server stops a query after 30 seconds of its own."
 
     [[part.section.row]]
+    keys = ["TRAJECTDB_MAX_QUERY_MEMORY_MB"]
+    default = "`512`"
+    setups = ["S", "D", "H"]
+    text = "Per-query memory cap passed to the bundled TrajectDB server (`--max-query-memory-mb`, in MiB). On v1.14.2 this is per query, not a global server limit, so 512 MiB does not bound concurrent readers. Use 2–4 GiB host RAM only for small single-user/dev stores; multi-reader stores with 500k–2M+ spans need 16–32 GiB RAM headroom. TrajectDB v1.14.16 is expected to add `--max-total-query-memory-mb`. Helm: `trajectdb.bundled.maxQueryMemoryMb`."
+
+    [[part.section.row]]
     keys = ["TRAJECTDB_POOL_SIZE"]
     default = "`16`"
     setups = ["S", "D", "H"]

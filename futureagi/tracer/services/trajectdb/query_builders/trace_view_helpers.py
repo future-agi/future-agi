@@ -8,7 +8,8 @@ What was measured on 1.14.2 with 60,000 spans, and is kept to here:
 
 * A read of ``attributes['key']`` or of a narrow column takes 0.02 s. One that
   touches ``parent_span_id``, an added column, ``lowerUTF8`` or ``toTypeName``
-  takes 0.4 s with an ``ORDER BY`` and a ``LIMIT``, and 2 s without.
+  takes 0.4 s with an ``ORDER BY`` and a ``LIMIT``, and 2 s without. So the
+  roots are read by the mark the writers leave (``filters.root_arms``).
 * ``attrs_number['key']`` also returns text. The type a sender used is
   ``toTypeName(attributes['key'])``; it is tested in an outer select, on the
   rows the cheap comparison left.
@@ -24,7 +25,7 @@ import math
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, NamedTuple, NotRequired, TypedDict, cast
 from uuid import UUID
@@ -57,13 +58,20 @@ from tracer.services.trajectdb.query_builders.evals import (
 from tracer.services.trajectdb.query_builders.filters import (
     FilterTranslationError as UnsupportedFilterShapeError,
 )
-from tracer.services.trajectdb.query_builders.filters import normalize_filter_op
+from tracer.services.trajectdb.query_builders.filters import (
+    is_large_number,
+    large_number_sql,
+    normalize_filter_op,
+    root_arms,
+    union_sql,
+)
 from tracer.services.trajectdb.query_builders.skill_runtime import SkillLoadSource
 from tracer.services.trajectdb.query_builders.trace_skills import (
     SkillTraceFilter,
     is_skill_filter,
     validate_skill_filter_groups,
 )
+from tracer.services.trajectdb.query_builders.trace_usage import trace_totals_sql
 from tracer.services.trajectdb.query_service import TrajectDbQueryService
 from tracer.services.trajectdb.skill_bounds import SkillEvidenceWindow
 from tracer.services.trajectdb.span_reader import (
@@ -82,6 +90,7 @@ from tracer.services.trajectdb.trace_detail_reads import (
     MAX_TRACE_DETAIL_EVAL_CONFIGS,
     TRACE_DETAIL_DEADLINE_MS,
     TraceDetailNotFound,
+    UnstampedScores,
     _loop_breaks,
     read_saved_tags,
     read_trace_detail,
@@ -290,11 +299,11 @@ class TraceViewQueryService(TrajectDbQueryService):
             if conversation
             else f"({kind} IS NULL OR {kind} != 'conversation')"
         )
+        scope = f"project_id = {{project_id:String}} AND is_deleted = 0 {recent}AND {wanted}"
+        arms = [f"{scope} AND {arm}" for arm in root_arms(scope)]
         return bool(
             self.run(
-                "SELECT span_id FROM spans WHERE project_id = {project_id:String} "  # noqa: S608
-                f"AND is_deleted = 0 {recent}AND {wanted} "
-                "AND parent_span_id IS NULL LIMIT 1",
+                union_sql("span_id", arms, "LIMIT 1"),
                 params,
                 timeout_ms=timeout_ms,
             ).data
@@ -426,10 +435,14 @@ _ORDER_SQL = {
     "less_than": "<",
     "less_than_or_equal": "<=",
 }
-# ``toTypeName`` of an attribute, by the type the filter names.
+# ``toTypeName`` of an attribute, by the type the filter names. The server gives
+# a whole number the smallest type that holds it, also when ``3.0`` was sent.
 _STORED_TYPES = {
     "text": "('String')",
-    "number": "('Float64', 'Int64', 'UInt64')",
+    "number": (
+        "('Float32', 'Float64', 'Int8', 'Int16', 'Int32', 'Int64', "
+        "'UInt8', 'UInt16', 'UInt32', 'UInt64')"
+    ),
     "boolean": "('Bool')",
 }
 
@@ -497,9 +510,30 @@ _USAGE_SQL = {
     "completion_tokens": "output_tokens",
 }
 _USAGE_OF_EXPRESSION = {sql: name for name, sql in _USAGE_SQL.items()}
+# A span whose usage counts elsewhere has a known price, of nothing.
+_COUNTED_SQL = (
+    "(attributes['fi.usage.contribution'] IS NULL "
+    "OR attributes['fi.usage.contribution'] != 'none')"
+)
+_UNPRICED_SQL = f"(attributes['fi.cost.kind'] = 'unknown' AND {_COUNTED_SQL})"
+_PRICED_SQL = (
+    "(attributes['fi.cost.kind'] IS NULL OR attributes['fi.cost.kind'] != 'unknown' "
+    "OR attributes['fi.usage.contribution'] = 'none')"
+)
+# A total sent without its input and output is stored as 0; the span shows the
+# one its sender gave (``span_reader._total_tokens``).
+_REPORTED_TOTAL_SQL = "attributes['gen_ai.usage.total_tokens']"
+_STORED_TOTAL_SQL = (
+    f"(total_tokens > 0 OR {_REPORTED_TOTAL_SQL} IS NULL "
+    f"OR {_REPORTED_TOTAL_SQL} <= 0 OR attributes['fi.usage.contribution'] = 'none')"
+)
 # What a trace list can be sorted by, as SQL over its root.
 _ROOT_SORTS = {
     **_USAGE_SQL,
+    "total_tokens": (
+        f"if(total_tokens = 0 AND {_COUNTED_SQL} AND {_REPORTED_TOTAL_SQL} > 0, "
+        f"toFloat64({_REPORTED_TOTAL_SQL}), total_tokens)"
+    ),
     "created_at": "start_ns",
     "start_time": "start_ns",
     "latency": "duration_ms",
@@ -549,6 +583,46 @@ class _Leaf:
     absent: bool = False
 
 
+class _TraceSet(str):
+    """The test whether a row's trace is, or with ``negate`` is not, one that
+    ``relation`` selects. As text it is that test; next to a relation of rows
+    the set is joined, since ``IN`` there walks the set for every row."""
+
+    columns: str
+    relation: str
+    negate: bool
+
+    @classmethod
+    def of(cls, columns: str, relation: str, *, negate: bool = False) -> _TraceSet:
+        key = f"({columns})" if "," in columns else columns
+        made = cls(f"{key} {'NOT IN' if negate else 'IN'} ({relation})")
+        made.columns, made.relation, made.negate = columns, relation, negate
+        return made
+
+
+def _kept_rows(rows: str, names: str, members: Iterable[str]) -> str:
+    """``names`` of ``rows``, a statement, that meet every one of ``members``."""
+    joins, tests = "", []
+    for number, member in enumerate(members):
+        if not isinstance(member, _TraceSet):
+            tests.append(member)
+            continue
+        columns = member.columns.split(", ")
+        keys = ", ".join(f"{name} AS of_{name}" for name in columns)
+        same = " AND ".join(
+            f"set_{number}.of_{name} = listed.{name}" for name in columns
+        )
+        joins += (
+            f" {'LEFT ANTI' if member.negate else 'INNER'} JOIN "  # noqa: S608
+            f"(SELECT {keys} FROM ({member.relation}) AS every_{number} "
+            f"GROUP BY {', '.join(f'of_{name}' for name in columns)}) "
+            f"AS set_{number} ON {same}"
+        )
+    shown = ", ".join(f"listed.{name} AS {name}" for name in names.split(", "))
+    where = f" WHERE {_all(tests)}" if tests else ""
+    return f"SELECT {shown} FROM ({rows}) AS listed{joins}{where}"  # noqa: S608
+
+
 def _finite(value: Any) -> float:
     if isinstance(value, bool):
         raise UnsupportedFilterShapeError("number values must be finite numbers")
@@ -575,6 +649,17 @@ def _text(value: Any) -> str:
     return value
 
 
+_NUMBER_TEXT = re.compile(r"[-+0-9.e]*", re.IGNORECASE)
+
+
+def _in_a_scalar(text: str) -> bool:
+    """Whether the text of a number or of a yes or no can hold this one. The
+    server compares those as text too."""
+    return bool(_NUMBER_TEXT.fullmatch(text)) or any(
+        text.lower() in word for word in ("true", "false", "nan", "inf", "-inf")
+    )
+
+
 _COERCE: dict[str, tuple[Callable[[Any], Any], str]] = {
     "text": (_text, "String"),
     "number": (_finite, "Float64"),
@@ -596,6 +681,47 @@ def _operands(op: str, raw: Any, kind: str) -> list[Any]:
     return [coerce(value) for value in values]
 
 
+# A bare column or attribute. ``ILIKE`` keeps the read of one columnar, where
+# ``lowerUTF8`` around it reads every span whole (4 ms against 5 s).
+_BARE = re.compile(r"\w+|attributes\[[^\[\]]*\]")
+# More patterns than this in one test are compared as a list instead.
+_MAX_PATTERNS = 16
+
+
+def _number_sql(value: float, bind: _Bind) -> str:
+    if is_large_number(value):
+        return large_number_sql(value, lambda part: bind(part, "Float64"))
+    return bind(value, "Float64")
+
+
+def _numbers_sql(values: Sequence[float], bind: _Bind) -> str:
+    if not any(map(is_large_number, values)):
+        return bind.many(values, "Float64")
+    return f"[{', '.join(_number_sql(value, bind) for value in values)}]"
+
+
+def _pattern(op: str, value: str) -> str:
+    """The ``ILIKE`` pattern of a text: its own ``%`` and ``_`` stay plain."""
+    for special in ("\\", "%", "_"):
+        value = value.replace(special, "\\" + special)
+    before = "%" if op in {"contains", "not_contains", "ends_with"} else ""
+    after = "%" if op in {"contains", "not_contains", "starts_with"} else ""
+    return f"{before}{value}{after}"
+
+
+def _folded_sql(
+    expression: str, op: str, values: Sequence[str], bind: _Bind
+) -> str | None:
+    """A text test without case on a bare expression, ``None`` when it needs
+    the slower form."""
+    if not _BARE.fullmatch(expression) or len(values) > _MAX_PATTERNS:
+        return None
+    negative = op in _NEGATIVE_OPS
+    word, joint = ("NOT ILIKE", " AND ") if negative else ("ILIKE", " OR ")
+    tests = [f"{expression} {word} {bind(_pattern(op, value))}" for value in values]
+    return tests[0] if len(tests) == 1 else f"({joint.join(tests)})"
+
+
 def _compare(
     expression: str, op: str, raw: Any, kind: str, bind: _Bind, *, fold: bool = True
 ) -> str:
@@ -603,9 +729,21 @@ def _compare(
     included: a row without the value is not a row with another value."""
     values = _operands(op, raw, kind)
     _, bound = _COERCE[kind]
+    if kind == "number":
+
+        def one(value: Any) -> str:
+            return _number_sql(value, bind)
+
+    else:
+
+        def one(value: Any) -> str:
+            return bind(value, bound)
+
     if op in {"contains", "not_contains", "starts_with", "ends_with"}:
         if kind != "text":
             raise UnsupportedFilterShapeError("text operation requires text")
+        if fold and (folded := _folded_sql(expression, op, values, bind)):
+            return folded
         needle = bind(values[0].lower() if fold else values[0])
         text = f"lowerUTF8({expression})" if fold else expression
         if op == "starts_with":
@@ -615,7 +753,7 @@ def _compare(
         found = f"positionUTF8({text}, {needle})"
         return f"{found} = 0" if op == "not_contains" else f"{found} > 0"
     if op in {"between", "not_between"}:
-        low, high = bind(values[0], bound), bind(values[1], bound)
+        low, high = one(values[0]), one(values[1])
         if op == "between":
             return f"({expression} >= {low} AND {expression} <= {high})"
         return f"({expression} < {low} OR {expression} > {high})"
@@ -624,15 +762,22 @@ def _compare(
             lowered = [value.lower() for value in values]
             # Digits and most ids have no case: leave the read on its fast path.
             cased = any(value != value.upper() for value in lowered)
+            if cased and (folded := _folded_sql(expression, op, values, bind)):
+                return folded
             values = lowered if cased else values
             expression = f"lowerUTF8({expression})" if cased else expression
         if op in {"in", "not_in"}:
             word = "NOT IN" if op == "not_in" else "IN"
-            return f"{expression} {word} {bind.many(values, bound)}"
+            listed = (
+                _numbers_sql(values, bind)
+                if kind == "number"
+                else bind.many(values, bound)
+            )
+            return f"{expression} {word} {listed}"
         sign = "!=" if op == "not_equals" else "="
-        return f"{expression} {sign} {bind(values[0], bound)}"
+        return f"{expression} {sign} {one(values[0])}"
     if op in _ORDER_SQL:
-        return f"{expression} {_ORDER_SQL[op]} {bind(values[0], bound)}"
+        return f"{expression} {_ORDER_SQL[op]} {one(values[0])}"
     raise UnsupportedFilterShapeError(f"unsupported operation {op!r}")
 
 
@@ -662,6 +807,20 @@ def _json_scalar_equals(item: str, value: Any, bind: _Bind) -> str:
     if isinstance(value, str) and value:
         return f"(JSONType({item}) = 'String' AND {_json_item_text(item)} = {bind(value)})"
     raise UnsupportedFilterShapeError("a JSON filter needs non-empty scalar values")
+
+
+def _tag_names_sql(tags: str, values: Sequence[Any], bind: _Bind) -> str:
+    """A fast test that every tag list with one of ``values`` meets: its text
+    has the name in quotes. ``""`` when JSON can spell a value in several ways."""
+    if not all(isinstance(v, str) and _PLAIN_TAG.fullmatch(v) for v in values):
+        return ""
+    patterns = [bind(_pattern("contains", f'"{value}"')) for value in values]
+    tests = [f"{tags} LIKE {pattern}" for pattern in patterns]
+    return f"({' OR '.join(tests)})"
+
+
+# Letters, digits and signs no JSON writer escapes.
+_PLAIN_TAG = re.compile(r"[A-Za-z0-9 _.:,;=+*#@!?()\[\]{}|~^$%-]+")
 
 
 def _tag_match(tags: str, values: Sequence[Any], bind: _Bind) -> str:
@@ -739,6 +898,35 @@ def _public_status(expression: str) -> str:
     )
 
 
+def _call_link_sql() -> str:
+    """The simulation call a span names, in each place a writer leaves it: an
+    attribute, the metadata (text in ``attributes``), and an object the collector
+    was sent (in ``attributes_extra``). In the order the views read it."""
+    from tracer.services.simulation_recordings import SIMULATOR_CALL_EXECUTION_KEYS
+
+    keys = list(map(text_literal, SIMULATOR_CALL_EXECUTION_KEYS))
+    metadata = f"ifNull(toString({_attr('metadata')}), '')"
+    places = [
+        *map(_attr_text, SIMULATOR_CALL_EXECUTION_KEYS),
+        *(f"nullIf(JSONExtractString({metadata}, {key}), '')" for key in keys),
+        *(
+            f"nullIf(JSONExtractString(attributes_extra, 'metadata', {key}), '')"
+            for key in keys
+        ),
+        *(
+            f"nullIf(JSONExtractString({source}'fi', 'simulator', {key}), '')"
+            for source in (
+                "attributes_extra, ",
+                f"{metadata}, ",
+                "attributes_extra, 'metadata', ",
+            )
+            for key in ("'call_execution_id'", "'callExecutionId'")
+        ),
+    ]
+    return f"coalesce({', '.join(places)})"
+
+
+_CALL_LINK_SQL = _call_link_sql()
 _RETELL = f"{_VOICE_PROVIDER_SQL} = 'retell'"
 _VAPI = f"{_VOICE_PROVIDER_SQL} = 'vapi'"
 _ELEVEN_LABS = f"{_VOICE_PROVIDER_SQL} = 'eleven_labs'"
@@ -747,6 +935,8 @@ _TWILIO = f"{_VOICE_PROVIDER_SQL} = 'twilio'"
 _STORED_REASON = _attr_text("ended_reason")
 _TALK_RATIO = _attr_number("call.talk_ratio")
 _AGENT_SHARE = f"{_TALK_RATIO} / ({_TALK_RATIO} + 1) * 100"
+
+_CALL_LINK_COLUMNS = frozenset({"call_execution_id", "fi.simulator.call_execution_id"})
 
 # What the call list shows of a call's root, computed from the same payload.
 VOICE_TEXT_METRICS = {
@@ -759,7 +949,7 @@ VOICE_TEXT_METRICS = {
     ),
     "call_id": (
         f"multiIf(NOT {_HAS_RAW_LOG_SQL}, "
-        "nullIf(JSONExtractString(attributes_extra, 'metadata', 'call_execution_id'), ''), "
+        f"{_CALL_LINK_SQL}, "
         f"{_RETELL} OR {_BLAND}, {_raw_text('call_id')}, "
         f"{_ELEVEN_LABS}, {_raw_text('conversation_id')}, "
         f"{_TWILIO}, {_raw_text('sid')}, {_raw_text('id')})"
@@ -841,13 +1031,19 @@ def _prompt_metrics() -> dict[str, str]:
         "fi.prompt.version",
         "prompt_template_version",
         "langfuse.observation.prompt.version",
-        "prompt_version",
     )
+    # ``prompt_version`` is a column of ``spans`` too, the id of a linked prompt.
+    # The Python writer keeps the sender's own value of that name among the
+    # overflow, the collector where every attribute is.
+    sent_version = "nullIf(JSONExtractString(attributes_extra, 'prompt_version'), '')"
+    version_texts = [
+        *map(_attr_text, dict.fromkeys(versions)),
+        sent_version,
+        _attr_text("prompt_version"),
+    ]
     return {
         "prompt_name": f"coalesce({', '.join(map(_attr_text, dict.fromkeys(names)))})",
-        "prompt_version": (
-            f"coalesce({', '.join(map(_attr_text, dict.fromkeys(versions)))})"
-        ),
+        "prompt_version": f"coalesce({', '.join(version_texts)})",
     }
 
 
@@ -1106,6 +1302,38 @@ def _score_parts_sql(op: str, raw: Any, bind: _Bind) -> str:
     return f"({' AND '.join(tests)})" if tests else "1 = 1"
 
 
+# A start no span has: a read from here on reads nothing.
+_NEVER_NS = 9_000_000_000_000_000_000
+# More projects than this and an unstamped score is not looked up.
+_MAX_ORGANIZATION_PROJECTS = 5_000
+
+
+def unstamped_score_scope(project_ids: Iterable[Any]) -> UnstampedScores | None:
+    """The scope for the projects a request may read, ``None`` when they are not
+    of one organization: then a score that names no project is not shown."""
+    from tracer.models.project import Project
+
+    wanted = _ids(project_ids)
+    projects = Project.no_workspace_objects.filter(deleted=False)
+    organizations = {
+        str(value)
+        for value in projects.filter(id__in=wanted).values_list(
+            "organization_id", flat=True
+        )
+        if value
+    }
+    if len(organizations) != 1:
+        return None
+    (organization_id,) = organizations
+    # Also the deleted ones: their spans can still be there.
+    every = Project._base_manager.filter(organization_id=organization_id)
+    ids = every.values_list("id", flat=True)[: _MAX_ORGANIZATION_PROJECTS + 1]
+    held = tuple(str(value) for value in ids)
+    if len(held) > _MAX_ORGANIZATION_PROJECTS or not set(wanted) <= set(held):
+        return None
+    return UnstampedScores(organization_id, held)
+
+
 # -- the filter compiler ---------------------------------------------------------------
 
 _USER_COLUMNS = {
@@ -1163,7 +1391,7 @@ class ViewFilterCompiler:
 
     def _in_traces(self, relation: str, *, negate: bool = False) -> str:
         """``relation`` selects ``_trace_columns`` that are never NULL."""
-        return f"{self._trace_key} {'NOT IN' if negate else 'IN'} ({relation})"
+        return _TraceSet.of(self._trace_columns, relation, negate=negate)
 
     def _spans(self, where: str) -> str:
         """The traces with a live span that matches, near the request window."""
@@ -1277,11 +1505,21 @@ class ViewFilterCompiler:
                 value = value if column == "environment" else stored
                 test = _compare(value, op, raw, "text", self.bind, fold=False)
             return _Leaf(test, self._scope(root=False))
-        if column in VOICE_TEXT_METRICS or column in VOICE_NUMBER_METRICS:
-            text = column in VOICE_TEXT_METRICS
+        # On the call list the simulation call has a provider's payload or not.
+        linked = column in _CALL_LINK_COLUMNS and isinstance(
+            self.builder, VoiceViewListBuilder
+        )
+        if linked or column in VOICE_TEXT_METRICS or column in VOICE_NUMBER_METRICS:
+            text = linked or column in VOICE_TEXT_METRICS
             self._require_type(filter_type, "text" if text else "number")
-            value = VOICE_TEXT_METRICS.get(column) or VOICE_NUMBER_METRICS[column]
-            call = f"{_TYPE_SQL} = 'conversation' AND parent_span_id IS NULL"
+            value = (
+                _CALL_LINK_SQL
+                if linked
+                else VOICE_TEXT_METRICS.get(column) or VOICE_NUMBER_METRICS[column]
+            )
+            call = f"{_TYPE_SQL} = 'conversation'"
+            if not self.trace_grain:  # A trace list reads roots only.
+                call += " AND parent_span_id IS NULL"
             test = self._nullable(value, op, raw, "text" if text else "number")
             return _Leaf(f"({call} AND {test})", self._scope(root=True))
         prompts = _prompt_metrics()
@@ -1332,15 +1570,22 @@ class ViewFilterCompiler:
             blank = f"{value} IS NULL"
             if kind == "text":
                 blank = f"ifNull({value}, '') IN ('', '{NIL_UUID}')"
-            elif usage == "cost":
-                blank = f"ifNull({_attr('fi.cost.kind')}, '') = 'unknown'"
             test = blank if op == "is_null" else f"NOT ({blank})"
+            if usage == "cost":
+                test = _UNPRICED_SQL if op == "is_null" else _PRICED_SQL
             return _Leaf(test, self._scope(root=root))
         # A trace's own id lists can be long, and their ids have no case.
         fold = column not in {"trace_id", "span_id", "id", "project_id"}
         test = _compare(value, op, raw, kind, self.bind, fold=fold)
         if usage == "cost":
-            test = f"({test} AND ifNull({_attr('fi.cost.kind')}, '') != 'unknown')"
+            test = f"({test} AND {_PRICED_SQL})"
+        elif usage == "total_tokens":
+            reported = _compare(_REPORTED_TOTAL_SQL, op, raw, kind, self.bind)
+            test = (
+                f"(({test} AND {_STORED_TOTAL_SQL}) "
+                f"OR (total_tokens = 0 AND {_REPORTED_TOTAL_SQL} > 0 "
+                f"AND {_COUNTED_SQL} AND {reported}))"
+            )
         return _Leaf(test, self._scope(root=root))
 
     def _usage_total(self, usage: str, op: str, raw: Any) -> str:
@@ -1358,7 +1603,10 @@ class ViewFilterCompiler:
     def _attribute(
         self, key: str, filter_type: str, op: str, raw: Any, types: Any
     ) -> _Leaf:
-        from tracer.utils.skill_files_read import RESERVED_KEY_MESSAGE, reserved_value_key
+        from tracer.utils.skill_files_read import (
+            RESERVED_KEY_MESSAGE,
+            reserved_value_key,
+        )
 
         if reserved_value_key(key):
             raise UnsupportedFilterShapeError(RESERVED_KEY_MESSAGE)
@@ -1394,10 +1642,13 @@ class ViewFilterCompiler:
     def _typed(self, stored: str, kind: str, op: str, raw: Any, scope: str) -> _Leaf:
         """A comparison with an attribute of one type. The first test may let a
         value of another type through; the second does not."""
-        _operands(op, raw, kind)
+        values = _operands(op, raw, kind)
         cheap = f"{stored} IS NOT NULL"
-        if kind != "text" and op not in {"not_equals", "not_in", "not_between"}:
+        if op not in _NEGATIVE_OPS:
             cheap = _compare(stored, op, raw, kind, self.bind)
+            if kind == "text" and not any(map(_in_a_scalar, values)):
+                # No number and no yes or no reads like this text.
+                return _Leaf(cheap, scope)
 
         alias = self._alias()
         typed = f"toTypeName({alias}) IN {_STORED_TYPES[kind]}"
@@ -1540,7 +1791,11 @@ class ViewFilterCompiler:
             values = raw if isinstance(raw, list) else [raw]
 
             def test(tags: str) -> str:
-                return _tag_match(tags, values, self.bind)
+                exact = _tag_match(tags, values, self.bind)
+                if len(values) > _MAX_PATTERNS:
+                    return exact
+                named = _tag_names_sql(tags, values, self.bind)
+                return f"{named} AND {exact}" if named else exact
 
         else:
             raise UnsupportedFilterShapeError(f"unsupported tag operation {op!r}")
@@ -1578,7 +1833,8 @@ class ViewFilterCompiler:
                 f"(trace_id, span_id) {word} (SELECT trace_id, observation_span_id "  # noqa: S608
                 f"FROM ({source}) AS judged WHERE ifNull(observation_span_id, '') != '')"
             )
-        return f"trace_id {word} (SELECT trace_id FROM ({source}) AS judged)"  # noqa: S608
+        relation = f"SELECT trace_id FROM ({source}) AS judged"  # noqa: S608
+        return _TraceSet.of("trace_id", relation, negate=negate)
 
     def _add_eval(self, eval_id: str, op: str, raw: Any) -> None:
         known = self.builder.eval_filter_metadata
@@ -1619,10 +1875,82 @@ class ViewFilterCompiler:
 
     # -- annotations -------------------------------------------------------------------
 
-    def _scored(self, where: str) -> str:
+    def _scored(self, where: str, *, project: str | None = None) -> str:
         """``(columns of the listed row, label_id)`` of the live scores that
-        match. A score names its trace, or only its span."""
+        match, of the request's projects or of this one."""
+        stamped = self._stamped(where, project)
+        if self.builder.unstamped_scores is None:
+            return stamped
+        return f"{stamped} UNION ALL {self._unstamped(where, project)}"
+
+    def _unstamped(self, where: str, project: str | None) -> str:
+        """The scores older than the project stamp, which name no project. Each
+        belongs to the project that holds its span or trace, and only when one
+        project of the score's own organization does: ids are chosen by senders,
+        so with two holders nothing says whose the score is, and it is left out.
+        """
+        scope = self.builder.unstamped_scores
+        assert scope is not None
+        organization = self.bind(scope.organization_id)
+        projects = f"project_id IN {self.bind.many(scope.project_ids)}"
+
+        def scores(columns: str, held: str) -> str:
+            return (
+                f"SELECT {columns} FROM {ANNOTATION_TABLE} "  # noqa: S608
+                "WHERE ifNull(tracer_project_id, '') = '' "
+                f"AND organization_id = {organization} "
+                f"AND NOT ifNull(deleted, false) AND {held} AND ({where})"
+            )
+
+        def owned(key: str, column: str, held: str, joined: str = "") -> str:
+            given = scores(f"id AS score_id, label_id, trace_id AS of_trace, {column}", held)
+            ids = scores(column, held)
+            # Without such a score, which is the rule, no span is read.
+            some = f"(SELECT if(count() = 0, {_NEVER_NS}, 0) FROM ({ids}) AS asked)"
+            holders = (
+                "SELECT project_id AS h_project, trace_id AS h_trace, "  # noqa: S608
+                f"{key} AS h_key FROM spans WHERE {projects} AND is_deleted = 0 "
+                f"AND start_ns >= {some} AND {key} IN ({ids}) "
+                "GROUP BY h_project, h_trace, h_key"
+            )
+            return (
+                "SELECT any(h.h_project) AS project_id, "  # noqa: S608
+                "groupUniqArray(h.h_trace) AS traces, any(h.h_key) AS entity, "
+                f"any(s.label_id) AS label_id FROM ({given}) AS s "
+                f"INNER JOIN ({holders}) AS h ON h.h_key = s.{column} {joined}"
+                "GROUP BY s.score_id HAVING uniqExact(h.h_project) = 1"
+            )
+
+        by_span = owned(
+            "span_id",
+            "observation_span_id",
+            "ifNull(observation_span_id, '') != ''"
+            + (" AND ifNull(trace_id, '') = ''" if self.trace_grain else ""),
+            "WHERE ifNull(s.of_trace, '') = '' OR s.of_trace = h.h_trace ",
+        )
+        own = (
+            f"project_id = {self.bind(project)}"
+            if project is not None
+            else self.builder.project_predicate()
+        )
+        if not self.trace_grain:
+            return (
+                "SELECT project_id, entity AS span_id, label_id "  # noqa: S608
+                f"FROM ({by_span}) AS unstamped WHERE {own}"
+            )
+        by_trace = owned("trace_id", "trace_id", "ifNull(trace_id, '') != ''")
+        return " UNION ALL ".join(
+            "SELECT project_id, arrayJoin(traces) AS trace_id, label_id "  # noqa: S608
+            f"FROM ({relation}) AS unstamped WHERE {own}"
+            for relation in (by_span, by_trace)
+        )
+
+    def _stamped(self, where: str, project: str | None) -> str:
+        """The scores that name their project. One names its trace, or only its
+        span."""
         projects = self.builder.project_predicate().replace("project_id ", "tracer_project_id ", 1)
+        if project is not None:
+            projects = f"tracer_project_id = {self.bind(project)}"
         live = f"{projects} AND NOT ifNull(deleted, false) AND {where}"
         if not self.trace_grain:
             return (
@@ -1705,18 +2033,14 @@ class ViewFilterCompiler:
         """"Annotated" is a score for every label of the row's own project."""
         by_project = self.builder.annotation_label_ids_by_project
         if by_project is None:
-            by_project = {
-                project: self.builder.annotation_label_ids
-                for project in self.builder.scope_projects
-            }
+            by_project = dict.fromkeys(self.builder.scope_projects, self.builder.annotation_label_ids)
         complete = []
         for project, labels in by_project.items():
             labels = _ids(labels)
             if not labels:
                 continue
             source = self._scored(
-                f"tracer_project_id = {self.bind(str(project))} "
-                f"AND label_id IN {self.bind.many(labels)}"
+                f"label_id IN {self.bind.many(labels)}", project=str(project)
             )
             entity = self._trace_columns if self.trace_grain else "project_id, span_id"
             complete.append(
@@ -1809,6 +2133,27 @@ class PageIdentity(NamedTuple):
         return self.start_ns // _MICROSECOND
 
 
+@dataclass(frozen=True)
+class _Parts:
+    """The filters of a list, by what they read."""
+
+    # Of the listed span itself.
+    of_row: list[str]
+    # Of the listed span, tested again on what ``of_row`` leaves.
+    again: list[_Leaf]
+    # Of the trace of the listed span: whether it is in a set of traces.
+    members: list[str]
+    # ``members`` without the slow test of an attribute's type: these can only
+    # let more traces through.
+    loose: list[str]
+    # The members with that test, over the spans that meet one more predicate.
+    near: Callable[[str], list[str]]
+
+
+def _all(parts: Iterable[str]) -> str:
+    return " AND ".join(f"({part})" for part in parts)
+
+
 class _ViewListBuilder(BaseQueryBuilder):
     """One list request: its statement, and the fields of its rows."""
 
@@ -1849,9 +2194,12 @@ class _ViewListBuilder(BaseQueryBuilder):
         project_version_id: str | None = None,
         search: str | None = None,
         simulation_filter: str = "include",
+        unstamped_scores: UnstampedScores | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(project_id, project_ids, filters=filters, **kwargs)
+        # Without it an annotation filter finds only scores that name a project.
+        self.unstamped_scores = unstamped_scores
         self.eval_config_ids = _ids(eval_config_ids)
         self.annotation_label_ids = _ids(annotation_label_ids)
         self.annotation_label_ids_by_project = annotation_label_ids_by_project
@@ -1896,36 +2244,13 @@ class _ViewListBuilder(BaseQueryBuilder):
         as their rows show it: without spans that repeat another's usage, and
         NULL for a cost with an unknown part."""
         column = _USAGE_SQL[usage]
-        scope = self.nearby_scope()
-        keys = "project_id AS u_project_id, trace_id AS u_trace_id"
-
-        def summed(where: str, name: str) -> str:
-            return (
-                f"SELECT {keys}, sum({column}) AS {name} FROM spans "  # noqa: S608
-                f"WHERE {scope}{where} GROUP BY u_project_id, u_trace_id"
-            )
-
-        repeated = f" AND {_attr('fi.usage.contribution')} = 'none'"
-        unpriced = (
-            f"SELECT project_id AS x_project_id, trace_id AS x_trace_id, "  # noqa: S608
-            f"countIf({_attr('fi.usage.contribution')} IS NULL) AS unpriced "
-            f"FROM spans WHERE {scope} AND {_attr('fi.cost.kind')} = 'unknown' "
-            "GROUP BY x_project_id, x_trace_id"
-        )
-        total = "a.whole - ifNull(b.repeated, 0)"
-        joins = (
-            f"FROM ({summed('', 'whole')}) AS a LEFT JOIN ({summed(repeated, 'repeated')}) "
-            "AS b ON b.u_trace_id = a.u_trace_id AND b.u_project_id = a.u_project_id"
-        )
+        shown = f"u_{column}"
         if usage == "cost":
-            total = f"if(ifNull(c.unpriced, 0) > 0, NULL, {total})"
-            joins += (
-                f" LEFT JOIN ({unpriced}) AS c ON c.x_trace_id = a.u_trace_id "
-                "AND c.x_project_id = a.u_project_id"
-            )
+            shown = f"if(unpriced > 0, NULL, {shown})"
+        used = trace_totals_sql([column], self.nearby_scope())
         return (
-            "SELECT a.u_project_id AS u_project_id, a.u_trace_id AS u_trace_id, "  # noqa: S608
-            f"{total} AS total {joins}"
+            f"SELECT u_project_id, u_trace_id, {shown} AS total "  # noqa: S608
+            f"FROM {used} AS used_by_trace"
         )
 
     # -- filters -----------------------------------------------------------------------
@@ -1955,30 +2280,56 @@ class _ViewListBuilder(BaseQueryBuilder):
             compiler.leaves.append(self._search(compiler.bind))
         where = [leaf.where for leaf in compiler.leaves if leaf.scope != "any"]
         again = [leaf for leaf in compiler.leaves if leaf.exact and leaf.scope != "any"]
-        for leaf in compiler.leaves:
-            if leaf.scope == "any":
-                where.append(self._any_span(compiler, leaf))
+        any_span = [leaf for leaf in compiler.leaves if leaf.scope == "any"]
         if self.project_version_id:
             version = compiler.bind(self.project_version_id)
             where.append(f"{_attr('project_version_id')} = {version}")
         for first, end in self.excluded_ranges():
             low, high = compiler.bind(first, "Int64"), compiler.bind(end, "Int64")
             where.append(f"(start_ns < {low} OR start_ns >= {high})")
-        where = [part for part in [*where, *compiler.members] if part != "1 = 1"]
-        self._compiled = (" AND ".join(f"({part})" for part in where), again)
+        members = [part for part in compiler.members if part != "1 = 1"]
+
+        def member(leaf: _Leaf, near: str = "") -> str:
+            return self._any_span(compiler, leaf, near)
+
+        self._parts = _Parts(
+            of_row=[part for part in where if part != "1 = 1"],
+            again=again,
+            members=[*map(member, any_span), *members],
+            # What lets more traces through and is quick to read.
+            loose=[
+                *(
+                    member(leaf if leaf.absent else replace(leaf, exact=""))
+                    for leaf in any_span
+                ),
+                *members,
+            ],
+            near=lambda near: [
+                member(leaf, near)
+                for leaf in any_span
+                if leaf.exact and not leaf.absent
+            ],
+        )
+        every = [*self._parts.of_row, *self._parts.members]
+        self._compiled = (" AND ".join(f"({part})" for part in every), again)
         return self._compiled
 
     def excluded_ranges(self) -> list[tuple[int, int]]:
         found = self.analyze_bounded_datetime_filters(self.filters, strict=True)
         return [(to_ns(first), to_ns(end)) for first, end in found.exclusions]
 
-    def _any_span(self, compiler: ViewFilterCompiler, leaf: _Leaf) -> str:
+    def _any_span(
+        self, compiler: ViewFilterCompiler, leaf: _Leaf, near: str = ""
+    ) -> str:
+        """The traces with a span that meets ``leaf``; ``near`` is one more test
+        of those spans."""
         columns = compiler._trace_columns
-        relation = compiler._spans(leaf.where)
+        where = f"{leaf.where} AND {near}" if near else leaf.where
+        relation = compiler._spans(where)
         if leaf.exact:
             inner = (
                 f"SELECT {columns}, {leaf.value} AS {leaf.alias} FROM spans "  # noqa: S608
-                f"WHERE {self.nearby_scope()} AND {leaf.where}"
+                f"WHERE {self.nearby_scope()} AND {where}"
             )
             relation = f"SELECT {columns} FROM ({inner}) AS near WHERE {leaf.exact}"  # noqa: S608
         return compiler._in_traces(relation, negate=leaf.absent)
@@ -1994,7 +2345,19 @@ class _ViewListBuilder(BaseQueryBuilder):
     # -- the page statement --------------------------------------------------------------
 
     def _row_predicate(self) -> str:
+        """One more test of the listed span."""
         return ""
+
+    def rows_sql(self, columns: str, where: Iterable[str], cut: str = "") -> str:
+        """``columns`` of the spans a row can stand for that meet ``where``: any
+        span, or a root on a trace list. They start in ``[low_ns, high_ns)``. As
+        ``union_sql`` does, ``cut`` is made in each of its reads."""
+        tests = [part for part in (*where, self._row_predicate()) if part]
+        if self.GRAIN != "trace":
+            return union_sql(columns, [" AND ".join(tests)], cut)
+        window = "start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
+        arms = root_arms(f"{self.project_where()} AND {window}")
+        return union_sql(columns, [" AND ".join([*tests, arm]) for arm in arms], cut)
 
     def build(self) -> tuple[str, Row]:
         """The first rows of the list, for a caller that needs no more."""
@@ -2014,14 +2377,100 @@ class _ViewListBuilder(BaseQueryBuilder):
         trace_id: str | None = None,
         span_id: str | None = None,
     ) -> tuple[str, Row]:
-        """The identities of the matching rows that start in ``[low, high)``."""
-        sql, params = self._matching(
-            low_ns, high_ns, trace_id=trace_id, span_id=span_id
-        )
-        params["row_limit"] = limit
+        """The identities of the matching rows that start in ``[low, high)``.
+
+        Of the rows that start at the same time as the last of a full answer,
+        some can be missing and any can be there: the reader of a page drops
+        that whole instant and reads it again (``_whole_groups``). It saves the
+        server from ordering every match by the ids too, 85 ms against 1 ms for
+        20,000 roots.
+        """
         word = "DESC" if newest_first else "ASC"
         keys = ", ".join(f"{name} {word}" for name in ("start_ns", *self.TOKEN_COLUMNS))
-        return f"{sql} ORDER BY {keys} LIMIT {{row_limit:UInt64}}", params
+        cut = f"ORDER BY {keys} LIMIT {{row_limit:UInt64}}"
+        self.compiled()
+        if self._parts.members and newest_first and trace_id is None and span_id is None:
+            if self.GRAIN == "trace":
+                return self._newest_traces(low_ns, high_ns, limit, cut)
+        one = trace_id is not None or span_id is not None
+        quick = f"ORDER BY start_ns {word} LIMIT {{row_limit:UInt64}}"
+        sql, params = self._matching(
+            low_ns, high_ns, trace_id=trace_id, span_id=span_id, cut="" if one else quick
+        )
+        params["row_limit"] = limit
+        return f"{sql} {cut}", params
+
+    def _newest_traces(
+        self, low_ns: int, high_ns: int, limit: int, cut: str
+    ) -> tuple[str, Row]:
+        """``page_query`` of a list that asks for something of a trace's other
+        spans. The traces that have it are quick to find. Whether a span is a
+        root is not: the server reads every span whole for it. So it is asked of
+        the newest of those traces first.
+
+        ``turn`` is a start from which twice a page of those traces begin. The
+        roots from there on are the first rows of the list. When they fill the
+        page nothing else is read. Otherwise (some of the traces have no root in
+        the window, or an attribute of another type) the roots before ``turn``
+        are read as well, so the page never ends early.
+        """
+        parts = self._parts
+        names = "project_id, trace_id, span_id, start_ns"
+        of_trace = "project_id, trace_id" if self.project_ids else "trace_id"
+        # A set the trace must be in is tested on the narrow read of ``spans``;
+        # one it must not be in, on the traces left: there it costs a join.
+        inside = [m for m in parts.loose if isinstance(m, _TraceSet) and not m.negate]
+        outside = [m for m in parts.loose if m not in inside]
+        nearby = _all([self.nearby_scope(), "start_ns < {high_ns:Int64}", *inside])
+        traces = (
+            f"SELECT {of_trace}, min(start_ns) AS began, max(start_ns) AS ended "  # noqa: S608
+            f"FROM spans WHERE {nearby} GROUP BY {of_trace}"
+        )
+        matched = _kept_rows(traces, f"{of_trace}, began, ended", outside)
+        params = {
+            **self.params,
+            "low_ns": low_ns,
+            "high_ns": high_ns,
+            "row_limit": limit,
+            "near_limit": 2 * limit,
+        }
+        row = _all(parts.of_row)
+
+        def roots(first: str, end: str, more: str, members: Iterable[str]) -> str:
+            window = f"start_ns >= {first} AND start_ns < {end}{more}"
+            read = self.rows_sql(names, [self.project_where(), window, row])
+            return f"{_kept_rows(read, names, members)} {cut}"
+
+        in_near = _TraceSet.of(of_trace, f"SELECT {of_trace} FROM near")  # noqa: S608
+        in_matched = _TraceSet.of(of_trace, f"SELECT {of_trace} FROM matched")  # noqa: S608
+        # The slow tests are not made when no rows are left to test.
+        if_any = f"start_ns >= (SELECT if(until = {{low_ns:Int64}}, {_NEVER_NS}, 0) FROM rest)"
+        sql = f"""
+            WITH matched AS (
+                {matched}
+            ), newest AS (
+                SELECT began FROM matched ORDER BY began DESC LIMIT {{near_limit:UInt64}}
+            ), bound AS (
+                SELECT count() >= {{near_limit:UInt64}} AS more,
+                    if(count() = 0, {{high_ns:Int64}},
+                        greatest({{low_ns:Int64}}, min(began))) AS turn
+                FROM newest
+            ), near AS (
+                SELECT {of_trace} FROM matched WHERE ended >= (SELECT turn FROM bound)
+            ), first_rows AS (
+                {roots("(SELECT turn FROM bound)", "{high_ns:Int64}", f" AND {in_near}", parts.near(in_near))}
+            ), filled AS (
+                SELECT count() >= {{row_limit:UInt64}} AS whole FROM first_rows
+            ), rest AS (
+                SELECT if((SELECT whole FROM filled) OR NOT more,
+                    {{low_ns:Int64}}, turn) AS until FROM bound
+            ), other_rows AS (
+                {roots("{low_ns:Int64}", "(SELECT until FROM rest)", "", [in_matched, *parts.near(if_any)])}
+            )
+            SELECT {names} FROM (
+                SELECT {names} FROM first_rows UNION ALL SELECT {names} FROM other_rows
+            ) AS listed {cut}"""  # noqa: S608 - fragments built in code
+        return sql, params
 
     def _matching(
         self,
@@ -2031,9 +2480,18 @@ class _ViewListBuilder(BaseQueryBuilder):
         trace_id: str | None = None,
         span_id: str | None = None,
         columns: str = "project_id, trace_id, span_id, start_ns",
+        computed: Sequence[tuple[str, str]] = (),
+        cut: str = "",
     ) -> tuple[str, Row]:
-        """``columns`` of every matching row, in no order."""
+        """``columns`` of every matching row, in no order, and ``computed``, each
+        a name and its expression over ``spans``. With ``cut``, an order and a
+        limit, each read of ``spans`` that needs no further test is cut by it."""
         predicate, again = self.compiled()
+        members = self._parts.members if self.GRAIN == "trace" else []
+        if members:
+            # Tested on the roots found: next to ``parent_span_id`` the server
+            # walks the whole set of traces again for every span.
+            predicate = _all(self._parts.of_row)
         params = {**self.params, "low_ns": low_ns, "high_ns": high_ns}
         where = [
             self.project_where(),
@@ -2043,12 +2501,22 @@ class _ViewListBuilder(BaseQueryBuilder):
             if value is not None:
                 params[f"only_{name}"] = str(value)
                 where.append(f"{name} = {{only_{name}:String}}")
-        where += [part for part in (self._row_predicate(), predicate) if part]
-        held = "".join(f", {leaf.value} AS {leaf.alias}" for leaf in again)
-        sql = f"SELECT {columns}{held} FROM spans WHERE {' AND '.join(where)}"  # noqa: S608
-        if again:
-            tests = " AND ".join(leaf.exact for leaf in again)
-            sql = f"SELECT {columns} FROM ({sql}) AS candidates WHERE {tests}"  # noqa: S608
+        where.append(predicate)
+        listed = ", ".join([columns, *(name for name, _ in computed)])
+        read = [
+            *dict.fromkeys(
+                [*columns.split(", "), *(["project_id", "trace_id"] if members else [])]
+            ),
+            *(f"{sql} AS {name}" for name, sql in computed),
+            *(f"{leaf.value} AS {leaf.alias}" for leaf in again),
+        ]
+        if again or members:
+            sql = self.rows_sql(", ".join(read), where)
+            sql = _kept_rows(sql, listed, [*(leaf.exact for leaf in again), *members])
+        else:
+            sql = self.rows_sql(", ".join(read), where, cut)
+            if self.GRAIN == "trace":
+                sql = f"SELECT {listed} FROM ({sql}) AS every_row"  # noqa: S608
         return sql, params
 
     # -- order ----------------------------------------------------------------------------
@@ -2142,9 +2610,6 @@ class TraceViewListBuilder(_ViewListBuilder):
             return identity.trace_id, identity.project_id
         return identity.trace_id
 
-    def _row_predicate(self) -> str:
-        return "parent_span_id IS NULL"
-
     def _extra_filters(self) -> list[Row]:
         return {
             "exclude": [TRACE_SIMULATION_EXCLUSION_FILTER],
@@ -2196,12 +2661,17 @@ class TraceViewListBuilder(_ViewListBuilder):
         return True
 
     def _sorted_roots(
-        self, sort_params: Sequence[Mapping[str, Any]], columns: str
+        self,
+        sort_params: Sequence[Mapping[str, Any]],
+        columns: str,
+        computed: Sequence[tuple[str, str]] = (),
     ) -> tuple[str, Row]:
         low = self.start_date
         if self._latency_cohort(sort_params):
             low -= CHILD_START_FLOOR
-        return self._matching(to_ns(low), to_ns(self.end_date), columns=columns)
+        return self._matching(
+            to_ns(low), to_ns(self.end_date), columns=columns, computed=computed
+        )
 
     def sorted_query(self, sort_params: Sequence[Mapping[str, Any]]) -> tuple[str, Row]:
         """A numbered page in the order of these columns: each is of the root,
@@ -2225,9 +2695,8 @@ class TraceViewListBuilder(_ViewListBuilder):
             else:
                 raise UnsupportedFilterShapeError(f"cannot sort by {column!r}")
         # Last, so its parameters hold what the usage relations bound.
-        sorted_columns = "".join(f", {sql} AS {name}" for name, sql in of_root)
         roots, params = self._sorted_roots(
-            sort_params, f"project_id, trace_id, span_id, start_ns{sorted_columns}"
+            sort_params, "project_id, trace_id, span_id, start_ns", of_root
         )
         params["page_limit"] = self.page_size
         params["page_offset"] = self.page_number * self.page_size
@@ -2266,27 +2735,27 @@ class TraceViewListBuilder(_ViewListBuilder):
 
     def totals_query(self) -> tuple[str, Row]:
         """Over every trace of the request: how many, their cost, and the
-        averages. A trace's cost and tokens are those of its spans in the
-        window, its latency that of its root."""
+        averages. A trace's cost and tokens are those of its spans in the window
+        that count, as in its row; its latency is that of its root."""
         # ``parent_span_id`` is slow to read: only the roots relation tests it.
         roots, params = self._matching(
             to_ns(self.start_date), to_ns(self.end_date), columns="trace_id, duration_ms"
         )
-        version = ""
+        scope = (
+            f"{self.project_where()} "
+            "AND start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
+        )
         if self.project_version_id:
             params["version_id"] = self.project_version_id
-            version = f"AND {_attr('project_version_id')} = {{version_id:String}} "
+            scope += f" AND {_attr('project_version_id')} = {{version_id:String}}"
+        used = trace_totals_sql(["cost_usd", "total_tokens"], scope)
         return (
-            "SELECT count() AS total_traces, sum(u.trace_cost) AS total_cost, "  # noqa: S608
-            "avg(u.trace_cost) AS avg_cost, avg(u.trace_tokens) AS avg_tokens, "
+            "SELECT count() AS total_traces, sum(u.u_cost_usd) AS total_cost, "  # noqa: S608
+            "avg(u.u_cost_usd) AS avg_cost, avg(u.u_total_tokens) AS avg_tokens, "
             "avg(r.trace_latency) AS avg_latency FROM (SELECT trace_id AS root_trace, "
             f"max(ifNull(duration_ms, 0)) AS trace_latency FROM ({roots}) AS roots "
-            "GROUP BY root_trace) AS r INNER JOIN (SELECT trace_id AS used_trace, "
-            "sum(ifNull(cost_usd, 0)) AS trace_cost, "
-            "sum(ifNull(total_tokens, 0)) AS trace_tokens "
-            f"FROM spans WHERE {self.project_where()} {version}"
-            "AND start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64} "
-            "GROUP BY used_trace) AS u ON u.used_trace = r.root_trace",
+            f"GROUP BY root_trace) AS r INNER JOIN {used} AS u "
+            "ON u.u_trace_id = r.root_trace",
             params,
         )
 
@@ -2508,6 +2977,7 @@ _ROLLUP_FIELDS = (
     "kind",
     "status",
     "model",
+    "provider",
     "cost",
     "prompt_tokens",
     "completion_tokens",
@@ -2596,6 +3066,7 @@ def _rollup(spans: list[Row]) -> Row:
             span["completion_tokens"] for span in counted
         ),
         "first_llm_model": next((s["model"] for s in calls if s["model"]), ""),
+        "first_llm_provider": next((s["provider"] for s in calls if s["provider"]), ""),
         "trace_rollup_tool_count": len(tools),
         "trace_rollup_failed_tool_count": sum(
             span["status"].upper() == "ERROR" for span in tools
@@ -2616,9 +3087,7 @@ def _model_call_texts(
             "argMinIf(input, tuple(start_ns, span_id), ifNull(input, '') != '') "
             "AS first_llm_input, "
             "argMaxIf(output, tuple(start_ns, span_id), ifNull(output, '') != '') "
-            "AS last_llm_output, "
-            "argMinIf(provider, tuple(start_ns, span_id), ifNull(provider, '') != '') "
-            "AS first_llm_provider "
+            "AS last_llm_output "
             "FROM spans WHERE project_id = {project_id:String} AND is_deleted = 0 "
             "AND trace_id IN {trace_ids:Array(String)} AND kind = 'LLM' "
             "GROUP BY trace_id",
@@ -2906,11 +3375,13 @@ def read_span_annotations(
     span_identities: Iterable[tuple[str, str, str]],
     label_ids: Iterable[Any],
     *,
+    unstamped: UnstampedScores | None = None,
     timeout_ms: int | None = None,
 ) -> list[Row]:
     """The scores of a page's ``(project, trace, span)`` spans, oldest first, so
     the newest of a label is the one a cell keeps. A score belongs to the
-    project it names; without one it is of no project and is not read."""
+    project it names. One that names none is shown only with ``unstamped``, by
+    the rule of ``ViewFilterCompiler._unstamped``."""
     traces_of: dict[tuple[str, str], list[str]] = {}
     for project, trace, span in span_identities:
         traces_of.setdefault((project, span), []).append(trace)
@@ -2937,6 +3408,10 @@ def read_span_annotations(
                 max_rows=MAX_PAGE_EVAL_ROWS,
             ).data
         )
+    if unstamped is not None:
+        found += _read_unstamped_scores(
+            service, traces_of, labels, unstamped, timeout_ms=timeout_ms
+        )
     rows: list[Row] = []
     for row in sorted(found, key=_eval_place):
         key = (str(row["tracer_project_id"]), str(row["observation_span_id"]))
@@ -2944,6 +3419,62 @@ def read_span_annotations(
             if row["trace_id"] in (None, "", trace):
                 rows.append({**row, "trace_id": trace})
     return rows
+
+
+def _read_unstamped_scores(
+    service: TraceViewQueryService,
+    span_keys: Iterable[tuple[str, str]],
+    labels: Sequence[str],
+    scope: UnstampedScores,
+    *,
+    timeout_ms: int | None,
+) -> list[Row]:
+    """The scores of these ``(project, span)`` that name no project, each with
+    the project that holds its span. One whose span several projects of the
+    organization hold is left out."""
+    given: list[Row] = []
+    span_ids = _ids(span for _, span in span_keys)
+    for batch in batches(span_ids, _ID_BATCH):
+        given.extend(
+            service.run(
+                "SELECT id, trace_id, observation_span_id, label_id, value, "  # noqa: S608
+                f"annotator_id, created_at FROM {ANNOTATION_TABLE} "
+                "WHERE ifNull(tracer_project_id, '') = '' "
+                "AND organization_id = {organization_id:String} "
+                "AND NOT ifNull(deleted, false) "
+                "AND observation_span_id IN {span_ids:Array(String)} "
+                "AND label_id IN {label_ids:Array(String)} "
+                f"LIMIT {MAX_PAGE_EVAL_ROWS + 1}",
+                {
+                    "organization_id": scope.organization_id,
+                    "label_ids": list(labels),
+                    "span_ids": batch,
+                },
+                timeout_ms=timeout_ms,
+                max_rows=MAX_PAGE_EVAL_ROWS,
+            ).data
+        )
+    holders: dict[str, set[tuple[str, str]]] = {}
+    for batch in batches(_ids(row["observation_span_id"] for row in given), _ID_BATCH):
+        for row in service.run(
+            "SELECT project_id, trace_id, span_id FROM spans "
+            "WHERE project_id IN {project_ids:Array(String)} AND is_deleted = 0 "
+            "AND span_id IN {span_ids:Array(String)}",
+            {"project_ids": list(scope.project_ids), "span_ids": batch},
+            timeout_ms=timeout_ms,
+        ).data:
+            held = holders.setdefault(str(row["span_id"]), set())
+            held.add((str(row["project_id"]), str(row["trace_id"])))
+    owned = []
+    for row in given:
+        projects = {
+            project
+            for project, trace in holders.get(str(row["observation_span_id"]), ())
+            if row["trace_id"] in (None, "", trace)
+        }
+        if len(projects) == 1:
+            owned.append({**row, "tracer_project_id": projects.pop()})
+    return owned
 
 
 NON_TERMINAL_STATUS_RANK: dict[str, int] = {"pending": 1, "running": 2, "skipped": 3}
@@ -3882,6 +4413,7 @@ def retrieve_trace_detail(
             project_ids=project_ids,
             trace_id=str(trace_id),
             eval_config_ids_resolver=eval_config_ids,
+            unstamped_scores_resolver=lambda held: unstamped_score_scope([held]),
             **label_ids,
         )
     except TraceDetailNotFound:
@@ -4020,6 +4552,7 @@ __all__ = [
     "TraceViewListBuilder",
     "TraceViewQueryService",
     "USAGE_COLUMNS",
+    "UnstampedScores",
     "UnsupportedFilterShapeError",
     "VOICE_CALL_ROOT_FILTER",
     "VOICE_CALL_SIMULATOR_EXCLUSION_FILTER",
@@ -4052,6 +4585,7 @@ __all__ = [
     "resolve_eval_filter_metadata",
     "retrieve_trace_detail",
     "trace_summary_from_span_dicts",
+    "unstamped_score_scope",
     "usage_column",
     "view_cursor_supported",
 ]

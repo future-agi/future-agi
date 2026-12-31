@@ -24,15 +24,17 @@ const accept = (marked) => {
   return code.slice(0, from) + suggestions[0].insertText + code.slice(to);
 };
 
-const COMMANDS = ["SHOW TREE", "DIFF TRAJECTORIES", "ANALYZE VOICE", "CLUSTER"];
+const COMMANDS = ["SHOW TREE", "DIFF TRAJECTORIES", "CLUSTER"];
 const PREDICATES = ["TRAJECTORY", "MATCHES", "SIMILAR_TO"];
 
 describe("ATQL completion", () => {
   it.each(["|", "SELECT 1;\n|", "-- a note\n|"])(
     "leads with the standalone commands at the start of a statement: %s",
     (marked) => {
-      expect(labels(marked).slice(0, 4)).toEqual(COMMANDS);
+      expect(labels(marked).slice(0, 3)).toEqual(COMMANDS);
       expect(labels(marked)).toContain("SELECT");
+      // It has no data to read, so it is not offered.
+      expect(labels(marked)).not.toContain("ANALYZE VOICE");
     },
   );
 
@@ -81,7 +83,7 @@ describe("ATQL completion", () => {
     ["SHOW |", ["TREE"]],
     ["DIFF tr|", ["TRAJECTORIES"]],
     ["DIFF TRAJECTORIES 'a' |", ["VS"]],
-    ["ANALYZE |", ["VOICE"]],
+    ["ANALYZE |", []],
     ["CLUSTER |", ["FAILURES", "SPANS", "TRACES", "USERS", "SESSIONS"]],
     ["CLUSTER FAILURES |", ["K"]],
     ["CLUSTER FAILURES K = 5 |", ["WHERE"]],
@@ -90,14 +92,16 @@ describe("ATQL completion", () => {
     expect(labels(marked)).toEqual(expected);
   });
 
-  it("completes a CLUSTER filter with the clustered dataset's columns", () => {
-    expect(labels("CLUSTER FAILURES K = 5 WHERE |").slice(0, 2)).toEqual([
-      "trace_id",
-      "status",
-    ]);
-    expect(labels("CLUSTER SESSIONS K = 5 WHERE lo|")).toEqual(["locale"]);
-    expect(accept("CLUSTER SESSIONS K = 5 WHERE lo|")).toBe(
-      "CLUSTER SESSIONS K = 5 WHERE `locale`",
+  it("completes a CLUSTER filter with the columns of spans, whatever it clusters", () => {
+    for (const target of ["FAILURES", "SESSIONS"])
+      expect(labels(`CLUSTER ${target} K = 5 WHERE |`).slice(0, 2)).toEqual([
+        "trace_id",
+        "status",
+      ]);
+    // The server refuses a column of sessions here.
+    expect(labels("CLUSTER SESSIONS K = 5 WHERE lo|")).toEqual([]);
+    expect(accept("CLUSTER SESSIONS K = 5 WHERE st|")).toBe(
+      "CLUSTER SESSIONS K = 5 WHERE `status`",
     );
     // TrajectDB rejects search predicates in a CLUSTER filter.
     for (const predicate of PREDICATES)

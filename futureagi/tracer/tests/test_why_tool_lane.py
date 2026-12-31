@@ -15,6 +15,7 @@ from conftest import WorkspaceAwareAPIClient
 from tracer.models.project import Project
 from tracer.models.why import COMPLETED, WhyExplanation
 from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 from tracer.services.why import events, explain, explanations, gate, lanes
 from tracer.services.why.collectors import tool
 from tracer.tests.test_why_markers import (
@@ -32,11 +33,11 @@ DAY = timedelta(days=1)
 START = datetime(2026, 11, 20, tzinfo=UTC)
 END = START + 2 * DAY
 STEP_AT = START + DAY
-TOOL_READ = "observation_type = 'tool'"
+TOOL_READ = "AS p95_ms"
 
 
 def trow(hour, name, n, errors, p95_ms):
-    """A row of the tool read: ClickHouse hands hours back without a zone."""
+    """A row of the tool read, its hour without a zone."""
     return {
         "hour": hour.astimezone(UTC).replace(tzinfo=None),
         "tool": name,
@@ -302,8 +303,8 @@ def test_reads_start_a_lookback_before_the_window(tool_on):
         return []
 
     assert tool.collect(Project(), START, END, run) == ("", [])
-    assert [(p["start"], p["end"]) for p in params] == [
-        ((START - lanes.LOOKBACK).replace(tzinfo=None), END.replace(tzinfo=None))
+    assert [(p["start_ns"], p["end_ns"]) for p in params] == [
+        (to_ns(START - lanes.LOOKBACK), to_ns(END))
     ]
 
 

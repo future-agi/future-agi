@@ -15,13 +15,13 @@ from datetime import UTC, datetime
 from django.db.models import Q
 
 from tracer.models.project import Project
+from tracer.services.public_query.service import PublicPage, _iso
 from tracer.services.read_deadlines.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
     decode_list_cursor,
     encode_list_cursor,
 )
-from tracer.services.public_query.service import PublicPage, _iso
 
 CURSOR_RESOURCE = "public_projects"
 DEFAULT_PROJECTS_LIMIT = 50

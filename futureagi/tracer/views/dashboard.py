@@ -3527,6 +3527,7 @@ class DashboardViewSet(BaseModelViewSetMixin, ModelViewSet):
                             metric_name=metric_name,
                             values=raw_values,
                             deadline=filter_value_deadline,
+                            organization=filter_value_org,
                         ),
                     )
 

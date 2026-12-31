@@ -17,7 +17,9 @@ from mcp_server.tests.test_streamable_transport import (
     protocol_client as protocol_client,
 )
 from tracer.models.dashboard import Dashboard, DashboardWidget
-from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
+    DashboardQueryBuilder,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -64,7 +66,7 @@ _BUCKET_START = "2026-08-01T00:00:00+00:00"
 
 def _completed_chart(query_config, value):
     """Format a synthetic row using the metric and window from the cache key."""
-    formatter = DashboardQueryBuilderV2(query_config)
+    formatter = DashboardQueryBuilder(query_config)
     status = {
         "query_complete": True,
         "query_status": "complete",

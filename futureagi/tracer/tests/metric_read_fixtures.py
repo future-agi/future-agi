@@ -24,7 +24,7 @@ def retained_sql_case(
     ninety_day_source_policy, observe_project, workspace, monkeypatch
 ):
     """SQL-focused parts plus real scope/policy/consumed-cut reader admission."""
-    from datetime import timedelta
+    from datetime import UTC, datetime, timedelta
     from types import SimpleNamespace
     from uuid import uuid4
 
@@ -32,17 +32,59 @@ def retained_sql_case(
 
     from tracer.models.derived_metric import MetricProjectRefresh
     from tracer.services.derived_metrics.queries import Scope
-    from tracer.tests.test_derived_metric_reads_clickhouse import AT, case
 
-    now = AT + timedelta(days=1)
+    at = datetime(2026, 1, 10, 12, tzinfo=UTC)
+
+    def _case(text="mean(y)", kind="custom"):
+        scope = Scope(uuid4(), uuid4(), uuid4())
+        metric = SimpleNamespace(
+            id=uuid4(),
+            organization_id=scope.organization,
+            workspace_id=scope.workspace,
+            project_id=scope.project,
+        )
+        definition = SimpleNamespace(
+            id=uuid4(),
+            metric_id=metric.id,
+            version=1,
+            kind=kind,
+            level="conversation",
+            formula=text,
+            inputs=[
+                {
+                    "alias": a,
+                    "source": "span",
+                    "field": "attribute_number",
+                    "attribute_key": a,
+                    "reducer": "latest",
+                }
+                for a in ("y", "x")
+            ],
+            field_spec={},
+            weighting="inverse_probability",
+            cohort_key="",
+            group_dims=[],
+            unit="",
+            value_format="number",
+            selection_unit="session",
+        )
+        attempt = uuid4()
+        manifest = SimpleNamespace(
+            project_id=scope.project,
+            checkpoint_attempt_id=attempt,
+            allowed_attempts=lambda: [(1, attempt)],
+        )
+        return scope, metric, definition, attempt, manifest
+
+    now = at + timedelta(days=1)
     monkeypatch.setattr(timezone, "now", lambda: now)
-    watermark = int((AT + timedelta(hours=2)).timestamp()) * 10**9
+    watermark = int((at + timedelta(hours=2)).timestamp()) * 10**9
     state = MetricProjectRefresh.for_project(observe_project.pk)
     state.watermark_ns = watermark
     state.save(update_fields=["watermark_ns"])
 
     def make(text="mean(y)"):
-        _, metric, definition, attempt, manifest = case(text)
+        _, metric, definition, attempt, manifest = _case(text)
         scope = Scope(workspace.organization_id, workspace.id, observe_project.id)
         metric.organization_id = scope.organization
         metric.workspace_id = scope.workspace

@@ -577,8 +577,8 @@ def test_a_definition_hash_change_is_an_event(observe_project, tone, explainer_o
     }
     # The hash read covers the lookback before the window, for this config.
     [(_, params)] = [(q, p) for q, p in seen if "definition_hash" in q]
-    assert params["start"] == (H0 - lanes.LOOKBACK).replace(tzinfo=None)
-    assert params["config_ids"] == (str(config.id),)
+    assert params["start_ns"] == sql.to_ns(H0 - lanes.LOOKBACK)
+    assert params["config_ids"] == [str(config.id)]
 
 
 @pytest.mark.django_db
@@ -862,12 +862,12 @@ def test_a_budget_error_in_the_hash_read_keeps_the_versions(
             raise ReadDeadlineExceeded("budget")
         if "system.columns" in query:
             return [ALL_COLUMNS]
-        # The prompt and tool lanes find nothing; the model lane answers.
-        if "prompt_version_id" in query or "observation_type = 'tool'" in query:
+        # The other lanes find nothing; the model lane answers.
+        if "AS model_name" not in query:
             return []
         return [
-            {"hour": H0, "model": "gpt-4o", "provider": "openai", "n": 2},
-            {"hour": H1, "model": "claude-x", "provider": "", "n": 2},
+            {"hour": H0, "model_name": "gpt-4o", "provider_name": "openai", "n": 2},
+            {"hour": H1, "model_name": "claude-x", "provider_name": "", "n": 2},
         ]
 
     result = events.collect(observe_project, *window(), run=run)

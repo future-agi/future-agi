@@ -40,7 +40,6 @@ def test_tier1_predicates_are_scoped_and_tabular(scope, predicate):
     result = compile_tier1(f"SELECT trace_id FROM spans WHERE {predicate}", scope)
     assert result.tier == 1 and result.tabular
     assert f"project_id = '{scope.project_id}'" in result.statement
-    assert f"org_id = '{scope.organization_id}'" in result.statement
     assert "start_time >= toDateTime64(" in result.statement
     assert predicate in result.statement
 

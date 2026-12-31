@@ -10,13 +10,19 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from types import EllipsisType
 from typing import Any
 
 from tracer.models.eval_task import RowType
 from tracer.selectors.trace_filter_reads import read_bounded_filter_page
 from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
 from tracer.services.trajectdb.errors import TrajectDbQueryError, is_read_budget_error
-from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
+from tracer.services.trajectdb.query_builders.base import (
+    BaseQueryBuilder,
+    _column_id,
+    _filter_config,
+)
+from tracer.services.trajectdb.query_builders.filters import root_arms, union_sql
 from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
     RequestWindow,
     SessionPage,
@@ -31,14 +37,15 @@ from tracer.services.trajectdb.query_builders.trace_view_helpers import (
     EvalFilterMetadata,
     SpanViewListBuilder,
     TraceViewListBuilder,
+    UnstampedScores,
     ViewFilterCompiler,
     VoiceViewListBuilder,
+    unstamped_score_scope,
     verified_skill_identities,
 )
 from tracer.services.trajectdb.query_service import TrajectDbQueryService
 from tracer.services.trajectdb.span_reader import (
     LIVE_SQL,
-    ROOT_SQL,
     SESSION_REMAP,
     SpanReadScope,
     TrajectDbSpanReader,
@@ -141,28 +148,14 @@ class _Limited:
         row, in no order. The window can be cut to a part of it."""
         builder: Any = self
         low, high = to_ns(builder.start_date), to_ns(builder.end_date)
-        predicate, again = builder.compiled()
-        where = [
-            builder.project_where(),
-            "start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}",
-            self._row_predicate(),
-            predicate,
-        ]
         names = [f"c{number}" for number in range(len(columns))]
-        read = [f"{column} AS {name}" for column, name in zip(columns, names, strict=True)]
-        read += [f"{leaf.value} AS {leaf.alias}" for leaf in again]
-        sql = (
-            f"SELECT {', '.join(read)} FROM spans "  # noqa: S608
-            f"WHERE {' AND '.join(part for part in where if part)}"
+        sql, params = builder._matching(
+            low if start_ns is None else max(low, start_ns),
+            high if end_ns is None else min(high, end_ns),
+            columns="project_id, trace_id",
+            computed=list(zip(names, columns, strict=True)),
         )
-        if again:
-            tests = " AND ".join(leaf.exact for leaf in again)
-            sql = f"SELECT {', '.join(names)} FROM ({sql}) AS candidates WHERE {tests}"  # noqa: S608
-        return sql, {
-            **self.params,
-            "low_ns": low if start_ns is None else max(low, start_ns),
-            "high_ns": high if end_ns is None else min(high, end_ns),
-        }
+        return f"SELECT {', '.join(names)} FROM ({sql}) AS candidates", params  # noqa: S608
 
 
 class _Spans(_Limited, SpanViewListBuilder):
@@ -221,6 +214,15 @@ def _names_root_types(item: Mapping[str, Any]) -> bool:
     )
 
 
+def _reads_scores(item: Mapping[str, Any]) -> bool:
+    config = _filter_config(dict(item))
+    kind = str(config.get("col_type") or config.get("colType") or "").upper()
+    names = {"has_annotation", "my_annotations", "annotator"}
+    return kind == "ANNOTATION" or (
+        kind != "SPAN_ATTRIBUTE" and _column_id(dict(item)) in names
+    )
+
+
 def _batches(values: Iterable[Any]) -> Iterator[list[str]]:
     every = list(dict.fromkeys(str(value) for value in values if value))
     for start in range(0, len(every), INDEXED_IDS):
@@ -262,7 +264,8 @@ class EligibleRows:
     Without a time filter the list's own default window applies, or all history
     with ``all_history``. ``eval_filter_metadata`` and ``eval_config_ids`` hold
     the project's evals as resolved once by the caller; without them each eval
-    filter is resolved in Postgres.
+    filter is resolved in Postgres. So is ``unstamped_scores``, whose older
+    scores an annotation filter finds, when it is not given.
     """
 
     def __init__(
@@ -276,6 +279,7 @@ class EligibleRows:
         eval_filter_metadata: Mapping[str, EvalFilterMetadata] | None = None,
         all_history: bool = False,
         service: TrajectDbQueryService | None = None,
+        unstamped_scores: UnstampedScores | EllipsisType | None = ...,
     ) -> None:
         if row_type not in _LISTS and row_type != RowType.SESSIONS:
             raise ValueError(f"Unsupported row_type: {row_type!r}")
@@ -293,6 +297,12 @@ class EligibleRows:
         self._labels = [str(value) for value in annotation_label_ids]
         self._eval_config_ids = [str(value) for value in eval_config_ids or ()]
         self._evals = eval_filter_metadata
+        if unstamped_scores is ...:
+            scored = any(map(_reads_scores, self.filters))
+            unstamped_scores = (
+                unstamped_score_scope([self.project_id]) if scored else None
+            )
+        self._unstamped = unstamped_scores
         self.service = service or TrajectDbQueryService()
         window = RequestWindow.of(self.filters)
         self.start, self.end = window.start, window.end
@@ -331,6 +341,7 @@ class EligibleRows:
             annotation_label_ids=self._labels,
             eval_config_ids=self._eval_config_ids,
             eval_filter_metadata=self._evals,
+            unstamped_scores=self._unstamped,
         )
         if self._root_types:
             builder.of_types(self._root_types)
@@ -523,10 +534,14 @@ class EligibleRows:
         if self.row_type == RowType.SPANS:
             return set()
         builder = self.list_builder()
+        scope = (
+            f"project_id = {{project:String}} AND {LIVE_SQL} "
+            "AND start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
+        )
+        arms = [f"{scope} AND {arm}" for arm in root_arms(scope)]
+        every = union_sql("trace_id", arms)
         rows = self._reads(deadline)(
-            "SELECT trace_id, count() AS roots FROM spans "  # noqa: S608
-            f"WHERE project_id = {{project:String}} AND {LIVE_SQL} AND {ROOT_SQL} "
-            "AND start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64} "
+            f"SELECT trace_id, count() AS roots FROM ({every}) AS every_root "  # noqa: S608
             "GROUP BY trace_id HAVING roots > 1",
             {
                 "project": self.project_id,

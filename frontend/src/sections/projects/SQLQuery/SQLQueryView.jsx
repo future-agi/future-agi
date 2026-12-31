@@ -210,10 +210,19 @@ export default function SQLQueryView() {
         .getSaved(observeId, id)
         .then((value) => current && openSaved(value))
         .catch((e) => current && setError(errorMessage(e)));
+    else if (search.get("dialect") === "atql") {
+      // "Inspect Tree in ATQL" in Trace Detail links here. A link carries a trace
+      // ID and never a query, and it is for the reader to run what it opens.
+      const trace = search.get("trace");
+      const tree = showTreeQuery(trace);
+      if (tree) openQuery({ sql: tree, dialect: "atql" });
+      else setDialect("atql");
+      if (trace && !tree) setError("This link has no valid trace ID.");
+    }
     return () => {
       current = false;
     };
-  }, [observeId, search, openSaved]);
+  }, [observeId, search, openSaved, openQuery]);
   const executionUnavailable = catalog?.query_execution_available === false;
   const executionUnavailableReason =
     catalog?.query_unavailable_reason ||
@@ -469,9 +478,10 @@ export default function SQLQueryView() {
         {executionUnavailable && (
           <Alert severity="warning">{executionUnavailableReason}</Alert>
         )}
-        {(error || queryError) && (
+        {/* What a run says is shown once, where its results would be. */}
+        {error && (
           <Alert severity="error" onClose={() => setError("")}>
-            {error || queryError}
+            {error}
           </Alert>
         )}
         <Box

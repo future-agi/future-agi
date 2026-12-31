@@ -5,7 +5,6 @@ from uuid import UUID
 import pandas as pd
 from tqdm import tqdm
 
-from .agent_task import _WorkflowVectorStore
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
 from agentic_eval.core.utils.functions import camel_or_snake_to_normal
 from ee.agenthub.workflow_agent.modules.cluster_data import (
@@ -16,6 +15,8 @@ from ee.agenthub.workflow_agent.modules.event_generator_agent import (
     EventGeneratorAgent,
 )
 from tracer.services.trajectdb.client import get_trajectdb_client
+
+from .agent_task import _WorkflowVectorStore
 
 
 def _update_eval_record(event_uuid, status):
@@ -28,7 +29,9 @@ def _update_eval_record(event_uuid, status):
             {"status": status, "event_uuid": str(event_uuid)},
         )
     except Exception:
-        logger.exception("trajectdb_event_status_update_failed", event_uuid=str(event_uuid))
+        logger.exception(
+            "trajectdb_event_status_update_failed", event_uuid=str(event_uuid)
+        )
 
 
 logger = logging.getLogger(__name__)
@@ -73,7 +76,10 @@ class AutoEventGenerator:
 
     def fetch_data(self) -> pd.DataFrame:
         query = self._prepare_trajectdb_query(
-            self.ai_model_version, self.ai_model_environment, self.ai_model_id, "not_processed"
+            self.ai_model_version,
+            self.ai_model_environment,
+            self.ai_model_id,
+            "not_processed",
         )
         rows = self.db.execute_read(query)
         data = []
@@ -84,9 +90,15 @@ class AutoEventGenerator:
                 metadata = {}
             if not isinstance(metadata, dict) or metadata.get("event_uuid") is None:
                 continue
-            if metadata.get("model_version", self.ai_model_version) != self.ai_model_version:
+            if (
+                metadata.get("model_version", self.ai_model_version)
+                != self.ai_model_version
+            ):
                 continue
-            if int(metadata.get("environment", self.ai_model_environment)) != self.ai_model_environment:
+            if (
+                int(metadata.get("environment", self.ai_model_environment))
+                != self.ai_model_environment
+            ):
                 continue
             if str(metadata.get("ai_model", self.ai_model_id)) != str(self.ai_model_id):
                 continue
@@ -96,7 +108,8 @@ class AutoEventGenerator:
             item.update(metadata)
             data.append(item)
             _update_eval_record(
-                metadata["event_uuid"], "processing",
+                metadata["event_uuid"],
+                "processing",
             )
         return pd.DataFrame(data)
 
@@ -159,7 +172,6 @@ class AutoEventGenerator:
                 continue
             key = camel_or_snake_to_normal(event.get("name"))
             description = event.get("explanation")
-            datatype = event.get("datatype")
             if key in merged_events:
                 if description != merged_events[key]["explanation"]:
                     merged_events[key]["description"] = (
@@ -210,7 +222,8 @@ class AutoEventGenerator:
         if "metadata" in df.columns:
             for metadata in df["metadata"].tolist():
                 _update_eval_record(
-                    metadata["event_uuid"], "processed",
+                    metadata["event_uuid"],
+                    "processed",
                 )
 
         return self._format_output_for_insight_meta(merged_events)

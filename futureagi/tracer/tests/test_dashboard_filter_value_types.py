@@ -14,11 +14,15 @@ from uuid import uuid4
 
 import pytest
 
+from accounts.models.organization import Organization
+from model_hub.models.develop_annotations import AnnotationsLabels
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.trajectdb.query_builders import dashboard as dashboard_builder
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     DashboardQueryBuilder,
     InvalidMetricCombinationError,
+    annotation_choices_sql,
+    annotation_number_sql,
+    annotation_vote_sql,
 )
 from tracer.views.dashboard import (
     DashboardExactReadError,
@@ -27,8 +31,11 @@ from tracer.views.dashboard import (
     _normalize_dashboard_query_filters,
 )
 
+ORG_ID = "9a1c2b3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d"
 LABEL_ID = "3f1d6b6c-9c4f-4b26-9b86-1f5a9a2b7d10"
 EVAL_ID = "6d0f0b5a-2f43-4f2f-9d6a-64a6a5f0c2b1"
+TEXT_SQL = "JSONExtractString(value, 'text')"
+NUMBER_SQL = annotation_number_sql("value")
 
 
 def _filter(column_id, col_type, filter_type, filter_op, filter_value):
@@ -56,7 +63,7 @@ def _validated_query(filters):
     serializer = DashboardQuerySerializer(data=body)
     assert serializer.is_valid(), serializer.errors
     normalized = _normalize_dashboard_query_filters(serializer.validated_data)
-    normalized["organization_id"] = str(uuid4())
+    normalized["organization_id"] = ORG_ID
     normalized["workspace_id"] = str(uuid4())
     return normalized
 
@@ -70,7 +77,7 @@ def _legacy_query(filters):
 
     return {
         "project_ids": [str(uuid4())],
-        "organization_id": str(uuid4()),
+        "organization_id": ORG_ID,
         "workspace_id": str(uuid4()),
         "granularity": "day",
         "time_range": {
@@ -90,25 +97,17 @@ def _legacy_query(filters):
     }
 
 
-def _refuse_database(*_args, **_kwargs):
-    raise AssertionError("the query compiler must not read PostgreSQL here")
-
-
 @pytest.fixture
-def annotation_label_type(monkeypatch):
-    """Serve one annotation label type without touching PostgreSQL."""
+def annotation_label_type(db):
+    """Store the label with this type, in the queries' organization or in
+    another one."""
 
-    def _serve(label_type):
-        # ``raising=False`` keeps this module runnable against a tree without
-        # the resolver, so every assertion below is an assertion about the
-        # compiled SQL rather than about the patch target existing.
-        monkeypatch.setattr(
-            dashboard_builder,
-            "resolve_annotation_label_output_type",
-            lambda label_id, organization_id=None: (
-                label_type if label_id == LABEL_ID else None
-            ),
-            raising=False,
+    def _serve(label_type, organization_id=ORG_ID):
+        organization, _ = Organization.objects.get_or_create(
+            id=organization_id, defaults={"name": f"Labels {organization_id}"}
+        )
+        AnnotationsLabels.no_workspace_objects.create(
+            id=LABEL_ID, name="release", type=label_type, organization=organization
         )
 
     return _serve
@@ -124,8 +123,22 @@ def test_text_annotation_filter_compiles_the_text_payload(annotation_label_type)
         )
     )
 
-    assert "'text', 'Nullable(String)'" in sql
-    assert "Nullable(Float64)" not in sql
+    assert TEXT_SQL in sql
+    assert NUMBER_SQL not in sql
+
+
+@pytest.mark.unit
+def test_a_label_of_another_organization_is_not_known(annotation_label_type):
+    annotation_label_type("text", organization_id=str(uuid4()))
+
+    with pytest.raises(
+        InvalidMetricCombinationError, match="not a known annotation label"
+    ):
+        _build(
+            _validated_query(
+                [_filter(LABEL_ID, "ANNOTATION", "text", "contains", "release")]
+            )
+        )
 
 
 @pytest.mark.unit
@@ -140,8 +153,9 @@ def test_categorical_annotation_filter_compiles_array_membership(
         )
     )
 
-    assert "'selected', 'Array(String)'" in sql
-    assert "Nullable(Float64)" not in sql
+    assert f"notEmpty({annotation_choices_sql('value')})" in sql
+    assert "arrayExists(x -> indexOf(" in sql
+    assert NUMBER_SQL not in sql
 
 
 @pytest.mark.unit
@@ -154,8 +168,8 @@ def test_thumbs_annotation_filter_compiles_the_vote_payload(annotation_label_typ
         )
     )
 
-    assert "IN ('up', 'down') AND multiIf(" in sql
-    assert "Nullable(Float64)" not in sql
+    assert f"{annotation_vote_sql('value')} IN ('up', 'down') AND " in sql
+    assert NUMBER_SQL not in sql
 
 
 @pytest.mark.unit
@@ -168,7 +182,7 @@ def test_numeric_annotation_filter_still_compiles_a_numeric_predicate(
         _validated_query([_filter(LABEL_ID, "ANNOTATION", "number", "greater_than", 3)])
     )
 
-    assert "Nullable(Float64)" in sql
+    assert f"{NUMBER_SQL} IS NOT NULL AND " in sql
 
 
 @pytest.mark.unit
@@ -179,7 +193,7 @@ def test_explicit_output_type_hint_still_wins(annotation_label_type, monkeypatch
 
     sql = _build(_validated_query([leaf]))
 
-    assert "'text', 'Nullable(String)'" in sql
+    assert TEXT_SQL in sql
 
 
 @pytest.mark.unit
@@ -248,16 +262,10 @@ def test_an_unrelated_failure_is_not_reported_as_a_filter_combination():
 
 
 @pytest.mark.unit
-def test_a_bare_legacy_annotation_leaf_keeps_the_numeric_default(monkeypatch):
-    # Only the canonical API contract carries an authoritative identity to
-    # resolve. A leaf assembled in-process keeps the builder's documented
-    # default rather than turning the compiler into a PostgreSQL client.
-    monkeypatch.setattr(
-        dashboard_builder,
-        "resolve_annotation_label_output_type",
-        _refuse_database,
-        raising=False,
-    )
+def test_a_bare_legacy_annotation_leaf_takes_its_type_from_the_label(
+    annotation_label_type,
+):
+    annotation_label_type("numeric")
 
     sql = _build(
         _legacy_query(
@@ -272,18 +280,12 @@ def test_a_bare_legacy_annotation_leaf_keeps_the_numeric_default(monkeypatch):
         )
     )
 
-    assert "Nullable(Float64)" in sql
+    assert NUMBER_SQL in sql
 
 
-@pytest.mark.unit
-def test_a_bare_legacy_eval_leaf_keeps_the_score_default(monkeypatch):
-    monkeypatch.setattr(
-        dashboard_builder,
-        "resolve_eval_filter_metadata",
-        _refuse_database,
-        raising=False,
-    )
-
+@pytest.mark.django_db
+def test_a_bare_legacy_eval_leaf_keeps_the_score_default():
+    """No template is stored under this id, so nothing names the eval's type."""
     sql = _build(
         _legacy_query(
             [
@@ -297,4 +299,4 @@ def test_a_bare_legacy_eval_leaf_keeps_the_score_default(monkeypatch):
         )
     )
 
-    assert "eval_score" in sql
+    assert "found.has_score AND found.score > " in sql

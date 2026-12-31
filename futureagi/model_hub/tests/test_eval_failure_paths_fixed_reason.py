@@ -149,6 +149,12 @@ def _tag_runner_span(monkeypatch, save):
     scoped_configs.values_list.return_value = [RUNNER_CONFIG_ID]
     monkeypatch.setattr(eval_module, "CustomEvalConfig", custom_eval_config)
     monkeypatch.setattr(eval_module, "EvalLogger", MagicMock())
+
+    def save_status(saved, eval_status):
+        saved.eval_status = eval_status
+        save(eval_status)
+
+    monkeypatch.setattr(eval_module, "_save_eval_status", save_status)
     return eval_module, span
 
 
@@ -196,7 +202,10 @@ def test_a_failed_tag_triggered_run_logs_only_the_error_class(monkeypatch, capsy
         eval_module.eval_observation_span_runner._original_func(span.id, RUNNER_TAGS)
 
     assert span.eval_status == StatusType.FAILED.value
-    assert span.save.call_count == 2
+    assert [call.args[0] for call in span.save.call_args_list] == [
+        StatusType.COMPLETED.value,
+        StatusType.FAILED.value,
+    ]
     [failed] = [
         e for e in logs if e.get("event") == "eval_observation_span_runner_failed"
     ]

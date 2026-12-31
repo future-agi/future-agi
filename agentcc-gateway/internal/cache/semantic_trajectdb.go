@@ -124,7 +124,10 @@ LIMIT 1 FORMAT JSONCompact`, b.table)
 }
 
 // Set appends a live cache row. ReplacingMergeTree chooses the greatest
-// process-wide version for a (scope, model, token, entry_id) key.
+// process-wide version for a (scope, model, token) key. The entry_id field
+// remains in JSON rows for compatibility with installations created by the
+// older gateway DDL. The canonical schema does not include it in the table or
+// sort key.
 func (b *TrajectDBBackend) Set(scope, key, text, model string, response *models.ChatCompletionResponse, ttl time.Duration) {
 	if ttl <= 0 || response == nil {
 		return
@@ -220,7 +223,6 @@ func (b *TrajectDBBackend) ensureTable() error {
     cache_scope      String,
     model            String,
     cache_entity_sig String,
-    entry_id         String,
     cache_key        String,
     response_json    String,
     expires_at       Int64,
@@ -228,8 +230,8 @@ func (b *TrajectDBBackend) ensureTable() error {
     embedding        Nullable(Vector(256)),
     _version         Int64,
     is_deleted       UInt8 DEFAULT 0
-) ENGINE = ReplacingMergeTree(_version, is_deleted)
-ORDER BY (cache_scope, model, cache_entity_sig, entry_id)
+) ENGINE = ReplacingMergeTree(_version)
+ORDER BY (cache_scope, model, cache_entity_sig)
 TTL expires_at_dt DELETE
 SETTINGS allow_experimental_replacing_merge_with_cleanup = 1`, b.table), nil, nil)
 	return err

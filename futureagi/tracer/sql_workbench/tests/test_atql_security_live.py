@@ -49,8 +49,8 @@ def scope(project=MINE) -> Scope:
     return Scope(ORG, uuid.uuid4(), project, START - hour, START + hour, (CONFIG,))
 
 
-@pytest.fixture(scope="module")
-def server(tmp_path_factory):
+def server_options(tmp_path_factory) -> list[str]:
+    """Role keys and project tokens, as in production."""
     keys = tmp_path_factory.mktemp("sql-keys") / "keys"
     keys.write_text("".join(f"{role}:{key}\n" for role, key in KEYS.items()))
     keys.chmod(0o600)
@@ -64,7 +64,14 @@ def server(tmp_path_factory):
         "tenant-column": "project_id",
     }.items():
         options += [f"--oidc-{name}", value]
-    with trajectdb("sql-tenants", *options, api_key=KEYS["admin"]) as admin:
+    return options
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+    with trajectdb(
+        "sql-tenants", *server_options(tmp_path_factory), api_key=KEYS["admin"]
+    ) as admin:
         _store(admin)
         yield admin
 
@@ -458,8 +465,9 @@ def test_the_token_takes_nothing_from_an_approved_function(server, name):
     assert answer(auth_token=token) == answer()
 
 
-# Compiled into others, as TrajectDB has none of these.
-NOT_NATIVE = {"avgweighted", "ltrim", "rtrim"}
+# Compiled into others, as TrajectDB has none of these, or not all of it: it
+# prints the ``%i`` of a formatDateTime.
+NOT_NATIVE = {"avgweighted", "ltrim", "rtrim", "formatdatetime"}
 
 
 @pytest.mark.parametrize("name", FUNCTION_PROBES)
@@ -491,7 +499,7 @@ def test_dates_are_computed(workbench):
     assert one("duration_ms", "traces", f"id = '{SHARED}'") == 3
     per_hour = "SELECT toStartOfHour(start_time) AS h, count() AS n FROM spans GROUP BY h"
     [(hour, count)] = run_as(workbench, statement(per_hour))["rows"]
-    assert (int(hour), count) == (START_NS, 3)
+    assert (hour, count) == ("2026-12-01T01:00:00Z", 3)
 
 
 def test_a_cluster_predicate_reads_dates_too(workbench):
@@ -586,6 +594,19 @@ CRAFTED = [
     SELECT + r"MATCHES 'x\''" + UNION + "'",
     SELECT + "MATCHES 'x''" + UNION + "'",
     SELECT + "name = '__tdb_atql_matches(0)' AND MATCHES '" + UNION + "'",
+    # The key of an attribute, which becomes a part of the scoped source.
+    *(
+        f"{SELECT}{column}['{key}'] IS NULL"
+        for column in ("attrs_string", "attrs_number")
+        for key in (
+            "x'']" + UNION,
+            r"x\']" + UNION,
+            r"x\\'']" + UNION,
+            r"x\\\']" + UNION,
+            r"ends\\",
+            r"x\'] IS NULL OR 1 = 1 -- ",
+        )
+    ),
 ]
 
 

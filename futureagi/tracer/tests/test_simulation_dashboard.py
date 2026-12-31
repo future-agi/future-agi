@@ -10,19 +10,18 @@ Tests cover:
 - Schema DDL includes simulation tables
 """
 
+import re
 import unittest
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
-
 from tracer.serializers.dashboard import DashboardQuerySerializer
-from tracer.services.trajectdb.query_builders.dashboard import (
+from tracer.services.trajectdb.query_builders.dashboard_view_helpers import (
     InvalidMetricCombinationError,
-)
-from tracer.services.trajectdb.query_builders.simulation_dashboard import (
     SimulationQueryBuilder,
 )
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 
 
 class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
@@ -55,24 +54,23 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
         builder = SimulationQueryBuilder(self._make_config("ended_reason", "count"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("c._peerdb_is_deleted = 0", sql)
-        self.assertIn("c.deleted = 0", sql)
+        calls = sql.split("FROM pg_simulate_call_execution WHERE ", 1)[1]
+        self.assertTrue(calls.startswith("NOT ifNull(deleted, false) AND "), calls)
 
     def test_ended_reason_unsupported_aggregation_uses_distinct_non_empty_reasons(self):
         builder = SimulationQueryBuilder(self._make_config("ended_reason", "avg"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("uniqExactIf(c.ended_reason", sql)
-        self.assertIn("c.ended_reason IS NOT NULL AND c.ended_reason != ''", sql)
-        self.assertNotIn("uniqIf(c.ended_reason", sql)
+        self.assertIn(
+            "uniqExactIf(ifNull(c.ended_reason, ''), ifNull(c.ended_reason, '') != '')",
+            sql,
+        )
 
     def test_ended_reason_count_counts_non_empty_reasons(self):
         builder = SimulationQueryBuilder(self._make_config("ended_reason", "count"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn(
-            "countIf(c.ended_reason IS NOT NULL AND c.ended_reason != '')", sql
-        )
+        self.assertIn("countIf(ifNull(c.ended_reason, '') != '')", sql)
 
     def test_ended_reason_count_distinct_ignores_empty_reasons(self):
         builder = SimulationQueryBuilder(
@@ -80,15 +78,17 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
         )
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("uniqExactIf(c.ended_reason", sql)
-        self.assertIn("c.ended_reason IS NOT NULL AND c.ended_reason != ''", sql)
+        self.assertIn(
+            "uniqExactIf(ifNull(c.ended_reason, ''), ifNull(c.ended_reason, '') != '')",
+            sql,
+        )
 
 
     def test_cost_metric(self):
         builder = SimulationQueryBuilder(self._make_config("total_cost", "sum"))
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("sum(cost_cents)", sql)
+        self.assertIn("sum(c.cost_cents)", sql)
 
     def test_conversation_metrics(self):
         for metric in ["user_wpm", "bot_wpm", "talk_ratio", "user_interruptions"]:
@@ -116,8 +116,8 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
 
     def test_run_test_and_test_execution_string_metrics_are_queryable(self):
         expected_sql = {
-            "run_test": "simulate_run_test_dict",
-            "test_execution": "toString(c.test_execution_id)",
+            "run_test": "uniqExactIf(ifNull(rt.name, '')",
+            "test_execution": "c.test_execution_id",
         }
         for metric, sql_snippet in expected_sql.items():
             builder = SimulationQueryBuilder(self._make_config(metric, "avg"))
@@ -150,15 +150,22 @@ class TestSimulationQueryBuilderSystemMetric(unittest.TestCase):
         builder = SimulationQueryBuilder(config)
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("toStartOfHour", sql)
+        self.assertIn("intDiv(c.created_ns, 3600000000000) * 3600000000000", sql)
 
     def test_granularity_month(self):
         config = self._make_config()
         config["granularity"] = "month"
+        config["time_range"] = {
+            "custom_start": "2026-10-15T00:00:00Z",
+            "custom_end": "2026-12-15T00:00:00Z",
+        }
         builder = SimulationQueryBuilder(config)
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
-        self.assertIn("toStartOfMonth", sql)
+        # Each calendar month in the window is a branch on its first day.
+        bucket = sql.split(" AS time_bucket", 1)[0]
+        for month in (10, 11, 12):
+            self.assertIn(str(to_ns(datetime(2026, month, 1, tzinfo=UTC))), bucket)
 
 
 class TestSimulationQueryBuilderBreakdowns(unittest.TestCase):
@@ -421,8 +428,9 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         self.assertIn("toFloat64OrNull", sql)
         self.assertIn("JSONExtractRaw(c.eval_outputs", sql)
         self.assertNotIn("JSONExtractFloat(c.eval_outputs", sql)
-        self.assertIn("eval-123", sql)
-        self.assertIn("entry != ''", sql)
+        self.assertIn("eval-123", params.values())
+        self.assertNotIn("eval-123", sql)
+        self.assertIn("ifNull(entry, '') != ''", sql)
 
     def test_pass_fail_eval_metric(self):
         builder = SimulationQueryBuilder(self._make_config(output_type="PASS_FAIL"))
@@ -440,7 +448,7 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
         self.assertIn("count()", sql)
-        self.assertIn("entry != ''", sql)
+        self.assertIn("ifNull(entry, '') != ''", sql)
 
     def test_choice_count_distinct_eval_metric(self):
         builder = SimulationQueryBuilder(
@@ -449,8 +457,9 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         queries = builder.build_all_queries()
         sql, _, _ = queries[0]
         self.assertIn("groupUniqArrayArray", sql)
-        self.assertIn("JSONExtract(out, 'Array(String)')", sql)
-        self.assertIn("JSONExtract(out, 'choices', 'Array(String)')", sql)
+        # A plain list of choices, or one under ``choices``.
+        self.assertIn("JSONExtractArrayRaw(out)", sql)
+        self.assertIn("JSONExtractArrayRaw(out, 'choices')", sql)
 
     def test_eval_config_registry_id_resolves_mapping_by_config_id(self):
         from types import SimpleNamespace
@@ -483,9 +492,9 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         with patch("simulate.models.eval_config.SimulateEvalConfig.objects", query):
             sql, params, _ = SimulationQueryBuilder(config).build_all_queries()[0]
 
-        self.assertEqual(params["eval_config_id"], config_id)
-        self.assertIn(config_id, sql)
-        self.assertNotIn("quality-eval", sql)
+        self.assertIn(config_id, params.values())
+        self.assertNotIn(config_id, sql)
+        self.assertNotIn("quality-eval", sql + repr(params))
         self.assertTrue(any(row.get("id") == config_id for row in query.filters))
 
     def test_explicit_uuid_eval_key_applies_configured_spec(self):
@@ -527,8 +536,8 @@ class TestSimulationQueryBuilderEvalMetric(unittest.TestCase):
         ):
             sql, params, _ = SimulationQueryBuilder(config).build_all_queries()[0]
 
-        self.assertEqual(params["eval_config_id"], config_id)
-        self.assertIn(config_id, sql)
+        self.assertIn(config_id, params.values())
+        self.assertNotIn(config_id, sql)
         self.assertIn("JSONExtractRaw(out, 'failure')", sql)
         self.assertIn("0.5", sql)
 
@@ -701,39 +710,46 @@ class TestSimulationQueryBuilderAgentFilter(unittest.TestCase):
         builder = SimulationQueryBuilder(config)
         queries = builder.build_all_queries()
         sql, params, _ = queries[0]
-        self.assertIn("agent_definition_ids", params)
-        self.assertIn("simulate_version_dict", sql)
+        (name,) = re.findall(r"agent_definition_id IN \{(\w+):Array", sql)
+        self.assertEqual(params[name], ["agent-1", "agent-2"])
+        # An inner join, so a call of no listed agent is left out.
+        self.assertRegex(
+            sql, r"INNER JOIN \(SELECT [^()]*FROM pg_simulate_agent_version"
+        )
 
 
 class TestSimulationQueryBuilderWhereClause(unittest.TestCase):
     """Test WHERE clause construction."""
 
-    def test_base_where_includes_peerdb_filter(self):
-        config = {
-            "metrics": [
-                {"name": "duration", "type": "system_metric", "aggregation": "avg"}
-            ],
-            "time_range": {"preset": "7D"},
-            "granularity": "day",
-        }
-        builder = SimulationQueryBuilder(config)
-        queries = builder.build_all_queries()
-        sql, _, _ = queries[0]
-        self.assertIn("_peerdb_is_deleted = 0", sql)
+    config = {
+        "metrics": [
+            {"name": "duration", "type": "system_metric", "aggregation": "avg"}
+        ],
+        "time_range": {"preset": "7D"},
+        "granularity": "day",
+        "workspace_id": "ws-123",
+    }
 
-    def test_base_where_includes_time_filter(self):
-        config = {
-            "metrics": [
-                {"name": "duration", "type": "system_metric", "aggregation": "avg"}
-            ],
-            "time_range": {"preset": "7D"},
-            "granularity": "day",
-        }
-        builder = SimulationQueryBuilder(config)
-        queries = builder.build_all_queries()
-        sql, params, _ = queries[0]
-        self.assertIn("start_date", params)
-        self.assertIn("end_date", params)
+    def test_every_table_is_read_without_its_deleted_rows(self):
+        sql, _, _ = SimulationQueryBuilder(self.config).build_all_queries()[0]
+        tables = re.findall(r"FROM (pg_\w+) WHERE (.{0,26})", sql)
+        self.assertIn("pg_simulate_call_execution", dict(tables))
+        self.assertEqual(sql.count("FROM pg_"), len(tables))
+        for table, live in tables:
+            self.assertEqual(live, "NOT ifNull(deleted, false)", table)
+
+    def test_calls_are_read_in_the_workspace_and_window(self):
+        sql, params, _ = SimulationQueryBuilder(self.config).build_all_queries()[0]
+        self.assertEqual(params["workspace_id"], "ws-123")
+        self.assertIn("workspace_id = {workspace_id:String}", sql)
+        self.assertEqual(params["end_ns"] - params["start_ns"], 7 * 86_400 * 10**9)
+        self.assertIn(">= {start_ns:Int64}", sql)
+        self.assertIn("< {end_ns:Int64}", sql)
+
+    def test_a_dashboard_without_a_workspace_is_refused(self):
+        config = {k: v for k, v in self.config.items() if k != "workspace_id"}
+        with self.assertRaisesRegex(ValueError, "needs its workspace"):
+            SimulationQueryBuilder(config).build_all_queries()
 
 
 class TestSimulationQueryBuilderSecurity(unittest.TestCase):
@@ -770,8 +786,8 @@ class TestSimulationQueryBuilderSecurity(unittest.TestCase):
             builder.build_all_queries()
 
 
-    def test_filter_prefix_uses_sf(self):
-        """Verify simulation filter params use sf_ prefix not f_."""
+    def test_filter_value_is_bound(self):
+        """A simulation filter's value is a parameter of the statement."""
         config = self._make_config(
             filters=[
                 {
@@ -784,16 +800,10 @@ class TestSimulationQueryBuilderSecurity(unittest.TestCase):
         )
         builder = SimulationQueryBuilder(config)
         queries = builder.build_all_queries()
-        _, params, _ = queries[0]
-        # Should use sf_ prefix for simulation filters
-        sf_keys = [k for k in params if k.startswith("sf_")]
-        self.assertTrue(
-            len(sf_keys) > 0, "Expected sf_ prefixed params for simulation filters"
-        )
-        f_keys = [k for k in params if k.startswith("f_") and not k.startswith("sf_")]
-        self.assertEqual(
-            len(f_keys), 0, "Should not have bare f_ prefix params in simulation"
-        )
+        sql, params, _ = queries[0]
+        (name,) = re.findall(r"ifNull\(c\.status, ''\) = \{(\w+):String\}", sql)
+        self.assertEqual(params[name], "completed")
+        self.assertNotIn("'completed'", sql)
 
 
 if __name__ == "__main__":

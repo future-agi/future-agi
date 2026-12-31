@@ -621,9 +621,9 @@ def stray_link(api, monkeypatch, request):
         return found
 
     def read(sql, params, settings, timeout_ms):
-        # One span on every trace asked, the empty sentinel pair aside.
+        # One span on every trace asked.
         answer = evidence_execute_for(
-            {trace: [(attributes(), "{}")] for _, trace in params["ev_pairs"] if trace}
+            {trace: [(attributes(), "{}")] for trace in params["ev_key_traces"]}
         )
         return answer(sql, params, settings, timeout_ms)
 

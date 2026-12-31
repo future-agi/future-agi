@@ -451,6 +451,43 @@ describe("SessionGrid completion regression", () => {
     }
   });
 
+  it("shows an error instead of endless placeholders when the store is down, and Retry reads again", async () => {
+    getMock.mockRejectedValueOnce({ response: { status: 503, data: {} } });
+    renderGrid();
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    const grid = await completionGrid(gridState.props.serverSideDatasource);
+    try {
+      await waitFor(() => expect(grid.reads).toHaveLength(1));
+      await act(async () => grid.reads[0].settled);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Couldn't load sessions");
+      // The placeholders stay mounted for Retry, but out of sight.
+      expect(screen.getByTestId("session-grid").parentElement).toHaveStyle({
+        display: "none",
+      });
+
+      getMock.mockResolvedValueOnce(
+        sessionResponse({ rows: [row(1)], hasMore: false }),
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() => expect(getMock).toHaveBeenCalledTimes(2));
+      await act(async () => grid.reads[1].settled);
+      expect(grid.api.getDisplayedRowAtIndex(0)?.data).toEqual(row(1));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+      // AG Grid drops the rows of a block whose refresh fails, so that is an
+      // error to show as well.
+      getMock.mockRejectedValueOnce({ response: { status: 503, data: {} } });
+      act(() => window.dispatchEvent(new Event("observe-refresh")));
+      await waitFor(() => expect(getMock).toHaveBeenCalledTimes(3));
+      await act(async () => grid.reads[2].settled);
+      expect(grid.api.getDisplayedRowAtIndex(0)?.data).toBeUndefined();
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+    } finally {
+      grid.close();
+    }
+  });
+
   it("does not let an already-dead API release another read's refresh guard", async () => {
     const current = deferredCompletion();
     getMock.mockReturnValueOnce(current.promise);
@@ -1813,6 +1850,34 @@ describe("SessionGrid cursor continuation", () => {
       expect.stringMatching(/DB::Exception/i),
       expect.anything(),
     );
+  });
+
+  it("keeps a failed second page's error to that page", async () => {
+    getMock
+      .mockResolvedValueOnce(
+        sessionResponse({
+          rows: Array.from({ length: 25 }, (_, index) => row(index)),
+          hasMore: true,
+          nextCursor: "page-2",
+        }),
+      )
+      .mockRejectedValueOnce({ response: { status: 503, data: {} } });
+    renderGrid();
+    await waitFor(() => expect(gridState.props).not.toBeNull());
+    await getRows(makeParams());
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Next page" })).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    const secondPage = makeParams({ startRow: 25 });
+    await getRows(secondPage);
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+
+    // Retry asks for page 2 again and keeps page 1.
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(secondPage.api.retryServerSideLoads).toHaveBeenCalledOnce();
+    expect(secondPage.api.refreshServerSide).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("does not show an error toast for a superseded scroll request", async () => {

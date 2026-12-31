@@ -1201,7 +1201,7 @@ def _with_provenance(
             strict[key] = STRICT_UNREADABLE
         elif element.links or element.provider_call_id or element.origin:
             named.setdefault(key, {})[element] = None
-    elements = {key: found for key, found in evidence.elements.items()}
+    elements = dict(evidence.elements)
     for key, found in named.items():
         elements[key] = tuple(dict.fromkeys((*elements.get(key, ()), *found)))
         if len(elements[key]) > EVIDENCE_CAP:

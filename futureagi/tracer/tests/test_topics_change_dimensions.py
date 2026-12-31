@@ -6,10 +6,14 @@ from uuid import uuid4
 
 import pytest
 
-from tracer.services.trajectdb.query_builders.why_series import EVAL_COUNTED
 from tracer.services.topics import change_dimensions as dims
 from tracer.services.topics import unit_data
+from tracer.services.trajectdb.query_builders.why_events import (
+    EVAL_COUNTED,
+    EVAL_LIVE_PREDICATE,
+)
 from tracer.services.why import deployment_sample
+from tracer.tests._tdb_seed import seed_spans
 
 START = datetime(2026, 12, 8, 10, 0, 0, 123456, tzinfo=UTC)
 END = START + timedelta(hours=1)
@@ -109,7 +113,7 @@ def test_a_span_never_linked_keeps_the_template_it_names():
     assert TEMPLATE_KEY in unit_data.SYSTEM_DIMS
     # The child spans' read keeps the attribute.
     _, params = dims.deployment_query("p", START, END, 9)
-    assert "gen_ai.prompt.template.name" in params["keys"]
+    assert "gen_ai.prompt.template.name" in params.values()
 
 
 def test_a_linked_id_is_never_listed_or_grouped_by():
@@ -193,27 +197,52 @@ def test_child_enrichment_is_batched_and_optional(monkeypatch):
     )
 
 
+@pytest.mark.integration
 def test_sample_keeps_scope_bound_and_excludes_message_fields(monkeypatch):
-    pid = uuid4()
+    pid, other = uuid4(), uuid4()
     filters = [{"key": "service_name", "op": "eq", "value": "PAYMENTS"}]
 
-    def read(sql, params):
-        assert params["project_id"] == str(pid)
-        assert params["cap"] == 9 and params["scope_service_0"] == "payments"
-        assert "payments" not in sql and "input.value" not in params["keys"]
-        assert "max_bytes_to_read" in sql and "max_result_rows" in sql
-        return [
-            {
-                "observed_at": START,
-                "failed": 1,
-                "strings": {"git.sha": SHA, "raw": "secret"},
-            }
+    def stored(project, service, **fields):
+        return {
+            "id": uuid4().hex[:16],
+            "project_id": str(project),
+            "trace_id": str(uuid4()),
+            "name": "call",
+            "observation_type": "llm",
+            "start_time": START,
+            "end_time": START,
+            "status": "ERROR",
+            "input": "secret question",
+            "span_attributes": {"git.sha": SHA, "raw": "secret"},
+            "resource_attributes": {"service.name": service},
+            **fields,
+        }
+
+    seed_spans(
+        [
+            stored(pid, "Payments"),
+            stored(pid, "Search"),
+            stored(pid, "Payments", start_time=END),
+            stored(other, "Payments"),
         ]
+    )
+    asked = []
+    connected_rows = deployment_sample.events.connected_rows
+
+    def read(sql, params):
+        asked.append((sql, params))
+        return connected_rows(sql, params)
 
     monkeypatch.setattr(deployment_sample.events, "connected_rows", read)
+    # Of the four spans only the one of this project, service and window, and
+    # of that one only what names a version.
     assert deployment_sample.sample(
         SimpleNamespace(pk=pid), START, END, filters, 9
     ) == [{"time": START, "failed": True, "attrs": {"code_sha": SHA}}]
+    ((sql, params),) = asked
+    assert params["project_id"] == str(pid) and params["cap"] == 9
+    assert "payments" in params.values() and "payments" not in sql.lower()
+    assert "input" not in sql and "input.value" not in params.values()
 
 
 def test_eval_requires_project_ownership_before_read(monkeypatch):
@@ -232,9 +261,7 @@ def test_eval_requires_project_ownership_before_read(monkeypatch):
 
 
 @pytest.mark.parametrize("output", ["PASS_FAIL", "SCORE"])
-@pytest.mark.parametrize("table", ["tracer_eval_logger", "tracer_eval_logger_v2"])
-def test_eval_sample_versions_and_trace_scope(monkeypatch, settings, output, table):
-    settings.CH25_EVAL_LOGGER_TABLE = table
+def test_eval_sample_versions_and_trace_scope(monkeypatch, output):
     pid, cid = uuid4(), str(uuid4())
     metric = {"type": "eval_metric", "output": output, "id": cid}
     monkeypatch.setattr(deployment_sample.eval_lane, "_configs", lambda p, c: {cid: {}})
@@ -244,27 +271,22 @@ def test_eval_sample_versions_and_trace_scope(monkeypatch, settings, output, tab
 
     def read(sql, params):
         assert params["config_id"] == cid and params["cap"] == 11 and cid not in sql
-        assert sql.index("LIMIT 1 BY id") < sql.index(
-            f"WHERE row_live AND {EVAL_COUNTED[output]}"
-        )
-        assert ("_peerdb_is_deleted" in sql) == (table == "tracer_eval_logger")
-        assert (
-            "output_bool IS NOT NULL"
-            if output == "PASS_FAIL"
-            else "isFinite(output_float)"
-        ) in sql
+        # Only live rows the eval series counts.
+        assert EVAL_LIVE_PREDICATE in sql
+        assert f"WHERE {EVAL_COUNTED[output]}" in sql
+        passed = output == "PASS_FAIL"
         return [
             {
                 "observed_at": START,
                 "trace_key": "abc",
                 "definition_hash": "eval-v2",
-                "failed": 1,
+                "output_bool": False if passed else None,
             },
             {
                 "observed_at": START,
                 "trace_key": None,
                 "definition_hash": None,
-                "failed": 0,
+                "output_bool": True if passed else None,
             },
         ]
 
@@ -304,7 +326,7 @@ def evals_of_501_traces(monkeypatch):
         deployment_sample.events,
         "connected_rows",
         lambda *a: [
-            {"trace_key": f"t{i:03d}", "observed_at": START, "failed": i % 2}
+            {"trace_key": f"t{i:03d}", "observed_at": START, "output_bool": i % 2 == 0}
             for i in range(501)
         ],
     )

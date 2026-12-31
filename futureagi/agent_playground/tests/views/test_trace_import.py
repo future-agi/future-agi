@@ -32,6 +32,7 @@ from tfc.constants.roles import OrganizationRoles
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
 
 NO_LLM_SPANS = "This trace contains no LLM spans to iterate on."
 
@@ -149,7 +150,7 @@ class _Copies:
         self.span_reads.append((str(trace_id), str(project_id)))
         copy = self._copy(trace_id, project_id)
         if copy and copy.fail_span_read:
-            raise RuntimeError("clickhouse span read failed")
+            raise TrajectDbConnectionError("trajectdb span read failed")
         return list(copy.spans) if copy else []
 
 
@@ -157,7 +158,12 @@ class _Copies:
 def clickhouse(monkeypatch):
     """Every test reads this fake; empty unless a test adds copies."""
     reader = _Copies()
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
+    # The view binds the reader when it reads, the converter when it is loaded.
+    for bound in (
+        "tracer.services.trajectdb.span_reader.get_reader",
+        "agent_playground.services.trace_to_graph.get_reader",
+    ):
+        monkeypatch.setattr(bound, lambda: reader)
     return reader
 
 
@@ -476,7 +482,7 @@ class TestTraceToGraphAPI:
         assert response.data["detail"] == NO_LLM_SPANS
         assert not _graphs_from(trace_no_llm).exists()
 
-    def test_postgres_fallback_reads_only_the_resolved_project(
+    def test_a_failed_span_read_never_falls_back_to_postgres(
         self,
         authenticated_client,
         clickhouse,
@@ -485,9 +491,9 @@ class TestTraceToGraphAPI:
         user,
         llm_node_template,
     ):
-        """A ClickHouse span-read failure falls back to Postgres spans of the
-        resolved project only, never another organization's legacy rows for the
-        same trace id."""
+        """When the span read fails the import says so and creates nothing. It
+        never uses Postgres spans instead: another organization can hold legacy
+        rows for the same trace id."""
         foreign_secret = "org-b-secret-llm-call"
         foreign_workspace = Workspace.no_workspace_objects.create(
             name="Legacy Org Workspace",
@@ -518,7 +524,7 @@ class TestTraceToGraphAPI:
             status="OK",
             span_attributes={},
         )
-        # Org A (the caller): a ClickHouse copy whose span read fails.
+        # Org A (the caller): a stored copy whose span read fails.
         clickhouse.add(
             project,
             trace_id,
@@ -534,10 +540,9 @@ class TestTraceToGraphAPI:
             format="json",
         )
 
-        # The fallback ran, for the caller's project only.
+        # One read, in the caller's project only, and a retryable answer.
         assert clickhouse.span_reads == [(str(trace_id), str(project.id))]
-        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
-        assert response.data["detail"] == NO_LLM_SPANS
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert foreign_secret not in response.content.decode()
         assert not _graphs_from(trace_id).exists()
         assert not Node.no_workspace_objects.filter(name=foreign_secret).exists()

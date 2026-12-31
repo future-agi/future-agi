@@ -31,6 +31,12 @@ What TrajectDB 1.14.2 does that the statements are written around:
   several times faster than ``toStartOfDay``.
 * A whole-window row is a second branch of a ``UNION ALL``: there are no
   grouping sets, and percentiles of buckets cannot be merged.
+* Reading ``parent_span_id``, or a function of a column next to ``FROM spans``
+  in a relation that is joined, reads every span whole: 4 s for 200,000 spans
+  instead of 0.3 s. So a joined relation reads plain columns and everything is
+  computed outside it, and roots are found by their mark (``root_ids_sql``).
+* ``trace_id IN (a set)`` next to rows that are not grouped walks the set for
+  every row. The set is joined instead.
 """
 
 from __future__ import annotations
@@ -61,6 +67,13 @@ from tracer.services.trajectdb.eval_expressions import (
     eval_has_structured_score,
     eval_output_presence_expr,
     sql_str_set,
+)
+from tracer.services.trajectdb.query_builders.filters import root_arms, union_sql
+from tracer.services.trajectdb.query_builders.merged_ids import (
+    SESSION_REMAP,
+    USER_REMAP,
+    stored_id,
+    survivor_map_sql,
 )
 from tracer.services.trajectdb.query_builders.why_events import (
     DAY_NS,
@@ -703,7 +716,7 @@ class WidgetQueryBuilder:
     ) -> Row:
         series: dict[str, dict[str, Any]] = {}
         for row in rows:
-            name = str(row.get("breakdown_value", "total"))
+            name = str(row.get("breakdown_value", "total")) or NOT_SET_LABEL
             bucket = _bucket_key(row.get("time_bucket", ""))
             series.setdefault(name, {})[bucket] = _finite_rounded(row.get("value"))
         ranked, total = rank_and_cap_series(series or {"total": {}})
@@ -817,9 +830,11 @@ _NUMERIC_COLUMNS = {
         f"if(ifNull(attributes['traceai.timing.server_ttft.unit'], '') = 's', "
         f"{_TTFT} * 1000, {_TTFT})"
     ),
-    # The agent's share of the talking on the root of a voice call.
+    # The agent's share of the talking on the root of a voice call. ``kind`` has
+    # no word for a conversation: the server stores CUSTOM there.
     "agent_talk_percentage": (
-        "if(parent_span_id IS NULL AND kind = 'CONVERSATION' "
+        "if(parent_span_id IS NULL "
+        "AND ifNull(attributes['observation_type'], '') = 'conversation' "
         f"AND ifNull({_TALK} >= 0, false), round({_TALK} / ({_TALK} + 1) * 100, 2), NULL)"
     ),
 }
@@ -853,7 +868,8 @@ EVAL_SOURCE_DIMENSIONS = frozenset({"source", "eval_source"})
 EVAL_DATASET_DIMENSION = "dataset"
 DISTRIBUTION_QUERY_MODE = "distribution"
 DISTRIBUTION_BUCKET_COUNT = 10
-_NOT_SET = "'(not set)'"
+NOT_SET_LABEL = "(not set)"
+_NOT_SET = f"'{NOT_SET_LABEL}'"
 _TRACE_SOURCES = ("traces", "", "all", "both", None)
 
 _EVAL_SOURCE_LABELS = (
@@ -898,6 +914,8 @@ def created_ns_sql(column: str = "created_at") -> str:
 
 
 _ROW_LIVE = "NOT ifNull(deleted, false)"
+# A row that was deleted in PostgreSQL, and not only marked by the application.
+_NO_TOMBSTONE = "_peerdb_is_deleted = 0"
 # The pattern inside a SQL literal, where a backslash is written twice.
 _NUMERIC_PATTERN_SQL = EVAL_NUMERIC_OUTPUT_PATTERN.replace("\\", "\\\\")
 
@@ -990,18 +1008,60 @@ _THUMB_TOKENS = {
 }
 
 
+def coarse_start_sql(granularity: str) -> str:
+    """The start of the minute, hour or day a span starts in: the finest of them
+    that ``granularity`` needs. Spans are grouped by it and by stored columns
+    without one of them being kept, 0.1 s for 400,000. Grouped by a division, or
+    joined first, they do not fit the memory of a query."""
+    name = {"minute": "Minute", "hour": "Hour"}.get(granularity, "Day")
+    return f"toStartOf{name}(start_ns)"
+
+
+def root_ids_sql(scope: str) -> str:
+    """``root_trace`` and ``root_span`` of the roots in ``scope``, a predicate
+    over ``spans``. Join it with a plain read: any other column of the spans that
+    an attribute selects is slow to compute with, 1.2 s for 18,000 roots among
+    200,000 spans instead of 0.15 s."""
+    return union_sql(
+        "trace_id AS root_trace, span_id AS root_span",
+        [f"{scope} AND {arm}" for arm in root_arms(scope)],
+    )
+
+
 class _SpanSource:
     """``spans`` narrowed to the columns a statement uses, with its joins.
 
     ``column(sql)`` names the column ``sql`` as the outer query sees it. While
     there is no join that is ``sql`` itself, so a simple metric stays a plain
-    grouped read of ``spans``, which the server answers from column files.
+    grouped read of ``spans``, which the server answers from column files. With
+    a join the relation reads what ``sql`` is made of, and ``sql`` is computed
+    outside it.
     """
 
     _REFERENCE = re.compile(r"\bs\.c(\d+)\b")
+    # What a column is made of: an attribute or a stored column. A text and a
+    # parameter come first, so that what is written in one is left alone.
+    _PART = re.compile(
+        r"(?P<attribute>attributes\[(?:'[^']*'|\{\w+:String\})\])"
+        r"|'(?:[^'\\]|\\.)*'|\{\w+:[^}]*\}|(?P<name>[A-Za-z_]\w*)(?P<call>\s*\()?"
+    )
+    _STORED: Final = frozenset(
+        "project_id trace_id span_id parent_span_id user_id session_id name kind status "
+        "model provider prompt_version start_ns duration_ms cost_usd total_tokens "
+        "input_tokens output_tokens tags".split()
+    )
+    _WORDS: Final = frozenset("AND OR NOT IS IN NULL AS true false".split())
 
-    def __init__(self, where: list[str]) -> None:
+    def __init__(self, where: list[str], *, roots: bool = False) -> None:
         self.where = where
+        self.roots = roots  # only the roots of their traces
+        # For an aggregate that counts a value once however often it is there:
+        # ``coarse_start_sql``. Equal rows are then made one before any join.
+        self.distinct_by: str | None = None
+        # A stored number of which only the sum is asked: summed along with that.
+        self.summed: str | None = None
+        # What every span of ``where`` meets; later tests are appended to it.
+        self._scope = " AND ".join(where)
         self.outer: list[str] = []
         self.joins: list[str] = []
         self._columns: dict[str, int] = {}
@@ -1010,6 +1070,11 @@ class _SpanSource:
     def column(self, sql: str) -> str:
         return f"s.c{self._columns.setdefault(sql, len(self._columns))}"
 
+    def sql_of(self, column: str) -> str | None:
+        """What ``column`` gave a name to."""
+        named = {f"s.c{number}": sql for sql, number in self._columns.items()}
+        return named.get(column)
+
     def join(self, key: str, sql: str) -> None:
         if key not in self._joined:
             self._joined.add(key)
@@ -1017,16 +1082,60 @@ class _SpanSource:
 
     def render(self, *selected: str) -> tuple[list[str], str]:
         """``selected`` with their columns resolved, and the FROM and WHERE."""
-        if self.joins:
-            columns = ", ".join(f"{sql} AS c{i}" for sql, i in self._columns.items())
-            source = (
-                f"FROM (SELECT {columns or '1 AS c0'} FROM spans "
-                f"WHERE {' AND '.join(self.where)}) AS s\n" + "\n".join(self.joins)
+        joined = list(self.joins)
+        if self.roots:
+            joined.insert(
+                0,
+                f"SEMI LEFT JOIN ({root_ids_sql(self._scope)}) AS roots "
+                f"ON roots.root_span = {self.column('span_id')} "
+                f"AND roots.root_trace = {self.column('trace_id')}",
             )
-            if self.outer:
-                source += f"\nWHERE {' AND '.join(self.outer)}"
-            return list(selected), source
         by_index = {index: sql for sql, index in self._columns.items()}
+        if joined:
+            read: dict[str, int] = {}
+
+            def part(match: re.Match[str]) -> str:
+                stored = match["attribute"]
+                if match["name"] and not match["call"] and match["name"] not in self._WORDS:
+                    stored = match["name"]
+                    if stored not in self._STORED:
+                        # The server would answer NULL for it, without an error.
+                        raise ValueError(f"unknown span column: {stored}")
+                return f"s.r{read.setdefault(stored, len(read))}" if stored else match[0]
+
+            made = {i: self._PART.sub(part, sql) for i, sql in by_index.items()}
+
+            def outside(text: str) -> str:
+                return self._REFERENCE.sub(lambda m: f"({made[int(m[1])]})", text)
+
+            def key(text: str) -> str:
+                """A join key stays a plain column: NULL meets nothing, and
+                nothing that is joined has the empty text for a key."""
+                return self._REFERENCE.sub(
+                    lambda m: re.sub(r"^ifNull\((s\.r\d+), ''\)$", r"\1", made[int(m[1])]),
+                    text,
+                )
+
+            joins = "\n".join(map(key, joined))
+            chosen, outer = list(map(outside, selected)), list(map(outside, self.outer))
+            once = ""
+            if self.distinct_by and read:
+                read = {
+                    self.distinct_by if sql == "start_ns" else sql: i
+                    for sql, i in read.items()
+                }
+                keys = [f"r{i}" for sql, i in read.items() if sql != self.summed]
+                once = f" GROUP BY {', '.join(keys)}" if keys else ""
+                if self.summed in read:
+                    read[f"sum({self.summed})"] = read.pop(self.summed)
+            columns = ", ".join(f"{sql} AS r{i}" for sql, i in read.items())
+            source = (
+                f"FROM (SELECT {columns or 'span_id AS r0'} FROM spans "
+                f"WHERE {' AND '.join(self.where)}{once}) AS s\n{joins}"
+            )
+            if outer:
+                source += f"\nWHERE {' AND '.join(outer)}"
+            return chosen, source
 
         def inline(text: str) -> str:
             return self._REFERENCE.sub(lambda m: f"({by_index[int(m[1])]})", text)
@@ -1071,7 +1180,7 @@ class _EvalRoots:
     def __init__(
         self, builder: DashboardQueryBuilder, source: _Relation, bind: Bind
     ) -> None:
-        self.spans = _SpanSource([*builder._scope(bind), "parent_span_id IS NULL"])
+        self.spans = _SpanSource(builder._scope(bind), roots=True)
         self.filters: list[Mapping[str, Any]] = []
         # Other evals joined for this metric: template id -> alias.
         self.companions: dict[str, str] = {}
@@ -1255,6 +1364,8 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
         self._apply_span_filters(source, filters, bind)
         labels = self._span_breakdowns(source, bind)
         bucket = bucket_sql(self.granularity, source.column("start_ns"), start, end)
+        if not self.group_by:
+            self._sum_first(source, value, aggregation, [bucket, *labels])
         if self.group_by:
             return self._top_values(
                 source, bucket, labels, value, aggregation, rate, bind
@@ -1265,6 +1376,23 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
         return self._bucketed(
             source, bucket, self._joined_label(labels), aggregate, bind
         )
+
+    def _sum_first(
+        self, source: _SpanSource, value: str, aggregation: str, others: list[str]
+    ) -> None:
+        """Has the spans grouped before they are joined, where the aggregate comes
+        out the same: a count of distinct values, and a sum of a stored number
+        that nothing else asks for."""
+        if aggregation == "count_distinct":
+            source.distinct_by = coarse_start_sql(self.granularity)
+            return
+        numbers = ("cost_usd", "total_tokens", "input_tokens", "output_tokens")
+        stored = source.sql_of(value)
+        if aggregation != "sum" or stored not in numbers or not source.joins:
+            return
+        if not any(value in text for text in [*others, *source.outer]):
+            source.distinct_by = coarse_start_sql(self.granularity)
+            source.summed = stored
 
     def _span_value(
         self, metric: Mapping[str, Any], source: _SpanSource, bind: Bind
@@ -1293,7 +1421,7 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
             label = self._text_dimension(name, source, bind)
             return f"nullIf({label}, '')", "count_distinct", False
         if name == "latency":
-            source.where.append("parent_span_id IS NULL")
+            source.roots = True
         value = source.column(_NUMERIC_COLUMNS[name])
         if name in _NULL_ABSENT_METRICS:
             source.outer.append(f"{value} IS NOT NULL")
@@ -1322,51 +1450,75 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
 
     # -- dimensions ------------------------------------------------------------------------
 
-    def _join_users(self, source: _SpanSource, bind: Bind) -> str:
-        """Joins the end users; gives the span's user id. A merged user's old id
-        finds the row of the one it was merged into."""
+    def _survivor_map(self, table: str, bind: Bind) -> str:
+        return survivor_map_sql(table, f"project_id IN {self._projects(bind)}")
+
+    def _surviving_id(
+        self, source: _SpanSource, column: str, table: str, bind: Bind
+    ) -> str:
+        """The id that ``column`` of a span stands under after a migration merged
+        users (sessions): the one that the lists and the value pickers show."""
+        held = source.column(f"ifNull({column}, '')")
+        alias = f"{column}s"
+        source.join(
+            alias,
+            f"LEFT JOIN {self._survivor_map(table, bind)} AS {alias} "
+            f"ON {alias}.any_id = {held}",
+        )
+        return f"if(ifNull({alias}.survivor, '') = '', {held}, {alias}.survivor)"
+
+    def _one_of(self, survivor: str, table: str, values: Any, bind: Bind) -> str:
+        """Whether ``survivor`` is one of these, each named by any of its ids."""
+        values = values if isinstance(values, (list, tuple)) else [values]
+        asked = bind.texts([stored_id(value) for value in values])
+        return (
+            f"{survivor} IN (SELECT ifNull(ids.survivor, asked.id) "
+            f"FROM (SELECT arrayJoin({asked}) AS id) AS asked "
+            f"LEFT JOIN {self._survivor_map(table, bind)} AS ids "
+            "ON ids.any_id = asked.id)"
+        )
+
+    def _join_users(self, source: _SpanSource, bind: Bind) -> None:
+        """Joins the name of the span's end user as ``u``. A merged user has one
+        name, whichever of its ids the span or the stored user has."""
         projects = self._projects(bind)
         user = source.column("ifNull(user_id, '')")
         project = source.column("project_id")
-        rows = (
-            "SELECT project_id AS p, end_user_id AS k, user_id AS label, "
-            f"user_id_type AS kind FROM curated_end_users WHERE project_id IN {projects}"
-        )
+        ids = self._survivor_map(USER_REMAP, bind)
         source.join(
             "users",
-            "LEFT JOIN (SELECT p, k, max(label) AS label, max(kind) AS kind FROM ("
-            f"{rows} UNION ALL SELECT merged.p AS p, moved.old_id AS k, "
-            "merged.label AS label, merged.kind AS kind FROM end_user_id_remap AS moved "
-            f"INNER JOIN ({rows}) AS merged ON merged.k = moved.new_id"
-            ") AS known GROUP BY p, k) AS u "
+            "LEFT JOIN (SELECT named.p AS p, ifNull(every.any_id, named.k) AS k, "
+            "named.label AS label, named.kind AS kind FROM ("
+            "SELECT live.p AS p, ifNull(ids.survivor, live.k) AS k, "
+            "max(live.label) AS label, max(live.kind) AS kind FROM ("
+            "SELECT project_id AS p, end_user_id AS k, user_id AS label, "
+            "user_id_type AS kind "
+            f"FROM curated_end_users WHERE project_id IN {projects}) AS live "
+            f"LEFT JOIN {ids} AS ids ON ids.any_id = live.k GROUP BY p, k) AS named "
+            f"LEFT JOIN {ids} AS every ON every.survivor = named.k) AS u "
             f"ON u.k = {user} AND u.p = {project}",
         )
-        return user
 
     def _text_dimension(self, name: str, source: _SpanSource, bind: Bind) -> str:
         """The text of dimension ``name`` on a span, ``''`` for none."""
         if name in _USER_NAMES:
-            user = self._join_users(source, bind)
+            self._join_users(source, bind)
             if name == "user_id_type":
                 return "ifNull(u.kind, '')"
+            user = self._surviving_id(source, "user_id", USER_REMAP, bind)
             return f"if({user} = '{NIL_UUID}', '', if(ifNull(u.label, '') = '', {user}, u.label))"
         if name in _SESSION_NAMES:
-            session = source.column("ifNull(session_id, '')")
-            source.join(
-                "sessions",
-                "LEFT JOIN (SELECT old_id AS k, max(new_id) AS survivor "
-                "FROM trace_session_id_remap GROUP BY k) AS ss "
-                f"ON ss.k = {session}",
-            )
-            return (
-                f"if({session} = '{NIL_UUID}', '', "
-                f"if(ifNull(ss.survivor, '') = '', {session}, ss.survivor))"
-            )
+            session = self._surviving_id(source, "session_id", SESSION_REMAP, bind)
+            return f"if({session} = '{NIL_UUID}', '', {session})"
+        # A sender writes these ids: one of another customer's prompt must not
+        # give its name. What no organization owns is the product's own.
+        owned = f"IN ('', {bind.named('prompt_owner', self.organization_id)})"
         if name == "prompt_label":
             label = source.column("ifNull(attributes['prompt_label_id'], '')")
             source.join(
                 "prompt_labels",
-                "LEFT JOIN (SELECT id, name FROM pg_model_hub_promptlabel) AS pl "
+                "LEFT JOIN (SELECT id, name FROM pg_model_hub_promptlabel "
+                f"WHERE ifNull(organization_id, '') {owned}) AS pl "
                 f"ON pl.id = {label}",
             )
             return "ifNull(pl.name, '')"
@@ -1378,7 +1530,8 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
                 "ifNull(v.template_version, '') AS version "
                 "FROM pg_model_hub_promptversion AS v "
                 "INNER JOIN pg_model_hub_prompttemplate AS t "
-                "ON t.id = v.original_template_id) AS pv "
+                "ON t.id = v.original_template_id "
+                f"WHERE ifNull(t.organization_id, '') {owned}) AS pv "
                 f"ON pv.id = {version}",
             )
             name_sql = "ifNull(pv.name, '')"
@@ -1520,6 +1673,17 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
                 # 'default' is what an unset environment is stored as.
                 unset = f"{label} IN ('', 'default')"
                 return unset if operator == "is_not_set" else f"NOT ({unset})"
+            positive = _NEGATED.get(operator, operator)
+            if positive in ("equal_to", "contains") and name in ("session", "user"):
+                if name == "session":
+                    same = self._one_of(label, SESSION_REMAP, value, bind)
+                else:
+                    # A user is picked by name; a link can carry the id.
+                    user = self._surviving_id(source, "user_id", USER_REMAP, bind)
+                    named = text_predicate(bind, label, positive, value)
+                    by_id = self._one_of(user, USER_REMAP, value, bind)
+                    same = f"({named}) OR ({by_id})"
+                return f"({same})" if positive == operator else f"NOT ({same})"
             return text_predicate(bind, label, operator, value)
         column = source.column(_NUMERIC_COLUMNS[name])
         return number_predicate(bind, column, operator, value, name)
@@ -1865,7 +2029,7 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
                     "Unsupported annotation dashboard trace filter"
                 )
         if span_filters:
-            roots = _SpanSource([*self._scope(bind), "parent_span_id IS NULL"])
+            roots = _SpanSource(self._scope(bind), roots=True)
             self._apply_span_filters(roots, span_filters, bind)
             (p, t), body = roots.render(
                 roots.column("project_id"), roots.column("trace_id")
@@ -2460,20 +2624,26 @@ class DashboardQueryBuilder(WidgetQueryBuilder):
         names = project_name_map or {}
         by_project = any(item.get("name") == "project" for item in self.breakdowns)
 
-        def shown(label: str) -> str:
-            if not by_project or not names:
-                return label
-            return " / ".join(names.get(part, part) for part in label.split(" / "))
+        def shown(label: str, count: int) -> str:
+            """The label with its projects by name, and a name for what a span
+            does not have: a legend entry without one cannot be read."""
+            parts = [label]
+            if by_project and names:
+                parts = [names.get(part, part) for part in label.split(" / ")]
+            elif count > 1:
+                parts = self._label_parts(label, count) or parts
+            return " / ".join(part or NOT_SET_LABEL for part in parts)
 
         published = []
         for info, rows in results:
+            count = len(self._label_slots(info))
             series: dict[str, dict[str, Any]] = {}
             whole: dict[str, Any] = {}
             sources: dict[str, set[str]] = {}
             has_whole = any(row.get("is_period_aggregate") for row in rows)
             for row in rows:
                 raw = str(row.get("breakdown_value", "total"))
-                name = shown(raw)
+                name = shown(raw, count)
                 value = _finite_rounded(row.get("value"))
                 if row.get("is_period_aggregate"):
                     whole[name] = value
@@ -2747,6 +2917,28 @@ def dataset_metric_filter_applies(
     )
 
 
+def _cells_of_sql(datasets: str, *columns: str) -> str:
+    """``columns`` of the cells of ``datasets``, a bound array or a subquery.
+
+    The cells are ordered by id. Looked for among all, those of one dataset need
+    more memory than a query has from some 100,000 cells on. So they are read by
+    the ids in ``dataset_cell_ids``, which also has ids of cells that are deleted
+    or have moved: ``dataset_id`` is asked of the cell again. ``id IN`` the ids
+    walks all of them for each cell once anything is computed of it.
+
+    The newest version of a cell is asked whether it is a tombstone, outside the
+    read that picks it: asked next to the table, an older version could answer.
+    """
+    names = ("dataset_id", "_peerdb_is_deleted", *columns)
+    read = ", ".join(f"cell.{name} AS {name}" for name in names)
+    return (
+        f"SELECT * FROM (SELECT {read} FROM (SELECT id FROM dataset_cell_ids "
+        f"WHERE dataset_id IN {datasets} GROUP BY id) AS listed "
+        "INNER JOIN pg_model_hub_cell AS cell ON cell.id = listed.id) AS found "
+        f"WHERE dataset_id IN {datasets} AND {_NO_TOMBSTONE}"
+    )
+
+
 class DatasetQueryBuilder(WidgetQueryBuilder):
     """A widget over dataset cells, read from the PostgreSQL mirror."""
 
@@ -2791,7 +2983,7 @@ class DatasetQueryBuilder(WidgetQueryBuilder):
         with their dataset (``d``) and column (``k``)."""
         bind.named("start_ns", to_ns(start), "Int64")
         bind.named("end_ns", to_ns(end), "Int64")
-        scope = [_ROW_LIVE]
+        scope = [f"{_ROW_LIVE} AND {_NO_TOMBSTONE}"]
         if self.dataset_ids:
             scope.append(
                 f"id IN {bind.named('dataset_ids', self.dataset_ids, 'Array(String)')}"
@@ -2803,22 +2995,37 @@ class DatasetQueryBuilder(WidgetQueryBuilder):
         if len(scope) == 1:
             raise ValueError("a dataset dashboard needs its datasets or workspace")
         created = created_ns_sql()
-        # A stored widget may name a dataset that was deleted since: its cells
-        # stay readable by the ids the caller authorized.
-        cells = (
-            f"SELECT dataset_id, column_id, value, status, {created} AS created_ns, "
-            "prompt_tokens, completion_tokens, response_time FROM pg_model_hub_cell "
-            f"WHERE {_ROW_LIVE} AND {created} >= {{start_ns:Int64}} "
-            f"AND {created} < {{end_ns:Int64}}"
+        chosen = f"(SELECT id FROM pg_model_hub_dataset WHERE {' AND '.join(scope)})"
+        numbers = ("prompt_tokens", "completion_tokens", "response_time")
+        read = _cells_of_sql(
+            chosen,
+            "column_id",
+            "row_id",
+            "value",
+            "status",
+            "created_at",
+            "deleted",
+            *numbers,
         )
-        if self.dataset_ids:
-            cells += " AND dataset_id IN {dataset_ids:Array(String)}"
+        cells = (
+            "SELECT c_raw.dataset_id AS dataset_id, c_raw.column_id AS column_id, "
+            "c_raw.value AS value, c_raw.status AS status, c_raw.created_ns AS created_ns, "
+            f"{', '.join(f'c_raw.{n} AS {n}' for n in numbers)} FROM ("
+            f"SELECT dataset_id, column_id, row_id, value, status, "
+            f"{created} AS created_ns, {', '.join(numbers)} FROM ({read}) AS stored "
+            f"WHERE {_ROW_LIVE} AND {created} >= {{start_ns:Int64}} "
+            f"AND {created} < {{end_ns:Int64}}) AS c_raw "
+            "LEFT JOIN ("
+            f"SELECT id FROM pg_model_hub_row WHERE {_ROW_LIVE} AND {_NO_TOMBSTONE}"
+            ") AS r ON r.id = c_raw.row_id "
+            "WHERE ifNull(c_raw.row_id, '') = '' OR ifNull(r.id, '') != ''"
+        )
         return (
-            f"({cells}) AS c {'INNER' if self.workspace_id else 'LEFT'} JOIN "
+            f"({cells}) AS c INNER JOIN "
             f"(SELECT id, name FROM pg_model_hub_dataset WHERE {' AND '.join(scope)}) AS d "
-            "ON d.id = c.dataset_id LEFT JOIN "
-            f"(SELECT id, name, source, source_id FROM pg_model_hub_column WHERE {_ROW_LIVE}) "
-            "AS k ON k.id = c.column_id"
+            "ON d.id = c.dataset_id INNER JOIN "
+            "(SELECT id, name, source, source_id FROM pg_model_hub_column "
+            f"WHERE {_ROW_LIVE} AND {_NO_TOMBSTONE}) AS k ON k.id = c.column_id"
         )
 
     def _aggregate(
@@ -3547,10 +3754,23 @@ def cell_status_values_query(
         raise ValueError("cell statuses need their workspace")
     bind = Bind()
     workspace = bind.named("workspace_id", str(workspace_id))
+    datasets = (
+        f"SELECT id FROM pg_model_hub_dataset WHERE {_ROW_LIVE} "
+        f"AND {_NO_TOMBSTONE} AND workspace_id = {workspace}"
+    )
     body = (
-        f"FROM (SELECT dataset_id, status FROM pg_model_hub_cell WHERE {_ROW_LIVE}) AS c "
-        f"INNER JOIN (SELECT id FROM pg_model_hub_dataset WHERE {_ROW_LIVE} "
-        f"AND workspace_id = {workspace}) AS d ON d.id = c.dataset_id"
+        "FROM (SELECT c_raw.dataset_id AS dataset_id, c_raw.column_id AS column_id, "
+        "c_raw.status AS status FROM ("
+        "SELECT dataset_id, column_id, row_id, status "
+        f"FROM ({_cells_of_sql(f'({datasets})', 'column_id', 'row_id', 'status', 'deleted')}) AS stored "
+        f"WHERE {_ROW_LIVE}) AS c_raw "
+        "LEFT JOIN ("
+        f"SELECT id FROM pg_model_hub_row WHERE {_ROW_LIVE} AND {_NO_TOMBSTONE}"
+        ") AS r ON r.id = c_raw.row_id "
+        "WHERE ifNull(c_raw.row_id, '') = '' OR ifNull(r.id, '') != '') AS c "
+        f"INNER JOIN ({datasets}) AS d ON d.id = c.dataset_id "
+        "INNER JOIN (SELECT id FROM pg_model_hub_column "
+        f"WHERE {_ROW_LIVE} AND {_NO_TOMBSTONE}) AS k ON k.id = c.column_id"
     )
     return _listed_values(bind, "c.status", body, search, limit)
 
@@ -4038,6 +4258,10 @@ class ObserveChartReader:
     A filter that cannot be applied raises ``UnsupportedFilterShapeError``.
     """
 
+    # What the list beside the charts is of. A subclass that draws all spans of
+    # the traces its ``_scored_traces`` selects says ``trace``.
+    grain = "span"
+
     def __init__(
         self,
         project_id: str,
@@ -4079,6 +4303,18 @@ class ObserveChartReader:
     def _rows(self, statement: Statement) -> list[Row]:
         sql, params = statement
         return read_rows(sql, params, service=self.service, deadline=self.deadline)
+
+    def _eval_config_ids(self) -> list[str] | None:
+        """The project's evals. Only a ``has_eval`` filter asks for them; the
+        lists' builders take it for false when they are not given."""
+        named = {item.get("column_id") or item.get("columnId") for item in self.filters}
+        if "has_eval" not in named:
+            return None
+        from tracer.services.trajectdb.query_builders import (
+            session_user_view_helpers as pages,
+        )
+
+        return pages.eval_config_lookup([self.project_id])("")[0]
 
     @staticmethod
     def _metadata(started: float, queries: int, rows: int) -> Row:
@@ -4123,7 +4359,10 @@ class ObserveChartReader:
         )
 
         spans = SpanViewListBuilder(
-            self.project_id, filters=self.filters, annotation_label_ids=self.labels
+            self.project_id,
+            filters=self.filters,
+            annotation_label_ids=self.labels,
+            eval_config_ids=self._eval_config_ids(),
         )
         predicate, again = spans.compiled()
         params = {
@@ -4142,6 +4381,61 @@ class ObserveChartReader:
         )
         return relation, " AND ".join(leaf.exact for leaf in again) or "1 = 1", params
 
+    def _apart(self, params: dict[str, Any]) -> list[str]:
+        """The tests that leave out what a time filter cuts out of the window."""
+        tests = []
+        for number, (first, last) in enumerate(self.exclusions):
+            params[f"apart_from_{number}"] = to_ns(first)
+            params[f"apart_to_{number}"] = to_ns(last)
+            tests.append(
+                f"(start_ns < {{apart_from_{number}:Int64}} "
+                f"OR start_ns >= {{apart_to_{number}:Int64}})"
+            )
+        return tests
+
+    _HELD_ATTRIBUTE: Final = re.compile(r"attributes\['[^']+'\]")
+
+    def _drawn_spans(
+        self, only: str, flags: str
+    ) -> tuple[str, str, dict[str, Any]]:
+        """``_chosen_spans``, with the chosen traces joined when it is all spans
+        of some traces that are drawn. ``trace_id IN (...)`` there takes over 25 s
+        for 100,000 spans, and a computed column in the joined read 4 s."""
+        if self.grain != "trace" or not self.narrowing:
+            return self._chosen_spans(only, flags)
+        params: dict[str, Any] = {
+            "project_id": self.project_id,
+            "chart_start_ns": to_ns(self.start),
+            "chart_end_ns": to_ns(self.end),
+        }
+        where = [self._WINDOW, only, *self._apart(params)]
+        held: dict[str, str] = {}
+        flags = self._HELD_ATTRIBUTE.sub(
+            lambda found: held.setdefault(found[0], f"held_{len(held)}"), flags
+        )
+        shown = (
+            "trace_id span_id name kind status duration_ms cost_usd total_tokens "
+            "input_tokens output_tokens"
+        ).split()
+        kept = [*shown, "start_ns"]
+        read = ", ".join(
+            [
+                *kept,
+                *(f"{sql} AS {name}" for sql, name in held.items()),
+            ]
+        )
+        passed = ", ".join(f"every_span.{name} AS {name}" for name in [*kept, *held.values()])
+        return (
+            f"SELECT {bucket_sql(self.interval, 'start_ns', self.start, self.end)} "
+            f"AS time_bucket, {', '.join(shown)}{flags} FROM ("
+            f"SELECT {passed} FROM (SELECT {read} FROM spans WHERE {' AND '.join(where)}) "
+            "AS every_span SEMI LEFT JOIN (SELECT trace_id AS drawn_trace FROM "
+            f"({self._scored_traces(params)}) AS listed_traces GROUP BY drawn_trace) "
+            "AS drawn ON drawn.drawn_trace = every_span.trace_id) AS of_traces",
+            "1 = 1",
+            params,
+        )
+
     _WINDOW: Final = (
         "project_id = {project_id:String} AND is_deleted = 0 "
         "AND start_ns >= {chart_start_ns:Int64} AND start_ns < {chart_end_ns:Int64}"
@@ -4159,7 +4453,13 @@ class ObserveChartReader:
     )
     _FLAGS: Final = (
         f", ifNull({_REPEATS}, false) AS repeats_usage, ifNull({_TURN}, false) AS is_turn, "
-        f"ifNull({_PRICED}, false) AS is_priced, ifNull({_UNPRICED}, false) AS is_unpriced"
+        f"ifNull({_PRICED}, false) AS is_priced, ifNull({_UNPRICED}, false) AS is_unpriced, "
+        "attributes['gen_ai.usage.total_tokens'] AS reported_tokens"
+    )
+    # A total sent without its input and output is stored as 0 and left in the
+    # attribute (``span_reader.REPORTED_TOKENS_SUM``).
+    _REPORTED: Final = (
+        "(total_tokens = 0 AND attributes['gen_ai.usage.total_tokens'] > 0)"
     )
 
     @classmethod
@@ -4187,7 +4487,10 @@ class ObserveChartReader:
         )
         return {
             "cost": f"sumIf(ifNull(cost_usd, 0), {counted})",
-            "tokens": f"sumIf(ifNull(total_tokens, 0), {counted})",
+            "tokens": (
+                f"(sumIf(ifNull(total_tokens, 0), {counted}) + ifNull("
+                f"sumIf(reported_tokens, {counted} AND total_tokens = 0), 0))"
+            ),
             "prompt": f"sumIf(ifNull(input_tokens, 0), {counted})",
             "completion": f"sumIf(ifNull(output_tokens, 0), {counted})",
             "known": f"countIf({known})",
@@ -4195,9 +4498,65 @@ class ObserveChartReader:
             "unknown": f"countIf({counted} AND {unknown})",
         }
 
+    _FAILED: Final = "status IN ('ERROR', 'ERRORED', 'FAILED')"
+
+    def _summed_query(self, of_traces: bool) -> Statement:
+        """``system_metrics_query`` of all spans, or of all spans of the chosen
+        traces: summed by trace and time before anything is joined."""
+        params: dict[str, Any] = {
+            "project_id": self.project_id,
+            "chart_start_ns": to_ns(self.start),
+            "chart_end_ns": to_ns(self.end),
+        }
+        where = " AND ".join([self._WINDOW, *self._apart(params)])
+        facts = {
+            "n": "count()",
+            "took": "sum(duration_ms)",
+            "timed": "count(duration_ms)",
+            "failed": f"countIf({self._FAILED})",
+            "cost_sum": "sum(cost_usd)",
+            "token_sum": "sum(total_tokens)",
+            "prompt_sum": "sum(input_tokens)",
+            "completion_sum": "sum(output_tokens)",
+            "billed": f"countIf({self._BILLED})",
+        }
+        trace = "trace_id AS t, " if of_traces else ""
+        summed = (
+            f"SELECT {trace}{coarse_start_sql(self.interval)} AS b, "
+            f"{', '.join(f'{sql} AS {name}' for name, sql in facts.items())} "
+            f"FROM spans WHERE {where} GROUP BY {'t, ' if of_traces else ''}b"
+        )
+        chosen = (
+            f"SEMI LEFT JOIN (SELECT trace_id AS drawn FROM ({self._scored_traces(params)}) "
+            "AS listed_traces GROUP BY drawn) AS kept ON kept.drawn = summed.t "
+            if of_traces
+            else ""
+        )
+
+        def total(name: str) -> str:
+            summed = f"ifNull(sum(summed.{name}), 0)"
+            return summed if name == "cost_sum" else f"toInt64({summed})"
+
+        return (
+            f"SELECT {bucket_sql(self.interval, 'summed.b', self.start, self.end)} "
+            f"AS time_bucket, sum(summed.n) AS spans, "
+            "sum(summed.took) / nullIf(sum(summed.timed), 0) AS latency, "
+            f"sum(summed.failed) AS failures, {total('cost_sum')} AS cost, "
+            f"{total('token_sum')} AS tokens, {total('prompt_sum')} AS prompt, "
+            f"{total('completion_sum')} AS completion, sum(summed.billed) AS known, "
+            f"{total('cost_sum')} AS known_cost, toInt64(0) AS unknown "
+            f"FROM ({summed}) AS summed {chosen}"
+            "GROUP BY time_bucket ORDER BY time_bucket",
+            params,
+        )
+
     def system_metrics_query(self) -> Statement:
         """Per bucket the spans, their latency and errors, and their usage as if
         none of them were marked."""
+        if self.grain != "voice" and not self.narrowing:
+            return self._summed_query(of_traces=False)
+        if self.grain == "trace":
+            return self._summed_query(of_traces=True)
         relation, tests, params = self._chosen_spans()
         usage = ", ".join(
             f"{sql} AS {fact}" for fact, sql in self._plain_usage().items()
@@ -4223,11 +4582,11 @@ class ObserveChartReader:
             for c in ("total_tokens", "input_tokens", "output_tokens", "cost_usd")
         )
         marked = (
-            f"({self._REPEATS} OR {self._UNPRICED} OR {self._WRAPPER} "
+            f"({self._REPEATS} OR {self._UNPRICED} OR {self._WRAPPER} OR {self._REPORTED} "
             f"OR ({unused} AND kind != 'LLM' AND ({self._TURN} OR {self._PRICED})))"
         )
         flags = f"{self._FLAGS}, ifNull({self._WRAPPER}, false) AS is_wrapper"
-        relation, tests, params = self._chosen_spans(marked, flags)
+        relation, tests, params = self._drawn_spans(marked, flags)
         params["summary_name"] = SUMMARY_NAME
         plain = self._plain_usage()
         changes = ", ".join(
@@ -4243,15 +4602,16 @@ class ObserveChartReader:
         )
 
     def repeated_usage_query(self) -> Statement:
-        """Per bucket the usage of the wrappers that are proven to repeat that of
-        the spans they wrap (``why_decompose.usage_ctes``)."""
-        from tracer.services.trajectdb.query_builders.why_decompose import (
-            SUMMARY_NAME,
-            USAGE_COLUMNS,
-            usage_ctes,
-        )
+        """Per bucket the usage of the wrappers that repeat that of the spans they
+        wrap."""
+        from tracer.services.trajectdb.query_builders.user_usage import repeating_ctes
+        from tracer.services.trajectdb.query_builders.why_decompose import SUMMARY_NAME
 
-        relation, tests, params = self._chosen_spans(self._WRAPPER, self._FLAGS)
+        scope = (
+            "project_id = {project_id:String} AND is_deleted = 0 "
+            "AND start_ns >= {chart_start_ns:Int64} AND start_ns < {proof_end_ns:Int64}"
+        )
+        relation, tests, params = self._drawn_spans(self._WRAPPER, self._FLAGS)
         params["summary_name"] = SUMMARY_NAME
         # What a wrapper wraps can start after the window ends.
         params["proof_end_ns"] = to_ns(self.end + _CHART_TRACE_MARGIN)
@@ -4259,17 +4619,11 @@ class ObserveChartReader:
             f"{sql} AS {fact}" for fact, sql in self._marked_usage().items()
         )
         return (
-            f"WITH live AS (SELECT {USAGE_COLUMNS} FROM spans SEMI LEFT JOIN "
-            f"(SELECT trace_id AS wrapped_id FROM spans WHERE {self._WINDOW} "
-            f"AND {self._WRAPPER} GROUP BY wrapped_id) AS holding "
-            "ON holding.wrapped_id = trace_id "
-            "WHERE project_id = {project_id:String} AND is_deleted = 0 "
-            "AND start_ns >= {chart_start_ns:Int64} AND start_ns < {proof_end_ns:Int64}"
-            f"), {usage_ctes()} "
+            f"WITH {repeating_ctes(scope)} "
             f"SELECT time_bucket, {usage} FROM (SELECT * FROM ({relation}) "
-            f"AS chosen WHERE {tests}) AS wrapping INNER JOIN repeats "
-            "ON repeats.repeat_trace = wrapping.trace_id "
-            "AND repeats.repeat_span = wrapping.span_id "
+            f"AS chosen WHERE {tests}) AS wrapping INNER JOIN repeating "
+            "ON repeating.repeat_trace = wrapping.trace_id "
+            "AND repeating.repeat_span = wrapping.span_id "
             "GROUP BY time_bucket ORDER BY time_bucket",
             params,
         )
@@ -4354,8 +4708,9 @@ class ObserveChartReader:
             self.project_id,
             filters=[*self.narrowing, near],
             annotation_label_ids=self.labels,
+            eval_config_ids=self._eval_config_ids(),
         )
-        predicate, again = traces.compiled()
+        _, again = traces.compiled()
         params.update(traces.params)
         params.update(
             project_id=self.project_id,
@@ -4365,14 +4720,25 @@ class ObserveChartReader:
         where = [
             "project_id = {project_id:String} AND is_deleted = 0",
             "start_ns >= {trace_start_ns:Int64} AND start_ns < {trace_end_ns:Int64}",
-            "parent_span_id IS NULL",
         ]
-        where += [predicate] if predicate else []
-        held = "".join(f", {leaf.value} AS {leaf.alias}" for leaf in again)
-        relation = f"SELECT trace_id{held} FROM spans WHERE {' AND '.join(where)}"
+        # A test of the root's row and one of its trace are each quick to read,
+        # and together they read every span whole.
+        scope, parts = " AND ".join(where), traces._parts
+        rows = " AND ".join([scope, *(f"({part})" for part in parts.of_row)])
+        columns = ", ".join(
+            ["trace_id", *(f"{leaf.value} AS {leaf.alias}" for leaf in again)]
+        )
+        roots = union_sql(columns, [f"{rows} AND {arm}" for arm in root_arms(scope)])
+        relation = f"SELECT trace_id FROM ({roots}) AS roots"
         if again:
-            tests = " AND ".join(leaf.exact for leaf in again)
-            relation = f"SELECT trace_id FROM ({relation}) AS roots WHERE {tests}"
+            relation += f" WHERE {' AND '.join(leaf.exact for leaf in again)}"
+        if parts.members:
+            members = " AND ".join(f"({part})" for part in parts.members)
+            relation = (
+                f"SELECT passing.trace_id AS trace_id FROM ({relation}) AS passing "
+                f"SEMI LEFT JOIN (SELECT trace_id AS member FROM spans WHERE {scope} "
+                f"AND {members} GROUP BY member) AS listed ON listed.member = passing.trace_id"
+            )
         return relation
 
     def eval_query(

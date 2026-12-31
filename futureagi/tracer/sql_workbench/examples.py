@@ -76,15 +76,23 @@ LIMIT 20""",
         "Sessions per user",
         "Distinct sessions and spans per end user; the external user id appears "
         "when the user was first seen in the selected window.",
-        """SELECT s.user_id AS user_id,
+        # Grouped before it is joined: a join of every span takes several times
+        # as long.
+        """WITH activity AS (
+  SELECT user_id,
+    count(DISTINCT session_id) AS session_count,
+    count() AS span_count
+  FROM spans
+  WHERE user_id IS NOT NULL
+  GROUP BY user_id
+)
+SELECT a.user_id AS user_id,
   u.external_id AS external_user_id,
-  count(DISTINCT s.session_id) AS session_count,
-  count() AS span_count
-FROM spans AS s
-LEFT JOIN users AS u ON s.user_id = u.id
-WHERE s.user_id IS NOT NULL
-GROUP BY s.user_id, u.external_id
-ORDER BY session_count DESC, span_count DESC, s.user_id
+  a.session_count AS session_count,
+  a.span_count AS span_count
+FROM activity AS a
+LEFT JOIN users AS u ON a.user_id = u.id
+ORDER BY session_count DESC, span_count DESC, user_id
 LIMIT 100""",
     ),
     Example(
@@ -211,11 +219,17 @@ ORDER BY s.model""",
         "Retention-style user cohorts",
         "Users grouped by the UTC day they were first seen and how many days "
         "later they had spans.",
-        """SELECT toDate(u.first_seen) AS cohort_day,
-  dateDiff('day', toDate(u.first_seen), toDate(s.start_time)) AS days_later,
+        """WITH active AS (
+  SELECT user_id, toDate(start_time) AS active_day
+  FROM spans
+  WHERE user_id IS NOT NULL
+  GROUP BY user_id, active_day
+)
+SELECT toDate(u.first_seen) AS cohort_day,
+  dateDiff('day', toDate(u.first_seen), a.active_day) AS days_later,
   count(DISTINCT u.id) AS active_users
 FROM users AS u
-INNER JOIN spans AS s ON s.user_id = u.id
+INNER JOIN active AS a ON a.user_id = u.id
 GROUP BY cohort_day, days_later
 ORDER BY cohort_day, days_later""",
     ),
@@ -270,13 +284,6 @@ ATQL_EXAMPLES = (
         "Cluster recent failures",
         "Failed spans grouped into up to five likely root causes.",
         "CLUSTER FAILURES K = 5",
-        "atql",
-    ),
-    Example(
-        "atql-analyze-voice",
-        "Voice session analysis",
-        "Turn latency and interruptions of one voice session. Replace <session_id>.",
-        "ANALYZE VOICE '<session_id>'",
         "atql",
     ),
 )

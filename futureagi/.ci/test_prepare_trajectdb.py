@@ -104,7 +104,9 @@ class PrepareTest(unittest.TestCase):
         started = self.lines("docker run")
         self.assertEqual(len(started), 3)
         for index, line in enumerate(started):
-            self.assertIn(f"--publish 127.0.0.1:1460{index}:4318 {IMAGE_ID} serve", line)
+            self.assertIn(
+                f"--publish 127.0.0.1:1460{index}:4318 {IMAGE_ID} serve", line
+            )
         self.assertEqual(
             [line.rsplit(" ", 1)[1] for line in self.lines("python ")],
             ["http://127.0.0.1:14318"]
@@ -134,9 +136,7 @@ class PrepareTest(unittest.TestCase):
             self.exported.read_text(),
             f"TRAJECTDB_TEST_BINARY={binary}\nTRAJECTDB_BINARY={binary}\n",
         )
-        self.assertEqual(
-            self.lines("docker rm"), ["docker rm --force created-id"]
-        )
+        self.assertEqual(self.lines("docker rm"), ["docker rm --force created-id"])
 
     def test_a_failed_schema_or_a_server_that_never_answers_stops_the_job(self):
         self.assertNotEqual(self.run_script("0", FAKE_SCHEMA="1").returncode, 0)

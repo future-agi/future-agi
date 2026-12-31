@@ -2657,8 +2657,6 @@ def _read_recording_evidence(
             execute=reader.recording_evidence,
             deadline=ReadDeadline.start(max(_DEADLINE_FLOOR_MS, reader.remaining_ms())),
         )
-    except recordings.TraceEvidenceLaneDeclined:
-        return recordings.TraceEvidence(strict=dict.fromkeys(keys, "lane_declined"))
     except recordings.TraceEvidenceUnavailable:
         reader.check()
         raise EvidenceUnavailable("recording_evidence_unavailable") from None

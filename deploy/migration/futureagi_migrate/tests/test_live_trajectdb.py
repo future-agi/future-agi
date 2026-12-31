@@ -1,6 +1,8 @@
 """Live v1.14.2 migration path. Run with the supplied TrajectDB binary."""
-import json, os, pathlib, signal, subprocess, time, urllib.request
+import json, os, pathlib, shutil, signal, subprocess, time, urllib.request
 import pytest
+from futureagi_migrate.adapters import TrajectDBTarget
+from futureagi_migrate.phases import DeltaReader, rollback_tables
 from futureagi_migrate.reconcile import v1_counts, v2_aggregates, v3_sha256, v4_samples, v7_vectors
 from futureagi_migrate.rollback import export_reverse_delta
 from futureagi_migrate.schema import TrajectDBHTTP, apply_schema
@@ -8,9 +10,10 @@ from futureagi_migrate.vector_etl import iter_json_each_row
 from futureagi_migrate.commands import bulk_convert_command, pg_mirror_command
 from futureagi_migrate.routing import route_rows
 
-BINARY = pathlib.Path('/Users/nikhilpareek/work/fagi-trajectdb/bin/trajectdb')
-PORT = 14420
-HEALTH = 14421
+BINARY = pathlib.Path(os.environ.get('TRAJECTDB_TEST_BINARY') or os.environ.get('TRAJECTDB_BINARY') or shutil.which('trajectdb') or '')
+PORT = int(os.environ.get('TRAJECTDB_TEST_PORT', '14420'))
+HEALTH = int(os.environ.get('TRAJECTDB_TEST_HEALTH_PORT', PORT+1))
+DATA = pathlib.Path(os.environ.get('TRAJECTDB_TEST_DATA_DIR', '/tmp/tdb-mig-test'))
 SCHEMA = pathlib.Path(__file__).parents[4]/'futureagi/tracer/services/trajectdb/schema'
 
 def http(body: str, path: str = '/') -> str:
@@ -19,11 +22,11 @@ def http(body: str, path: str = '/') -> str:
 
 @pytest.fixture
 def live_tdb(tmp_path):
-    if not BINARY.exists(): pytest.skip('live TrajectDB v1.14.2 binary unavailable')
-    data=pathlib.Path('/tmp/tdb-mig-test');
+    if not BINARY.is_file(): pytest.skip('live TrajectDB v1.14.2 binary unavailable')
+    data=DATA
     subprocess.run(['rm','-rf',str(data)],check=True)
     log=open(tmp_path/'trajectdb.log','w')
-    proc=subprocess.Popen([str(BINARY),'serve','--data',str(data),'--bind',f'127.0.0.1:{PORT}','--health-bind',f'127.0.0.1:{HEALTH}','--allow-insecure-bind'],stdout=log,stderr=subprocess.STDOUT)
+    proc=subprocess.Popen([str(BINARY),'serve','--data',str(data),'--bind',f'127.0.0.1:{PORT}','--health-bind',f'127.0.0.1:{HEALTH}','--allow-insecure-bind','--max-query-memory-mb','512'],stdout=log,stderr=subprocess.STDOUT)
     try:
         deadline=time.time()+20
         while time.time()<deadline:
@@ -61,13 +64,11 @@ def test_live_schema_backfill_reconcile_rollback_smoke(live_tdb, tmp_path):
     drift=[dict(target[0],output_tokens=99)]; assert not v3_sha256(legacy,drift).passed
     # Post-cutover write and lossless reverse delta export.
     insert('spans',[{'project_id':'p','trace_id':'t2','span_id':'s2','start_time_unix_nano':1735689600000000001,'end_time_unix_nano':1735689600000000101,'ingested_at_ns':200,'cost_usd':2.0,'input_tokens':4,'output_tokens':5,'status':'OK'}])
-    class Reader:
-        def rows_after(self,t_cut_ns,table=None):
-            body=query("SELECT project_id, trace_id, span_id, ingested_at_ns FROM spans WHERE ingested_at_ns >= 150 FORMAT TSV")
-            for line in body.splitlines():
-                p,t,s,ns=line.split('\t'); yield {'project_id':p,'trace_id':t,'span_id':s,'ingested_at_ns':int(ns)}
-    receipt=export_reverse_delta(Reader(),t_cut_ns=150,tables=['spans'],output_dir=tmp_path/'rollback')
-    assert receipt.verified and receipt.rows==1
+    reader=DeltaReader(TrajectDBTarget(f'http://127.0.0.1:{PORT}'))
+    receipt=export_reverse_delta(reader,t_cut_ns=150,tables=rollback_tables(reader.tables),output_dir=tmp_path/'rollback')
+    assert receipt.verified and receipt.rows['spans']==1 and json.loads((tmp_path/'rollback/spans.jsonl').read_text())['span_id']=='s2'
+    # Every table of the application can be exported, also those without a time.
+    assert len(receipt.rows)>=30 and {'scores','f6_grouping_features','deleted_traces'} <= set(receipt.whole_tables)
     assert query('SELECT count() FROM spans') == '2'
     # Smoke probe is a real health request and a real query.
     with urllib.request.urlopen(f'http://127.0.0.1:{HEALTH}/readyz',timeout=5) as response: assert response.status == 200
@@ -104,7 +105,7 @@ def test_live_a_legacy_trace_keeps_its_own_fields(live_tdb):
 
 
 def test_live_1_14_2_takes_these_commands_and_not_the_newer_options(tmp_path):
-    if not BINARY.exists(): pytest.skip('live TrajectDB v1.14.2 binary unavailable')
+    if not BINARY.is_file(): pytest.skip('live TrajectDB v1.14.2 binary unavailable')
     spans=tmp_path/'spans.jsonl'
     _,rows=route_rows('spans',[{'project_id':'p','trace_id':'t1','span_id':'s1','name':'n','start_ns':1735689600000000000,'end_ns':1735689600000000100,'_version':1}])
     spans.write_text(''.join(json.dumps(r)+'\n' for r in rows))

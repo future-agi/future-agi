@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -105,29 +105,37 @@ def test_playground_trace_resolution_uses_pinned_project_over_newest_other_proje
             (project_a,): project_a,
         },
         rows_by_project={
-            project_a: None,
-            project_b: None,
+            owner: {"id": trace_id, "project_id": owner, "name": f"trace of {owner}"}
+            for owner in (project_a, project_b)
         },
     )
-    empty_trace_qs = MagicMock()
-    empty_trace_qs.first.return_value = None
 
     with (
         patch(
             "tracer.models.project.Project.objects.filter",
             return_value=_FakeProjectQS([project_a, project_b]),
         ),
-        patch("tracer.models.trace.Trace.objects.filter", return_value=empty_trace_qs),
         patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader),
     ):
         trace, _spans, _note = playground._playground_trace_and_spans_bounded(
             trace_id, org, project_id=project_a, bounded=False
         )
+        unpinned, _spans, _note = playground._playground_trace_and_spans_bounded(
+            trace_id, org, bounded=False
+        )
+        foreign = playground._playground_trace_and_spans_bounded(
+            trace_id, org, project_id=str(uuid4()), bounded=False
+        )
 
     assert trace is not None
     assert str(trace.project_id) == project_a
-    assert reader.newest_calls == [(trace_id, [project_a])]
-    assert reader.trace_row_calls == [(trace_id, project_a)]
+    assert trace.name == f"trace of {project_a}"
+    # Without a pin the newest copy wins; a pin outside the caller's projects
+    # finds nothing and reads nothing.
+    assert str(unpinned.project_id) == project_b
+    assert foreign == (None, [], None)
+    assert reader.newest_calls == [(trace_id, [project_a, project_b])]
+    assert reader.trace_row_calls == [(trace_id, project_a), (trace_id, project_b)]
 
 
 def test_playground_row_trace_and_session_pins_project_and_rejects_cross_org():

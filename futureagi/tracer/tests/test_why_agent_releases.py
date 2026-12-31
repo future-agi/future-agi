@@ -7,6 +7,7 @@ import pytest
 
 from tracer.models.why import ChangeMarker
 from tracer.services.read_deadlines import ReadDeadlineExceeded
+from tracer.services.trajectdb.query_builders.why_events import to_ns
 from tracer.services.why import events, lanes
 from tracer.services.why.collectors import agent
 
@@ -21,7 +22,9 @@ def rows(*hours):
     out = []
     for hour, counts in hours:
         for release, n in counts.items():
-            out.append({"hour": hour.replace(tzinfo=None), "release": release, "n": n})
+            out.append(
+                {"hour": hour.replace(tzinfo=None), "release_name": release, "n": n}
+            )
     return out
 
 
@@ -48,8 +51,8 @@ def test_a_release_new_in_the_spans_is_a_change_with_its_rollout(observe_project
     reads = []
 
     def run(query, params):
-        reads.append((params["start"], params["end"]))
-        assert "GROUP BY hour, release" in query
+        reads.append((params["start_ns"], params["end_ns"]))
+        assert "GROUP BY hour, release_name" in query
         return RAMP
 
     origin, found = agent.collect(observe_project, START, END, run)
@@ -64,9 +67,7 @@ def test_a_release_new_in_the_spans_is_a_change_with_its_rollout(observe_project
     # Its share of each hour from the first one it ran in.
     assert [point["share"] for point in release["ramp"]] == [0.25, 0.75]
     # The read starts a lookback before the window, so 1.8 is not new.
-    assert reads == [
-        ((START - lanes.LOOKBACK).replace(tzinfo=None), END.replace(tzinfo=None))
-    ]
+    assert reads == [(to_ns(START - lanes.LOOKBACK), to_ns(END))]
 
 
 @pytest.mark.django_db

@@ -317,7 +317,7 @@ saml-logs: /app/backend/tfc/saml_logs
 compare: /app/backend/tfc/compare
 {{- end -}}
 
-{{/* The writable paths, plus global.caBundle when set. */}}
+{{/* The writable paths, plus global.caBundle and TrajectDB's CA when set. */}}
 {{- define "futureagi.python.volumes" -}}
 {{- range $name, $path := include "futureagi.python.writablePaths" . | fromYaml }}
 - name: {{ $name }}
@@ -325,6 +325,9 @@ compare: /app/backend/tfc/compare
     sizeLimit: {{ ternary "1Gi" "256Mi" (eq $name "tmp") }}
 {{- end }}
 {{- with include "futureagi.caBundle.volume" . }}
+{{ . }}
+{{- end }}
+{{- with include "futureagi.trajectdb.caVolume" . }}
 {{ . }}
 {{- end }}
 {{- end -}}
@@ -335,6 +338,9 @@ compare: /app/backend/tfc/compare
   mountPath: {{ $path }}
 {{- end }}
 {{- with include "futureagi.caBundle.volumeMount" . }}
+{{ . }}
+{{- end }}
+{{- with include "futureagi.trajectdb.caVolumeMount" . }}
 {{ . }}
 {{- end }}
 {{- end -}}

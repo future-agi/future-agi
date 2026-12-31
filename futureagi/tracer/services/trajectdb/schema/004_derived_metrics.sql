@@ -17,10 +17,23 @@ CREATE TABLE IF NOT EXISTS derived_metric_results (
 
 CREATE TABLE IF NOT EXISTS derived_metric_commits (
     org_id String, workspace_id String, project_id String, metric_id String, run_id String,
+    result_id String DEFAULT '',
     committed_at DateTime64(6, 'UTC') DEFAULT now64(6, 'UTC'), version UInt64 DEFAULT 0
 ) ENGINE = ReplacingMergeTree(version) ORDER BY (org_id, workspace_id, project_id, metric_id, run_id)
 SETTINGS allow_experimental_replacing_merge_with_cleanup = 1;
-CREATE VIEW IF NOT EXISTS derived_metrics AS SELECT r.* FROM derived_metric_results AS r;
+-- A run can write several results (an attempt that failed or was repeated). The
+-- newest commit names the one that counts, so only that one is shown. Without
+-- `result_id` in the join a committed run would show all of its attempts.
+CREATE OR REPLACE VIEW derived_metrics AS
+SELECT r.*
+FROM derived_metric_results AS r
+INNER JOIN (
+    SELECT org_id, workspace_id, project_id, metric_id, run_id, result_id
+    FROM derived_metric_commits FINAL
+) AS c
+    ON r.org_id = c.org_id AND r.workspace_id = c.workspace_id
+    AND r.project_id = c.project_id AND r.metric_id = c.metric_id
+    AND r.run_id = c.run_id AND r.result_id = c.result_id;
 
 CREATE TABLE IF NOT EXISTS metric_field_values (
     org_id String, project_id String, field_id String, field_version UInt32, level String DEFAULT '',

@@ -184,6 +184,7 @@ def test_ch_overlay_owner_race_never_erases_media(
         trace_session_id=r.session_id
     ).deleted
     assert not AttachmentOutbox.objects.filter(event="erase").exists()
-    r.writer.insert.assert_not_called()
+    r.writer.insert_rows.assert_not_called()
+    r.span_erasure.assert_not_called()
     r.row.refresh_from_db()
     assert r.row.deleted_at is None

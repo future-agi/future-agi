@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from threading import Barrier, Event, local
 from unittest.mock import DEFAULT, MagicMock, patch
@@ -192,6 +192,7 @@ def _said_by(trace):
     return "Refund order " + " ".join(_NOUNS[int(c, 16)] for c in trace[:8])
 
 
+@contextmanager
 def _roots(by_trace, *, said=None):
     """A stand-in span reader whose roots are ``{trace: (type, session)}``: the sample
     reads their units, and an import reads each one as a trace with an
@@ -220,9 +221,13 @@ def _roots(by_trace, *, said=None):
     ]
     reader.activity_by_trace_ids.return_value = []
     reader.trace_ids_for_span_ids.return_value = {}
-    return patch(
-        "tracer.services.trajectdb.span_reader.get_reader", return_value=reader
-    )
+    get_reader = MagicMock(return_value=reader)
+    # The sample binds the reader when it reads, the import when it is loaded.
+    with (
+        patch("tracer.services.trajectdb.span_reader.get_reader", get_reader),
+        patch("tracer.selectors.observe_evidence.get_reader", get_reader),
+    ):
+        yield get_reader
 
 
 def _sdk(traces):

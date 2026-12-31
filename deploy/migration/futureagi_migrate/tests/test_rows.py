@@ -52,3 +52,21 @@ def test_vector_metadata_gives_the_tenant_but_never_the_project():
     assert (row["organization_id"], row["kind"]) == ("o", "x")
     assert not {"project_id", "is_deleted", "_version"} & set(row)
     assert json.loads(row["metadata_json"])["project_id"] == "evil"
+
+
+def test_migrated_spans_stamp_root_and_tag_marks_and_rename_spoofed_ones():
+    root = protect_span_row({
+        **SPAN,
+        "parent_span_id": "0000000000000000",
+        "tags": ["prod", "vip"],
+        "attrs_string": {"fi.is_root": "0", "fi.tags": '["spoof"]', "region": "us"},
+    })
+    assert root["attrs_string"]["fi.is_root"] == "1"
+    assert root["attrs_string"]["fi.tags"] == '["prod","vip"]'
+    assert root["attrs_string"]["attr.fi.is_root"] == "0"
+    assert root["attrs_string"]["attr.fi.tags"] == '["spoof"]'
+    assert root["attrs_string"]["region"] == "us"
+
+    child = protect_span_row({**SPAN, "parent_span_id": "parent123", "tags": []})
+    assert child["attrs_string"]["fi.is_root"] == "0"
+    assert child["attrs_string"]["fi.tags"] == "[]"

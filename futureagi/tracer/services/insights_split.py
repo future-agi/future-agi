@@ -18,8 +18,7 @@ import hashlib
 import uuid
 
 from tracer.services.trajectdb.query_builders import insights_split
-from tracer.services.trajectdb.query_builders.why_events import complete
-from tracer.services.trajectdb.query_builders.why_events import bare_models
+from tracer.services.trajectdb.query_builders.why_events import bare_models, complete
 
 PROMPT = "prompt"
 MODEL = "model"

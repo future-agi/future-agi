@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import threading
 import time
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -17,11 +18,14 @@ from tfc.utils.trajectdb_auth import mint_project_token
 from tracer.services.trajectdb import (
     TrajectDbCancelledError,
     TrajectDbError,
+    TrajectDbTimeoutError,
     get_trajectdb_client,
 )
 
 from .atql_compiler import privileged_command, verify_sole_owner
 from .compiler import MAX_COMPILED_BYTES, MAX_RESULT_BYTES, MAX_RESULT_ROWS, UnsafeQuery
+from .errors import user_message
+from .privacy import link_words, safe_label, safe_payload
 
 MAX_SECONDS = 30
 ESTIMATE_SECONDS = 5
@@ -54,6 +58,11 @@ class QueryCancelled(Exception):
 class QueryTimedOut(QueryUnavailable):
     def __init__(self):
         super().__init__("Query exceeded the 30-second execution limit. Narrow the window or simplify the query.")
+
+
+class ResultTooLarge(QueryUnavailable):
+    def __init__(self):
+        super().__init__("Result exceeds 8 MB. Aggregate, select fewer columns or add a tighter LIMIT.")
 
 
 class QueryDeadlineExpired(QueryUnavailable):
@@ -181,6 +190,126 @@ def cell(value):
     return json.dumps(value, default=str, ensure_ascii=False)
 
 
+EPOCH = datetime(1970, 1, 1)
+_CLOCK = re.compile(r"(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?Z?\Z")
+
+
+def _iso(seconds_text, fraction):
+    """``2026-12-30T01:00:05.250Z``: a fraction of 0, 3, 6 or 9 digits."""
+    fraction = fraction.ljust(9, "0")
+    while fraction.endswith("000"):
+        fraction = fraction[:-3]
+    return f"{seconds_text}{'.' if fraction else ''}{fraction}Z"
+
+
+def iso_time(value):
+    """A time of the server as ISO text in UTC.
+
+    It sends integers of nanoseconds, as numbers or as digits, and for the
+    columns of its custom tables a clock text without a zone. What is neither
+    stays as it is.
+    """
+    if isinstance(value, float) and math.isfinite(value):
+        value = round(value)
+    if isinstance(value, str):
+        if match := _CLOCK.match(value):
+            return _iso(f"{match[1]}T{match[2]}", match[3] or "")
+        if not re.fullmatch(r"-?\d{1,19}", value):
+            return value
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return value
+    seconds, nanoseconds = divmod(value, 1_000_000_000)
+    try:
+        when = EPOCH + timedelta(seconds=seconds)
+    except OverflowError:
+        return value
+    return _iso(when.isoformat(), f"{nanoseconds:09d}")
+
+
+def _inner_types(kind):
+    """``Array(T)`` as its name and the types in it."""
+    name, bracket, rest = kind.partition("(")
+    if not bracket or not rest.endswith(")"):
+        return kind, []
+    parts, depth, start = [], 0, 0
+    rest = rest[:-1]
+    for index, char in enumerate(rest):
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if char == "," and depth == 0:
+            parts.append(rest[start:index].strip())
+            start = index + 1
+    return name, [*parts, rest[start:].strip()]
+
+
+def _with_times(value, kind):
+    """``value`` with ISO text wherever its type has a time."""
+    name, inner = _inner_types(kind)
+    if name.startswith("DateTime"):
+        return iso_time(value)
+    if name in {"Date", "Date32"}:
+        text = iso_time(value)
+        return text if text == value else str(text)[:10]
+    if name in {"Nullable", "LowCardinality"} and inner:
+        return _with_times(value, inner[0])
+    if name == "Array" and inner and isinstance(value, list | tuple):
+        return [_with_times(item, inner[0]) for item in value]
+    if name == "Tuple" and isinstance(value, list | tuple) and len(inner) == len(value):
+        return [_with_times(item, one) for item, one in zip(value, inner, strict=True)]
+    return value
+
+
+def _mark_times(columns, outputs):
+    """Give the columns that the compiler knows to be times the type of one.
+
+    TrajectDB types ``now()`` and ``min(start_time) OVER ()`` as Int64. An
+    integer that only looks like a time, as ``toInt64(start_time)``, stays one.
+    """
+    names = [column["name"].lower() for column in columns]
+    if len(names) == len(outputs) and all(
+        not name or name.lower() == given
+        for (name, _), given in zip(outputs, names, strict=True)
+    ):
+        types = [kind for _, kind in outputs]
+    else:
+        # A star gives the columns in the order of the source. Of two with one
+        # name and different types nothing is said.
+        known: dict[str, set[str | None]] = {}
+        for name, kind in outputs:
+            known.setdefault(name.lower(), set()).add(kind)
+        types = [min(known[name]) if len(known.get(name, ())) == 1 else None for name in names]
+    return [
+        {**column, "type": kind} if kind else column
+        for column, kind in zip(columns, types, strict=True)
+    ]
+
+
+def _without_recordings(result, command):
+    """The rows, text and detail of a diagnostic, which TrajectDB makes from the
+    stored spans, provider call logs included."""
+    words = link_words([result.detail, result.rows]) if command == "CLUSTER" else frozenset()
+    label = "root_cause_label"
+    at = result.columns.index(label) if label in result.columns else -1
+
+    def labelled(value):
+        if isinstance(value, list):
+            return [labelled(item) for item in value]
+        if isinstance(value, dict) and "label" in value:
+            return {**value, "label": safe_label(value["label"], words)}
+        return value
+
+    rows = [
+        [safe_label(cell, words) if index == at else cell for index, cell in enumerate(safe_payload(row))]
+        for row in result.rows
+    ]
+    detail = safe_payload(result.detail)
+    # Line by line: what is left out of one line is not left out of the others.
+    text = result.text
+    if text is not None:
+        text = "\n".join(map(safe_payload, str(text).split("\n")))
+    return rows, text, labelled(detail) if words else detail
+
+
 def _columns(result):
     # ``/api/v1/query`` intentionally omits types.  Keep every returned name
     # and use the stable wire fallback so empty and diagnostic results retain
@@ -260,10 +389,19 @@ def run(compiled_sql, query_id, cancelled, *, table_filters=None, project_id=Non
         else:
             result = client.query(compiled_sql, auth_token=token, query_id=str(query_id), timeout_seconds=max(0.1, deadline - time.monotonic()), database=settings.TRAJECTDB.get("TRAJECTDB_DATABASE", "default"), dialect="standard", max_response_bytes=MAX_RESULT_BYTES)
         check_control()
-        rows = [[cell(value) for value in row] for row in result.rows[: MAX_RESULT_ROWS + 1]]
+        found, text, detail = result.rows, result.text, result.detail
+        if tier == 2:
+            found, text, detail = _without_recordings(result, compiled_sql.partition(" ")[0])
+        columns = _mark_times(_columns(result), getattr(compiled_sql, "outputs", ()))
+        for name, label in getattr(compiled_sql, "labels", {}).items():
+            columns = [{**column, "name": re.sub(rf"\b{name}\b", lambda _, label=label: label, column["name"], flags=re.I)} for column in columns]
+        types = [column["type"] for column in columns]
+        rows = [
+            [cell(_with_times(value, kind)) for value, kind in zip(row, types, strict=True)]
+            for row in found[: MAX_RESULT_ROWS + 1]
+        ]
         truncated = len(rows) > MAX_RESULT_ROWS
         rows = rows[:MAX_RESULT_ROWS]
-        columns = _columns(result)
         payload = {
             "columns": columns,
             "rows": rows,
@@ -274,8 +412,8 @@ def run(compiled_sql, query_id, cancelled, *, table_filters=None, project_id=Non
                     {
                         "columns": columns,
                         "rows": rows,
-                        "text": result.text,
-                        "detail": result.detail,
+                        "text": text,
+                        "detail": detail,
                     },
                     ensure_ascii=False,
                     default=str,
@@ -284,12 +422,12 @@ def run(compiled_sql, query_id, cancelled, *, table_filters=None, project_id=Non
             "elapsed_ms": round(result.elapsed_ms or (time.monotonic() - started) * 1000),
             "dialect": dialect,
         }
-        if result.text is not None:
-            payload["text"] = str(result.text)
-        if result.detail is not None:
-            payload["detail"] = result.detail
+        if text is not None:
+            payload["text"] = str(text)
+        if detail is not None:
+            payload["detail"] = detail
         if payload["result_bytes"] > MAX_RESULT_BYTES:
-            raise QueryUnavailable("Result exceeds 8 MB. Aggregate or narrow the query.")
+            raise ResultTooLarge()
         return payload
     except (QueryCancelled, QueryUnavailable):
         raise
@@ -302,11 +440,13 @@ def run(compiled_sql, query_id, cancelled, *, table_filters=None, project_id=Non
             if abort_reason:
                 raise abort_reason[0] from exc
             raise QueryCancelled() from exc
-        if exc.error_class == "timeout" or exc.code == 159:
+        # The client's own deadline has neither a class nor a code, and may come
+        # just before the watchdog's.
+        if isinstance(exc, TrajectDbTimeoutError) or exc.error_class == "timeout" or exc.code == 159:
             raise QueryTimedOut() from exc
-        if exc.error_class in {"resource_exhausted", "limit_reached"} or exc.code == 241:
-            raise QueryUnavailable("Query exceeded memory or result limits. Add aggregations or a tighter LIMIT.") from exc
-        raise QueryUnavailable("TrajectDB refused the query.") from exc
+        if exc.error_class == "payload_too_large":
+            raise ResultTooLarge() from exc
+        raise QueryUnavailable(user_message(exc)) from exc
     finally:
         stopped.set()
         if thread.is_alive():

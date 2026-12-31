@@ -74,6 +74,7 @@ conditions, including effective helper fallbacks, not the ESO writer census. */}
 {{- end -}}
 {{- $_ := set $readers "the chart's own Secret" (include "futureagi.secretName" .) -}}
 {{- $_ := set $readers "global.caBundle.secret" (dig "caBundle" "secret" "" ($v.global | default dict)) -}}
+{{- $_ := set $readers "trajectdb.caCert.secret" (dig "caCert" "secret" "" ($v.trajectdb | default dict)) -}}
 {{- if include "futureagi.omega.enabled" . -}}
 {{- $o := $v.omega -}}
 {{- $_ := set $readers "omega.hostEvents.existingSecret" $o.hostEvents.existingSecret -}}

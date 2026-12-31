@@ -15,11 +15,12 @@ import argparse
 import json
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Iterable, Sequence
 
 from .apply_schema import TrajectDBHTTP, sql_literal as _sql_literal
+from .writers.adapter import trace_key
 
 
 @dataclass(frozen=True)
@@ -85,12 +86,16 @@ def _erase_trace(client: TrajectDBHTTP, project_id: str, trace_id: str) -> None:
 
 
 def _checked(item: RetentionItem) -> RetentionItem:
-    if not item.project_id or not item.project_id.strip():
+    """``item`` with both ids as the writers store them. The collector looks a
+    late span up in ``deleted_traces`` by the text of its project and trace id,
+    so a tombstone in another form would let the span bring the trace back."""
+    project_id, trace_id = trace_key(item.project_id), trace_key(item.trace_id)
+    if not project_id:
         raise ValueError("project_id is required")
     # An all-zero id is the one every malformed trace shares.
-    if not item.trace_id or not item.trace_id.strip("0-"):
+    if not trace_id.strip("0-"):
         raise ValueError("trace_id must be non-zero")
-    return item
+    return replace(item, project_id=project_id, trace_id=trace_id)
 
 
 def purge_trace(client: TrajectDBHTTP, project_id: str, trace_id: str, *, reason: str = "retention", source: str = "retention_runner") -> None:
@@ -105,7 +110,7 @@ def append_tombstones(client: TrajectDBHTTP, items: Sequence[RetentionItem]) -> 
     if not items:
         return 0
     values = []
-    for item in items:
+    for item in map(_checked, items):
         when = item.deleted_at or datetime.now(timezone.utc)
         timestamp = when.strftime("%Y-%m-%d %H:%M:%S.%f")
         values.append(
@@ -126,11 +131,18 @@ def append_tombstones(client: TrajectDBHTTP, items: Sequence[RetentionItem]) -> 
 
 
 def optimize_cleanup(client: TrajectDBHTTP, tables: Iterable[str] = DEFAULT_CLEANUP_TABLES) -> tuple[str, ...]:
+    """Compact ReplacingMergeTree tables without dropping delete tombstones.
+
+    ``CLEANUP`` would strip tombstones (`is_deleted = 1`) as well, letting an
+    in-flight retry of an older write resurrect deleted vectors, tags or cache
+    entries. Plain ``OPTIMIZE TABLE ... FINAL`` keeps one latest row per key
+    (tombstones included) while reclaiming superseded versions safely.
+    """
     optimized: list[str] = []
     for table in tables:
         if not table.replace("_", "").isalnum() or not table[0].isalpha():
             raise ValueError(f"invalid cleanup table {table!r}")
-        client.execute(f"OPTIMIZE TABLE {table} FINAL CLEANUP")
+        client.execute(f"OPTIMIZE TABLE {table} FINAL")
         optimized.append(table)
     return tuple(optimized)
 
