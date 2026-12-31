@@ -1008,9 +1008,9 @@ def create_review(
 
     if _build_selection(owner, kind):
         with transaction.atomic():
-            owner = HostedHarnessJob.no_workspace_objects.select_for_update(
-                of=("self",)
-            ).get(pk=owner.pk)
+            owner = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                pk=owner.pk
+            )
             metadata = owner.payload["metadata"]
             selection = _build_selection(owner, kind)
             if not waiting_for_sources(owner) or (
@@ -1099,8 +1099,8 @@ def _find(review_id, scope: dict, *, lock=False) -> HarnessSourceReview:
                 owner__deleted=False,
                 owner__organization_id=scope["organization_id"],
                 owner__workspace_id=scope["workspace_id"],
-                **scope,
             )
+            .filter(**scope)
             .values_list("owner_id", flat=True)
             .first()
         )
@@ -1108,7 +1108,7 @@ def _find(review_id, scope: dict, *, lock=False) -> HarnessSourceReview:
             raise _not_found()
         # Lock the owner job before the review to match design approval lock order.
         owner = (
-            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            HostedHarnessJob.no_workspace_objects.select_for_update()
             .filter(
                 pk=owner_id,
                 deleted=False,
@@ -1120,12 +1120,9 @@ def _find(review_id, scope: dict, *, lock=False) -> HarnessSourceReview:
         if owner is None:
             raise _not_found()
         row = (
-            HarnessSourceReview.objects.select_for_update(of=("self",))
-            .filter(
-                pk=review_id,
-                owner_id=owner.pk,
-                **scope,
-            )
+            HarnessSourceReview.objects.select_for_update()
+            .filter(pk=review_id, owner_id=owner.pk)
+            .filter(**scope)
             .first()
         )
         if row is None:
@@ -1192,7 +1189,7 @@ def _end_design_reviewed_owner(row, state, failure, now) -> None:
     from simulate.services.harness_design_review import close_open_review
 
     owner = (
-        HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+        HostedHarnessJob.no_workspace_objects.select_for_update()
         .filter(
             pk=row.owner_id,
             state=HostedHarnessJob.State.RECEIVED,
@@ -1299,7 +1296,7 @@ def _expire(row: HarnessSourceReview) -> HarnessSourceReview:
     if not stale and not _due(row):
         return row
     owner = (
-        HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+        HostedHarnessJob.no_workspace_objects.select_for_update()
         .filter(pk=row.owner_id)
         .first()
     )
@@ -1691,9 +1688,9 @@ def _fail_acceptance(review_id, attempt: str | None, code: str) -> bool:
             return False
         if row.owner_kind == Owner.BUILD_JOB:
             # Lock the owner before updating the review to match approve/_expire lock order.
-            HostedHarnessJob.no_workspace_objects.select_for_update(
-                of=("self",)
-            ).filter(pk=row.owner_id).first()
+            HostedHarnessJob.no_workspace_objects.select_for_update().filter(
+                pk=row.owner_id
+            ).first()
         return_state = (row.acceptance or {}).get("return_state") or State.READY
         updated = bool(
             HarnessSourceReview.objects.filter(
@@ -1786,10 +1783,8 @@ def _record_acceptance(review_id, attempt, user, staged, applied) -> None:
         pk=review_id
     )
     # Lock the owner job before the review to match design approval lock order.
-    owner = HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",)).get(
-        pk=owner_id
-    )
-    row = HarnessSourceReview.objects.select_for_update(of=("self",)).get(pk=review_id)
+    owner = HostedHarnessJob._base_manager.select_for_update().get(pk=owner_id)
+    row = HarnessSourceReview.objects.select_for_update().get(pk=review_id)
     row.owner = owner
     if row.state != State.ACCEPTING or _attempt(row) != attempt:
         return

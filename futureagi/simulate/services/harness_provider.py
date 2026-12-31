@@ -6614,11 +6614,17 @@ class HostedHarnessProvider:
             )
         except Exception:
             if claimed_inspection is not None:
-                release_image_world_claim(claimed_inspection)
+                release_image_world_claim(
+                    claimed_inspection,
+                    claim_updated_at=claimed_inspection.updated_at,
+                )
             raise
         if claimed_inspection is not None:
             if response.status_code != status.HTTP_202_ACCEPTED:
-                release_image_world_claim(claimed_inspection)
+                release_image_world_claim(
+                    claimed_inspection,
+                    claim_updated_at=claimed_inspection.updated_at,
+                )
             else:
                 new_job_id = (response.data.get("job") or {}).get("job_id")
                 if new_job_id:

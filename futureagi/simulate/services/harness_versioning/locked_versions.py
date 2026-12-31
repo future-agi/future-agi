@@ -1056,23 +1056,7 @@ def locked_version_members(locked_version_id: UUID) -> dict[UUID, str]:
 def require_unlock_admin(environment: HostedHarnessJob, user: User) -> None:
     """Only an owner or an admin of the organization or of the environment's workspace
     may unlock a locked version."""
-    from accounts.models.workspace import Workspace
-
-    workspace_id = environment.workspace_id
-    if workspace_id is None and environment.organization_id is not None:
-        workspace_id = (
-            Workspace.no_workspace_objects.filter(
-                organization_id=environment.organization_id,
-                is_default=True,
-                deleted=False,
-                is_active=True,
-            )
-            .values_list("id", flat=True)
-            .first()
-        )
-    level = get_effective_workspace_level(
-        user, workspace_id, organization=environment.organization
-    )
+    level = get_effective_workspace_level(user, environment.workspace_id)
     if level is None or level < Level.WORKSPACE_ADMIN:
         raise HostedHarnessError(
             "unlock_admin_only",

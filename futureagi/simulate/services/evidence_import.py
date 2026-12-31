@@ -1713,6 +1713,71 @@ def _same_conversation(replacement, case, promoted) -> bool:
     return replacement.id in promoted
 
 
+def _validate_add_to_suite_preconditions(
+    environment: HostedHarnessJob,
+    evidence_import: EvidenceImport,
+    wanted: set[str],
+    seen: dict[str, drafts.DraftRef],
+    idempotency_key: str,
+    *,
+    lock_cases: bool,
+) -> tuple[bool | None, list[EvidenceImportCase], Any]:
+    """Validate import, idempotency, draft refs, drafted cases, and environment version."""
+    locked_import = (
+        EvidenceImport.no_workspace_objects.select_related("project")
+        .filter(id=evidence_import.id, deleted=False)
+        .first()
+    )
+    if locked_import is None:
+        raise HostedHarnessError(
+            "evidence_import_not_found",
+            "Evidence import not found",
+            status_code=404,
+        )
+    earlier = _earlier_add(environment, evidence_import, wanted, idempotency_key)
+    if earlier is not None:
+        return earlier, [], None
+    require_import_production_scenarios_allowed(locked_import, environment=environment)
+    if drafts.draft_refs(environment) != seen:
+        raise HostedHarnessError(
+            "draft_changed",
+            "The unsaved changes moved since the review opened; look at them "
+            "and add again",
+            status_code=409,
+        )
+    cases_qs = (
+        EvidenceImportCase.objects.select_for_update()
+        if lock_cases
+        else EvidenceImportCase.objects.all()
+    )
+    cases = list(
+        cases_qs.filter(
+            evidence_import=evidence_import,
+            id__in=wanted,
+            status=EvidenceImportCase.Status.DRAFTED,
+        ).order_by("position")
+    )
+    if not wanted or len(cases) != len(wanted):
+        raise HostedHarnessError(
+            "evidence_case_not_drafted",
+            "Only this import's drafted cases can be added",
+            status_code=409,
+        )
+    environment_version = (
+        drafts.fresh_draft(environment, "environment")
+        or environment.environment_version
+    )
+    if environment_version is None or any(
+        case.environment_hash != environment_version.hash for case in cases
+    ):
+        raise HostedHarnessError(
+            "evidence_draft_stale",
+            "The environment changed since these cases were drafted; draft them again",
+            status_code=409,
+        )
+    return None, cases, environment_version
+
+
 def add_to_suite(
     evidence_import: EvidenceImport,
     case_ids: list[str],
@@ -1736,83 +1801,37 @@ def add_to_suite(
     add waited for it deletes the import and leaves its cases drafted, and nothing
     of a discarded import is added."""
     wanted = {str(case_id) for case_id in case_ids}
-    # Read per-case proposal archives from object storage before taking the job row lock.
+    seen = {
+        piece: expected.get(piece, drafts.NO_DRAFT) for piece in drafts.DRAFT_PIECES
+    }
+    # Run cheap DB refusal checks before reading per-case proposal archives from storage,
+    # then re-verify everything under the job row lock.
+    pre_env = HostedHarnessJob.no_workspace_objects.select_related(
+        "environment_version", "suite_version", "workspace"
+    ).get(id=evidence_import.environment_id)
+    earlier, pre_cases, _pre_env_version = _validate_add_to_suite_preconditions(
+        pre_env, evidence_import, wanted, seen, idempotency_key, lock_cases=False
+    )
+    if earlier is not None:
+        return earlier
     prefetched_cases: dict[str, dict[str, bytes]] = {}
-    if wanted:
-        proposal_keys = list(
-            dict.fromkeys(
-                key
-                for key in EvidenceImportCase.objects.filter(
-                    evidence_import_id=evidence_import.id,
-                    evidence_import__deleted=False,
-                    id__in=wanted,
-                    status=EvidenceImportCase.Status.DRAFTED,
-                ).values_list("proposal_object_key", flat=True)
-                if key
-            )
+    for proposal_key in dict.fromkeys(
+        case.proposal_object_key for case in pre_cases if case.proposal_object_key
+    ):
+        prefetched_cases[proposal_key] = archives.read_archive(
+            archives.get_archive(proposal_key)
         )
-        for proposal_key in proposal_keys:
-            prefetched_cases[proposal_key] = archives.read_archive(
-                archives.get_archive(proposal_key)
-            )
     with transaction.atomic():
         locked = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
             .select_related("environment_version", "suite_version", "workspace")
             .get(id=evidence_import.environment_id)
         )
-        locked_import = (
-            EvidenceImport.no_workspace_objects.select_related("project")
-            .filter(id=evidence_import.id, deleted=False)
-            .first()
+        earlier, cases, environment_version = _validate_add_to_suite_preconditions(
+            locked, evidence_import, wanted, seen, idempotency_key, lock_cases=True
         )
-        if locked_import is None:
-            raise HostedHarnessError(
-                "evidence_import_not_found",
-                "Evidence import not found",
-                status_code=404,
-            )
-        earlier = _earlier_add(locked, evidence_import, wanted, idempotency_key)
         if earlier is not None:
             return earlier
-        require_import_production_scenarios_allowed(locked_import, environment=locked)
-        seen = {
-            piece: expected.get(piece, drafts.NO_DRAFT) for piece in drafts.DRAFT_PIECES
-        }
-        if drafts.draft_refs(locked) != seen:
-            raise HostedHarnessError(
-                "draft_changed",
-                "The unsaved changes moved since the review opened; look at them "
-                "and add again",
-                status_code=409,
-            )
-        cases = list(
-            EvidenceImportCase.objects.select_for_update()
-            .filter(
-                evidence_import=evidence_import,
-                id__in=wanted,
-                status=EvidenceImportCase.Status.DRAFTED,
-            )
-            .order_by("position")
-        )
-        if not wanted or len(cases) != len(wanted):
-            raise HostedHarnessError(
-                "evidence_case_not_drafted",
-                "Only this import's drafted cases can be added",
-                status_code=409,
-            )
-        environment_version = (
-            drafts.fresh_draft(locked, "environment") or locked.environment_version
-        )
-        if environment_version is None or any(
-            case.environment_hash != environment_version.hash for case in cases
-        ):
-            raise HostedHarnessError(
-                "evidence_draft_stale",
-                "The environment changed since these cases were drafted; draft "
-                "them again",
-                status_code=409,
-            )
         archive, pieces = _with_cases(
             locked,
             environment_version,

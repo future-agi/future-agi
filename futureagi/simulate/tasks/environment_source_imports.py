@@ -37,11 +37,11 @@ def expire_environment_source_import(object_key: str) -> dict[str, bool]:
     )
     with transaction.atomic():
         list(
-            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            HostedHarnessJob.no_workspace_objects.select_for_update()
             .filter(pk=owner_id)
             .only("id")
         )
-        rows = list(reviews.select_for_update(of=("self",)))
+        rows = list(reviews.select_for_update())
         now = timezone.now()
         later = max(
             (row.expires_at for row in rows if row.expires_at > now), default=None

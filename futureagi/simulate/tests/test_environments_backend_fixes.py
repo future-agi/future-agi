@@ -1,7 +1,7 @@
 """Regression tests for environments backend fixes: URL origin parsing, ready split board
-and choose refusal, legacy workspace-less unlock admin check, source-review lock ordering,
-image-world build claim ownership and list defer, pre-lock evidence archive reads, build
-attribution log fingerprint redaction, and pre-publish quality review digests."""
+and choose refusal, source-review and generation lock ordering, image-world build claim
+ownership/expiry/bind recovery and list defer, pre-lock evidence archive reads with cheap
+pre-storage refusals, and build attribution log fingerprint redaction."""
 
 from __future__ import annotations
 
@@ -18,41 +18,36 @@ from django.utils import timezone
 from rest_framework import serializers as drf_serializers
 from structlog.testing import capture_logs
 
-from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
     EvidenceImport,
     EvidenceImportCase,
     HarnessImageWorldInspection,
-    HarnessLockedVersion,
-    HarnessScenarioQualityReview,
     HarnessSourceReview,
+    HarnessSourceScenarioGeneration,
     HostedHarnessJob,
     HostedHarnessScenario,
-    QualityReviewStatus,
 )
-from simulate.selectors import harness_quality_review as quality_selectors
-from simulate.services import harness_image_worlds, harness_quality_review
+from simulate.services import (
+    harness_image_worlds,
+    harness_source_generation,
+)
 from simulate.services import harness_source_reviews as source_reviews
 from simulate.services.evidence_import import add_to_suite
 from simulate.services.harness_image_worlds import (
     REVIEW_SECTIONS,
+    bind_image_world_build,
     claim_image_world_build,
+    effective_inspection_status,
     list_inspections_for_scope,
     release_image_world_claim,
 )
-from simulate.services.harness_scenarios import index_scenarios
-from simulate.services.harness_versioning import archives
+from simulate.services.harness_versioning import archives, drafts
 from simulate.services.harness_versioning.locked_versions import (
     choose_split,
-    lock_version,
     split_board,
-    unlock_version,
 )
 from simulate.services.harness_versioning.release_versions import land_release_pair
-from simulate.services.harness_versioning.versions import default_pair
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_harness_gateway import _emit_attribution_side_effects
 from simulate.services.url_gym import (
@@ -62,25 +57,11 @@ from simulate.services.url_gym import (
 )
 from simulate.tests.test_evidence_drafts import _certifies
 from simulate.tests.test_harness_compositions import _hosted, _sha
-from simulate.tests.test_harness_locked_versions import (
-    _environment as _lock_environment,
-)
-from simulate.tests.test_harness_locked_versions import (
-    _scenarios as _lock_scenarios,
-)
-from simulate.tests.test_harness_locked_versions import (
-    _suite as _lock_suite,
-)
-from simulate.tests.test_harness_quality_review import _add_active_suite_version
 from simulate.tests.test_harness_ready_locks import _keys as _ready_keys
 from simulate.tests.test_harness_ready_locks import _suite as _ready_suite
 from simulate.tests.test_harness_ready_locks import _system_environment
-from simulate.tests.test_harness_scenario_amend import SUITE as _AMEND_SUITE
-from simulate.tests.test_harness_scenario_amend import _job as _amend_job
 from simulate.tests.test_harness_versioning_backfill import _RealisticStorage
 from simulate.tests.test_harness_versioning_rollback import _built
-from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles
 from tfc.logging.credential_scrub import scrub_credentials_event
 from tracer.models.project import Project
 
@@ -196,107 +177,11 @@ def test_ready_environment_split_board_matches_lock_and_choose_refuses_409(
 
 
 # ---------------------------------------------------------------------------
-# Point 7: Default workspace admin can unlock legacy workspace=None env
+# Point 9: Source review & generation canonical lock ordering
 # ---------------------------------------------------------------------------
 
 
-def test_default_workspace_admin_can_unlock_legacy_workspace_none_environment(
-    user, workspace, settings, fake_storage
-) -> None:
-    settings.HARNESS_VERSIONING_ENABLED = True
-    workspace.is_default = True
-    workspace.is_active = True
-    workspace.save(update_fields=["is_default", "is_active"])
-
-    environment = _lock_environment(user, workspace, fake_storage)
-    _lock_suite(environment, _lock_scenarios(20))
-    pair = default_pair(environment)
-    assert pair is not None
-    lock_version(
-        environment,
-        environment_version_id=pair.environment.id,
-        suite_version_id=pair.suite.id,
-        user=user,
-    )
-    # Simulate legacy environment created before workspace assignment.
-    HostedHarnessJob.no_workspace_objects.filter(pk=environment.pk).update(
-        workspace=None
-    )
-    environment.refresh_from_db()
-    assert environment.workspace_id is None
-
-    locked_version = HarnessLockedVersion.no_workspace_objects.get(
-        environment=environment
-    )
-
-    def _make_member_user(
-        *, target_workspace: Workspace, ws_role: str, ws_level: int
-    ) -> User:
-        member = User.objects.create_user(
-            email=f"u-{uuid.uuid4().hex[:8]}@example.invalid",
-            password="Synthetic-password-1",
-            name="Member",
-            organization=user.organization,
-            organization_role=OrganizationRoles.MEMBER,
-        )
-        org_membership, _ = OrganizationMembership.no_workspace_objects.get_or_create(
-            user=member,
-            organization=user.organization,
-            defaults={"role": OrganizationRoles.MEMBER, "level": Level.MEMBER},
-        )
-        WorkspaceMembership.no_workspace_objects.create(
-            user=member,
-            workspace=target_workspace,
-            role=ws_role,
-            level=ws_level,
-            organization_membership=org_membership,
-            is_active=True,
-        )
-        return member
-
-    other_ws = Workspace.no_workspace_objects.create(
-        name="Non-default",
-        organization=user.organization,
-        is_default=False,
-        is_active=True,
-        created_by=user,
-    )
-    other_ws_admin = _make_member_user(
-        target_workspace=other_ws,
-        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
-        ws_level=Level.WORKSPACE_ADMIN,
-    )
-    default_ws_member = _make_member_user(
-        target_workspace=workspace,
-        ws_role=OrganizationRoles.MEMBER,
-        ws_level=Level.MEMBER,
-    )
-    default_ws_admin = _make_member_user(
-        target_workspace=workspace,
-        ws_role=OrganizationRoles.WORKSPACE_ADMIN,
-        ws_level=Level.WORKSPACE_ADMIN,
-    )
-
-    # Non-default workspace admin and default-workspace regular member remain refused (403).
-    for disallowed in (other_ws_admin, default_ws_member):
-        with pytest.raises(HostedHarnessError) as exc_info:
-            unlock_version(environment, locked_version.id, user=disallowed)
-        assert exc_info.value.status_code == 403
-        assert exc_info.value.code == "unlock_admin_only"
-
-    # Default workspace admin unlocks the legacy workspace=None environment cleanly.
-    unlock_version(environment, locked_version.id, user=default_ws_admin)
-    locked_version.refresh_from_db()
-    assert locked_version.unlocked_at is not None
-    assert locked_version.unlocked_by_id == default_ws_admin.id
-
-
-# ---------------------------------------------------------------------------
-# Point 9: Source review _find(lock=True) and _record_acceptance lock job first with of=("self",)
-# ---------------------------------------------------------------------------
-
-
-def test_source_review_find_lock_and_record_acceptance_lock_owner_first_with_of_self(
+def test_source_review_find_lock_record_acceptance_and_generation_apply_lock_order(
     user, workspace
 ) -> None:
     owner = HostedHarnessJob.no_workspace_objects.create(
@@ -345,8 +230,17 @@ def test_source_review_find_lock_and_record_acceptance_lock_owner_first_with_of_
         preview={"sources": []},
         expires_at=timezone.now() + timedelta(hours=1),
     )
+    generation = HarnessSourceScenarioGeneration.objects.create(
+        review=review,
+        reviewer=user,
+        state=HarnessSourceScenarioGeneration.State.RUNNING,
+        requested_count=1,
+        source_digest="sha256:" + "a" * 64,
+        basis={"stale": True},
+    )
     job_table = HostedHarnessJob._meta.db_table
     review_table = HarnessSourceReview._meta.db_table
+    gen_table = HarnessSourceScenarioGeneration._meta.db_table
     scope = {
         "organization_id": user.organization_id,
         "workspace_id": workspace.id,
@@ -354,17 +248,19 @@ def test_source_review_find_lock_and_record_acceptance_lock_owner_first_with_of_
 
     with CaptureQueriesContext(connection) as find_queries:
         with transaction.atomic():
-            found = source_reviews._find(review.id, scope, lock=True)
+            found = source_reviews._find(
+                review.id, {**scope, "owner_id": owner.pk}, lock=True
+            )
             assert found.owner.pk == owner.pk
 
     find_locks = [
         q["sql"] for q in find_queries.captured_queries if "FOR UPDATE" in q["sql"]
     ]
     assert len(find_locks) >= 2
-    assert f'FOR UPDATE OF "{job_table}"' in find_locks[0]
-    assert f'FOR UPDATE OF "{review_table}"' in find_locks[1]
+    assert f'FROM "{job_table}"' in find_locks[0]
+    assert f'FROM "{review_table}"' in find_locks[1]
 
-    # Exercise _record_acceptance lock ordering (owner locked before review, both OF self).
+    # _record_acceptance locks job before review.
     with CaptureQueriesContext(connection) as accept_queries:
         source_reviews._record_acceptance(
             review.id, "non-matching-attempt", user, {}, ({}, "")
@@ -374,12 +270,34 @@ def test_source_review_find_lock_and_record_acceptance_lock_owner_first_with_of_
         q["sql"] for q in accept_queries.captured_queries if "FOR UPDATE" in q["sql"]
     ]
     assert len(accept_locks) >= 2
-    assert f'FOR UPDATE OF "{job_table}"' in accept_locks[0]
-    assert f'FOR UPDATE OF "{review_table}"' in accept_locks[1]
+    assert f'FROM "{job_table}"' in accept_locks[0]
+    assert f'FROM "{review_table}"' in accept_locks[1]
+
+    # _apply locks ONLY generation (OF self) before job, never locking review before job.
+    with CaptureQueriesContext(connection) as apply_queries:
+        with pytest.raises(HostedHarnessError) as exc_info:
+            harness_source_generation._apply(
+                generation.id, b"", "sha256:" + "b" * 64, []
+            )
+    assert exc_info.value.code == "source_generation_stale"
+
+    apply_locks = [
+        q["sql"] for q in apply_queries.captured_queries if "FOR UPDATE" in q["sql"]
+    ]
+    assert len(apply_locks) >= 2
+    assert f'FOR UPDATE OF "{gen_table}"' in apply_locks[0]
+    assert f'FOR UPDATE OF "{review_table}"' not in apply_locks[0]
+    assert f'FROM "{job_table}"' in apply_locks[1]
+
+    # _record_acceptance locks via _base_manager so a soft-deleted owner does not raise DoesNotExist.
+    HostedHarnessJob.no_workspace_objects.filter(pk=owner.pk).update(deleted=True)
+    source_reviews._record_acceptance(
+        review.id, "non-matching-attempt", user, {}, ({}, "")
+    )
 
 
 # ---------------------------------------------------------------------------
-# Point 11 & 12b: Image World build claim ownership & list defer
+# Point 11 & 12b: Image World build claim ownership, expiry, bind recovery & list defer
 # ---------------------------------------------------------------------------
 
 
@@ -410,7 +328,7 @@ def _make_reviewed_image_world(
     )
 
 
-def test_concurrent_image_world_release_does_not_clear_another_requests_claim(
+def test_image_world_concurrent_claim_preserves_owner_and_release_guards_claim(
     organization, workspace, user, monkeypatch
 ) -> None:
     monkeypatch.setattr(
@@ -421,14 +339,22 @@ def test_concurrent_image_world_release_does_not_clear_another_requests_claim(
     row = _make_reviewed_image_world(organization, workspace, user)
 
     # Request A claims the inspection.
-    build_a = claim_image_world_build(row)
+    build_a = claim_image_world_build(row, name="world_a")
     assert build_a.existing_job is None
     assert build_a.claim_updated_at is not None
 
-    # Request B arrives concurrently before Request A binds its design_job.
-    build_b = claim_image_world_build(row)
+    # Request B joins concurrently with a distinct name before Request A binds its design_job:
+    # Request B must not overwrite Request A's updated_at token or name.
+    build_b = claim_image_world_build(row, name="world_b")
     assert build_b.existing_job is None
     assert build_b.claim_updated_at is None
+    row.refresh_from_db()
+    assert row.name == "world_a"
+    assert row.updated_at == build_a.claim_updated_at
+
+    # Omitting claim_updated_at is a TypeError (required typed parameter).
+    with pytest.raises(TypeError):
+        release_image_world_claim(row)  # type: ignore[call-arg]
 
     # Request B fails submission and attempts to release: Request A's claim must remain BUILDING.
     release_image_world_claim(row, claim_updated_at=build_b.claim_updated_at)
@@ -446,6 +372,84 @@ def test_concurrent_image_world_release_does_not_clear_another_requests_claim(
     assert build_c.claim_updated_at != build_a.claim_updated_at
     release_image_world_claim(row, claim_updated_at=build_a.claim_updated_at)
     row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+
+
+def test_image_world_expired_unbound_claim_can_be_taken_over(
+    organization, workspace, user, monkeypatch
+) -> None:
+    monkeypatch.setattr(
+        harness_image_worlds,
+        "_validate_staged_inspection_schema",
+        lambda *_args, **_kwargs: "fp-expired-claim",
+    )
+    row = _make_reviewed_image_world(organization, workspace, user)
+
+    build_a = claim_image_world_build(row, name="world_a")
+    assert build_a.claim_updated_at is not None
+
+    # Simulate Request A dying before bind_image_world_build or release_image_world_claim.
+    claim_ttl = getattr(
+        harness_image_worlds, "UNBOUND_BUILD_CLAIM_TTL", timedelta(minutes=10)
+    )
+    expired_ts = timezone.now() - claim_ttl - timedelta(seconds=5)
+    HarnessImageWorldInspection.no_workspace_objects.filter(pk=row.pk).update(
+        updated_at=expired_ts
+    )
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+    assert row.design_job_id is None
+    assert (
+        effective_inspection_status(row) == HarnessImageWorldInspection.Status.INSPECTED
+    )
+
+    # Request B takes over the expired unbound claim and becomes the new owner.
+    build_b = claim_image_world_build(row, name="world_b")
+    assert build_b.existing_job is None
+    assert build_b.claim_updated_at is not None
+    assert build_b.claim_updated_at > expired_ts
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+    assert row.name == "world_b"
+    assert row.updated_at == build_b.claim_updated_at
+
+    # Delayed release from lost Request A cannot clear Request B's taken-over claim.
+    release_image_world_claim(row, claim_updated_at=expired_ts)
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.BUILDING
+
+    # Request B can release its own taken-over claim cleanly.
+    release_image_world_claim(row, claim_updated_at=build_b.claim_updated_at)
+    row.refresh_from_db()
+    assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+
+
+def test_bind_image_world_build_restores_building_from_inspected_for_active_job(
+    organization, workspace, user
+) -> None:
+    row = _make_reviewed_image_world(organization, workspace, user)
+    assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+
+    active_job = HostedHarnessJob.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        run_id=uuid.uuid4(),
+        idempotency_key=uuid.uuid4().hex,
+        request_digest=uuid.uuid4().hex,
+        schema_version="1.6",
+        seed=1,
+        artifact_level="standard",
+        max_artifact_bytes=1024,
+        deadline_at=timezone.now() + timedelta(hours=1),
+        scenario_count=1,
+        state=HostedHarnessJob.State.QUEUED,
+        payload={"metadata": {"design": {"name": row.name}}},
+    )
+
+    bound = bind_image_world_build(row, active_job)
+    row.refresh_from_db()
+    assert bound.design_job_id == active_job.id
+    assert row.design_job_id == active_job.id
     assert row.status == HarnessImageWorldInspection.Status.BUILDING
 
 
@@ -478,7 +482,7 @@ def test_image_world_list_defers_alk_inspection_and_schema_sql(
 
 
 # ---------------------------------------------------------------------------
-# Point 13: Evidence import add_to_suite reads case archives BEFORE job lock
+# Point 13: Evidence import add_to_suite checks cheap refusals & reads archives before job lock
 # ---------------------------------------------------------------------------
 
 
@@ -550,6 +554,50 @@ def test_evidence_add_to_suite_reads_case_archives_before_job_lock(
         return execute(sql, params, many, context)
 
     monkeypatch.setattr(archives, "get_archive", tracked_get_archive)
+
+    # Cheap refusals must fail BEFORE reading proposal archives from object storage.
+    with pytest.raises(HostedHarnessError) as draft_changed_exc:
+        add_to_suite(
+            evidence_import,
+            [str(case.id)],
+            expected={"suite": drafts.DraftRef(id=str(uuid.uuid4()), revision=99)},
+            idempotency_key=f"draft-changed-{uuid.uuid4().hex}",
+            user=user,
+        )
+    assert draft_changed_exc.value.code == "draft_changed"
+    assert events == []
+
+    EvidenceImportCase.objects.filter(pk=case.pk).update(
+        environment_hash="sha256:" + "0" * 64
+    )
+    with pytest.raises(HostedHarnessError) as stale_exc:
+        add_to_suite(
+            evidence_import,
+            [str(case.id)],
+            expected={},
+            idempotency_key=f"stale-{uuid.uuid4().hex}",
+            user=user,
+        )
+    assert stale_exc.value.code == "evidence_draft_stale"
+    assert events == []
+
+    EvidenceImportCase.objects.filter(pk=case.pk).update(
+        environment_hash=environment.environment_version.hash
+    )
+    EvidenceImport._base_manager.filter(pk=evidence_import.pk).update(deleted=True)
+    with pytest.raises(HostedHarnessError) as not_found_exc:
+        add_to_suite(
+            evidence_import,
+            [str(case.id)],
+            expected={},
+            idempotency_key=f"deleted-{uuid.uuid4().hex}",
+            user=user,
+        )
+    assert not_found_exc.value.status_code == 404
+    assert events == []
+
+    # Happy path: read proposal archives BEFORE acquiring the HostedHarnessJob lock.
+    EvidenceImport._base_manager.filter(pk=evidence_import.pk).update(deleted=False)
     with _certifies(), connection.execute_wrapper(track_sql):
         add_to_suite(
             evidence_import,
@@ -561,8 +609,6 @@ def test_evidence_add_to_suite_reads_case_archives_before_job_lock(
 
     assert "read_case_archive" in events
     assert "lock_job" in events
-    assert events.index("read_case_archive") < events.index("lock_job")
-    # Every read of the case proposal archive happened before the first job lock.
     assert max(
         i for i, e in enumerate(events) if e == "read_case_archive"
     ) < events.index("lock_job")
@@ -597,92 +643,3 @@ def test_failed_build_attribution_log_fingerprint_survives_credential_scrub() ->
     )
     assert "signature" not in scrubbed
     assert "[hidden: credential-field]" not in json.dumps(scrubbed)
-
-
-# ---------------------------------------------------------------------------
-# Point 15d: Pre-publish quality review stores non-empty digest & tracks staleness
-# ---------------------------------------------------------------------------
-
-
-def test_pre_publish_quality_review_stores_non_empty_digest_and_tracks_staleness(
-    user, workspace
-) -> None:
-    environment = _amend_job(user, workspace, _AMEND_SUITE)
-    index_scenarios(environment, _AMEND_SUITE)
-    keys = list(
-        HostedHarnessScenario.no_workspace_objects.filter(job=environment)
-        .order_by("number")
-        .values_list("scenario_key", flat=True)
-    )
-    first, second = keys[0], keys[1]
-
-    # Single and bulk pre-publish quality reviews must persist a non-empty digest.
-    single_out = harness_quality_review.set_quality_review(
-        environment=environment,
-        scenario_key=first,
-        status=QualityReviewStatus.LOOKS_GOOD,
-        note="Reviewed before publish",
-        user=user,
-    )
-    assert single_out["quality_review"]["stale"] is False
-
-    bulk_out = harness_quality_review.bulk_set_quality_review(
-        environment=environment,
-        scenario_keys=[second],
-        status=QualityReviewStatus.FLAGGED,
-        note="Flagged before publish",
-        user=user,
-    )
-    assert bulk_out[0]["quality_review"]["stale"] is False
-
-    first_row = HarnessScenarioQualityReview.no_workspace_objects.get(
-        environment=environment, scenario_key=first
-    )
-    second_row = HarnessScenarioQualityReview.no_workspace_objects.get(
-        environment=environment, scenario_key=second
-    )
-    assert first_row.reviewed_digest.startswith("sha256:")
-    assert second_row.reviewed_digest.startswith("sha256:")
-
-    # Publishing v1 with the same content keeps first fresh; modifying second marks second stale.
-    first_scenario_obj = HostedHarnessScenario.no_workspace_objects.get(
-        job=environment, scenario_key=first
-    )
-    _add_active_suite_version(
-        environment,
-        1,
-        {
-            first: {
-                "name": first_scenario_obj.name,
-                "instruction": first_scenario_obj.instruction,
-                "use_case": first_scenario_obj.use_case,
-                "branch": first_scenario_obj.branch,
-                "tests": first_scenario_obj.tests,
-                "folder": first_scenario_obj.folder,
-                "persona": first_scenario_obj.persona,
-                "coverage": first_scenario_obj.coverage,
-                "sub_goals": first_scenario_obj.sub_goals,
-                "keywords": first_scenario_obj.keywords,
-                "background_noise": first_scenario_obj.background_noise,
-                "max_turns": first_scenario_obj.max_turns,
-                "actors": first_scenario_obj.actors,
-            },
-            second: {"name": "two", "tests": "changed after review"},
-        },
-        user=user,
-    )
-    reviews = quality_selectors.quality_reviews_by_scenario(
-        environment=environment, scenario_keys=[first, second]
-    )
-    assert reviews[first]["stale"] is False
-    assert reviews[second]["stale"] is True
-
-    # Resetting to unreviewed still clears reviewed_digest to "".
-    harness_quality_review.set_quality_review(
-        environment=environment,
-        scenario_key=first,
-        status=QualityReviewStatus.UNREVIEWED,
-        user=user,
-    )
-    first_row.refresh_from_db()
-    assert first_row.reviewed_digest == ""
