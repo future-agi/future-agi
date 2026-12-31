@@ -71,7 +71,6 @@ PREREGISTERED_PLATFORM_APPS = frozenset(
         "microsoft-sharepoint",
         "microsoft-teams",
         "microsoft-todo",
-        "youtube",
     }
 )
 

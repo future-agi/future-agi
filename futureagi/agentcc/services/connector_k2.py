@@ -346,7 +346,11 @@ PROVIDER_ID = "futureagi-rest"
 # each person in with the OAuth their record declares: app id to provider id.
 # The gateway pins the same pairs (declaredOAuthPilots in
 # internal/mcp/vendors/served_set.go) and refuses any other.
-DECLARED_PILOTS = {"discord": "oauth", "linkedin": "futureagi-rest", "spotify": "futureagi-rest"}
+DECLARED_PILOTS = {
+    "discord": "oauth",
+    "linkedin": "futureagi-rest",
+    "spotify": "futureagi-rest",
+}
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 GATEWAY_CLIENT_SOURCE = "org"
