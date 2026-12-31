@@ -968,7 +968,8 @@ const DetailPanelContent = ({
                 value={
                   row.source === "eval_playground"
                     ? "Playground"
-                    : row.source === "dataset_evaluation"
+                    : row.source === "dataset" ||
+                        row.source === "dataset_evaluation"
                       ? "Dataset"
                       : row.source === "composite_eval"
                         ? "Playground"
