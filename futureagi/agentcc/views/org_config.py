@@ -104,6 +104,7 @@ from agentcc.services.mcp_credentials import (
     sent_servers,
     vault_sent_tokens,
 )
+from agentcc.services.mcp_plan_limit import enforce_mcp_server_limit
 from agentcc.services.org_budget import settle_org_budget
 from agentcc.services.org_config_history import record_activation, with_history
 from agentcc.services.org_config_secrets import (
@@ -637,11 +638,10 @@ class AgentccOrgConfigViewSet(
                 max_version = versions.aggregate(Max("version"))["version__max"] or 0
                 next_version = max_version + 1
 
-                # Deactivate any currently active config for this org
-                versions.filter(is_active=True).update(is_active=False)
-
-                # Create the new version
-                config = AgentccOrgConfig.no_workspace_objects.create(
+                # The new version, saved once every check below has passed: the
+                # plan limit counts the servers of the saved active version, and
+                # would count this one's twice.
+                config = AgentccOrgConfig(
                     organization=org,
                     version=next_version,
                     guardrails=data.get("guardrails", {}),
@@ -689,8 +689,12 @@ class AgentccOrgConfigViewSet(
                     config,
                     self_hosted=[feature for feature, on in sent_on.items() if on],
                 )
+                enforce_mcp_server_limit(active, config, org=org)
                 refuse_mode_not_offered(active, config)
                 require_cap_ledger_for_activation(active, config)
+                # Only one version of an org can be active.
+                versions.filter(is_active=True).update(is_active=False)
+                config.save()
                 # A program, or a page that was open during the update, posts the
                 # whole version to change something else, so the same number as
                 # before is no save of the days.
@@ -820,6 +824,7 @@ class AgentccOrgConfigViewSet(
                         AgentccOrgConfigSerializer(active).data
                     )
                 require_licence_to_turn_on(active, instance)
+                enforce_mcp_server_limit(active, instance, org=org)
                 if caps_enabled(instance) and not caps_enabled(active):
                     # Daily caps can't be turned on in this release. The version
                     # is restored all the same, as a copy with daily caps off.
