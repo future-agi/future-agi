@@ -119,7 +119,7 @@ const UsageChart = ({ data, outputType = "pass_fail" }) => {
         labels: {
           style: { fontSize: "11px", colors: theme.palette.text.secondary },
           datetimeUTC: true,
-          datetimeFormatter: { day: "MMM dd", month: "MMM ''yy" },
+          datetimeFormatter: { day: "MMM dd", month: "MMM 'yy" },
         },
         axisBorder: { show: false },
         axisTicks: { show: false },

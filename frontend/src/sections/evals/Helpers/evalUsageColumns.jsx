@@ -313,7 +313,9 @@ const renderSource = ({ getValue }) => {
   const label =
     v === "eval_playground" || v === "composite_eval"
       ? "Playground"
-      : v === "dataset_evaluation" || v === "composite_eval_dataset"
+      : v === "dataset" ||
+          v === "dataset_evaluation" ||
+          v === "composite_eval_dataset"
         ? "Dataset"
         : v === "tracer_composite"
           ? "Tracer"
