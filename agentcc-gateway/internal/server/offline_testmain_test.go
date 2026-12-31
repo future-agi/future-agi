@@ -59,9 +59,11 @@ func (t serverLoopbackOnlyTransport) RoundTrip(req *http.Request) (*http.Respons
 }
 
 func TestMain(m *testing.M) {
+	stopHoldPrefetch := startHoldExportPrefetch()
 	restoreLookup := providers.SetLookupIPForTest(offlineServerTestLookupIP)
 	restoreDiscover := providers.SetAutoDiscoverTransport(serverLoopbackOnlyTransport{base: http.DefaultTransport})
 	code := m.Run()
+	stopHoldPrefetch()
 	restoreDiscover()
 	restoreLookup()
 	os.Exit(code)
