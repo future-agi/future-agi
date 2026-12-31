@@ -212,6 +212,39 @@ class TestRunLimit:
         shown = auth_client.get(POLICY, **unit).json()
         assert shown["max_run_credits"] == 5 * per_usd
 
+    @UNITS
+    def test_the_build_estimate_follows_the_callers_unit_on_get_and_put(
+        self, auth_client, user, workspace, cloud_billing, unit, per_usd
+    ):
+        from simulate.tests.test_build_cost import (
+            _add_attempt,
+            _add_key_and_request,
+            _make_build_job,
+        )
+
+        for credits in (40, 77.54):
+            job = _make_build_job(user.organization, workspace)
+            _add_key_and_request(
+                job, _add_attempt(job), report={"records": [{"credits": credits}]}
+            )
+
+        expected = {
+            "available": True,
+            "reason": None,
+            "low": 0.4 * per_usd,
+            "high": 77.54 if per_usd == 100 else 0.78,
+            "basis_builds": 2,
+        }
+        got = auth_client.get(POLICY, **unit)
+        assert got.status_code == 200, got.content
+        assert got.json()["build_estimate"] == expected
+
+        saved = auth_client.put(
+            POLICY, {"max_run_credits": 5 * per_usd}, format="json", **unit
+        )
+        assert saved.status_code == 200, saved.content
+        assert saved.json()["build_estimate"] == expected
+
     def test_a_part_of_a_cent_credit_never_lowers_the_maximum(
         self, auth_client, workspace, cloud_billing
     ):

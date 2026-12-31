@@ -32,6 +32,7 @@ _CONTAINERS = frozenset(
         "agent_constraints",
         "agent_definition_detail",
         "blocked",
+        "build_estimate",
         "candidates",
         "check_runs",
         "cost",
@@ -76,7 +77,7 @@ _AMOUNTS = frozenset(
 )
 # A run's cost with the lines of its breakdown, or an estimate. Their amounts have names
 # that other parts of an answer use for something else.
-_COSTS = frozenset({"cost", "recheck_preview", "regrade_available"})
+_COSTS = frozenset({"build_estimate", "cost", "recheck_preview", "regrade_available"})
 _COST_CONTAINERS = _CONTAINERS | {"by_action"}
 _COST_AMOUNTS = _AMOUNTS | {
     "credits",
