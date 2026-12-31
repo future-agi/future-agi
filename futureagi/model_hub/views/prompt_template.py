@@ -147,8 +147,10 @@ from model_hub.serializers.prompt_template import (
     _eval_binding_scope_q,
     claim_prompt_name,
     evaluation_result_key,
+    normalize_prompt_variable_names,
     normalized_evaluation_results,
     prompt_name_taken,
+    prompt_variable_names_answer,
     visible_prompt_evaluators,
 )
 from model_hub.services.prompt_placeholder import (
@@ -1247,7 +1249,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     original_template=instance,
                     template_version="v1",
                     prompt_config_snapshot=dummy_data.get("prompt_config")[0],
-                    variable_names=instance.variable_names,
+                    variable_names=prompt_variable_names_answer(
+                        instance.variable_names
+                    ),
                     evaluation_configs={},
                     output=None,
                     is_draft=True,
@@ -1265,14 +1269,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 else execution.prompt_config_snapshot
             )
             response.data["version"] = execution.template_version
-            response.data["variable_names"] = execution.variable_names
+            response.data["variable_names"] = prompt_variable_names_answer(
+                execution.variable_names
+            )
             response.data["output"] = execution.output
             response.data["is_draft"] = execution.is_draft
             response.data["metadata"] = execution.metadata
 
-            variable_names = (
-                execution.variable_names if execution.variable_names else {}
-            )
+            variable_names = normalize_prompt_variable_names(execution.variable_names)
 
             # Calculate max length for iterations
             max_len = max(
@@ -1467,7 +1471,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             #         all_variables.update(vars_dict)
 
             return self._gm.success_response(
-                {"variable_names": parent_template.variable_names}
+                {
+                    "variable_names": prompt_variable_names_answer(
+                        parent_template.variable_names
+                    )
+                }
             )
 
         except Exception as e:
@@ -1594,7 +1602,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             prompt_versions = []
             for i, prompt in enumerate(validated_data.get("new_prompts", [])):
                 prompt_updates = prompt.get("prompt_config", [])
-                variable_names = prompt.get("variable_names", {})
+                variable_names = prompt_variable_names_answer(
+                    prompt.get("variable_names", {})
+                )
                 evaluation_configs = prompt.get("evaluation_configs") or []
                 metadata = prompt.get("metadata", {})
 
@@ -1644,7 +1654,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     prompt_versions = []
                     for i, prompt in enumerate(validated_data.get("new_prompts", [])):
                         prompt_updates = prompt.get("prompt_config", [])
-                        variable_names = prompt.get("variable_names", {})
+                        variable_names = prompt_variable_names_answer(
+                            prompt.get("variable_names", {})
+                        )
                         evaluation_configs = prompt.get("evaluation_configs") or []
                         metadata = prompt.get("metadata", {})
                         prompt_versions.append(
@@ -1852,7 +1864,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             all_variables = {}
 
             for execution in executions:
-                all_variables.update(execution.variable_names)
+                all_variables.update(
+                    normalize_prompt_variable_names(execution.variable_names)
+                )
 
             response["variables"] = all_variables if show_var else None
             evals_used = list(
@@ -1974,7 +1988,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             prompt_updates = request.data.get("prompt_config")
             name = request.validated_data.get("name", parent_template.name)
             version_to_run = request.data.get("version")
-            variable_names = request.data.get("variable_names", {})
+            variable_names = request.validated_data.get("variable_names", {})
             source = request.data.get("source", "prompt")
             evaluation_configs = request.data.get("evaluation_configs", [])
             is_run = _requested_run(request.validated_data.get("is_run", False))
@@ -2018,7 +2032,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             all_variables = {}
             all_placeholders = {}
             for execution, bindings in zip(executions, version_bindings, strict=True):
-                all_variables.update(execution.variable_names)
+                all_variables.update(
+                    normalize_prompt_variable_names(execution.variable_names)
+                )
                 all_placeholders.update(bindings)
             all_variables.update(variable_names)
             if placeholders:
@@ -2065,7 +2081,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                         is_draft=True,
                                         prompt_config_snapshot=prompt_updates[0],
                                         variable_names=(
-                                            variable_names or execution.variable_names
+                                            variable_names
+                                            or prompt_variable_names_answer(
+                                                execution.variable_names
+                                            )
                                         ),
                                         placeholders=(
                                             placeholders or execution.placeholders
@@ -2148,7 +2167,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                         response_payload = {
                             "prompt_config": [execution.prompt_config_snapshot],
-                            "variable_names": execution.variable_names,
+                            "variable_names": prompt_variable_names_answer(
+                                execution.variable_names
+                            ),
                             "evaluation_configs": evaluation_configs,
                             "template_id": parent_template.id,
                             "placeholders": execution.placeholders,
@@ -2292,7 +2313,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.success_response(
                     {
                         "prompt_config": [target.prompt_config_snapshot],
-                        "variable_names": target.variable_names,
+                        "variable_names": prompt_variable_names_answer(
+                            target.variable_names
+                        ),
                         "evaluation_configs": target.evaluation_configs,
                         "template_id": parent_template.id,
                         "placeholders": target.placeholders,
@@ -2381,7 +2404,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.not_found("Prompt version not found")
             data = PromptHistoryExecutionSerializer(execution).data
             # error_message = template.error_message if hasattr(template, 'error_message') else None,
-            variable_names = template.variable_names or {}
+            variable_names = normalize_prompt_variable_names(template.variable_names)
 
             # variable_names can be either a dict (normal case) or a list (older templates).
             if isinstance(variable_names, dict):
@@ -2469,7 +2492,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if error_message and not still_streaming:
                     run_status = "failed"
                 else:
-                    finished = not still_streaming and len(data["output"]) == max_len
+                    # A run from before a plain value was one row saved an answer
+                    # for each of its characters. It is finished, too.
+                    finished = not still_streaming and len(data["output"]) >= max_len
                     run_status = "completed" if finished else "running"
 
             return self._gm.success_response(
@@ -2520,7 +2545,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 else max(
                     (
                         len(values)
-                        for values in (execution.variable_names or {}).values()
+                        for values in normalize_prompt_variable_names(
+                            execution.variable_names
+                        ).values()
                     ),
                     default=1,
                 )
@@ -2563,7 +2590,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             # for config in configs:
 
-            variable_names = execution.variable_names or {}
+            # Each row is a billed model call.
+            variable_names = normalize_prompt_variable_names(execution.variable_names)
             config = execution.prompt_config_snapshot
             max_len = max(
                 (len(values) for values in variable_names.values()), default=1
@@ -3201,7 +3229,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                         if executions.exists():
                             for execution in executions:
-                                variable_names = execution.variable_names or {}
+                                variable_names = normalize_prompt_variable_names(
+                                    execution.variable_names
+                                )
                                 max_len = max(
                                     (len(values) for values in variable_names.values()),
                                     default=1,
@@ -3471,7 +3501,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         )
                     )
                     eval_results = execution.evaluation_results or {}
-                    variable_names = execution.variable_names or {}
+                    variable_names = normalize_prompt_variable_names(
+                        execution.variable_names
+                    )
                     max_len = max(
                         (len(values) for values in variable_names.values()), default=1
                     )
@@ -4126,8 +4158,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         prompt_eval_config_ids,
         run_index,
     ):
+        # As in run(): a variable with fewer values has none for this row.
         variable_combination = {
-            key: values[i] for key, values in variable_names.items()
+            key: values[i] if i < len(values) else None
+            for key, values in normalize_prompt_variable_names(variable_names).items()
         }
         try:
             # Replace variables and get the response for this index
@@ -4198,7 +4232,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     1
                     if run_index is not None
                     else max(
-                        (len(v) for v in (variable_names or {}).values()), default=1
+                        (
+                            len(v)
+                            for v in normalize_prompt_variable_names(
+                                variable_names
+                            ).values()
+                        ),
+                        default=1,
                     )
                 )
 
@@ -4217,7 +4257,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
 
             for execution in executions:  # prompt template versions
-                variable_names = execution.variable_names or {}
+                variable_names = normalize_prompt_variable_names(
+                    execution.variable_names
+                )
                 max_len = max(
                     (len(values) for values in variable_names.values()), default=1
                 )
@@ -4264,7 +4306,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             successful_count = 0
             failed = 0
             for execution in executions:
-                variable_names = execution.variable_names or {}
+                variable_names = normalize_prompt_variable_names(
+                    execution.variable_names
+                )
 
                 max_len = max(
                     (len(values) for values in variable_names.values()), default=1
@@ -4539,9 +4583,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if isinstance(prompt_config_snapshot, list)
                 else [prompt_config_snapshot]
             )
-            variable_names = (
-                selected.variable_names if requested_version else None
-            ) or template.variable_names
+            variable_names = normalize_prompt_variable_names(
+                (selected.variable_names if requested_version else None)
+                or template.variable_names
+            )
             evaluation_configs = selected.evaluation_configs
             first_prompt_config = (
                 prompt_config[0]

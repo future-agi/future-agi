@@ -13,6 +13,7 @@ from model_hub.serializers.prompt_template import (
     PROMPT_NAME_MAX_LENGTH,
     PromptHistoryExecutionSerializer,
     PromptTemplateSerializer,
+    normalize_prompt_variable_names,
 )
 from tfc.utils.serializer_fields import JsonValueField, StringOrObjectField
 
@@ -58,6 +59,9 @@ class PromptRunRequestSerializer(serializers.Serializer):
     )
     is_sdk = serializers.BooleanField(required=False)
     run_index = serializers.IntegerField(required=False, allow_null=True, min_value=0)
+
+    def validate_variable_names(self, value):
+        return normalize_prompt_variable_names(value)
 
     def validate_name(self, value):
         if isinstance(value, str) and len(value) > PROMPT_NAME_MAX_LENGTH:
@@ -148,6 +152,9 @@ class PromptCreateDraftRequestSerializer(serializers.Serializer):
                 f"Ensure this field has no more than {PROMPT_NAME_MAX_LENGTH} characters."
             )
         return value
+
+    def validate_variable_names(self, value):
+        return normalize_prompt_variable_names(value)
 
     def validate(self, attrs):
         # An omitted or empty name asks for an automatic one. The field strips
