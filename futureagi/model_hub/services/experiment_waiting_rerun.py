@@ -73,11 +73,13 @@ def _recorded_runs_for(experiment_ref):
     )
 
 
-def _recorded_run_status_q(*, failed):
-    """Match a run's effective failure, ignoring HTTP recording-only errors."""
+def _recorded_run_non_failed_q():
+    """Match a run that is NOT an effective failure (NULL-safe on metadata).
+
+    Runs with ``http_recording_error`` failed only while recording their HTTP
+    response, not during execution, so they count as non-failed.
+    """
     recording_error = Q(metadata___futureagi_run_write__has_key="http_recording_error")
-    if failed:
-        return Q(status=ExperimentRun.Status.FAILED.value) & ~recording_error
     return ~Q(status=ExperimentRun.Status.FAILED.value) | recording_error
 
 
@@ -87,7 +89,7 @@ def with_failed_recorded_runs(queryset):
     return queryset.annotate(
         shown_has_recorded_runs=Exists(runs),
         shown_has_non_failed_recorded_runs=Exists(
-            runs.filter(_recorded_run_status_q(failed=False))
+            runs.filter(_recorded_run_non_failed_q())
         ),
     )
 
@@ -113,7 +115,7 @@ def shown_status(experiment):
                 shown_has_recorded_runs=Exists(_recorded_runs_for(OuterRef("pk"))),
                 shown_has_non_failed_recorded_runs=Exists(
                     _recorded_runs_for(OuterRef("pk")).filter(
-                        _recorded_run_status_q(failed=False)
+                        _recorded_run_non_failed_q()
                     )
                 ),
             )
@@ -153,9 +155,9 @@ def shown_status_in(statuses):
     """The condition for experiments whose ``shown_status`` is one of these."""
     waits = Q(rerun_waits()) & ~Q(status__in=_SAID_BY_STATUS)
     runs = _recorded_runs_for(OuterRef("pk"))
-    all_recorded_runs_failed = Q(
-        Exists(runs.filter(_recorded_run_status_q(failed=True)))
-    ) & ~Q(Exists(runs.filter(_recorded_run_status_q(failed=False))))
+    all_recorded_runs_failed = Q(Exists(runs)) & ~Q(
+        Exists(runs.filter(_recorded_run_non_failed_q()))
+    )
     failed_projection = Q(status=StatusType.COMPLETED.value) & all_recorded_runs_failed
     shown = (Q(status__in=statuses) & ~failed_projection) & ~waits
     if StatusType.RUNNING.value in statuses:
