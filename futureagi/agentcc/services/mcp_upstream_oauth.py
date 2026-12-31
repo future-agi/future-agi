@@ -1635,7 +1635,7 @@ def _authorize_look(found: Discovery, client_id: str, redirect_uri: str):
         "state": state,
         "resource": found.resource,
     }
-    if found.pkce:
+    if getattr(found, "pkce", True):
         query["code_challenge"] = challenge
         query["code_challenge_method"] = "S256"
     if not found.resource:
@@ -2136,7 +2136,7 @@ def _begin(
             raise ConnectRefused(
                 "connect_cancelled", "Disconnect cancelled this sign-in", 409
             )
-    verifier = secrets.token_urlsafe(48) if found.pkce else None
+    verifier = secrets.token_urlsafe(48) if getattr(found, "pkce", True) else None
     state = secrets.token_urlsafe(32)
     cookie = secrets.token_urlsafe(32)
     if mode != AgentccMCPConnectState.Mode.END_USER:
@@ -2205,7 +2205,7 @@ def _begin(
         "state": state,
         "resource": found.resource,
     }
-    if found.pkce:
+    if getattr(found, "pkce", True):
         query["code_challenge"] = challenge
         query["code_challenge_method"] = "S256"
     if not found.resource:

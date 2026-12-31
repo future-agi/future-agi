@@ -43,6 +43,7 @@ import {
   connectChoices,
   categoryLabel,
   currentProvider,
+  declaresWebhooks,
   heldBadgeLabel,
   heldReason,
   heldNextStep,
@@ -140,6 +141,7 @@ import {
 import ConnectorSnippetPanel from "./ConnectorSnippetPanel";
 import SignInAccounts from "./SignInAccounts";
 import TryTool from "./TryTool";
+import WebhookTriggers from "./WebhookTriggers";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import Iconify from "src/components/iconify";
@@ -3190,6 +3192,21 @@ export default function AppDetailDrawer({
               <CatalogToolList tools={offeredTools} />
             </>
           )}
+          {!comingSoon &&
+            overviewServer &&
+            declaresWebhooks(overviewProvider) && (
+              <>
+                <Divider />
+                <WebhookTriggers
+                  key={`${currentOrganizationId}:${overviewServer.server_id}`}
+                  appName={app.name}
+                  serverId={overviewServer.server_id}
+                  orgId={currentOrganizationId}
+                  viewerId={signInViewerId}
+                  status={overviewStatus}
+                />
+              </>
+            )}
           <Divider />
           <Details
             provider={overviewProvider}

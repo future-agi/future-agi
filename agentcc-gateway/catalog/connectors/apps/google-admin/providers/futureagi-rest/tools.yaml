@@ -1,0 +1,100 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/admin-directory-v1.discovery.json.gz
+tools:
+  - name: list_users
+    title: List users
+    description: List the users of a Google Workspace account. Give customer=my_customer for the whole
+      account, or domain for one domain; query takes a directory search, for example orgUnitPath=/Sales.
+      Pass nextPageToken back as pageToken for the next page.
+    operation:
+      id: directory.users.list
+    params:
+      exclude:
+        - customFieldMask
+        - event
+        - projection
+        - viewType
+      describe:
+        customer: The account's customer id, or my_customer for the signed-in administrator's own.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/admin.directory.user
+  - name: get_user
+    title: Read a user
+    description: Read one Workspace user by primary email address, alias or user id.
+    operation:
+      id: directory.users.get
+    params:
+      exclude:
+        - customFieldMask
+        - projection
+        - viewType
+      describe:
+        userKey: The primary email address, an alias or the user id.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/admin.directory.user
+  - name: create_user
+    title: Create a user
+    description: 'Create a Workspace user, for example {"primaryEmail": "ada@example.com", "name": {"givenName":
+      "Ada", "familyName": "Lovelace"}, "password": "...", "changePasswordAtNextLogin": true}. This can
+      use a paid licence.'
+    operation:
+      id: directory.users.insert
+    params:
+      exclude:
+        - resolveConflictAccount
+    body:
+      fields:
+        - primaryEmail
+        - name.givenName
+        - name.familyName
+        - password
+        - changePasswordAtNextLogin
+        - orgUnitPath
+      required:
+        - primaryEmail
+        - name.givenName
+        - name.familyName
+        - password
+      description: The user to create.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/admin.directory.user
+  - name: list_groups
+    title: List groups
+    description: List the groups of a Google Workspace account. Give customer=my_customer for the whole
+      account, domain for one domain, or userKey for the groups one person is in. Pass nextPageToken back
+      as pageToken for the next page.
+    operation:
+      id: directory.groups.list
+    params:
+      describe:
+        customer: The account's customer id, or my_customer for the signed-in administrator's own.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/admin.directory.group
+  - name: list_group_members
+    title: List group members
+    description: List the members of a group by its email address or id. Pass nextPageToken back as pageToken
+      for the next page.
+    operation:
+      id: directory.members.list
+    params:
+      describe:
+        groupKey: The group's email address or id.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/admin.directory.group

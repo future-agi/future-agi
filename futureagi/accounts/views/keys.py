@@ -399,7 +399,10 @@ class GetKeysView(APIView):
                 )
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
-            return Response({"status": "success", "data": serialized_keys.data})
+            response = Response({"status": "success", "data": serialized_keys.data})
+            response["Cache-Control"] = "no-store"
+            response["Pragma"] = "no-cache"
+            return response
 
         except Exception:
             traceback.print_exc()
@@ -503,7 +506,7 @@ class GetKeysView(APIView):
             },
             actor=request.user,
         )
-        return Response(
+        response = Response(
             {
                 "status": "success",
                 "data": {
@@ -515,6 +518,9 @@ class GetKeysView(APIView):
                 },
             }
         )
+        response["Cache-Control"] = "no-store"
+        response["Pragma"] = "no-cache"
+        return response
 
 
 # A session support started for the user may not switch or delete the
@@ -959,7 +965,10 @@ class SecretKeyAPIViewSet(ViewSet):
                 "expires_at": org_key.expires_at,
                 "scope": org_key.scope or SCOPE_FULL,
             }
-            return self._gm.success_response(response)
+            http_response = self._gm.success_response(response)
+            http_response["Cache-Control"] = "no-store"
+            http_response["Pragma"] = "no-cache"
+            return http_response
         except APIException:
             # A refusal with its own status and code, such as an environment a coding
             # agent key cannot be bound to.

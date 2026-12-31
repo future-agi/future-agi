@@ -17,9 +17,7 @@
       },
       "posture": "auto",
       "scopes": [
-        "vso.code_write",
-        "vso.work_write",
-        "vso.build"
+        "499b84ac-1321-427f-aa17-267ca6975798/vso.project"
       ],
       "operation": {
         "method": "GET",
@@ -34,7 +32,8 @@
           },
           "api-version": {
             "type": "string",
-            "description": "7.1"
+            "const": "7.1",
+            "description": "Azure DevOps REST API version."
           }
         },
         "additionalProperties": false,
@@ -59,9 +58,7 @@
       },
       "posture": "auto",
       "scopes": [
-        "vso.code_write",
-        "vso.work_write",
-        "vso.build"
+        "499b84ac-1321-427f-aa17-267ca6975798/vso.code_write"
       ],
       "operation": {
         "method": "GET",
@@ -80,7 +77,8 @@
           },
           "api-version": {
             "type": "string",
-            "description": "7.1"
+            "const": "7.1",
+            "description": "Azure DevOps REST API version."
           }
         },
         "additionalProperties": false,
@@ -106,9 +104,7 @@
       },
       "posture": "auto",
       "scopes": [
-        "vso.code_write",
-        "vso.work_write",
-        "vso.build"
+        "499b84ac-1321-427f-aa17-267ca6975798/vso.code_write"
       ],
       "operation": {
         "method": "GET",
@@ -131,7 +127,8 @@
           },
           "api-version": {
             "type": "string",
-            "description": "7.1"
+            "const": "7.1",
+            "description": "Azure DevOps REST API version."
           }
         },
         "additionalProperties": false,
@@ -158,9 +155,7 @@
       },
       "posture": "ask",
       "scopes": [
-        "vso.code_write",
-        "vso.work_write",
-        "vso.build"
+        "499b84ac-1321-427f-aa17-267ca6975798/vso.code_write"
       ],
       "operation": {
         "method": "POST",
@@ -181,21 +176,38 @@
             "type": "string",
             "description": "Repo ID"
           },
-          "sourceRefName": {
-            "type": "string",
-            "description": "Source ref (refs/heads/...)"
+          "body": {
+            "type": "object",
+            "description": "The pull request to open.",
+            "properties": {
+              "sourceRefName": {
+                "type": "string",
+                "description": "Source ref (refs/heads/...)"
+              },
+              "targetRefName": {
+                "type": "string",
+                "description": "Target ref (refs/heads/...)"
+              },
+              "title": {
+                "type": "string",
+                "description": "PR title"
+              },
+              "description": {
+                "type": "string",
+                "description": "PR description"
+              }
+            },
+            "required": [
+              "sourceRefName",
+              "targetRefName",
+              "title"
+            ],
+            "additionalProperties": false
           },
-          "targetRefName": {
+          "api-version": {
             "type": "string",
-            "description": "Target ref (refs/heads/...)"
-          },
-          "title": {
-            "type": "string",
-            "description": "PR title"
-          },
-          "description": {
-            "type": "string",
-            "description": "PR description"
+            "const": "7.1",
+            "description": "Azure DevOps REST API version."
           }
         },
         "additionalProperties": false,
@@ -203,9 +215,7 @@
           "organization",
           "project",
           "repositoryId",
-          "sourceRefName",
-          "targetRefName",
-          "title"
+          "body"
         ],
         "x-origin": "https://dev.azure.com"
       },
@@ -225,9 +235,7 @@
       },
       "posture": "auto",
       "scopes": [
-        "vso.code_write",
-        "vso.work_write",
-        "vso.build"
+        "499b84ac-1321-427f-aa17-267ca6975798/vso.build"
       ],
       "operation": {
         "method": "GET",
@@ -246,7 +254,8 @@
           },
           "api-version": {
             "type": "string",
-            "description": "7.1"
+            "const": "7.1",
+            "description": "Azure DevOps REST API version."
           }
         },
         "additionalProperties": false,

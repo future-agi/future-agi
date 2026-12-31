@@ -13,20 +13,15 @@ import (
 var declaredOAuthPilots = map[string]string{"discord": "oauth", "linkedin": "futureagi-rest", "spotify": "futureagi-rest"}
 
 // declaredOAuthProvider reports whether p is a declaredOAuthPilots record in
-// the shape the runtime serves. LinkedIn is the sole explicit PKCE exception:
-// its confidential token endpoint rejects code_verifier when client_secret is
-// sent in the body, so its manifest sets pkce=false. Every other pilot keeps
-// the PKCE requirement.
+// the shape the runtime serves: FutureAGI's own rest provider, OAuth 2 with
+// PKCE in the app's own client group, signing in each person.
 func declaredOAuthProvider(p *manifest.Provider) bool {
-	if p == nil || p.ID == "" || declaredOAuthPilots[p.App] != p.ID ||
-		p.Kind != manifest.KindREST || p.Publisher != "futureagi" ||
-		p.Auth.Kind != manifest.AuthOAuth2 || p.Auth.OAuth2 == nil ||
-		(p.Auth.OAuth2.ClientGroup != "" && p.Auth.OAuth2.ClientGroup != p.App) ||
-		k2ClientSource(p) == "" || !slices.Contains(p.AccountModes, "user") ||
-		p.Tools.Source != manifest.ToolsOperations || len(p.AllTools()) == 0 {
-		return false
-	}
-	return p.Auth.OAuth2.PKCE || (p.App == "linkedin" && p.Auth.OAuth2.ClientAuth == "body")
+	return p != nil && p.ID != "" && declaredOAuthPilots[p.App] == p.ID &&
+		p.Kind == manifest.KindREST && p.Publisher == "futureagi" &&
+		p.Auth.Kind == manifest.AuthOAuth2 && p.Auth.OAuth2 != nil && p.Auth.OAuth2.PKCE &&
+		(p.Auth.OAuth2.ClientGroup == "" || p.Auth.OAuth2.ClientGroup == p.App) &&
+		k2ClientSource(p) != "" && slices.Contains(p.AccountModes, "user") &&
+		p.Tools.Source == manifest.ToolsOperations && len(p.AllTools()) > 0
 }
 
 // k2ClientSource names only declared sources; tokens come from the backend.
@@ -43,18 +38,41 @@ func k2ClientSource(p *manifest.Provider) string {
 	return ""
 }
 
+// platformClientPilots are the futureagi-rest records that may be served with
+// FutureAGI's own OAuth client: app id to the client group whose client it is.
+// The pair is pinned, so any other record, and one of these apps in another
+// client group, does not understand the "platform" source: a declaration naming
+// it is invalid and the record is refused like any other unknown declaration.
+//
+// Whether a Microsoft connection is open at all is the control plane's decision
+// (MICROSOFT_CONNECT_ENABLED): with it off, no Microsoft sign-in starts and no
+// Microsoft token is handed to the gateway, whatever this list admits.
+var platformClientPilots = map[string]string{
+	"gmail": "google", "google-calendar": "google", "google-docs": "google",
+	"google-drive": "google", "google-sheets": "google", "google-slides": "google",
+	"google-admin": "google", "google-chat": "google", "google-contacts": "google",
+	"google-forms": "google", "google-meet": "google", "google-tasks": "google",
+	"gcp-gcs": "google", "gcp-pubsub": "google",
+
+	"microsoft-excel": "microsoft", "microsoft-onedrive": "microsoft",
+	"microsoft-onenote": "microsoft", "microsoft-outlook": "microsoft",
+	"microsoft-planner": "microsoft", "microsoft-sharepoint": "microsoft",
+	"microsoft-teams": "microsoft", "microsoft-todo": "microsoft",
+	"azure-devops": "microsoft",
+}
+
+// platformClientPilot reports whether p may name the "platform" source.
+func platformClientPilot(p *manifest.Provider) bool {
+	if pinned := declaredOAuthPilots[p.App]; pinned != "" && pinned == p.ID {
+		return true
+	}
+	group := platformClientPilots[p.App]
+	return group != "" && p.ID == k2Provider && p.Auth.OAuth2.ClientGroup == group
+}
+
 // providerClientSource requires an explicit, wholly understood declaration
 // on this exact provider record. Unknown entries invalidate the declaration,
 // including when accompanied by an otherwise supported source.
-// googlePlatformPilots are the connector records that may be served with a
-// platform-held client. Any other record, Microsoft and google-meet included,
-// does not understand the "platform" source: a declaration naming it is
-// invalid and the record is refused like any other unknown declaration.
-var googlePlatformPilots = map[string]bool{
-	"gmail": true, "google-calendar": true, "google-docs": true,
-	"google-drive": true, "google-sheets": true, "google-slides": true, "youtube": true,
-}
-
 func providerClientSource(p *manifest.Provider, source string) bool {
 	if p == nil || p.Auth.OAuth2 == nil || (source != "org" && source != "platform") {
 		return false
@@ -64,7 +82,7 @@ func providerClientSource(p *manifest.Provider, source string) bool {
 		if declared != "org" && declared != "platform" {
 			return false
 		}
-		if declared == "platform" && !googlePlatformPilots[p.App] && declaredOAuthPilots[p.App] != p.ID {
+		if declared == "platform" && !platformClientPilot(p) {
 			return false
 		}
 		if declared == source {

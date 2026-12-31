@@ -53,7 +53,6 @@ class Pilot:
     revocation_url: str
     scopes: tuple[str, ...]
     authorize_params: tuple[tuple[str, str], ...]
-    pkce: bool = True
 
 
 def _allow_insecure_runtime_url() -> bool:
@@ -259,9 +258,6 @@ def pilot(
     client_group = group if isinstance(group, str) and group else app_id
     if clients.is_excluded_oauth_name(client_group):
         return None
-    pkce = oauth2.get("pkce", True)
-    if type(pkce) is not bool:
-        return None
     return Pilot(
         app_id=app_id,
         client_group=client_group,
@@ -271,7 +267,6 @@ def pilot(
         revocation_url=revoke,
         scopes=tuple(str(s) for s in scopes_list),
         authorize_params=params,
-        pkce=pkce,
     )
 
 
@@ -319,6 +314,12 @@ PILOT_GROUPS = {
     "google-analytics": "google",
     "google_tasks": "google",
     "google-tasks": "google",
+    "google-admin": "google",
+    "google-chat": "google",
+    "google-contacts": "google",
+    "google-forms": "google",
+    "gcp-gcs": "google",
+    "gcp-pubsub": "google",
     "youtube": "google",
     "microsoft_teams": "microsoft",
     "microsoft-teams": "microsoft",
@@ -334,6 +335,10 @@ PILOT_GROUPS = {
     "microsoft-entra": "microsoft",
     "microsoft_entra_id": "microsoft",
     "microsoft-entra-id": "microsoft",
+    "microsoft-onenote": "microsoft",
+    "microsoft-planner": "microsoft",
+    "microsoft-todo": "microsoft",
+    "azure-devops": "microsoft",
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
@@ -341,11 +346,7 @@ PROVIDER_ID = "futureagi-rest"
 # each person in with the OAuth their record declares: app id to provider id.
 # The gateway pins the same pairs (declaredOAuthPilots in
 # internal/mcp/vendors/served_set.go) and refuses any other.
-DECLARED_PILOTS = {
-    "discord": "oauth",
-    "linkedin": "futureagi-rest",
-    "spotify": "futureagi-rest",
-}
+DECLARED_PILOTS = {"discord": "oauth", "linkedin": "futureagi-rest", "spotify": "futureagi-rest"}
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 GATEWAY_CLIENT_SOURCE = "org"
@@ -396,10 +397,8 @@ def _client_sources(record):
 
 def admits_platform(entry) -> bool:
     """Whether a pilot server's provider record admits FutureAGI's platform
-    client. Google and declared pilots require ``platform`` in
-    ``clientSources``; Microsoft pilots require the Microsoft connect gate +
-    lifted platform client policy and must not declare an org-only
-    ``clientSources`` list."""
+    client: its ``clientSources`` names ``platform``, and for a Microsoft pilot
+    the Microsoft connect gate is open too."""
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
@@ -595,6 +594,5 @@ def sign_in(org, server_id: str, entry):
         resource="",
         scopes=declared.scopes,
         authorize_params=declared.authorize_params,
-        pkce=declared.pkce,
     )
     return found, chosen

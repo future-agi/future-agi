@@ -46,9 +46,6 @@ func TestK2ConstructionAdmission(t *testing.T) {
 						p := cat.App(app).Provider("futureagi-rest")
 						f := newK2ConstructionFixture(t, runtimeSet, app, app+"/futureagi-rest@"+p.Version, mode, "")
 						reason := tc.reason
-						if tc.name == "platform-only" && !k2PlatformPilots[app] {
-							reason = "client_source_unavailable" // only the Google pilots understand a platform client
-						}
 						if reason == "" && mode == "shared" {
 							reason = "posture_unavailable"
 						}
@@ -66,7 +63,7 @@ func TestK2ConstructionAdmission(t *testing.T) {
 							return
 						}
 						label := "org"
-						if tc.name == "platform-only" && k2PlatformPilots[app] {
+						if tc.name == "platform-only" {
 							label = "platform"
 						} else if tc.name == "declared" && app == "google-calendar" {
 							label = "org+platform" // the fixture declares [org, platform] for google-calendar
