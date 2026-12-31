@@ -338,3 +338,23 @@ def test_usage_tools_follow_cloud_availability(monkeypatch, cloud_available):
 def test_datasets_mode_offers_eval_template_tools():
     names = _names(load_tools_for_mode("datasets"))
     assert {"create_eval_template", "get_eval_template"} <= names
+
+
+def test_evaluations_mode_can_find_what_it_can_change():
+    names = _names(load_tools_for_mode("evaluations"))
+    assert {
+        "list_eval_tasks",
+        "get_eval_task",
+        "list_eval_task_errors",
+        "list_eval_configs",
+        "list_alert_rules",
+    } <= names
+
+
+def test_message_filter_keeps_its_limit_after_many_recent_tools():
+    tools = load_tools_for_mode("general")
+    recent = [tool.name for tool in tools][:45]
+    filtered = filter_tools_for_message(tools, "run the evaluation again", recent)
+    assert set(recent) <= _names(filtered)
+    # Only the recent tools and the fixed core, none by relevance.
+    assert len(filtered) < 70

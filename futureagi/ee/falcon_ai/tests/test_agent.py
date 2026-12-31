@@ -24,7 +24,8 @@ from pydantic import BaseModel
 from ai_tools.base import BaseTool, EmptyInput, ToolResult
 from ai_tools.registry import registry
 from ee.falcon_ai import _compat
-from ee.falcon_ai.agent import AgentLoop, _is_whole_read
+from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.context_manager import is_whole_read
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.models import Skill
 from ee.falcon_ai.modes import CORE_TOOLS
@@ -132,7 +133,7 @@ class TestAgentLoopSetup:
     ],
 )
 def test_a_prompt_is_read_whole(tool, args, whole):
-    assert _is_whole_read(tool, args) is whole
+    assert is_whole_read(tool, args) is whole
 
 
 @pytest.mark.django_db
@@ -152,6 +153,8 @@ class TestCompletionCard:
             ("create_dataset_with_columns", "dataset_id", "/dashboard/develop/{id}"),
             ("create_prompt_with_text", "id", "/dashboard/workbench/create/{id}"),
             ("create_annotation_queue", "id", "/dashboard/annotations/queues"),
+            ("create_eval_config", "id", "/dashboard/tasks/"),
+            ("create_alert_rule", "id", "/dashboard/alerts"),
         ],
     )
     def test_a_card_opens_what_was_created(
@@ -161,6 +164,15 @@ class TestCompletionCard:
         agent = AgentLoop(falcon_context, conversation)
         card = agent._build_completion_card(tool, json.dumps({field: made}))
         assert card["action_path"] == path.format(id=made)
+
+    def test_a_card_of_an_error_feed_rule_opens_its_own_page(
+        self, falcon_context, conversation
+    ):
+        agent = AgentLoop(falcon_context, conversation)
+        card = agent._build_completion_card(
+            "create_alert_rule", json.dumps({"kind": "error_feed", "id": "7"})
+        )
+        assert card["action_path"] == "/dashboard/error-feed/alerts"
 
     def test_create_eval_template(self, falcon_context, conversation):
         agent = AgentLoop(falcon_context, conversation)

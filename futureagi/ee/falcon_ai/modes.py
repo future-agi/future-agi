@@ -86,6 +86,12 @@ MODES = {
             "run_dataset_evals",
             "list_dataset_evaluations",
             "list_datasets",
+            # Changing an eval task or an alert rule starts from its ID and state.
+            "list_eval_tasks",
+            "get_eval_task",
+            "list_eval_task_errors",
+            "list_eval_configs",
+            "list_alert_rules",
         ],
         "description": "Evaluation analysis",
     },
@@ -311,7 +317,7 @@ def filter_tools_for_message(tools, user_message, recent_tool_names=None, max_to
     scored.sort(key=lambda x: -x[0])
 
     # Take scored candidates to fill remaining slots
-    remaining_slots = max_tools - len(must_include)
+    remaining_slots = max(0, max_tools - len(must_include))
     top_candidates = [t for s, t in scored[:remaining_slots]]
 
     return must_include + top_candidates

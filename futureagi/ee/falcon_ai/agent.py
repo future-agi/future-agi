@@ -45,6 +45,7 @@ from ee.falcon_ai.context_manager import (
     ContextManager,
     PromptBudgetExceededError,
     frame_tool_result,
+    is_whole_read,
     summary_has_stored_content,
 )
 from ee.falcon_ai.llm_client import FalconLLMClient, operator_provider
@@ -229,12 +230,7 @@ def _classify_confirmation_reply(user_message: Any) -> str:
     return "question" if _ACCEPT_CONFIRMATION_RE.search(text) else "other"
 
 
-def _is_whole_read(tool_name: str, args: Any) -> bool:
-    """Whether the model needs the whole answer: a text cut in the middle cannot be
-    edited and saved again."""
-    if tool_name == "read_trace_span":
-        return bool((args or {}).get("exact"))
-    return tool_name in ("get_prompt_template", "get_prompt_run")
+_ERROR_FEED_RULE = re.compile(r'"(?:alert_)?kind":\s*"error_feed"')
 
 
 def _extract_primary_entity_id(result_text: str, field: str = "id") -> str | None:
@@ -1889,7 +1885,7 @@ class AgentLoop:
                 result_limit = (
                     self.context_manager.MAX_EXACT_RESULT_CHARS
                     if not is_error
-                    and _is_whole_read(exec_info["tool_name"], exec_info.get("args"))
+                    and is_whole_read(exec_info["tool_name"], exec_info.get("args"))
                     else None
                 )
                 truncated_result = self.context_manager.truncate_result(
@@ -2697,6 +2693,11 @@ class AgentLoop:
                 "path_prefix": "/dashboard/evaluations/",
                 "detail_path": "/dashboard/evaluations/{id}",
             },
+            "create_eval_config": {
+                "title": "Evaluation added to the project",
+                "action_label": "Go to eval tasks",
+                "path_prefix": "/dashboard/tasks/",
+            },
             "create_eval_task": {
                 "title": "Eval task created",
                 "action_label": "Go to task",
@@ -2756,6 +2757,11 @@ class AgentLoop:
                 "action_label": "Go to dashboards",
                 "path_prefix": "/dashboard/observe/",
             },
+            "create_alert_rule": {
+                "title": "Alert rule created",
+                "action_label": "Go to alerts",
+                "path_prefix": "/dashboard/alerts",
+            },
             "create_error_feed_alert_rule": {
                 "title": "Error Feed alert created",
                 "action_label": "Go to Error Feed alerts",
@@ -2767,6 +2773,11 @@ class AgentLoop:
                 "path_prefix": "/dashboard/settings/",
             },
         }
+        if tool_name == "create_alert_rule" and _ERROR_FEED_RULE.search(
+            result_text or ""
+        ):
+            # One tool makes both kinds of rule; each has its own page.
+            tool_name = "create_error_feed_alert_rule"
         card_info = action_map.get(
             tool_name,
             {
