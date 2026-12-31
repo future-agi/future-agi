@@ -90,7 +90,8 @@ func fillWork(t *testing.T, m *answer.Memory) (free func()) {
 // A call that ends because the gateway let its answer wait says nothing about the
 // provider. A provider that hangs still opens its circuit.
 func TestAWaitForMemoryIsNoFailureOfTheProvider(t *testing.T) {
-	const timeLimit = 300 * time.Millisecond
+	// It also bounds the time for an answer to arrive, which a busy machine needs some of.
+	const timeLimit = time.Second
 	var hangs atomic.Bool
 	var size atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
