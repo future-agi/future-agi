@@ -23,6 +23,13 @@ import UploadCard from "../AddDatasetDrawer/UploadCard";
 import UploadedFileIllustration from "./UploadFileIllustration";
 import { UploadFileValidationSchema } from "./validation";
 
+/** The server's sentence, without the request field it may name first. */
+const uploadErrorText = (error) => {
+  const said =
+    typeof error?.result === "string" ? error.result : error?.message;
+  return String(said ?? "").replace(/^\s*file:\s*/i, "").trim() || COPY.error;
+};
+
 /**
  * v1.56.1 file append: send the original file, not IM1 mapping/operations.
  * Kept separate so an unclaimed imports/versions service is never mounted,
@@ -43,6 +50,13 @@ export default function ClassicRowUploadModal({
   const queryClient = useQueryClient();
   // An upload FA declined on purpose: shown as its cause and next step.
   const [uploadRefusal, setUploadRefusal] = useState(null);
+  // Any other failure: said here too, because a toast is gone before the file
+  // is fixed.
+  const [uploadError, setUploadError] = useState(null);
+  const clearProblem = () => {
+    setUploadRefusal(null);
+    setUploadError(null);
+  };
   const { mutate: uploadRows, isPending } = useMutation({
     mutationFn: (body) =>
       axios.post(endpoints.develop.uploadDatasetRow, body, {
@@ -69,25 +83,22 @@ export default function ClassicRowUploadModal({
         setUploadRefusal(refusal);
         return;
       }
-      enqueueSnackbar(
-        typeof error?.result === "string"
-          ? error.result
-          : error?.message ?? COPY.error,
-        { variant: "error" },
-      );
+      const text = uploadErrorText(error);
+      setUploadError(text);
+      enqueueSnackbar(text, { variant: "error" });
     },
   });
   const submit = (data) => {
     const body = new FormData();
     body.append("dataset_id", datasetId);
     body.append("file", data.file.file);
-    setUploadRefusal(null);
+    clearProblem();
     uploadRows(body);
   };
   const selectFile = (acceptedFiles) => {
     const file = acceptedFiles[0];
     if (!file) return;
-    setUploadRefusal(null);
+    clearProblem();
     field.onChange({
       file,
       preview: <UploadedFileIllustration width={100} height={100} />,
@@ -150,7 +161,7 @@ export default function ClassicRowUploadModal({
               fileData={field.value.file}
               onDelete={() => {
                 setValue("file", null);
-                setUploadRefusal(null);
+                clearProblem();
               }}
             />
           )}
@@ -166,6 +177,17 @@ export default function ClassicRowUploadModal({
                 {uploadRefusal.code}
               </Typography>
             </Box>
+          )}
+          {uploadError && (
+            <Typography
+              sx={{ mt: 2 }}
+              typography="s2"
+              color="error.main"
+              role="alert"
+              data-testid="upload-error"
+            >
+              {uploadError}
+            </Typography>
           )}
         </DialogContent>
         <DialogActions sx={{ padding: 0, margin: "32px 0 0" }}>

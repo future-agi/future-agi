@@ -7,6 +7,7 @@ import {
   parseVersionParam,
   versionByNumber,
 } from "src/api/develop/dataset-versions";
+import { cachedDatasetColumns, snapshotParams } from "./snapshotFilters";
 
 /**
  * Where the Data grid reads its rows from (PRODUCT-SPEC §3.5; owned by L3).
@@ -23,7 +24,9 @@ import {
  *   `compare:"since", change:"added"` is the latest grid filtered to rows
  *   added after the version (`latestView: true`).
  * `params` are the get-dataset-table query keys (filters, sort, search,
- * page_size, current_page_index, ...); N3 accepts the same keys.
+ * page_size, current_page_index, ...); N3 accepts the same keys, but answers
+ * fewer filters: those it can't are left out (snapshotFilters.js). `columns`,
+ * the dataset's column_config, names the generated columns among them.
  *
  * The grid wiring (DevelopDataV2) uses `versionedQueryOptions` in place of
  * getDatasetQueryOptions, `useAsOfColumns` to drop generated columns and
@@ -36,6 +39,7 @@ export function tableRequestFor({
   compare = null,
   change = null,
   params = {},
+  columns,
 } = {}) {
   if (versionNumber == null || !versionId) {
     return {
@@ -62,7 +66,7 @@ export function tableRequestFor({
   };
   return {
     url: endpoints.develop.versions.table(datasetId, versionId),
-    params: { ...params, ...narrowing },
+    params: { ...snapshotParams(params, columns), ...narrowing },
     asOf: true,
     ...(compare !== "in" && change === "added" ? { latestView: true } : {}),
   };
@@ -140,7 +144,7 @@ export function useSavedRowsShown(datasetId, versionParam) {
  * `{url, params}` of a table read for a view (currentTableView). `versions` is
  * the N1 list; a version it does not have is refused, never read as latest.
  */
-export function viewTableRequest(datasetId, view, versions, params) {
+export function viewTableRequest(datasetId, view, versions, params, columns) {
   const version = versionByNumber(versions, view.versionNumber);
   if (!version?.id) {
     throw new Error(
@@ -156,6 +160,7 @@ export function viewTableRequest(datasetId, view, versions, params) {
     compare: view.compare,
     change: view.change,
     params,
+    columns,
   });
 }
 
@@ -226,6 +231,7 @@ export function versionedQueryOptions(
         },
         res?.data?.result?.versions ?? [],
         params,
+        cachedDatasetColumns(queryClient, datasetId),
       );
       return axios.get(req.url, { params: req.params });
     },

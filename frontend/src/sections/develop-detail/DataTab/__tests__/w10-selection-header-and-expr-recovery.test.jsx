@@ -769,6 +769,30 @@ describe("Select-All invalidation on version view changes", () => {
     window.history.replaceState({}, "", "/");
   });
 
+  it("draws one select-all checkbox in the grid header, and it works", async () => {
+    await mountGrid();
+    const header = document.querySelector(
+      '.ag-header-cell[col-id="ag-Grid-SelectionColumn"]',
+    );
+    const boxes = header.querySelectorAll('input[type="checkbox"]');
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toHaveAttribute("aria-label", "Select all rows");
+    fireEvent.click(boxes[0]);
+    await expectSelectAll(true);
+  });
+
+  it("turns off filters a linked version can't answer, and never sends them", async () => {
+    await mountGrid("&version=1&failed=1");
+    await waitFor(() =>
+      expect(getDataGridView(DATASET_ID).failedOnly).toBe(false),
+    );
+    const versionReads = net.get.mock.calls.filter(([url]) => url === V1_TABLE);
+    expect(versionReads.length).toBeGreaterThan(0);
+    versionReads.forEach(([, { params }]) =>
+      expect(params.filters).toBe("[]"),
+    );
+  });
+
   it("clears Select-All when going from v1 back to latest", async () => {
     await mountGrid("&version=1");
     expect(net.get.mock.calls.map(([url]) => url)).toContain(V1_TABLE);
