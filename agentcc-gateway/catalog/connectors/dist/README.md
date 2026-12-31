@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.31.4, sha256 `8646f57a4e4c0d898e455d973d2adfa59f126fa6afcf2adf0de75e6c709e10e2`, built from commit `9473b107d3a591dc29da75f8e97a395de9baa404`.
+This generation is bundle version 2026.12.31.5, sha256 `c87a5e72f6370905331606d75f350f7f93b93c7284cb1a00b58e73731d374ee6`, built from commit `d8252d67f450af89f224f3e4d604a9f642564d8a`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -972,7 +972,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/outbrain` | `outbrain/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/outline-wiki` | `outline-wiki/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/outplay` | `outplay/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/outreach` | `outreach/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/outreach` | `outreach/futureagi-rest@1.1.3` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/ovhcloud` | `ovhcloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/oyster-hr` | `oyster-hr/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/pabbly-connect` | `pabbly-connect/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1071,7 +1071,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/qualys` | `qualys/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/quartzy` | `quartzy/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/quay-io` | `quay-io/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/quickbooks` | `quickbooks/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/quickbooks` | `quickbooks/futureagi-rest@2.0.2` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/quip` | `quip/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/qwilr` | `qwilr/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/radar-geo` | `radar-geo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1090,7 +1090,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/recraft` | `recraft/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/recruitee` | `recruitee/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/recurly` | `recurly/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/reddit` | `reddit/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/reddit` | `reddit/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/reddit-ads` | `reddit-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/redis-cloud` | `redis-cloud/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/redox` | `redox/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1132,7 +1132,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/sailpoint` | `sailpoint/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sailthru` | `sailthru/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/salesflare` | `salesflare/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/salesloft` | `salesloft/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/salesloft` | `salesloft/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/salsify` | `salsify/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sam-gov` | `sam-gov/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/sambanova` | `sambanova/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -1417,8 +1417,8 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/zocdoc` | `zocdoc/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-bookings` | `zoho-bookings/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-books` | `zoho-books/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/zoho-crm` | `zoho-crm/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/zoho-desk` | `zoho-desk/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/zoho-crm` | `zoho-crm/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/zoho-desk` | `zoho-desk/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-people` | `zoho-people/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zoho-sign` | `zoho-sign/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/zscaler` | `zscaler/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |

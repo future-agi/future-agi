@@ -1,7 +1,7 @@
 {
   "schema": "connector-logo-coverage-report/v2",
-  "catalog_version": "2026.12.31.4",
-  "catalog_sha256": "8646f57a4e4c0d898e455d973d2adfa59f126fa6afcf2adf0de75e6c709e10e2",
+  "catalog_version": "2026.12.31.5",
+  "catalog_sha256": "c87a5e72f6370905331606d75f350f7f93b93c7284cb1a00b58e73731d374ee6",
   "bundled_registry_entries": 808,
   "svg_asset_files": 858,
   "broken_svg_count": 0,
@@ -1478,14 +1478,14 @@
     }
   ],
   "active_catalog": {
-    "total": 2909,
-    "product_mark": 410,
+    "total": 2915,
+    "product_mark": 414,
     "catalog_icon": 5,
     "suite_parent": 4,
-    "initials": 2490,
+    "initials": 2492,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 85.6,
-    "covered_product_specific": 415
+    "initials_share_pct": 85.49,
+    "covered_product_specific": 419
   },
   "full_catalog": {
     "total": 4148,
@@ -3464,6 +3464,7 @@
     "outbound",
     "out-box",
     "outlit",
+    "outreach",
     "outreachgenie-workspace",
     "overchat",
     "together",
@@ -3723,6 +3724,7 @@
     "uzbekistan-law",
     "safeslice",
     "saleor",
+    "salesloft",
     "company-context",
     "sancera",
     "sapling",
