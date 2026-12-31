@@ -778,7 +778,9 @@ class LLM:
                 if not is_filled_secret(caller_base):
                     raw_base = raw_key.get("base_url")
                     caller_base = (
-                        raw_base.strip() if is_filled_secret(raw_base) else None
+                        raw_base.strip()
+                        if isinstance(raw_base, str) and is_filled_secret(raw_base)
+                        else None
                     )
                 if is_filled_secret(caller_base):
                     key_fields["api_base"] = caller_base
