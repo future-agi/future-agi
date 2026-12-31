@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.30.3, sha256 `34e8b418590cac837cd51046bbd42a3ae2629a9f2be5eeb9229581ace8d7491c`, built from commit `8a7a435dbab685bc8399c3880ebaa5976e45cf74`.
+This generation is bundle version 2026.12.31.0, sha256 `bd037b845226d6088232eaa8ec598a97adf1165bdbb9f1d607429a8b1ee04299`, built from commit `f394e9d3991da5acdc3c98343acda29e15b452e1`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -464,6 +464,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/dify-ai` | `dify-ai/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/disco-ediscovery` | `disco-ediscovery/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/discord` | `discord/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/discord` | `discord/oauth@1.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/discourse` | `discourse/futureagi-rest@1.0.3` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/dixa` | `dixa/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/dlocal` | `dlocal/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
