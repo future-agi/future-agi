@@ -45,10 +45,12 @@ interface FixtureState {
 }
 interface PlansReply { plan_v2: string; security_pack_enabled: boolean; addon_fees_usd: number; has_payment_method: boolean }
 
-// The fixture renews every plan on the 1st of next month (UTC), as its plan/preview answers.
+// The fixture renews every plan on the 1st of next month (UTC), as its plan/preview answers. The page
+// writes that day as "Jan 1, 2027" (billingDay in PricingV3/planChange.js).
 function nextRenewal(): string {
   const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+    .toLocaleDateString('en-US', { timeZone: 'UTC', dateStyle: 'medium' });
 }
 
 // frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.jsx: the sidebar's workspace
