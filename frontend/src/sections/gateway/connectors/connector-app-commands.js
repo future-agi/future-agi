@@ -3,7 +3,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 
 import { paths } from "src/routes/paths";
 
-import { CATALOG_QUERY_KEY } from "./hooks/useConnectorCatalog";
+import { CATALOG_QUERY_KEY } from "./hooks/connectorCatalogQueryKey";
 
 // Palette rows for the apps of the connector catalog: typing an app's name
 // ("Slack", "GitHub") opens the catalog on that app (?app=<id>, the link the

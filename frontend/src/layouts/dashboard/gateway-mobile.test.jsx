@@ -47,8 +47,11 @@ vi.mock("src/sections/falcon-ai/components/FalconAIFab", () => ({
   default: () => null,
 }));
 vi.mock("src/sections/falcon-ai/store/useFalconStore", () => ({
-  default: (select) =>
-    select({ pendingNavigation: null, clearPendingNavigation: () => {} }),
+  default: Object.assign(
+    (select) =>
+      select({ pendingNavigation: null, clearPendingNavigation: () => {} }),
+    { subscribe: () => () => {} },
+  ),
 }));
 vi.mock("./WorkspaceSwitcher/CreateWorkspaceModal", () => ({
   default: () => null,
