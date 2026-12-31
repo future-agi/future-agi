@@ -9,6 +9,7 @@ import {
 
 const harness = vi.hoisted(() => ({
   filterChipsProps: null,
+  filterPanelProps: null,
   onFilterChanged: vi.fn(),
   setServerSideSelectionState: vi.fn(),
   deselectAll: vi.fn(),
@@ -54,16 +55,21 @@ vi.mock("src/sections/projects/LLMTracing/FilterChips", () => ({
   },
 }));
 vi.mock("src/sections/projects/LLMTracing/TraceFilterPanel", () => ({
-  default: () => null,
+  default: (props) => {
+    harness.filterPanelProps = props;
+    return null;
+  },
 }));
 
 import DevelopFilterBox from "../DevelopFilterBox";
+import { addColumnFilter } from "../../DataGrid/gridFilterActions";
 
 afterEach(() => {
   cleanup();
   useDevelopFilterStore.getState().resetFilters();
   useDevelopSelectedRowsStore.setState({ selectAll: false, toggledNodes: [] });
   harness.filterChipsProps = null;
+  harness.filterPanelProps = null;
   harness.onFilterChanged.mockReset();
   harness.setServerSideSelectionState.mockReset();
   harness.deselectAll.mockReset();
@@ -151,5 +157,114 @@ describe("DevelopFilterBox chip removal", () => {
       toggledNodes: [],
     });
     expect(harness.onFilterChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves explicit individual ticks across chip removal, clear-all, filter panel apply, and header filter", async () => {
+    useDevelopFilterStore.getState().setFilters(() => [
+      {
+        id: "f-1",
+        columnId: "gui_step_count",
+        filterConfig: {
+          filterType: "text",
+          filterOp: "equals",
+          filterValue: "Passed",
+        },
+        _meta: { parentProperty: "" },
+      },
+    ]);
+    useDevelopSelectedRowsStore.setState({
+      selectAll: false,
+      toggledNodes: ["r1", "r3"],
+    });
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <DevelopFilterBox />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+
+    // 1. Removing a filter chip keeps explicit individual ticks.
+    await act(async () => harness.filterChipsProps.onRemoveFilter(0));
+    expect(harness.setServerSideSelectionState).not.toHaveBeenCalled();
+    expect(harness.deselectAll).not.toHaveBeenCalled();
+    expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["r1", "r3"],
+    });
+
+    // 2. Applying a filter via the filter panel keeps explicit individual ticks.
+    await act(async () =>
+      harness.filterPanelProps.onApply([
+        {
+          field: "gui_step_count",
+          fieldType: "string",
+          operator: "equals",
+          value: "Failed",
+        },
+      ]),
+    );
+    expect(harness.setServerSideSelectionState).not.toHaveBeenCalled();
+    expect(harness.deselectAll).not.toHaveBeenCalled();
+    expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["r1", "r3"],
+    });
+
+    // 3. Clearing all chips keeps explicit individual ticks.
+    await waitFor(() =>
+      expect(harness.filterChipsProps?.extraFilters).toHaveLength(1),
+    );
+    await act(async () => harness.filterChipsProps.onClearAll());
+    expect(harness.setServerSideSelectionState).not.toHaveBeenCalled();
+    expect(harness.deselectAll).not.toHaveBeenCalled();
+    expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["r1", "r3"],
+    });
+
+    // 4. Adding a one-click header filter keeps explicit individual ticks,
+    //    while Select-All + exclusions are still cleared.
+    const fakeApi = {
+      isDestroyed: () => false,
+      setServerSideSelectionState: harness.setServerSideSelectionState,
+      deselectAll: harness.deselectAll,
+      onFilterChanged: harness.onFilterChanged,
+    };
+    addColumnFilter(fakeApi, {
+      columnId: "gui_step_count",
+      filterType: "text",
+      filterOp: "equals",
+      filterValue: "Passed",
+    });
+    expect(harness.setServerSideSelectionState).not.toHaveBeenCalled();
+    expect(harness.deselectAll).not.toHaveBeenCalled();
+    expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: ["r1", "r3"],
+    });
+
+    useDevelopSelectedRowsStore.setState({
+      selectAll: true,
+      toggledNodes: ["r2"],
+    });
+    addColumnFilter(fakeApi, {
+      columnId: "gui_step_count",
+      filterType: "text",
+      filterOp: "equals",
+      filterValue: "Failed",
+    });
+    expect(harness.setServerSideSelectionState).toHaveBeenCalledWith({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    expect(harness.deselectAll).toHaveBeenCalledTimes(1);
+    expect(useDevelopSelectedRowsStore.getState()).toMatchObject({
+      selectAll: false,
+      toggledNodes: [],
+    });
   });
 });

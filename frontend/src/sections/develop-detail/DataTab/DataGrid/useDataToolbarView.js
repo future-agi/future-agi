@@ -90,6 +90,7 @@ export default function useDataToolbarView(datasetId) {
     [gridApi],
   );
   const clearSelection = useCallback(() => {
+    if (!useDevelopSelectedRowsStore?.getState?.()?.selectAll) return;
     const api = gridApi?.current;
     if (api && !api.isDestroyed?.()) {
       api.setServerSideSelectionState?.({ selectAll: false, toggledNodes: [] });

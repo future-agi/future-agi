@@ -34,7 +34,10 @@ export function addColumnFilter(
     next,
   ];
   const nextValid = nextFilters.filter(validateFilter).map(transformFilter);
-  if (JSON.stringify(prevValid) !== JSON.stringify(nextValid)) {
+  if (
+    JSON.stringify(prevValid) !== JSON.stringify(nextValid) &&
+    useDevelopSelectedRowsStore?.getState?.()?.selectAll
+  ) {
     if (api && !api.isDestroyed?.()) {
       api.setServerSideSelectionState?.({ selectAll: false, toggledNodes: [] });
       api.deselectAll?.();
