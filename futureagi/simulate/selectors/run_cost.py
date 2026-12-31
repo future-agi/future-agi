@@ -2203,15 +2203,19 @@ def _hosted_job_cost(
         try:
             sbx_usd, sbx_usage = sandbox_compute_usd(job, org_id=job_org_id)
             sbx_credits_dec = shown_credits(sbx_usd)
-            vcpu_rate_usd, _ram_rate_usd = hosted_sandbox_rates_usd(org_id=job_org_id)
+            vcpu_rate_usd, ram_rate_usd = hosted_sandbox_rates_usd(org_id=job_org_id)
             sbx_vcpu_rate_credits: float | None = float(
                 vcpu_rate_usd * SIMULATION_CREDITS_PER_USD
+            )
+            sbx_memory_rate_credits: float | None = float(
+                ram_rate_usd * SIMULATION_CREDITS_PER_USD
             )
         except Exception:
             logger.exception("run_cost_sandbox_rate_lookup_failed job_id=%s", job.id)
             sbx_credits_dec = Decimal("0.00")
             sbx_usage = {"sandbox_vcpu_hours": Decimal("0")}
             sbx_vcpu_rate_credits = None
+            sbx_memory_rate_credits = None
         has_sandbox_compute = (
             sbx_credits_dec > 0
             or (sbx_usage.get("sandbox_vcpu_hours") or 0) > 0
@@ -2238,6 +2242,11 @@ def _hosted_job_cost(
                     "quantity": float(sbx_usage.get("sandbox_vcpu_hours") or 0),
                     "unit": "vcpu_hours",
                     "rate_credits": sbx_vcpu_rate_credits,
+                    # The credits of this row are for vCPU and memory together.
+                    "memory_gib_hours": float(
+                        sbx_usage.get("sandbox_ram_gib_hours") or 0
+                    ),
+                    "memory_rate_credits": sbx_memory_rate_credits,
                     "credits": float(sbx_credits_dec),
                 }
             )

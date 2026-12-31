@@ -77,7 +77,10 @@ logger = structlog.get_logger(__name__)
 #     graded text cannot be parsed: an error stops an SDK batch and drops the
 #     row from an average. Only audio_signal_metrics still raises (its settings).
 #     tone matches v1.68.0 without choice_scores.
-SYSTEM_EVALS_VERSION = 61
+# 62: list the 43 CUA, simulation, voice, code-specialist and misc code evals
+#     that were hidden, and add 17 judges: reasoning (368-372), healthcare
+#     (373-376), finance (377-380) and sales (381-384).
+SYSTEM_EVALS_VERSION = 62
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.

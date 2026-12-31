@@ -55,6 +55,7 @@ from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.exceptions import ValidationError as RequestValidationError
 from rest_framework.generics import CreateAPIView
 from rest_framework.parsers import FormParser, MultiPartParser
@@ -8851,6 +8852,8 @@ class GetEvalsListView(APIView):
                     "eval_recommendations", ["Deterministic Evals"]
                 )
             if use_cases:
+                from model_hub.utils.eval_list import has_any_tag
+
                 all_items = []
                 for use_case in use_cases:
                     all_items.extend(USE_CASE_MAPPING.get(use_case, []))
@@ -8860,10 +8863,7 @@ class GetEvalsListView(APIView):
                 for eval_item in all_evals:
                     if eval_item.get("name") in eval_filters:
                         filtered_evals.append(eval_item)
-                    elif any(
-                        use_case in eval_item.get("eval_template_tags", [])
-                        for use_case in use_cases
-                    ):
+                    elif has_any_tag(eval_item.get("eval_template_tags"), use_cases):
                         filtered_evals.append(eval_item)
                 all_evals = filtered_evals
 
@@ -9105,14 +9105,12 @@ class GetEvalsListView(APIView):
                     deleted=False,
                 )
             user_evals = user_evals.filter(
-                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
                 show_in_sidebar=True,
                 template__deleted=False,
             )
         else:
             # Filter by show_in_sidebar even when user_evals is provided
             user_evals = user_evals.filter(
-                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
                 show_in_sidebar=True,
             )
 
@@ -14259,6 +14257,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
 
         except (serializers.ValidationError, ValidationError):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_FEEDBACK"))
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in lsubmitting the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -14293,6 +14293,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
             raise
         except (serializers.ValidationError, ValidationError):
             return self._gm.bad_request(get_error_message("FAILED_TO_CREATE_FEEDBACK"))
+        except APIException:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -14579,6 +14581,8 @@ class FeedbackViewSet(viewsets.ModelViewSet):
                 }
             )
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in submitting the feedback: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -18503,7 +18507,9 @@ class CreateKnowledgeBaseView(APIView):
             "files_with_issues": files_with_issues,
         }
 
-    def create_files_and_upload(self, files, user, kb_id, org_id=None):
+    def create_files_and_upload(
+        self, files, user, kb_id, org_id=None, workspace_id=None
+    ):
         from concurrent.futures import ThreadPoolExecutor
 
         files = list(files)
@@ -18566,7 +18572,14 @@ class CreateKnowledgeBaseView(APIView):
         if org_id:
             for file_id, size in zip(created_files, file_sizes, strict=True):
                 transaction.on_commit(
-                    partial(emit_kb_storage_usage, org_id, kb_id, file_id, size),
+                    partial(
+                        emit_kb_storage_usage,
+                        org_id,
+                        kb_id,
+                        file_id,
+                        size,
+                        workspace_id,
+                    ),
                     robust=True,
                 )
 
@@ -18948,7 +18961,13 @@ class CreateKnowledgeBaseView(APIView):
                 else:
                     # Create file records and start S3 upload (fire-and-forget)
                     created_files = self.create_files_and_upload(
-                        uploaded_files, created_by, kb.id, org_id=str(org.id)
+                        uploaded_files,
+                        created_by,
+                        kb.id,
+                        org_id=str(org.id),
+                        workspace_id=getattr(
+                            getattr(request, "workspace", None), "id", None
+                        ),
                     )
 
                     kb.files.set(Files.objects.filter(id__in=created_files["files"]))
@@ -19068,7 +19087,12 @@ class CreateKnowledgeBaseView(APIView):
                 if files:
                     # All files valid - create records and start S3 upload
                     created_files = self.create_files_and_upload(
-                        files, user, kb_instance.id, org_id=str(org.id)
+                        files,
+                        user,
+                        kb_instance.id,
+                        org_id=str(org.id),
+                        workspace_id=kb_instance.workspace_id
+                        or getattr(getattr(request, "workspace", None), "id", None),
                     )
 
                     kb_instance.files.add(

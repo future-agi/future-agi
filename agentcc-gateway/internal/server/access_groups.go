@@ -82,7 +82,9 @@ func (h *Handlers) enforceQualifiedModelAccess(w http.ResponseWriter, ctx contex
 //
 // Configured means the gateway's or organization's own configuration as loaded:
 // a global provider's model list or model_map, the organization's model_map or
-// enabled provider model lists, or a routing target. Nothing the caller sends,
+// enabled provider model lists, a routing target, or the model list of the
+// connected account that was selected for the request (an OpenRouter account
+// lists "openai/<model>", which it is sent whole). Nothing the caller sends,
 // metadata included, counts. Names renamed by configuration (an alias or
 // complexity routing) are not the caller's and are not checked again.
 func (h *Handlers) qualifiedModelNameAllowed(rc *models.RequestContext, orgCfg *tenant.OrgConfig, callerModel string) bool {
@@ -104,6 +106,9 @@ func (h *Handlers) qualifiedModelNameAllowed(rc *models.RequestContext, orgCfg *
 		return true
 	}
 	if orgProviderListsModelFor(orgCfg, rc.Provider, rc.Model) {
+		return true
+	}
+	if h.accountPoolMgr != nil && h.accountPoolMgr.AccountServes(rc.Metadata["account_pool_id"], rc.Provider, rc.Model) {
 		return true
 	}
 	if router := h.registry.Router(); router != nil && containsFold(router.PickableTargets(rc.Model, false, func(string) bool { return true }), rc.Provider) {

@@ -1,9 +1,14 @@
 import pytest
-from pydantic import BaseModel, ValidationError as PydanticValidationError
+from django.core.exceptions import NON_FIELD_ERRORS
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import models
+from pydantic import BaseModel
+from pydantic import ValidationError as PydanticValidationError
 from rest_framework import serializers, status
 from rest_framework.exceptions import (
     AuthenticationFailed,
     ErrorDetail,
+    ParseError,
     PermissionDenied,
 )
 
@@ -95,3 +100,68 @@ def test_pydantic_validation_errors_use_management_api_envelope():
     assert response.data["message"] == response.data["result"]
     assert response.data["attr"] == "count"
     assert "count" in response.data["details"]
+
+
+def test_django_uuid_validation_error_uses_management_api_envelope():
+    with pytest.raises(DjangoValidationError) as exc_info:
+        models.UUIDField().to_python("not-a-uuid")
+
+    response = custom_exception_handler(exc_info.value, context={})
+
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.data["status"] is False
+    assert response.data["type"] == "validation_error"
+    assert response.data["code"] == "invalid"
+    assert "not-a-uuid" in response.data["message"]
+    assert response.data["detail"] == response.data["message"]
+    assert response.data["result"] == response.data["message"]
+    assert "non_field_errors" in response.data["details"]
+
+
+def test_django_field_dict_validation_error_preserves_attr_and_code():
+    exc = DjangoValidationError(
+        {"name": [DjangoValidationError("Invalid name.", code="invalid_name")]}
+    )
+
+    response = custom_exception_handler(exc, context={})
+
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.data["status"] is False
+    assert response.data["type"] == "validation_error"
+    assert response.data["code"] == "invalid_name"
+    assert response.data["attr"] == "name"
+    assert response.data["details"] == {"name": ["Invalid name."]}
+
+
+def test_django_non_field_dict_validation_error_maps_all_key():
+    exc = DjangoValidationError(
+        {
+            NON_FIELD_ERRORS: [
+                DjangoValidationError("Invalid combination.", code="bad_combo")
+            ]
+        }
+    )
+
+    response = custom_exception_handler(exc, context={})
+
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.data["code"] == "bad_combo"
+    assert "attr" not in response.data
+    assert response.data["details"] == {"non_field_errors": ["Invalid combination."]}
+
+
+def test_drf_parse_error_uses_management_api_envelope():
+    response = custom_exception_handler(
+        ParseError("JSON parse error - Expecting property name"),
+        context={},
+    )
+
+    assert response is not None
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.data["status"] is False
+    assert response.data["type"] == "validation_error"
+    assert response.data["code"] == "parse_error"
+    assert "JSON parse error" in response.data["message"]

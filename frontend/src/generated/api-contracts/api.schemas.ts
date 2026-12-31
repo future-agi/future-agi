@@ -50199,6 +50199,10 @@ export interface RunCostByActionApi {
   /** @minimum 0 */
   rate_credits: number | null;
   /** @minimum 0 */
+  memory_gib_hours?: number | null;
+  /** @minimum 0 */
+  memory_rate_credits?: number | null;
+  /** @minimum 0 */
   credits: number;
 }
 
@@ -65606,6 +65610,26 @@ export const SimulationRunPolicyApiLimitedRunsItem = {
   text: "text",
 } as const;
 
+export type BuildEstimateApiReason =
+  (typeof BuildEstimateApiReason)[keyof typeof BuildEstimateApiReason];
+
+export const BuildEstimateApiReason = {
+  no_history: "no_history",
+  billing_off: "billing_off",
+  unavailable: "unavailable",
+} as const;
+
+export interface BuildEstimateApi {
+  available: boolean;
+  reason: BuildEstimateApiReason;
+  /** @minimum 0 */
+  low: number;
+  /** @minimum 0 */
+  high: number;
+  /** @minimum 0 */
+  basis_builds: number;
+}
+
 export interface SimulationRunPolicyApi {
   max_run_credits: number | null;
   updated_at: string | null;
@@ -65613,6 +65637,7 @@ export interface SimulationRunPolicyApi {
   billing_active: boolean;
   /** The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit. */
   limited_runs: SimulationRunPolicyApiLimitedRunsItem[];
+  build_estimate?: BuildEstimateApi;
 }
 
 export interface SimulationRunPolicyWriteApi {

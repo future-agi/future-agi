@@ -70,6 +70,8 @@ def scenario_rows():
             description="A scenario",
             organization=SimpleNamespace(id="org-1"),
             workspace=None,
+            workspace_id="ws-1",
+            scenario=SimpleNamespace(workspace_id="ws-1"),
             prompt_template=None,
             prompt_version=None,
             metadata={},

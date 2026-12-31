@@ -42,6 +42,19 @@ class RunLimitCreditsField(serializers.DecimalField):
         return rescale_legacy_cent_cap(value)
 
 
+class BuildEstimateSerializer(serializers.Serializer):
+    """What building an environment usually costs this workspace, in credits."""
+
+    available = serializers.BooleanField()
+    reason = serializers.ChoiceField(
+        choices=("no_history", "billing_off", "unavailable"), allow_null=True
+    )
+    low = serializers.FloatField(allow_null=True, min_value=0)
+    high = serializers.FloatField(allow_null=True, min_value=0)
+    # How many past builds the range is from.
+    basis_builds = serializers.IntegerField(min_value=0)
+
+
 class SimulationRunPolicySerializer(serializers.Serializer):
     """Per-workspace simulation run credit policy."""
 
@@ -67,6 +80,8 @@ class SimulationRunPolicySerializer(serializers.Serializer):
             "start without a limit."
         ),
     )
+    # Optional, so a web app built against this still accepts a server without it.
+    build_estimate = BuildEstimateSerializer(required=False)
 
 
 class SimulationRunPolicyWriteSerializer(StrictInputSerializer):

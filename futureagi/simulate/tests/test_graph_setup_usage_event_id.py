@@ -128,7 +128,7 @@ def _run_attempt(fn, activity_input, *, attempt, run_id="run-1", activity_id="st
 @pytest.mark.integration
 @pytest.mark.usefixtures("use_fixture_thread")
 def test_graph_setup_reuses_event_id_only_for_the_same_activity(
-    graph_setup_input, emitted_events
+    graph_setup_input, emitted_events, workspace
 ):
     activity_input = SetupGraphScenarioInput(*graph_setup_input)
     for attempt, run_id, activity_id in (
@@ -149,6 +149,10 @@ def test_graph_setup_reuses_event_id_only_for_the_same_activity(
     assert [event["properties"]["source"] for event in emitted_events] == [
         "simulate_graph_scenario_setup"
     ] * 4
+    assert all(
+        event["properties"]["workspace_id"] == str(workspace.id)
+        for event in emitted_events
+    )
     first, retry, new_run, new_activity = (
         event.get("event_id") for event in emitted_events
     )

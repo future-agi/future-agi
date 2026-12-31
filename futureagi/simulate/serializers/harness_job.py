@@ -2817,6 +2817,13 @@ class RunCostByActionSerializer(serializers.Serializer):
     quantity = serializers.FloatField(allow_null=True, min_value=0)
     unit = serializers.ChoiceField(choices=("tokens", "minutes"), allow_null=True)
     rate_credits = serializers.FloatField(allow_null=True, min_value=0)
+    # On the sandbox compute row only, whose credits also cover memory.
+    memory_gib_hours = serializers.FloatField(
+        required=False, allow_null=True, min_value=0
+    )
+    memory_rate_credits = serializers.FloatField(
+        required=False, allow_null=True, min_value=0
+    )
     credits = serializers.FloatField(min_value=0)
 
 

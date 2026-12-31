@@ -559,7 +559,7 @@ def cancel(*, organization, workspace, evaluation_id):
 # ----------------------------------------------------------------- executing
 
 
-def _count_run(result, template, model, organization_id):
+def _count_run(result, template, model, organization_id, workspace_id):
     """Count a finished run like any other evaluation run. Never fails the case."""
     try:
         from ee.usage.schemas.events import UsageEvent
@@ -577,7 +577,10 @@ def _count_run(result, template, model, organization_id):
 
     try:
         if _emit_jev_usage(
-            result.evaluator, org_id=str(organization_id), run_id=str(uuid4())
+            result.evaluator,
+            org_id=str(organization_id),
+            run_id=str(uuid4()),
+            workspace_id=workspace_id,
         ):
             return
         event_type = _get_billing_event_type(
@@ -596,6 +599,7 @@ def _count_run(result, template, model, organization_id):
                 properties={
                     "source": "version_evaluation",
                     "source_id": str(template.id),
+                    "workspace_id": str(workspace_id or ""),
                     "unit": "check" if event_type == "code_evaluator" else "run",
                     "count_is_runs": True,
                     "raw_cost_usd": str(
@@ -644,7 +648,7 @@ def run_evaluator_version(template, version, inputs, organization_id, workspace_
     except Exception:
         logger.exception("version_evaluation_evaluator_failed")
         return "error", None
-    _count_run(result, scored, model, organization_id)
+    _count_run(result, scored, model, organization_id, workspace_id)
     # A true or false failure is the judge's verdict; the value carries it.
     failure: object = result.failure
     if failure and not isinstance(failure, bool):

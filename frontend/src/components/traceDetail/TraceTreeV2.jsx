@@ -41,6 +41,7 @@ import {
 } from "./evalScores";
 import { passedOfTotal } from "./evalPassWording";
 import { timingSpanIds, withoutTimingSpans } from "./timingSpans";
+import { shownRowIds } from "./spanTreeKeyboard";
 import {
   getSummaryRootSpanId,
   resolveSpanUsageMetrics,
@@ -127,6 +128,7 @@ const TreeToolbar = ({
   totalSpanCount = 0,
   treeMode = "all",
   onTreeModeChange,
+  searchInputRef,
 }) => {
   const isKeyPath = treeMode === "key_path" && keyStepCount >= 2;
 
@@ -245,6 +247,7 @@ const TreeToolbar = ({
           <Iconify icon="solar:magnifier-linear" width={11} color="text.disabled" />
           <Box
             component="input"
+            ref={searchInputRef}
             placeholder="Search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
@@ -279,6 +282,7 @@ TreeToolbar.propTypes = {
   totalSpanCount: PropTypes.number,
   treeMode: PropTypes.oneOf(["all", "key_path"]),
   onTreeModeChange: PropTypes.func,
+  searchInputRef: PropTypes.object,
 };
 
 // ---------------------------------------------------------------------------
@@ -781,6 +785,7 @@ const TraceTreeV2 = ({
   summaryRootSpanId: summaryRootSpanIdProp,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef(null);
   const [issueMenuAnchor, setIssueMenuAnchor] = useState(null);
   const [showTimingLocal, setShowTimingLocal] = useState(false);
   const showTimingSpans = showTimingProp ?? showTimingLocal;
@@ -793,6 +798,7 @@ const TraceTreeV2 = ({
     () => (showTimingSpans ? spans : withoutTimingSpans(spans || [])),
     [spans, showTimingSpans],
   );
+  const normalizedSearchQuery = searchQuery.trim();
   const [showMetricsLocal, setShowMetricsLocal] = useState(true);
   // Use prop if provided, otherwise use local state
   const showMetrics =
@@ -801,6 +807,11 @@ const TraceTreeV2 = ({
     onToggleMetricsProp || (() => setShowMetricsLocal((p) => !p));
   const [expandedSet, setExpandedSet] = useState(() =>
     spans ? collectAllIds(spans) : new Set(),
+  );
+  const hasSearchMatches = useMemo(
+    () =>
+      shownRowIds(visibleSpans, expandedSet, normalizedSearchQuery).length > 0,
+    [visibleSpans, expandedSet, normalizedSearchQuery],
   );
 
   const rootLatency = useMemo(() => getRootLatency(spans), [spans]);
@@ -852,6 +863,10 @@ const TraceTreeV2 = ({
 
   const handleSearchChange = useCallback((nextQuery) => {
     setSearchQuery(nextQuery);
+  }, []);
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery("");
+    searchInputRef.current?.focus();
   }, []);
 
   const activeIssue =
@@ -927,6 +942,7 @@ const TraceTreeV2 = ({
         totalSpanCount={allIds.size}
         treeMode={treeMode}
         onTreeModeChange={handleTreeModeChange}
+        searchInputRef={searchInputRef}
       />
       {showIssueSwitcher && activeIssue && (
         <Stack
@@ -1095,7 +1111,26 @@ const TraceTreeV2 = ({
         </Button>
       )}
       <Box sx={{ flex: 1, overflow: "auto" }}>
-        {isKeyPath ? (
+        {!isKeyPath && normalizedSearchQuery && !hasSearchMatches ? (
+          <Stack
+            role="status"
+            alignItems="center"
+            justifyContent="center"
+            spacing={0.75}
+            sx={{ p: 2, minHeight: 120, textAlign: "center" }}
+          >
+            <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+              No spans match this search
+            </Typography>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={handleClearSearch}
+            >
+              Clear search
+            </Button>
+          </Stack>
+        ) : isKeyPath ? (
           <Box>
             {keySteps.map((st, idx) => {
               const selected = selectedSpanId === st.id;
@@ -1213,7 +1248,7 @@ const TraceTreeV2 = ({
               showMetrics={showMetrics}
               visibleMetrics={visibleMetrics}
               rootLatency={rootLatency}
-              searchQuery={searchQuery}
+              searchQuery={normalizedSearchQuery}
               summaryRootSpanId={summaryRootSpanId}
               traceSummary={traceSummary}
             />

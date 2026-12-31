@@ -53,7 +53,9 @@ def test_a_jev_cell_is_billed_by_the_jev_events_only():
         patch("ee.usage.services.emitter.emit") as emit,
     ):
         runner()._emit_cell_usage(instance, log, row)
-    jev.assert_called_once_with(instance, org_id="org-1", run_id="log-1")
+    jev.assert_called_once_with(
+        instance, org_id="org-1", run_id="log-1", workspace_id=None
+    )
     emit.assert_not_called()
 
 
@@ -116,6 +118,33 @@ def test_a_failed_emit_is_logged_and_never_fails_the_cell():
     logger.warning.assert_called_once()
     assert logger.warning.call_args.args[0] == "eval_usage_emit_failed"
     assert logger.warning.call_args.kwargs["exc_info"] is True
+
+
+@pytest.mark.parametrize(
+    ("runner_ws", "dataset_ws", "expected"),
+    [("ws-runner", "ws-dataset", "ws-runner"), (None, "ws-dataset", "ws-dataset")],
+)
+def test_cell_usage_names_runners_workspace_or_datasets(
+    runner_ws, dataset_ws, expected
+):
+    instance, log, row = cell()
+    run = runner()
+    run.workspace_id = runner_ws
+    run.dataset = SimpleNamespace(workspace_id=dataset_ws)
+
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=True) as jev,
+        patch("ee.usage.services.emitter.emit"),
+    ):
+        run._emit_cell_usage(instance, log, row)
+    assert jev.call_args.kwargs["workspace_id"] == expected
+
+    with (
+        patch("model_hub.views.eval_runner._emit_jev_usage", return_value=False),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        run._emit_cell_usage(instance, log, row)
+    assert emit.call_args.args[0].properties["workspace_id"] == expected
 
 
 def _configured(model, settings, eval_type="llm"):

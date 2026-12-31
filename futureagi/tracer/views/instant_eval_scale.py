@@ -48,11 +48,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import workspace_read_only
-from accounts.permissions import RefusesMcpKey
+from accounts.permissions import RefusesMcpKey, refuse_support_session
 from accounts.stream_access import (
     IncrementalStreamingHttpResponse,
     stream_while_member,
 )
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.routers import force_primary
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
@@ -1439,7 +1440,9 @@ def _started(run, *, population, credits, reused=False) -> dict:
     }
 
 
-class InstantEvalStartView(InstantEvalLicenseRequired, APIView):
+class InstantEvalStartView(
+    RefusesSupportWritesMixin, InstantEvalLicenseRequired, APIView
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2183,6 +2186,10 @@ class InstantEvalControlView(InstantEvalLicenseRequired, APIView):
         read more of a sample. Resuming, retrying and reading more count
         against the organization's runs in flight."""
         data = request.validated_data
+        # A session support started for the user may only pause: that stops the
+        # spending and can be resumed. The rest spend credits or end the run.
+        if data["action"] != "pause":
+            refuse_support_session(request)
         task, error = _load(request, data, self._gm)
         if error:
             return error

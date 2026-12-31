@@ -2,6 +2,9 @@ package billing
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -219,5 +222,56 @@ func TestSettlementRetryQueue_ExpiresPastMaxAgeOrMaxAttempts(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("spool entries after expiry = %d, want 0", len(entries))
+	}
+}
+
+func TestNewFileSettlementSpool_ValidatesAndProbesDirectory(t *testing.T) {
+	t.Parallel()
+
+	if _, err := NewFileSettlementSpool("   "); err == nil {
+		t.Fatal("expected error for blank spool dir")
+	}
+
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewFileSettlementSpool(filepath.Join(blocker, "managed_credits")); err == nil {
+		t.Fatal("expected error when parent path is a regular file")
+	}
+
+	writable := filepath.Join(t.TempDir(), "nested", "managed_credits")
+	spool, err := NewFileSettlementSpool(writable)
+	if err != nil {
+		t.Fatalf("NewFileSettlementSpool(writable): %v", err)
+	}
+	if got := spool.Dir(); got != writable {
+		t.Fatalf("spool.Dir() = %q, want %q", got, writable)
+	}
+	entries, err := os.ReadDir(writable)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected probe cleanup to leave empty dir, found %d entries", len(entries))
+	}
+	var nilSpool *FileSettlementSpool
+	if got := nilSpool.Dir(); got != "" {
+		t.Fatalf("nil FileSettlementSpool.Dir() = %q, want empty", got)
+	}
+
+	if os.Geteuid() != 0 {
+		roDir := filepath.Join(t.TempDir(), "readonly")
+		if err := os.MkdirAll(roDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+		_, err := NewFileSettlementSpool(roDir)
+		if err == nil {
+			t.Fatal("expected error for read-only existing spool dir")
+		}
+		if !strings.Contains(err.Error(), "not writable") {
+			t.Fatalf("expected write-probe error, got: %v", err)
+		}
 	}
 }

@@ -416,6 +416,9 @@ class AutoAnnotation:
                                         "source": "auto_annotate",
                                         "annotation_id": str(self.annotation.id),
                                         "row_id": str(row.id),
+                                        "workspace_id": str(
+                                            getattr(dataset, "workspace_id", None) or ""
+                                        ),
                                         "raw_cost_usd": str(actual_cost),
                                         **llm_usage_properties(agent),
                                     },

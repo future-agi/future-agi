@@ -5,10 +5,11 @@ from collections.abc import Callable
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.http import Http404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -403,6 +404,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception(f"Error in creating dataset observe:  {str(e)}")
             return self._gm.bad_request(f"Error creating the dataset observe {str(e)}")
 
+        except (Http404, APIException):
+            raise
+
         except Exception as e:
             logger.exception(f"Error in creating dataset observe:  {str(e)}")
             return self._gm.internal_server_error_response(
@@ -607,6 +611,9 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         except (ValidationError, ValueError) as e:
             logger.exception(f"Error in adding to existing dataset:  {str(e)}")
             return self._gm.bad_request(f"Error adding to existing dataset {str(e)}")
+
+        except (Http404, APIException):
+            raise
 
         except Exception as e:
             logger.exception(f"Error in adding to existing dataset: {str(e)}")

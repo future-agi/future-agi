@@ -1743,7 +1743,11 @@ def upload_file_to_s3(
 
 
 def emit_kb_storage_usage(
-    org_id: object, kb_id: object, file_id: object, size: int
+    org_id: object,
+    kb_id: object,
+    file_id: object,
+    size: int,
+    workspace_id: object = None,
 ) -> None:
     """Count the stored bytes of one knowledge base file, once per file."""
     try:
@@ -1764,6 +1768,7 @@ def emit_kb_storage_usage(
             properties={
                 "source": "kb_upload",
                 "kb_id": str(kb_id) if kb_id else None,
+                "workspace_id": str(workspace_id or ""),
             },
         )
     )

@@ -66,7 +66,13 @@ import CompositeDetailPanel from "./CompositeDetailPanel";
 import { publishNameError, publishNameErrorOf } from "./createNameError";
 import CustomTagInput from "./CustomTagInput";
 import { getEvalTags } from "./evalTags";
-import { withPendingTag } from "./tagUtils";
+import {
+  categoryOf,
+  hasCategory,
+  toggleCategory,
+  withPendingTag,
+} from "./tagUtils";
+import { EVAL_TAGS } from "../constant";
 import UnsavedChangesDialog from "src/sections/projects/MonitorsView/UnsavedChangesDialog";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import {
@@ -91,62 +97,6 @@ const EVAL_TYPE_TABS = [
   { value: "agent", label: "Agents" },
   { value: "llm", label: "LLM-As-A-Judge" },
   { value: "code", label: "Code" },
-];
-
-const EVAL_TAGS = [
-  {
-    value: "red_teaming",
-    label: "Red Teaming",
-    icon: "solar:shield-warning-linear",
-  },
-  {
-    value: "retrieval_systems",
-    label: "Retrieval Systems",
-    icon: "solar:database-linear",
-  },
-  {
-    value: "harmful_objects",
-    label: "Harmful Objects",
-    icon: "solar:danger-circle-linear",
-  },
-  {
-    value: "chatbot_behaviors",
-    label: "Chatbot behaviors",
-    icon: "solar:bot-linear",
-  },
-  {
-    value: "output_format",
-    label: "Output Format",
-    icon: "solar:list-linear",
-  },
-  { value: "nlp_metrics", label: "NLP Metrics", icon: "solar:chart-2-linear" },
-  {
-    value: "data_leakage",
-    label: "Data Leakage",
-    icon: "solar:waterdrop-linear",
-  },
-  {
-    value: "output_validation",
-    label: "Output Validation",
-    icon: "solar:check-circle-linear",
-  },
-  { value: "image", label: "Image", icon: "solar:gallery-linear" },
-  { value: "audio", label: "Audio", icon: "solar:volume-loud-linear" },
-  { value: "medical", label: "Medical", icon: "solar:medical-kit-linear" },
-  {
-    value: "finance",
-    label: "Finance",
-    icon: "solar:dollar-minimalistic-linear",
-  },
-  { value: "agents", label: "Agents", icon: "solar:bot-linear" },
-  { value: "compliance", label: "Compliance", icon: "solar:scale-linear" },
-  { value: "insurance", label: "Insurance", icon: "solar:shield-linear" },
-  { value: "sales", label: "Sales", icon: "solar:hand-shake-linear" },
-  {
-    value: "tools",
-    label: "Tools",
-    icon: "solar:settings-minimalistic-linear",
-  },
 ];
 
 const extractSelectedTools = (tools) => {
@@ -1642,7 +1592,7 @@ function EvalCreateForm() {
                       }}
                     >
                       {EVAL_TAGS.map((tag) => {
-                        const selected = tags.includes(tag.value);
+                        const selected = hasCategory(tags, tag);
                         return (
                           <Chip
                             key={tag.value}
@@ -1652,23 +1602,14 @@ function EvalCreateForm() {
                             variant={selected ? "filled" : "outlined"}
                             color={selected ? "primary" : "default"}
                             onClick={() =>
-                              setTags((prev) =>
-                                selected
-                                  ? prev.filter((t) => t !== tag.value)
-                                  : [...prev, tag.value],
-                              )
+                              setTags((prev) => toggleCategory(prev, tag))
                             }
                             sx={{ cursor: "pointer" }}
                           />
                         );
                       })}
                       {tags
-                        .filter(
-                          (tag) =>
-                            !EVAL_TAGS.some(
-                              (predefinedTag) => predefinedTag.value === tag,
-                            ),
-                        )
+                        .filter((tag) => !categoryOf(tag))
                         .map((tag) => (
                           <Chip
                             key={tag}

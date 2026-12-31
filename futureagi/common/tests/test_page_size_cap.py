@@ -14,7 +14,11 @@ from common.utils.page_limits import (
     clamp_page_size,
 )
 from common.utils.pagination import MAX_PAGE_SIZE
-from tfc.utils.pagination import ExtendedPageNumberPagination, StableCursorPagination
+from tfc.utils.pagination import (
+    ExtendedPageNumberPagination,
+    HeavyListPagination,
+    StableCursorPagination,
+)
 
 ROWS = list(range(1_000))
 SMALL_CAP = 200
@@ -74,6 +78,27 @@ def test_a_paginator_may_set_its_own_cap():
     page, data = _page(BigPages(), limit=100_000)
     assert len(page) == 500
     assert data["total_pages"] == 2
+
+
+@pytest.mark.parametrize(
+    "view_path",
+    [
+        "tracer.views.observation_span.ObservationSpanView",
+        "tracer.views.trace.TraceView",
+        "tracer.views.trace_session.TraceSessionView",
+        "model_hub.views.prompt_template.PromptHistoryExecutionViewSet",
+        "agentcc.views.request_log.AgentccRequestLogViewSet",
+    ],
+)
+def test_heavy_collection_views_clamp_oversized_limits(view_path):
+    module_name, class_name = view_path.rsplit(".", 1)
+    view_class = getattr(importlib.import_module(module_name), class_name)
+    assert view_class.pagination_class is HeavyListPagination
+
+    request = Request(APIRequestFactory().get("/rows/", {"limit": 1_000_000}))
+    page = view_class.pagination_class().paginate_queryset(list(range(2_000)), request)
+
+    assert len(page) == 1_000
 
 
 def test_cursor_pages_keep_their_own_cap():

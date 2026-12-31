@@ -1,6 +1,32 @@
 import { useEffect } from "react";
 // Focus guards live in utils/keyboard-guards.js (one keymap, PRODUCT-SPEC §4.1).
-import { isSafeForSingleKey } from "src/utils/keyboard-guards";
+import { isSafeForSingleKey, isTextInput } from "src/utils/keyboard-guards";
+
+const isEditableTextTarget = (target) => {
+  if (!target || typeof target !== "object") return false;
+  if (typeof target.isContentEditable === "boolean") {
+    if (target.isContentEditable) return true;
+  } else if (
+    target.closest?.(
+      '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+    )
+  ) {
+    return true;
+  }
+  const tag = target.tagName?.toLowerCase();
+  if (tag === "textarea") return true;
+  if (tag === "input") {
+    const type = String(target.type || "text").toLowerCase();
+    return type !== "range" && type !== "hidden" && isTextInput(target);
+  }
+  return false;
+};
+
+const isSubmitShortcut = (e) =>
+  (e.ctrlKey || e.metaKey) &&
+  !e.altKey &&
+  (e.key === "Enter" ||
+    (!e.shiftKey && typeof e.key === "string" && e.key.toLowerCase() === "s"));
 
 /**
  * iterate r3 G3 merge: ↓ / ↑ are next / previous on every keymap surface,
@@ -31,11 +57,25 @@ export default function useKeyboardShortcuts({
   canNext = true,
 }) {
   useEffect(() => {
+    const captureHandler = (e) => {
+      if (e.defaultPrevented || !isSubmitShortcut(e)) return;
+      // Let editable text inputs handle Ctrl/Cmd+Enter first (for example,
+      // discussion comment boxes that send on Cmd/Ctrl+Enter); unhandled text
+      // field chords still submit in the bubble handler below.
+      if (e.key === "Enter" && isEditableTextTarget(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      onSubmit?.();
+    };
+
     const handler = (e) => {
       const focused = document.activeElement;
 
-      // Ctrl/Cmd+Enter or Ctrl/Cmd+S -> Submit
-      if ((e.ctrlKey || e.metaKey) && (e.key === "Enter" || e.key === "s")) {
+      // Ctrl/Cmd+Enter or Ctrl/Cmd+S -> Submit (fallback for editable text
+      // fields that did not consume Ctrl/Cmd+Enter themselves).
+      if (isSubmitShortcut(e)) {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         onSubmit?.();
         return;
@@ -88,7 +128,11 @@ export default function useKeyboardShortcuts({
       }
     };
 
+    document.addEventListener("keydown", captureHandler, true);
     document.addEventListener("keydown", handler);
-    return () => document.removeEventListener("keydown", handler);
+    return () => {
+      document.removeEventListener("keydown", captureHandler, true);
+      document.removeEventListener("keydown", handler);
+    };
   }, [onSubmit, onSkip, onPrev, onNext, onEscape, onHelp, canPrev, canNext]);
 }

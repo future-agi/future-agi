@@ -2717,6 +2717,7 @@ def _emit_eval_billing(
             or (
                 str(api_call_log_row.log_id) if api_call_log_row else str(uuid.uuid4())
             ),
+            workspace_id=ws_id,
         ):
             return
         billing_config = BillingConfig.get()

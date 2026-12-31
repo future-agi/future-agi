@@ -560,6 +560,28 @@ def test_sandbox_time_uses_no_run_limit_on_a_plan_that_does_not_bill_it(
         row for row in detail["by_action"] if row["action"] == "sandbox compute"
     )
     assert (sandbox["rate_credits"], sandbox["credits"]) == (0.0, 0.0)
+    assert sandbox["memory_rate_credits"] == 0.0
+    assert sandbox["memory_gib_hours"] == 48.0
+
+
+@pytest.mark.django_db
+def test_sandbox_compute_row_reports_vcpu_and_memory_on_pricing_v2(
+    monkeypatch, long_text_run
+):
+    from simulate.selectors import run_cost
+
+    _set_v2_first(monkeypatch, lambda _org_id: True)
+    monkeypatch.setattr(run_cost, "is_cloud_billing_active", lambda: True)
+
+    detail = run_cost.run_cost_detail(long_text_run)
+    sandbox = next(
+        row for row in detail["by_action"] if row["action"] == "sandbox compute"
+    )
+    assert sandbox["quantity"] == pytest.approx(24.0)
+    assert sandbox["rate_credits"] == pytest.approx(0.03)
+    assert sandbox["memory_gib_hours"] == pytest.approx(48.0)
+    assert sandbox["memory_rate_credits"] == pytest.approx(0.008)
+    assert sandbox["credits"] == pytest.approx(1.10)
 
 
 @pytest.mark.django_db

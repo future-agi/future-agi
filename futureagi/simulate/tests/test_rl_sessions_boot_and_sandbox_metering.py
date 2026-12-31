@@ -69,6 +69,7 @@ def test_rl_session_emits_one_sandbox_vcpu_and_ram_event_set(monkeypatch):
     session = SimpleNamespace(
         id=uuid4(),
         organization_id=uuid4(),
+        workspace_id=uuid4(),
         provider_ref="sbx-rl-1",
         boot_started_at=boot_ts,
         created_at=boot_ts,
@@ -81,6 +82,12 @@ def test_rl_session_emits_one_sandbox_vcpu_and_ram_event_set(monkeypatch):
     assert count == 2
     by_type = {str(getattr(e.event_type, "value", e.event_type)): e for e in emitted}
     assert set(by_type) == {"sandbox_vcpu_seconds", "sandbox_ram_gib_seconds"}
+    assert by_type["sandbox_vcpu_seconds"].properties["workspace_id"] == str(
+        session.workspace_id
+    )
+    assert by_type["sandbox_ram_gib_seconds"].properties["workspace_id"] == str(
+        session.workspace_id
+    )
     assert by_type["sandbox_vcpu_seconds"].amount == pytest.approx(480.0)
     assert by_type["sandbox_ram_gib_seconds"].amount == pytest.approx(960.0)
     assert by_type["sandbox_vcpu_seconds"].event_id == str(

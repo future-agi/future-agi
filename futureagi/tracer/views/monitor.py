@@ -96,6 +96,27 @@ from tracer.validators import validate_slack_webhook_url
 logger = structlog.get_logger(__name__)
 
 _ALERT_LOG_SORT_FIELDS = frozenset({"created_at", "message"})
+_ALERT_LOG_LIST_MAX_PAGE_SIZE = 1_000
+
+
+def _alert_log_list_bounds(query_params) -> tuple[int, int]:
+    """Return bounded ``limit`` and non-negative ``offset`` for bare lists."""
+    raw_limit = query_params.get("limit", _ALERT_LOG_LIST_MAX_PAGE_SIZE)
+    try:
+        requested_limit = int(raw_limit)
+    except (TypeError, ValueError):
+        requested_limit = _ALERT_LOG_LIST_MAX_PAGE_SIZE
+    limit = clamp_page_size(
+        max(requested_limit, 1),
+        default=_ALERT_LOG_LIST_MAX_PAGE_SIZE,
+        max_page_size=_ALERT_LOG_LIST_MAX_PAGE_SIZE,
+    )
+
+    try:
+        offset = max(int(query_params.get("offset", 0)), 0)
+    except (TypeError, ValueError):
+        offset = 0
+    return limit, offset
 
 
 def _parse_page_params(query_params, default_size: int = 30) -> tuple[int, int]:
@@ -346,7 +367,9 @@ class UserAlertMonitorView(
             # Get and filter logs
             log_types = request.query_params.getlist("type")
             logs_queryset = (
-                user_alert_object.useralertmonitorlog_set.select_related("resolved_by")
+                user_alert_object.useralertmonitorlog_set.select_related(
+                    "resolved_by", "resolved_by__organization"
+                )
                 .all()
                 .order_by("-created_at")
             )
@@ -1415,7 +1438,7 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
         queryset = (
             super()
             .get_queryset()
-            .select_related("resolved_by", "alert")
+            .select_related("resolved_by", "resolved_by__organization", "alert")
             .filter(
                 self._workspace_scope_q(),
                 alert__organization=organization,
@@ -1475,7 +1498,8 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     @action(detail=False, methods=["get"], url_path="all")
     def list_all(self, request, *args, **kwargs):
         try:
-            queryset = self.get_queryset()
+            limit, offset = _alert_log_list_bounds(request.query_params)
+            queryset = self.get_queryset()[offset : offset + limit]
             serializer = self.get_serializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
         except Exception as e:
@@ -1484,7 +1508,8 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     @action(detail=True, methods=["get"], url_path="list")
     def list_for_alert(self, request, pk=None):
         try:
-            queryset = self.get_queryset().filter(alert_id=pk)
+            limit, offset = _alert_log_list_bounds(request.query_params)
+            queryset = self.get_queryset().filter(alert_id=pk)[offset : offset + limit]
             serializer = self.get_serializer(queryset, many=True)
             return self._gm.success_response(serializer.data)
         except Exception as e:

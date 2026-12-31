@@ -3907,6 +3907,9 @@ TOKEN_FILES = {
     "tracer/utils/workspace_scope.py": (
         "checks soft-deleted non-simulation projects in a stored workspace"
     ),
+    "ee/agenthub/topics/billing.py": (
+        "resolves the workspace_id of a topics run's project, simulation projects included"
+    ),
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

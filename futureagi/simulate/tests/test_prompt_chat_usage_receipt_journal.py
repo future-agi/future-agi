@@ -87,6 +87,9 @@ class TestPromptChatUsageReceiptJournal:
 
         assert ok is True
         assert len(emitted) == 1
+        assert emitted[0].properties["workspace_id"] == str(
+            call.test_execution.run_test.workspace_id
+        )
         call.refresh_from_db()
         assert get_text_call_billed_watermark(call) == 120
         receipts = get_text_call_usage_receipts(call)
@@ -260,3 +263,58 @@ class TestPromptChatUsageReceiptJournal:
         assert len(get_text_call_usage_receipts(call)) == 1
         assert is_reserved_call_metadata_key(TEXT_CALL_BILLED_TOKENS_KEY) is True
         assert is_reserved_call_metadata_key(TEXT_CALL_USAGE_RECEIPTS_KEY) is True
+
+    def test_replayed_receipt_and_unreadable_run_workspace_behavior(self):
+        org, call = _make_org_and_call()
+        _add_chat_message(call, tokens=60)
+        with (
+            patch(
+                "ee.usage.services.emitter.emit",
+                side_effect=RuntimeError("transport down"),
+            ),
+            pytest.raises(RuntimeError),
+        ):
+            emit_text_call_usage(
+                call,
+                org_id=str(org.id),
+                total_tokens=60,
+                turns=1,
+                outcome="failed",
+            )
+
+        replayed: list = []
+        with patch("ee.usage.services.emitter.emit", side_effect=replayed.append):
+            count = replay_pending_text_call_usage_receipts(call, org_id=str(org.id))
+
+        assert count == 1
+        assert len(replayed) == 1
+        assert replayed[0].properties["workspace_id"] == str(
+            call.test_execution.run_test.workspace_id
+        )
+
+        # A call whose run_test relation raises still emits with "".
+        class _BrokenCall:
+            id = call.id
+
+            @property
+            def test_execution(self):
+                raise RuntimeError("relation unavailable")
+
+        fallback: list = []
+        with (
+            patch("ee.usage.services.emitter.emit", side_effect=fallback.append),
+            patch(
+                "simulate.services.test_executor.advance_text_call_billed_watermark",
+                return_value=(0, 30),
+            ),
+        ):
+            ok = emit_text_call_usage(
+                _BrokenCall(),
+                org_id=str(org.id),
+                total_tokens=30,
+                turns=1,
+                outcome="completed",
+            )
+        assert ok is True
+        assert len(fallback) == 1
+        assert fallback[0].properties["workspace_id"] == ""
