@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.31.1",
-    "sha256": "2190e653f37dc11c7d74c6b178a6570ec2078a42ffad67f5452e308c4713b688"
+    "version": "2026.12.31.2",
+    "sha256": "d9dd1bc31db23cbfdc746f9a31275f67b197433375da400c6fae347841434937"
   },
   "servers": [
     {
@@ -17560,7 +17560,7 @@
       "catalogRef": "confluence/futureagi-rest@2.0.1",
       "app": "confluence",
       "provider": "futureagi-rest",
-      "default": true,
+      "default": false,
       "kind": "rest",
       "auth": "api_key",
       "credentialModes": ["shared"],
@@ -17588,6 +17588,20 @@
         "url": "https://{connectorsHost}/confluence/mcp",
         "transport": "http",
         "catalog_ref": "confluence/futureagi-rest@2.0.1"
+      }
+    },
+    {
+      "catalogRef": "confluence/rovo-mcp@1.0.0",
+      "app": "confluence",
+      "provider": "rovo-mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "oauth2",
+      "credentialModes": ["shared", "per_user"],
+      "server": {
+        "url": "https://mcp.atlassian.com/v2/mcp?tools=all",
+        "transport": "http",
+        "catalog_ref": "confluence/rovo-mcp@1.0.0"
       }
     },
     {
@@ -39023,7 +39037,7 @@
       "catalogRef": "jira/futureagi-rest@2.1.0",
       "app": "jira",
       "provider": "futureagi-rest",
-      "default": true,
+      "default": false,
       "kind": "rest",
       "auth": "api_key",
       "credentialModes": ["shared"],
@@ -39051,6 +39065,20 @@
         "url": "https://{connectorsHost}/jira/mcp",
         "transport": "http",
         "catalog_ref": "jira/futureagi-rest@2.1.0"
+      }
+    },
+    {
+      "catalogRef": "jira/rovo-mcp@1.0.0",
+      "app": "jira",
+      "provider": "rovo-mcp",
+      "default": true,
+      "kind": "vendor_mcp",
+      "auth": "oauth2",
+      "credentialModes": ["shared", "per_user"],
+      "server": {
+        "url": "https://mcp.atlassian.com/v2/mcp?tools=all",
+        "transport": "http",
+        "catalog_ref": "jira/rovo-mcp@1.0.0"
       }
     },
     {
