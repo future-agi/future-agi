@@ -1,6 +1,5 @@
 import {
   afterEach,
-  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -33,11 +32,6 @@ import {
   REASON_TEXT,
   UNAVAILABLE_REASONS,
 } from "../explainer-sections";
-import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
-
-// normalizeHostUpdateStatus() reads the contract synchronously; in the app,
-// fetchHostUpdateStatus() loads it first.
-beforeAll(() => loadOpenApiContract());
 
 const mocks = vi.hoisted(() => ({ query: {} }));
 vi.mock("src/api/hostUpdates/host-update-status", async (importOriginal) => ({
