@@ -279,6 +279,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
               type="number"
               value={Number.isNaN(rows) ? "" : rows}
               onChange={(e) => setRows(readRows(e.target))}
+              onInput={(e) => setRows(readRows(e.target))}
               inputProps={{
                 min: 0,
                 max: 100,

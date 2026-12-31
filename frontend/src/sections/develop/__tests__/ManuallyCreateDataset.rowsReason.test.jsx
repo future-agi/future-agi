@@ -139,6 +139,23 @@ describe("Blank rows in the blank-grid dialog", () => {
     expectRowsAccepted();
   });
 
+  it("reads the field as 0 once a lone minus sign is erased", () => {
+    renderDialog();
+    const input = rowsInput();
+    Object.defineProperty(input, "validity", {
+      configurable: true,
+      value: { badInput: true },
+    });
+    typeRows("");
+    expect(createButton()).toBeDisabled();
+
+    delete input.validity;
+    fireEvent.input(input);
+
+    expect(input).toHaveValue(0);
+    expectRowsAccepted();
+  });
+
   it("sends nothing when Enter is pressed with 2.5", async () => {
     renderDialog();
     typeRows("2.5");
