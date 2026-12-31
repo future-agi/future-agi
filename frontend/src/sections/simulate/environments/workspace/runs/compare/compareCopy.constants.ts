@@ -1,3 +1,5 @@
+import { VERSIONS_COPY } from "../../versions/versions.constants";
+
 // A run by its number, or a check run by its name.
 type RunName = number | string;
 
@@ -16,20 +18,22 @@ const runsNamed = (items: RunName[]) => {
     : names[0];
 };
 
-interface VersionChange {
-  from: string | null;
-  to: string | null;
-}
-// A run's versions against the baseline's; null for the ones they share.
-interface VersionChanges {
-  environment: VersionChange | null;
-  scenarios: VersionChange | null;
-}
-
 const lowerFirst = (text: string) =>
   text ? `${text[0].toLowerCase()}${text.slice(1)}` : "";
 const runRef = (target: RunName) =>
   typeof target === "number" ? `Run ${target}` : target;
+
+type VersionChange = {
+  piece: "environment" | "suite";
+  from: { label?: string | null };
+  to: { label?: string | null };
+};
+const numbered = (version: { label?: string | null }) =>
+  version.label || VERSIONS_COPY.unlabelled;
+const PIECE_WORD = { environment: "environment", suite: "scenarios" };
+// "environment v4 → v3", from the baseline's version to the run's.
+const versionStep = ({ piece, from, to }: VersionChange) =>
+  `${PIECE_WORD[piece]} ${numbered(from)} → ${numbered(to)}`;
 
 // Comparing 2 to 8 finished runs of the same environment, picked on the Runs
 // tab, scenario by scenario. The first run picked is the baseline.
@@ -152,25 +156,20 @@ export const COMPARE_COPY = {
     `${runsNamed(ordinals)} ran other versions or another split than the baseline, so ${
       ordinals.length > 1 ? "their" : "its"
     } results don't show better or worse.`,
+  // Runs pinned to another environment or scenario version than the baseline.
   versions: {
     environmentChanged:
       "The environment changed between these runs, so a score can move without the agent changing.",
-    scenariosOnly:
-      "Only the scenarios were edited between these runs. The environment is the same.",
-    line: (
-      name: RunName,
-      { environment, scenarios }: VersionChanges,
-    ): string => {
-      const parts = [
-        environment && `environment ${environment.from} → ${environment.to}`,
-        scenarios && `scenarios ${scenarios.from} → ${scenarios.to}`,
-      ].filter(Boolean);
-      return `${runRef(name)}: ${parts.join(" and ")}${
-        environment ? "" : ", scenario edits only"
-      }.`;
-    },
+    scenariosChanged:
+      "The scenarios changed between these runs, so a score can move without the agent changing.",
+    line: (name: string, changes: VersionChange[]) =>
+      `${name}: ${changes.map(versionStep).join(" and ")}.`,
     view: "View changes",
-    viewFor: (name: RunName) => `View changes for ${runRef(name)}`,
+    viewFor: (name: string) => `View changes for ${name}`,
+    drawerTitle: "What changed",
+    drawerHint: (name: string, baseline: string) =>
+      `${name} compared with ${baseline}, the baseline`,
+    step: versionStep,
   },
   showTrials: "Show trials",
   hideTrials: "Hide trials",

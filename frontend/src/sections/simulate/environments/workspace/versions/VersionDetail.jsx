@@ -1,6 +1,5 @@
 import PropTypes from "prop-types";
 import { useState } from "react";
-import { useSearchParams } from "react-router-dom";
 import {
   Box,
   LinearProgress,
@@ -109,13 +108,7 @@ const isFirst = (version, siblings) =>
 // What changed in one version, against its previous one or another the reader
 // picks, plus a suite version's scenarios and an agent version's check.
 export default function VersionDetail({ envId, piece, version, siblings }) {
-  // A link to this version may name the one to compare it with.
-  const [params] = useSearchParams();
-  const [picked, setAgainst] = useState(() =>
-    params.get("version") === `${piece}:${version.id}`
-      ? params.get("against") ?? ""
-      : "",
-  );
+  const [picked, setAgainst] = useState("");
   const { detail } = VERSIONS_COPY;
   // The version it was made from is the first choice, named there and not
   // listed again.

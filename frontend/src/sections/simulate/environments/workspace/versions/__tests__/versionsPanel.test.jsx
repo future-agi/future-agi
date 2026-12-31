@@ -902,27 +902,6 @@ describe("VersionsPanel", () => {
     }
   });
 
-  it("compares a linked version with the one the link names", () => {
-    state.versions = {
-      ...VERSIONS,
-      environment: [
-        ...VERSIONS.environment,
-        item({ id: "e0", label: "v0", parent_id: null }),
-      ],
-    };
-    window.history.pushState(
-      {},
-      "",
-      "/?tab=versions&version=environment:e2&against=e0",
-    );
-    try {
-      render(<VersionsPanel env={ENV} />);
-      expect(diffCalls.at(-1)).toMatchObject({ id: "e2", against: "e0" });
-    } finally {
-      window.history.pushState({}, "", "/");
-    }
-  });
-
   it("opens the linked version again after the reader picked another one", async () => {
     const user = userEvent.setup();
     state.versions = {

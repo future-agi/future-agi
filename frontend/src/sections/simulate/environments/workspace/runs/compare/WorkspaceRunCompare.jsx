@@ -56,7 +56,7 @@ import CompareScoreChart from "./CompareScoreChart";
 import CompareGrid, { CompareGridSkeleton } from "./CompareGrid";
 import CompareTableBar from "./CompareTableBar";
 import MustPassBanner from "./MustPassBanner";
-import VersionChangesNotice from "./VersionChangesNotice";
+import VersionChangesNotice from "./version_changes_notice";
 import CompareRowDrawer from "./CompareRowDrawer";
 import { compareRunName } from "./compareCells";
 import {
