@@ -535,7 +535,9 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
                 issuer=row.oauth_issuer,
             )
         org_only = bool(row.oauth_org_only)
-        own_app = org_only and connector_org_app_oauth.is_org_app_server(entry)
+        own_app = connector_org_app_oauth.signed_in_as_declared(
+            entry, row.oauth_issuer, row.oauth_client_id, org_only=org_only
+        )
         if own_app:
             # Such a vendor need not publish metadata: its record declares the
             # endpoint, as at the sign-in.
@@ -585,8 +587,8 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
     )
     if response is None:
         return RefreshResult()
-    # A server that signs in only with the organization's own OAuth app may
-    # name its own token type, as at its sign-in.
+    # A server that signs in only with a client registered in advance may name
+    # its own token type, as at its sign-in.
     tokens = connect.parse_token_response(response, any_token_type=own_app)
     if tokens is not None:
         return RefreshResult(tokens=tokens)
