@@ -4,10 +4,12 @@
 # advertise CIMD and Shippo publishes no console for pre-registered clients.
 # So OSS cannot sign in and EE receives only pre-registered clients: both are
 # excluded. The only scope advertised is "*". Buying a label spends money.
+# Live DCR probe on 2026-12-29 to https://goshippo.com/oauth/clients returned
+# HTTP 400 (none): Redirect URI domain 'dev.api.futureagi.com' is not permitted.
 schema: "connector-manifest/v1#provider"
 app: shippo
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -30,6 +32,11 @@ auth:
     tokenBody: form
     clientAuth: body
     registration: [dcr]
+  clientApproval:
+    required: true
+    program: "Shippo MCP DCR redirect-URI domain allowlist (observed live)"
+    url: https://docs.goshippo.com/guides/mcp-server
+    source: https://docs.goshippo.com/guides/mcp-server
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -62,4 +69,7 @@ sources:
   - fact: auth.oauth2.registration
     url: https://goshippo.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-19
+  - fact: auth.clientApproval
+    url: https://goshippo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-30
 x-omega: { oss: exclude, ee: exclude }

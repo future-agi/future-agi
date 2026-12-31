@@ -40,6 +40,20 @@ def uses_tts_handler(model: str, output_format: str | None) -> bool:
     return _get_model_mode(model) not in ("stt", "image_generation")
 
 
+def repeats_refused_calls(model: str, output_format: str | None) -> bool:
+    """
+    Whether repeating a refused call is left to the handler of this run.
+
+    The speech-to-text, image and custom voice handlers send a call again by
+    themselves, and a caller that repeats a run must not multiply that; the
+    other speech handlers are treated alike. The LLM handler sends a call as
+    often as the caller's num_retries says.
+    """
+    if output_format == "audio":
+        return True
+    return _get_model_mode(model) in ("stt", "image_generation")
+
+
 class ModelHandlerFactory:
     """
     Factory for creating model handlers.

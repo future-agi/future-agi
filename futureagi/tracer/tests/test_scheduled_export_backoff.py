@@ -18,7 +18,9 @@ from tracer.services.bulk_export import (
 )
 from tracer.services.export_schedule import (
     INTERVALS,
+    MAX_RETRY_DELAY,
     RETRY_DELAY,
+    SETTLE_DELAY,
     dispatch_due_exports,
 )
 
@@ -105,7 +107,7 @@ def test_failed_schedule_waits_backoff_before_retry(project, user):
     assert len(third) == 1
 
 
-def test_backoff_is_capped_at_interval(project, user):
+def test_backoff_is_capped_at_max_retry_delay(project, user):
     schedule = _make_schedule(project, user, interval="hourly")
     now = timezone.now()
     for idx in range(20):
@@ -114,9 +116,8 @@ def test_backoff_is_capped_at_interval(project, user):
     latest_finished = now
     _make_failed_job(schedule, finished_at=latest_finished, window_end=now)
 
-    hourly = INTERVALS["hourly"]
-    assert _dispatch(latest_finished + hourly - timedelta(minutes=1)) == []
-    assert len(_dispatch(latest_finished + hourly + timedelta(minutes=1))) == 1
+    assert _dispatch(latest_finished + MAX_RETRY_DELAY - timedelta(minutes=1)) == []
+    assert len(_dispatch(latest_finished + MAX_RETRY_DELAY + timedelta(minutes=1))) == 1
 
 
 def test_backoff_resets_after_success(project, user):
@@ -129,7 +130,7 @@ def test_backoff_resets_after_success(project, user):
     ExportSchedule.objects.filter(pk=schedule.pk).update(
         last_run_at=now + timedelta(seconds=1)
     )
-    next_due = now + INTERVALS["hourly"] + timedelta(seconds=2)
+    next_due = now + INTERVALS["hourly"] + SETTLE_DELAY + timedelta(seconds=2)
     assert len(_dispatch(next_due)) == 1
 
 

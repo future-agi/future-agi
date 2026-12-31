@@ -20,6 +20,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import RequiredMark from "src/components/RequiredMark";
 import {
   DUPLICATE_CHOICE,
+  ONE_SCORED_CHOICE,
   TOO_FEW_CHOICES,
   applyChoiceDrafts,
   choiceError,
@@ -218,16 +219,16 @@ const OutputTypeConfig = ({
               onChange={(e) => {
                 const val = e.target.value;
                 onOutputTypeChange(val);
-                // Auto-add a default row if switching to scoring/deterministic
-                // with no choices. Jev scores use ordered levels, and Jev
-                // rejects choice scores on a rubric, so skip the row there.
-                if (
-                  !hideChoices &&
-                  (val === "deterministic" ||
-                    (val === "percentage" && !isJevModel)) &&
-                  Object.keys(choiceScores || {}).length === 0
-                ) {
+                const hasChoices = Object.keys(choiceScores || {}).length > 0;
+                if (val === "deterministic" && !hideChoices && !hasChoices) {
                   onChoiceScoresChange({ "Choice 1": 0.5 });
+                }
+                // Scoring starts with no choices. Any choice map makes the
+                // judge pick one of its labels instead of returning a number,
+                // so only choices added in Scoring itself are kept.
+                if (val === "percentage" && hasChoices) {
+                  setDrafts({});
+                  onChoiceScoresChange({});
                 }
               }}
               sx={{
@@ -268,8 +269,10 @@ const OutputTypeConfig = ({
                 color="text.secondary"
                 sx={{ mb: 1, display: "block" }}
               >
-                Create a list of predefined categories. Each choice maps to a
-                score between 0 and 1. All choices and scores must be unique.
+                Leave this empty to get a score from 0 to 1. To have the
+                evaluator pick a category instead, add at least two choices.
+                Each choice maps to a score between 0 and 1. All choices and
+                scores must be unique.
               </Typography>
 
               {/* Score direction — flips the colour scale for negative metrics */}
@@ -366,6 +369,16 @@ const OutputTypeConfig = ({
               >
                 Add Choice
               </Button>
+              {choicesError === ONE_SCORED_CHOICE && (
+                <Typography
+                  variant="caption"
+                  color="error.main"
+                  role="alert"
+                  sx={{ display: "block" }}
+                >
+                  {choicesError}
+                </Typography>
+              )}
             </Box>
           )}
         </>

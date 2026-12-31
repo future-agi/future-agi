@@ -986,6 +986,8 @@ class Installation:
                             *((record.get("Config") or {}).get("Cmd") or [])],
                 # Configured port bindings, as `docker inspect` gives them (host_binds reads them).
                 "published": (record.get("HostConfig") or {}).get("PortBindings") or {},
+                # Names the compose file maps to an address (eval_network reads them).
+                "extra_hosts": (record.get("HostConfig") or {}).get("ExtraHosts") or [],
             }
             if labels.get("com.docker.compose.oneoff") == "True":
                 container["oneoff"] = True

@@ -63,6 +63,7 @@ import {
   useCreateSavedView,
   getOwnViewNames,
 } from "src/api/project/saved-views";
+import { TRACE_DRAWER_TAB_TYPE } from "src/api/project/saved-view-types";
 import { enqueueSnackbar } from "notistack";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import { useAuthContext } from "src/auth/hooks";
@@ -113,7 +114,7 @@ const FIXED_TABS = [
 // ---------------------------------------------------------------------------
 // Sortable wrapper for custom view tabs
 // ---------------------------------------------------------------------------
-const SortableViewTab = ({ tab, idx, ...tabProps }) => {
+const SortableViewTab = ({ tab, idx, canMove, ...tabProps }) => {
   const {
     attributes,
     listeners,
@@ -128,11 +129,15 @@ const SortableViewTab = ({ tab, idx, ...tabProps }) => {
     transition,
     opacity: isDragging ? 0.5 : 1,
     flexShrink: 0,
-    cursor: "grab",
+    ...(canMove && { cursor: "grab" }),
   };
 
   return (
-    <Box ref={setNodeRef} style={style} {...attributes} {...listeners}>
+    <Box
+      ref={setNodeRef}
+      style={style}
+      {...(canMove && { ...attributes, ...listeners })}
+    >
       <CustomViewTab
         view={tab.view}
         shortcut={idx + 4 <= 9 ? String(idx + 4) : undefined}
@@ -145,6 +150,7 @@ const SortableViewTab = ({ tab, idx, ...tabProps }) => {
 SortableViewTab.propTypes = {
   tab: PropTypes.object.isRequired,
   idx: PropTypes.number.isRequired,
+  canMove: PropTypes.bool,
 };
 
 // ---------------------------------------------------------------------------
@@ -219,9 +225,10 @@ const ObserveTabBar = ({
     canEdit &&
     canSaveView &&
     !["insights", "query", "score-analytics", "downloads"].includes(activeTab);
-  // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs (those belong to trace detail)
+  // Only show trace-list views (traces/spans/voice) — exclude "imagine" tabs
+  // and the drawer's shared display (those belong to trace detail)
   const customViews = (savedViewsData?.custom_views ?? []).filter(
-    (v) => v.tab_type !== "imagine",
+    (v) => v.tab_type !== "imagine" && v.tab_type !== TRACE_DRAWER_TAB_TYPE,
   );
   // Guard against the unfiltered list — project uniqueness includes imagine views.
   const ownViewNames = getOwnViewNames(savedViewsData?.custom_views, user?.id);
@@ -780,8 +787,11 @@ const ObserveTabBar = ({
                   }
                   canManage={canManageViews}
                   onClick={onTabChange}
-                  onClose={handleClose}
-                  onContextMenu={handleContextMenu}
+                  // The server refuses a Viewer every change of a view, their
+                  // own included.
+                  canMove={canEdit}
+                  onClose={canEdit ? handleClose : undefined}
+                  onContextMenu={canEdit ? handleContextMenu : undefined}
                   onRenameSubmit={handleRenameSubmit}
                   onRenameCancel={handleRenameCancel}
                 />

@@ -132,8 +132,8 @@ export default function AutoReloadSettingsCard() {
       );
     },
     onError: (err) => {
+      // The shared client rejects with the response body itself.
       const msg =
-        // The shared client rejects with the answer's body itself.
         err?.result ||
         err?.response?.data?.result ||
         err?.response?.data?.message ||

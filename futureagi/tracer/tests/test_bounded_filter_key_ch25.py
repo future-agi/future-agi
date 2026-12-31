@@ -1747,7 +1747,9 @@ def test_eval_candidate_reader_proves_large_prefix_on_ch25(
         key_field=key_field,
         page_number=0,
         page_size=limit,
-        deadline_ms=10_000,
+        # Wide enough that a loaded host never degrades the page: the statement
+        # count below is what this test proves, not timing.
+        deadline_ms=60_000,
         max_seed_attempts=128,
         max_candidates=512,
         max_query_count=128,

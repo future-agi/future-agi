@@ -132,14 +132,15 @@ def _sort_price() -> float:
     return insights_billing.price(FAST, SORT_TOKENS)
 
 
-def price_per_1k(reading_model) -> float | None:
+def price_per_1k(reading_model, org_id=None) -> float | None:
     """About what 1,000 sessions cost to read on ``reading_model`` and to
-    sort, in credits; None where nothing is billed or the price is unknown.
-    An estimate: the charge is the actual model cost."""
+    sort, in the credits ``org_id``'s plan is billed; None where nothing is
+    billed or the price is unknown. An estimate: the charge follows the
+    actual model cost."""
     if not insights_billing.applies():
         return None
     usd = 1000 * (_read_price(reading_model) + _sort_price())
-    credits = insights_billing.credits(usd)
+    credits = insights_billing.credits(usd, org_id)
     return round(credits, 1) if credits > 0 else None
 
 
@@ -209,7 +210,8 @@ def owe_units(
 
     if str(project.organization_id) != str(organization.pk):
         raise ValueError("Project does not belong to this organization")
-    estimate = insights_billing.credits(cost)
+    # What the plan is billed, as the project's cap counts it.
+    estimate = insights_billing.credits(cost, organization.pk)
     if estimate <= 0:
         raise CreditCheckUnavailable("No credit conversion for the model spend")
     # Keep the pending amount durable before contacting the emitter. An
@@ -350,7 +352,7 @@ def credits_summary(organization, project) -> dict:
     }
     if not applies(organization):
         return summary
-    per_1k = price_per_1k(getattr(config, "reading_model", None))
+    per_1k = price_per_1k(getattr(config, "reading_model", None), organization.pk)
     mtd = round(month_to_date(project), 6)
     week = None
     if status in _COUNTED_STATUSES and per_1k is not None:

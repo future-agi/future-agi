@@ -131,8 +131,9 @@ func TestCAT2FallbackIdentityAdmission(t *testing.T) {
 	}
 }
 
-// A mixed chain found only under the name without the provider refuses no
-// request: its own provider may answer it.
+// A mixed chain found only under the name without the provider, or with the
+// provider in another letter case, refuses no request: its own provider may
+// answer it.
 func TestCAT2PlainNameChainRefusesNoRequest(t *testing.T) {
 	g, _, _ := cat2OperatorGateway(t, true)
 	const plain, token = "google/gemini-3.5-flash", "openai/o1-pro"
@@ -140,15 +141,19 @@ func TestCAT2PlainNameChainRefusesNoRequest(t *testing.T) {
 	if !ok || card.Inclusive == nil {
 		t.Fatal("fixture requires an inclusive primary")
 	}
-	rc := &models.RequestContext{
-		Model: "openrouter/" + plain, Request: &models.ChatCompletionRequest{Model: "openrouter/" + plain},
-		OrgModelFallbacks: map[string][]string{plain: {token}},
-	}
-	g.srv.handlers.fixFallbackRoute(rc)
-	if got := g.srv.handlers.effectiveFallbackPlan(rc, rc.FallbackRoute()); len(got) != 1 {
-		t.Fatalf("plan = %v, want the plain name's chain", got)
-	}
-	if g.srv.handlers.mixedCataloguePlan(rc, managedOptIn(), &card) {
-		t.Fatal("the request was refused for a chain that is not its own")
+	for _, saved := range []string{plain, "OpenRouter/" + plain} {
+		t.Run(saved, func(t *testing.T) {
+			rc := &models.RequestContext{
+				Model: "openrouter/" + plain, Request: &models.ChatCompletionRequest{Model: "openrouter/" + plain},
+				OrgModelFallbacks: map[string][]string{saved: {token}},
+			}
+			g.srv.handlers.fixFallbackRoute(rc)
+			if got := g.srv.handlers.effectiveFallbackPlan(rc, rc.FallbackRoute()); len(got) != 1 {
+				t.Fatalf("plan = %v, want the chain of %q", got, saved)
+			}
+			if g.srv.handlers.mixedCataloguePlan(rc, managedOptIn(), &card) {
+				t.Fatal("the request was refused for a chain that is not its own")
+			}
+		})
 	}
 }

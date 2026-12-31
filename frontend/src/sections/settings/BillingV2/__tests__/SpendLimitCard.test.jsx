@@ -1,8 +1,14 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  MutationCache,
+  QueryCache,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import { enqueueSnackbar } from "notistack";
+import { handleError } from "src/utils/queryErrorHandler";
 import SpendLimitCard from "../SpendLimitCard";
 
 const mocks = vi.hoisted(() => ({
@@ -38,6 +44,40 @@ vi.mock("notistack", async (importOriginal) => {
   };
 });
 
+// The server's error envelope (tfc/utils/api_errors.py build_error_envelope)
+// as the shared client rejects it: the body itself, plus its status.
+const refusal = (statusCode, type, code, message) => ({
+  status: false,
+  type,
+  code,
+  detail: message,
+  message,
+  error: message,
+  result: message,
+  statusCode,
+  transportCode: statusCode >= 500 ? "ERR_BAD_RESPONSE" : "ERR_BAD_REQUEST",
+});
+const FAILED = refusal(
+  503,
+  "service_unavailable",
+  "service_unavailable",
+  "Service unavailable.",
+);
+
+// SpendLimitV2View.get for an organization that has set no limit. An old
+// Pay-as-you-go plan answers with the name of the plan that replaces it.
+const noLimitYet = (plan, defaultCap) => ({
+  data: {
+    status: true,
+    result: {
+      hard_cap_usd: null,
+      alert_thresholds: [],
+      default: { hard_cap_usd: defaultCap, alert_thresholds: [50, 80, 100] },
+      plan,
+    },
+  },
+});
+
 function renderCard() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -51,10 +91,32 @@ function renderCard() {
   return { ...view, queryClient, invalidateSpy };
 }
 
+async function renderCardWithErrorHandler(search = "") {
+  const client = new QueryClient({
+    queryCache: new QueryCache({ onError: handleError }),
+    mutationCache: new MutationCache({ onError: handleError }),
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  window.history.replaceState({}, "", `/dashboard/settings/billing${search}`);
+  render(<SpendLimitCard />, { queryClient: client });
+  await waitFor(() =>
+    expect(mocks.get).toHaveBeenCalledWith("/usage/v2/spend-limit/"),
+  );
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  return client;
+}
+
 describe("SpendLimitCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.orgLevel = 15;
+  });
+
+  afterEach(() => {
+    window.history.replaceState({}, "", "/");
   });
 
   it("allows clearing an existing monthly spend limit by emptying the field and saving", async () => {
@@ -457,5 +519,91 @@ describe("SpendLimitCard", () => {
 
     await screen.findByLabelText("Monthly spend limit (USD)");
     expect(screen.queryByText(/early warning/i)).toBeNull();
+  });
+
+  it.each([
+    ["Developer", "developer", null],
+    ["an old Pay-as-you-go plan", "team", 87],
+    ["an old Boost plan", "business", 450],
+  ])("saves the first limit on %s", async (_name, plan, defaultCap) => {
+    const unset = noLimitYet(plan, defaultCap);
+    mocks.get.mockResolvedValue(unset);
+    // SpendLimitV2View.put answers with the limit in force, warnings included.
+    mocks.put.mockImplementation(async (_url, body) => {
+      const saved = {
+        data: {
+          status: true,
+          result: {
+            hard_cap_usd: body.hard_cap_usd,
+            alert_thresholds: [50, 80, 100],
+          },
+        },
+      };
+      mocks.get.mockResolvedValue(saved);
+      return saved;
+    });
+
+    await renderCardWithErrorHandler();
+
+    expect(await screen.findByTestId("spend-limit-card")).toHaveTextContent(
+      "Plan and add-on fees do not count toward it.",
+    );
+    const input = screen.getByLabelText("Monthly spend limit (USD)");
+    expect(input).toHaveValue("");
+    fireEvent.change(input, { target: { value: "250" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save spend limit" }));
+
+    await waitFor(() =>
+      expect(mocks.put).toHaveBeenCalledWith("/usage/v2/spend-limit/", {
+        hard_cap_usd: "250",
+      }),
+    );
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Monthly spend limit updated",
+        { variant: "success" },
+      ),
+    );
+    expect(input).toHaveValue("250");
+  });
+
+  it("says why a limit was not saved, and claims no success", async () => {
+    mocks.get.mockResolvedValue(noLimitYet("team", 87));
+    mocks.put.mockRejectedValue(
+      refusal(
+        400,
+        "validation_error",
+        "invalid",
+        "hard_cap_usd must be between $1 and $1000000",
+      ),
+    );
+
+    await renderCardWithErrorHandler();
+    fireEvent.change(
+      await screen.findByLabelText("Monthly spend limit (USD)"),
+      {
+        target: { value: "2000000" },
+      },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save spend limit" }));
+
+    expect(
+      await screen.findByText("hard_cap_usd must be between $1 and $1000000"),
+    ).toBeInTheDocument();
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Monthly spend limit updated",
+      expect.anything(),
+    );
+  });
+
+  it("still offers a suggested limit after a read that only failed", async () => {
+    mocks.get.mockRejectedValue(FAILED);
+
+    await renderCardWithErrorHandler("?suggested_hard_cap=700");
+
+    expect(await screen.findByTestId("spend-limit-card")).toBeInTheDocument();
+    expect(screen.getByLabelText("Monthly spend limit (USD)")).toHaveValue(
+      "700",
+    );
   });
 });

@@ -47,7 +47,7 @@ def _retype(column, data_type, kept_row_ids=(), row_ids=None):
         return False
     column.data_type = data_type
     column.save(update_fields=["data_type", "updated_at"])
-    cells = Cell.objects.filter(column=column, deleted=False)
+    cells = Cell.objects.filter(column=column, deleted=False, row__deleted=False)
     if row_ids:
         cells = cells.filter(row_id__in=row_ids)
     if kept_row_ids:

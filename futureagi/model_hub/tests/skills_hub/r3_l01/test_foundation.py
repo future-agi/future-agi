@@ -37,6 +37,7 @@ from model_hub.services.skills_hub.v12.credentials import (
     revoke_credential,
 )
 from model_hub.services.skills_hub.versions import persist_immutable_version_locked
+from tfc.utils.compose_secrets import FORMER_COMPOSE_SECRET_KEY
 
 pytestmark = pytest.mark.django_db
 urlpatterns = [path("model-hub/skills/", include("model_hub.urls_skills_hub"))]
@@ -515,6 +516,29 @@ def test_context_credentials_do_not_become_human_principals(published, issue):
     assert not hasattr(principal, "user_id")
     assert not hasattr(principal, "api_key_id")
     assert principal.purpose == "consume"
+
+
+def test_context_credential_outlives_the_key_compose_supplied(
+    published, issue, settings
+):
+    settings.SECRET_KEY = FORMER_COMPOSE_SECRET_KEY
+    issued = issue(published)
+
+    settings.SECRET_KEY = "5f" * 32
+    principal = authenticate_credential(token=issued["secret"])
+    assert str(principal.credential_id) == issued["id"]
+    with pytest.raises(SkillsHubError):
+        authenticate_credential(token=issued["secret"] + "x")
+
+
+def test_context_credential_of_another_key_is_refused(published, issue, settings):
+    settings.SECRET_KEY = "a key this install never had"
+    issued = issue(published)
+
+    settings.SECRET_KEY = "5f" * 32
+    with pytest.raises(SkillsHubError) as error:
+        authenticate_credential(token=issued["secret"])
+    assert error.value.code == "context_credential_invalid"
 
 
 @pytest.mark.parametrize(

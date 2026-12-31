@@ -160,7 +160,7 @@ def row_reader(row, target, defs, trees, budget=None, cache=None):
         "input": row["inputs"],
         "expected": expected,
         "metadata": row["metadata"],
-        "row": row["row_order"],
+        "row": row["row_order"] + 1,
         "id": row["example_id"],
         **{
             k: cell.get(k)

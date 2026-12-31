@@ -19,7 +19,6 @@ from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
 from agentcc.permissions import RefusesSupportWritesMixin
-from common.utils.page_limits import enforce_page_size
 from model_hub.utils.workspace_scope import request_organization
 from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
@@ -114,6 +113,10 @@ from simulate.services.provider_profile import (
     connect_document,
     profile_digest,
     reads_at_connect,
+)
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -470,7 +473,6 @@ class AgentDefinitionView(RefusesSupportWritesMixin, APIView):
         Get paginated list of agent definitions for the user's organization.
         """
         try:
-            enforce_page_size(request.query_params.get("limit"))
             user_organization = request_organization(request)
 
             if not user_organization:
@@ -606,7 +608,9 @@ class AgentDefinitionView(RefusesSupportWritesMixin, APIView):
             )
 
 
-class CreateAgentDefinitionView(RefusesSupportWritesMixin, APIView):
+class CreateAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to create a new agent definition.
     """
@@ -958,7 +962,7 @@ class CreateAgentDefinitionView(RefusesSupportWritesMixin, APIView):
         return agent, version
 
 
-class AgentDefinitionDetailView(APIView):
+class AgentDefinitionDetailView(CallersCreditUnitMixin, APIView):
     """
     API View to retrieve a specific agent definition with version history.
     """
@@ -1110,7 +1114,10 @@ class AgentRunsView(APIView):
 
 
 class AgentDefinitionOperationsViewSet(
-    RefusesSupportWritesMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+    RefusesSupportWritesMixin,
+    CallersCreditUnitMixin,
+    BaseModelViewSetMixinWithUserOrg,
+    ModelViewSet,
 ):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -1366,7 +1373,9 @@ class AgentDefinitionOperationsViewSet(
             return _provider_fetch_error_response(self._gm, e)
 
 
-class EditAgentDefinitionView(RefusesSupportWritesMixin, APIView):
+class EditAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to edit an existing agent definition.
     """
@@ -1385,6 +1394,7 @@ class EditAgentDefinitionView(RefusesSupportWritesMixin, APIView):
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @primary_required
     def put(self, request, agent_id, *args, **kwargs):

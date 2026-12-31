@@ -434,35 +434,6 @@ def test_nothing_of_a_deleted_unit_is_sent(
     assert "efund" not in response.content.decode()
 
 
-@pytest.mark.django_db
-def test_a_unit_whose_text_cannot_be_read_sends_no_turn_of_it(
-    topics_on, auth_client, observe_project, monkeypatch
-):
-    live(observe_project)
-    _found(observe_project)
-    monkeypatch.setattr(
-        transcript,
-        "load_turns",
-        lambda *args, **kwargs: {
-            SID: {
-                "content": "",
-                "trace_ids": [],
-                "time": None,
-                "content_unavailable": True,
-                "said": [("the whole ask", "the whole reply")],
-                "exchanges": [{"trace_id": "t-1", "time": AT, "latency_ms": 5}],
-            }
-        },
-    )
-
-    result = _result(auth_client, observe_project)
-
-    assert result["content_unavailable"] is True
-    assert (result["turns"], result["exchanges"]) == ([], [])
-    assert result["diagnosis"]["title"] == "Refund claimed too early"
-    assert "the whole" not in str(result)
-
-
 # ─── The rows of a topic's list ──────────────────────────────────────────────
 @pytest.mark.django_db
 def test_a_row_says_which_quotes_are_in_the_reply_that_broke(

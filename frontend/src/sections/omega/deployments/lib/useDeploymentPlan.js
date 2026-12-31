@@ -9,6 +9,9 @@ import {
   normalizeDeploymentPlan,
 } from "./scalingTracing";
 
+// As /api/deployment-info/ says it (tfc/views/deployment.py).
+const SELF_HOSTED_MODES = new Set(["oss", "ee"]);
+
 export function extractWorkspacePlan(data) {
   if (!data || typeof data !== "object") return null;
   const tiers = Array.isArray(data.tiers) ? data.tiers : [];
@@ -34,9 +37,9 @@ export function extractWorkspacePlan(data) {
  * server still applies its limits and says so. An unknown plan name counts as
  * the smallest plan. An explicit override wins without a network request.
  *
- * A server that says it is an open source install is not asked: it has no
- * plans, and the request would be answered with 404 each time. One that does not
- * say what it is, is asked.
+ * A server that says it is self-hosted, with or without a licence, is not asked:
+ * it has no plans, and the request would be answered with 404 each time. One
+ * that does not say what it is, is asked.
  */
 export function useDeploymentPlan(overridePlan = null) {
   const endpoint = endpoints?.settings?.v2?.plansAndAddons;
@@ -52,7 +55,10 @@ export function useDeploymentPlan(overridePlan = null) {
     queryKey: PLANS_QUERY_KEY,
     queryFn: () => axios.get(endpoint),
     select: (res) => res?.data?.result ?? res?.data ?? null,
-    enabled: shouldFetch && !info.isLoading && info.data?.mode !== "oss",
+    enabled:
+      shouldFetch &&
+      !info.isLoading &&
+      !SELF_HOSTED_MODES.has(info.data?.mode),
     staleTime: 60_000,
     meta: { errorHandled: true },
   });

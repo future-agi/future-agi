@@ -121,12 +121,23 @@ func (a *sseAnswer) read(ev streaming.Event) {
 	if bytes.IndexByte(ev.Raw, '\r') >= 0 { // it can end a line, also without a newline
 		ev.Raw = bytes.ReplaceAll(bytes.ReplaceAll(ev.Raw, []byte("\r\n"), []byte("\n")), []byte("\r"), []byte("\n"))
 	}
+	for line := range bytes.Lines(ev.Raw) {
+		if !eventLine(line) {
+			a.events.unread(line)
+		}
+	}
 	data := ev.Data()
-	if a.events.read(data) || bytes.IndexByte(data, '\n') < 0 {
+	if a.events.read(data) {
+		return
+	}
+	if bytes.IndexByte(data, '\n') < 0 {
+		a.events.unread(data)
 		return
 	}
 	for line := range bytes.SplitSeq(data, []byte("\n")) { // as a client that takes each line for an event
-		a.events.read(line)
+		if !a.events.read(line) {
+			a.events.unread(line)
+		}
 	}
 }
 

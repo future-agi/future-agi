@@ -36,12 +36,15 @@ func TextToken(text string) string {
 // letter case, runs of spaces, spaces at either end, and one '.', ',', ';' or
 // ':' that ends a word. A mark ends a word only straight after a letter or a
 // digit and before whitespace or the end, so "1.5", "x <. y", "': '", "dir/.."
-// and "args..." keep theirs. Everything else counts, line breaks included.
+// and "args..." keep theirs. One '?' or '!' that ends the text after a word goes
+// too, but "5!" and "n!" are factorials and keep theirs. Everything else counts,
+// line breaks included.
 func normalizeText(text string) string {
 	text = strings.ToLower(text)
 	var b strings.Builder
 	b.Grow(len(text))
-	prev := ' ' // the last rune kept
+	prev := ' '  // the last rune kept
+	letters := 0 // how many letters in a row end with prev
 	for i, r := range text {
 		switch r {
 		case ' ':
@@ -52,9 +55,18 @@ func normalizeText(text string) string {
 			if next, size := utf8.DecodeRuneInString(text[i+1:]); isWordRune(prev) && (size == 0 || unicode.IsSpace(next)) {
 				continue
 			}
+		case '?', '!':
+			if strings.TrimRight(text[i+1:], " ") == "" && isWordRune(prev) && (r == '?' || letters > 1) {
+				continue
+			}
 		}
 		b.WriteRune(r)
 		prev = r
+		if unicode.IsLetter(r) {
+			letters++
+		} else {
+			letters = 0
+		}
 	}
 	return strings.TrimSuffix(b.String(), " ")
 }

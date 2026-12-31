@@ -194,6 +194,18 @@ describe("bulk rerun outcomes", () => {
     },
   );
 
+  it("says that an accepted rerun waits for the run that is going", async () => {
+    const message = "The rerun starts when it finishes.";
+    state.post.mockResolvedValue({
+      data: {
+        status: true,
+        result: { message, workflow_id: "rerun-experiment-cells-1-after-9f" },
+      },
+    });
+    await open();
+    await waitFor(() => expect(messages()).toEqual([[message, "success"]]));
+  });
+
   it.each([
     new Error("connection lost"),
     { statusCode: 500, message: "server error" },

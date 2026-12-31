@@ -67,7 +67,12 @@ def _part(request, name: str) -> bytes | None:
             raise HubError("OMEGA_HUB_REPORT_INVALID", 400, f"{name} is too large")
         return bytes(upload.read())
     value = request.data.get(name)
-    return value.encode("utf-8") if isinstance(value, str) else None
+    if not isinstance(value, str):
+        return None
+    # A character is at least one byte, so text with too many of them needs no copy.
+    if len(value) > MAX_PART or len(encoded := value.encode("utf-8")) > MAX_PART:
+        raise HubError("OMEGA_HUB_REPORT_INVALID", 400, f"{name} is too large")
+    return encoded
 
 
 class JobResultView(CheckerView):

@@ -239,3 +239,20 @@ func (q *QuotaTracker) ReservationAccount(reservationID string) string {
 	}
 	return ""
 }
+
+// OpenReservations counts the reservations of accountID that were not settled or released yet,
+// also those without an estimate, which hold nothing of a cap.
+func (q *QuotaTracker) OpenReservations(accountID string) int {
+	if q == nil {
+		return 0
+	}
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	open := 0
+	for _, r := range q.reservations {
+		if r.accountID == accountID {
+			open++
+		}
+	}
+	return open
+}

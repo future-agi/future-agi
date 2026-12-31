@@ -1,3 +1,5 @@
+import escapeRegExp from "lodash/escapeRegExp";
+
 const ORIGIN_TO_OPERATION_TYPE = {
   api_call: "api_call",
   classification: "classify",
@@ -227,6 +229,114 @@ export const getColumnDependencyIds = (column, allColumns) => {
       break;
     default:
       break;
+  }
+
+  return [...references];
+};
+
+/** Every text inside a stored setting, however it is nested. */
+const textsIn = (value) => {
+  if (typeof value === "string") return [value];
+  if (!value || typeof value !== "object") return [];
+  return Object.values(value).flatMap(textsIn);
+};
+
+const TEMPLATE_TAG = /\{\{[\s\S]*?\}\}|\{%[\s\S]*?%\}/g;
+const F_STRING_TAG = /\{[^{}]*\}/g;
+
+/**
+ * The columns that the tags of these texts use, by id or by name. A tag can be
+ * an expression, `{{ Tone | upper }}` or `{% if Tone %}`, so any whole word
+ * counts: a column too many only waits, a missed one is read while it is empty.
+ * `onlySure` leaves out a word inside a longer tag, `{{ Expected Tone }}`.
+ */
+const columnsInTags = (texts, tagPattern, allColumns, onlySure) => {
+  const tags = texts.flatMap((text) => text.match(tagPattern) ?? []);
+  if (!tags.length) return [];
+  const [before, after] = onlySure
+    ? ["^\\{\\{?[{#^\\s]*", "\\s*[}.|\\[]"]
+    : ["(^|[^\\p{L}\\p{N}_])", "($|[^\\p{L}\\p{N}_])"];
+  const isUsed = (word) => {
+    const pattern = new RegExp(`${before}${escapeRegExp(word)}${after}`, "u");
+    return tags.some((tag) => pattern.test(tag));
+  };
+  return allColumns
+    .filter((column) =>
+      [getColumnId(column), getColumnName(column)].filter(Boolean).some(isUsed),
+    )
+    .map(getColumnId);
+};
+
+/**
+ * The columns a prompt reads. `config` is what retrieve_run_prompt_column_config
+ * answers: its messages use column names, also where the prompt was saved by id.
+ */
+export const getPromptDependencyIds = (
+  config,
+  allColumns,
+  { onlySure = false } = {},
+) => {
+  const settings = config.run_prompt_config ?? {};
+  const format =
+    settings.template_format ?? settings.configuration?.template_format;
+  return columnsInTags(
+    textsIn(config.messages),
+    format === "f-string" ? F_STRING_TAG : TEMPLATE_TAG,
+    allColumns,
+    onlySure,
+  );
+};
+
+// Tags in these eval settings are the eval's own variables, not columns
+// (eval_runner.py update_config_list_values).
+const EVAL_PROMPT_SETTINGS = new Set([
+  "rule_prompt",
+  "criteria",
+  "instructions",
+]);
+const EVAL_ORIGIN_TYPES = new Set(["evaluation", "evaluation_reason"]);
+
+/**
+ * The columns an eval reads: its mapping, its settings, or the whole row, which
+ * `onlySure` leaves out.
+ */
+export const getEvalDependencyIds = (
+  evaluation,
+  allColumns,
+  { onlySure = false } = {},
+) => {
+  const config = evaluation?.config ?? {};
+  const knownColumnIds = allColumns.map(getColumnId).filter(Boolean);
+  const references = new Set();
+
+  const settings = textsIn(
+    Object.entries(config.config ?? {})
+      .filter(([key]) => !EVAL_PROMPT_SETTINGS.has(key))
+      .map(([, value]) => value),
+  );
+  [...textsIn(evaluation?.mapping ?? config.mapping), ...settings].forEach(
+    (text) => addExactReference(text, knownColumnIds, references),
+  );
+  columnsInTags(settings, TEMPLATE_TAG, allColumns, onlySure).forEach((id) =>
+    references.add(id),
+  );
+  if (onlySure) return [...references];
+
+  const injected = {
+    ...config.data_injection,
+    ...config.run_config?.data_injection,
+  };
+  // The spellings of common/utils/data_injection.py.
+  if (
+    injected.full_row ||
+    injected.fullRow ||
+    injected.dataset_row ||
+    injected.datasetRow
+  ) {
+    // Not the other evals: two such evals would wait for each other.
+    allColumns
+      .filter((column) => !EVAL_ORIGIN_TYPES.has(getColumnOriginType(column)))
+      .forEach((column) => references.add(getColumnId(column)));
   }
 
   return [...references];

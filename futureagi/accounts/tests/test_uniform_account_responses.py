@@ -289,10 +289,9 @@ def test_cloud_reset_enqueues_before_checking_the_account(
     assert all(response.status_code == 200 for response in responses)
     assert all(response.content == responses[0].content for response in responses)
     assert set(responses[0].json()["result"]) == {"message"}
-    # Each job carries the normalized address and the time of its own request.
+    # Each job carries the entered address and the time of its own request.
     assert enqueue.call_args_list == [
-        call(args=(address.lower(), ANY), dispatch_timeout_seconds=5)
-        for address in addresses
+        call(args=(address, ANY), dispatch_timeout_seconds=5) for address in addresses
     ]
     jobs = [job.kwargs["args"] for job in enqueue.call_args_list]
     times = [datetime.fromisoformat(requested_at) for _, requested_at in jobs]
@@ -328,6 +327,124 @@ def test_cloud_reset_enqueues_before_checking_the_account(
     assert not first.is_active
     assert rows.get(is_active=True).user_id == user.pk
     assert [message.to for message in mailoutbox] == [[user.email], [user.email]]
+
+
+def _account_spelled(email, organization, is_active=True):
+    """An account stored with this exact spelling, as older accounts can be."""
+    from tfc.constants.roles import OrganizationRoles
+
+    return User.objects.create(
+        email=email,
+        name="Spelled Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+        is_active=is_active,
+    )
+
+
+def _live_reset_accounts():
+    from accounts.models.auth_token import PASSWORD_RESET_ORIGIN, AuthToken
+
+    return set(
+        AuthToken.objects.filter(
+            auth_origin=PASSWORD_RESET_ORIGIN, is_active=True
+        ).values_list("user_id", flat=True)
+    )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
+class TestPasswordResetLetterCase:
+    """The entered address resolves as at sign-in; the mail goes to the stored one."""
+
+    @pytest.fixture(autouse=True)
+    def _cloud_with_mail(self, settings):
+        settings.EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+        # Every spelling of an address shares one cooldown.
+        settings.PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS = 0
+        with patch("accounts.views.signup.is_oss", return_value=False):
+            yield
+
+    @pytest.mark.parametrize(
+        "entered",
+        ["Reader@example.com", "reader@example.com", "READER@EXAMPLE.COM"],
+    )
+    def test_an_account_stored_with_capitals_gets_its_link(
+        self, api_client, organization, mailoutbox, entered
+    ):
+        account = _account_spelled("Reader@example.com", organization)
+
+        known = _reset(api_client, entered)
+        unknown = _reset(api_client, UNKNOWN)
+
+        assert known.status_code == unknown.status_code == status.HTTP_200_OK
+        assert known.content == unknown.content
+        assert [message.to for message in mailoutbox] == [["Reader@example.com"]]
+        assert _live_reset_accounts() == {account.pk}
+
+    def test_accounts_that_differ_only_in_case_each_get_their_own_link(
+        self, api_client, organization, mailoutbox
+    ):
+        capitals = _account_spelled("Reader@example.com", organization)
+        lowered = _account_spelled("reader@example.com", organization)
+
+        assert _reset(api_client, capitals.email).status_code == status.HTTP_200_OK
+        assert [message.to for message in mailoutbox] == [[capitals.email]]
+        assert _live_reset_accounts() == {capitals.pk}
+
+        assert _reset(api_client, lowered.email).status_code == status.HTTP_200_OK
+        assert [message.to for message in mailoutbox] == [
+            [capitals.email],
+            [lowered.email],
+        ]
+        assert _live_reset_accounts() == {capitals.pk, lowered.pk}
+
+    def test_a_spelling_that_fits_two_accounts_sends_nothing(
+        self, api_client, organization, mailoutbox
+    ):
+        _account_spelled("Reader@example.com", organization)
+        _account_spelled("READER@example.com", organization)
+
+        ambiguous = _reset(api_client, "reader@example.com")
+        unknown = _reset(api_client, UNKNOWN)
+
+        assert ambiguous.status_code == unknown.status_code == status.HTTP_200_OK
+        assert ambiguous.content == unknown.content
+        assert not mailoutbox
+        assert not _live_reset_accounts()
+
+    def test_a_deactivated_account_stored_with_capitals_gets_no_mail(
+        self, api_client, organization, mailoutbox
+    ):
+        _account_spelled("Reader@example.com", organization, is_active=False)
+
+        deactivated = _reset(api_client, "reader@example.com")
+        unknown = _reset(api_client, UNKNOWN)
+
+        assert deactivated.status_code == unknown.status_code == status.HTTP_200_OK
+        assert deactivated.content == unknown.content
+        assert not mailoutbox
+        assert not _live_reset_accounts()
+
+    def test_the_self_hosted_link_is_for_the_account_with_that_spelling(
+        self, api_client, organization, mailoutbox
+    ):
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        capitals = _account_spelled("Reader@example.com", organization)
+        _account_spelled("reader@example.com", organization)
+
+        mode, link, delivery = _reset_modes(oss=True, link_in_response=True)
+        with mode, link, delivery:
+            response = _reset(api_client, capitals.email)
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        uid = urlsafe_base64_encode(force_bytes(capitals.pk))
+        assert f"/{uid}/" in response.json()["result"]["reset_link"]
+        assert _live_reset_accounts() == {capitals.pk}
+        assert not mailoutbox
 
 
 @pytest.mark.integration

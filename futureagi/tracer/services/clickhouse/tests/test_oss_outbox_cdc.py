@@ -561,6 +561,21 @@ def test_activities_are_no_ops_outside_outbox_mode(monkeypatch):
     )
 
 
+def test_the_source_connection_may_wait_for_clickhouse_in_a_transaction(monkeypatch):
+    import clickhouse_connect
+
+    opened = {}
+    monkeypatch.setattr(
+        cdc.psycopg, "connect", lambda **kwargs: opened.update(kwargs) or "pg"
+    )
+    monkeypatch.setattr(clickhouse_connect, "get_client", lambda **_kwargs: "ch")
+
+    assert cdc.connect(cdc.load_config({})) == ("pg", "ch")
+    assert opened["options"] == (
+        "-c statement_timeout=120000 -c idle_in_transaction_session_timeout=0"
+    )
+
+
 def _drain_result(**changes) -> cdc.DrainResult:
     """A quiet tick, with ``changes``."""
     result: cdc.DrainResult = {

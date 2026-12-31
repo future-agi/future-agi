@@ -12,9 +12,11 @@ import (
 // StreamBadRequest is the error for an OpenAI-format error object, sent in
 // place of a stream chunk, that says the request itself is invalid; nil for any
 // other. It is a 400, as the same refusal is before a stream starts, so the
-// caller and the routing do not take it for a provider outage. A refused key can
-// have the same type or status, with or without its own code, so an error about
-// the API key is left to the caller. message must already be redacted.
+// caller, the retries and the circuit breaker do not take it for a provider
+// outage. Before the first chunk, failover moves the request on (FailoverAs502).
+// A refused key can have the same type or status, with or without its own code,
+// so an error about the API key is left to the caller. message must already be
+// redacted.
 func StreamBadRequest(message string, rawType, code json.RawMessage, secrets ...string) *models.APIError {
 	var status int
 	var name, errType string
@@ -38,7 +40,7 @@ func StreamBadRequest(message string, rawType, code json.RawMessage, secrets ...
 	if name != "" {
 		e.Code = RedactProviderText(name, secrets...)
 	}
-	e.UpstreamStatus = http.StatusBadRequest
+	e.UpstreamStatus, e.FailoverAs502 = http.StatusBadRequest, true
 	models.ReserveGatewayCode(e)
 	return e
 }

@@ -198,6 +198,20 @@ const TestRunDetailGrid = () => {
     finishedBlocksRef.current = new Set();
   }, [debouncedSearchQuery, validatedFilters]);
 
+  // The Fix my agent suggestions narrow the table too (getRows reads them).
+  const suggestedCalls = useTestDetailStoreShallow((state) => [
+    state.selectedFixableRecommendations,
+    state.selectedNonFixableRecommendations,
+  ]);
+
+  // A select-all means the rows of one search and filter, so another one ends
+  // it: it must never go on to mean rows that were not shown with it.
+  useEffect(() => {
+    if (!useTestDetailStore.getState().selectAll) return;
+    gridRef.current?.api?.deselectAll();
+    useTestDetailStore.setState({ selectAll: false, toggledNodes: [] });
+  }, [executionId, debouncedSearchQuery, validatedFilters, suggestedCalls]);
+
   const isCurrentGrid = useCallback(
     () => currentExecutionRef.current === executionId,
     [executionId],
@@ -288,8 +302,12 @@ const TestRunDetailGrid = () => {
               return;
             }
             const totalRows = data?.count ?? 0;
+            // The total and the query it was read with: a rerun of a select-all
+            // reads its calls with that same query (rerunSelectAll).
             params.api.setGridOption("context", {
               totalRowCount: totalRows ?? 0,
+              search: debouncedSearchQuery,
+              filters: newFilters,
             });
 
             const currentColumnDef = useTestDetailStore.getState().columnDef;

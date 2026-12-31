@@ -13,7 +13,11 @@ from agentcc.models import (
     AgentccOrgConfig,
     AgentccRequestLog,
 )
-from agentcc.services.config_push import _build_payload, push_org_config
+from agentcc.services.config_push import (
+    _build_payload,
+    _set_org_config,
+    push_org_config,
+)
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.org_config_writer import write_config_version
 from agentcc.services.request_tag_budgets import (
@@ -242,6 +246,70 @@ def test_an_older_gateway_gets_the_settings_without_the_mark(organization, old_b
         away = _OlderGateway(error=error)
         assert _pushed(organization, away) is False
         assert len(away.sent) == 1
+
+
+ALONE = {"limit": 0, "per_model": {"gpt-4o": 5}}
+
+
+class _StrictGateway:
+    """Refuses the whole settings for the first name in a budget that it does not know."""
+
+    def __init__(self):
+        self.sent = []
+
+    def set_org_config(self, org_id, payload):
+        self.sent.append(payload)
+        budgets = payload["budgets"]
+        for level in ("keys", "tags", "teams", "users"):
+            for entry in budgets.get(level, {}).values():
+                if unknown := set(entry) - {"limit", "hard", "per_model"}:
+                    raise GatewayClientError(
+                        f'Gateway returned 400: unknown field "{min(unknown)}"',
+                        status_code=400,
+                    )
+        return {"applied": True}
+
+
+@pytest.mark.parametrize("name", ["per_model_alone", "perModelAlone"])
+@pytest.mark.parametrize("level", ["teams", "users", "keys", "tags"])
+def test_an_older_gateway_gets_model_limits_without_their_field(level, name):
+    org_id = f"org-{level}-{name}"
+    payload = {
+        "budgets": {"org_limit": 5, level: {"alice": {**ALONE, name: True}}},
+        "cache": {"enabled": True},
+    }
+    gateway = _StrictGateway()
+
+    assert _set_org_config(gateway, org_id, MagicMock(version=1), payload) is True
+
+    assert gateway.sent[1:] == [
+        {
+            "budgets": {"org_limit": 5, level: {"alice": ALONE}},
+            "cache": {"enabled": True},
+        }
+    ]
+    assert older_gateway_note(org_id) == {"gateway_warning": OLDER_GATEWAY}
+    remember_older_gateway(org_id, False)
+
+
+@pytest.mark.parametrize("first", ["tags", "keys"])
+def test_an_older_gateway_gets_both_newer_names_out_at_once(first):
+    # It names only the first one: the mark of the tag, or the field of the key.
+    beside = "keys" if first == "keys" else "users"
+    payload = {
+        "budgets": {
+            "tags": {TAG: ASKED},
+            beside: {"alice": {**ALONE, "per_model_alone": True}},
+        }
+    }
+    gateway = _StrictGateway()
+
+    assert _set_org_config(gateway, "org-both", MagicMock(version=1), payload) is True
+
+    assert gateway.sent[1:] == [
+        {"budgets": {"tags": {TAG: OLD}, beside: {"alice": ALONE}}}
+    ]
+    remember_older_gateway("org-both", False)
 
 
 def test_a_save_says_that_the_gateway_is_older(auth_client, organization, old_budget):

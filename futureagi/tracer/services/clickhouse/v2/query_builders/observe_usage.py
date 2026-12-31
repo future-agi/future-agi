@@ -148,11 +148,12 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
     ):
         """Exact global usage order, never a page-local/client-side sort.
 
-        Only project-scoped usage/time predicates are supported. The root time
-        window selects trace identities, while the outer FINAL read is bounded
-        to that window widened by TRACE_LOOKBACK on each side; the caller passes
-        the request wall as the server execution cap. Unlike the newest-first
-        scanner this path cannot publish a partial prefix.
+        Only project-scoped usage/time/content predicates and the list's own
+        Bookmarked trace scope are supported. The root time window selects
+        trace identities, while the outer FINAL read is bounded to that window
+        widened by TRACE_LOOKBACK on each side; the caller passes the request
+        wall as the server execution cap. Unlike the newest-first scanner this
+        path cannot publish a partial prefix.
         """
         if not self.project_id or self.project_ids is not None or not sort_params:
             raise ValueError("Usage sorting requires one project and an explicit sort")
@@ -222,8 +223,7 @@ class ObserveTraceListQueryBuilderV2(TraceListQueryBuilderV2):
             )
         # Input/output leaves match a trace when any of its live spans
         # matches, as on the unsorted list. They are compiled per span with
-        # the project scope bound, so the filter builder's trajectory-store
-        # refusal and inline-scope guard apply unchanged.
+        # the project scope bound.
         content_select = ""
         content_having = ""
         content_filters = [item for item in self.filters if content_filter(item)]

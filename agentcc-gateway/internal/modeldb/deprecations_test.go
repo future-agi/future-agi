@@ -449,3 +449,30 @@ func TestShutdownOpenAIRetiredTextModels(t *testing.T) {
 		}
 	}
 }
+
+// OpenAI shut these text models down on 2026-12-11. The calendar says so for
+// OpenAI's own API alone, where OpenAI refuses the call: a provider of type
+// "openai" may as well be a reseller or a customer's proxy that still serves
+// them, and a refusal would come before the caller's fallback models. An entry
+// without a host holds everywhere, so no text model may have one.
+func TestNoTextModelIsRefusedOnOpenAIsDate(t *testing.T) {
+	cal := loadCalendar(t)
+	now := day("2026-12-31T00:00:00Z")
+	for _, model := range []string{
+		"gpt-5", "gpt-5-2025-08-07", "gpt-5-mini", "gpt-5-mini-2025-08-07", "gpt-5-nano", "gpt-5-nano-2025-08-07",
+		"gpt-5-pro", "gpt-5-pro-2025-10-06", "o3", "o3-2025-04-16", "o3-pro", "o3-pro-2025-06-10", "codestral-2508",
+	} {
+		for _, host := range []string{"openai", "azure", "anthropic", "openrouter", "vercel", ""} {
+			for _, name := range []string{model, "openai/" + model} {
+				if d, gone := cal.ShutDown(host, name, now); gone {
+					t.Errorf("%s refused on host %q: %s", name, host, d.Reason())
+				}
+			}
+		}
+	}
+	for key := range cal.byKey {
+		if !strings.Contains(key, "/") && !strings.Contains(key, "image") && !strings.HasPrefix(key, "dall-e") {
+			t.Errorf("%s is a text model entered without the host that retires it", key)
+		}
+	}
+}

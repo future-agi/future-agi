@@ -25,8 +25,10 @@ from accounts.models import OrgApiKey, User
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.token_service import issue_tokens
+from accounts.tests.waitlist_fixtures import waitlist_on  # noqa: F401
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.attachment import (
@@ -1348,3 +1350,184 @@ def test_saml_session_revocation_ends_media_access(api, monkeypatch):
     monkeypatch.setattr("accounts.saml_credential.validate_saml_credential", revoked)
     assert not authority.session_is_live(viewer)
     assert calls == [token.pk]
+
+
+# Organization rules: a required second factor and the launch waitlist --------------
+
+
+def require_second_factor(a, *, days_ago=30, grace_days=0):
+    Organization.objects.filter(pk=a.project.organization_id).update(
+        require_2fa=True,
+        require_2fa_grace_period_days=grace_days,
+        require_2fa_enforced_at=timezone.now() - timedelta(days=days_ago),
+    )
+
+
+def add_second_factor(user):
+    UserTOTPDevice.objects.create(
+        user=user, secret_encrypted="synthetic-secret", confirmed=True
+    )
+
+
+def person_routes(a, occurrence_id, media_session_id, token=None):
+    """One reply per way a signed-in person enters the API."""
+    signed_in = auth(token or a.token)
+    parent = {"trace_id": TRACE, "span_id": SPAN}
+    return {
+        "bootstrap": bootstrap(a, token=token)[0],
+        "upload": post(a, f"{base(a)}/uploads", {}, {**signed_in, **key("up")}),
+        "import": post(a, f"{base(a)}/imports", {}, {**signed_in, **key("im")}),
+        "list": a.client.get(
+            f"{base(a)}/occurrences", {"trace_id": TRACE}, **signed_in
+        ),
+        "preview": a.client.get(
+            f"{base(a)}/occurrences/{occurrence_id}/recording-preview",
+            parent,
+            **signed_in,
+        ),
+        "resolve": resolve(
+            a, occurrence_id, media_session_id=media_session_id, token=token
+        ),
+        "delete": a.client.delete(
+            f"{base(a)}/occurrences/{occurrence_id}?trace_id={TRACE}&span_id={SPAN}",
+            **signed_in,
+        ),
+        "media session": media_exchange(a, token=token),
+    }
+
+
+def readable_occurrence(a):
+    """A stored recording and an open media session for ``a.user``."""
+    _, body, _, _ = ready_occurrence(a)
+    exchange = media_exchange(a)
+    ok(exchange, 204)
+    return body["occurrence_id"], exchange["X-Attachment-Media-Session"]
+
+
+def assert_served(a, occurrence_id, media_session_id):
+    ok(bootstrap(a)[0], 200, "BootstrapResponse")
+    ok(
+        a.client.get(f"{base(a)}/occurrences", {"trace_id": TRACE}, **auth(a.token)),
+        200,
+        "OccurrencePage",
+    )
+    resolved = ok(
+        resolve(a, occurrence_id, media_session_id=media_session_id),
+        200,
+        "ResolveResponse",
+    )
+    assert resolved["items"][0]["status"] == "ready"
+    ok(media_exchange(a), 204)
+
+
+def test_the_required_second_factor_applies_to_every_route(api):
+    occurrence_id, handle = readable_occurrence(api)
+    require_second_factor(api)
+    sessions = CaptureSession.objects.count()
+    for route, reply in person_routes(api, occurrence_id, handle).items():
+        assert reply.status_code == 403, (route, reply.status_code)
+        assert_error(reply, 403, "credential_scope_unsupported")
+    assert CaptureSession.objects.count() == sessions
+
+    add_second_factor(api.user)
+    assert_served(api, occurrence_id, handle)
+
+
+def test_the_second_factor_grace_period_is_served(api):
+    occurrence_id, handle = readable_occurrence(api)
+    require_second_factor(api, days_ago=1, grace_days=7)
+    assert_served(api, occurrence_id, handle)
+
+
+def key_bootstrap(a, api_key):
+    body = {
+        "schema_versions": [1],
+        "project_name": a.project.name,
+        "project_type": a.project.trace_type,
+        "capture_session_id": str(uuid.uuid4()),
+        "correlation_nonce": str(uuid.uuid4()),
+    }
+    headers = {
+        "HTTP_X_API_KEY": api_key.api_key,
+        "HTTP_X_SECRET_KEY": api_key.secret_key,
+    }
+    return post(a, "/tracer/v1/attachment-sessions", body, {**headers, **key("bs")})
+
+
+def organization_key(a, key_type, **fields):
+    return OrgApiKey.no_workspace_objects.create(
+        name=f"Synthetic {key_type} key",
+        type=key_type,
+        organization_id=a.scope.organization_id,
+        workspace_id=a.scope.workspace_id,
+        api_key=uuid.uuid4().hex,
+        secret_key=uuid.uuid4().hex,
+        **fields,
+    )
+
+
+def test_a_personal_key_follows_its_users_second_factor(api):
+    personal = organization_key(api, "user", user=api.user)
+    ok(key_bootstrap(api, personal), 200, "BootstrapResponse")
+    require_second_factor(api)
+    assert_error(key_bootstrap(api, personal), 403, "credential_scope_unsupported")
+    add_second_factor(api.user)
+    ok(key_bootstrap(api, personal), 200, "BootstrapResponse")
+
+
+def test_machine_keys_need_no_second_factor(api):
+    require_second_factor(api)
+    ok(key_bootstrap(api, organization_key(api, "system")), 200, "BootstrapResponse")
+    ingest = organization_key(api, "ingest", simulation_agent_id=uuid.uuid4())
+    AttachmentWriteGrant.objects.create(
+        scope=api.scope,
+        api_key=ingest,
+        granted_by=api.user,
+        enabled=True,
+        expires_at=timezone.now() + timedelta(minutes=5),
+    )
+    ok(key_bootstrap(api, ingest), 200, "BootstrapResponse")
+
+
+@pytest.mark.usefixtures("waitlist_on")
+def test_a_waitlisted_organization_is_refused_on_every_route(api):
+    occurrence_id, handle = readable_occurrence(api)
+    system = organization_key(api, "system")
+    assert_served(api, occurrence_id, handle)
+    ok(key_bootstrap(api, system), 200, "BootstrapResponse")
+
+    Organization.objects.filter(pk=api.project.organization_id).update(
+        waitlist_gated=True
+    )
+    for route, reply in person_routes(api, occurrence_id, handle).items():
+        assert reply.status_code == 403, (route, reply.status_code)
+        assert_error(reply, 403, "credential_scope_unsupported")
+    assert_error(key_bootstrap(api, system), 403, "credential_scope_unsupported")
+    # Refused before a project or scope row is created.
+    name = f"waitlisted-{uuid.uuid4().hex[:6]}"
+    assert_error(bootstrap(api, project_name=name)[0], 403)
+    assert not Project.no_workspace_objects.filter(name=name).exists()
+
+
+@pytest.mark.usefixtures("waitlist_on")
+@pytest.mark.parametrize("rule", ["second factor", "waitlist"])
+def test_a_project_stays_unknown_to_everyone_outside_its_organization(api, rule):
+    if rule == "second factor":
+        require_second_factor(api)
+    else:
+        Organization.objects.filter(pk=api.project.organization_id).update(
+            waitlist_gated=True
+        )
+    signed_in = auth(other_tenant().token)
+    for project_id in (api.project.id, uuid.uuid4()):
+        root = f"/tracer/v1/projects/{project_id}/attachments"
+        assert_error(
+            api.client.get(f"{root}/occurrences", {"trace_id": TRACE}, **signed_in),
+            404,
+            "not_found",
+        )
+        assert_error(
+            post(api, f"{root}/uploads", {}, {**signed_in, **key("up")}),
+            404,
+            "not_found",
+        )

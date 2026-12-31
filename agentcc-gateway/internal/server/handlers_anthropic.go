@@ -351,7 +351,7 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	// The per-call cost limit, fitted as chat fits it, on the priced route and
 	// before the pipeline holds credits or any attempt is made.
-	h.noteTarget(rc, provider)
+	h.tellsTools(rc)
 	if refusal := h.messagesCallCap(ctx, r, rc, body, orgCfg, false); refusal != nil {
 		writeAnthropicErrorFromError(w, h.routeRefusal(ctx, rc, refusal))
 		return
@@ -368,7 +368,8 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
-	// Routing reserves an estimate on a connected account; a count uses none of it.
+	// A connected account with a limit is selected with an open reservation. A count
+	// records no use, so it is dropped here.
 	defer h.releaseAccountPoolReservation(rc)
 
 	rc.RequestID = models.GetRequestID(r.Context())
@@ -913,8 +914,8 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 
 	// Without this the stream would be priced at zero and logged as such.
 	var usage anthropicfmt.StreamUsageScanner
-	// The output its content_block_delta events relayed, which prices a
-	// stream cut before message_delta reported its output_tokens.
+	// The output its content_block_delta events relayed since the last
+	// message_delta that reported output_tokens. It is estimated.
 	output := responsesStreamOutput{blocks: true}
 	// The text the stream sends, for an output check that reads the answer.
 	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newAnthropicEvents)
@@ -998,15 +999,18 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(flushes.Before(stream))
+	events := streaming.NewEventReader(flushes.Before(stream)).CutShort()
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()
 		if !keepsAlive(ev) {
 			models.StreamStarted(ctx)
 		}
-		usage.Write(ev.Raw)
-		output.event(ev)
+		if usage.Write(ev.Raw) {
+			output.chars = 0
+		} else {
+			output.event(ev)
+		}
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// event, it would hide that event from the client's parser.
@@ -1144,19 +1148,28 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 // before message_delta has only message_start's placeholder output_tokens,
 // so when it relayed outputChars of content_block_delta output its output is
 // estimated from them, at about 4 characters a token, and the request is
-// marked usage_estimated; its input stays message_start's.
+// marked usage_estimated; its input stays message_start's. The estimate of
+// output that came after message_delta is added to its output_tokens.
 func applyAnthropicStreamUsage(rc *models.RequestContext, usage *anthropicfmt.StreamUsageScanner, outputChars int) {
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
 	metered := usage.UsageEvidence()
-	if outputChars > 0 && (metered == nil || !usage.Finished()) {
+	if outputChars > 0 && usage.Finished() {
+		metered = billing.AddLaterOutput(metered, outputChars)
+		rc.Metadata["usage_estimated"] = "true"
+	} else if outputChars > 0 {
 		var prompt *int
 		if metered.HasPromptTokens() {
 			prompt = &metered.PromptTokens
 		}
 		completion := (outputChars + 3) / 4
+		stated := metered
 		metered = models.NewUsage(prompt, &completion)
+		if stated != nil { // the cache has its own prices
+			metered.PromptDetails, metered.CacheCreation = stated.PromptDetails, stated.CacheCreation
+			metered.MergeDetails()
+		}
 		metered.Estimated = true
 		metered.ServiceTier = usage.ServiceTier()
 		rc.Metadata["usage_estimated"] = "true"

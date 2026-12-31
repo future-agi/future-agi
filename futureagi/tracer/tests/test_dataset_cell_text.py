@@ -20,14 +20,18 @@ pytestmark = [pytest.mark.unit]
     ],
 )
 def test_any_language_is_stored_as_it_was_written(value):
-    stored = _serialize_cell_value(value, data_type="json", field_name="input")
+    stored = _serialize_cell_value(
+        value, data_type="json", field_name="input", json_text=True
+    )
 
     assert "\\u" not in stored
     assert json.loads(stored) == value
 
 
 def test_half_a_character_is_stored_as_its_code():
-    stored = _serialize_cell_value("语\ud83d", data_type="json", field_name="input")
+    stored = _serialize_cell_value(
+        "语\ud83d", data_type="json", field_name="input", json_text=True
+    )
     assert stored.encode("utf-8") and json.loads(stored) == "语\ud83d"
 
 

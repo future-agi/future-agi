@@ -304,6 +304,8 @@ export default function useIntegrationOAuthWindow({
   useEffect(() => {
     if (status !== "waiting" && status !== "closed") return undefined;
     const timer = setInterval(() => {
+      // No token: the outcome arrived and is about to render, so keep it.
+      if (!token.current) return;
       const stored = readOutcome(token.current);
       if (stored && applyOutcome(stored)) {
         clearInterval(timer);

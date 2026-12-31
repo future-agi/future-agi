@@ -48,6 +48,7 @@ from simulate.services.harness_agent_versions import (
     withhold_recorded_source_keys,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import CallersCreditUnitMixin
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
@@ -461,7 +462,9 @@ class ActivateAgentVersionView(RefusesSupportWritesMixin, APIView):
             return unexpected_error_response(AgentOperation.ACTIVATE_VERSION, e)
 
 
-class RestoreAgentVersionView(RefusesSupportWritesMixin, APIView):
+class RestoreAgentVersionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to restore an agent definition from a specific version.
     """

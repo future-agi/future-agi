@@ -22,7 +22,7 @@ import PropTypes from "prop-types";
 import { useForm, useWatch } from "react-hook-form";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
-import { customModelValidation } from "./validation";
+import { customModelValidation, readCredentialText } from "./validation";
 import { trackEvent, Events } from "src/utils/Mixpanel";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ConfigureCustomModel from "./ConfigureCustomModel";
@@ -225,6 +225,7 @@ const AddCustomModalForm = ({
     onSuccess: (data) => {
       const message = data?.data?.message;
       queryClient.invalidateQueries({ queryKey: ["customModals"] });
+      queryClient.invalidateQueries({ queryKey: ["model-list"] });
       enqueueSnackbar(
         message || `Model has been ${edit ? "updated" : "added"}`,
         { variant: "success" },
@@ -245,8 +246,7 @@ const AddCustomModalForm = ({
           configJson.headers[element.key.trim()] = element.value.trim();
         }
       });
-      configJson.api_base =
-        data.apiBase || configJson.headers.api_base || "";
+      configJson.api_base = data.apiBase || configJson.headers.api_base || "";
       configJson.custom_provider = true;
       delete data.apiBase;
     }
@@ -270,14 +270,7 @@ const AddCustomModalForm = ({
       data.modelProvider === MODEL_PROVIDERS.SAGEMAKER
     ) {
       if (currentTab === TABS.JSON && data[FIELD_NAMES.AWS_CREDENTIALS_JSON]) {
-        try {
-          configJson =
-            typeof data[FIELD_NAMES.AWS_CREDENTIALS_JSON] === "string"
-              ? JSON.parse(data[FIELD_NAMES.AWS_CREDENTIALS_JSON])
-              : data[FIELD_NAMES.AWS_CREDENTIALS_JSON];
-        } catch (error) {
-          configJson = data[FIELD_NAMES.AWS_CREDENTIALS_JSON];
-        }
+        configJson = readCredentialText(data[FIELD_NAMES.AWS_CREDENTIALS_JSON]);
       } else {
         configJson.aws_access_key_id = data.awsAccessKeyId;
         configJson.aws_secret_access_key = data.awsSecretAccessKey;
@@ -290,14 +283,9 @@ const AddCustomModalForm = ({
         currentTab === TABS.JSON &&
         data[FIELD_NAMES.AZURE_CREDENTIALS_JSON]
       ) {
-        try {
-          configJson =
-            typeof data[FIELD_NAMES.AZURE_CREDENTIALS_JSON] === "string"
-              ? JSON.parse(data[FIELD_NAMES.AZURE_CREDENTIALS_JSON])
-              : data[FIELD_NAMES.AZURE_CREDENTIALS_JSON];
-        } catch (error) {
-          configJson = data[FIELD_NAMES.AZURE_CREDENTIALS_JSON];
-        }
+        configJson = readCredentialText(
+          data[FIELD_NAMES.AZURE_CREDENTIALS_JSON],
+        );
       } else {
         configJson.api_base = data.azureApiBase;
         if (data.azureApiVersion) {
@@ -313,14 +301,10 @@ const AddCustomModalForm = ({
         currentTab === TABS.JSON &&
         data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON]
       ) {
-        try {
-          configJson =
-            typeof data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON] === "string"
-              ? JSON.parse(data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON])
-              : data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON];
-        } catch (error) {
-          configJson = { key: data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON] };
-        }
+        configJson = readCredentialText(
+          data[FIELD_NAMES.OPENAI_CREDENTIALS_JSON],
+          { plainKey: true },
+        );
       } else {
         configJson.key = data.key;
         configJson.api_base = data.apiBaseUrl;
@@ -1052,7 +1036,9 @@ const AddCustomModal = ({ open, onClose, onRefresh, data, edit }) => {
     >
       <Box sx={drawerBoxStyles}>
         <AddCustomModalForm
-          onClose={onClose}
+          // After a save too: the next model starts from an empty form, not
+          // from the last one's name and key.
+          onClose={resetFormAndClose}
           handleClose={handleClose}
           onRefresh={onRefresh}
           edit={edit}

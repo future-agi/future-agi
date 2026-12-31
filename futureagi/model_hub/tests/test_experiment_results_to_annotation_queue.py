@@ -361,6 +361,53 @@ def test_add_experiment_row_via_example_id_enriches_from_db():
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"input": {"q": "mine"}, "scores": {"mine": 0.5}, "batch": "7"},
+        {"output": "mine", "run_id": "nightly-7", "experiment_id": "mine"},
+        {"example_id": "row-7", "input": "mine", "output": "mine"},
+        {"example_id": str(uuid.uuid4()), "output": "mine", "run_id": None},
+    ],
+)
+@pytest.mark.parametrize("has_run", [True, False])
+def test_callers_own_metadata_is_stored_as_sent(metadata, has_run):
+    """Metadata that names no recorded experiment result keeps the caller's
+    values, on a row with a recorded run and on one without."""
+    fx = _make_scored_experiment_fixture("OwnMetadata")
+    if not has_run:
+        ExperimentRunItem.no_workspace_objects.filter(pk=fx["run_item"].pk).delete()
+    queue = AnnotationQueue.objects.create(
+        name="Own Metadata Queue",
+        organization=fx["org"],
+        workspace=fx["workspace"],
+        created_by=fx["user"],
+    )
+
+    add_resp = fx["client"].post(
+        f"/model-hub/annotation-queues/{queue.id}/items/add-items/",
+        {
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": str(fx["row"].id),
+                    "metadata": metadata,
+                }
+            ]
+        },
+        format="json",
+    )
+
+    assert add_resp.status_code == status.HTTP_200_OK, add_resp.data
+    qitem = QueueItem.objects.get(
+        queue=queue, dataset_row_id=fx["row"].id, deleted=False
+    )
+    assert qitem.metadata == metadata
+    assert "experiment_result" not in resolve_source_preview(qitem)
+    assert "experiment_result" not in resolve_source_content(qitem)
+
+
+@pytest.mark.django_db
 def test_plain_dataset_row_add_does_not_mark_experiment_result():
     """Plain dataset_row items without experiment metadata stay standard dataset rows."""
     fx = _make_scored_experiment_fixture("PlainRow")

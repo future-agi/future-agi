@@ -778,6 +778,7 @@ class TestExclusions:
         _make_eval_log(t, updated_at=later - timedelta(minutes=1))
         fresh = check_and_notify_blocked_continuous_evals(now=later)
         assert fresh["emails_sent"] == 1
+        assert "1 blocked" in configured_email[0].alternatives[0][0]
 
     def test_skips_when_email_not_configured(self, settings):
         settings.EVAL_BLOCK_EMAILS_ENABLED = True

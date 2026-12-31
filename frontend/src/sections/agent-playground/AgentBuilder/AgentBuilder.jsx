@@ -89,10 +89,12 @@ export default function AgentBuilder() {
   const versionQuery = useGetVersionDetail(graphId, versionId, {
     staleTime: Infinity,
     meta: { errorHandled: true },
+    refetchOnMount: "always",
   });
   const {
     data: versionData,
     isLoading: isVersionLoading,
+    isFetching: isVersionFetching,
     refetch: refetchVersion,
   } = versionQuery;
   const versionLoad = useLoadError(versionQuery);
@@ -129,6 +131,15 @@ export default function AgentBuilder() {
       }
     }
   }, [versionData, loadVersion, updateVersion]);
+
+  // The answer of the read made on opening replaces every step, so no step can
+  // be opened or added before it. Later reads (a new draft, a save) and a
+  // failed one do not close the canvas again.
+  const [isOpened, setIsOpened] = useState(false);
+  useEffect(() => {
+    if (!isVersionFetching) setIsOpened(true);
+  }, [isVersionFetching]);
+  const isOpening = isVersionLoading || !isOpened;
 
   const {
     showOutput,
@@ -275,7 +286,7 @@ export default function AgentBuilder() {
         />
       );
     }
-    if (isVersionLoading || !showGraph) {
+    if (isOpening || !showGraph) {
       return (
         <Box
           sx={{
@@ -329,7 +340,7 @@ export default function AgentBuilder() {
             disabled={
               isLoadingTemplate ||
               isRunning ||
-              isVersionLoading ||
+              isOpening ||
               hasVersionLoadError ||
               hasMissingVersion ||
               isReadOnly

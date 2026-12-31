@@ -6,8 +6,9 @@ import { useWorkspaceFromList } from "src/api/workspaces/list";
 import { ROLES } from "src/utils/rolePermissionMapping";
 import { IntegrationsScopeContext } from "./scope";
 
-// Workspace levels (futureagi/tfc/constants/levels.py): Admin 8.
+// Workspace levels (futureagi/tfc/constants/levels.py): Admin 8, Member 3.
 const WORKSPACE_ADMIN_LEVEL = 8;
+const WORKSPACE_MEMBER_LEVEL = 3;
 
 // Scopes the integrations pages under it to the workspace in the URL
 // (scope.js). Its integrations are managed, as the API decides for the
@@ -23,9 +24,14 @@ export default function IntegrationsWorkspaceScope({ children }) {
   });
   const canManage =
     orgAdmin || (workspace?.user_ws_level ?? 0) >= WORKSPACE_ADMIN_LEVEL;
+  // Until the workspace is known, nothing says the user may not write in it.
+  const canWrite =
+    orgAdmin ||
+    !workspace ||
+    (workspace.user_ws_level ?? 0) >= WORKSPACE_MEMBER_LEVEL;
   const scope = useMemo(
-    () => ({ workspaceId, canManage }),
-    [workspaceId, canManage],
+    () => ({ workspaceId, canManage, canWrite }),
+    [workspaceId, canManage, canWrite],
   );
   return (
     <IntegrationsScopeContext.Provider value={scope}>

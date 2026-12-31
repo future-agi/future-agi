@@ -53,7 +53,7 @@ class TestHelmKubeconformSchemaPins(unittest.TestCase):
         i = 0
         while i < len(lines):
             stripped = lines[i].strip()
-            if stripped.startswith('"$kubeconform"'):
+            if stripped.startswith("check_schemas -"):
                 cmd = stripped
                 while cmd.endswith("\\") and i + 1 < len(lines):
                     i += 1

@@ -10,6 +10,7 @@ itself and so its own lookup is the cost the amount came from.
 """
 
 import importlib
+from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
@@ -17,6 +18,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from agentic_eval.core_evals.fi_utils.token_count_helper import calculate_total_cost
+from agentic_eval.core_evals.run_prompt import model_pricing
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.tests.test_unknown_model_cost_billing import (
@@ -263,6 +265,28 @@ def test_a_composite_child_with_an_unknown_cost_on_a_priced_model_is_not_flagged
     assert event.properties["reported_llm_cost_usd"] == "0"
     assert event.properties["raw_cost_usd"] == str(raw_cost)
     assert event.amount == pytest.approx(float(raw_cost) * 100)
+
+
+@pytest.mark.parametrize(("held", "expected"), [(True, 0.75), (False, 1.5)])
+def test_a_composite_child_is_priced_from_its_tokens_at_the_held_price(
+    run_event, settings, monkeypatch, held, expected
+):
+    """Gemini 3.7 Flash costs twice as much from 1 January 2027;
+    PLATFORM_AI_PRICES_AT keeps the price of the evaluation."""
+    settings.PLATFORM_AI_PRICES_AT = (
+        datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC) if held else None
+    )
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+    )
+    event = run_event(
+        source="composite_eval",
+        cost={"total_cost": 0},
+        token_usage={"prompt_tokens": 1_000_000, "completion_tokens": 0},
+        model="gemini/gemini-3.7-flash",
+    )
+    assert event.properties["llm_cost_usd"] == str(expected)
+    assert event.amount == pytest.approx((expected + PER_RUN_FEE) * 100)
 
 
 # --- the cost the amount came from, when the lookup cannot answer -----------

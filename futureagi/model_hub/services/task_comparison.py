@@ -11,6 +11,7 @@ from model_hub.services.results_catalog import (
     metric_definitions,
     scoped_dataset,
 )
+from model_hub.services.results_grid import attach_reasons
 from model_hub.services.results_selection import select_results
 from model_hub.services.task_legacy import example_row_id, is_legacy, legacy_lane
 from model_hub.services.task_sessions import row_session_source, session_lane
@@ -116,6 +117,8 @@ def task_compare(request, dataset_id, query):
                 for d in definitions
             }
         )
+        if found:
+            attach_reasons(selected, [found])
         trials = found["results"][rid]["trials_detail"] if found else []
         picked = query["trials"].get(rid, trials[0]["trial_number"] if trials else 1)
         if rid in query["trials"] and picked not in [t["trial_number"] for t in trials]:
@@ -136,6 +139,9 @@ def task_compare(request, dataset_id, query):
         for position, t in enumerate(trials):
             item = selected.items.get((rid, row_id, t["trial_number"]))
             payload = trial_payload(t, item)
+            for check in payload["checks"]:
+                # The key is the evaluator's id; the page shows its name.
+                check["name"] = checks.get(check["key"], {}).get("name")
             # The page opens a failing lane on its first failed or errored try.
             outcome = payload.get("carried_outcome", payload["outcome"])
             order = (

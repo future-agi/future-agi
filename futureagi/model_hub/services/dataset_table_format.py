@@ -11,6 +11,19 @@ from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.serializers.contracts import DATASET_COLUMN_ROLES
 
 
+def stored_column_role(source, display_config):
+    """A data column's stored role, or None.
+
+    Written by edit_dataset_behavior and add_static_column. A column that was
+    never marked and one marked "none" both read as None, and so does every
+    generated column.
+    """
+    role = display_config.get("role") if isinstance(display_config, dict) else None
+    if source != SourceChoices.OTHERS.value or role not in DATASET_COLUMN_ROLES:
+        return None
+    return role
+
+
 def format_table_column(
     column,
     existing_column_config,
@@ -57,14 +70,7 @@ def format_table_column(
         "reason_column": reason_column_flag,
         "is_numeric_eval": is_numeric_eval,
         "is_numeric_eval_percentage": is_numeric_eval_percentage,
-        # A user column's stored role (edit_dataset_behavior,
-        # add_static_column); generated columns carry none.
-        "role": (
-            column_display_config.get("role")
-            if column.source == SourceChoices.OTHERS.value
-            and column_display_config.get("role") in DATASET_COLUMN_ROLES
-            else None
-        ),
+        "role": stored_column_role(column.source, column_display_config),
     }
     return result
 

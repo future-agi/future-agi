@@ -25,6 +25,7 @@ export const workspaceMembersPath = (workspaceId) =>
 const workspaceRoleFor = (level) => {
   if (level >= 8) return "workspace_admin";
   if (level >= 3) return "workspace_member";
+  if (level >= 2) return "workspace_operator";
   if (level >= 1) return "workspace_viewer";
   return null;
 };

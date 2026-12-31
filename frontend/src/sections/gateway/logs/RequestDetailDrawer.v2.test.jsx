@@ -360,10 +360,13 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     expect(constraints).toHaveTextContent("Route hint cost");
     expect(constraints).toHaveTextContent("Data policy zdr");
     expect(constraints).toHaveTextContent("Provider openrouter");
-    // Routing policies have no page on this console (Policies is hidden),
-    // so a request names no policy version or variant.
+    // Routing policies have no page on this console (Policies is hidden), so
+    // a request names no policy version; its variant reads as the filter's.
     expect(within(auto).queryByText("Policy")).toBeNull();
-    expect(screen.queryByText(/v12|candidate/)).toBeNull();
+    expect(screen.queryByText(/v12/)).toBeNull();
+    expect(
+      within(auto).getByText("Policy variant").parentElement,
+    ).toHaveTextContent("Candidate");
     expect(
       within(auto).getByText("Catalog snapshot").parentElement,
     ).not.toHaveTextContent("snap-42");
@@ -398,7 +401,10 @@ describe("RequestDetailDrawer, request explorer v2", () => {
     expect(screen.queryByRole("heading", { name: "Auto routing" })).toBeNull();
     const routing = section("Routing");
     expect(within(routing).queryByText("Policy")).toBeNull();
-    expect(screen.queryByText(/\(stable\)|\(candidate\)/)).toBeNull();
+    expect(screen.queryByText(/\(stable\)|\(candidate\)|v12/)).toBeNull();
+    expect(
+      within(routing).getByText("Policy variant").parentElement,
+    ).toHaveTextContent("Candidate");
     expect(
       within(routing).getByText("Catalog snapshot").parentElement,
     ).not.toHaveTextContent("snap-42");

@@ -194,6 +194,8 @@ kubectl -n "$ns" get "job/$release-bootstrap" -o jsonpath='{.status.succeeded}' 
 kubectl -n "$ns" logs "job/$release-bootstrap" | grep -F "first admin $admin_email already exists: left unchanged" >/dev/null ||
   fail "the pre-upgrade bootstrap job did not leave the first admin as it was"
 kubectl -n "$ns" rollout status "deploy/$release-backend" --timeout=5m
+kubectl -n "$ns" logs "job/$release-post-upgrade" | grep -F "Every pod runs this release." >/dev/null ||
+  fail "the post-upgrade job did not see the rollout finish before it encrypted the API keys"
 helm test "$release" --namespace "$ns" --timeout 5m
 
 say "a receiver cannot take the saved admin port: no new revision or Pod"

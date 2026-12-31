@@ -522,6 +522,11 @@ The service principal's two-statement concurrency ceiling is global, not per
 organization. Exhausted bounded startup retries report service busy; retry later.
 Scans that have already started are never retried automatically.
 
+An ordinary backend process refuses the commands in the rest of this section. Run
+each as a one-off process with ``SERVICE_TYPE=bootstrap``,
+``STARTUP_DB_MUTATION_MODE=operator`` and ``NO_STARTUP_DB_MUTATIONS=false`` in its
+environment.
+
 Before rolling back SQL code or workers, pause both schedules by exact id::
 
   python manage.py register_temporal_schedules --pause sql-workbench-result-retention

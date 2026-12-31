@@ -206,6 +206,37 @@ func TestSyncFromList_UnlistedKeyDropsItsVersion(t *testing.T) {
 	}
 }
 
+// The expiry of a key created here can be changed afterwards: a versioned row
+// carries what the control plane stores, so a later expiry, or none, applies.
+func TestSyncFromList_VersionedRowSetsTheExpiryOfACreatedKey(t *testing.T) {
+	ks := NewKeyStore(config.AuthConfig{})
+	created := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	key, raw := ks.CreateExpiring("k", "", nil, nil, nil, "off", &created)
+	row := func(version int64, expires *time.Time) SyncedKey {
+		return SyncedKey{ID: key.ID, KeyHash: HashKey(raw), Name: "k", Version: version, ExpiresAt: expires}
+	}
+	held := func() *time.Time { return ks.Snapshot(ks.Get(key.ID)).ExpiresAt }
+
+	ks.syncFromList([]SyncedKey{row(1, &created)}, time.Now())
+	if got := held(); got == nil || !got.Equal(created) {
+		t.Fatalf("after the first list ExpiresAt = %v, want %v", got, created)
+	}
+	later := created.Add(24 * time.Hour)
+	ks.syncFromList([]SyncedKey{row(2, &later)}, time.Now())
+	if got := held(); got == nil || !got.Equal(later) {
+		t.Fatalf("after a later expiry was saved ExpiresAt = %v, want %v", got, later)
+	}
+	ks.syncFromList([]SyncedKey{row(3, nil)}, time.Now())
+	if got := held(); got != nil {
+		t.Fatalf("after the expiry was removed ExpiresAt = %v, want none", got)
+	}
+	past := time.Now().Add(-time.Minute)
+	ks.syncFromList([]SyncedKey{row(4, &past)}, time.Now())
+	if ks.Authenticate(raw) != nil {
+		t.Fatal("a key whose saved expiry has passed still authenticates")
+	}
+}
+
 // expires_at and ttl_seconds are free names for a customer's own tags: only on
 // an ephemeral key (ephemeral=true) do they set its expiry.
 func TestCreate_TagsNamedLikeAnExpirySetNone(t *testing.T) {

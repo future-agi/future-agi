@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.utils.api_contracts import read_only_post, validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.bulk_export import BulkExportJob
@@ -38,9 +39,11 @@ from tracer.services.bulk_export_topic import (
     resolve_topic_filter_within_cap,
     topic_too_large_message,
 )
-from tracer.services.export_destination import (
-    ExportConfigurationError,
+from tracer.services.export_destination import ExportConfigurationError
+from tracer.services.export_storage import (
+    EXPORT_STORAGE_UNAVAILABLE_CODE,
     get_export_destination,
+    private_export_storage_refusal,
 )
 from tracer.services.private_boundary_log import PrivateBoundaryLogger
 from tracer.tasks.bulk_export import process_bulk_export
@@ -159,6 +162,14 @@ def _check_topic(request, project, data):
 
 def _start_export(request, project, data, *, is_retry=False):
     """Queue the caller's one-off export under the shared concurrency cap."""
+    # Refused before a job exists: the job would read every row first and
+    # only then find that it has nowhere to store the file.
+    refusal = private_export_storage_refusal()
+    if refusal is not None:
+        return Response(
+            build_error_envelope(refusal, code=EXPORT_STORAGE_UNAVAILABLE_CODE),
+            status=400,
+        )
     _check_topic(request, project, data)
     options = {name: data[name] for name in EXPORT_OPTIONS}
     with transaction.atomic():

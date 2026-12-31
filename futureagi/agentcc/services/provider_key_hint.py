@@ -8,15 +8,23 @@ characters. It is never a hash or fingerprint of the key.
 It is stored under one reserved key inside the credential row's existing
 ``extra_config`` JSON column (no new column). Every reader of that column
 either projects an allowlist of settings (the public projection, the config
-push) or strips the reserved key here, and every writer drops a client-supplied
-value, so the hint cannot be set or spoofed through ``extra_config``.
+push) or strips the reserved key here, and every writer drops or refuses a
+client-supplied value, so the hint cannot be set or spoofed through
+``extra_config``.
+
+The reserved key is itself a secret name (``is_secret_name``), so a reader that
+knows nothing of the hint and only masks secret names, such as an earlier
+release running beside this one, masks it too.
 """
 
 from datetime import UTC, datetime
 
 from tfc.constants.levels import Level
 
-KEY_HINT_FIELD = "_key_hint"
+KEY_HINT_FIELD = "_api_key_hint"
+# Also stripped: the first name of the reserved key, which is no secret name. A
+# hint a row still holds under it is never read; the next key save replaces it.
+KEY_HINT_FIELDS = frozenset({KEY_HINT_FIELD, "_key_hint"})
 MIN_HINT_KEY_LENGTH = 20
 HINT_TAIL = 4
 
@@ -75,7 +83,7 @@ def strip_key_hint(extra_config):
     returned unchanged)."""
     if not isinstance(extra_config, dict):
         return extra_config
-    return {k: v for k, v in extra_config.items() if k != KEY_HINT_FIELD}
+    return {k: v for k, v in extra_config.items() if k not in KEY_HINT_FIELDS}
 
 
 def with_key_hint(extra_config, hint):

@@ -28,6 +28,23 @@ export function sanitizeNodePosition(position, fallback = {}) {
 }
 
 /**
+ * The ports of a code step as they were read, inputs included: its author named
+ * them, and the server neither derives them nor stores them anywhere else.
+ */
+function codeStepPorts(ports) {
+  return (ports || []).map((port) => ({
+    id: port.id,
+    key: port.key,
+    display_name: port.display_name,
+    direction: port.direction,
+    data_schema: port.data_schema || {},
+    required: port.required ?? true,
+    default_value: port.default_value ?? null,
+    metadata: port.metadata || {},
+  }));
+}
+
+/**
  * Build the POST payload for creating a new version.
  * Nodes carry their frontend-generated UUID as `id`,
  * and node_connections reference nodes via source_node_id / target_node_id.
@@ -59,6 +76,9 @@ export function buildVersionPayload(nodes = [], edges = [], options = {}) {
         ? override.buildSnapshotFields(node)
         : buildGenericSnapshotFields(node),
     );
+    if (node.type === NODE_TYPES.CODE_EXECUTION) {
+      apiNode.ports = codeStepPorts(node.data?.ports);
+    }
 
     return apiNode;
   });
@@ -141,6 +161,9 @@ export function parseVersionResponse(apiData) {
         ...(override
           ? override.parseNodeData(node)
           : parseGenericNodeData(node)),
+        ...(nodeType === NODE_TYPES.CODE_EXECUTION && {
+          ports: codeStepPorts(node.ports),
+        }),
       },
     };
   });

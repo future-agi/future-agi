@@ -1,12 +1,27 @@
 """Shared create/edit webhook field validation."""
 
+import ipaddress
 import math
+from urllib.parse import urlsplit
 
 from rest_framework import serializers
 
 from tfc.utils.api_serializers import StrictInputSerializer
+from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
+
+
+def _names_an_address(url):
+    """Whether the host is an IP address or this machine, which needs no DNS."""
+    host = (urlsplit(url).hostname or "").rstrip(".").lower()
+    if host == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
 
 
 class WebhookURLField(serializers.URLField):
@@ -16,7 +31,11 @@ class WebhookURLField(serializers.URLField):
             try:
                 # Saving a task must never wait on destination DNS. Delivery
                 # resolves again under a deadline and pins a public address.
-                validate_webhook_url(value, resolve=False, https_only=True)
+                # A private address written out is refused here already, so it
+                # is not saved to fail unseen at every delivery.
+                validate_webhook_url(
+                    value, resolve=_names_an_address(value), https_only=True
+                )
             except SsrfBlocked as exc:
                 raise serializers.ValidationError(str(exc)) from None
         return value
@@ -25,7 +44,12 @@ class WebhookURLField(serializers.URLField):
 class WebhookConditionSerializer(StrictInputSerializer):
     eval_config_id = serializers.UUIDField()
     operator = serializers.ChoiceField(choices=["gt", "lt", "eq", "fail"])
-    value = serializers.JSONField(required=False, allow_null=True)
+    # A number, a boolean or text, by operator (``validate``).
+    value = JsonValueField(required=False, allow_null=True)
+
+    class Meta:
+        # Null clears the condition.
+        swagger_schema_fields = {"x-nullable": True}
 
     def validate(self, attrs):
         operator = attrs["operator"]
@@ -63,10 +87,23 @@ class WebhookConditionSerializer(StrictInputSerializer):
 
 
 def validate_task_webhook(attrs, instance=None):
+    # An edit that touches none of these cannot break the saved webhook.
+    if instance is not None and not attrs.keys() & {
+        "webhook_url",
+        "webhook_condition",
+        "evals",
+        "project",
+    }:
+        return
     condition = attrs.get(
         "webhook_condition", getattr(instance, "webhook_condition", None)
     )
     url = attrs.get("webhook_url", getattr(instance, "webhook_url", ""))
+    if url and attrs.get("row_type", getattr(instance, "row_type", "")) == "sessions":
+        # Delivery sends span and trace results only.
+        raise serializers.ValidationError(
+            {"webhook_url": "Results of session tasks are not sent to a webhook."}
+        )
     if url and not condition:
         raise serializers.ValidationError(
             {"webhook_condition": "A condition is required when a webhook URL is set."}
@@ -85,6 +122,10 @@ def validate_task_webhook(attrs, instance=None):
     ):
         raise serializers.ValidationError(
             {
-                "webhook_condition": "Choose an evaluation configured on this task in its project."
+                "webhook_condition": (
+                    "The result webhook reads an evaluation that is not on this "
+                    "task. Choose one of the task's evaluations, or clear the "
+                    "webhook."
+                )
             }
         )

@@ -600,6 +600,86 @@ def test_system_value_cursor_shares_one_deadline_across_adjacent_slices(monkeypa
     assert read.next_segment_end == NOW - FILTER_VALUE_CURSOR_INITIAL_SEGMENT
 
 
+class _VoiceWalk:
+    """Every slice holds ``values``; the end-of-walk probe finds ``older``."""
+
+    def __init__(self, *, older=None, values=()):
+        self.older = older
+        self.values = values
+        self.slices = []
+        self.probes = []
+
+    def execute_ch_query(self, query, params, **kwargs):
+        if "SELECT 1 AS found" not in query:
+            self.slices.append(params)
+            return SimpleNamespace(data=[{"val": value} for value in self.values])
+        self.probes.append((query, params, kwargs))
+        if isinstance(self.older, Exception):
+            raise self.older
+        return SimpleNamespace(data=[{"found": 1}] if self.older else [])
+
+    def page(self, metric_name="call_status"):
+        return read_span_system_filter_value_cursor_page(
+            self,
+            project_ids=[PROJECT_ID],
+            metric_name=metric_name,
+            page_size=10,
+            window_start=NOW - timedelta(days=400),
+            window_end=NOW,
+        )
+
+
+def test_voice_value_walk_ends_at_the_projects_own_oldest_call():
+    walk = _VoiceWalk(older=False)
+
+    page = walk.page()
+
+    assert page.values == ()
+    assert page.has_more is False
+    assert page.browse_status == "exhausted"
+    ((query, params, kwargs),) = walk.probes
+    assert "project_id IN %(project_ids)s" in query
+    assert "observation_type = 'conversation'" in query
+    assert "is_deleted" not in query and "FINAL" not in query
+    # The whole unread remainder, down to the table's floor.
+    assert params == {
+        "project_ids": (PROJECT_ID,),
+        "window_start": NOW - timedelta(days=400),
+        "window_end": walk.slices[-1]["window_start"],
+    }
+    assert kwargs["settings"]["max_result_rows"] == 1
+
+
+@pytest.mark.parametrize("older", [True, ReadDeadlineExceeded("slow probe")])
+def test_voice_value_walk_continues_unless_nothing_older_is_proven(older):
+    walk = _VoiceWalk(older=older)
+
+    page = walk.page()
+
+    assert len(walk.probes) == 1
+    assert page.has_more is True
+    assert page.browse_status == "continuation"
+    assert page.next_segment_end == walk.slices[-1]["window_start"]
+
+
+@pytest.mark.parametrize(
+    ("metric_name", "values"),
+    [
+        # A slice with values is followed by more of them more often than not.
+        ("call_status", ("ended",)),
+        # Only voice values name the kind of row that ends their walk.
+        ("status", ()),
+    ],
+)
+def test_voice_value_walk_asks_for_older_calls_only_after_an_empty_slice(
+    metric_name, values
+):
+    walk = _VoiceWalk(older=False, values=values)
+
+    assert walk.page(metric_name).has_more is True
+    assert walk.probes == []
+
+
 def test_system_value_cursor_inherits_elapsed_request_deadline(monkeypatch):
     clock = {"now": 100.0}
     monkeypatch.setattr(

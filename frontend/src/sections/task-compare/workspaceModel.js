@@ -289,7 +289,7 @@ export function pipTooltip(t) {
   if (!t) return "";
   const failed = (t.checks ?? []).find((c) => c.passed === false);
   const parts = [`Trial ${t.trial}`, trialWord(t)];
-  if (failed) parts.push(`${failed.key} ✕`);
+  if (failed) parts.push(`${failed.name ?? failed.key} ✕`);
   if (t.no_trace_reason && t.outcome !== "carried")
     parts.push(t.no_trace_reason);
   if (Number.isFinite(t.cost_usd) && t.outcome !== "infra")

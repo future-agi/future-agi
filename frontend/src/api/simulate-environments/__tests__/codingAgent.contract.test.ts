@@ -81,10 +81,12 @@ describe("coding-agent fixtures against the OpenAPI contract", () => {
     );
   });
 
-  it("caps an attempt's budget where the API caps budget_credits", () => {
-    expect(BUDGET_CREDITS_MAX).toBe(
-      simulateApiAgentFixRunsCreateBodyBudgetCreditsMax,
-    );
+  it("keeps the browser's dollar-unit cap within the API budget contract", () => {
+    // The browser sends X-FI-Credit-Unit: usd_1, so its 500-credit cap is
+    // enforced by the API. The generated OpenAPI maximum is 50,000 because it
+    // also accepts legacy callers that omit the header and send $0.01 credits.
+    expect(BUDGET_CREDITS_MAX).toBe(500);
+    expect(simulateApiAgentFixRunsCreateBodyBudgetCreditsMax).toBe(50000);
   });
 
   it("keeps the coding-agent setting typed and default-off on capabilities", () => {

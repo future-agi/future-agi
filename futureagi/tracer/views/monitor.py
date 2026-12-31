@@ -46,11 +46,10 @@ from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
     MONITOR_DELIVERY_CREDENTIAL_FIELDS,
-    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
-    UNSUPPORTED_ALERT_METRIC_TYPES,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
+    mask_delivery_credential,
 )
 from tracer.models.project import Project
 from tracer.permissions.metrics import MonitorWritePermission
@@ -76,12 +75,10 @@ from tracer.serializers.monitor import (
     UserAlertMonitorSerializer,
     UserAlertMonitorThresholdPreviewResponseSerializer,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.feedback_score_alerts import alert_labels, label_options
 from tracer.utils.helper import get_sort_query
 from tracer.utils.monitor import (
+    TOPIC_METRIC_TYPES,
     MonitorConfigError,
     check_monitor_limit,
     uses_choice_threshold,
@@ -176,6 +173,23 @@ def _monitor_list_status(monitor) -> str:
     if monitor.project_id is None:
         return "needs_project"
     return "triggered" if monitor.has_unresolved_logs else "healthy"
+
+
+def _unchanged_destinations(definition, original) -> dict[str, str]:
+    """The stored destination secrets a copy keeps: those ``definition`` leaves
+    out or repeats masked. An empty value means the copy does not send there.
+    The Dynatrace token only goes along to the address it was saved for."""
+    kept = {}
+    for field in MONITOR_DELIVERY_CREDENTIAL_FIELDS:
+        stored = getattr(original, field)
+        sent = definition.get(field)
+        if stored and (sent is None or sent == mask_delivery_credential(stored)):
+            kept[field] = stored
+    address = str(definition.get("dynatrace_environment_url") or "").strip()
+    stored_address = original.dynatrace_environment_url or ""
+    if address.rstrip("/") != stored_address.rstrip("/"):
+        kept.pop("dynatrace_api_token", None)
+    return kept
 
 
 class UserAlertMonitorView(
@@ -849,6 +863,8 @@ class UserAlertMonitorView(
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
+        # A copy is one more alert, so the plan's number of alerts counts here
+        # as it does for a new one.
         check_monitor_limit(org)
         try:
             monitor = self._base_monitor_queryset().get(
@@ -856,11 +872,6 @@ class UserAlertMonitorView(
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
-
-        if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
-            return self._gm.bad_request(
-                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
-            )
 
         new_name = data["name"]
         if (
@@ -953,15 +964,20 @@ class UserAlertMonitorView(
         new_name: str,
         duplicate_log: dict,
     ):
-        """Save an edited copy; masked or blank secrets resolve from ``source``."""
-        check_monitor_limit(org)
+        """Save an edited copy; a secret that is masked, blank or left out
+        resolves from ``source``."""
         payload = {
+            # The form shows no field for these two.
+            "anomaly_std_multiplier": source.anomaly_std_multiplier,
+            "anomaly_history_periods": source.anomaly_history_periods,
             **definition,
+            **_unchanged_destinations(definition, source),
             "name": new_name,
             "project": source.project_id,
             "organization": org.id,
             "workspace": source.workspace_id,
             "created_by": request.user.id,
+            "is_mute": False,
         }
         try:
             serializer = self.get_serializer(data=payload)
@@ -1014,8 +1030,22 @@ class UserAlertMonitorView(
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
-                    *UNSUPPORTED_ALERT_METRIC_TYPES,
+                    MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    # Added on a topic page, never from this list.
+                    *TOPIC_METRIC_TYPES,
                 }
+            ]
+            # A feedback score alert watches one label, so each label is an
+            # option of its own: its id is the alert's ``metric``.
+            label_choices = [
+                {
+                    "id": str(label.id),
+                    "name": label.name,
+                    "metric_type": MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    "output_type": label.type,
+                    "choices": label_options(label),
+                }
+                for label in alert_labels(project, org)
             ]
 
             eval_options = [
@@ -1037,7 +1067,9 @@ class UserAlertMonitorView(
                 )
             ]
 
-            return self._gm.success_response(system_options + eval_options)
+            return self._gm.success_response(
+                system_options + eval_options + label_choices
+            )
         except Exception as e:
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))
@@ -1095,8 +1127,6 @@ class UserAlertMonitorView(
                 "Monitor preview is temporarily unavailable. Please retry.",
                 code="monitor_preview_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            raise
         except Exception:  # noqa: BLE001 - request boundary; return sanitized 500
             logger.exception("monitor_threshold_preview_failed")
             return self._gm.internal_server_error_response("Failed to preview monitor")
@@ -1216,11 +1246,6 @@ class UserAlertMonitorView(
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # A monitor filter over trace content that cannot be answered
-            # exactly: the global handler answers the typed 503 (with
-            # Retry-After only when retrying can help), never a 500.
-            raise
         except Exception as e:
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
@@ -1306,9 +1331,6 @@ class UserAlertMonitorView(
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The same typed 503 as the preview graph.
-            raise
         except Exception as e:
             # CH/query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)

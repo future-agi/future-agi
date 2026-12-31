@@ -68,6 +68,32 @@ describe("a run from the API", () => {
     });
   });
 
+  it("does not leak float noise into a run's cost", () => {
+    expect(0.1 + 0.2).not.toBe(0.3);
+    expect(
+      runCost({ cost: 0.1 + 0.2, unpriced: 0, requests: 2 }),
+    ).toMatchObject({
+      text: "$0.30",
+      unknown: false,
+    });
+  });
+
+  it("reads a run with no agent, workflow or price without inventing one", () => {
+    const run = readRun({
+      ...RUN,
+      agent_id: null,
+      workflow: null,
+      steps: [],
+      models: [],
+      request_count: 1,
+      unpriced_request_count: 1,
+      total_cost: null,
+    });
+    expect(run.workflow).toBeNull();
+    expect(runAgentLabel(run)).toBe("");
+    expect(runCost(run, { cell: true }).unknown).toBe(true);
+  });
+
   it("names the group of the calls without a step or model", () => {
     const run = readRunSummary({
       ...RUN,

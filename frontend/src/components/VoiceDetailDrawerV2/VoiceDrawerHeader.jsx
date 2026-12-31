@@ -1,10 +1,11 @@
-import React, { useEffect, useCallback } from "react";
+import React, { useEffect, useCallback, useRef } from "react";
 import PropTypes from "prop-types";
 import { IconButton, Stack, Tooltip, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { takesArrowStep } from "src/utils/arrowStep";
 
 const VIEWER_SHARE_LOCK = "You don't have permission to share calls.";
 
@@ -84,14 +85,10 @@ const VoiceDrawerHeader = ({
   const shareAllowed = canShare ?? canEdit;
   // Keyboard: ArrowUp = previous call, ArrowDown = next call.
   // Arrows (not j/k) because TranscriptView owns j/k for turn-level nav inside a call.
+  const headerRef = useRef(null);
   const handleKeyDown = useCallback(
     (e) => {
-      if (
-        e.target.tagName === "INPUT" ||
-        e.target.tagName === "TEXTAREA" ||
-        e.target.isContentEditable
-      )
-        return;
+      if (!takesArrowStep(e, headerRef.current)) return;
 
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
@@ -121,6 +118,7 @@ const VoiceDrawerHeader = ({
 
   return (
     <Stack
+      ref={headerRef}
       direction="row"
       alignItems="center"
       justifyContent="space-between"
