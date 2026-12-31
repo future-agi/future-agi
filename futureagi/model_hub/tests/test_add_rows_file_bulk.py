@@ -50,6 +50,21 @@ def upload(client, dataset):
     )
 
 
+def test_empty_file_returns_clean_user_facing_error(auth_client, dataset):
+    response = auth_client.post(
+        "/model-hub/develops/add_rows_from_file/",
+        {
+            "dataset_id": str(dataset.pk),
+            "file": SimpleUploadedFile("empty.csv", b""),
+        },
+        format="multipart",
+    )
+
+    assert response.status_code == 400
+    assert response.data["message"] == "The submitted file is empty."
+    assert "file:" not in response.data["message"]
+
+
 def test_import_uses_batched_inserts(
     auth_client, dataset, django_assert_max_num_queries
 ):

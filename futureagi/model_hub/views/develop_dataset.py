@@ -401,7 +401,7 @@ from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
-from model_hub.utils.workspace_scope import request_organization
+from model_hub.utils.workspace_scope import request_organization, workspace_filter
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
@@ -1435,6 +1435,8 @@ class AddRowsFromFile(CreateAPIView):
 
             if not file:
                 return self._gm.bad_request(get_error_message("NO_FILE_UPLOADED"))
+            if file.size == 0:
+                return self._gm.bad_request("The submitted file is empty.")
 
             dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
             if not dataset:
@@ -6810,13 +6812,34 @@ class UpdateColumnNameView(APIView):
                 ):
                     run_prompter.save(update_fields=["run_prompt_config"])
 
-                # Update all prompt versions associated with this run prompter
-                prompt_template = run_prompter.prompt
-                if prompt_template:
-                    from model_hub.models.prompts import PromptVersion
+                # Update prompt versions when the run prompter carries a
+                # template reference. RunPrompter no longer has a ``prompt``
+                # foreign key, so support both legacy prompt-like objects and
+                # the template id stored in newer run prompt configurations.
+                prompt_template = getattr(run_prompter, "prompt", None)
+                prompt_template_id = getattr(run_prompter, "prompt_id", None)
+                if prompt_template_id is None and prompt_template is not None:
+                    prompt_template_id = getattr(prompt_template, "id", None)
+                if prompt_template_id is None:
+                    run_prompt_config = run_prompter.run_prompt_config or {}
+                    if isinstance(run_prompt_config, dict):
+                        prompt_template_id = run_prompt_config.get(
+                            "prompt_template_id"
+                        ) or run_prompt_config.get("prompt_id")
 
-                    prompt_versions = PromptVersion.objects.filter(
-                        prompt=prompt_template,
+                if prompt_template is not None or prompt_template_id is not None:
+                    prompt_versions = PromptVersion.no_workspace_objects.filter(
+                        workspace_filter(
+                            dataset.workspace,
+                            field_name="original_template__workspace",
+                        ),
+                        **(
+                            {"original_template": prompt_template}
+                            if prompt_template is not None
+                            else {"original_template_id": prompt_template_id}
+                        ),
+                        original_template__organization=dataset.organization,
+                        original_template__deleted=False,
                         deleted=False,
                     )
 
@@ -7790,8 +7813,17 @@ class UpdateColumnTypeView(APIView):
 
             elif new_data_type == DataTypeChoices.BOOLEAN.value:
                 regex_pattern = r"^(true|True|TRUE|1|yes|Yes|YES|Passed|Passed|PASSED|false|False|FALSE|0|no|No|NO|Failed|Failed|FAILED)$"
-                valid_cells = cells.filter(value__iregex=regex_pattern).all()[:100]
-                invalid_cells = cells.exclude(value__iregex=regex_pattern).all()
+                empty_values = Q(value__isnull=True) | Q(value__regex=r"^\s*$")
+                valid_cells = (
+                    cells.filter(value__iregex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()[:100]
+                )
+                invalid_cells = (
+                    cells.exclude(value__iregex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()
+                )
 
                 validation_result["valid_conversion_samples"] = {
                     cell.value: (
@@ -7801,39 +7833,51 @@ class UpdateColumnTypeView(APIView):
                     )
                     for cell in valid_cells
                 }
-                validation_result["invalid_count"] = cells.exclude(
-                    value__iregex=regex_pattern
-                ).count()
+                validation_result["invalid_count"] = invalid_cells.count()
                 validation_result["invalid_values"] = [
                     cell.value for cell in invalid_cells[:100]
                 ]
 
             elif new_data_type == DataTypeChoices.INTEGER.value:
                 regex_pattern = r"^\-?\d*\.?\d+$"
-                valid_cells = cells.filter(value__regex=regex_pattern).all()[:100]
-                invalid_cells = cells.exclude(value__regex=regex_pattern).all()
+                empty_values = Q(value__isnull=True) | Q(value__regex=r"^\s*$")
+                valid_cells = (
+                    cells.filter(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()[:100]
+                )
+                invalid_cells = (
+                    cells.exclude(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()
+                )
 
                 validation_result["valid_conversion_samples"] = {
                     cell.value: int(float(cell.value)) for cell in valid_cells
                 }
-                validation_result["invalid_count"] = cells.exclude(
-                    value__regex=regex_pattern
-                ).count()
+                validation_result["invalid_count"] = invalid_cells.count()
                 validation_result["invalid_values"] = [
                     cell.value for cell in invalid_cells[:100]
                 ]
 
             elif new_data_type == DataTypeChoices.FLOAT.value:
                 regex_pattern = r"^\-?\d*\.?\d+$"
-                valid_cells = cells.filter(value__regex=regex_pattern).all()[:100]
-                invalid_cells = cells.exclude(value__regex=regex_pattern).all()
+                empty_values = Q(value__isnull=True) | Q(value__regex=r"^\s*$")
+                valid_cells = (
+                    cells.filter(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()[:100]
+                )
+                invalid_cells = (
+                    cells.exclude(value__regex=regex_pattern)
+                    .exclude(empty_values)
+                    .all()
+                )
 
                 validation_result["valid_conversion_samples"] = {
                     cell.value: float(cell.value) for cell in valid_cells
                 }
-                validation_result["invalid_count"] = cells.exclude(
-                    value__regex=regex_pattern
-                ).count()
+                validation_result["invalid_count"] = invalid_cells.count()
                 validation_result["invalid_values"] = [
                     cell.value for cell in invalid_cells[:100]
                 ]
@@ -7844,7 +7888,7 @@ class UpdateColumnTypeView(APIView):
                 invalid_count = 0
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
-                    if not cell.value:
+                    if cell.value is None or not str(cell.value).strip():
                         continue
 
                     dt = _parse_datetime_value(cell.value, allow_unix_timestamp=True)
@@ -7867,7 +7911,9 @@ class UpdateColumnTypeView(APIView):
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     try:
-                        if cell.value and cell.value.strip().startswith("["):
+                        if cell.value is None or not str(cell.value).strip():
+                            continue
+                        if str(cell.value).strip().startswith("["):
                             json_value = json.loads(cell.value)
                             if isinstance(json_value, list):
                                 valid_conversion_samples[cell.value] = json.dumps(
@@ -7894,7 +7940,9 @@ class UpdateColumnTypeView(APIView):
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     try:
-                        stripped = cell.value.strip() if cell.value else ""
+                        stripped = str(cell.value).strip() if cell.value else ""
+                        if not stripped:
+                            continue
                         if stripped.startswith(("{", "[")):
                             json_value = json.loads(stripped)
                             if isinstance(json_value, (dict, list)):
@@ -7925,9 +7973,10 @@ class UpdateColumnTypeView(APIView):
                 base64_pattern = r"^data:image\/[a-zA-Z]+;base64,"
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
-                    if cell.value and (
-                        re.match(url_pattern, cell.value)
-                        or re.match(base64_pattern, cell.value)
+                    if cell.value is None or not str(cell.value).strip():
+                        continue
+                    if re.match(url_pattern, cell.value) or re.match(
+                        base64_pattern, cell.value
                     ):
                         valid_conversion_samples[cell.value] = "Valid image URL/base64"
                     else:
@@ -8238,14 +8287,24 @@ class DatatypeConverter:
 
         return False
 
+    @staticmethod
+    def _is_blank_cell_value(value):
+        """Return whether a cell contains a blank or whitespace-only value."""
+        return value is None or (isinstance(value, str) and not value.strip())
+
+    @staticmethod
+    def _preserve_blank_cell_value(value):
+        """Preserve ``None`` and normalize empty or whitespace strings to ``""``."""
+        return None if value is None else ""
+
     def _convert_cell_to_text(self, cell):
         """Convert to text - always succeeds"""
         return cell.value, {}
 
     def _convert_cell_to_boolean(self, cell):
         """Convert to boolean — accept only explicit boolean representations."""
-        if cell.value is None or str(cell.value).strip() == "":
-            raise ValueError("Empty value cannot be converted to boolean")
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
 
         true_pattern = r"^(true|1|yes|passed)$"
         false_pattern = r"^(false|0|no|failed)$"
@@ -8261,6 +8320,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_integer(self, cell):
         """Convert to integer"""
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
         # Check for empty or default empty values (but not "false" - that's real data)
         if self._is_default_empty_value(cell.value, self.new_data_type):
             raise ValueError("Empty value cannot be converted to integer")
@@ -8273,6 +8334,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_float(self, cell):
         """Convert to float"""
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
         # Check for empty or default empty values (but not "false" - that's real data)
         if self._is_default_empty_value(cell.value, self.new_data_type):
             raise ValueError("Empty value cannot be converted to float")
@@ -8287,6 +8350,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_datetime(self, cell):
         """Convert to datetime"""
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
         # Check for empty or default empty values
         if self._is_default_empty_value(cell.value, self.new_data_type):
             raise ValueError("Empty value cannot be converted to datetime")
@@ -8299,8 +8364,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_array(self, cell):
         """Convert to array (JSON array)"""
-        if cell.value is None or str(cell.value).strip() == "":
-            raise ValueError("Empty value cannot be converted to array")
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
 
         try:
             cell_value = str(cell.value).strip()
@@ -8323,8 +8388,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_json(self, cell):
         """Convert to JSON (JSON object or array)"""
-        if cell.value is None or str(cell.value).strip() == "":
-            raise ValueError("Empty value cannot be converted to JSON")
+        if self._is_blank_cell_value(cell.value):
+            return self._preserve_blank_cell_value(cell.value), {}
 
         try:
             cell_value = str(cell.value).strip()
@@ -8367,6 +8432,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_image(self, cell):
         """Convert to image - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8400,6 +8467,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_images(self, cell):
         """Convert to images (multiple) - uploads each image to S3 and stores as JSON array"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8442,6 +8511,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_document(self, cell):
         """Convert to document - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8461,6 +8532,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_audio(self, cell):
         """Convert to audio - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if not cell.value:
             return None, {}
 
@@ -19043,6 +19116,7 @@ class CreateKnowledgeBaseView(APIView):
                 )
 
             target_kbs = KnowledgeBaseFile.objects.filter(
+                _request_workspace_filter(request),
                 id__in=kb_ids,
                 organization=org,
                 deleted=False,
