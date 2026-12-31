@@ -2349,6 +2349,7 @@ def _complete_consumed(row, params, cookies, name, part):
     code = params.get("code")
     if not isinstance(code, str) or not code:
         return done(False, "invalid_response")
+    row.callback_metadata = oauth_callback_metadata(params)
     org, user = row.organization, row.user
     if hosted:
         return _complete_end_user(row, code, done)
@@ -2613,6 +2614,7 @@ def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": dict(getattr(row, "callback_metadata", {}) or {}),
         "origin": row.origin,
     }
     with transaction.atomic():
@@ -2761,6 +2763,19 @@ def _client_error(response) -> str | None:
     ):
         return "invalid_client"
     return None
+
+
+def oauth_callback_metadata(params) -> dict[str, str]:
+    """Capture non-secret OAuth callback metadata used by provider paths."""
+    if not isinstance(params, Mapping):
+        return {}
+    realm = params.get("realmId")
+    if not isinstance(realm, str):
+        return {}
+    realm = realm.strip()
+    if not realm or len(realm) > 128 or not realm.isascii() or not realm.isalnum():
+        return {}
+    return {"realmId": realm}
 
 
 def parse_token_response(response, *, any_token_type=False) -> "_Tokens | None":

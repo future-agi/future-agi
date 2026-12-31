@@ -114,6 +114,20 @@ def _query(url):
     return {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
 
 
+def test_quickbooks_realm_id_callback_metadata_is_stored(client, vendor, config, user):
+    url, name, cookie = _started(client)
+    browser = Client()
+    browser.cookies[name] = cookie.value
+    code, state = vendor.authorize(url)
+    response = _callback(
+        browser, code=code, state=state, iss=ISSUER, realmId="123456789"
+    )
+    assert response.status_code == 200, response.content
+    credential = _user_rows(config.organization, user).first()
+    assert credential is not None
+    assert credential.oauth_metadata == {"realmId": "123456789"}
+
+
 def _user_rows(org, user):
     return AgentccMCPCredential.objects.filter(
         organization=org, server_id=SERVER_ID, scope="user", user=user

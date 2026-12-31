@@ -213,6 +213,15 @@ def authorize_params(
     return tuple(params)
 
 
+def oauth_authorize_params(
+    app_id: str, params: tuple[tuple[str, str], ...], scopes: tuple[str, ...] | list[str]
+) -> tuple[tuple[str, str], ...]:
+    """Apply vendor-specific scope encoding to a validated authorize query."""
+    if app_id in {"zoho-crm", "zoho-desk"} and len(scopes) > 1:
+        return (*params, ("scope", ",".join(scopes)))
+    return params
+
+
 def pilot(
     entry: Mapping[str, object], *, provider: Mapping[str, object] | None = None
 ) -> Pilot | None:
@@ -252,12 +261,7 @@ def pilot(
     scopes_list = raw_scopes if isinstance(raw_scopes, list) else []
     if params is None or not all(isinstance(s, str) and s for s in scopes_list):
         return None
-    # Zoho's authorization endpoint requires multiple scopes as one
-    # comma-delimited value; the generic OAuth flow joins scope lists with
-    # spaces. Keep the manifest scopes separate for tool gating, but override
-    # the outgoing authorize query for both Zoho REST pilots.
-    if app_id in {"zoho-crm", "zoho-desk"} and len(scopes_list) > 1:
-        params = (*params, ("scope", ",".join(scopes_list)))
+    params = oauth_authorize_params(app_id, params, scopes_list)
     assert authorize is not None and token is not None
     parts = urlsplit(authorize)
     group = oauth2.get("clientGroup")
@@ -383,8 +387,8 @@ def pilot_provider(entry) -> bool:
     if not isinstance(record, Mapping):
         return False
     app, provider = record.get("app"), record.get("id")
-    if provider == PROVIDER_ID:
-        return app in PILOT_GROUPS
+    if provider == PROVIDER_ID and isinstance(app, str) and app in PILOT_GROUPS:
+        return True
     return (
         isinstance(app, str)
         and provider is not None

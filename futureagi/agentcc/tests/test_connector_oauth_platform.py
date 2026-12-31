@@ -9,7 +9,7 @@ from unittest.mock import patch
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from agentcc import mcp_features
-from agentcc.services import connector_oauth_readiness
+from agentcc.services import connector_k2, connector_oauth_readiness
 from agentcc.services.connector_catalog_filter import (
     OAUTH_NOT_BUILT,
     OAUTH_NOT_BUILT_REASON,
@@ -206,13 +206,18 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
                 readiness = classify_oauth_readiness(prov)
                 if is_rest_provider(prov):
                     rest_oauth_count += 1
-                    assert readiness == "oauth_not_built", (
-                        f"REST OAuth2 provider {app[id]}/{prov.get(id)} must never be {readiness}"
-                    )
+                    if connector_k2.DECLARED_PILOTS.get(app["id"]) == prov.get("id"):
+                        assert readiness == "own_app_required", (
+                            f"declared REST OAuth pilot {app["id"]}/{prov.get("id")} must be own_app_required, got {readiness}"
+                        )
+                    else:
+                        assert readiness == "oauth_not_built", (
+                            f"REST OAuth2 provider {app["id"]}/{prov.get("id")} must never be {readiness}"
+                        )
                 elif connector_oauth_readiness.requires_preregistered_client(prov):
                     prereg_only_count += 1
                     assert readiness == "own_app_required", (
-                        f"Unregistered preregistered provider {app[id]}/{prov.get(id)} must be own_app_required, got {readiness}"
+                        f"Unregistered preregistered provider {app["id"]}/{prov.get("id")} must be own_app_required, got {readiness}"
                     )
 
     assert rest_oauth_count >= 28

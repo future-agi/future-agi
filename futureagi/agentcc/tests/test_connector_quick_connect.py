@@ -2085,4 +2085,12 @@ def test_discord_oauth_signs_in_with_the_platform_client_else_keeps_the_bot_toke
     assert not connector_k2.pilot_provider(
         {**server, "catalog_ref": "discord/futureagi-rest@1.0.1"}
     )
-    assert connector_k2.DECLARED_PILOTS == {"discord": "oauth"}
+    assert connector_k2.DECLARED_PILOTS == {
+        "discord": "oauth",
+        "outreach": "futureagi-rest",
+        "quickbooks": "futureagi-rest",
+        "reddit": "futureagi-rest",
+        "salesloft": "futureagi-rest",
+        "zoho-crm": "futureagi-rest",
+        "zoho-desk": "futureagi-rest",
+    }
