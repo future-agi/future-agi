@@ -86,6 +86,28 @@ describe("useBudgetSpend (R7-BUDGET)", () => {
     });
   });
 
+  it.each([
+    ["beside the organization", (live) => ({ orgs: {}, ...live })],
+    ["on the organization", (live) => ({ orgs: { "org-1": live } })],
+  ])("keeps the live reset and hold given %s", async (_where, result) => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: result({
+          reset_at: "2027-01-01T00:00:00Z",
+          in_flight_hold_usd: 0.25,
+        }),
+      },
+    });
+    const { result: hook } = renderHook(() => useBudgetSpend(["monthly"]), {
+      wrapper,
+    });
+    await waitFor(() => expect(hook.current.isLoading).toBe(false));
+    expect(hook.current.data.monthly).toMatchObject({
+      resets_at: "2027-01-01T00:00:00Z",
+      in_flight_hold_usd: 0.25,
+    });
+  });
+
   it("asks for nothing when no org-level budget is set", () => {
     const { result } = renderHook(() => useBudgetSpend([]), { wrapper });
     expect(result.current.data).toEqual({});

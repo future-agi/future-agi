@@ -8,6 +8,8 @@ from agentcc.views.account_pools import (
     AccountPoolsCollectionView,
     AccountPoolsDetailView,
     AccountPoolsHealthView,
+    AccountPoolsLimitResetConsumeView,
+    AccountPoolsLimitResetView,
     AccountPoolsModelsRefreshView,
     AccountPoolsModelsView,
     AccountPoolsOAuthCallbackView,
@@ -15,6 +17,7 @@ from agentcc.views.account_pools import (
     AccountPoolsOAuthRefreshView,
     AccountPoolsOAuthStartView,
     AccountPoolsPolicyView,
+    AccountPoolsRefreshView,
     AccountPoolsTestView,
     AccountPoolsUsageRefreshView,
     AccountPoolsUsageView,
@@ -102,6 +105,21 @@ urlpatterns = [
         r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/oauth/refresh/?$",
         AccountPoolsOAuthRefreshView.as_view(),
         name="agentcc-account-pools-oauth-refresh",
+    ),
+    re_path(
+        r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/refresh/?$",
+        AccountPoolsRefreshView.as_view(),
+        name="agentcc-account-pools-refresh",
+    ),
+    re_path(
+        r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/limit-reset/consume/?$",
+        AccountPoolsLimitResetConsumeView.as_view(),
+        name="agentcc-account-pools-limit-reset-consume",
+    ),
+    re_path(
+        r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/limit-reset/?$",
+        AccountPoolsLimitResetView.as_view(),
+        name="agentcc-account-pools-limit-reset",
     ),
     re_path(
         r"^account-pools/(?P<account_id>[A-Za-z0-9_-]+)/?$",

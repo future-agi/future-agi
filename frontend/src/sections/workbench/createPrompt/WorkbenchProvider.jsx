@@ -122,11 +122,13 @@ const finishAllDraftCreations = (pending) => {
   for (const columnId of pending.keys()) finishDraftCreation(pending, columnId);
 };
 
-// The page CreatePrompt shows in place of the editor when the prompt's read is
-// refused: `no_saved_version` (a viewer opened a prompt nobody saved yet) or
-// `forbidden`. Null for any other failure.
+// The page CreatePrompt shows in place of the editor when the prompt can't be
+// read: `no_saved_version` (a viewer opened a prompt nobody saved yet),
+// `forbidden`, or `not_found` (a deleted prompt or a wrong link). Null for any
+// other failure. A new prompt has no id and is never read, so it has none.
 const promptAccessStateOf = (error) => {
   const status = error?.statusCode ?? error?.response?.status ?? error?.status;
+  if (status === 404) return "not_found";
   if (status !== 403) return null;
   const code =
     error?.code ??

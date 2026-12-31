@@ -1,9 +1,40 @@
 import { useCallback, useEffect, useRef } from "react";
 import axios, { endpoints } from "src/utils/axios";
+import { RESPONSE_CODES } from "src/utils/constants";
+import {
+  getRefusalMessage,
+  getUpgradeRequiredMessage,
+} from "src/utils/errorUtils";
+import { isShowableText } from "src/utils/safeMessage";
 import useImagineStore, { analysisKey } from "./useImagineStore";
 
 const failedAnalysisText = (analysis) =>
   `*Analysis failed: ${analysis.error || "Unknown error"}. Click Rerun to retry.*`;
+
+// A usage refusal can name a budget, its limit and who can raise it.
+const REFUSAL_MAX_LENGTH = 500;
+
+const isPaymentRequired = (err) =>
+  (err?.statusCode ?? err?.response?.status) ===
+  RESPONSE_CODES.PAYMENT_REQUIRED;
+
+// What a widget shows when its analysis was not started. A 402 says why (no
+// credits, a pause, the plan) in the server's words.
+const notStartedText = (err) => {
+  if (!isPaymentRequired(err)) {
+    return "*Analysis could not be started. Click Rerun to retry.*";
+  }
+  const data = err?.response?.data || err;
+  const reason =
+    getRefusalMessage(err) ||
+    getUpgradeRequiredMessage(err) ||
+    [data.message, data.upgrade_cta?.text]
+      .filter((text) => isShowableText(text, { maxLength: REFUSAL_MAX_LENGTH }))
+      .map((text) => (/[.!?]$/.test(text) ? text : `${text}.`))
+      .join(" ") ||
+    "Your organization needs credits or a plan that includes AI analysis.";
+  return `**Analysis not run.** ${reason}`;
+};
 
 /**
  * Background analysis for dynamic widgets via REST API + DB polling.
@@ -125,13 +156,20 @@ export default function useDynamicAnalysis(
         .getState()
         .setAnalysis(savedViewId, traceId, widget.id, null);
 
+      let refused = false;
       try {
-        await triggerAnalysis([widget], traceId, savedViewId, projectId, {
-          rerun: true,
-        });
+        refused = await triggerAnalysis(
+          [widget],
+          traceId,
+          savedViewId,
+          projectId,
+          { rerun: true },
+        );
       } finally {
         rerunInFlightRef.current.delete(key);
-        if (mountedRef.current && scopeRef.current === callScope) {
+        // After a refusal there is nothing new to wait for, and the earlier
+        // answer still in the DB would replace the reason.
+        if (!refused && mountedRef.current && scopeRef.current === callScope) {
           startPolling(traceId, savedViewId, pollIntervalRef);
         }
       }
@@ -142,6 +180,8 @@ export default function useDynamicAnalysis(
   );
 }
 
+// Start analysis for these widgets. Resolves to true when the server refused
+// it with a 402.
 async function triggerAnalysis(
   widgets,
   traceId,
@@ -169,12 +209,43 @@ async function triggerAnalysis(
       if (a.status === "completed" && a.content) {
         store.setAnalysis(savedViewId, traceId, widgetId, a.content);
       } else if (a.status === "failed") {
-        store.setAnalysis(savedViewId, traceId, widgetId, failedAnalysisText(a));
+        store.setAnalysis(
+          savedViewId,
+          traceId,
+          widgetId,
+          failedAnalysisText(a),
+        );
       }
     });
+    return false;
   } catch (err) {
     // eslint-disable-next-line no-console
     console.error("Failed to trigger analysis:", err);
+    // The whole request is refused, also for widgets that already have an
+    // answer in the DB: those keep it. A rerun asked for a new one.
+    const saved = rerun ? [] : await fetchAnalyses(traceId, savedViewId);
+    const store = useImagineStore.getState();
+    widgets.forEach((w) => {
+      const analysis = saved.find((a) => (a.widgetId || a.widget_id) === w.id);
+      if (analysis?.status === "completed" && analysis.content) {
+        store.setAnalysis(savedViewId, traceId, w.id, analysis.content);
+      } else if (!analysis || analysis.status === "failed") {
+        store.setAnalysis(savedViewId, traceId, w.id, notStartedText(err));
+      }
+      // Otherwise it is running already, and polling brings its result.
+    });
+    return isPaymentRequired(err);
+  }
+}
+
+async function fetchAnalyses(traceId, savedViewId) {
+  try {
+    const response = await axios.get(endpoints.imagineAnalysis.poll, {
+      params: { saved_view_id: savedViewId, trace_id: traceId },
+    });
+    return response.data?.result?.analyses || [];
+  } catch {
+    return [];
   }
 }
 

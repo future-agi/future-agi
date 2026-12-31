@@ -154,7 +154,7 @@ def _population(run, plan, *, include_outputs=False):
             dataset_version_id=run.dataset_version_id,
             example_id__in=example_ids,
             deleted=False,
-        ).only("example_id", "metadata", "legacy_row"),
+        ).only("example_id", "metadata", "legacy_row", "created_at"),
         ("metadata",),
     )
     # The rows' numbers in the dataset, as the results name them.

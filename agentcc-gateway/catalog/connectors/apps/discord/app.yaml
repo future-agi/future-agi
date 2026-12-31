@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: discord
-version: 1.0.1
+version: 1.0.2
 name: Discord
-description: "Read Discord servers, channels, messages, roles and members with a bot token."
+description: "Read Discord servers, channels and messages with a bot token, or sign in to read your own account."
 vendor:
   name: Discord
   domains: [discord.com]

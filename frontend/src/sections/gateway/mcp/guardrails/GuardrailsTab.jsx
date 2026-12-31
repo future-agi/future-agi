@@ -35,6 +35,7 @@ const GuardrailsTab = ({ gatewayId }) => {
       config={config}
       mcpStatus={mcpStatus}
       gatewayId={gatewayId}
+      onReload={refetch}
     />
   );
 };

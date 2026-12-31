@@ -127,10 +127,10 @@ describe("the sample's words", () => {
       per_1k: { topics: { fast: 2, thorough: 3.5 }, reports: 1000 },
     };
     expect(topicCostNote({ one: "session", pricing })).toBe(
-      "Why it costs more than Topics: a report reads each session in depth with a larger model, about 1 credit each. Topics sorts every session with a small model, about 2 credits per 1,000.",
+      "Why it costs more than Topics: a report reads each session in depth with a larger model, about $0.01 each. Topics sorts every session with a small model, about $0.02 per 1,000.",
     );
     expect(topicCostNote({ one: "call", pricing, model: "thorough" })).toMatch(
-      /each call .* with a short read, about 3\.5 credits per 1,000\.$/,
+      /each call .* with a short read, about \$0\.04 per 1,000\.$/,
     );
     // Basic mode reads with no model, so it names no price.
     expect(topicCostNote({ one: "session", pricing, basic: true })).toMatch(

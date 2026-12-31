@@ -62,7 +62,6 @@ export function typeChangeConfirmText({ invalidCount, type, label }) {
     {
       integer: " Fractional parts are discarded, and large numbers can lose precision without an error.",
       float: " Numbers can be rounded or changed during conversion without an error.",
-      json: " Values can be changed during conversion, including by automatic repair, without an error.",
       array: " Values inside the array can be changed during conversion without an error.",
       datetime: " Some timestamps can be changed during conversion, for example read as a different date, without an error.",
       image: media,
@@ -70,10 +69,12 @@ export function typeChangeConfirmText({ invalidCount, type, label }) {
     }[kind] ?? "";
   const outcome =
     kind === "boolean"
-      ? "Values that aren't recognized as true or false become false."
-      : kind === "images"
-        ? `${kept} False, zero, null and empty entries can be dropped without an error.${media}`
-        : `${kept}${note}`;
+      ? "Values that aren't recognized as true or false are kept as-is and marked with an error."
+      : kind === "json"
+        ? "Malformed JSON values are kept as-is and marked with an error. Valid values can be reformatted during conversion without an error."
+        : kind === "images"
+          ? `${kept} False, zero, null and empty entries can be dropped without an error.${media}`
+          : `${kept}${note}`;
   const change = `Changing this column to ${name} updates the current dataset and converts its values. ${outcome} This type change has no undo.`;
   return invalidCount === null ? `Couldn't check the values. ${change}` : change;
 }

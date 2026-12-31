@@ -5,6 +5,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { Link } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -257,11 +258,12 @@ describe("the maintainers' list of publishers", () => {
       (request) => (fail ? refuse() : answer(request)),
       [["post", `${BASE}/maker-000/verify`, {}]],
     );
-    fireEvent.change(screen.getAllByLabelText("Message to the publisher")[0], {
+    const first = within(rows()[0]);
+    fireEvent.change(first.getByLabelText("Message to the publisher"), {
       target: { value: "Looks fine" },
     });
     fail = true;
-    fireEvent.click(screen.getAllByRole("button", { name: "Verify" })[0]);
+    fireEvent.click(first.getByRole("button", { name: "Verify" }));
     const old = await screen.findByText("This list may be out of date");
     expect(rows()).toHaveLength(20);
     expect(
@@ -299,7 +301,9 @@ describe("the maintainers' list of publishers", () => {
         ? refuse()
         : answer(request),
     );
-    const note = () => screen.getAllByLabelText("Message to the publisher")[0];
+    // Scope to the first row so jsdom does not scan labels across all 40 rows.
+    const note = () =>
+      within(rows()[0]).getByLabelText("Message to the publisher");
     fireEvent.change(note(), { target: { value: "Looks fine" } });
     const button = screen.getByText("Show 20 more");
     button.focus();

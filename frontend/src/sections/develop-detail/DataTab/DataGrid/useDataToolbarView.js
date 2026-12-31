@@ -89,13 +89,33 @@ export default function useDataToolbarView(datasetId) {
     _.debounce(() => gridApi?.current?.onFilterChanged?.(), 300),
     [gridApi],
   );
+  const clearSelectAll = useCallback(() => {
+    if (!useDevelopSelectedRowsStore?.getState?.()?.selectAll) return;
+    const api = gridApi?.current;
+    if (api && !api.isDestroyed?.()) {
+      api.setServerSideSelectionState?.({ selectAll: false, toggledNodes: [] });
+      api.deselectAll?.();
+    }
+    useDevelopSelectedRowsStore?.setState?.({
+      selectAll: false,
+      toggledNodes: [],
+    });
+  }, [gridApi]);
+
   const setSearchExtended = useCallback(
     (value) => {
       if (value !== search) {
-        // Select-all and its exclusions belong to the old query. Clear both
-        // before publishing the new search; the grid refresh is debounced.
-        gridApi?.current?.deselectAll?.();
-        useDevelopSelectedRowsStore.setState({
+        // W5-A-002: changing search narrows/changes the query, so clear both
+        // Select-All and explicit row ticks before publishing the new search.
+        const api = gridApi?.current;
+        if (api && !api.isDestroyed?.()) {
+          api.setServerSideSelectionState?.({
+            selectAll: false,
+            toggledNodes: [],
+          });
+          api.deselectAll?.();
+        }
+        useDevelopSelectedRowsStore?.setState?.({
           selectAll: false,
           toggledNodes: [],
         });
@@ -125,16 +145,50 @@ export default function useDataToolbarView(datasetId) {
     // load, as a linked view does; a later view replaces it.
     pendingSort.current = sort.length && applied === false ? sortState : null;
     gridView.setSort(sort);
-    setSearchExtended(v?.q ?? "");
     const failed =
       isSurfaceShown("dataset.filtersSystem.pills") && Boolean(v?.failed);
+    const nextFevals = failed && Array.isArray(v?.fevals) ? v.fevals : [];
+    const nextExpr = v?.expr || "";
+    const nextStatuses = Array.isArray(v?.statuses) ? v.statuses : [];
+    const nextTags = Array.isArray(v?.tags) ? v.tags : [];
+    const nextFilters = (Array.isArray(v?.filters) ? v.filters : []).filter(
+      filterIsActive,
+    );
+    const viewSplits =
+      isSurfaceShown("dataset.splits") && typeof v?.splits === "string"
+        ? v.splits
+        : "";
+    const nonSearchFilterSignature = (s) =>
+      JSON.stringify({
+        failed: Boolean(s.failed),
+        fevals: s.failed ? s.fevals ?? [] : [],
+        splits: s.splits ?? "",
+        expr: s.expr || "",
+        filters: s.filters ?? [],
+        statuses: s.statuses ?? [],
+        tags: s.tags ?? [],
+      });
+    const filtersChanged =
+      nonSearchFilterSignature(viewState) !==
+      nonSearchFilterSignature({
+        failed,
+        fevals: nextFevals,
+        splits: viewSplits,
+        expr: nextExpr,
+        filters: nextFilters,
+        statuses: nextStatuses,
+        tags: nextTags,
+      });
+    if (filtersChanged && (v?.q ?? "") === search) {
+      clearSelectAll();
+    }
+    setSearchExtended(v?.q ?? "");
     gridView.setFailedOnly(failed);
-    if (failed)
-      gridView.setFailedEvals(Array.isArray(v?.fevals) ? v.fevals : []);
+    if (failed) gridView.setFailedEvals(nextFevals);
     gridView.setDensity(v?.density ?? DEFAULT_DENSITY);
-    gridView.setExpression(v?.expr || null);
-    gridView.setStatuses(Array.isArray(v?.statuses) ? v.statuses : []);
-    gridView.setTags(Array.isArray(v?.tags) ? v.tags : []);
+    gridView.setExpression(nextExpr || null);
+    gridView.setStatuses(nextStatuses);
+    gridView.setTags(nextTags);
     const store = useDevelopFilterStore.getState();
     if (Array.isArray(v?.filters) && v.filters.length) {
       store.setFilters(v.filters);
@@ -143,10 +197,6 @@ export default function useDataToolbarView(datasetId) {
     refilter();
     // Splits keep their own capability. Their names become the split filter
     // once the split catalog has loaded (useDataGridUrlSync).
-    const viewSplits =
-      isSurfaceShown("dataset.splits") && typeof v?.splits === "string"
-        ? v.splits
-        : "";
     if (viewSplits || gridView.pendingSplitNames)
       gridView.setPendingSplitNames(viewSplits || null);
     // A view without permitted splits also drops a split filter an earlier

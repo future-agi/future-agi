@@ -11,7 +11,7 @@
 services:
   frontend:
     # x-release-please-start-version
-    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.2}
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.3}
     # x-release-please-end
     ports:
       - "${FI_UI_BIND-}:${FRONTEND_PORT:-3000}:8080"

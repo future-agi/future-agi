@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import resolve
 
 from accounts.models.organization import Organization
+from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.views.develop_dataset import CreateKnowledgeBaseView
@@ -30,9 +31,20 @@ def boundaries(mocker):
 
 @pytest.fixture
 def make_kb(organization):
-    def make(name, org=organization, status=StatusType.COMPLETED.value, files=()):
+    def make(
+        name,
+        org=organization,
+        workspace=None,
+        status=StatusType.COMPLETED.value,
+        files=(),
+    ):
         kb = KnowledgeBaseFile.no_workspace_objects.create(
-            name=name, organization=org, status=status, created_by="Tester", size=1
+            name=name,
+            organization=org,
+            workspace=workspace,
+            status=status,
+            created_by="Tester",
+            size=1,
         )
         for file_name in files:
             kb.files.add(
@@ -184,6 +196,38 @@ def test_delete_with_one_match_deletes_that_one(auth_client, make_kb, removal):
     own = KnowledgeBaseFile.all_objects.get(id=own.id)
     foreign.refresh_from_db()
     assert own.deleted and not foreign.deleted
+
+
+def test_delete_in_another_workspace_is_not_found_and_keeps_kb(
+    auth_client, make_kb, removal, organization, user, workspace
+):
+    other_workspace = Workspace.objects.create(
+        name="Other KB Workspace",
+        organization=organization,
+        created_by=user,
+    )
+    foreign = make_kb("foreign-workspace", workspace=other_workspace)
+
+    response = _delete(auth_client, foreign.id)
+
+    assert response.status_code == 404
+    assert response.json()["message"] == get_error_message("KNOWLEDGE_BASE_NOT_FOUND")
+    foreign.refresh_from_db()
+    assert not foreign.deleted
+    removal.assert_not_called()
+
+
+def test_delete_in_the_current_workspace_succeeds(
+    auth_client, make_kb, removal, workspace
+):
+    own = make_kb("current-workspace", workspace=workspace)
+
+    response = _delete(auth_client, own.id)
+
+    assert response.status_code == 200
+    own.refresh_from_db()
+    assert own.deleted
+    removal.assert_called_once()
 
 
 @pytest.mark.parametrize("ids", [[], ["not-a-uuid"], "not-a-list"])

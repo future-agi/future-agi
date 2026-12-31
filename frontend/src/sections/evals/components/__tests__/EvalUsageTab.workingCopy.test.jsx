@@ -179,4 +179,14 @@ describe("EvalUsageTab working copy rendering", () => {
     );
     expect(screen.queryByText("vWorking copy")).not.toBeInTheDocument();
   });
+
+  it("names a dataset run's source Dataset in the detail drawer", async () => {
+    h.logs.data.table[1].source = { cell_value: "dataset" };
+    render(<EvalUsageTab templateId="tpl-1" />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Open v1-1" }));
+
+    expect(screen.getByText("Dataset")).toBeInTheDocument();
+    expect(screen.queryByText("dataset")).not.toBeInTheDocument();
+  });
 });

@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: dial
 id: vendor-mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -39,3 +39,77 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Dial-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "message.received"
+      description: "An inbound SMS arrived on one of your Dial numbers."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Dial-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+    - event: "call.ended"
+      description: "A voice call (inbound or outbound) finished."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Dial-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+    - event: "call.transcribed"
+      description: "A call's transcript is ready to fetch."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Dial-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.getdial.ai/documentation/platform/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.getdial.ai/api-reference/events/overview", fetchedAt: 2026-12-31 }

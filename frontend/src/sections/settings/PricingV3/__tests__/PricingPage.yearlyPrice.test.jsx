@@ -108,7 +108,7 @@ describe("the month of a yearly plan", () => {
     expect(within(cards.team).getByText("$33.33")).toBeInTheDocument();
     expect(cards.team).toHaveTextContent("Billed yearly: $400/yr");
     expect(cards.team).toHaveTextContent(
-      "The $33.33/mo annual minimum ($400/yr) applies 100% to eligible usage.",
+      "The $33.33/mo annual minimum ($400/yr) counts 100% toward eligible usage.",
     );
     expect(within(cards.business).getByText("$166.67")).toBeInTheDocument();
     expect(cards.business).toHaveTextContent("Billed yearly: $2,000/yr");

@@ -92,6 +92,7 @@ describe("Simulate menu", () => {
     expect(observe.items.map((item) => item.title)).toEqual([
       "Tracing",
       "Error Feed",
+      "Insights",
       "Tasks",
       "Users",
       "Annotations",
@@ -118,6 +119,7 @@ describe("Simulate menu", () => {
     expect(observe.items.map((item) => item.title)).toEqual([
       "Tracing",
       "Error Feed",
+      "Insights",
       "Tasks",
       "Users",
       "Annotations",
@@ -280,6 +282,7 @@ describe("Insights hub nav item", () => {
   });
 
   it("is hidden while the insightsHub flag is off", () => {
+    setInsightsHubOverride(false);
     const { result } = renderNavigation();
     expect(hubItem(result)).toBeUndefined();
   });

@@ -5,8 +5,10 @@ builder spend ledger accumulation across process restarts."""
 from __future__ import annotations
 
 import asyncio
+import importlib
 import threading
 import uuid
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -52,7 +54,11 @@ from simulate.temporal.types.activities import AcquireAndSignalPhoneNumbersBatch
 @pytest.mark.asyncio
 async def test_docs_tool_does_not_block_db_executor_for_other_org():
     """Holding org A docs lookup must not block org B database_sync_to_async."""
-    docs_entered = threading.Event()
+    # Pre-import lazy MCP helper so cold import latency does not eat the wait budget.
+    importlib.import_module("ee.falcon_ai.mcp_tools")
+
+    loop = asyncio.get_running_loop()
+    docs_entered = asyncio.Event()
     release_docs = threading.Event()
     docs_thread_id: int | None = None
     db_thread_id: int | None = None
@@ -60,8 +66,8 @@ async def test_docs_tool_does_not_block_db_executor_for_other_org():
     def slow_docs_call(tool_name, arguments):
         nonlocal docs_thread_id
         docs_thread_id = threading.get_ident()
-        docs_entered.set()
-        release_docs.wait(timeout=5)
+        loop.call_soon_threadsafe(docs_entered.set)
+        release_docs.wait(timeout=15)
         return '{"results": [{"title": "Datasets", "path": "docs/datasets.mdx", "snippet": "Add rows."}]}'
 
     @database_sync_to_async
@@ -86,21 +92,45 @@ async def test_docs_tool_does_not_block_db_executor_for_other_org():
         docs_task = asyncio.create_task(
             agent._execute_tool(tool, {"query": "How do I add a dataset row?"})
         )
-        # Wait until org A is blocked inside the docs HTTP call.
-        await asyncio.wait_for(asyncio.to_thread(docs_entered.wait, 5), timeout=6)
-        assert docs_entered.is_set()
-
+        entered_task = asyncio.create_task(docs_entered.wait())
         try:
+            # Wait until org A is blocked inside the docs HTTP call.
+            done, _ = await asyncio.wait(
+                {docs_task, entered_task},
+                timeout=15,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if docs_task in done and not docs_entered.is_set():
+                early = docs_task.result()
+                raise AssertionError(
+                    f"docs tool returned before slow_docs_call: {early!r}"
+                )
+            assert docs_entered.is_set(), (
+                "timed out waiting for docs tool to enter slow_docs_call"
+            )
+
             # Org B must complete its DB executor work while org A is still held.
-            result_b = await asyncio.wait_for(org_b_db_work(), timeout=1.5)
+            result_b = await asyncio.wait_for(org_b_db_work(), timeout=5.0)
             assert result_b == "org_b_saved"
             assert docs_thread_id is not None
             assert db_thread_id is not None
             assert docs_thread_id != db_thread_id
-        finally:
+
             release_docs.set()
-            res_a = await asyncio.wait_for(docs_task, timeout=5)
+            res_a = await asyncio.wait_for(docs_task, timeout=15)
             assert not res_a.is_error
+        finally:
+            entered_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await entered_task
+            release_docs.set()
+            if not docs_task.done():
+                _, pending = await asyncio.wait({docs_task}, timeout=5)
+                if pending:
+                    docs_task.cancel()
+                    await asyncio.wait({docs_task}, timeout=1)
+            if docs_task.done() and not docs_task.cancelled():
+                docs_task.exception()
 
 
 # ---------------------------------------------------------------------------

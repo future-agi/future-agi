@@ -71,7 +71,7 @@ async function renderInvoices(...invoices) {
   mockInvoices(invoices);
   render(<BillingPageV2 />);
   await screen.findByText("Invoice History");
-  await screen.findAllByText(/2027-10-0/);
+  await screen.findAllByText(/^Oct \d.*, 2027$/);
 }
 
 describe("the receipt of a payment", () => {
@@ -89,7 +89,7 @@ describe("the receipt of a payment", () => {
       "Credits",
     );
     const receipt = screen.getByRole("link", {
-      name: "Receipt of 2027-10-05",
+      name: "Receipt of Oct 5, 2027",
     });
     expect(receipt).toHaveAttribute("href", "https://receipt.example/ch_1");
     // The address is personal: session replay keeps only a blocked box.

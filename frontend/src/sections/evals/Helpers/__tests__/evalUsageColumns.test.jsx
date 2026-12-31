@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { render, renderHook, screen } from "src/utils/test-utils";
 import {
   DEFAULT_COLUMN_CONFIG,
   DATE_OPTION_TO_PERIOD,
@@ -6,6 +7,7 @@ import {
   encodeColumnConfig,
   normalizeRow,
   periodForRange,
+  useColumns,
 } from "../evalUsageColumns";
 
 describe("DATE_OPTION_TO_PERIOD", () => {
@@ -38,6 +40,21 @@ describe("periodForRange", () => {
     expect(periodForRange("2026-02-01T00:00:00Z", "2026-01-01T00:00:00Z")).toBe(
       "30d",
     );
+  });
+});
+
+describe("source column", () => {
+  it.each([
+    ["dataset", "Dataset"],
+    ["dataset_evaluation", "Dataset"],
+    ["composite_eval_dataset", "Dataset"],
+    ["eval_playground", "Playground"],
+    ["tracer_composite", "Tracer"],
+  ])("names %s %s", (source, label) => {
+    const { result } = renderHook(() => useColumns());
+    const column = result.current.find((c) => c.id === "source");
+    render(column.cell({ getValue: () => source }));
+    expect(screen.getByText(label)).toBeInTheDocument();
   });
 });
 

@@ -21,6 +21,7 @@ vi.mock("src/utils/axios", () => ({
       v2: {
         deploymentInfo: "/usage/v2/deployment-info/",
         budgets: "/usage/v2/budgets/",
+        usageOverview: "/usage/v2/usage-overview/",
       },
     },
   },
@@ -62,7 +63,11 @@ const REFUSAL = "Enter a positive amount in US dollars, such as 250 or 99.50.";
 beforeEach(() => {
   vi.clearAllMocks();
   const reply = { data: { result: { hard_cap_usd: 500 } } };
-  mocks.get.mockResolvedValue(reply);
+  mocks.get.mockImplementation(async (url) =>
+    url.includes("usage-overview")
+      ? { data: { result: { total_estimated_cost: 0 } } }
+      : reply,
+  );
   mocks.put.mockResolvedValue(reply);
 });
 

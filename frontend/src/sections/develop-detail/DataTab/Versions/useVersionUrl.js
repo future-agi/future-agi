@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { parseVersionParam } from "src/api/develop/dataset-versions";
+import { clearNonSnapshotFilters } from "../DataGrid/useDataGridView";
 import { useAsOfViewStore } from "./versionedSource";
 
 /**
@@ -48,6 +49,9 @@ export default function useVersionUrl() {
     (number, { latestNumber } = {}) => {
       useAsOfViewStore.getState().resetView(datasetId);
       const toLatest = number == null || number === latestNumber;
+      // Generated columns' filters go once the grid knows its columns
+      // (DevelopDataV2); the read leaves them out meanwhile.
+      if (!toLatest) clearNonSnapshotFilters(datasetId);
       update(
         (p) => {
           p.set("tab", "data");

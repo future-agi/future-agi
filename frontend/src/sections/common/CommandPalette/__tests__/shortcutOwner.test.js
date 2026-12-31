@@ -37,6 +37,7 @@ describe("command shortcut ownership", () => {
   it("has no assistant claim on the key at all", () => {
     expect(owner.registerAssistantLauncher).toBeUndefined();
     expect(owner.assistantOwnsCommandShortcut).toBeUndefined();
+    expect(owner.registerFalconCommandKOwner).toBeUndefined();
   });
 
   it("names one active host: the first mounted, then the next when it leaves", () => {

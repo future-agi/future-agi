@@ -155,7 +155,7 @@ describe("leaderboard component contracts", () => {
     );
     expect(screen.getByRole("link", { name: "Candidate" })).toHaveAttribute(
       "href",
-      "/dashboard/develop/experiment/experiment/data?run=run",
+      "/dashboard/develop/experiment/experiment/data?baseline=run",
     );
   });
 

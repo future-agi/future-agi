@@ -41,7 +41,7 @@ async function renderInvoices(...invoices) {
   );
   render(<BillingPageV2 />);
   await screen.findByText("Invoice History");
-  await screen.findAllByText("2027-10-01 — 2027-10-31");
+  await screen.findAllByText("Oct 1 – 31, 2027");
 }
 
 describe("paying an invoice from the billing page", () => {

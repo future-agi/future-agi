@@ -199,13 +199,17 @@ func TestItemsWaitForCreditHeldOutsideTheBatch(t *testing.T) {
 		c := newCredit(0, time.Millisecond)
 		requests := namedRequests(20)
 		requests[4].Model = ownModel
+		began := time.Now()
 		b := runCreditBatch(t, store, c.handle, quickWait, requests)
 		waitFor(t, "the item that needs no credit", func() bool { _, sent, _ := c.seen(); return sent == 1 })
 		time.Sleep(30 * quickWait.longest)
 		refused, sent, _ := c.seen()
 		t.Logf("%d refused tries", refused)
-		if sent != 1 || refused > 55 || refused < 20 {
-			t.Errorf("%d calls sent and %d refused tries while the credit was held, want 1 and 20 to 55", sent, refused)
+		// The first tries and the short waits are at most 25. Then each of the longest waits
+		// has one try, and a busy machine can sleep for more than 30 of them.
+		most := 25 + int(time.Since(began)/quickWait.longest)
+		if sent != 1 || refused > most || refused < 20 {
+			t.Errorf("%d calls sent and %d refused tries while the credit was held, want 1 and 20 to %d", sent, refused, most)
 		}
 		c.change(1)
 		if n := countStatus(b.wait())["success"]; n != 20 {

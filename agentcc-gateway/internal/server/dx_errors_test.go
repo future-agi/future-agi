@@ -161,14 +161,14 @@ func TestDXOtherLetterCaseMovesToTheCallersFallbacks(t *testing.T) {
 	}
 }
 
-// A Future AGI model while the org's Future AGI credits are off says so and
-// who turns them on (the account team: the console has no control for it),
+// A credit-eligible model while the org's Future AGI credits are off says so
+// and who turns them on (the account team: the console has no control for it),
 // by its catalogue id and by its bare name.
 func TestDXFutureAGIModelWithCreditsOff(t *testing.T) {
 	g := newManagedTestGateway(t, &tenant.OrgConfig{})
 	for _, model := range []string{"anthropic/claude-sonnet-5.5", "claude-sonnet-5.5"} {
 		w := g.chat(t, chatBody(model), nil)
-		expectDXAnswer(t, w, http.StatusForbidden, `{"error":{"message":"model \"`+model+`\" is a Future AGI model, and Future AGI credits are off for your organization. To turn them on, contact your Future AGI account team, or add your own provider key on the Gateway Providers page.","type":"permission_error","param":null,"code":"future_agi_credits_off"}}`)
+		expectDXAnswer(t, w, http.StatusForbidden, `{"error":{"message":"model \"`+model+`\" requires Future AGI credits or your own provider key, and Future AGI credits are off for your organization. To turn them on, contact your Future AGI account team, or add your own provider key on the Gateway Providers page.","type":"permission_error","param":null,"code":"future_agi_credits_off"}}`)
 	}
 	if n := g.managed.calls(); n != 0 {
 		t.Fatalf("managed upstream called %d times with credits off", n)

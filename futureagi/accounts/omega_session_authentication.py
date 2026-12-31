@@ -9,7 +9,9 @@ Two credentials, never combined in one request:
   sign-in counts from the moment its callback created the row. A session with no such check
   (a refresh, an SSO sign-in, an invite accepted by an account already in use, a support
   session, a reset link) or an older one is refused ``401 omega_reauthentication_required``:
-  the person signs in again.
+  the person signs in again. A refresh leaves the check behind on purpose: it proves that the
+  browser still holds its refresh token, not that the person is there. A social sign-in has
+  no refresh token, so only its age can make it too old.
 - A personal API key (``X-Api-Key`` and ``X-Secret-Key``), admitted by
   ``accounts.omega_api_key``. An ``X-Organization-Id`` that is not the key's organization is
   refused ``401 exchange_refused``.

@@ -43,6 +43,7 @@ from tracer.services.clickhouse.v2.query_service import (
     reset_v2_query_client,
 )
 from tracer.services.topics import scope, transcript, unit_data
+from tracer.services.why.collectors import eval as eval_lane
 from tracer.tests._topics import switch_on
 from tracer.tests.test_instant_eval_insights_licensing import (
     _keep_service_state as _keep_service_state,
@@ -72,6 +73,12 @@ def ch_database():
         yield database
 
 
+def _reset_why_eval_table_cache() -> None:
+    """Drop per-process eval hash-column probes across ClickHouse DB switches."""
+    eval_lane._present.clear()
+    eval_lane._absent_until.clear()
+
+
 @pytest.fixture
 def clickhouse(ch_database, settings):
     """Every reader and writer pointed at the owned database."""
@@ -81,6 +88,7 @@ def clickhouse(ch_database, settings):
         user, password = connection.user, connection.password
     reset_v2_query_client()
     trace_writer._reset_client()
+    _reset_why_eval_table_cache()
     settings.CLICKHOUSE_V2 = {
         "CH25_HOST": host,
         "CH25_TCP_PORT": port,
@@ -96,6 +104,7 @@ def clickhouse(ch_database, settings):
     finally:
         reset_v2_query_client()
         trace_writer._reset_client()
+        _reset_why_eval_table_cache()
         cache.clear()
 
 
@@ -566,3 +575,37 @@ def test_a_reset_of_every_unit_is_counted_once_by_each_rollup(
         assert retired.deleted
         assert _counted(clickhouse, old[spec.key]) == first[spec.key]
     assert _counted(clickhouse, own) == others
+
+
+def test_clickhouse_fixture_clears_why_eval_table_cache(request):
+    """Pre-seeded per-process eval table probes do not leak across DB switches."""
+    eval_lane._present.add("tracer_eval_logger")
+    eval_lane._absent_until["tracer_eval_logger_v2"] = float("inf")
+    entered = False
+
+    def _check_teardown() -> None:
+        try:
+            if entered:
+                assert not eval_lane._present
+                assert not eval_lane._absent_until
+        finally:
+            _reset_why_eval_table_cache()
+
+    request.addfinalizer(_check_teardown)
+    service = request.getfixturevalue("clickhouse")
+    entered = True
+
+    assert "tracer_eval_logger" not in eval_lane._present
+    assert "tracer_eval_logger_v2" not in eval_lane._absent_until
+    seen_rows: list[list[dict]] = []
+
+    def _run_probe(sql: str, params: dict) -> list[dict]:
+        rows = service.execute_ch_query(sql, params).data
+        seen_rows.append(rows)
+        return rows
+
+    assert not eval_lane._has_hash_column("tracer_eval_logger", _run_probe)
+    assert len(seen_rows) == 1
+    assert int(seen_rows[0][0]["n"]) == 0
+    assert "tracer_eval_logger" in eval_lane._absent_until
+    eval_lane._present.add("tracer_eval_logger_v2")

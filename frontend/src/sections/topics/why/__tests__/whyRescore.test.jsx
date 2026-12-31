@@ -209,7 +209,7 @@ describe("The re-score's offer and request", () => {
     });
     expect(asked).toEqual({ quote: QUOTE, old: "Tone v3", new: "Tone v4" });
     expect(quoteText(asked)).toBe(
-      "Scores the same 400 traces (200 before the change, 200 after) with Tone v3 and Tone v4. About 48 credits, about 3 min.",
+      "Scores the same 400 traces (200 before the change, 200 after) with Tone v3 and Tone v4. About $0.48, about 3 min.",
     );
   });
 

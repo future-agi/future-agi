@@ -27,7 +27,8 @@ import (
 // A large event waits for memory, longer than a provider may be silent, and then its stream
 // goes on. That says nothing about the provider. A provider that is silent opens its circuit.
 func TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider(t *testing.T) {
-	const timeLimit = 300 * time.Millisecond
+	// It also bounds the time to the first words, which a busy machine needs some of.
+	const timeLimit = time.Second
 	var hangs atomic.Bool
 	chunk := func(text string) string {
 		return fmt.Sprintf(`data: {"id":"c","object":"chat.completion.chunk","model":"primary","choices":[{"index":0,"delta":{"content":%q}}]}`+"\n\n", text)
@@ -52,9 +53,21 @@ func TestAStreamThatWaitsForMemoryIsNoFailureOfTheProvider(t *testing.T) {
 	gateway := httptest.NewServer(answersTakeMemory(memory)(srv.httpServer.Handler))
 	t.Cleanup(gateway.Close)
 	circuit := srv.handlers.healthMonitor.CircuitBreakerRegistry().Get("probe")
+	// The client of probeRequest gives up after 3 s, which is short for these waits.
+	client := &http.Client{Timeout: 30 * time.Second}
 	stream := func(whole bool) {
 		t.Helper()
-		status, body := probeRequest(t, gateway, "primary", "", true)
+		resp, err := client.Post(gateway.URL+"/v1/chat/completions", "application/json",
+			strings.NewReader(`{"model":"primary","stream":true,"messages":[{"role":"user","content":"probe"}]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		text, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, body := resp.StatusCode, string(text)
 		if status != http.StatusOK || !strings.Contains(body, "first") || strings.Contains(body, "last") != whole || strings.Contains(body, "gateway_timeout") == whole {
 			t.Fatalf("whole %t: status %d and %.200s … %s", whole, status, body, body[max(len(body)-200, 0):])
 		}

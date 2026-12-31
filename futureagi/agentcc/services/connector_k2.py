@@ -331,6 +331,11 @@ PILOT_GROUPS = {
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
+# FutureAGI's own providers outside the Google and Microsoft groups that sign
+# each person in with the OAuth their record declares: app id to provider id.
+# The gateway pins the same pairs (declaredOAuthPilots in
+# internal/mcp/vendors/served_set.go) and refuses any other.
+DECLARED_PILOTS = {"discord": "oauth"}
 PER_USER = "per_user"
 ORG_CLIENT_REQUIRED = clients.OrgClientRequired.code
 GATEWAY_CLIENT_SOURCE = "org"
@@ -351,17 +356,22 @@ def pilot_provider(entry) -> bool:
     if not isinstance(entry, Mapping):
         return False
     record = connector_catalog.provider_record(entry)
+    if not isinstance(record, Mapping):
+        return False
+    app, provider = record.get("app"), record.get("id")
+    if provider == PROVIDER_ID:
+        return app in PILOT_GROUPS
     return (
-        isinstance(record, Mapping)
-        and record.get("id") == PROVIDER_ID
-        and record.get("app") in PILOT_GROUPS
+        isinstance(app, str)
+        and provider is not None
+        and DECLARED_PILOTS.get(app) == provider
     )
 
 
 # The pilot apps that may be served with FutureAGI's platform client.
 PLATFORM_CLIENT_APPS = frozenset(
     app for app, group in PILOT_GROUPS.items() if group in ("google", "microsoft")
-)
+) | frozenset(DECLARED_PILOTS)
 
 
 def _client_sources(record):
@@ -380,9 +390,10 @@ def _client_sources(record):
 
 def admits_platform(entry) -> bool:
     """Whether a pilot server's provider record admits FutureAGI's platform
-    client. Google pilots require ``platform`` in ``clientSources``; Microsoft
-    pilots require the Microsoft connect gate + lifted platform client policy
-    and must not declare an org-only ``clientSources`` list."""
+    client. Google and declared pilots require ``platform`` in
+    ``clientSources``; Microsoft pilots require the Microsoft connect gate +
+    lifted platform client policy and must not declare an org-only
+    ``clientSources`` list."""
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
@@ -429,6 +440,17 @@ def gateway_serves(entry) -> bool:
     if not isinstance(entry, Mapping):
         return False
     return gateway_admits(connector_catalog.provider_record(entry))
+
+
+def sign_in_refused(record) -> bool:
+    """Whether a provider ``record`` declares a sign-in the gateway refuses, so
+    its card reads ``COMING_SOON`` whatever clients are installed."""
+    return (
+        isinstance(record, Mapping)
+        and not connector_catalog._mcp_oauth(record)
+        and pilot({}, provider=record) is not None
+        and not gateway_admits(record)
+    )
 
 
 def held_back(entry) -> bool:

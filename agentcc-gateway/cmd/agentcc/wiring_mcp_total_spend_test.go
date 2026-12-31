@@ -25,6 +25,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/server"
@@ -220,12 +221,15 @@ func (s *pauseStore) ProcessPipelineHook(redis.ProcessPipelineHook) redis.Proces
 }
 
 // slowPauseRedis is a real connection to a Redis that is quick for the checks of requests
-// and answers a question for a tool call only after a second and a half. asked is how many
-// connections such a question came on.
-func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
+// and holds every question for a tool call until release is called. asked is how many
+// connections such a question came on, and held is how many are currently blocked.
+func slowPauseRedis(t *testing.T) (address string, asked, held *atomic.Int32, release func()) {
 	t.Helper()
 	backend := startTestRedis(t, nil)
-	asked = new(atomic.Int32)
+	asked, held = new(atomic.Int32), new(atomic.Int32)
+	gate := make(chan struct{})
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -250,7 +254,9 @@ func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
 					counted = true
 					asked.Add(1)
 				}
-				time.Sleep(1500 * time.Millisecond)
+				held.Add(1)
+				<-gate
+				held.Add(-1)
 			}
 			if _, err := server.Write(buf[:n]); err != nil {
 				return
@@ -266,7 +272,7 @@ func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
 			go forward(client)
 		}
 	}()
-	return listener.Addr().String(), asked
+	return listener.Addr().String(), asked, held, release
 }
 
 // The questions for calls to own tools do not use the connections of the check that each
@@ -274,7 +280,7 @@ func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
 func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.MCP.Enabled = true
-	address, asked := slowPauseRedis(t)
+	address, asked, held, release := slowPauseRedis(t)
 	cfg.Redis.QuotaURL = quotaURL(address, 0)
 	quota, err := newQuotaPlugin(cfg, nil)
 	if err != nil {
@@ -286,6 +292,7 @@ func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T)
 	}
 	var tools sync.WaitGroup
 	defer tools.Wait()
+	defer release()
 	call := func(i int) {
 		tools.Go(func() {
 			if refusal := deps.SpendPause(&mcp.CallContext{Principal: mcp.Principal{OrgID: fmt.Sprint("org-", i)}}); refusal != nil {
@@ -296,19 +303,107 @@ func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T)
 	// One question can take the whole line. The other calls come while the first question
 	// is held, so that they need a second one.
 	call(0)
-	waitFor(t, "the first question", 5*time.Second, func() bool { return asked.Load() >= 1 })
+	waitFor(t, "the first question", 5*time.Second, func() bool { return held.Load() >= 1 })
 	for i := range 40*runtime.GOMAXPROCS(0) - 1 { // go-redis opens 10 connections for each CPU
 		call(i + 1)
 	}
-	waitFor(t, "the second question", 5*time.Second, func() bool { return asked.Load() >= spendPauseAsks })
+	waitFor(t, "the second question", 5*time.Second, func() bool { return held.Load() >= spendPauseAsks })
+	// Model checks must succeed while every spend-pause connection stays blocked on the gate.
 	for i := range 5 {
-		began := time.Now()
 		result := quota.ProcessRequest(t.Context(), &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}})
-		if took := time.Since(began); result.Error != nil || took > time.Second/2 {
-			t.Errorf("model call %d: %v after %v", i, result.Error, took)
+		if result.Error != nil {
+			t.Errorf("model call %d: %v", i, result.Error)
 		}
+	}
+	if n := held.Load(); n != spendPauseAsks {
+		t.Errorf("held questions = %d, want %d", n, spendPauseAsks)
 	}
 	if n := asked.Load(); n != spendPauseAsks {
 		t.Errorf("the questions came on %d connections, want %d", n, spendPauseAsks)
+	}
+	release()
+}
+
+func TestMCPSpendPauseRefusesUnpaidInvoiceWithPaymentMessage(t *testing.T) {
+	now := time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	client.AddHook(&paymentPauseHook{keys: map[string]string{"pause:org-unpaid:payment": "2026-12"}})
+	t.Cleanup(func() { _ = client.Close() })
+
+	pause := mcpSpendPause(client, func() time.Time { return now })
+	refusal := pause(&mcp.CallContext{Principal: mcp.Principal{OrgID: "org-unpaid"}})
+	if refusal == nil {
+		t.Fatal("expected unpaid org to be refused")
+	}
+	if refusal.HTTPStatus != http.StatusPaymentRequired {
+		t.Fatalf("HTTPStatus = %d, want 402", refusal.HTTPStatus)
+	}
+	if refusal.Message != quotaplugin.PaymentPausedMessage {
+		t.Fatalf("Message = %q, want %q", refusal.Message, quotaplugin.PaymentPausedMessage)
+	}
+	if errs := schematest.ValidateDef(t, "mcp-denial-v1.schema.json", "Error", refusal.Object()); len(errs) > 0 {
+		t.Fatalf("payment refusal breaks mcp-denial-v1: %v", errs)
+	}
+}
+
+type paymentPauseHook struct {
+	keys map[string]string
+}
+
+func (h *paymentPauseHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *paymentPauseHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error { return next(ctx, cmd) }
+}
+func (h *paymentPauseHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			sc, ok := cmd.(*redis.StringCmd)
+			if !ok || len(cmd.Args()) < 2 {
+				continue
+			}
+			key, _ := cmd.Args()[1].(string)
+			if val, exists := h.keys[key]; exists {
+				sc.SetVal(val)
+			} else {
+				sc.SetErr(redis.Nil)
+			}
+		}
+		return nil
+	}
+}
+
+// On the first of a month the tools and the connector proxy, which both ask this check,
+// are open again although last month's limit is still written. An unpaid invoice holds,
+// whatever its key says.
+func TestMCPSpendPauseEndsWithItsMonthButNotForAnUnpaidInvoice(t *testing.T) {
+	pauses := map[string]string{
+		"pause:org-limit:total_spend":     "2026-12",
+		"pause:org-unpaid:payment":        "2026-12",
+		"pause:org-both:payment":          "unpaid",
+		"pause:org-both:total_spend":      "2026-12",
+		"pause:org-credits:managed_spend": "2026-12",
+	}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	client.AddHook(&paymentPauseHook{keys: pauses})
+	t.Cleanup(func() { _ = client.Close() })
+	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	check := mcpSpendPause(client, func() time.Time { return now })
+	ask := func(org string) *mcp.Denial {
+		return check(&mcp.CallContext{Principal: mcp.Principal{OrgID: org}})
+	}
+	if d := ask("org-limit"); d == nil || d.HTTPStatus != http.StatusPaymentRequired || d.Message != quotaplugin.TotalSpendPausedMessage {
+		t.Errorf("in December the spend limit answers %+v", d)
+	}
+
+	now = now.Add(time.Second)
+	for _, org := range []string{"org-limit", "org-credits"} {
+		if d := ask(org); d != nil {
+			t.Errorf("in January %s is still refused: %+v", org, d)
+		}
+	}
+	for _, org := range []string{"org-unpaid", "org-both"} {
+		if d := ask(org); d == nil || d.HTTPStatus != http.StatusPaymentRequired || d.Message != quotaplugin.PaymentPausedMessage {
+			t.Errorf("in January %s answers %+v, want the unpaid invoice's refusal", org, d)
+		}
 	}
 }

@@ -6,7 +6,7 @@
 schema: "connector-manifest/v1#provider"
 app: langsmith
 id: api-key
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -54,3 +54,31 @@ sources:
     url: https://docs.langchain.com/langsmith/langsmith-remote-mcp
     fetchedAt: 2026-10-21
 x-omega: { oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-LangSmith-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "context_hub.commit.created.v1"
+      description: "An agent or skill commit is created in Context Hub."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-LangSmith-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.langchain.com/langsmith/context-hub-webhooks", fetchedAt: 2026-12-31 }

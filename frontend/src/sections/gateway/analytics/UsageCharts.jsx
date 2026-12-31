@@ -16,6 +16,7 @@ import {
   localTimeAxis,
   localTimeTooltip,
 } from "../utils/timeZone";
+import { hasPositivePoint, isolatedPointMarkers } from "../utils/chartMarkers";
 import { groupedColors, groupedSeries, topGroups } from "./seriesColors";
 import {
   escapedLegendFormatter,
@@ -35,7 +36,7 @@ const GROUP_BY_OPTIONS = [
 // Chart option builders
 // ---------------------------------------------------------------------------
 
-function buildRequestChartOptions(theme, time, colors) {
+function buildRequestChartOptions(theme, time, colors, series) {
   return {
     chart: {
       type: "area",
@@ -45,6 +46,11 @@ function buildRequestChartOptions(theme, time, colors) {
       fontFamily: theme.typography.fontFamily,
     },
     colors,
+    markers: isolatedPointMarkers(
+      series,
+      colors,
+      theme.palette.background.paper,
+    ),
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
     fill: { type: "solid", opacity: 0.15 },
@@ -90,7 +96,10 @@ function buildRequestChartOptions(theme, time, colors) {
   };
 }
 
-function buildTokenChartOptions(theme, time, groupColors) {
+function buildTokenChartOptions(theme, time, groupColors, series) {
+  // Grouped: the groups' shades. Else input and output tokens in the
+  // analytics palette's first two shades.
+  const colors = groupColors || monoSeriesColors(theme);
   return {
     chart: {
       type: "area",
@@ -100,9 +109,12 @@ function buildTokenChartOptions(theme, time, groupColors) {
       zoom: { enabled: false },
       fontFamily: theme.typography.fontFamily,
     },
-    // Grouped: the groups' shades. Else input and output tokens in the
-    // analytics palette's first two shades.
-    colors: groupColors || monoSeriesColors(theme),
+    colors,
+    markers: isolatedPointMarkers(
+      series,
+      colors,
+      theme.palette.background.paper,
+    ),
     dataLabels: { enabled: false },
     stroke: { curve: "smooth", width: 2 },
     fill: { type: "solid", opacity: 0.15 },
@@ -253,14 +265,19 @@ const UsageCharts = ({
         theme,
         time,
         groupColors || monoSeriesColors(theme),
+        requestSeries,
       ),
-    [theme, time, groupColors],
+    [theme, time, groupColors, requestSeries],
   );
 
   const tokenChartOptions = useMemo(
-    () => buildTokenChartOptions(theme, time, groupColors),
-    [theme, time, groupColors],
+    () => buildTokenChartOptions(theme, time, groupColors, tokenSeries),
+    [theme, time, groupColors, tokenSeries],
   );
+
+  // The API fills a range without traffic with zero buckets.
+  const hasRequests = hasPositivePoint(requestSeries);
+  const hasTokens = hasPositivePoint(tokenSeries);
 
   const handleGroupByChange = (_event, newValue) => {
     if (newValue !== null) {
@@ -298,7 +315,7 @@ const UsageCharts = ({
           title="Requests over time"
           caption={caption}
           loading={isLoading || isPlaceholderData}
-          empty={requestSeries.length === 0}
+          empty={!hasRequests}
         >
           <Chart
             type="area"
@@ -311,7 +328,8 @@ const UsageCharts = ({
           title="Tokens over time"
           caption={caption}
           loading={isLoading || isPlaceholderData}
-          empty={tokenSeries.length === 0}
+          empty={!hasTokens}
+          emptyText={hasRequests ? "No tokens in this range." : undefined}
         >
           <Chart
             type="area"
