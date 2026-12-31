@@ -20,9 +20,10 @@
 case "${IMAGE_VARIANT:=standard}" in
     standard)
         # The groups that were base dependencies before the image-size split
-        # (pyproject.toml [project.optional-dependencies]), and pii: Presidio
-        # and spaCy's en_core_web_sm, which a project's PII redaction needs.
-        : "${EXTRAS:=sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii}"
+        # (pyproject.toml [project.optional-dependencies]), pii (Presidio and
+        # spaCy's en_core_web_sm for PII redaction), and prompt-opt (Optuna and
+        # GEPA for prompt optimization).
+        : "${EXTRAS:=sandbox,billing,ops,gcp,langchain,rabbitmq,localizer,pii,prompt-opt}"
         : "${FFMPEG_FLAVOR:=minimal}"
         : "${WITH_GIT:=true}"
         : "${WITH_UV:=true}"
@@ -31,7 +32,9 @@ case "${IMAGE_VARIANT:=standard}" in
         : "${NLTK_DATA_PROFILE:=full}"
         ;;
     slim)
-        : "${EXTRAS:=none}"
+        # Keep the lean base for futureagi/standalone while bundling prompt-opt
+        # (Optuna, GEPA) so all prompt optimization methods work out of the box.
+        : "${EXTRAS:=prompt-opt}"
         : "${FFMPEG_FLAVOR:=minimal}"
         : "${WITH_GIT:=false}"
         : "${WITH_UV:=false}"
