@@ -102,6 +102,8 @@ _STATUSES = ("OK", "ERROR", "UNSET")
 _VALUE_OPS = frozenset({"equals", "not_equals", "in", "not_in"})
 _MAX_NAMES = 20
 # Attributes of the instrumentation, not facts that the app itself recorded.
+# "messages.12.role": one entry of a list, which has as many names as entries.
+_LIST_ITEM = re.compile(r"\.\d+(\.|$)")
 _STANDARD_ATTRIBUTES = re.compile(
     r"(input|output|llm|gen_ai|fi|openinference|embedding|retrieval|reranker"
     r"|metadata|telemetry|service|raw)\b"
@@ -700,7 +702,9 @@ def _failed(span: dict[str, Any]) -> bool:
     return str(span.get("status") or "").upper() == "ERROR"
 
 
-def _span_row(entry: dict[str, Any], began: Any, limit: int) -> dict[str, Any]:
+def _span_row(
+    entry: dict[str, Any], began: Any, limit: int, *, first: bool = False
+) -> dict[str, Any]:
     span = entry.get("observation_span") or {}
     row = {
         "id": span.get("id"),
@@ -720,14 +724,17 @@ def _span_row(entry: dict[str, Any], began: Any, limit: int) -> dict[str, Any]:
     }
     if limit:
         # The first span holds the user's question and the final answer.
-        own = limit if span.get("parent_span_id") else max(limit, 1000)
+        own = max(limit, 1000) if first else limit
         row["input"] = preview(span.get("input"), own)
         row["output"] = preview(span.get("output"), own)
-    if not span.get("parent_span_id"):
-        names = span.get("span_attributes") or {}
-        row["attribute_names"] = [
-            name for name in sorted(names) if not _STANDARD_ATTRIBUTES.match(name)
-        ][: 2 * _MAX_NAMES]
+    if first:
+        names = [
+            name
+            for name in sorted(span.get("span_attributes") or {})
+            if not _STANDARD_ATTRIBUTES.match(name) and not _LIST_ITEM.search(name)
+        ]
+        row["attribute_names"] = names[: 2 * _MAX_NAMES]
+        row["attribute_names_left_out"] = len(names[2 * _MAX_NAMES :]) or None
     row["evals"] = _eval_rows(entry.get("eval_scores") or [], min(limit, 200))
     row["annotations"] = [
         {"name": note.get("label_name"), "value": _score(note.get("value"))}
@@ -774,7 +781,10 @@ def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
     limit = _share(24_000, 2 * len(entries), 60, 1500)
     room = _TRACE_BYTES - _bytes(answer)
     while True:
-        rows = [_span_row(entry, began, limit) for entry in entries]
+        rows = [
+            _span_row(entry, began, limit, first=not index)
+            for index, entry in enumerate(entries)
+        ]
         if limit <= 60 or sum(map(_bytes, rows)) <= room:
             break
         limit = max(60, limit * 3 // 4)
@@ -782,8 +792,8 @@ def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
     if sum(map(_bytes, rows)) > room:
         # A very long trace: the steps stay, and the texts of those that failed.
         rows = [
-            _span_row(entry, began, 200 if _failed(span) else 0)
-            for entry, span in zip(entries, spans, strict=True)
+            _span_row(entry, began, 200 if _failed(span) else 0, first=not index)
+            for index, (entry, span) in enumerate(zip(entries, spans, strict=True))
         ]
         notes.append("input and output are shown only for failed spans.")
     kept, size = [], 0

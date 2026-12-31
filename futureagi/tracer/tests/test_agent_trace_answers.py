@@ -649,7 +649,7 @@ def test_get_trace_is_a_short_list_of_steps_and_the_web_app_gets_all(
     assert root["input"] == QUESTION
     # The values are in get_span; the names tell that there is something to read.
     assert "span_attributes" not in root
-    assert {"agent.config", "customer.tier"} < set(root["attribute_names"])
+    assert {"agent.config", "customer.tier"} <= set(root["attribute_names"])
     assert "input.value" not in root["attribute_names"]
     assert not any("attribute_names" in row for row in trace["spans"][1:])
     assert "characters left out" in json.dumps(trace["spans"][1], ensure_ascii=False)
@@ -1264,3 +1264,56 @@ def test_an_alert_names_its_rule_and_a_rule_its_threshold(
 
     web = auth_client.get("/tracer/user-alert-logs/").json()
     assert web["results"][0]["resolved_by"]["email"] == user.email
+
+
+def _flat_trace(count, attributes, size=20, **first):
+    from tracer.views.agent_answers import compact_trace
+
+    entries = [
+        {
+            "observation_span": {
+                "id": f"{index:016x}",
+                "name": f"step {index}",
+                "input": "q" * size,
+                "output": "a" * size,
+                "span_attributes": attributes,
+                **({} if index else first),
+            },
+            "children": [],
+        }
+        for index in range(count)
+    ]
+    return compact_trace({"trace": {"id": "t"}, "observation_spans": entries})
+
+
+def test_attribute_names_leave_out_the_items_of_a_list():
+    transcript = {
+        f"call.transcript.{turn}.{field}": "x"
+        for turn in range(100)
+        for field in ("role", "text")
+    }
+    answer = _flat_trace(1, {**transcript, "tags.0": "a", "ended_reason": "hangup"})
+    assert answer["spans"][0]["attribute_names"] == ["ended_reason"]
+    assert "attribute_names_left_out" not in answer["spans"][0]
+
+
+def test_attribute_names_say_how_many_are_missing():
+    answer = _flat_trace(1, {f"customer.field_{index:02}": 1 for index in range(60)})
+    assert len(answer["spans"][0]["attribute_names"]) == 40
+    assert answer["spans"][0]["attribute_names_left_out"] == 20
+
+
+@pytest.mark.parametrize("parent", [None, "f" * 16])
+def test_only_the_first_span_names_its_attributes(parent):
+    attributes = {f"customer.account.setting_{index:02}": 1 for index in range(20)}
+    answer = _flat_trace(80, attributes, parent_span_id=parent)
+    assert len(answer["spans"]) == 80
+    assert len(answer["spans"][0]["attribute_names"]) == 20
+    assert not any("attribute_names" in row for row in answer["spans"][1:])
+
+
+def test_many_spans_without_a_parent_all_keep_their_texts():
+    answer = _flat_trace(25, {}, size=3_000)
+    assert all(row["input"] and row["output"] for row in answer["spans"])
+    assert len(answer["spans"]) == 25
+    assert _size(answer) < 38_000
