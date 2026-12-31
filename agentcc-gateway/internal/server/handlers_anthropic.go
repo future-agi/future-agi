@@ -998,7 +998,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(flushes.Before(stream))
+	events := streaming.NewEventReader(flushes.Before(stream)).CutShort()
 	var sawTerminal bool
 	for {
 		ev, readErr := events.Next()

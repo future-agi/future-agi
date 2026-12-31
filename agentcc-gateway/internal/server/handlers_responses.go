@@ -1093,7 +1093,7 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	defer errs.ended()
 	flushes := streaming.NewFlusher(errs, inLine(streamCallCtx, rc, held))
 	w, flusher = errs, flushes
-	events := streaming.NewEventReader(flushes.Before(stream))
+	events := streaming.NewEventReader(flushes.Before(stream)).CutShort()
 	var terminal *streaming.Event   // the terminal event the metadata waits on
 	terminalFailed := false         // it is response.failed
 	var afterTerminal waitingEvents // what the upstream sent after it
