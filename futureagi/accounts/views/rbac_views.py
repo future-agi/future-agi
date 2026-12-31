@@ -20,13 +20,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import MemberWorkspaceAuthentication
+from accounts.models.audit_log import AuditAction, AuditScope
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import (
     Workspace,
     WorkspaceMembership,
-    admitted_seat_level,
     seat_admits_workspace_admin,
 )
 from accounts.permissions import (
@@ -981,6 +981,9 @@ class InviteCreateAPIView(APIView):
         # Workspace access follows the org membership. An account that is
         # active in another org waits for its accept here as well.
         is_existing_active = not new_account and org_membership.is_active
+        in_every_workspace = (
+            was_active_member and target_user.has_global_workspace_access(organization)
+        )
         unfiltered_ws_qs = WorkspaceMembership._base_manager
         for ws_entry in workspace_access:
             ws_id = ws_entry.get("workspace_id")
@@ -1001,13 +1004,17 @@ class InviteCreateAPIView(APIView):
                         )
                         .first()
                     )
-                    if seat is not None and admitted_seat_level(seat) >= ws_level:
-                        # Adding a member to workspaces never lowers a role they
-                        # already hold in one of them. Edit role does that.
+                    if seat is not None:
+                        # An invite never changes the role a member already
+                        # holds in a workspace, up or down. Edit role does that.
                         if seat.organization_membership_id != org_membership.pk:
                             unfiltered_ws_qs.filter(pk=seat.pk).update(
                                 organization_membership=org_membership
                             )
+                        continue
+                    if in_every_workspace:
+                        # An organization Admin or Owner has access through that
+                        # role. A seat would only outlast it, at the invited role.
                         continue
                 unfiltered_ws_qs.update_or_create(
                     workspace=workspace,
@@ -1022,6 +1029,22 @@ class InviteCreateAPIView(APIView):
                         "deleted_at": None,
                     },
                 )
+                if was_active_member:
+                    # An invite that waits for its accept, or that brings a
+                    # removed member back, is audited as "member.invited" with
+                    # its workspaces. A current member gets no such entry.
+                    log_audit(
+                        organization=organization,
+                        action=AuditAction.WS_MEMBER_ADDED,
+                        scope=AuditScope.WORKSPACE,
+                        target_id=target_user.pk,
+                        changes={
+                            "workspace_id": str(workspace.pk),
+                            "role": ws_role,
+                            "level": ws_level,
+                        },
+                        actor=inviter,
+                    )
             except Workspace.DoesNotExist:
                 continue
         return target_user

@@ -1522,9 +1522,10 @@ def _run_post_registration(
 
 def existing_member_access_will_change(existing_user, organization, workspace_access):
     """Check if re-inviting an existing active member would actually grant new
-    access. Only workspace access counts: an invite keeps their org role."""
+    access. Only a workspace they are not in yet counts: an invite keeps their
+    org role and the role they hold in each of their workspaces, and an
+    organization Admin or Owner is in every workspace already."""
     from accounts.models.workspace import WorkspaceMembership
-    from tfc.constants.levels import Level
 
     existing_membership = OrganizationMembership.no_workspace_objects.filter(
         user=existing_user,
@@ -1533,19 +1534,16 @@ def existing_member_access_will_change(existing_user, organization, workspace_ac
     ).first()
     if not existing_membership:
         return True
+    if existing_user.has_global_workspace_access(organization):
+        return False
 
     for ws_entry in workspace_access:
-        ws_id = ws_entry.get("workspace_id")
-        ws_level = ws_entry.get("level", Level.WORKSPACE_VIEWER)
-        workspace_membership = WorkspaceMembership.no_workspace_objects.filter(
+        if not WorkspaceMembership.no_workspace_objects.filter(
             user=existing_user,
-            workspace_id=ws_id,
+            workspace_id=ws_entry.get("workspace_id"),
             workspace__organization=organization,
             is_active=True,
-        ).first()
-        if not workspace_membership:
-            return True
-        if workspace_membership.level_or_legacy < ws_level:
+        ).exists():
             return True
 
     return False
