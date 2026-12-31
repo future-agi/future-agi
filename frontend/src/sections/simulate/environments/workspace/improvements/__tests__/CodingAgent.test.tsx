@@ -190,7 +190,7 @@ describe("Copy for coding agent on the Epoch page's ⋯ menu", () => {
     expect(copied).toBe(
       `${codingAgentSetup(SETUP_URL)}\n\n---\n\n${api.brief?.instructions}`,
     );
-    expect(copied).toContain("npx @future-agi/cli");
+    expect(copied).toContain("npx -p @future-agi/cli fagi");
     expect(copied).toContain("fagi auth login");
     expect(copied).toContain(SETUP_URL);
     for (const key of HELD_BACK_KEYS) expect(copied).not.toContain(key);

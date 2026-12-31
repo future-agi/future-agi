@@ -102,7 +102,7 @@ describe("SIM-E2E-043's expected words are the page's", () => {
       `${ORIGIN}/dashboard/settings/mcp-server`,
     );
     expect(prompt).toContain("submit_epoch_attempt");
-    expect(prompt).toContain("npx @future-agi/cli");
+    expect(prompt).toContain("npx -p @future-agi/cli fagi");
     expect(prompt).toContain(`${ORIGIN}/dashboard/settings/mcp-server`);
     expect(prompt.endsWith(`\n\n---\n\n${instructions(ids)}`)).toBe(true);
     // Keep reference to copiedPrompt fixture so the payload module stays exercised.
