@@ -283,11 +283,29 @@ def async_log_llm_usage(func):
     return wrapper
 
 
+# Request fields that pin a call to a customer's custom endpoint.
+_CUSTOM_ENDPOINT_KEYS = (
+    "api_base",
+    "base_url",
+    "apiBase",
+    "azure_endpoint",
+)
+
 # Request fields that carry one provider's credentials or routing.
 _PROVIDER_ROUTING_KEYS = frozenset(
     {
         "api_key",
-        "api_base",
+        *_CUSTOM_ENDPOINT_KEYS,
+        "api_version",
+        "api_type",
+        "azure",
+        "azure_ad_token",
+        "azure_ad_token_provider",
+        "custom_llm_provider",
+        "deployment_id",
+        "fallbacks",
+        "model_list",
+        "organization",
         "vertex_location",
         "vertex_project",
         "vertex_credentials",
@@ -295,7 +313,17 @@ _PROVIDER_ROUTING_KEYS = frozenset(
         "aws_secret_access_key",
         "aws_region_name",
         "aws_session_token",
+        "aws_role_name",
+        "aws_session_name",
+        "aws_external_id",
+        "aws_profile_name",
+        "aws_web_identity_token",
+        "aws_sts_endpoint",
+        "aws_bedrock_runtime_endpoint",
+        "headers",
         "extra_headers",
+        "client",
+        "aclient",
     }
 )
 
@@ -744,6 +772,18 @@ class LLM:
             return {"api_key": cleaned} if is_filled_secret(cleaned) else {}
         if isinstance(raw_key, dict):
             key_fields = api_key_kwargs(raw_key)
+            if not is_filled_secret(key_fields.get("api_base")):
+                key_fields.pop("api_base", None)
+                caller_base = getattr(self, "_caller_base_url", None)
+                if not is_filled_secret(caller_base):
+                    raw_base = raw_key.get("base_url")
+                    caller_base = (
+                        raw_base.strip()
+                        if isinstance(raw_base, str) and is_filled_secret(raw_base)
+                        else None
+                    )
+                if is_filled_secret(caller_base):
+                    key_fields["api_base"] = caller_base
             return {k: v for k, v in key_fields.items() if v}
         return {}
 
@@ -2618,13 +2658,30 @@ class LLM:
         cleaned["drop_params"] = True
         return cleaned
 
+    def _has_custom_endpoint(self, payload: Payload) -> bool:
+        """Whether the request or caller key is bound to a custom endpoint."""
+        for key in _CUSTOM_ENDPOINT_KEYS:
+            val = payload.get(key)
+            if is_filled_secret(val) or (val and not isinstance(val, str)):
+                return True
+        if is_filled_secret(getattr(self, "_caller_base_url", None)):
+            return True
+        raw_key = getattr(self, "api_key", None)
+        if isinstance(raw_key, dict):
+            for key in _CUSTOM_ENDPOINT_KEYS:
+                val = raw_key.get(key)
+                if is_filled_secret(val) or (val and not isinstance(val, str)):
+                    return True
+        return False
+
     def _same_provider_routing(self, payload: Payload, provider: str) -> Payload:
         """Credentials the fallback may keep: this provider's own fields only.
 
-        A key with its own ``api_base`` belongs to that endpoint, which need
-        not serve the fallback model, so it is not kept.
+        A key bound to a custom endpoint (``api_base``, ``base_url``,
+        ``apiBase``, ``azure_endpoint``, or ``_caller_base_url``) belongs to
+        that host, which need not serve the fallback model, so it is not kept.
         """
-        if self.provider != provider or payload.get("api_base"):
+        if self.provider != provider or self._has_custom_endpoint(payload):
             return {}
         return {
             key: payload[key]
