@@ -3052,6 +3052,7 @@ class EvalTemplateListView(APIView):
             derive_output_type,
             fetch_version_metadata,
             get_organization_display_name,
+            normalize_search_for_name,
         )
 
         try:
@@ -3063,14 +3064,33 @@ class EvalTemplateListView(APIView):
             workspace = getattr(request, "workspace", None)
 
             # 2. Build queryset with prefetch to avoid N+1
+            search = (req.get("search") or "").strip()
+            for_agent = getattr(request, "mcp_response", False)
+            sent_filters = request.data.get("filters")
+            if for_agent and isinstance(sent_filters, dict):
+                # An unknown key is dropped by the serializer, so the answer would
+                # be the unfiltered list under a filter that was never applied.
+                known = EvalListRequestSerializer().fields["filters"].fields  # type: ignore[attr-defined]
+                unknown = sorted(set(sent_filters) - set(known))
+                if unknown:
+                    return self._gm.bad_request(
+                        f"Unknown filters: {', '.join(unknown)}. "
+                        f"Use one of: {', '.join(known)}."
+                    )
             qs = build_eval_list_queryset(
                 organization=organization,
                 workspace=workspace,
                 owner_filter=req.get("owner_filter", "all"),
-                search=req.get("search"),
+                search=None if for_agent else req.get("search"),
                 filters=req.get("filters"),
                 filter_combinator=req.get("filter_combinator", "and"),
             )
+            if for_agent and search:
+                # An agent searches for what it wants to check, which the name
+                # of an evaluation often does not say.
+                qs = qs.filter(
+                    normalize_search_for_name(search) | Q(description__icontains=search)
+                )
 
             # Prefetch evaluators + user and versions + user to avoid N+1 in get_created_by_name
             from django.db.models import Prefetch
@@ -3179,7 +3199,20 @@ class EvalTemplateListView(APIView):
                 page=page,
                 page_size=page_size,
             )
-            return self._gm.success_response(response.model_dump())
+            result = response.model_dump()
+            if for_agent:
+                # What it checks and what it reads: without these an agent has
+                # to open every evaluation to choose one.
+                from model_hub.utils.eval_validators import (
+                    get_required_mapping_keys_for_template,
+                )
+
+                for row, template in zip(result["items"], templates, strict=True):
+                    row["description"] = template.description or ""
+                    row["required_keys"] = get_required_mapping_keys_for_template(
+                        template
+                    )
+            return self._gm.success_response(result)
 
         except Exception as exc:
             logger.exception(
@@ -4386,7 +4419,18 @@ class EvalTemplateDetailView(APIView):
                     template.updated_at.isoformat() if template.updated_at else ""
                 ),
             )
-            return self._gm.success_response(response.model_dump())
+            result = response.model_dump()
+            if getattr(request, "mcp_response", False) and result["config"]:
+                # The instructions and the code are in the answer once already.
+                shown = {result["instructions"], result["code"]} - {None, ""}
+                if result["instructions"] == result["code"]:
+                    result["instructions"] = ""
+                result["config"] = {
+                    key: value
+                    for key, value in result["config"].items()
+                    if not (isinstance(value, str) and value in shown)
+                }
+            return self._gm.success_response(result)
 
         except Exception as exc:
             logger.exception(
@@ -9233,11 +9277,17 @@ class EvalPlayGroundAPIView(APIView):
         from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
-        gate = ee_model_gate_for_template(
-            validated_data.get("model"), validated_data.get("template_id")
+        # The serializer fills in turing_large, which the engine puts ahead of the
+        # evaluation's own model. An agent that names no model means the saved one.
+        use_saved_model = getattr(request, "mcp_response", False) and not (
+            isinstance(request.data, dict) and request.data.get("model")
         )
-        if gate is not None:
-            return gate
+        if not use_saved_model:
+            gate = ee_model_gate_for_template(
+                validated_data.get("model"), validated_data.get("template_id")
+            )
+            if gate is not None:
+                return gate
 
         try:
             org = _request_organization(request)
@@ -9424,6 +9474,38 @@ class EvalPlayGroundAPIView(APIView):
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.bad_request(get_error_message("MISSING_EVAL_TEMPLATE"))
+
+            for_agent = getattr(request, "mcp_response", False)
+            if for_agent:
+                if eval_template.template_type == COMPOSITE:
+                    from model_hub.models.evals_metric import CompositeEvalChild
+
+                    names = ", ".join(
+                        f"{link.child.name} ({link.child_id})"
+                        for link in CompositeEvalChild.objects.filter(
+                            parent=eval_template, deleted=False
+                        ).select_related("child")
+                    )
+                    return self._gm.bad_request(
+                        "This evaluation combines others and cannot be run here. "
+                        f"Run them one at a time: {names or 'it has none'}. "
+                        "Nothing was run."
+                    )
+                # Without its trace the judge still answers, about nothing.
+                unread = [
+                    name
+                    for name, sent, context in (
+                        ("span_id", _span_id, span_context),
+                        ("trace_id", _trace_id, trace_context),
+                        ("session_id", _session_id, session_context),
+                    )
+                    if sent and not context
+                ]
+                if unread:
+                    return self._gm.bad_request(
+                        f"No data could be read for {', '.join(unread)} in this "
+                        "workspace. Nothing was run."
+                    )
 
             if (
                 isinstance(runtime_config, dict)
@@ -9622,6 +9704,16 @@ class EvalPlayGroundAPIView(APIView):
                         eval_template, resolved_version
                     )
 
+            if use_saved_model:
+                model = (
+                    eval_template.model
+                    or (eval_template.config or {}).get("model")
+                    or model
+                )
+                gate = ee_model_gate_for_template(model, template_id)
+                if gate is not None:
+                    return gate
+
             from model_hub.utils.jev_templates import validate_jev_binding
 
             jev_error = validate_jev_binding(
@@ -9744,6 +9836,53 @@ class EvalPlayGroundAPIView(APIView):
                 return self._gm.bad_request(
                     "Select a trace with recorded tool calls to run this evaluation."
                 )
+            elif for_agent and not (
+                _wanted_contexts and (span_context or trace_context or session_context)
+            ):
+                # A misspelled input would otherwise read as an empty one, and
+                # the run would be billed and return a verdict about nothing.
+                # Only a judge that was given its trace or session can do without.
+                from model_hub.utils.eval_validators import (
+                    format_missing_mapping_keys_error,
+                    get_required_mapping_keys_for_template,
+                )
+
+                sent = mapping if isinstance(mapping, dict) else {}
+                missing = [
+                    key
+                    for key in get_required_mapping_keys_for_template(eval_template)
+                    if key not in sent
+                ]
+                if missing:
+                    return self._gm.bad_request(
+                        f"{format_missing_mapping_keys_error(missing)}. "
+                        "Nothing was run."
+                    )
+                if _wanted_contexts and not sent:
+                    wanted = sorted(_wanted_contexts)
+                    return self._gm.bad_request(
+                        f"This evaluation reads a whole {' or '.join(wanted)}. Send "
+                        f"{' or '.join(f'{name}_id' for name in wanted)}. "
+                        "Nothing was run."
+                    )
+
+            if (
+                for_agent
+                and eval_template.owner == OwnerChoices.SYSTEM.value
+                and not has_function_params_schema(eval_template.config)
+            ):
+                # A built-in check ignores a setting it does not have and
+                # answers with the default one, which the caller cannot see.
+                # Those with a schema were checked by the normalization above.
+                settings = (eval_template.config or {}).get("config")
+                sent_settings = (runtime_config or {}).get("params")
+                if isinstance(settings, dict) and isinstance(sent_settings, dict):
+                    unknown = sorted(set(sent_settings) - set(settings))
+                    if settings and unknown:
+                        return self._gm.bad_request(
+                            f"This evaluation has no setting {', '.join(unknown)}. "
+                            f"It has: {', '.join(settings)}. Nothing was run."
+                        )
 
             # Data Injection asks for trace or session context, but the row
             # under test sent only a span (or only a trace). Derive the
@@ -10686,6 +10825,23 @@ class TestEvaluationTemplateAPIView(APIView):
             mappings = raw_config.get("mapping", {})
             if not isinstance(mappings, dict):
                 mappings = {}
+            if getattr(request, "mcp_response", False):
+                # As in the playground: a misspelled input would be billed and
+                # return a verdict about nothing.
+                from model_hub.utils.eval_validators import (
+                    format_missing_mapping_keys_error,
+                )
+
+                missing = [
+                    key
+                    for key in validated_data.get("required_keys") or []
+                    if key not in mappings
+                ]
+                if missing:
+                    return self._gm.bad_request(
+                        f"{format_missing_mapping_keys_error(missing)}. The inputs go "
+                        "in config.mapping. Nothing was run."
+                    )
             input_data_types = validated_data.get("input_data_types", {})
             model = validated_data.get("model", None)
             config = raw_config
@@ -10754,15 +10910,36 @@ class TestEvaluationTemplateAPIView(APIView):
                         return self._gm.bad_request(
                             "Evaluation template is not accessible in this workspace"
                         )
+                elif eval_id == "CustomCodeEval":
+                    # Every code evaluation has this engine, so the engine alone
+                    # names none of them: only the code in the request can run.
+                    function_template = None
+                    function_config = dict(config.get("config") or {})
+                    nested_config = dict(function_config.get("config") or {})
+                    code = nested_config.get("code") or raw_config.get("code")
+                    if not isinstance(code, str) or not code.strip():
+                        return self._gm.bad_request(
+                            "Send the code to test in config.config.code, or "
+                            "template_id to run a saved evaluation."
+                        )
+                    nested_config["code"] = code
+                    config["config"] = {**function_config, "config": nested_config}
                 else:
-                    function_template = EvalTemplate.no_workspace_objects.filter(
-                        config__eval_type_id=eval_id,
-                        deleted=False,
-                    ).filter(Q(organization=org) | Q(organization__isnull=True))
-
-                    function_template = function_template.order_by(
-                        "-updated_at"
-                    ).first()
+                    # A built-in function, for its parameter rules. An evaluation
+                    # somebody saved is run only by its template_id. "system" is also
+                    # the default owner, so a built-in is told apart by having neither
+                    # organization nor workspace.
+                    function_template = (
+                        EvalTemplate.no_workspace_objects.filter(
+                            owner=OwnerChoices.SYSTEM.value,
+                            organization__isnull=True,
+                            workspace__isnull=True,
+                            config__eval_type_id=eval_id,
+                            deleted=False,
+                        )
+                        .order_by("-updated_at")
+                        .first()
+                    )
                 eval_template = function_template
 
                 if function_template and has_function_params_schema(

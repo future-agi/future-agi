@@ -56,6 +56,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_yasg.utils import swagger_auto_schema
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied
@@ -147,8 +148,10 @@ from model_hub.serializers.prompt_template import (
     _eval_binding_scope_q,
     claim_prompt_name,
     evaluation_result_key,
+    normalize_prompt_variable_names,
     normalized_evaluation_results,
     prompt_name_taken,
+    prompt_variable_names_answer,
     visible_prompt_evaluators,
 )
 from model_hub.services.prompt_placeholder import (
@@ -232,15 +235,25 @@ from tracer.utils.sdk_urls import sdk_api_url
 logger = structlog.get_logger(__name__)
 
 _MCP_TRUNCATION_MARKER = "\u2026 [truncated]"
+# Every mark that mcp_server/response_limits.py leaves in a text it shortened.
+_MCP_SHORTENED_TEXT = re.compile(
+    r"\[truncated\]|\[\d+ characters left out\]|\[left out: "
+)
 
 
-def _contains_truncation_marker(value: Any) -> bool:
-    """Return True if any nested string carries the MCP preview truncation marker."""
+def _contains_truncation_marker(value: Any, *, any_mark: bool = False) -> bool:
+    """Return True if any nested string carries the MCP preview truncation marker.
+
+    ``any_mark`` also finds the other marks of a shortened MCP answer, and the
+    marker without its ellipsis, which a model may write differently.
+    """
     stack: list[Any] = [value]
     while stack:
         item = stack.pop()
         if isinstance(item, str):
-            if _MCP_TRUNCATION_MARKER in item:
+            if _MCP_TRUNCATION_MARKER in item or (
+                any_mark and _MCP_SHORTENED_TEXT.search(item)
+            ):
                 return True
         elif isinstance(item, dict):
             stack.extend(item.values())
@@ -249,8 +262,90 @@ def _contains_truncation_marker(value: Any) -> bool:
     return False
 
 
+def _prompt_text_preview(prompt_config: Any, limit: int = 300) -> str:
+    """Extract readable prompt text for compact MCP version rows.
+
+    A text that was cut ends with the truncation marker: run_template refuses to
+    save it as the prompt.
+    """
+    config = (
+        prompt_config[0]
+        if isinstance(prompt_config, list) and prompt_config
+        else prompt_config
+    )
+    if not isinstance(config, dict):
+        return ""
+    chunks: list[str] = []
+    for message in config.get("messages", []):
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content", "")
+        if isinstance(content, str):
+            chunks.append(content)
+        elif isinstance(content, list):
+            for part in content:
+                if isinstance(part, str):
+                    chunks.append(part)
+                elif isinstance(part, dict) and isinstance(part.get("text"), str):
+                    chunks.append(part["text"])
+    text = "\n".join(chunks)
+    return text if len(text) <= limit else text[:limit] + _MCP_TRUNCATION_MARKER
+
+
+def _compact_prompt_version(version: PromptVersion) -> dict[str, Any]:
+    config = version.prompt_config_snapshot
+    if isinstance(config, list):
+        config = config[0] if config else {}
+    configuration = config.get("configuration", {}) if isinstance(config, dict) else {}
+    labels = [
+        {
+            "id": str(item["promptlabel__id"]),
+            "name": item["promptlabel__name"],
+            "type": item["promptlabel__type"],
+        }
+        for item in version.labels.through.objects.filter(
+            promptversion_id=version.id, promptlabel__deleted=False
+        ).values("promptlabel__id", "promptlabel__name", "promptlabel__type")
+    ]
+    return {
+        "id": str(version.id),
+        "template_version": version.template_version,
+        "labels": labels,
+        "is_draft": bool(version.is_draft),
+        "is_default": bool(version.is_default),
+        "created_at": version.created_at.isoformat() if version.created_at else None,
+        "commit_message": version.commit_message,
+        "model": (
+            configuration.get("model") if isinstance(configuration, dict) else None
+        ),
+        "prompt": _prompt_text_preview(version.prompt_config_snapshot),
+    }
+
+
 # Explicit run modes a request may name in ``is_run``.
 _IS_RUN_MODES = frozenset({"prompt", "eval", "evaluation"})
+
+
+def _agent_run_input_error(prompt_config: Any, variable_names: Any) -> str | None:
+    """Why a prompt that an MCP client or our agent sent is refused, or None."""
+    if _contains_truncation_marker(prompt_config, any_mark=True):
+        return (
+            "prompt_config contains text that was shortened for display "
+            '("[truncated]" or "characters left out"), so saving it would lose a '
+            "part of the prompt. Nothing was saved. Read the complete text with "
+            "get_prompt_template and send the complete prompt_config. A prompt that "
+            "needs these words can be saved in the workbench."
+        )
+    if not isinstance(variable_names, dict):
+        return None
+    rows = {name: len(values) for name, values in variable_names.items()}
+    if len(set(rows.values())) > 1:
+        counts = ", ".join(f"{name}: {count}" for name, count in rows.items())
+        return (
+            f"variable_names has a different number of values per variable ({counts}). "
+            "Send one value per row for every variable. Nothing was saved or run."
+        )
+    return None
 
 
 def _requested_run(value):
@@ -1247,7 +1342,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     original_template=instance,
                     template_version="v1",
                     prompt_config_snapshot=dummy_data.get("prompt_config")[0],
-                    variable_names=instance.variable_names,
+                    variable_names=prompt_variable_names_answer(
+                        instance.variable_names
+                    ),
                     evaluation_configs={},
                     output=None,
                     is_draft=True,
@@ -1265,14 +1362,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 else execution.prompt_config_snapshot
             )
             response.data["version"] = execution.template_version
-            response.data["variable_names"] = execution.variable_names
+            response.data["variable_names"] = prompt_variable_names_answer(
+                execution.variable_names
+            )
             response.data["output"] = execution.output
             response.data["is_draft"] = execution.is_draft
             response.data["metadata"] = execution.metadata
 
-            variable_names = (
-                execution.variable_names if execution.variable_names else {}
-            )
+            variable_names = normalize_prompt_variable_names(execution.variable_names)
 
             # Calculate max length for iterations
             max_len = max(
@@ -1301,6 +1398,25 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         error_message = cached_data.get("error") or error_message
 
             response.data["error_message"] = error_message
+            if getattr(request, "mcp_response", False):
+                # Long outputs would push the answer over the size limit, and the
+                # prompt text would be shortened. get_prompt_run returns them.
+                for field in ("output", "metadata", "last_chunk_pos"):
+                    response.data.pop(field, None)
+                default_execution = (
+                    base_qs.filter(is_default=True).order_by("-created_at").first()
+                )
+                response.data.update(
+                    {
+                        "shown_version": execution.template_version,
+                        "shown_version_is_draft": bool(execution.is_draft),
+                        "default_version": (
+                            default_execution.template_version
+                            if default_execution
+                            else None
+                        ),
+                    }
+                )
             # The delete dialog names them: deleting the prompt changes them.
             response.data["used_by_agents"] = agents_using_prompt(
                 instance, getattr(request, "workspace", None)
@@ -1402,7 +1518,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         else execution.prompt_config_snapshot
                     ),
                     "version": execution.template_version,
-                    "variable_names": execution.variable_names,
+                    "variable_names": prompt_variable_names_answer(
+                        execution.variable_names
+                    ),
                     "output": execution.output,
                     "is_draft": execution.is_draft,
                     "is_default": execution.is_default,
@@ -1467,7 +1585,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             #         all_variables.update(vars_dict)
 
             return self._gm.success_response(
-                {"variable_names": parent_template.variable_names}
+                {
+                    "variable_names": prompt_variable_names_answer(
+                        parent_template.variable_names
+                    )
+                }
             )
 
         except Exception as e:
@@ -1594,7 +1716,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             prompt_versions = []
             for i, prompt in enumerate(validated_data.get("new_prompts", [])):
                 prompt_updates = prompt.get("prompt_config", [])
-                variable_names = prompt.get("variable_names", {})
+                variable_names = prompt_variable_names_answer(
+                    prompt.get("variable_names", {})
+                )
                 evaluation_configs = prompt.get("evaluation_configs") or []
                 metadata = prompt.get("metadata", {})
 
@@ -1644,7 +1768,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     prompt_versions = []
                     for i, prompt in enumerate(validated_data.get("new_prompts", [])):
                         prompt_updates = prompt.get("prompt_config", [])
-                        variable_names = prompt.get("variable_names", {})
+                        variable_names = prompt_variable_names_answer(
+                            prompt.get("variable_names", {})
+                        )
                         evaluation_configs = prompt.get("evaluation_configs") or []
                         metadata = prompt.get("metadata", {})
                         prompt_versions.append(
@@ -1699,6 +1825,27 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             prompt_name = validated_data.get("name") or ""
             is_draft = validated_data.get("is_draft", True)
             variable_names = validated_data.get("variable_names") or {}
+            if getattr(request, "mcp_response", False):
+                input_error = _agent_run_input_error(prompt_config, variable_names)
+                if input_error:
+                    return self._gm.bad_request(input_error)
+                # Text in another shape is stored as it is and never reaches a model.
+                messages = (
+                    prompt_config[0].get("messages")
+                    if isinstance(prompt_config[0], dict)
+                    else None
+                )
+                if (
+                    not isinstance(messages, list)
+                    or not messages
+                    or not all(isinstance(message, dict) for message in messages)
+                ):
+                    return self._gm.bad_request(
+                        "prompt_config needs one entry with messages, for example "
+                        '[{"messages": [{"role": "user", "content": "Hello"}], '
+                        '"configuration": {"model": "gpt-4o-mini"}}]. '
+                        "Nothing was saved."
+                    )
             description = validated_data.get("description") or ""
             metadata = validated_data.get("metadata") or {}
             org = request_organization(request)
@@ -1852,7 +1999,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             all_variables = {}
 
             for execution in executions:
-                all_variables.update(execution.variable_names)
+                all_variables.update(
+                    normalize_prompt_variable_names(execution.variable_names)
+                )
 
             response["variables"] = all_variables if show_var else None
             evals_used = list(
@@ -1974,7 +2123,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             prompt_updates = request.data.get("prompt_config")
             name = request.validated_data.get("name", parent_template.name)
             version_to_run = request.data.get("version")
-            variable_names = request.data.get("variable_names", {})
+            variable_names = normalize_prompt_variable_names(
+                request.validated_data.get("variable_names", {})
+            )
             source = request.data.get("source", "prompt")
             evaluation_configs = request.data.get("evaluation_configs", [])
             is_run = _requested_run(request.validated_data.get("is_run", False))
@@ -1983,6 +2134,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if org is None:
                 return self._gm.forbidden_response("Organization context is required.")
             placeholders = request.validated_data.get("placeholders", {})
+            from_agent = getattr(request, "mcp_response", False)
+            if from_agent:
+                input_error = _agent_run_input_error(prompt_updates, variable_names)
+                if input_error:
+                    return self._gm.bad_request(input_error)
 
             # A run that does not rename the prompt must also work for a prompt
             # that already shares its name with another one.
@@ -2015,12 +2171,54 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if placeholders is None:
                 placeholders = {}
             execution_map = {obj.template_version: obj for obj in executions}
+            if from_agent:
+                if not executions:
+                    return self._gm.bad_request(
+                        "This prompt has no version yet. Call get_prompt_template once "
+                        "to create the draft v1, then call run_prompt again."
+                    )
+                if not version_to_run and executions[-1].is_draft:
+                    # Name the latest draft, so that what the agent leaves out keeps
+                    # its saved value instead of being cleared.
+                    version_to_run = executions[-1].template_version
+            if from_agent and is_run == "prompt":
+                row_values = variable_names
+                if not row_values and version_to_run in execution_map:
+                    row_values = normalize_prompt_variable_names(
+                        execution_map[version_to_run].variable_names
+                    )
+                row_count = max(
+                    (len(values) for values in row_values.values()), default=1
+                )
+                if not row_count:
+                    return self._gm.bad_request(
+                        "The prompt variables have no values "
+                        f"({', '.join(row_values)}), so there is no row to run. Send "
+                        "variable_names with a value for each variable."
+                    )
+                if run_index is not None and int(run_index) >= row_count:
+                    return self._gm.bad_request(
+                        f"run_index {run_index} is out of range: variable_names has "
+                        f"{row_count} row(s), counted from 0."
+                    )
             all_variables = {}
             all_placeholders = {}
             for execution, bindings in zip(executions, version_bindings, strict=True):
-                all_variables.update(execution.variable_names)
+                all_variables.update(
+                    normalize_prompt_variable_names(execution.variable_names)
+                )
                 all_placeholders.update(bindings)
             all_variables.update(variable_names)
+            if (
+                not all_variables
+                and isinstance(parent_template.variable_names, list)
+                and any(
+                    row.variable_names and isinstance(row.variable_names, list)
+                    for row in executions
+                )
+            ):
+                # Only names are stored, no values: the template keeps its names.
+                all_variables = parent_template.variable_names  # type: ignore[assignment]
             if placeholders:
                 all_placeholders.update(placeholders)
 
@@ -2065,7 +2263,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                         is_draft=True,
                                         prompt_config_snapshot=prompt_updates[0],
                                         variable_names=(
-                                            variable_names or execution.variable_names
+                                            variable_names
+                                            or prompt_variable_names_answer(
+                                                execution.variable_names
+                                            )
+                                            or {}
                                         ),
                                         placeholders=(
                                             placeholders or execution.placeholders
@@ -2094,6 +2296,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         if is_run == "prompt" and run_index is None:
                             execution.output = []
                             execution.metadata = []
+                            pending_run_id = uuid.uuid4().hex
+                        elif is_run == "prompt" and from_agent:
+                            # An agent polls at once: it must not take the row's
+                            # old answer, or "not_run", for the result.
                             pending_run_id = uuid.uuid4().hex
                         parent_template.variable_names = all_variables
                         parent_template.placeholders = all_placeholders
@@ -2148,7 +2354,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                         response_payload = {
                             "prompt_config": [execution.prompt_config_snapshot],
-                            "variable_names": execution.variable_names,
+                            "variable_names": prompt_variable_names_answer(
+                                execution.variable_names
+                            ),
                             "evaluation_configs": evaluation_configs,
                             "template_id": parent_template.id,
                             "placeholders": execution.placeholders,
@@ -2157,6 +2365,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             response_payload["created_version"] = (
                                 execution.template_version
                             )
+                        if from_agent:
+                            response_payload["version"] = execution.template_version
                         return self._gm.success_response(response_payload)
                     except Exception as e:
                         logger.exception(f"Error in running older version: {e}")
@@ -2289,22 +2499,33 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 parent_template.save()
 
             if edited_named_draft:
-                return self._gm.success_response(
-                    {
-                        "prompt_config": [target.prompt_config_snapshot],
-                        "variable_names": target.variable_names,
-                        "evaluation_configs": target.evaluation_configs,
-                        "template_id": parent_template.id,
-                        "placeholders": target.placeholders,
-                    }
-                )
+                saved_payload = {
+                    "prompt_config": [target.prompt_config_snapshot],
+                    "variable_names": target.variable_names,
+                    "evaluation_configs": target.evaluation_configs,
+                    "template_id": parent_template.id,
+                    "placeholders": target.placeholders,
+                }
+                if from_agent:
+                    saved_payload["version"] = target.template_version
+                return self._gm.success_response(saved_payload)
 
             target_execution = target
             version_to_return = target.template_version
 
             if is_run:
+                pending_run_id = None
                 if run_index is None:
                     _mark_prompt_run_started(target_execution)
+                elif is_run == "prompt" and from_agent:
+                    pending_run_id = uuid.uuid4().hex
+                    with contextlib.suppress(Exception):
+                        cache.set(
+                            f"prompt_template_{parent_template.id}_"
+                            f"{version_to_return}_pending_run",
+                            pending_run_id,
+                            timeout=3600,
+                        )
                 submit_with_retry(
                     _PROMPT_TEMPLATE_EXECUTOR,
                     self.run,
@@ -2316,6 +2537,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     None,
                     run_index,
                     request.workspace,
+                    None,
+                    pending_run_id,
                 )
 
             return self._gm.success_response(
@@ -2381,18 +2604,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self._gm.not_found("Prompt version not found")
             data = PromptHistoryExecutionSerializer(execution).data
             # error_message = template.error_message if hasattr(template, 'error_message') else None,
-            variable_names = template.variable_names or {}
-
-            # variable_names can be either a dict (normal case) or a list (older templates).
-            if isinstance(variable_names, dict):
-                max_len = max(
-                    (len(values) for values in variable_names.values()), default=1
-                )
-            elif isinstance(variable_names, list):
-                # Treat each element in list as one run iteration
-                max_len = max(len(variable_names), 1)
-            else:
-                max_len = 1
+            # Count the rows of this version, as run() does. The template holds the
+            # values of all its versions, so a finished run could look unfinished.
+            variable_names = normalize_prompt_variable_names(execution.variable_names)
+            max_len = max(
+                (len(values) for values in variable_names.values()), default=1
+            )
 
             if not isinstance(data.get("output"), list):
                 data["output"] = []
@@ -2461,7 +2678,25 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             run_status = getattr(template, "status", None) or getattr(
                 execution, "status", None
             )
-            if not still_streaming and failed_count > 0:
+            from_agent = getattr(request, "mcp_response", False)
+            if from_agent:
+                # The serializer shows the template's latest values, which can
+                # belong to another version than these outputs.
+                data["variable_names"] = prompt_variable_names_answer(
+                    execution.variable_names
+                )
+            # Other callers keep "running": an SDK that polls until the status
+            # changes would stop before a run of a single row has begun.
+            if (
+                from_agent
+                and not data["output"]
+                and not stored_metadata
+                and persisted_state is None
+                and not still_streaming
+                and not error_message
+            ):
+                run_status = "not_run"
+            elif not still_streaming and failed_count > 0:
                 run_status = "failed" if failed_count >= max_len else "partial"
             elif not still_streaming and persisted_status == "failed":
                 run_status = "failed"
@@ -2469,7 +2704,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if error_message and not still_streaming:
                     run_status = "failed"
                 else:
-                    finished = not still_streaming and len(data["output"]) == max_len
+                    # A plain-text value is one row, but an earlier run could save
+                    # an answer for each of its characters.
+                    finished = not still_streaming and len(data["output"]) >= max_len
                     run_status = "completed" if finished else "running"
 
             return self._gm.success_response(
@@ -2520,7 +2757,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 else max(
                     (
                         len(values)
-                        for values in (execution.variable_names or {}).values()
+                        for values in normalize_prompt_variable_names(
+                            execution.variable_names
+                        ).values()
                     ),
                     default=1,
                 )
@@ -2563,7 +2802,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             # for config in configs:
 
-            variable_names = execution.variable_names or {}
+            variable_names = normalize_prompt_variable_names(execution.variable_names)
             config = execution.prompt_config_snapshot
             max_len = max(
                 (len(values) for values in variable_names.values()), default=1
@@ -3201,7 +3440,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                         if executions.exists():
                             for execution in executions:
-                                variable_names = execution.variable_names or {}
+                                variable_names = normalize_prompt_variable_names(
+                                    execution.variable_names
+                                )
                                 max_len = max(
                                     (len(values) for values in variable_names.values()),
                                     default=1,
@@ -3471,7 +3712,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         )
                     )
                     eval_results = execution.evaluation_results or {}
-                    variable_names = execution.variable_names or {}
+                    variable_names = normalize_prompt_variable_names(
+                        execution.variable_names
+                    )
                     max_len = max(
                         (len(values) for values in variable_names.values()), default=1
                     )
@@ -4126,8 +4369,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         prompt_eval_config_ids,
         run_index,
     ):
+        variable_names = normalize_prompt_variable_names(variable_names)
+        # As in run(): a variable with fewer values has none for this row.
         variable_combination = {
-            key: values[i] for key, values in variable_names.items()
+            key: values[i] if i < len(values) else None
+            for key, values in variable_names.items()
         }
         try:
             # Replace variables and get the response for this index
@@ -4198,7 +4444,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     1
                     if run_index is not None
                     else max(
-                        (len(v) for v in (variable_names or {}).values()), default=1
+                        (
+                            len(v)
+                            for v in normalize_prompt_variable_names(
+                                variable_names
+                            ).values()
+                        ),
+                        default=1,
                     )
                 )
 
@@ -4217,7 +4469,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 track_mixpanel_event(MixpanelEvents.EVAL_RUN_STARTED.value, properties)
 
             for execution in executions:  # prompt template versions
-                variable_names = execution.variable_names or {}
+                variable_names = normalize_prompt_variable_names(
+                    execution.variable_names
+                )
                 max_len = max(
                     (len(values) for values in variable_names.values()), default=1
                 )
@@ -4264,7 +4518,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             successful_count = 0
             failed = 0
             for execution in executions:
-                variable_names = execution.variable_names or {}
+                variable_names = normalize_prompt_variable_names(
+                    execution.variable_names
+                )
 
                 max_len = max(
                     (len(values) for values in variable_names.values()), default=1
@@ -4329,6 +4585,14 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
             page = self.paginate_queryset(versions)
+            if getattr(request, "mcp_response", False):
+                compact_rows = [
+                    _compact_prompt_version(version)
+                    for version in (page if page is not None else versions)
+                ]
+                if page is not None:
+                    return self.paginator.get_paginated_response(compact_rows)
+                return self._gm.success_response(compact_rows)
             serializer = PromptHistoryExecutionSerializer(
                 page if page is not None else versions,
                 many=True,
@@ -4344,6 +4608,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             logger.exception(f"Error in versions method: {e}")
             return self._gm.internal_server_error_response(str(e))
 
+    @swagger_auto_schema(
+        request_body=VersionDefaultSerializer,
+        responses={200: PromptHistoryExecutionSerializer},
+    )
     @action(detail=True, methods=["post"])
     def set_default(self, request, pk=None):
         """
@@ -4539,9 +4807,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 if isinstance(prompt_config_snapshot, list)
                 else [prompt_config_snapshot]
             )
-            variable_names = (
-                selected.variable_names if requested_version else None
-            ) or template.variable_names
+            variable_names = normalize_prompt_variable_names(
+                (selected.variable_names if requested_version else None)
+                or template.variable_names
+            )
             evaluation_configs = selected.evaluation_configs
             first_prompt_config = (
                 prompt_config[0]
@@ -4554,9 +4823,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             payload = {
                 "name": template.name,
                 "prompt_config": prompt_config,
-                "variable_names": (
-                    variable_names if isinstance(variable_names, dict) else {}
-                ),
+                "variable_names": variable_names,
                 "evaluation_configs": (
                     evaluation_configs if isinstance(evaluation_configs, list) else []
                 ),

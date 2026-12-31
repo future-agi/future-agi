@@ -36,6 +36,34 @@ logger = structlog.get_logger(__name__)
 PROMPT_NAME_MAX_LENGTH = cast(int, PromptTemplate._meta.get_field("name").max_length)
 
 
+def normalize_prompt_variable_names(variable_names):
+    """Represent every prompt variable as a sequence of row values.
+
+    Prompt APIs accept a scalar as a convenient one-row input.  Keeping the
+    normalization here also makes old rows safe: a string, number, boolean, or
+    null stored in a variable mapping is one value, never an iterable of
+    characters or a value that raises from ``len``. Anything but a mapping, such
+    as the plain list of names an agent step stores, holds no values.
+    """
+    if not isinstance(variable_names, dict):
+        return {}
+    return {
+        key: value if isinstance(value, list) else [value]
+        for key, value in variable_names.items()
+    }
+
+
+def prompt_variable_names_answer(variable_names):
+    """The stored values as an answer shows them.
+
+    Only a scalar inside a mapping changes. An empty value and the list that old
+    prompts hold go out as stored, because the web app and the SDKs read them.
+    """
+    if not isinstance(variable_names, dict):
+        return variable_names
+    return normalize_prompt_variable_names(variable_names)
+
+
 def prompt_name_taken(
     request: Any, organization: Any, name: str, *, exclude_id: Any = None
 ) -> bool:
@@ -771,17 +799,15 @@ class PromptHistoryExecutionSerializer(_ScopedPromptVersionSerializer):
 
     @swagger_serializer_method(serializer_or_field=serializers.JSONField())
     def get_variable_names(self, obj):
-        var_names = obj.variable_names.copy()
-        if isinstance(var_names, list):
-            var_names = {}
+        var_names = normalize_prompt_variable_names(obj.variable_names)
+        var_names = {key: list(value) for key, value in var_names.items()}
         for key in list(var_names):
-            if isinstance(obj.original_template.variable_names, list):
-                og_temp_var_names = {}
-            else:
-                og_temp_var_names = obj.original_template.variable_names
+            og_temp_var_names = normalize_prompt_variable_names(
+                obj.original_template.variable_names
+            )
             value = og_temp_var_names.get(key)
             if value is not None:
-                var_names[key] = value
+                var_names[key] = list(value)
         max_len = max((len(values) for values in var_names.values()), default=1)
         for _key, value in var_names.items():
             if len(value) < max_len:

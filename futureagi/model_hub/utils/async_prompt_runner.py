@@ -15,6 +15,7 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from evaluations.usage_step import single_run_event_id
 from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.models.run_prompt import PromptVersion
+from model_hub.serializers.prompt_template import normalize_prompt_variable_names
 from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
@@ -131,14 +132,10 @@ async def run_template_async(
     except Organization.DoesNotExist:
         organization = None
 
-    total_iterations = (
-        1
-        if run_index is not None
-        else max(
-            (len(values) for values in (execution.variable_names or {}).values()),
-            default=1,
-        )
-    )
+    # A stored scalar is one row. Its characters are not: each row is a billed call.
+    variable_names = normalize_prompt_variable_names(execution.variable_names)
+    max_len = max((len(values) for values in variable_names.values()), default=1)
+    total_iterations = 1 if run_index is not None else max_len
 
     # Extract output_format from config, default to "string"
     config = execution.prompt_config_snapshot
@@ -156,9 +153,6 @@ async def run_template_async(
     session_stack = AsyncExitStack()
     try:
         await session_stack.enter_async_context(managed_litellm_async_session())
-        variable_names = execution.variable_names or {}
-        max_len = max((len(values) for values in variable_names.values()), default=1)
-
         if run_index is not None and (run_index < 0 or run_index >= max_len):
             raise ValueError(
                 f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
@@ -330,6 +324,11 @@ async def run_template_async(
             rows = finished_rows
         elif run_index is not None:
             rows = [run_index]
+        elif is_run == "prompt" and max_len:
+            # Every row ran again. An answer beyond the last row belongs to values
+            # the version no longer has, or to a character once billed as a row.
+            del responses[max_len:]
+            del value_infos[max_len:]
         has_results = stopped_row is None or bool(finished_rows)
 
         if has_results:

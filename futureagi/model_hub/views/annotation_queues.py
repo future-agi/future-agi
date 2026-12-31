@@ -1453,10 +1453,14 @@ def _categorical_option_values(label):
     return values
 
 
-def _validate_categorical_annotation_value(label, value):
+def _selected_options(value):
+    """The options chosen in an answer; one option may come without its list."""
     selected = value.get("selected") if isinstance(value, dict) else value
-    if isinstance(selected, str):
-        selected = [selected]
+    return [selected] if isinstance(selected, str) else selected
+
+
+def _validate_categorical_annotation_value(label, value):
+    selected = _selected_options(value)
     if not isinstance(selected, list):
         raise ValueError(f"{label.name} must select one of the configured options.")
     selected = [str(item) for item in selected]
@@ -1499,6 +1503,81 @@ def _validate_annotation_value_for_label(label, value):
     validator = validators.get(label.type)
     if validator:
         validator(label, value)
+
+
+def _expected_annotation_value(label):
+    """What ``value`` must look like for a label, for a caller that has no form."""
+    settings = label.settings or {}
+    if label.type == AnnotationTypeChoices.NUMERIC.value:
+        return (
+            f'{{"value": <number from {settings.get("min", 0)} to '
+            f"{settings.get('max', 0)} in steps of {settings.get('step_size', 1)}>}}"
+        )
+    if label.type == AnnotationTypeChoices.STAR.value:
+        return (
+            f'{{"rating": <whole number from 1 to {settings.get("no_of_stars") or 5}>}}'
+        )
+    if label.type == AnnotationTypeChoices.CATEGORICAL.value:
+        options = ", ".join(sorted(_categorical_option_values(label))[:20])
+        many = "one or more" if settings.get("multi_choice", False) else "one"
+        return f'{{"selected": [<{many} of: {options}>]}}'
+    if label.type == AnnotationTypeChoices.THUMBS_UP_DOWN.value:
+        return '{"value": "up"} or {"value": "down"}'
+    return '{"text": "<your text>"}'
+
+
+def _agent_annotation_refusal(queue_labels, annotations, *, has_item_note):
+    """Why an MCP call would save less than it says, or None.
+
+    The web form skips an unknown or empty answer and reports how many it saved. A
+    model reads that 200 as done, so its call is refused before anything is saved,
+    with the ids and the value format it needs. An empty value stays allowed beside
+    an item note, because a note alone cannot be sent.
+    """
+    labels = {row.label_id: row.label for row in queue_labels if not row.label.deleted}
+    unknown = [a["label_id"] for a in annotations if a["label_id"] not in labels]
+    if unknown:
+        known = "; ".join(
+            f"{label.name} ({label.type}): label_id {label_id}, "
+            f"value {_expected_annotation_value(label)}"
+            for label_id, label in list(labels.items())[:20]
+        )
+        return (
+            f"Nothing was saved. Not a label_id of this queue: "
+            f"{', '.join(map(str, unknown[:10]))}. "
+            + (f"Its labels are: {known}." if known else "The queue has no labels.")
+        )
+    empty = next(
+        (a for a in annotations if _annotation_value_is_blank(a["value"])), None
+    )
+    if empty and not has_item_note:
+        label = labels[empty["label_id"]]
+        return (
+            f"Nothing was saved: the value for {label.name} is empty. "
+            f"Send {_expected_annotation_value(label)}."
+        )
+    return None
+
+
+# The status filter also takes these review states (see QueueItemViewSet.get_queryset).
+_QUEUE_ITEM_REVIEW_FILTERS = ("in_review", "resubmitted", "needs_changes")
+
+
+def _unknown_item_filter(filters):
+    """Why an MCP call's item filter can match nothing, or None.
+
+    An unknown value gives an empty list, which a model reports as "nothing left to
+    review". The web app keeps that empty list.
+    """
+    allowed = {
+        "status": [s.value for s in QueueItemStatus] + [*_QUEUE_ITEM_REVIEW_FILTERS],
+        "source_type": [s.value for s in QueueItemSourceType],
+    }
+    for name, values in allowed.items():
+        unknown = [v for v in filters.get(name) or [] if v not in values]
+        if unknown:
+            return f"Unknown {name}: {', '.join(unknown)}. Use {', '.join(values)}."
+    return None
 
 
 QUEUE_ITEM_WORK_ORDERING = ("-created_at", "-id")
@@ -6569,6 +6648,10 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     )
     def list(self, request, *args, **kwargs):
         self._validated_queue_item_list_query = request.validated_query_data
+        if getattr(request, "mcp_response", False) and (
+            refusal := _unknown_item_filter(request.validated_query_data)
+        ):
+            return self._gm.bad_request(refusal)
         return super().list(request, *args, **kwargs)
 
     def perform_create(self, serializer):
@@ -7973,6 +8056,16 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             )
         }
 
+        from_agent = getattr(request, "mcp_response", False)
+        if from_agent:
+            refusal = _agent_annotation_refusal(
+                item.queue.queue_labels.filter(deleted=False).select_related("label"),
+                annotations_data,
+                has_item_note=item_notes is not None,
+            )
+            if refusal:
+                return self._gm.bad_request(refusal)
+
         annotations_to_save = []
         for ann_data in annotations_data:
             label_id = ann_data["label_id"]
@@ -7991,7 +8084,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             try:
                 _validate_annotation_value_for_label(label, value)
             except ValueError as exc:
-                return self._gm.bad_request(str(exc))
+                expected = (
+                    f" Send {_expected_annotation_value(label)}." if from_agent else ""
+                )
+                return self._gm.bad_request(f"{exc}{expected}")
+            if from_agent and label.type == AnnotationTypeChoices.CATEGORICAL.value:
+                # The form that the app writes and every reader expects.
+                value = {"selected": _selected_options(value)}
             annotations_to_save.append((ann_data, label, value))
 
         # A payload may repeat a label_id. The sequential update_or_create this

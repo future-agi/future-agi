@@ -11,7 +11,7 @@ from django.db.models import Avg, Count, Q
 from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -23,8 +23,10 @@ from model_hub.models.dataset_optimization_trial_item import (
 )
 from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
 from model_hub.models.optimize_dataset import OptimizeDataset
-from drf_yasg.utils import swagger_auto_schema
+from drf_yasg.utils import no_body, swagger_auto_schema
 
+from model_hub.models.choices import SourceChoices
+from model_hub.models.develop_dataset import Column
 from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationCreateSerializer,
     DatasetOptimizationDetailApiResponseSerializer,
@@ -82,6 +84,63 @@ def _request_workspace_filter(request, field_name="column__dataset__workspace"):
         query |= Q(**{f"{field_name}__isnull": True})
         return query
     return Q(**{field_name: workspace})
+
+
+def _pointless_run_reason(validated_data) -> str | None:
+    """Why a run would spend money on model calls and find nothing, or None.
+
+    Without an evaluation every trial that answers scores 0.5, so no prompt can win.
+    Only a run-prompt column has a prompt: for any other the workflow would take the
+    text of the first cell as the prompt. The web form checks both before it sends,
+    so only an MCP call, which has no form, is asked here.
+    """
+    if not validated_data.get("user_eval_template_ids"):
+        return (
+            "user_eval_template_ids needs at least one evaluation of this dataset: "
+            "without one every trial gets the same score and no prompt can win."
+        )
+    column = Column.objects.get(id=validated_data["column_id"])
+    if column.source == SourceChoices.RUN_PROMPT.value or column.dataset_id is None:
+        return None
+    prompt_columns = Column.objects.filter(
+        dataset_id=column.dataset_id,
+        source=SourceChoices.RUN_PROMPT.value,
+        deleted=False,
+    ).values_list("name", "id")[:10]
+    known = ", ".join(f"{name} ({column_id})" for name, column_id in prompt_columns)
+    return f"Column '{column.name}' has no prompt to optimize. " + (
+        f"Run-prompt columns of this dataset: {known}."
+        if known
+        else "This dataset has no run-prompt column yet: run a prompt on it first."
+    )
+
+
+# What an MCP answer keeps of a losing trial's prompt, and how many trials: with
+# these the answer stays under the MCP size limit, which would cut the winner too.
+_LOSING_PROMPT_CHARS = 500
+_MAX_TRIALS_FOR_AGENT = 50
+
+
+def _run_detail_for_agent(run, data):
+    """The run detail with the two prompts a model is asked about, complete.
+
+    The winner comes first and whole, the others keep their start, and
+    ``baseline_prompt`` is what the run started from, which the table leaves out.
+    """
+    baseline = run.trials.filter(is_baseline=True).first()
+    rows = sorted(data["table"], key=lambda row: not row["is_best"])
+    trial_count = len(rows)
+    rows = rows[:_MAX_TRIALS_FOR_AGENT]
+    for row in rows:
+        prompt = row["prompt"] or ""
+        if not row["is_best"] and len(prompt) > _LOSING_PROMPT_CHARS:
+            row["prompt"] = prompt[:_LOSING_PROMPT_CHARS] + "… [shortened]"
+    return {
+        **data,
+        "table": rows,
+        "trial_count": trial_count,
+        "baseline_prompt": baseline.prompt if baseline else None,
+    }
 
 
 class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
@@ -214,7 +273,12 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             total_rows = queryset.count()
 
             # Apply pagination if configured
-            page = self.paginate_queryset(queryset)
+            try:
+                page = self.paginate_queryset(queryset)
+            except NotFound:
+                return self._gm.bad_request(
+                    f"There is no such page: the list has {total_rows} runs."
+                )
             if page is not None:
                 serializer = self.get_serializer(page, many=True)
             else:
@@ -254,6 +318,11 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(format_validation_error(serializer.errors))
+
+            if getattr(request, "mcp_response", False) and (
+                reason := _pointless_run_reason(serializer.validated_data)
+            ):
+                return self._gm.bad_request(reason)
 
             self.perform_create(serializer)
             run_instance = serializer.instance
@@ -298,8 +367,10 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         """Get run details; payload matches AgentPromptOptimiserRunViewSet.retrieve()."""
         try:
             instance = self.get_object()
-            serializer = self.get_serializer(instance)
-            return self._gm.success_response(serializer.data)
+            data = self.get_serializer(instance).data
+            if getattr(request, "mcp_response", False):
+                data = _run_detail_for_agent(instance, data)
+            return self._gm.success_response(data)
         except Http404:
             return Response(
                 {"detail": "Not found."},
@@ -345,6 +416,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             )
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
 
+    @swagger_auto_schema(request_body=no_body)
     @action(detail=True, methods=["post"])
     def stop(self, request, *args, **kwargs):
         """
