@@ -16,6 +16,7 @@ from agentcc.services.connector_catalog_filter import (
     _credential_plan,
     classify_oauth_readiness,
     classify_one_click_mode,
+    enrich_app_one_click,
     is_rest_provider,
     search_and_paginate_catalog,
     summarize_catalog_counts,
@@ -245,12 +246,42 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
     assert classify_oauth_readiness(remote_prov) == "ready"
     _clear_platform_oauth_env(monkeypatch)
 
-    # Jira, Confluence, and Shopify are API key only.
-    for app_id in ("jira", "confluence", "shopify"):
+    # Shopify remains API-key-only; Jira and Confluence expose the official
+    # Rovo MCP DCR provider while retaining their REST API-key fallback.
+    shopify = by_id["shopify"]
+    assert shopify["auth_mode"] == "api_key"
+    assert shopify.get("api_key_only") is True
+    assert shopify.get("auth_label") == "API key only"
+
+    for app_id in ("jira", "confluence"):
         app = by_id[app_id]
-        assert app["auth_mode"] == "api_key"
-        assert app.get("api_key_only") is True
-        assert app.get("auth_label") == "API key only"
+        rovo = next(
+            provider for provider in app["providers"] if provider["id"] == "rovo-mcp"
+        )
+        assert rovo["auth"]["kind"] == "oauth2"
+        rest = next(
+            provider
+            for provider in app["providers"]
+            if provider["id"] == "futureagi-rest"
+        )
+        assert rest["auth"]["kind"] == "api_key"
+
+        dcr_enabled = enrich_app_one_click(app, upstream_oauth=True, dcr_enabled=True)
+        assert dcr_enabled["one_click"] is True
+        assert dcr_enabled["one_click_mode"] == "oauth_dcr"
+        assert dcr_enabled["supports_one_click_oauth"] is True
+        assert any(
+            provider["id"] == "rovo-mcp" and provider.get("one_click_ready") is True
+            for provider in dcr_enabled["providers"]
+        )
+
+        dcr_disabled = enrich_app_one_click(app, upstream_oauth=True, dcr_enabled=False)
+        assert dcr_disabled["one_click"] is False
+        assert dcr_disabled["one_click_mode"] is None
+        assert any(
+            provider["id"] == "futureagi-rest" and provider["auth"]["kind"] == "api_key"
+            for provider in dcr_disabled["providers"]
+        )
 
     # REST OAuth2-only apps with no API key provider (e.g. quickbooks) stay neutral and never appear in auth_mode=oauth.
     quickbooks = by_id["quickbooks"]
