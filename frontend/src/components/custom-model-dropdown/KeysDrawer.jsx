@@ -12,6 +12,7 @@ import {
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useApiKeysStatus } from "src/api/model/api-keys";
+import AddCustomModal from "src/pages/dashboard/settings/AddCustomModal";
 import KeyCard from "src/sections/develop-detail/Common/ConfigureKeys/KeyCard";
 import Iconify from "../iconify";
 import { useDebounce } from "src/hooks/use-debounce";
@@ -435,6 +436,8 @@ const KeysDrawer = ({
   onKeySaved,
 }) => {
   const [searchQuery, setSearchQuery] = useState("");
+  // Only for a caller that does not open the form itself (onAddCustomModel).
+  const [addCustomModelOpen, setAddCustomModelOpen] = useState(false);
   const covered = useDrawerCovered(open);
   const rootRef = useRef(null);
 
@@ -444,6 +447,10 @@ const KeysDrawer = ({
   };
   const closeModalRef = useRef(closeModal);
   closeModalRef.current = closeModal;
+
+  useEffect(() => {
+    if (!open) setAddCustomModelOpen(false);
+  }, [open]);
 
   // The page behind stays usable, so the focus can be outside the drawer,
   // where the drawer itself never hears Escape.
@@ -467,7 +474,7 @@ const KeysDrawer = ({
     closeModal();
   };
 
-  return (
+  const drawer = (
     <Drawer
       ref={rootRef}
       anchor="right"
@@ -502,10 +509,28 @@ const KeysDrawer = ({
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         selectedModel={selectedModel}
-        onAddCustomModel={onAddCustomModel}
+        onAddCustomModel={
+          onAddCustomModel ?? (() => setAddCustomModelOpen(true))
+        }
         onKeySaved={onKeySaved}
       />
     </Drawer>
+  );
+
+  return (
+    <>
+      {drawer}
+      {/* Beside the drawer, not inside it: React would pass the form's Escape
+          on to the drawer. Unmounted with it, so no half-filled form stays. */}
+      {open && !onAddCustomModel && (
+        <AddCustomModal
+          open={addCustomModelOpen}
+          onClose={() => setAddCustomModelOpen(false)}
+          data={null}
+          edit={false}
+        />
+      )}
+    </>
   );
 };
 

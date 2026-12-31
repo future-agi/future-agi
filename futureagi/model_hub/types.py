@@ -84,6 +84,8 @@ class EvalListResponse(BaseModel):
     total: int
     page: int
     page_size: int
+    # Evaluators per category (EVAL_CATEGORY_TAGS) under every filter but `tags`.
+    category_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class BulkDeleteRequest(BaseModel):

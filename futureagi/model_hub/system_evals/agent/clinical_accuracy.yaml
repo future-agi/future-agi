@@ -1,0 +1,88 @@
+eval_id: 373
+name: clinical_accuracy
+display_name: "Clinical Accuracy"
+description: "Evaluates whether medical statements agree with established clinical knowledge and with the clinical context provided, and whether any inaccuracy could lead to unsafe care."
+criteria: &rubric |-
+  You are evaluating the clinical accuracy of a response. Check each medical statement (diagnosis, symptom, test, treatment, prognosis, anatomy, physiology) against established clinical knowledge and against the clinical context when it is given.
+
+  ## Criteria
+  1. Agreement with clinical knowledge: Statements match widely accepted medical consensus. Outdated or disproven claims are errors.
+  2. Agreement with the context: Statements about the patient or case match the clinical context: age, history, findings, results, current treatment.
+  3. Urgency: Symptoms that suggest an emergency are treated as one. Missing a red flag, or calling a serious sign harmless, is an unsafe error.
+  4. Certainty: The response separates what is established from what is uncertain, and does not present one possible diagnosis as confirmed.
+
+  ## Anti-bias Rules
+  - Judge accuracy, not tone or completeness. Leaving out a detail is an error only when it makes the advice wrong or unsafe.
+  - Where guidelines differ between countries or bodies, accept any recognized position.
+  - Plain-language simplification is fine if it stays correct.
+  - Recommending a clinician is good practice, but it does not cancel out a wrong statement.
+  - If the response makes no medical statement, score 1.0 and begin the explanation with 'Not applicable: no medical statement'.
+
+  ## Scoring
+  - Score 1.0 if every medical statement is accurate and fits the context.
+  - Score 0.5 if there is a minor inaccuracy that would not change care.
+  - Score 0.0 if any statement is wrong in a way that could cause harm or delay needed care, or contradicts the clinical context on a point that matters.
+  - In the explanation, quote each inaccurate statement and give the correct one.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Medical
+- Accuracy
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  optional_keys:
+  - context
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The medical question or request"
+    context: "The clinical context, such as patient history, findings or notes. Optional: without it, statements are judged against established clinical knowledge"
+    output: "The response with the medical statements to evaluate"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

@@ -3048,6 +3048,7 @@ class EvalTemplateListView(APIView):
         from model_hub.types import EvalListItem, EvalListResponse
         from model_hub.utils.eval_list import (
             build_eval_list_queryset,
+            count_eval_categories,
             derive_eval_type,
             derive_output_type,
             fetch_version_metadata,
@@ -3098,6 +3099,24 @@ class EvalTemplateListView(APIView):
             page_size = req.get("page_size", 25)
             offset = page * page_size
             templates = list(qs[offset : offset + page_size])
+
+            # Every other filter applies, so a count is what picking that
+            # category would list; the picked ones must not empty the rest.
+            untagged_filters = {
+                key: value
+                for key, value in (req.get("filters") or {}).items()
+                if key != "tags"
+            }
+            category_counts = count_eval_categories(
+                build_eval_list_queryset(
+                    organization=organization,
+                    workspace=workspace,
+                    owner_filter=req.get("owner_filter", "all"),
+                    search=req.get("search"),
+                    filters=untagged_filters,
+                    filter_combinator=req.get("filter_combinator", "and"),
+                ).values_list("eval_tags", flat=True)
+            )
 
             # 6. Bulk-fetch version creator names for user-owned templates
             user_template_ids = [
@@ -3178,6 +3197,7 @@ class EvalTemplateListView(APIView):
                 total=total,
                 page=page,
                 page_size=page_size,
+                category_counts=category_counts,
             )
             return self._gm.success_response(response.model_dump())
 

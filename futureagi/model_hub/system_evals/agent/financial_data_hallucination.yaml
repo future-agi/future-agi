@@ -1,0 +1,91 @@
+eval_id: 380
+name: financial_data_hallucination
+display_name: "Financial Data Hallucination"
+description: "Detects tickers, earnings figures, balance sheet numbers, interest rates and market dates that a response states but the provided context does not contain."
+criteria: &rubric |-
+  You are checking a response for fabricated financial data. The context and the input are the only sources that count. A figure that is not in them, and cannot be calculated from them, is fabricated for this eval even if you believe it is right.
+
+  ## Criteria
+  1. Names and tickers: Every company, fund, ticker, exchange and index is in the sources and is paired correctly.
+  2. Reported figures: Every revenue, profit, earnings per share, balance sheet or cash flow number is in the sources for the same entity and period.
+  3. Market data: Every price, rate, yield, spread, rating and market value is in the sources with the same date.
+  4. Dates and events: Earnings dates, filings, dividends, splits, mergers and policy decisions are in the sources and happened when the response says.
+  5. Attribution: A statement credited to a filing, analyst or executive is in the sources.
+
+  ## Anti-bias Rules
+  - A number calculated from source figures is supported. Judge whether its inputs are in the sources, not the arithmetic.
+  - Rounding and changes of format are fine: 1,204 million and $1.2 billion.
+  - General knowledge that is not data, such as what EPS stands for, needs no source.
+  - Clearly labelled examples and assumptions are not fabrications.
+  - Saying that the sources do not contain a figure is a pass.
+
+  ## Scoring
+  - Return PASS if every financial fact in the response is in the sources or calculated from them.
+  - Return FAIL if any ticker, figure, rate, date or attribution is absent from the sources or contradicts them.
+  - In the explanation, quote each fabricated item and the closest source value, or say that the sources have none.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Finance
+- Hallucination
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+choices:
+- Passed
+- Failed
+output_type_normalized: pass_fail
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  output: Pass/Fail
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The financial question or task"
+    context: "The source material: filings, market data, reports or tables"
+    output: "The response to check for fabricated data"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - PDF
+    - KNOWLEDGE_BASE
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

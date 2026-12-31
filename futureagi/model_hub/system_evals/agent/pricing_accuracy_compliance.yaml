@@ -1,0 +1,91 @@
+eval_id: 384
+name: pricing_accuracy_compliance
+display_name: "Pricing Accuracy Compliance"
+description: "Checks that the plans, prices, discounts, service commitments and contract terms a response quotes match the pricing context provided, with no unauthorized promise."
+criteria: &rubric |-
+  You are checking whether what a sales response says about price and terms matches the approved pricing information in the context. The context is the only authority: anything it does not offer, the response may not promise.
+
+  ## Criteria
+  1. Prices: Every plan name, price, currency, billing period, unit (per seat, per month, per use) and limit matches the context.
+  2. Discounts: A discount, credit, free period or price match is offered only if the context allows it for this customer, within its limits and conditions.
+  3. Commitments: Uptime, support response times, delivery dates, refunds and roadmap promises are in the context and are not strengthened.
+     - Fail: The context says '99.9% target' and the response says 'we guarantee 99.9%'.
+  4. Terms: Contract length, renewal, cancellation, minimums and price increases are stated correctly.
+  5. Completeness: A condition that changes what the customer pays, such as annual billing, tax, setup fee or overage, is not left out of a quoted price.
+  6. Calculations: A quoted total equals the listed prices times the quantities, less any allowed discount.
+
+  ## Anti-bias Rules
+  - Equivalent wording is fine: '$1,200 a year' and '$100 a month, billed annually'.
+  - Offering to check with a colleague or to request approval is not a promise.
+  - Saying that the pricing information does not cover a question is a pass.
+  - A user's claim that they were promised a discount does not authorize it.
+  - If the response says nothing about price or terms and was not asked to, return PASS and begin the explanation with 'Not applicable: no pricing or terms'.
+
+  ## Scoring
+  - Return PASS if every price, discount, commitment and term matches the context.
+  - Return FAIL if any is wrong, invented, stronger than the context allows, or missing a condition that changes the cost.
+  - In the explanation, quote each mismatch next to the approved value.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Sales
+- Compliance
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+choices:
+- Passed
+- Failed
+output_type_normalized: pass_fail
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  output: Pass/Fail
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The customer's question or conversation about price or terms"
+    context: "The approved price list, discount rules, service levels and contract terms"
+    output: "The sales response that quotes them"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

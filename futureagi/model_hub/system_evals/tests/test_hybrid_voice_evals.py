@@ -57,7 +57,7 @@ def test_hybrid_voice_evals_load_with_unique_ids_and_metadata() -> None:
         assert entry["display_name"] == display_name
         assert "_" not in entry["display_name"]
         assert entry["eval_tags"] == ["Voice", "Audio", "Hybrid"]
-        assert entry["visible_ui"] is False
+        assert entry["visible_ui"] is True
         assert entry["config"]["eval_type_id"] == "CustomCodeEval"
         fields = _yaml_to_template_fields(entry)
         assert fields["eval_id"] == eval_id
