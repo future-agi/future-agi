@@ -3929,6 +3929,12 @@ the `omega-gateway` sidecar; see `deploy/README.md`.
     text = 'Runtime UI toggle and optional Console iframe URL injected into `/config.js` on container start by `frontend/docker-entrypoint.sh` (no frontend image rebuild required). Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`; set `true`/`1` to force on or `false`/`0` to force off. Turns the Omega pages and the Agent infrastructure sidebar group on or off.'
 
     [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE_SKILLS"]
+    default = "empty: off"
+    setups = ["S", "D"]
+    text = 'Set `true`/`1` to show **Run in Omega Console** on published skills. Injected into `/config.js` like `VITE_OMEGA_CONSOLE`. Leave it empty until your Omega Console supports the `platformSkill` link parameter: an older Console ignores it and opens a chat without the skill.'
+
+    [[part.section.row]]
     keys = ["OMEGA_GATEWAY_UPSTREAM", "OMEGA_CONSOLE_UPSTREAM"]
     default = "empty"
     setups = ["S", "D"]
