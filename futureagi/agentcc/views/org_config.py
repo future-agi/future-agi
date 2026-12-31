@@ -638,11 +638,10 @@ class AgentccOrgConfigViewSet(
                 max_version = versions.aggregate(Max("version"))["version__max"] or 0
                 next_version = max_version + 1
 
-                # Deactivate any currently active config for this org
-                versions.filter(is_active=True).update(is_active=False)
-
-                # Create the new version
-                config = AgentccOrgConfig.no_workspace_objects.create(
+                # The new version, saved once every check below has passed: the
+                # plan limit counts the servers of the saved active version, and
+                # would count this one's twice.
+                config = AgentccOrgConfig(
                     organization=org,
                     version=next_version,
                     guardrails=data.get("guardrails", {}),
@@ -693,6 +692,9 @@ class AgentccOrgConfigViewSet(
                 enforce_mcp_server_limit(active, config, org=org)
                 refuse_mode_not_offered(active, config)
                 require_cap_ledger_for_activation(active, config)
+                # Only one version of an org can be active.
+                versions.filter(is_active=True).update(is_active=False)
+                config.save()
                 # A program, or a page that was open during the update, posts the
                 # whole version to change something else, so the same number as
                 # before is no save of the days.

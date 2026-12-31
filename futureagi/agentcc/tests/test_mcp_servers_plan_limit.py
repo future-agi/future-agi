@@ -42,21 +42,34 @@ def _mcp_payload(count: int, *, disabled: int = 0, prefix: str = "srv") -> dict:
     return {"enabled": True, "servers": servers}
 
 
+def _saved_active_count(org) -> int:
+    """The enabled servers of the saved active version, as the plan check of the
+    cloud package counts them (``_count_enabled_mcp_servers``)."""
+    saved = AgentccOrgConfig.no_workspace_objects.filter(
+        organization_id=org.id, is_active=True, deleted=False
+    ).first()
+    return len(enabled_mcp_server_ids(saved.mcp)) if saved is not None else 0
+
+
 def _fake_ev2_module(limit: int, *, plan: str = "developer"):
-    """Build a stub ``ee.cloud.billing.entitlements_v2`` module enforcing ``limit``."""
+    """Build a stub ``ee.cloud.billing.entitlements_v2`` module enforcing ``limit``.
+
+    Like the real one, it counts from the saved servers when they are more than
+    the caller says."""
     mod = types.ModuleType("ee.cloud.billing.entitlements_v2")
 
     def check_v2_limit(
         org, resource, current_or_requested=None, *, increment=0, **kwargs
     ):
         assert resource == "mcp_servers_limit"
-        proposed = (current_or_requested or 0) + increment
+        current = max(current_or_requested or 0, _saved_active_count(org))
+        proposed = current + increment
         if limit == -1 or proposed <= limit:
             return {
                 "allowed": True,
                 "resource": resource,
                 "limit": limit,
-                "current": current_or_requested or 0,
+                "current": current,
                 "requested": proposed,
                 "plan": plan,
             }
@@ -66,7 +79,7 @@ def _fake_ev2_module(limit: int, *, plan: str = "developer"):
             "error_code": "PLAN_LIMIT_EXCEEDED",
             "resource": resource,
             "limit": limit,
-            "current": current_or_requested or 0,
+            "current": current,
             "requested": proposed,
             "plan": plan,
             "upgrade_plan": upgrade_plan,
@@ -163,6 +176,53 @@ def test_org_configs_enforces_developer_limit_of_5(
         organization=organization, is_active=True, deleted=False
     )
     assert len(enabled_mcp_server_ids(active.mcp)) == 5
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "allowed"),
+    [(0, 3, True), (0, 5, True), (4, 5, True), (4, 6, False), (0, 6, False)],
+)
+def test_org_configs_counts_each_new_server_once(
+    monkeypatch,
+    auth_client,
+    organization,
+    mock_gateway_push,
+    before,
+    after,
+    allowed,
+):
+    """The plan check reads the saved active version too, so the new one must not
+    be saved yet when it runs."""
+    if before:
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=organization,
+            version=1,
+            is_active=True,
+            mcp=_mcp_payload(before),
+        )
+    _install_fake_ev2(monkeypatch, limit=5, plan="developer")
+
+    with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+        response = auth_client.post(
+            "/agentcc/org-configs/", {"mcp": _mcp_payload(after)}, format="json"
+        )
+
+    versions = AgentccOrgConfig.no_workspace_objects.filter(
+        organization=organization, deleted=False
+    )
+    active = versions.filter(is_active=True)
+    if allowed:
+        assert response.status_code == 200, response.content
+        assert versions.count() == (2 if before else 1)
+        assert len(enabled_mcp_server_ids(active.get().mcp)) == after
+        return
+    assert response.status_code == 402, response.content
+    assert response.json()["code"] == "PLAN_LIMIT_EXCEEDED"
+    assert f"this change would enable {after}." in response.content.decode()
+    # Nothing was saved, and the version before still runs.
+    assert versions.count() == active.count() == (1 if before else 0)
+    if before:
+        assert len(enabled_mcp_server_ids(active.get().mcp)) == before
 
 
 def test_org_configs_allows_disable_remove_and_edit_when_already_over_limit(
