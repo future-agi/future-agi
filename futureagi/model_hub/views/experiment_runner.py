@@ -37,6 +37,7 @@ from model_hub.services.row_failures import (
     MODEL_NOT_IN_CATALOG,
     PROVIDER_FAILED,
     PROVIDER_FAILED_MESSAGE,
+    PROVIDER_REFUSED,
     ROW_FAILED,
     ROW_LIMITS_NEED_OWN_KEY,
     coded_error,
@@ -3843,6 +3844,7 @@ def _process_native_prompt_row(row_id, column_id, dataset_id, experiment_id, con
             if code in (
                 MANAGED_CALL_REFUSED,
                 MODEL_NOT_IN_CATALOG,
+                PROVIDER_REFUSED,
                 ROW_FAILED,
                 ROW_LIMITS_NEED_OWN_KEY,
             ):

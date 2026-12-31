@@ -14,6 +14,12 @@ from structlog.testing import capture_logs
 from agentic_eval.core_evals.run_prompt.litellm_models import MissingProviderKeyError
 from model_hub.models.api_key import ApiKey
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
+from model_hub.services.row_failures import (
+    PROVIDER_REFUSED,
+    coded_message,
+    prompt_failure,
+)
+from model_hub.utils.run_prompt_errors import classify_safe_provider_error
 from model_hub.views.prompt_template import (
     PromptTemplateViewSet,
     _is_expected_row_failure,
@@ -215,3 +221,18 @@ def _wrapped_implicitly(cause):
 )
 def test_is_expected_row_failure(exc, expected):
     assert _is_expected_row_failure(exc) is expected
+
+
+def test_authentication_failure_uses_safe_provider_message_for_experiment_rows():
+    error = litellm.AuthenticationError(
+        message="Incorrect API key provided: sk-secret",
+        llm_provider="openai",
+        model="gpt-4o",
+    )
+
+    code, message = prompt_failure(error)
+
+    assert code == PROVIDER_REFUSED
+    assert message == classify_safe_provider_error(error)
+    assert "sk-secret" not in message
+    assert coded_message({"code": code, "message": message}) == message
