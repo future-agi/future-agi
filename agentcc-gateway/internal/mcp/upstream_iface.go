@@ -33,6 +33,10 @@ type CallOptions struct {
 	Auth *AuthOverride
 	// Timeout bounds the call; 0 leaves the caller's deadline.
 	Timeout time.Duration
+	// MaxTimeout caps how long upstream progress notifications may extend a
+	// call; 0 uses the default bounded ceiling (up to 3x Timeout, capped at
+	// DefaultMaxProgressCeiling).
+	MaxTimeout time.Duration
 	// Longest bounds the call with the time for which its answer waits for the
 	// gateway's memory, which Timeout does not count; 0: no such bound.
 	Longest time.Duration
