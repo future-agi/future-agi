@@ -214,7 +214,9 @@ def authorize_params(
 
 
 def oauth_authorize_params(
-    app_id: str, params: tuple[tuple[str, str], ...], scopes: tuple[str, ...] | list[str]
+    app_id: str,
+    params: tuple[tuple[str, str], ...],
+    scopes: tuple[str, ...] | list[str],
 ) -> tuple[tuple[str, str], ...]:
     """Apply vendor-specific scope encoding to a validated authorize query."""
     if app_id in {"zoho-crm", "zoho-desk"} and len(scopes) > 1:
