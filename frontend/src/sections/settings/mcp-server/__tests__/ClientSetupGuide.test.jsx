@@ -89,4 +89,66 @@ describe("ClientSetupGuide", () => {
       });
     });
   });
+
+  it("copies MCP URL via copyToClipboard and reports failure", async () => {
+    const mcpUrl = "http://192.0.2.10:8000/mcp";
+    render(<ClientSetupGuide config={{ mcp_url: mcpUrl }} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Copy URL" }));
+    await waitFor(() => {
+      expect(copyToClipboard).toHaveBeenCalledWith(mcpUrl);
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "MCP URL copied to clipboard",
+        { variant: "success" },
+      );
+    });
+
+    enqueueSnackbar.mockReset();
+    copyToClipboard.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Copy URL" }));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        expect.stringMatching(/could not copy/i),
+        { variant: "error" },
+      );
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "MCP URL copied to clipboard",
+      expect.anything(),
+    );
+  });
+
+  it("copies Claude Code command via copyToClipboard", async () => {
+    const mcpUrl = "http://192.0.2.10:8000/mcp";
+    render(<ClientSetupGuide config={{ mcp_url: mcpUrl }} />);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+
+    await waitFor(() => {
+      expect(copyToClipboard).toHaveBeenCalledWith(
+        expect.stringContaining(mcpUrl),
+      );
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Claude Code command copied — paste it in your terminal",
+        { variant: "success" },
+      );
+    });
+
+    enqueueSnackbar.mockReset();
+    copyToClipboard.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "Copy command" }));
+
+    await waitFor(() => {
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        expect.stringMatching(/could not copy/i),
+        { variant: "error" },
+      );
+    });
+    expect(enqueueSnackbar).not.toHaveBeenCalledWith(
+      "Claude Code command copied — paste it in your terminal",
+      expect.anything(),
+    );
+  });
 });

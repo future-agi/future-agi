@@ -41,14 +41,20 @@ const SecretKeyRenderer = ({ value, focusable = true }) => {
       )}
       {!isMasked && rawValue && (
         <IconButton
-          onClick={() => {
-            copyToClipboard(value);
-            trackEvent(Events.apikeyCopied, {
-              [PropertyName.click]: "copied",
-            });
-            enqueueSnackbar("Copied to clipboard", {
-              variant: "success",
-            });
+          onClick={async () => {
+            if (await copyToClipboard(value)) {
+              trackEvent(Events.apikeyCopied, {
+                [PropertyName.click]: "copied",
+              });
+              enqueueSnackbar("Copied to clipboard", {
+                variant: "success",
+              });
+              return;
+            }
+            enqueueSnackbar(
+              "Could not copy automatically. Please copy the key manually.",
+              { variant: "error" },
+            );
           }}
           size="small"
         >

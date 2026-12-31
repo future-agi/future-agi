@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -18,6 +18,7 @@ import Section from "src/components/section";
 import Iconify from "src/components/iconify";
 import CodeBlock from "src/components/code-block/CodeBlock";
 import { enqueueSnackbar } from "notistack";
+import { copyToClipboard } from "src/utils/copyToClipboard";
 
 TabPanel.propTypes = {
   children: PropTypes.node,
@@ -54,6 +55,7 @@ ClientSetupGuide.propTypes = {
 export default function ClientSetupGuide({ config }) {
   const theme = useTheme();
   const [tab, setTab] = useState(0);
+  const urlInputRef = useRef(null);
 
   // Dark mode = monochrome (white primary), Light mode = purple primary
   const accent = theme.palette.primary.main;
@@ -61,10 +63,17 @@ export default function ClientSetupGuide({ config }) {
 
   const mcpUrl = config?.mcp_url || "https://api.futureagi.com/mcp";
 
-  const handleCopyUrl = () => {
-    navigator.clipboard.writeText(mcpUrl).then(() => {
+  const handleCopyUrl = async () => {
+    if (await copyToClipboard(mcpUrl)) {
       enqueueSnackbar("MCP URL copied to clipboard", { variant: "success" });
-    });
+      return;
+    }
+    urlInputRef.current?.focus();
+    urlInputRef.current?.select();
+    enqueueSnackbar(
+      "Could not copy. Press Ctrl+C (Cmd+C on Mac) to copy the selected URL.",
+      { variant: "error" },
+    );
   };
 
   const configs = useMemo(
@@ -118,12 +127,17 @@ export default function ClientSetupGuide({ config }) {
     );
   };
 
-  const handleCopyCommand = (text, label) => {
-    navigator.clipboard.writeText(text).then(() => {
+  const handleCopyCommand = async (text, label) => {
+    if (await copyToClipboard(text)) {
       enqueueSnackbar(`${label} command copied — paste it in your terminal`, {
         variant: "success",
       });
-    });
+      return;
+    }
+    enqueueSnackbar(
+      "Could not copy automatically. Copy the command manually.",
+      { variant: "error" },
+    );
   };
 
   const tabItems = [
@@ -204,6 +218,7 @@ export default function ClientSetupGuide({ config }) {
       {/* MCP URL */}
       <TextField
         value={mcpUrl}
+        inputRef={urlInputRef}
         fullWidth
         size="small"
         InputProps={{
@@ -216,7 +231,11 @@ export default function ClientSetupGuide({ config }) {
           endAdornment: (
             <InputAdornment position="end">
               <Tooltip title="Copy URL">
-                <IconButton size="small" onClick={handleCopyUrl}>
+                <IconButton
+                  size="small"
+                  aria-label="Copy URL"
+                  onClick={handleCopyUrl}
+                >
                   <Iconify icon="solar:copy-linear" width={14} />
                 </IconButton>
               </Tooltip>
