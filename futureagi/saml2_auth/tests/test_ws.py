@@ -96,8 +96,9 @@ async def test_graph_consumer_foreign_project_frame_denied(
         if connected:
             close_code = await receive_close_code(retired)
             assert close_code is not None
-        # Loading the app leaves the test heap collectable.
-        assert gc.get_freeze_count() == frozen
+        # Loading the app must not call gc.freeze(); previously-frozen objects
+        # from earlier tests may still be freed and lower the count.
+        assert gc.get_freeze_count() <= frozen
     finally:
         await retired.disconnect()
 

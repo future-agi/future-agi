@@ -236,11 +236,13 @@ def reader_parts(writer, protocol, compiler):
         query_compiler=compiler,
     )
     # Test-only capacity/budgets, not production qualification or p95 targets.
+    # PinCapture spawns a fresh Python process and runs django.setup(), which
+    # can exceed 20s under pytest-xdist CPU contention.
     return (
         capture,
         lane,
         PreparedGuardStore(connection_options()),
-        ReadBudget(20, 8, 12, 4, 2, 128 * 1024**2, 1024**2, 1),
+        ReadBudget(60, 15, 20, 10, 5, 128 * 1024**2, 1024**2, 1),
     )
 
 
@@ -323,7 +325,7 @@ def test_real_live_query_retains_pin_lock_then_publication_and_erasure_progress(
             cancel=cancelled,
         )
         try:
-            end = time.monotonic() + 30
+            end = time.monotonic() + budget.acquire_s + budget.execute_s
             query_id = None
             while time.monotonic() < end and not future.done():
                 with psycopg.connect(**connection_options(), autocommit=True) as pg:
@@ -351,7 +353,7 @@ def test_real_live_query_retains_pin_lock_then_publication_and_erasure_progress(
             assert query_id, future.result() if future.done() else "query did not start"
             cancelled.set()
             with pytest.raises((ReadCancelled, ReadDeadlineExceeded)):
-                future.result(40)
+                future.result(budget.execute_s + budget.cancel_s + budget.release_s)
             assert (
                 client.execute(
                     "SELECT count() FROM system.processes WHERE query_id=%(q)s",

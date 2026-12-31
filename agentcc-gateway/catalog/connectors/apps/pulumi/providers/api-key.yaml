@@ -3,7 +3,7 @@
 schema: "connector-manifest/v1#provider"
 app: pulumi
 id: api-key
-version: 1.1.0
+version: 1.2.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -44,3 +44,62 @@ sources:
   - fact: auth.credentialParts
     url: https://www.pulumi.com/docs/ai/guides/set-up-mcp-server/
     fetchedAt: 2026-11-09
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Pulumi-Webhook-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "stack_update"
+      description: "A stack update, refresh or destroy succeeds or fails."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Pulumi-Webhook-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "Pulumi-Webhook-ID"
+        eventTypeHeader: "Pulumi-Webhook-Kind"
+      sources:
+        - { fact: event, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+    - event: "stack_preview"
+      description: "A stack preview succeeds or fails."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Pulumi-Webhook-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "Pulumi-Webhook-ID"
+        eventTypeHeader: "Pulumi-Webhook-Kind"
+      sources:
+        - { fact: event, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://www.pulumi.com/docs/deployments/webhooks/", fetchedAt: 2026-12-31 }
