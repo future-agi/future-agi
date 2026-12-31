@@ -1255,10 +1255,7 @@ def unreadable_case_ids(
         EvidenceImportCase.no_workspace_objects.filter(
             evidence_import__environment_id=environment_id,
         ).filter(
-            (
-                Q(status=EvidenceImportCase.Status.ADDED)
-                & ~Q(scenario_key__in=readable)
-            )
+            (Q(status=EvidenceImportCase.Status.ADDED) & ~Q(scenario_key__in=readable))
             | (~Q(source_scenario_key="") & ~Q(source_scenario_key__in=readable))
         ),
         traces=traces,

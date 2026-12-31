@@ -3043,7 +3043,7 @@ class ExperimentStatsView(APIView):
                         avg_score = calculate_column_average(column.id)
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
-                            averages[row_data["dataset_id"]][name] = {
+                            averages[str(row_data["dataset_id"])][name] = {
                                 **avg_score,
                                 "column": column,
                             }
@@ -3232,7 +3232,7 @@ class ExperimentStatsView(APIView):
                         avg_score = calculate_column_average(column.id)
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
-                            averages[row_data["dataset_id"]][name] = {
+                            averages[str(row_data["dataset_id"])][name] = {
                                 **avg_score,
                                 "column": column,
                             }
@@ -3562,7 +3562,7 @@ class ExperimentStatsV2View(APIView):
 
                     try:
                         avg_score = calculate_column_average(column.id)
-                        averages[row_data["dataset_id"]][name] = {
+                        averages[str(row_data["dataset_id"])][name] = {
                             **avg_score,
                             "column": column,
                         }
@@ -3745,7 +3745,7 @@ class ExperimentStatsV2View(APIView):
 
                     try:
                         avg_score = calculate_column_average(column.id)
-                        averages[row_data["dataset_id"]][name] = {
+                        averages[str(row_data["dataset_id"])][name] = {
                             **avg_score,
                             "column": column,
                         }

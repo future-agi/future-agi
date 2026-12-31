@@ -2577,7 +2577,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 # What this version holds, not what any version of the prompt held.
                 all_variables = prompt_variable_names_answer(target.variable_names)
                 evaluation_configs = target.evaluation_configs
-                all_placeholders = target.placeholders
+                all_placeholders = target.placeholders or {}
             return self._gm.success_response(
                 {
                     "prompt_config": prompt_updates,

@@ -158,9 +158,7 @@ def _scenario(scenario: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def _named_scores(
-    entry: Mapping[str, Any], names: Mapping[str, str]
-) -> dict[str, Any]:
+def _named_scores(entry: Mapping[str, Any], names: Mapping[str, str]) -> dict[str, Any]:
     """A group whose scores name their evaluation. The columns that map its ID to a name
     are left out, and a check's results are in the calls."""
     aggregates = entry.get("aggregates") or {}
