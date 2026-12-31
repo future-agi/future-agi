@@ -5157,6 +5157,95 @@ export interface OAuthClientRotateRequestApi {
   client_secret: string;
 }
 
+/**
+ * Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.
+ */
+export type ConnectorWebhookEventApiSecretMode =
+  (typeof ConnectorWebhookEventApiSecretMode)[keyof typeof ConnectorWebhookEventApiSecretMode];
+
+export const ConnectorWebhookEventApiSecretMode = {
+  generated: "generated",
+  vendor: "vendor",
+} as const;
+
+export interface ConnectorWebhookHealthApi {
+  /** How many agent triggers use this event. */
+  triggers: number;
+  last_received_at: string;
+  last_fired_at: string;
+  /** @minLength 1 */
+  last_status: string;
+}
+
+export interface ConnectorWebhookEventApi {
+  /** @minLength 1 */
+  event: string;
+  description: string;
+  /**
+   * Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.
+   * @minLength 1
+   */
+  webhook_url: string;
+  /** Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued. */
+  secret_mode: ConnectorWebhookEventApiSecretMode;
+  has_vendor_secret: boolean;
+  vendor_secret_set_at: string;
+  /** Whether this vendor issues the secret itself. */
+  vendor_issued: boolean;
+  health: ConnectorWebhookHealthApi;
+}
+
+export interface ConnectorWebhookSetupApi {
+  /** @minLength 1 */
+  server_id: string;
+  /** Whether these are the webhooks of your own account. */
+  personal: boolean;
+  can_manage: boolean;
+  events: ConnectorWebhookEventApi[];
+}
+
+export interface ConnectorWebhookSetupResponseApi {
+  status: boolean;
+  result: ConnectorWebhookSetupApi;
+}
+
+export interface ConnectorWebhookEventRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  event: string;
+}
+
+export interface ConnectorWebhookSecretApi {
+  /** @minLength 1 */
+  event: string;
+  /**
+   * Enter it at the vendor.
+   * @minLength 1
+   */
+  secret: string;
+}
+
+export interface ConnectorWebhookSecretResponseApi {
+  status: boolean;
+  result: ConnectorWebhookSecretApi;
+}
+
+export interface ConnectorWebhookVendorSecretRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  event: string;
+  /**
+   * The signing secret as the vendor shows it. Stored encrypted and never returned.
+   * @minLength 1
+   * @maxLength 512
+   */
+  secret: string;
+}
+
 export type ConnectorVirtualBundleSummaryApiApproval = {
   [key: string]: string;
 };
@@ -100502,6 +100591,14 @@ export type AgentccConnectorsOauthClientsListParams = {
    * @maximum 200
    */
   limit?: number;
+};
+
+export type AgentccConnectorsServersWebhooksVendorSecretDeleteParams = {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  event: string;
 };
 
 export type AgentccCustomPropertiesListParams = {

@@ -9043,6 +9043,216 @@ export const AgentccConnectorsOauthClientsRotateCreateResponse = zod.object({
   }),
 });
 
+export const AgentccConnectorsServersWebhooksListParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccConnectorsServersWebhooksListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    personal: zod
+      .boolean()
+      .describe("Whether these are the webhooks of your own account."),
+    can_manage: zod.boolean(),
+    events: zod.array(
+      zod.object({
+        event: zod.string().min(1),
+        description: zod.string(),
+        webhook_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.",
+          ),
+        secret_mode: zod
+          .enum(["generated", "vendor"])
+          .describe(
+            "Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.",
+          ),
+        has_vendor_secret: zod.boolean(),
+        vendor_secret_set_at: zod.iso.datetime({ offset: true }),
+        vendor_issued: zod
+          .boolean()
+          .describe("Whether this vendor issues the secret itself."),
+        health: zod.object({
+          triggers: zod
+            .number()
+            .describe("How many agent triggers use this event."),
+          last_received_at: zod.iso.datetime({ offset: true }),
+          last_fired_at: zod.iso.datetime({ offset: true }),
+          last_status: zod.string().min(1),
+        }),
+      }),
+    ),
+  }),
+});
+
+export const AgentccConnectorsServersWebhooksRevealCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccConnectorsServersWebhooksRevealCreateBodyEventMax = 128;
+
+export const AgentccConnectorsServersWebhooksRevealCreateBody = zod.object({
+  event: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsServersWebhooksRevealCreateBodyEventMax),
+});
+
+export const AgentccConnectorsServersWebhooksRevealCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    event: zod.string().min(1),
+    secret: zod.string().min(1).describe("Enter it at the vendor."),
+  }),
+});
+
+export const AgentccConnectorsServersWebhooksRotateCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccConnectorsServersWebhooksRotateCreateBodyEventMax = 128;
+
+export const AgentccConnectorsServersWebhooksRotateCreateBody = zod.object({
+  event: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsServersWebhooksRotateCreateBodyEventMax),
+});
+
+export const AgentccConnectorsServersWebhooksRotateCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    event: zod.string().min(1),
+    secret: zod.string().min(1).describe("Enter it at the vendor."),
+  }),
+});
+
+export const AgentccConnectorsServersWebhooksVendorSecretUpdateParams =
+  zod.object({
+    server_id: zod.string(),
+  });
+
+export const agentccConnectorsServersWebhooksVendorSecretUpdateBodyEventMax = 128;
+
+export const agentccConnectorsServersWebhooksVendorSecretUpdateBodySecretMax = 512;
+
+export const AgentccConnectorsServersWebhooksVendorSecretUpdateBody =
+  zod.object({
+    event: zod
+      .string()
+      .min(1)
+      .max(agentccConnectorsServersWebhooksVendorSecretUpdateBodyEventMax),
+    secret: zod
+      .string()
+      .min(1)
+      .max(agentccConnectorsServersWebhooksVendorSecretUpdateBodySecretMax)
+      .describe(
+        "The signing secret as the vendor shows it. Stored encrypted and never returned.",
+      ),
+  });
+
+export const AgentccConnectorsServersWebhooksVendorSecretUpdateResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      server_id: zod.string().min(1),
+      personal: zod
+        .boolean()
+        .describe("Whether these are the webhooks of your own account."),
+      can_manage: zod.boolean(),
+      events: zod.array(
+        zod.object({
+          event: zod.string().min(1),
+          description: zod.string(),
+          webhook_url: zod
+            .string()
+            .min(1)
+            .describe(
+              "Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.",
+            ),
+          secret_mode: zod
+            .enum(["generated", "vendor"])
+            .describe(
+              "Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.",
+            ),
+          has_vendor_secret: zod.boolean(),
+          vendor_secret_set_at: zod.iso.datetime({ offset: true }),
+          vendor_issued: zod
+            .boolean()
+            .describe("Whether this vendor issues the secret itself."),
+          health: zod.object({
+            triggers: zod
+              .number()
+              .describe("How many agent triggers use this event."),
+            last_received_at: zod.iso.datetime({ offset: true }),
+            last_fired_at: zod.iso.datetime({ offset: true }),
+            last_status: zod.string().min(1),
+          }),
+        }),
+      ),
+    }),
+  });
+
+export const AgentccConnectorsServersWebhooksVendorSecretDeleteParams =
+  zod.object({
+    server_id: zod.string(),
+  });
+
+export const agentccConnectorsServersWebhooksVendorSecretDeleteQueryEventMax = 128;
+
+export const AgentccConnectorsServersWebhooksVendorSecretDeleteQueryParams =
+  zod.object({
+    event: zod
+      .string()
+      .min(1)
+      .max(agentccConnectorsServersWebhooksVendorSecretDeleteQueryEventMax),
+  });
+
+export const AgentccConnectorsServersWebhooksVendorSecretDeleteResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      server_id: zod.string().min(1),
+      personal: zod
+        .boolean()
+        .describe("Whether these are the webhooks of your own account."),
+      can_manage: zod.boolean(),
+      events: zod.array(
+        zod.object({
+          event: zod.string().min(1),
+          description: zod.string(),
+          webhook_url: zod
+            .string()
+            .min(1)
+            .describe(
+              "Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.",
+            ),
+          secret_mode: zod
+            .enum(["generated", "vendor"])
+            .describe(
+              "Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.",
+            ),
+          has_vendor_secret: zod.boolean(),
+          vendor_secret_set_at: zod.iso.datetime({ offset: true }),
+          vendor_issued: zod
+            .boolean()
+            .describe("Whether this vendor issues the secret itself."),
+          health: zod.object({
+            triggers: zod
+              .number()
+              .describe("How many agent triggers use this event."),
+            last_received_at: zod.iso.datetime({ offset: true }),
+            last_fired_at: zod.iso.datetime({ offset: true }),
+            last_status: zod.string().min(1),
+          }),
+        }),
+      ),
+    }),
+  });
+
 /**
  * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
 multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
