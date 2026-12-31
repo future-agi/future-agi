@@ -9,6 +9,11 @@ from model_hub.models.choices import CellStatus, DataTypeChoices, SourceChoices
 from model_hub.models.dataset_collab_assignments import DatasetCollabAssignment
 from model_hub.models.dataset_splits import DatasetSplit, DatasetSplitMembership
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.serializers.contracts import (
+    DatasetRowSelectionRequestSerializer,
+    RunPromptForRowsRequestSerializer,
+    SingleRowEvaluationRequestSerializer,
+)
 from model_hub.services import dataset_row_delete
 
 pytestmark = pytest.mark.django_db
@@ -158,8 +163,10 @@ def _refused(table, response, status):
 # ---------------------------------------------------------------- every row
 
 
-def test_a_client_that_sends_no_number_deletes_as_before(auth_client, table):
-    response = table.delete(auth_client, row_ids=[], selected_all_rows=True)
+def test_every_row_deletes_when_the_confirmed_number_matches(auth_client, table):
+    response = table.delete(
+        auth_client, row_ids=[], selected_all_rows=True, confirmed_count=6
+    )
     assert response.status_code == 200, response.content
     assert response.json() == {
         "status": True,
@@ -168,6 +175,38 @@ def test_a_client_that_sends_no_number_deletes_as_before(auth_client, table):
     }
     assert table.live() == set()
     assert table.live_cell_rows() == set()
+
+
+def test_every_row_without_a_confirmed_number_is_refused(auth_client, table):
+    for row_ids in ([], sorted(table.ids(0))):
+        response = table.delete(auth_client, row_ids=row_ids, selected_all_rows=True)
+        body = _refused(table, response, 400)
+        assert "confirmed_count" in body["details"]
+
+
+@pytest.mark.parametrize("confirmed", [None, "6", "abc", "", True, False, -1, 6.0, 1.5])
+def test_every_row_requires_a_non_negative_integer_confirmed_count(
+    auth_client, table, confirmed
+):
+    response = table.delete(
+        auth_client, row_ids=[], selected_all_rows=True, confirmed_count=confirmed
+    )
+    body = _refused(table, response, 400)
+    assert "confirmed_count" in body["details"]
+
+
+@pytest.mark.parametrize("confirmed", [None, True, False, "6", 6.0, -1])
+def test_service_refuses_all_rows_delete_without_valid_confirmed_count(
+    table, confirmed
+):
+    with pytest.raises(dataset_row_delete.RowDeleteRefused) as exc:
+        dataset_row_delete.delete_dataset_rows(
+            table.dataset, all_rows=True, confirmed_count=confirmed
+        )
+    assert exc.value.status == 400
+    assert exc.value.code == "confirmed_count_required"
+    assert table.live() == table.ids(*ALL)
+    assert table.live_cell_rows() == table.ids(*ALL)
 
 
 def test_every_row_but_the_named_ones(auth_client, table):
@@ -463,6 +502,11 @@ def test_a_selection_that_narrows_nothing_deletes_nothing(
 def test_a_filtered_delete_needs_the_number_and_stands_alone(auth_client, table):
     selection = {"filters": [_filter(table.name, "text", "equals", "alpha")]}
     _refused(table, table.delete(auth_client, selection=selection), 400)
+    for bad_count in (None, "3", 3.0, True, -1):
+        response = table.delete(
+            auth_client, selection=selection, confirmed_count=bad_count
+        )
+        _refused(table, response, 400)
     for extra in ({"selected_all_rows": True}, {"row_ids": sorted(table.ids(0))}):
         response = table.delete(
             auth_client, selection=selection, confirmed_count=3, **extra
@@ -484,6 +528,30 @@ def test_named_rows(auth_client, table):
     assert response.json()["deleted_rows"] == 2
     assert table.live() == table.ids(1, 2, 3, 4)
     assert table.live_cell_rows() == table.ids(1, 2, 3, 4)
+
+
+def test_named_rows_without_confirmed_count_still_delete(auth_client, table):
+    response = table.delete(
+        auth_client,
+        row_ids=sorted(table.ids(0, 5)),
+        selected_all_rows=False,
+    )
+    assert response.status_code == 200, response.content
+    assert response.json()["deleted_rows"] == 2
+    assert table.live() == table.ids(1, 2, 3, 4)
+    assert table.live_cell_rows() == table.ids(1, 2, 3, 4)
+
+
+def test_other_select_all_serializers_do_not_require_confirmed_count():
+    serializers = [
+        DatasetRowSelectionRequestSerializer(data={"selected_all_rows": True}),
+        RunPromptForRowsRequestSerializer(
+            data={"run_prompt_ids": [str(uuid.uuid4())], "selected_all_rows": True}
+        ),
+        SingleRowEvaluationRequestSerializer(data={"selected_all_rows": True}),
+    ]
+    for serializer in serializers:
+        assert serializer.is_valid(), serializer.errors
 
 
 def test_named_rows_of_another_number_are_refused(auth_client, table):
