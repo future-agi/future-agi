@@ -638,6 +638,72 @@ def test_clickhouse_pass_rate_of_a_score_evaluator_uses_its_threshold(
     )
 
 
+@pytest.mark.integration
+@pytest.mark.django_db
+@pytest.mark.parametrize("double_encoded", [False, True])
+def test_clickhouse_composite_null_aggregate_pass_not_counted_as_fail(
+    organization, workspace, clickhouse_usage_table, double_encoded
+):
+    mixed = _score_template(
+        organization, workspace, template_type="composite", pass_threshold=0.5
+    )
+    unaggregated = _score_template(
+        organization, workspace, template_type="composite", pass_threshold=0.5
+    )
+    noon = (datetime.now(UTC) - timedelta(days=1)).replace(
+        hour=12, minute=0, second=0, microsecond=0
+    )
+    rows: list[tuple] = []
+
+    def add_row(template, agg_pass, score_val):
+        row_id = len(rows) + 1
+        config = json.dumps(
+            {
+                "composite": True,
+                "output": {"aggregate_pass": agg_pass, "output": score_val},
+            }
+        )
+        rows.append(
+            (
+                row_id,
+                uuid.uuid4(),
+                organization.id,
+                workspace.id,
+                str(template.id),
+                "success",
+                json.dumps(config) if double_encoded else config,
+                "",
+                0,
+                noon - timedelta(minutes=row_id),
+                0,
+                1,
+            )
+        )
+
+    # True -> pass, False -> fail, None (aggregation disabled) -> neither.
+    for agg_pass, score_val in [
+        (True, 0.9),
+        (True, 0.8),
+        (True, 0.7),
+        (False, 0.2),
+        (None, None),
+        (None, 0.9),
+    ]:
+        add_row(mixed, agg_pass, score_val)
+    for score_val in (None, 0.8):
+        add_row(unaggregated, None, score_val)
+
+    clickhouse_usage_table(rows)
+
+    mixed_result = _clickhouse_usage_result(mixed, organization, workspace)
+    assert mixed_result["stats"]["runs_period"] == 6
+    assert _verdicts(mixed_result) == (75.0, 3, 1)
+
+    unagg_result = _clickhouse_usage_result(unaggregated, organization, workspace)
+    assert unagg_result["stats"]["runs_period"] == 2
+    assert _verdicts(unagg_result) == (0.0, 0, 0)
+
+
 @pytest.mark.django_db
 def test_usage_snapshot_of_another_threshold_is_not_served(
     auth_client, organization, workspace, settings, monkeypatch

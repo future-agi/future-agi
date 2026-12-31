@@ -413,7 +413,12 @@ def read_eval_usage(
         f"JSONExtractFloat({config_expr}, 'duration'), "
         f"JSONExtractFloat({config_expr}, 'response_time'))"
     )
-    aggregate_pass_present = f"JSONHas({config_expr}, 'output', 'aggregate_pass')"
+    # Require an actual JSON boolean: JSONHas is true and JSONExtractBool is 0
+    # for `"aggregate_pass": null` (aggregation-disabled composite runs), which
+    # would otherwise be miscounted as failed.
+    aggregate_pass_present = (
+        f"JSONType({config_expr}, 'output', 'aggregate_pass') = 'Bool'"
+    )
     aggregate_pass = f"JSONExtractBool({config_expr}, 'output', 'aggregate_pass')"
     pass_expr = (
         f"({aggregate_pass_present} AND {aggregate_pass} = 1) "
