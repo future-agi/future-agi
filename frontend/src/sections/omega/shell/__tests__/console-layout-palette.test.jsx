@@ -79,7 +79,7 @@ describe("OmegaConsoleLayout: the app command palette", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await act(async () => {
-      fireEvent.keyDown(window, { key: "k", ctrlKey: true, shiftKey: true });
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     });
     expect(useShortcutStore.getState().paletteOpen).toBe(true);
     expect(
