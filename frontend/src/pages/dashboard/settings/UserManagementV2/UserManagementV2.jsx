@@ -34,6 +34,7 @@ import { useLocation, useNavigate, useParams } from "react-router";
 import BackButton from "src/sections/develop-detail/Common/BackButton";
 import { useUserManagementStore } from "./UserManagementStore";
 import { endpoints } from "src/utils/axios";
+import ListLoadError from "src/sections/common/ux/ListLoadError";
 import { safeGridSortModelToMemberListSort } from "./memberListGridQuery";
 
 const UserManagementV2 = ({ workspaceScope = false }) => {
@@ -46,7 +47,8 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
   const { currentWorkspaceId } = useWorkspace();
   const queryClient = useQueryClient();
   const gridApiRef = useRef(null);
-  const overlayTimeoutRef = useRef(null);
+  const loadGenerationRef = useRef(0);
+  const [loadError, setLoadError] = useState(null);
   const [inviteUser, setInviteUser] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedStatus, setSelectedStatus] = useState("");
@@ -193,12 +195,12 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
 
   const getDataSource = (
     queryClient,
-    overlayTimeoutRef,
     searchQuery,
     selectedStatus,
     selectedRole,
     workspaceId,
   ) => {
+    const generation = ++loadGenerationRef.current;
     return {
       getRows: async (params) => {
         const { request } = params;
@@ -208,10 +210,6 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
         });
         const search = searchQuery || "";
 
-        if (overlayTimeoutRef.current) {
-          clearTimeout(overlayTimeoutRef.current);
-          overlayTimeoutRef.current = null;
-        }
         try {
           const queryOptions = getUserQueryOptions(
             {
@@ -226,13 +224,17 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
             { staleTime: 5000 },
           );
           const data = await queryClient.fetchQuery({ ...queryOptions });
+          const stale = generation !== loadGenerationRef.current;
           const responseData = data?.data?.result || data?.data;
           const rows = responseData?.results || [];
           const totalRows = responseData?.total || rows.length;
-          setUsersList(rows);
-          params.api.setGridOption("context", {
-            totalRowCount: totalRows,
-          });
+          if (!stale) {
+            setLoadError(null);
+            setUsersList(rows);
+            params.api.setGridOption("context", {
+              totalRowCount: totalRows,
+            });
+          }
 
           params.success({
             rowData: rows,
@@ -240,21 +242,30 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
           });
         } catch (e) {
           params.fail();
-          overlayTimeoutRef.current = setTimeout(() => {
-            params.api.showLoadingOverlay();
-          }, 100);
+          if (
+            generation === loadGenerationRef.current &&
+            (request?.startRow ?? 0) === 0
+          ) {
+            setLoadError(e);
+          }
         }
       },
     };
   };
 
+  const handleRetry = useCallback(() => {
+    loadGenerationRef.current += 1;
+    setLoadError(null);
+  }, []);
+
   useEffect(() => {
+    loadGenerationRef.current += 1;
+    setLoadError(null);
     if (gridApiRef?.current?.api) {
       gridApiRef?.current?.api?.collapseAll();
 
       const dataSource = getDataSource(
         queryClient,
-        overlayTimeoutRef,
         searchQuery,
         selectedStatus,
         selectedRole,
@@ -273,7 +284,6 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
     (params) => {
       const dataSource = getDataSource(
         queryClient,
-        overlayTimeoutRef,
         searchQuery,
         selectedStatus,
         selectedRole,
@@ -366,24 +376,33 @@ const UserManagementV2 = ({ workspaceScope = false }) => {
             height: `calc(100vh - ${workspaceId && !workspaceScope ? 210 : 160}px)`,
           }}
         >
-          <GridTable
-            // @ts-ignore
-            onGridReady={onGridReady}
-            ref={gridApiRef}
-            columnDefs={columnDefs}
-            otherGridOption={
-              workspaceScope
-                ? {}
-                : {
-                    masterDetail: true,
-                    detailCellRenderer: WorkspaceDetailPanel,
-                    detailRowAutoHeight: true,
-                    keepDetailRows: true,
-                    isRowMaster: (data) =>
-                      data?.workspaces?.length > 0 && data?.status === "Active",
-                  }
-            }
-          />
+          {loadError ? (
+            <ListLoadError
+              thing="members"
+              error={loadError}
+              onRetry={handleRetry}
+            />
+          ) : (
+            <GridTable
+              // @ts-ignore
+              onGridReady={onGridReady}
+              ref={gridApiRef}
+              columnDefs={columnDefs}
+              otherGridOption={
+                workspaceScope
+                  ? {}
+                  : {
+                      masterDetail: true,
+                      detailCellRenderer: WorkspaceDetailPanel,
+                      detailRowAutoHeight: true,
+                      keepDetailRows: true,
+                      isRowMaster: (data) =>
+                        data?.workspaces?.length > 0 &&
+                        data?.status === "Active",
+                    }
+              }
+            />
+          )}
         </Box>
       </Box>
     </>
