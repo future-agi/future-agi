@@ -100,7 +100,7 @@ export function codingAgentSetup(setupUrl: string): string {
     "Use the Future AGI MCP server (recommended) or the `fagi` CLI. Skip this if your coding agent is already connected.",
     "",
     `1. **MCP server (Claude Code plugin / Cursor / Codex):** connect the Future AGI MCP server using the steps at ${setupUrl}, then call the \`submit_epoch_attempt\` MCP tool to submit each fix version (each version becomes a candidate, up to ${OUTSIDE_ATTEMPTS_MAX}).`,
-    "2. **Or use the CLI:** install `npm install -g @future-agi/cli` (or use `npx @future-agi/cli` in place of `fagi`), sign in with `fagi auth login`, and submit with `fagi epoch submit`.",
+    "2. **Or use the CLI:** install `npm install -g @future-agi/cli` (or use `npx -p @future-agi/cli fagi` in place of `fagi`), sign in with `fagi auth login`, and submit with `fagi epoch submit`.",
   ].join("\n");
 }
 
