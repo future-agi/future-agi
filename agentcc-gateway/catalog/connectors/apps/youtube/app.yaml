@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "youtube"
-version: "1.1.0"
+version: "1.2.0"
 name: "YouTube"
 description: "Search videos, read channel and video statistics, and list comment threads."
 vendor:

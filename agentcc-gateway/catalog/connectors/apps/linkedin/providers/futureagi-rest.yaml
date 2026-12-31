@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "linkedin"
 id: "futureagi-rest"
-version: "2.0.0"
+version: "3.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -25,8 +25,7 @@ auth:
       - "openid"
       - "profile"
       - "email"
-      - "w_member_social"
-    pkce: true
+    pkce: false
     tokenBody: "form"
     clientAuth: "body"
     registration: [preregistered]
@@ -44,7 +43,7 @@ upstream:
   spec:
     url: "https://api.linkedin.com/rest/openapi.json"
     format: "openapi-3"
-    sha256: "d4c9756c24980b100f0ac38d616858e624e266271cf8a6e361861ef40d086cd7"
+    sha256: "531f7c9839e4b6d4c134083e3912531798e9b7127ae5e4dac6a132c59c005bf7"
     licence: "Vendor API specification at linkedin.com"
 quality:
   tier: "listed"

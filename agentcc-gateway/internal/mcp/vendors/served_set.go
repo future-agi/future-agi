@@ -13,15 +13,20 @@ import (
 var declaredOAuthPilots = map[string]string{"discord": "oauth", "linkedin": "futureagi-rest", "spotify": "futureagi-rest"}
 
 // declaredOAuthProvider reports whether p is a declaredOAuthPilots record in
-// the shape the runtime serves: FutureAGI's own rest provider, OAuth 2 with
-// PKCE in the app's own client group, signing in each person.
+// the shape the runtime serves. LinkedIn is the sole explicit PKCE exception:
+// its confidential token endpoint rejects code_verifier when client_secret is
+// sent in the body, so its manifest sets pkce=false. Every other pilot keeps
+// the PKCE requirement.
 func declaredOAuthProvider(p *manifest.Provider) bool {
-	return p != nil && p.ID != "" && declaredOAuthPilots[p.App] == p.ID &&
-		p.Kind == manifest.KindREST && p.Publisher == "futureagi" &&
-		p.Auth.Kind == manifest.AuthOAuth2 && p.Auth.OAuth2 != nil && p.Auth.OAuth2.PKCE &&
-		(p.Auth.OAuth2.ClientGroup == "" || p.Auth.OAuth2.ClientGroup == p.App) &&
-		k2ClientSource(p) != "" && slices.Contains(p.AccountModes, "user") &&
-		p.Tools.Source == manifest.ToolsOperations && len(p.AllTools()) > 0
+	if p == nil || p.ID == "" || declaredOAuthPilots[p.App] != p.ID ||
+		p.Kind != manifest.KindREST || p.Publisher != "futureagi" ||
+		p.Auth.Kind != manifest.AuthOAuth2 || p.Auth.OAuth2 == nil ||
+		(p.Auth.OAuth2.ClientGroup != "" && p.Auth.OAuth2.ClientGroup != p.App) ||
+		k2ClientSource(p) == "" || !slices.Contains(p.AccountModes, "user") ||
+		p.Tools.Source != manifest.ToolsOperations || len(p.AllTools()) == 0 {
+		return false
+	}
+	return p.Auth.OAuth2.PKCE || (p.App == "linkedin" && p.Auth.OAuth2.ClientAuth == "body")
 }
 
 // k2ClientSource names only declared sources; tokens come from the backend.

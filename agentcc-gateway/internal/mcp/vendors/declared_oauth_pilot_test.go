@@ -149,11 +149,15 @@ func TestFlagshipOAuthAdmission(t *testing.T) {
 				t.Fatalf("provider is not platform-enabled: source=%q enablement=%v", k2ClientSource(p), p.XGateway)
 			}
 			if appID == "youtube" {
-				if !googleProvider(p) {
-					t.Fatal("YouTube is not admitted as a Google provider")
+				if !googleProvider(p) || !p.Auth.OAuth2.PKCE {
+					t.Fatal("YouTube must remain a PKCE Google provider")
 				}
 			} else if !declaredOAuthProvider(p) {
 				t.Fatal("flagship provider is not admitted as a declared OAuth provider")
+			} else if appID == "linkedin" && p.Auth.OAuth2.PKCE {
+				t.Fatal("LinkedIn's confidential token endpoint requires pkce=false")
+			} else if appID == "spotify" && !p.Auth.OAuth2.PKCE {
+				t.Fatal("Spotify must remain a PKCE provider")
 			}
 			gate, err := NewClientAdmission(&manifest.Catalog{Apps: []*manifest.App{app}}, runtime)
 			if err != nil {

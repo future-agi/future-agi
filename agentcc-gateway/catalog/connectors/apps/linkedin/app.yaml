@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "linkedin"
-version: "1.1.0"
+version: "1.2.0"
 name: "LinkedIn"
 description: "Retrieve an OIDC profile and publish LinkedIn member posts."
 vendor:

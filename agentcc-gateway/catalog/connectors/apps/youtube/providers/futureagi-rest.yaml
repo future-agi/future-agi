@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "youtube"
 id: "futureagi-rest"
-version: "1.1.0"
+version: "2.0.0"
 kind: "rest"
 publisher: "futureagi"
 vendorStatus:
@@ -49,9 +49,9 @@ pricing:
   model: "vendor_plan"
 upstream:
   spec:
-    url: "https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest"
+    url: "https://www.googleapis.com/youtube/v3/openapi.json"
     format: "openapi-3"
-    sha256: "3b480ce846ef7b0829de06a821a6d5d912bdf5a5f9c0c36211399a9a1c721c77"
+    sha256: "d3b9e37e5f26b0adf0245f59dc4d8fa9f437416568924712c3227ab6d4276f61"
     licence: "Vendor API specification at googleapis.com"
 quality:
   tier: "listed"

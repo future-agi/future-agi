@@ -2,13 +2,13 @@
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
     "url": "https://api.linkedin.com/rest/openapi.json",
-    "sha256": "d4c9756c24980b100f0ac38d616858e624e266271cf8a6e361861ef40d086cd7"
+    "sha256": "531f7c9839e4b6d4c134083e3912531798e9b7127ae5e4dac6a132c59c005bf7"
   },
   "tools": [
     {
       "name": "get_userinfo",
       "title": "Get LinkedIn profile",
-      "description": "Retrieve OIDC profile name, email, and subject URN of the authenticated LinkedIn user.",
+      "description": "Retrieve the authenticated LinkedIn OIDC profile.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -30,63 +30,33 @@
         "properties": {},
         "additionalProperties": false,
         "x-origin": "https://api.linkedin.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
-      "name": "create_post",
-      "title": "Publish LinkedIn post",
-      "description": "Create a new member or organization post via LinkedIn /rest/posts API.",
+      "name": "get_profile",
+      "title": "Get LinkedIn profile",
+      "description": "Retrieve the authenticated LinkedIn OIDC profile.",
       "annotations": {
-        "readOnlyHint": false,
+        "readOnlyHint": true,
         "destructiveHint": false,
-        "idempotentHint": false,
+        "idempotentHint": true,
         "openWorldHint": true
       },
-      "posture": "ask",
+      "posture": "auto",
       "scopes": [
-        "w_member_social"
+        "openid",
+        "profile",
+        "email"
       ],
       "operation": {
-        "method": "POST",
-        "path": "/rest/posts"
+        "method": "GET",
+        "path": "/v2/userinfo"
       },
       "inputSchema": {
         "type": "object",
-        "properties": {
-          "author": {
-            "type": "string",
-            "description": "Member or organization URN (urn:li:person:...)"
-          },
-          "commentary": {
-            "type": "string",
-            "description": "Post body text"
-          },
-          "visibility": {
-            "type": "string",
-            "description": "Visibility",
-            "enum": [
-              "PUBLIC",
-              "CONNECTIONS"
-            ]
-          },
-          "lifecycleState": {
-            "type": "string",
-            "description": "PUBLISHED"
-          }
-        },
+        "properties": {},
         "additionalProperties": false,
-        "required": [
-          "author",
-          "commentary",
-          "visibility"
-        ],
         "x-origin": "https://api.linkedin.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

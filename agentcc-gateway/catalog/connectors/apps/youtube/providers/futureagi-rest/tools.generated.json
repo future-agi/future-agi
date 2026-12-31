@@ -1,8 +1,8 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest",
-    "sha256": "3b480ce846ef7b0829de06a821a6d5d912bdf5a5f9c0c36211399a9a1c721c77"
+    "url": "https://www.googleapis.com/youtube/v3/openapi.json",
+    "sha256": "d3b9e37e5f26b0adf0245f59dc4d8fa9f437416568924712c3227ab6d4276f61"
   },
   "tools": [
     {
@@ -28,43 +28,35 @@
         "properties": {
           "part": {
             "type": "string",
-            "description": "snippet"
+            "description": "Resource parts to return, typically snippet."
           },
           "q": {
             "type": "string",
-            "description": "Search query"
+            "description": "Search query text."
           },
           "type": {
             "type": "string",
-            "description": "Resource type",
-            "enum": [
-              "video",
-              "channel",
-              "playlist"
-            ]
+            "description": "Resource type filter."
           },
           "maxResults": {
             "type": "integer",
-            "description": "Max results",
             "minimum": 1,
-            "maximum": 50
+            "maximum": 50,
+            "description": "Maximum number of results, up to 50."
           }
         },
-        "additionalProperties": false,
         "required": [
           "part",
           "q"
         ],
+        "additionalProperties": false,
         "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "get_video_details",
       "title": "Get YouTube video statistics",
-      "description": "Retrieve snippet, contentDetails, and view/like statistics for YouTube video IDs.",
+      "description": "Retrieve video details and statistics.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -84,28 +76,25 @@
         "properties": {
           "part": {
             "type": "string",
-            "description": "snippet,statistics,contentDetails"
+            "description": "Resource parts to return."
           },
           "id": {
             "type": "string",
-            "description": "Comma-separated video IDs"
+            "description": "Comma-separated video IDs."
           }
         },
-        "additionalProperties": false,
         "required": [
           "part",
           "id"
         ],
+        "additionalProperties": false,
         "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "get_channel_details",
       "title": "Get YouTube channel details",
-      "description": "Retrieve subscriber count, view count, and uploads playlist for a YouTube channel.",
+      "description": "Retrieve channel details and statistics.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
@@ -125,72 +114,22 @@
         "properties": {
           "part": {
             "type": "string",
-            "description": "snippet,statistics"
+            "description": "Resource parts to return."
           },
           "id": {
             "type": "string",
-            "description": "Channel ID"
+            "description": "Channel ID."
           },
           "forHandle": {
             "type": "string",
-            "description": "Channel @handle"
+            "description": "Channel handle."
           }
         },
-        "additionalProperties": false,
         "required": [
           "part"
         ],
-        "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
-      }
-    },
-    {
-      "name": "list_comment_threads",
-      "title": "List YouTube video comments",
-      "description": "List top-level comments on a YouTube video.",
-      "annotations": {
-        "readOnlyHint": true,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "posture": "auto",
-      "scopes": [
-        "https://www.googleapis.com/auth/youtube.readonly"
-      ],
-      "operation": {
-        "method": "GET",
-        "path": "/youtube/v3/commentThreads"
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "part": {
-            "type": "string",
-            "description": "snippet"
-          },
-          "videoId": {
-            "type": "string",
-            "description": "Video ID"
-          },
-          "maxResults": {
-            "type": "integer",
-            "description": "Max comments",
-            "minimum": 1,
-            "maximum": 100
-          }
-        },
         "additionalProperties": false,
-        "required": [
-          "part",
-          "videoId"
-        ],
         "x-origin": "https://www.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

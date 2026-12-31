@@ -1,4 +1,5 @@
 schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/youtube-openapi.json.gz
 server: https://www.googleapis.com
 serverSource: https://developers.google.com/youtube/v3/docs
 tools:
@@ -6,23 +7,40 @@ tools:
     title: Search YouTube videos
     description: Search YouTube videos, channels, and playlists by keyword.
     operation: { method: GET, path: /youtube/v3/search }
+    params:
+      describe:
+        part: Resource parts to return, typically snippet.
+        q: Search query text.
+        type: Resource type filter.
+        maxResults: Maximum number of results, up to 50.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
+    scopes: [https://www.googleapis.com/auth/youtube.readonly]
+    scopeSource: https://developers.google.com/youtube/v3/guides/authentication
+
   - name: get_video_details
     title: Get YouTube video statistics
     description: Retrieve video details and statistics.
     operation: { method: GET, path: /youtube/v3/videos }
+    params:
+      describe:
+        part: Resource parts to return.
+        id: Comma-separated video IDs.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
+    scopes: [https://www.googleapis.com/auth/youtube.readonly]
+    scopeSource: https://developers.google.com/youtube/v3/guides/authentication
+
   - name: get_channel_details
     title: Get YouTube channel details
     description: Retrieve channel details and statistics.
     operation: { method: GET, path: /youtube/v3/channels }
+    params:
+      describe:
+        part: Resource parts to return.
+        id: Channel ID.
+        forHandle: Channel handle.
     annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     posture: auto
-  - name: list_comment_threads
-    title: List YouTube video comments
-    description: List top-level comments on a YouTube video.
-    operation: { method: GET, path: /youtube/v3/commentThreads }
-    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
-    posture: auto
+    scopes: [https://www.googleapis.com/auth/youtube.readonly]
+    scopeSource: https://developers.google.com/youtube/v3/guides/authentication

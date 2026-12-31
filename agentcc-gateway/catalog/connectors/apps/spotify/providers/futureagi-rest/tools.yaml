@@ -138,7 +138,7 @@ tools:
     title: Get the playback state
     description: >-
       Return the connected user's current playback: the device, whether it is playing, the progress and
-      the track or episode. It returns nothing when no device is active. It only reads; it never plays or pauses.
+      the track or episode. It returns nothing when no device is active. It only reads.
     operation: { operationId: get-information-about-the-users-current-playback }
     params:
       exclude: [market, additional_types]
@@ -147,23 +147,14 @@ tools:
     scopes: [user-read-playback-state]
     response: { maxBytes: 25000 }
 
-  - name: get_currently_playing
-    title: Get the currently playing item
-    description: >-
-      Return the track or episode the connected user is playing right now, with its progress. It returns
-      nothing when nothing is playing. It only reads.
-    operation: { operationId: get-the-users-currently-playing-track }
-    params:
-      exclude: [market, additional_types]
-    annotations: { openWorldHint: false }
-    posture: auto
-    scopes: [user-read-currently-playing]
-    response: { maxBytes: 25000 }
 
   - name: pause_playback
     title: Pause playback
     description: Pause the connected user's current Spotify playback.
-    operation: { method: PUT, path: /v1/me/player/pause }
+    operation: { operationId: pause-a-users-playback }
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
     posture: ask
+    params:
+      describe:
+        device_id: Optional Spotify device id to pause.
     scopes: [user-modify-playback-state]

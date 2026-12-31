@@ -9,7 +9,7 @@ from unittest.mock import patch
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from agentcc import mcp_features
-from agentcc.services import connector_oauth_readiness
+from agentcc.services import connector_k2, connector_oauth_readiness
 from agentcc.services.connector_catalog_filter import (
     OAUTH_NOT_BUILT,
     OAUTH_NOT_BUILT_REASON,
@@ -461,3 +461,15 @@ def test_flagship_platform_oauth_readiness_with_and_without_clients(monkeypatch)
             )
             == "oauth_platform"
         )
+
+
+def test_flagship_pilot_records_keep_platform_admission_and_pkce_contract(monkeypatch):
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    expected = {"youtube": True, "linkedin": False, "spotify": True}
+    for app_id, pkce in expected.items():
+        provider = next(
+            p for p in by_id[app_id]["providers"] if p.get("id") == "futureagi-rest"
+        )
+        assert connector_k2.pilot({}, provider=provider).pkce is pkce
+        assert connector_k2.gateway_admits(provider)

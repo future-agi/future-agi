@@ -259,6 +259,7 @@ class Discovery:
     # What the authorization server's own metadata lists. It may serve more than
     # this resource, so it is never asked for as a whole (``cap_scopes``).
     issuer_scopes: tuple[str, ...] = ()
+    pkce: bool = True
 
 
 @dataclass(frozen=True)
@@ -1629,11 +1630,12 @@ def _authorize_look(found: Discovery, client_id: str, redirect_uri: str):
         "response_type": "code",
         "client_id": client_id,
         "redirect_uri": redirect_uri,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
         "state": state,
         "resource": found.resource,
     }
+    if found.pkce:
+        query["code_challenge"] = challenge
+        query["code_challenge_method"] = "S256"
     if not found.resource:
         del query["resource"]
     if found.scopes:
@@ -2132,7 +2134,7 @@ def _begin(
             raise ConnectRefused(
                 "connect_cancelled", "Disconnect cancelled this sign-in", 409
             )
-    verifier = secrets.token_urlsafe(48)
+    verifier = secrets.token_urlsafe(48) if found.pkce else ""
     state = secrets.token_urlsafe(32)
     cookie = secrets.token_urlsafe(32)
     if mode != AgentccMCPConnectState.Mode.END_USER:
@@ -2194,11 +2196,12 @@ def _begin(
         "response_type": "code",
         "client_id": client.client_id,
         "redirect_uri": row.redirect_uri,
-        "code_challenge": challenge,
-        "code_challenge_method": "S256",
         "state": state,
         "resource": found.resource,
     }
+    if found.pkce:
+        query["code_challenge"] = challenge
+        query["code_challenge_method"] = "S256"
     if not found.resource:
         del query["resource"]  # a declared OAuth 2 server (K2) names no resource
     if found.scopes:
@@ -2722,9 +2725,11 @@ def _exchange_code(row: AgentccMCPConnectState, code: str, org: Organization):
             "grant_type": "authorization_code",
             "code": code,
             "redirect_uri": row.redirect_uri,
-            "code_verifier": decrypt_token(row.encrypted_verifier),
             "resource": row.resource,
         }
+        verifier = decrypt_token(row.encrypted_verifier)
+        if verifier:
+            form["code_verifier"] = verifier
         if not row.resource:
             del form["resource"]
     except Exception as error:  # noqa: BLE001 - boundary exception handling
