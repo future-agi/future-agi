@@ -3623,12 +3623,26 @@ def build_version_preflight_sandbox_logs(
     stale_attempt = live and _from_an_earlier_attempt(meta, runtime.preflighted_at)
     if stale_attempt:
         meta = {}
+    from simulate.services.harness_agent_versions import (
+        SIMULATION_RUNNER_UNAVAILABLE_CODE,
+        SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+        simulation_runner_queue_excluded,
+    )
+
     if (
         runtime.preflight_status == Status.PENDING
         and not meta
         and runtime.check_started_at is None
         and not report
     ):
+        if simulation_runner_queue_excluded():
+            return build_unavailable_sandbox_logs(
+                scope="connect",
+                title=title,
+                reason=SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+                live=False,
+                host=host,
+            )
         return build_unavailable_sandbox_logs(
             scope="connect",
             title=title,
@@ -3686,6 +3700,19 @@ def build_version_preflight_sandbox_logs(
     sandbox_id = str(
         (diagnostics or {}).get("sandbox_id") or meta.get("sandbox_id") or ""
     )
+    if (
+        live
+        and not sandbox_id
+        and diagnostics is None
+        and simulation_runner_queue_excluded()
+    ):
+        return build_unavailable_sandbox_logs(
+            scope="connect",
+            title=title,
+            reason=SIMULATION_RUNNER_UNAVAILABLE_MESSAGE,
+            live=False,
+            host=host,
+        )
     exit_code = (diagnostics or {}).get("exit_code")
     if exit_code is None:
         exit_code = meta.get("exit_code")
@@ -3730,6 +3757,16 @@ def build_version_preflight_sandbox_logs(
             else None
         )
         has_phase_records = bool(reading or checks or source_scan or report.get("step"))
+        not_started_errors = (SIMULATION_RUNNER_UNAVAILABLE_CODE, "check_not_started")
+        preflight_not_started = (
+            not sandbox_id
+            and diagnostics is None
+            and (
+                bool(report.get("skipped"))
+                or report.get("reason") == SIMULATION_RUNNER_UNAVAILABLE_CODE
+                or report.get("error") in not_started_errors
+            )
+        )
 
         if not has_phase_records and entry_steps:
             raw_step = entry_steps[0]
@@ -3737,22 +3774,18 @@ def build_version_preflight_sandbox_logs(
                 raw_step["duration_ms"] = _duration_ms_between(started_at, finished_at)
             raw_steps.append(raw_step)
         else:
-            if started_at is not None or sandbox_id:
+            if sandbox_id:
                 ts, ts_ms = _format_ts(started_at, started_at)
                 raw_steps.append(
                     _phase_step(
                         step_id="start-sandbox",
                         name="Start sandbox",
-                        status="done" if not live or sandbox_id else "running",
+                        status="done",
                         start_ms=ts_ms,
                         entries=[
                             _make_entry(
                                 entry_id="pf-start",
-                                message=(
-                                    "Sandbox started"
-                                    if sandbox_id
-                                    else "Preflight sandbox started"
-                                ),
+                                message="Sandbox started",
                                 level="info",
                                 source="system",
                                 ts=ts,
@@ -3762,7 +3795,7 @@ def build_version_preflight_sandbox_logs(
                         ],
                     )
                 )
-            if runtime.source:
+            if runtime.source and not preflight_not_started:
                 src_label = str(
                     (runtime.source or {}).get("repository")
                     or runtime.source_kind
@@ -3863,6 +3896,19 @@ def build_version_preflight_sandbox_logs(
                         ts=ts,
                         ts_ms=ts_ms,
                         abs_dt=finished_at,
+                    )
+                )
+            if live and not sandbox_id and not read_entries and started_at is not None:
+                ts, ts_ms = _format_ts(started_at, started_at)
+                read_entries.append(
+                    _make_entry(
+                        entry_id="pf-queued",
+                        message="Preflight check queued",
+                        level="info",
+                        source="system",
+                        ts=ts,
+                        ts_ms=ts_ms,
+                        abs_dt=started_at,
                     )
                 )
             if read_entries or live:
