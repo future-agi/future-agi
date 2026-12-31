@@ -336,24 +336,34 @@ func (h *stdioHelper) runServerPingStorm(args map[string]interface{}) string {
 	}
 	count := number("count")
 	startID := number("start_id")
-	want := make(map[string]bool, count)
-	for i := 0; i < count; i++ {
-		id := strconv.Itoa(startID + i)
-		want[id] = true
-		h.write(&Message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: MethodPing})
-	}
-	deadline := time.NewTimer(2 * time.Second)
+	deadline := time.NewTimer(3 * time.Second)
 	defer deadline.Stop()
 	answered := 0
-	for answered < count {
-		select {
-		case id := <-h.respCh:
-			if want[id] {
-				delete(want, id)
+	for i := 0; i < count; i++ {
+		id := strconv.Itoa(startID + i)
+		// Send pings sequentially and await each answer before sending the
+		// next. Blasting >maxServerAnswers pings back-to-back lets readLoop
+		// enqueue lines 9..N before the async answerServerRequest goroutines
+		// finish Send and release slots, legitimately tripping the burst cap;
+		// sequential pings still exhaust all maxServerAnswers slots if Send
+		// blocks waiting on pending for response messages.
+		h.write(&Message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: MethodPing})
+		for {
+			select {
+			case got := <-h.respCh:
+				if got != id {
+					continue
+				}
 				answered++
+			case <-deadline.C:
+				return fmt.Sprintf("answered=%d", answered)
 			}
-		case <-deadline.C:
-			return fmt.Sprintf("answered=%d", answered)
+			break
+		}
+		if i+1 < count {
+			// Give the completed answerServerRequest goroutine a beat to run
+			// its deferred c.answers.Add(-1) before the next ping arrives.
+			time.Sleep(5 * time.Millisecond)
 		}
 	}
 	return fmt.Sprintf("answered=%d", answered)
