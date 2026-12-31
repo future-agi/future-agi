@@ -530,7 +530,13 @@ function PickRow({ pick, message, loading, projectId, taken, onSwap }) {
       }}
       data-testid="epoch-pick"
     >
-      <Tooltip title={PICK_REASON[pick.reason] || ""} placement="top-start" arrow>
+      <Tooltip
+        title={PICK_REASON[pick.reason] || ""}
+        placement="top-start"
+        arrow
+        // The link keeps the message as its name; the reason describes it.
+        describeChild
+      >
         <Link
           href={observeHref(projectId, pick.unit, pick) ?? undefined}
           target="_blank"
@@ -552,7 +558,7 @@ function PickRow({ pick, message, loading, projectId, taken, onSwap }) {
             <Typography
               component="span"
               noWrap
-              sx={{ typography: message ? "s1" : "code_sm", minWidth: 0 }}
+              sx={{ typography: message ? "s2" : "code_sm", minWidth: 0 }}
             >
               {message || String(pick.source_id ?? "").slice(0, 12)}
             </Typography>
