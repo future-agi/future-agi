@@ -59845,7 +59845,59 @@ export type HarnessSourceSummaryApiScenarioGeneration = {
   [key: string]: unknown;
 };
 
-export type HarnessSourceSummaryApiSources = { [key: string]: unknown };
+export interface HarnessSourceRowOriginApi {
+  /** @minLength 1 */
+  kind: string;
+  kb_id?: string;
+  file_id?: string;
+}
+
+export interface HarnessSourceScenarioCitationApi {
+  /** @minLength 1 */
+  source_id: string;
+  page?: number;
+  row?: number;
+}
+
+export interface HarnessSourceUsageApi {
+  scenario_key: string;
+  name: string;
+  citations: HarnessSourceScenarioCitationApi[];
+}
+
+export type HarnessSourceChangedUpstreamApiReviewHold =
+  (typeof HarnessSourceChangedUpstreamApiReviewHold)[keyof typeof HarnessSourceChangedUpstreamApiReviewHold];
+
+export const HarnessSourceChangedUpstreamApiReviewHold = {
+  draft_open: "draft_open",
+} as const;
+
+export interface HarnessSourceChangedUpstreamApi {
+  upstream_file_id: string;
+  changed_at: string;
+  review_hold: HarnessSourceChangedUpstreamApiReviewHold;
+}
+
+export interface HarnessSourceRowApi {
+  /** @minLength 1 */
+  source_id: string;
+  /** @minLength 1 */
+  purpose?: string;
+  origin?: HarnessSourceRowOriginApi;
+  filename?: string;
+  /** @minLength 1 */
+  updated_at?: string;
+  /** @minLength 1 */
+  visibility?: string;
+  rejected_count?: number;
+  /** @minLength 1 */
+  personal_data_mode?: string;
+  review_id?: string;
+  review_owner_id?: string;
+  unsaved?: boolean;
+  used_by?: HarnessSourceUsageApi[];
+  changed_upstream?: HarnessSourceChangedUpstreamApi;
+}
 
 export interface HarnessSourceSummaryApi {
   scenario_generation?: HarnessSourceSummaryApiScenarioGeneration;
@@ -59853,7 +59905,7 @@ export interface HarnessSourceSummaryApi {
   draft: boolean;
   /** @minLength 1 */
   snapshot_digest: string;
-  sources: HarnessSourceSummaryApiSources;
+  sources: HarnessSourceRowApi[];
   /** @minLength 1 */
   validation_status: string;
 }
@@ -59977,6 +60029,99 @@ export interface HarnessSourcePrepareResponseApi {
   draft: HarnessSourcePrepareResponseApiDraft;
   suggested_purposes: HarnessSourcePrepareResponseApiSuggestedPurposes;
   capabilities: HarnessSourceCapabilitiesApi;
+}
+
+export type HarnessUpstreamSourceChangesApiReviewHold =
+  (typeof HarnessUpstreamSourceChangesApiReviewHold)[keyof typeof HarnessUpstreamSourceChangesApiReviewHold];
+
+export const HarnessUpstreamSourceChangesApiReviewHold = {
+  draft_open: "draft_open",
+} as const;
+
+export type HarnessUpstreamSourceChangeApiKind =
+  (typeof HarnessUpstreamSourceChangeApiKind)[keyof typeof HarnessUpstreamSourceChangeApiKind];
+
+export const HarnessUpstreamSourceChangeApiKind = {
+  changed: "changed",
+  added: "added",
+  removed: "removed",
+} as const;
+
+export interface HarnessUpstreamSourceLocationApi {
+  page: number;
+}
+
+export interface HarnessUpstreamSourceScenarioApi {
+  /** @minLength 1 */
+  scenario_key: string;
+  name: string;
+}
+
+export interface HarnessUpstreamSourceChangeApi {
+  /** @minLength 1 */
+  id: string;
+  kind: HarnessUpstreamSourceChangeApiKind;
+  location: HarnessUpstreamSourceLocationApi;
+  before: string;
+  after: string;
+  scenarios: HarnessUpstreamSourceScenarioApi[];
+}
+
+export interface HarnessUpstreamSourceStaleApi {
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  scenario_key: string;
+  name: string;
+  location: HarnessUpstreamSourceLocationApi;
+  before: string;
+}
+
+export interface HarnessUpstreamSourceNextVersionsApi {
+  environment: number;
+  suite: number;
+}
+
+export interface HarnessUpstreamSourceBasisApi {
+  expected_environment_version_id: string;
+  upstream_file_id: string;
+}
+
+export interface HarnessUpstreamSourceChangesApi {
+  /** @minLength 1 */
+  source_id: string;
+  changes: HarnessUpstreamSourceChangeApi[];
+  stale: HarnessUpstreamSourceStaleApi[];
+  partial_allowed: boolean;
+  saves_as_versions: boolean;
+  next_versions: HarnessUpstreamSourceNextVersionsApi;
+  review_hold: HarnessUpstreamSourceChangesApiReviewHold;
+  basis: HarnessUpstreamSourceBasisApi;
+}
+
+export interface HarnessUpstreamSourceAcceptApi {
+  /** @maxItems 2000 */
+  accepted: string[];
+  expected_environment_version_id: string;
+  upstream_file_id: string;
+}
+
+export type HarnessUpstreamSourceAcceptPendingApiState =
+  (typeof HarnessUpstreamSourceAcceptPendingApiState)[keyof typeof HarnessUpstreamSourceAcceptPendingApiState];
+
+export const HarnessUpstreamSourceAcceptPendingApiState = {
+  reading: "reading",
+  needs_repair: "needs_repair",
+  ready: "ready",
+  accepting: "accepting",
+  accepted: "accepted",
+  cancelled: "cancelled",
+  expired: "expired",
+} as const;
+
+export interface HarnessUpstreamSourceAcceptPendingApi {
+  review_id: string;
+  state: HarnessUpstreamSourceAcceptPendingApiState;
 }
 
 export type HarnessEnvironmentSurfaceSitesApiBrowserHostOverrides = {
@@ -62514,13 +62659,6 @@ export const HarnessSourceScenarioGenerationApiState = {
   stale: "stale",
 } as const;
 
-export interface HarnessSourceScenarioCitationApi {
-  /** @minLength 1 */
-  source_id: string;
-  page?: number;
-  row?: number;
-}
-
 export interface HarnessSourceGeneratedScenarioApi {
   /** @minLength 1 */
   scenario_key: string;
@@ -62546,6 +62684,19 @@ export interface HarnessSourceScenarioGenerationApi {
   failed_before_generation?: boolean;
 }
 
+export interface HarnessSourceRefreshVersionApi {
+  id: string;
+  version_number: number;
+}
+
+export interface HarnessSourceRefreshResultApi {
+  saved: boolean;
+  /** @minLength 1 */
+  error: string;
+  environment_version: HarnessSourceRefreshVersionApi;
+  suite_version: HarnessSourceRefreshVersionApi;
+}
+
 export interface HarnessSourceReviewReadApi {
   id: string;
   state: HarnessSourceReviewReadApiState;
@@ -62559,6 +62710,7 @@ export interface HarnessSourceReviewReadApi {
   /** @minLength 1 */
   acceptance_error?: string;
   scenario_generation?: HarnessSourceScenarioGenerationApi;
+  refresh?: HarnessSourceRefreshResultApi;
 }
 
 export type HarnessSourceReviewAcceptApiDecisions = { [key: string]: unknown };

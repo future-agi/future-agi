@@ -32,44 +32,6 @@ export const sampleSourceSummary = () => ({
   ui: { data_mode: "real_records", saved_at: null },
 });
 
-// How long after a Knowledge base copy is saved its file changes in the
-// Knowledge base. The World & tools tab flags the copy then (see
-// useKnowledgeBaseChanges); kbChangesOf says what changed.
-export const KB_CHANGE_AFTER_MS = 20000;
-
-// The copy after a refresh: accepted rule changes replace or add passages,
-// row changes move the row count; the version goes up and the flag clears.
-export const kbRefreshed = (source, accepted) => {
-  const parsed = source.ui?.parsed;
-  let next = parsed;
-  if (parsed?.kind === "text") {
-    const passages = [...parsed.passages];
-    accepted.forEach((change) => {
-      const at = passages.findIndex((one) => one.id === change.passage);
-      const passage = {
-        ...(at >= 0 ? passages[at] : { id: change.passage, page: change.page }),
-        text: change.to,
-        rule: change.rule,
-      };
-      if (at >= 0) passages[at] = passage;
-      else passages.push(passage);
-    });
-    next = { ...parsed, passages };
-  } else if (parsed?.kind === "table") {
-    const delta = accepted.reduce((sum, change) => sum + (change.rows || 0), 0);
-    next = {
-      ...parsed,
-      rows: parsed.rows + delta,
-      accepted: parsed.accepted + delta,
-    };
-  }
-  return {
-    ...source,
-    version: source.version + 1,
-    ui: { ...source.ui, parsed: next, changed_upstream: false },
-  };
-};
-
 // What the reader understands. Wider than either route's accept list, so a
 // file from chat or the build forms still reads.
 const READABLE = [
@@ -107,119 +69,6 @@ export const sourceIdOf = (key) =>
 // A PDF reads by page; every other document by section.
 const placeOf = (source, n) =>
   source.ext === "pdf" ? `p.${n}` : `section ${n}`;
-
-// The rule every changed Knowledge base document gains.
-const ADDED_RULE = {
-  text: "Damaged items are refunded without a return once the caller sends a photo.",
-  rule: "Damaged items are refunded without a return, with a photo.",
-};
-// The first number in a sentence, moved: 30 becomes 21, $500 becomes $350.
-const moveNumber = (text) =>
-  text.replace(/\d+/, (n) =>
-    String(Number(n) > 1 ? Math.round(Number(n) * 0.7) : Number(n) + 1),
-  );
-const labelOf = (text) => {
-  const words = text.split(/\s+/);
-  return words.length > 6 ? `${words.slice(0, 6).join(" ")}…` : text;
-};
-const rowsLabel = (n) => `${n} row${n === 1 ? "" : "s"}`;
-const rowList = (rows) =>
-  `${rows.length === 1 ? "Row" : "Rows"} ${rows.join(", ")}`;
-
-const textChanges = (source, passages, scenarios) => {
-  const target = passages.find((one) => one.rule) || passages[0];
-  const page = passages.at(-1)?.page || 1;
-  const changes = [];
-  if (target) {
-    const numbered = /\d/.test(target.text);
-    const to = numbered
-      ? moveNumber(target.text)
-      : `${target.text} This now applies to chat as well as phone calls.`;
-    changes.push({
-      id: "c1",
-      kind: "rule-changed",
-      label: labelOf(target.rule || target.text),
-      ref: placeOf(source, target.page),
-      passage: target.id,
-      from: target.text,
-      to,
-      rule:
-        target.rule && /\d/.test(target.rule) ? moveNumber(target.rule) : to,
-      scenarios,
-    });
-  }
-  changes.push({
-    id: "c2",
-    kind: "rule-added",
-    label: labelOf(ADDED_RULE.rule),
-    ref: placeOf(source, page),
-    passage: "kb-added-1",
-    page,
-    to: ADDED_RULE.text,
-    rule: ADDED_RULE.rule,
-    scenarios: [],
-  });
-  return changes;
-};
-
-const tableChanges = (rows, scenarios) => {
-  const added = Math.max(1, Math.round(rows * 0.08));
-  const changed = [
-    ...new Set(
-      Array.from(
-        { length: Math.min(3, rows) },
-        (_, i) => Math.floor(((i + 1) * rows) / 4) || 1,
-      ),
-    ),
-  ];
-  const removed = Array.from(
-    { length: Math.min(2, Math.max(0, rows - 1)) },
-    (_, i) => rows - i,
-  ).reverse();
-  return [
-    {
-      id: "c1",
-      kind: "row-added",
-      label: rowsLabel(added),
-      detail:
-        added === 1 ? `Row ${rows + 1}` : `Rows ${rows + 1} to ${rows + added}`,
-      rows: added,
-      scenarios,
-    },
-    changed.length && {
-      id: "c2",
-      kind: "row-changed",
-      label: rowsLabel(changed.length),
-      detail: `${rowList(changed)}: values updated`,
-      rows: 0,
-      scenarios: [],
-    },
-    removed.length && {
-      id: "c3",
-      kind: "row-removed",
-      label: rowsLabel(removed.length),
-      detail: `${rowList(removed)}: no longer in the file`,
-      rows: -removed.length,
-      scenarios: [],
-    },
-  ].filter(Boolean);
-};
-
-/**
- * What changed in a Knowledge base file since its copy, derived from the
- * saved copy so the "from" side always matches What was read. A document
- * has one rule's number (or wording) changed and one rule added; a table
- * has rows added, changed and removed, sized from its row count.
- */
-export const kbChangesOf = (source) => {
-  const parsed = source.ui?.parsed;
-  if (source.origin?.kind !== "knowledge_base" || !parsed) return [];
-  const scenarios = source.ui?.scenarios || [];
-  if (parsed.kind === "table") return tableChanges(parsed.rows, scenarios);
-  if (parsed.kind === "text")
-    return textChanges(source, parsed.passages || [], scenarios);
-  return [];
-};
 
 // A sentence the agent is graded on; setup notes for people changing code aren't.
 const RULE_SENTENCE =
@@ -514,8 +363,6 @@ export const readSource = ({ name, size, text, origin }) => {
     parsed: null,
     privacy: {},
     personal_choice: null,
-    // Set once the Knowledge base file changes after the copy; see kbChangesOf.
-    changed_upstream: false,
     ...fields,
   });
   const as = (role, visibility, fields) => ({

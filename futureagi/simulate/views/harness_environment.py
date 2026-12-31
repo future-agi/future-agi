@@ -227,6 +227,9 @@ from simulate.serializers.harness_environment import (
     HarnessSuiteMembersQuerySerializer,
     HarnessUnlockForbiddenSerializer,
     HarnessUnlockVersionSerializer,
+    HarnessUpstreamSourceAcceptPendingSerializer,
+    HarnessUpstreamSourceAcceptSerializer,
+    HarnessUpstreamSourceChangesSerializer,
     HarnessVerifyCreateResponseSerializer,
     HarnessVerifyCreateSerializer,
     HarnessVerifyResultSerializer,
@@ -1658,6 +1661,63 @@ class HarnessEnvironmentViewSet(
             else require_source_scope(request, write=False)
         )
         return Response(source_summary(job, reviewer_scope=scope))
+
+    @validated_request(
+        responses={200: HarnessUpstreamSourceChangesSerializer},
+        operation_id="simulate_api_harness-environments_upstream_source_changes",
+    )
+    @action(
+        detail=True,
+        methods=["get"],
+        url_path=r"sources/(?P<source_id>[A-Za-z0-9_-]{1,128})/changes",
+    )
+    def upstream_source_changes(self, request, pk=None, source_id=None):
+        """What changed in a Knowledge Base source's file since it was accepted, and the
+        scenarios that cite a part no longer in it."""
+        from simulate.services.harness_source_refresh import source_changes_for
+        from simulate.services.harness_source_reviews import require_source_scope
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        scope = require_source_scope(request, write=False)
+        return Response(source_changes_for(request, job, source_id, scope))
+
+    @viewer_denied("refresh environment sources")
+    @validated_request(
+        request_serializer=HarnessUpstreamSourceAcceptSerializer,
+        responses={202: HarnessUpstreamSourceAcceptPendingSerializer},
+        reject_unknown_fields=True,
+        operation_id="simulate_api_harness-environments_accept_upstream_source_changes",
+    )
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path=r"sources/(?P<source_id>[A-Za-z0-9_-]{1,128})/changes/accept",
+    )
+    def accept_upstream_source_changes(self, request, pk=None, source_id=None):
+        """Apply the ticked changes; they are accepted and saved as new versions in the
+        background. Poll the returned review."""
+        from simulate.services.harness_source_refresh import request_source_refresh
+        from simulate.services.harness_source_reviews import require_source_scope
+
+        version_reads.require_versioning()
+        job = self._job(request, pk)
+        if job is None:
+            return self._not_found()
+        scope = require_source_scope(request, write=True)
+        body = request.validated_data
+        result = request_source_refresh(
+            request,
+            job,
+            source_id,
+            scope,
+            accepted=body["accepted"],
+            expected_environment_version_id=body["expected_environment_version_id"],
+            upstream_file_id=body["upstream_file_id"],
+        )
+        return Response(result, status=status.HTTP_202_ACCEPTED)
 
     @viewer_denied("prepare environment sources")
     @validated_request(

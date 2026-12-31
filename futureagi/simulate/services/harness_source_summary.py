@@ -5,12 +5,33 @@ import re
 from typing import Any
 
 import structlog
+from django.db.models import Q
 
 from simulate.models import HarnessSourceReview
 from simulate.services.harness_versioning import archives, drafts
 from simulate.services.hosted_harness import HostedHarnessError
 
 logger = structlog.get_logger(__name__)
+
+
+def _kb_scope_filter(scope) -> Q | None:
+    """The Knowledge Bases a reviewer scope may read; None without a workspace."""
+    if not scope.get("workspace_id"):
+        return None
+    from accounts.models.workspace import Workspace
+
+    # require_source_scope has authorized the current workspace. Older KBs in
+    # its default workspace store NULL, matching authorized_knowledge_base.
+    workspace_filter = Q(workspace_id=scope["workspace_id"])
+    if Workspace.objects.filter(
+        pk=scope["workspace_id"],
+        organization_id=scope["organization_id"],
+        is_default=True,
+        is_active=True,
+        deleted=False,
+    ).exists():
+        workspace_filter |= Q(workspace_id__isnull=True)
+    return workspace_filter
 
 
 def resolve_legacy_filenames(rows, scope):
@@ -42,22 +63,8 @@ def resolve_legacy_filenames(rows, scope):
     }
     kb_files = {}
     kb_ids = [origin["kb_id"] for origin in origins if origin.get("kb_id")]
-    if kb_ids and scope.get("workspace_id"):
-        from django.db.models import Q
-
-        from accounts.models.workspace import Workspace
-
-        # require_source_scope has authorized the current workspace. Older KBs in
-        # its default workspace store NULL, matching authorized_knowledge_base.
-        workspace_filter = Q(workspace_id=scope["workspace_id"])
-        if Workspace.objects.filter(
-            pk=scope["workspace_id"],
-            organization_id=scope["organization_id"],
-            is_default=True,
-            is_active=True,
-            deleted=False,
-        ).exists():
-            workspace_filter |= Q(workspace_id__isnull=True)
+    workspace_filter = _kb_scope_filter(scope) if kb_ids else None
+    if workspace_filter is not None:
         kb_files = {
             (str(kb), str(file_id)): name
             for kb, file_id, name in KnowledgeBaseFile.no_workspace_objects.filter(
@@ -160,6 +167,8 @@ def source_summary(environment, *, reviewer_scope=None) -> dict[str, Any]:
     }
 
     if reviewer_scope is None:
+        for source in result["sources"]:
+            source["changed_upstream"] = None
         return result
 
     from simulate.services.harness_source_generation import summary
@@ -246,6 +255,11 @@ def source_summary(environment, *, reviewer_scope=None) -> dict[str, Any]:
                 scenario_generation=summary(generation),
                 generation_review_id=str(review.id),
             )
+    from simulate.services.harness_source_refresh import upstream_changes
+
+    changed = upstream_changes(head, list(by_source.values()), reviewer_scope)
+    for key, source in by_source.items():
+        source["changed_upstream"] = changed.get(key)
     _add_source_usage(head, by_source)
     return result
 

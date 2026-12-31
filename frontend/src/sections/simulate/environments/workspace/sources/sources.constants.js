@@ -194,8 +194,67 @@ export const SOURCES_COPY = {
   removeConfirm: "Remove",
   personal: "Personal data · choose how to handle it",
   choose: "Choose",
-  changedUpstream: "Changed in the Knowledge base since you added it",
-  reviewRefresh: "Review refresh",
+  // A Knowledge base file that changed since the environment's copy of it.
+  refresh: {
+    changed: "Changed",
+    changedHint: "Changed in the Knowledge base since you added it",
+    open: "Review changes",
+    openFor: (filename) => `Review changes to ${filename}`,
+    draftFirst: "Save or discard the current draft first.",
+    title: (filename) => `Changes to ${filename || "this file"}`,
+    subtitle:
+      "Your copy vs the current file. Ticked items update the environment.",
+    changes: (n) => `${plural(n, "change")} in the file`,
+    stale: (n) => `${plural(n, "scenario")} out of date`,
+    changeTitle: (change) =>
+      [
+        change.location?.page != null && `Page ${change.location.page}`,
+        { changed: "Changed", added: "Added", removed: "Removed" }[change.kind],
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    affects: (scenarios) =>
+      scenarios.length
+        ? `Also updates ${scenarios.map((one) => one.name).join(", ")}`
+        : "",
+    staleReason: (location) =>
+      location?.page != null
+        ? `Cites page ${location.page}, which is gone or has moved in the file. Ticked, it leaves the scenarios.`
+        : "Cites a part that is no longer in the file. Ticked, it leaves the scenarios.",
+    include: (name) => `Update ${name}`,
+    includeAll: (group) => `Update all: ${group}`,
+    removedSign: "Removed",
+    addedSign: "Added",
+    keptText: "Not updated. Keeps your current text.",
+    keptScenario: "Not updated. The scenario stays as it is.",
+    wholeFile: "This file updates as a whole: every change goes in together.",
+    creates: (versions, withSuite) =>
+      withSuite
+        ? `Saves environment v${versions.environment} and scenarios v${versions.suite}`
+        : `Saves environment v${versions.environment}`,
+    toDraft:
+      "Adds the changes to the draft. Validate and save it from the Save bar.",
+    cancel: "Cancel",
+    apply: (n) => (n ? `Apply ${plural(n, "change")}` : "Apply changes"),
+    applying: "Applying…",
+    saved: (refresh) =>
+      [
+        refresh.environment_version &&
+          `environment v${refresh.environment_version.version_number}`,
+        refresh.suite_version &&
+          `scenarios v${refresh.suite_version.version_number}`,
+      ]
+        .filter(Boolean)
+        .join(" and "),
+    savedAs: (names) => `Saved as ${names}.`,
+    leftOpen:
+      "Applied to the draft. Save it from the Save bar to make the new versions.",
+    failed: (code) =>
+      `Couldn't apply the changes${code ? ` (${code})` : ""}. Try again.`,
+    empty: "No changes to review",
+    emptyBody: "Your copy matches the current file.",
+    loadError: "Couldn't load the changes",
+  },
   inRun: (files) =>
     `In a run · agent ${files.agent.length} · caller ${files.caller.length} · grader ${plural(files.evaluator.length, "file")}`,
   inRunDetail: (files) =>

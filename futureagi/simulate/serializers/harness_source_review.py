@@ -4,6 +4,7 @@ from model_hub.serializers.contracts import JsonObjectRequestField
 from simulate.models import HarnessSourceReview
 from simulate.serializers.harness_environment import (
     HarnessSourceDraftRefSerializer,
+    HarnessSourceScenarioCitationSerializer,
 )
 from simulate.serializers.harness_source_selection import (
     HarnessDesignSourceSelectionSerializer,
@@ -130,12 +131,6 @@ class HarnessSourceReviewAcceptSerializer(HarnessSourceReviewCancelSerializer):
     idempotency_key = serializers.CharField(max_length=128)
 
 
-class HarnessSourceScenarioCitationSerializer(serializers.Serializer):
-    source_id = serializers.CharField()
-    page = serializers.IntegerField(required=False, allow_null=True)
-    row = serializers.IntegerField(required=False, allow_null=True)
-
-
 class HarnessSourceGeneratedScenarioSerializer(serializers.Serializer):
     scenario_key = serializers.CharField()
     name = serializers.CharField()
@@ -156,6 +151,19 @@ class HarnessSourceScenarioGenerationSerializer(serializers.Serializer):
     failed_before_generation = serializers.BooleanField(required=False)
 
 
+class HarnessSourceRefreshVersionSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    version_number = serializers.IntegerField()
+
+
+class HarnessSourceRefreshResultSerializer(serializers.Serializer):
+    # False when the drafts were left open for the Save bar; error says why.
+    saved = serializers.BooleanField()
+    error = serializers.CharField(allow_null=True)
+    environment_version = HarnessSourceRefreshVersionSerializer(allow_null=True)
+    suite_version = HarnessSourceRefreshVersionSerializer(allow_null=True)
+
+
 class HarnessSourceReviewReadSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     state = serializers.ChoiceField(choices=HarnessSourceReview.State.choices)
@@ -169,3 +177,5 @@ class HarnessSourceReviewReadSerializer(serializers.Serializer):
     scenario_generation = HarnessSourceScenarioGenerationSerializer(
         required=False, allow_null=True
     )
+    # A source refresh only: null until its versions were made or left as drafts.
+    refresh = HarnessSourceRefreshResultSerializer(required=False, allow_null=True)

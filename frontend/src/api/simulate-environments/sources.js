@@ -18,7 +18,6 @@ import { ALL_SCENARIOS, sampleDraftReview } from "./_fixtures/draftReview";
 import { harnessEnvironmentKey } from "./environment";
 import {
   draftOfSources,
-  kbRefreshed,
   proposalItemsOf,
   readSource,
   sampleCapabilities,
@@ -937,18 +936,6 @@ export const useRestoreSource = (envId) => {
         ...one,
         ui: { ...one.ui, removed: false },
       })),
-    [queryClient, envId],
-  );
-};
-
-// (sourceId, accepted): the Knowledge base copy takes the accepted changes.
-export const useRefreshSource = (envId) => {
-  const queryClient = useQueryClient();
-  return useCallback(
-    (sourceId, accepted) =>
-      editSource(queryClient, envId, sourceId, (one) =>
-        kbRefreshed(one, accepted),
-      ),
     [queryClient, envId],
   );
 };

@@ -1,22 +1,36 @@
 import PropTypes from "prop-types";
+import { useState } from "react";
 import {
   Box,
   Button,
+  Chip,
+  Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import { fDate } from "src/utils/format-time";
 import useSourceParams from "./useSourceParams";
 import SourceDrawer from "./SourceDrawer";
-import { plural, purposeLabel } from "./sources.constants";
+import ReviewRefreshDrawer from "./ReviewRefreshDrawer";
+import { plural, purposeLabel, SOURCES_COPY } from "./sources.constants";
 
-export default function SourcesTable({ envId, sources, generation }) {
+const REFRESH = SOURCES_COPY.refresh;
+
+export default function SourcesTable({
+  envId,
+  sources,
+  generation,
+  writable = false,
+}) {
   const { sourceId, sourceTab, openSource, closeSource } = useSourceParams();
+  const [refreshId, setRefreshId] = useState(null);
   const selected = sources.find((row) => row.source_id === sourceId);
+  const refreshing = sources.find((row) => row.source_id === refreshId);
   if (!sources.length) return null;
   const showVisibility = sources.some((source) => source.visibility);
   const showUpdated = sources.some((source) => source.updated_at);
@@ -74,9 +88,50 @@ export default function SourcesTable({ envId, sources, generation }) {
                   </TableCell>
                 )}
                 <TableCell>
-                  {row.unsaved == null ? "—" : row.unsaved ? "Draft" : "Saved"}
-                  {row.rejected_count > 0 &&
-                    " · " + row.rejected_count + " rejected"}
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <span>
+                      {row.unsaved == null
+                        ? "—"
+                        : row.unsaved
+                          ? "Draft"
+                          : "Saved"}
+                      {row.rejected_count > 0 &&
+                        " · " + row.rejected_count + " rejected"}
+                    </span>
+                    {row.changed_upstream && (
+                      <Tooltip title={REFRESH.changedHint}>
+                        <Chip
+                          size="small"
+                          color="warning"
+                          variant="outlined"
+                          label={REFRESH.changed}
+                        />
+                      </Tooltip>
+                    )}
+                    {row.changed_upstream && writable && (
+                      <Tooltip
+                        title={
+                          row.changed_upstream.review_hold
+                            ? REFRESH.draftFirst
+                            : ""
+                        }
+                      >
+                        <span>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={Boolean(row.changed_upstream.review_hold)}
+                            aria-label={REFRESH.openFor(
+                              row.filename || "Source file",
+                            )}
+                            onClick={() => setRefreshId(row.source_id)}
+                          >
+                            {REFRESH.open}
+                          </Button>
+                        </span>
+                      </Tooltip>
+                    )}
+                  </Stack>
                 </TableCell>
                 {showUpdated && (
                   <TableCell>
@@ -134,6 +189,14 @@ export default function SourcesTable({ envId, sources, generation }) {
           onClose={closeSource}
         />
       )}
+      {refreshing && (
+        <ReviewRefreshDrawer
+          key={refreshId}
+          envId={envId}
+          source={refreshing}
+          onClose={() => setRefreshId(null)}
+        />
+      )}
     </>
   );
 }
@@ -141,4 +204,6 @@ SourcesTable.propTypes = {
   envId: PropTypes.string.isRequired,
   sources: PropTypes.array.isRequired,
   generation: PropTypes.object,
+  // Editors on an unlocked environment may review a changed file.
+  writable: PropTypes.bool,
 };

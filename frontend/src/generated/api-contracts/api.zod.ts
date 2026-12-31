@@ -130603,7 +130603,49 @@ export const SimulateApiHarnessEnvironmentsSourcesResponse = zod.object({
   generation_review_id: zod.guid().optional(),
   draft: zod.boolean(),
   snapshot_digest: zod.string().min(1),
-  sources: zod.looseObject({}),
+  sources: zod.array(
+    zod.object({
+      source_id: zod.string().min(1),
+      purpose: zod.string().min(1).optional(),
+      origin: zod
+        .object({
+          kind: zod.string().min(1),
+          kb_id: zod.guid().optional(),
+          file_id: zod.guid().optional(),
+        })
+        .optional(),
+      filename: zod.string().optional(),
+      updated_at: zod.string().min(1).optional(),
+      visibility: zod.string().min(1).optional(),
+      rejected_count: zod.number().optional(),
+      personal_data_mode: zod.string().min(1).optional(),
+      review_id: zod.guid().optional(),
+      review_owner_id: zod.guid().optional(),
+      unsaved: zod.boolean().optional(),
+      used_by: zod
+        .array(
+          zod.object({
+            scenario_key: zod.string(),
+            name: zod.string(),
+            citations: zod.array(
+              zod.object({
+                source_id: zod.string().min(1),
+                page: zod.number().optional(),
+                row: zod.number().optional(),
+              }),
+            ),
+          }),
+        )
+        .optional(),
+      changed_upstream: zod
+        .object({
+          upstream_file_id: zod.guid(),
+          changed_at: zod.iso.datetime({ offset: true }),
+          review_hold: zod.enum(["draft_open"]),
+        })
+        .optional(),
+    }),
+  ),
   validation_status: zod.string().min(1),
 });
 
@@ -130829,6 +130871,92 @@ export const SimulateApiHarnessEnvironmentsSourcesUploadsPrepareSourceUploadResp
       participant_visibility_enabled: zod.boolean(),
       participant_visibility_reason: zod.string().min(1),
     }),
+  });
+
+/**
+ * What changed in a Knowledge Base source's file since it was accepted, and the
+scenarios that cite a part no longer in it.
+ */
+export const SimulateApiHarnessEnvironmentsUpstreamSourceChangesParams =
+  zod.object({
+    id: zod.string(),
+    source_id: zod.string(),
+  });
+
+export const SimulateApiHarnessEnvironmentsUpstreamSourceChangesResponse =
+  zod.object({
+    source_id: zod.string().min(1),
+    changes: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        kind: zod.enum(["changed", "added", "removed"]),
+        location: zod.object({
+          page: zod.number(),
+        }),
+        before: zod.string(),
+        after: zod.string(),
+        scenarios: zod.array(
+          zod.object({
+            scenario_key: zod.string().min(1),
+            name: zod.string(),
+          }),
+        ),
+      }),
+    ),
+    stale: zod.array(
+      zod.object({
+        id: zod.string().min(1),
+        scenario_key: zod.string().min(1),
+        name: zod.string(),
+        location: zod.object({
+          page: zod.number(),
+        }),
+        before: zod.string(),
+      }),
+    ),
+    partial_allowed: zod.boolean(),
+    saves_as_versions: zod.boolean(),
+    next_versions: zod.object({
+      environment: zod.number(),
+      suite: zod.number(),
+    }),
+    review_hold: zod.enum(["draft_open"]),
+    basis: zod.object({
+      expected_environment_version_id: zod.guid(),
+      upstream_file_id: zod.guid(),
+    }),
+  });
+
+/**
+ * Apply the ticked changes; they are accepted and saved as new versions in the
+background. Poll the returned review.
+ */
+export const SimulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesParams =
+  zod.object({
+    id: zod.string(),
+    source_id: zod.string(),
+  });
+
+export const simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesBodyAcceptedItemMax = 64;
+
+export const simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesBodyAcceptedMax = 2000;
+
+export const SimulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesBody =
+  zod.object({
+    accepted: zod
+      .array(
+        zod
+          .string()
+          .min(1)
+          .max(
+            simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesBodyAcceptedItemMax,
+          ),
+      )
+      .max(
+        simulateApiHarnessEnvironmentsAcceptUpstreamSourceChangesBodyAcceptedMax,
+      ),
+    expected_environment_version_id: zod.guid(),
+    upstream_file_id: zod.guid(),
   });
 
 /**
@@ -140609,6 +140737,20 @@ export const SimulateApiHarnessSourceReviewsReadResponse = zod.object({
       failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
+  refresh: zod
+    .object({
+      saved: zod.boolean(),
+      error: zod.string().min(1),
+      environment_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
+      suite_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
+    })
+    .optional(),
 });
 
 export const SimulateApiHarnessSourceReviewsAcceptParams = zod.object({
@@ -140686,6 +140828,20 @@ export const SimulateApiHarnessSourceReviewsAcceptResponse = zod.object({
       failed_before_generation: zod.boolean().optional(),
     })
     .optional(),
+  refresh: zod
+    .object({
+      saved: zod.boolean(),
+      error: zod.string().min(1),
+      environment_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
+      suite_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
+    })
+    .optional(),
 });
 
 export const SimulateApiHarnessSourceReviewsCancelParams = zod.object({
@@ -140746,6 +140902,20 @@ export const SimulateApiHarnessSourceReviewsCancelResponse = zod.object({
       suite_draft: zod.looseObject({}),
       error: zod.string().min(1),
       failed_before_generation: zod.boolean().optional(),
+    })
+    .optional(),
+  refresh: zod
+    .object({
+      saved: zod.boolean(),
+      error: zod.string().min(1),
+      environment_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
+      suite_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
     })
     .optional(),
 });
@@ -140906,6 +141076,20 @@ export const SimulateApiHarnessSourceReviewsReprepareResponse = zod.object({
       suite_draft: zod.looseObject({}),
       error: zod.string().min(1),
       failed_before_generation: zod.boolean().optional(),
+    })
+    .optional(),
+  refresh: zod
+    .object({
+      saved: zod.boolean(),
+      error: zod.string().min(1),
+      environment_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
+      suite_version: zod.object({
+        id: zod.guid(),
+        version_number: zod.number(),
+      }),
     })
     .optional(),
 });

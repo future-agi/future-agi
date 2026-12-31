@@ -115515,6 +115515,100 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_upstream_source_changes",
+                "description": "What changed in a Knowledge Base source's file since it was accepted, and the\nscenarios that cite a part no longer in it.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessUpstreamSourceChanges"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "source_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{id}/sources/{source_id}/changes/accept/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_accept_upstream_source_changes",
+                "description": "Apply the ticked changes; they are accepted and saved as new versions in the\nbackground. Poll the returned review.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/HarnessUpstreamSourceAccept"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "202": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessUpstreamSourceAcceptPending"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "source_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/surface-sites/": {
             "patch": {
                 "operationId": "simulate_api_harness-environments_surface_sites",
@@ -336497,6 +336591,174 @@
                 ]
             }
         },
+        "HarnessSourceRowOrigin": {
+            "required": [
+                "kind"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kb_id": {
+                    "title": "Kb id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "file_id": {
+                    "title": "File id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "HarnessSourceScenarioCitation": {
+            "required": [
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "page": {
+                    "title": "Page",
+                    "type": "integer",
+                    "x-nullable": true
+                },
+                "row": {
+                    "title": "Row",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessSourceUsage": {
+            "required": [
+                "scenario_key",
+                "name",
+                "citations"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "citations": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSourceScenarioCitation"
+                    }
+                }
+            }
+        },
+        "HarnessSourceChangedUpstream": {
+            "required": [
+                "upstream_file_id",
+                "changed_at",
+                "review_hold"
+            ],
+            "type": "object",
+            "properties": {
+                "upstream_file_id": {
+                    "title": "Upstream file id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "changed_at": {
+                    "title": "Changed at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "review_hold": {
+                    "title": "Review hold",
+                    "type": "string",
+                    "enum": [
+                        "draft_open"
+                    ],
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessSourceRow": {
+            "required": [
+                "source_id"
+            ],
+            "type": "object",
+            "properties": {
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "purpose": {
+                    "title": "Purpose",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "origin": {
+                    "$ref": "#/definitions/HarnessSourceRowOrigin"
+                },
+                "filename": {
+                    "title": "Filename",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rejected_count": {
+                    "title": "Rejected count",
+                    "type": "integer"
+                },
+                "personal_data_mode": {
+                    "title": "Personal data mode",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "review_id": {
+                    "title": "Review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "review_owner_id": {
+                    "title": "Review owner id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "unsaved": {
+                    "title": "Unsaved",
+                    "type": "boolean"
+                },
+                "used_by": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSourceUsage"
+                    }
+                },
+                "changed_upstream": {
+                    "$ref": "#/definitions/HarnessSourceChangedUpstream"
+                }
+            }
+        },
         "HarnessSourceSummary": {
             "required": [
                 "draft",
@@ -336526,8 +336788,10 @@
                     "x-nullable": true
                 },
                 "sources": {
-                    "title": "Sources",
-                    "type": "object"
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessSourceRow"
+                    }
                 },
                 "validation_status": {
                     "title": "Validation status",
@@ -336791,6 +337055,264 @@
                 },
                 "capabilities": {
                     "$ref": "#/definitions/HarnessSourceCapabilities"
+                }
+            }
+        },
+        "HarnessUpstreamSourceLocation": {
+            "required": [
+                "page"
+            ],
+            "type": "object",
+            "properties": {
+                "page": {
+                    "title": "Page",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessUpstreamSourceScenario": {
+            "required": [
+                "scenario_key",
+                "name"
+            ],
+            "type": "object",
+            "properties": {
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                }
+            }
+        },
+        "HarnessUpstreamSourceChange": {
+            "required": [
+                "id",
+                "kind",
+                "location",
+                "before",
+                "after",
+                "scenarios"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "changed",
+                        "added",
+                        "removed"
+                    ]
+                },
+                "location": {
+                    "$ref": "#/definitions/HarnessUpstreamSourceLocation"
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "after": {
+                    "title": "After",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "scenarios": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessUpstreamSourceScenario"
+                    }
+                }
+            }
+        },
+        "HarnessUpstreamSourceStale": {
+            "required": [
+                "id",
+                "scenario_key",
+                "name",
+                "location",
+                "before"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "scenario_key": {
+                    "title": "Scenario key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string"
+                },
+                "location": {
+                    "$ref": "#/definitions/HarnessUpstreamSourceLocation"
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "string"
+                }
+            }
+        },
+        "HarnessUpstreamSourceNextVersions": {
+            "required": [
+                "environment",
+                "suite"
+            ],
+            "type": "object",
+            "properties": {
+                "environment": {
+                    "title": "Environment",
+                    "type": "integer"
+                },
+                "suite": {
+                    "title": "Suite",
+                    "type": "integer",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessUpstreamSourceBasis": {
+            "required": [
+                "expected_environment_version_id",
+                "upstream_file_id"
+            ],
+            "type": "object",
+            "properties": {
+                "expected_environment_version_id": {
+                    "title": "Expected environment version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "upstream_file_id": {
+                    "title": "Upstream file id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessUpstreamSourceChanges": {
+            "required": [
+                "source_id",
+                "changes",
+                "stale",
+                "partial_allowed",
+                "saves_as_versions",
+                "next_versions",
+                "review_hold",
+                "basis"
+            ],
+            "type": "object",
+            "properties": {
+                "source_id": {
+                    "title": "Source id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessUpstreamSourceChange"
+                    }
+                },
+                "stale": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessUpstreamSourceStale"
+                    }
+                },
+                "partial_allowed": {
+                    "title": "Partial allowed",
+                    "type": "boolean"
+                },
+                "saves_as_versions": {
+                    "title": "Saves as versions",
+                    "type": "boolean"
+                },
+                "next_versions": {
+                    "$ref": "#/definitions/HarnessUpstreamSourceNextVersions"
+                },
+                "review_hold": {
+                    "title": "Review hold",
+                    "type": "string",
+                    "enum": [
+                        "draft_open"
+                    ],
+                    "x-nullable": true
+                },
+                "basis": {
+                    "$ref": "#/definitions/HarnessUpstreamSourceBasis"
+                }
+            }
+        },
+        "HarnessUpstreamSourceAccept": {
+            "required": [
+                "accepted",
+                "expected_environment_version_id",
+                "upstream_file_id"
+            ],
+            "type": "object",
+            "properties": {
+                "accepted": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "minLength": 1
+                    },
+                    "maxItems": 2000
+                },
+                "expected_environment_version_id": {
+                    "title": "Expected environment version id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "upstream_file_id": {
+                    "title": "Upstream file id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "HarnessUpstreamSourceAcceptPending": {
+            "required": [
+                "review_id",
+                "state"
+            ],
+            "type": "object",
+            "properties": {
+                "review_id": {
+                    "title": "Review id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "state": {
+                    "title": "State",
+                    "type": "string",
+                    "enum": [
+                        "reading",
+                        "needs_repair",
+                        "ready",
+                        "accepting",
+                        "accepted",
+                        "cancelled",
+                        "expired"
+                    ]
                 }
             }
         },
@@ -342616,29 +343138,6 @@
                 }
             }
         },
-        "HarnessSourceScenarioCitation": {
-            "required": [
-                "source_id"
-            ],
-            "type": "object",
-            "properties": {
-                "source_id": {
-                    "title": "Source id",
-                    "type": "string",
-                    "minLength": 1
-                },
-                "page": {
-                    "title": "Page",
-                    "type": "integer",
-                    "x-nullable": true
-                },
-                "row": {
-                    "title": "Row",
-                    "type": "integer",
-                    "x-nullable": true
-                }
-            }
-        },
         "HarnessSourceGeneratedScenario": {
             "required": [
                 "scenario_key",
@@ -342727,6 +343226,53 @@
             },
             "x-nullable": true
         },
+        "HarnessSourceRefreshVersion": {
+            "required": [
+                "id",
+                "version_number"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "version_number": {
+                    "title": "Version number",
+                    "type": "integer"
+                }
+            },
+            "x-nullable": true
+        },
+        "HarnessSourceRefreshResult": {
+            "required": [
+                "saved",
+                "error",
+                "environment_version",
+                "suite_version"
+            ],
+            "type": "object",
+            "properties": {
+                "saved": {
+                    "title": "Saved",
+                    "type": "boolean"
+                },
+                "error": {
+                    "title": "Error",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "environment_version": {
+                    "$ref": "#/definitions/HarnessSourceRefreshVersion"
+                },
+                "suite_version": {
+                    "$ref": "#/definitions/HarnessSourceRefreshVersion"
+                }
+            },
+            "x-nullable": true
+        },
         "HarnessSourceReviewRead": {
             "required": [
                 "id",
@@ -342794,6 +343340,9 @@
                 },
                 "scenario_generation": {
                     "$ref": "#/definitions/HarnessSourceScenarioGeneration"
+                },
+                "refresh": {
+                    "$ref": "#/definitions/HarnessSourceRefreshResult"
                 }
             }
         },

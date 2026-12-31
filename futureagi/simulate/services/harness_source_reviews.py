@@ -348,8 +348,18 @@ def _required_basis(row: HarnessSourceReview, owner: HostedHarnessJob) -> None:
         scope,
         records=row.basis.get("record_mapping_required", True),
     )
-    if current != row.basis:
+    if current != _without_refresh(row.basis):
         raise _conflict()
+
+
+def _without_refresh(basis: dict) -> dict:
+    """The basis a review was staged on, without a source refresh's marker."""
+    return {key: value for key, value in basis.items() if key != "refresh"}
+
+
+def is_refresh(row: HarnessSourceReview) -> bool:
+    basis = getattr(row, "basis", None)
+    return isinstance(basis, dict) and "refresh" in basis
 
 
 def _staging_key(row: HarnessSourceReview) -> str:
@@ -776,15 +786,87 @@ def process_preparation(review_id, *, retry_available=False) -> None:
         )
         if retryable and retry_available:
             raise
-        _fail_preparation(
-            row.id,
-            digest,
-            code,
-            pending.get("previous") or {},
-            diagnostics=_error_diagnostics(exc, code),
-        )
+        if is_refresh(row):
+            _cancel_refresh(row.id, code)
+        else:
+            _fail_preparation(
+                row.id,
+                digest,
+                code,
+                pending.get("previous") or {},
+                diagnostics=_error_diagnostics(exc, code),
+            )
         if retryable:
             raise
+
+
+def _cancel_refresh(review_id, code: str) -> bool:
+    """End a source refresh that cannot be accepted; it has no repair step."""
+    row = (
+        HarnessSourceReview.objects.filter(
+            pk=review_id,
+            basis__has_key="refresh",
+            state__in=[State.READING, State.NEEDS_REPAIR, State.READY],
+        )
+        .values("organization_id", "workspace_id", "owner_id")
+        .first()
+    )
+    if row is None:
+        return False
+    cancelled = HarnessSourceReview.objects.filter(
+        pk=review_id, state__in=[State.READING, State.NEEDS_REPAIR, State.READY]
+    ).update(
+        state=State.CANCELLED,
+        revision=F("revision") + 1,
+        acceptance={"error": code},
+    )
+    if cancelled:
+        _notify_review_state(
+            row["organization_id"],
+            row["workspace_id"],
+            row["owner_id"],
+            review_id,
+            State.CANCELLED,
+        )
+    return bool(cancelled)
+
+
+def _accept_refresh(review_id) -> None:
+    """Accept a prepared source refresh with the decisions its ticked changes imply."""
+    from simulate.services.harness_source_refresh import refresh_decisions
+
+    code = None
+    with transaction.atomic():
+        row = (
+            HarnessSourceReview.objects.select_related("owner")
+            .select_for_update()
+            .filter(pk=review_id, state=State.READY, basis__has_key="refresh")
+            .first()
+        )
+        if row is None:
+            return
+        try:
+            with transaction.atomic():
+                decisions = refresh_decisions(row, _read_staging(row))
+                _begin_acceptance(
+                    row,
+                    decisions,
+                    reviewer_id=row.basis["refresh"]["reviewer_id"],
+                    request=None,
+                    return_state=State.CANCELLED,
+                    base_url=None,
+                    key=f"refresh:{row.id}",
+                    digest=_acceptance_digest(
+                        decisions, row.revision, row.draft_digest
+                    ),
+                )
+        except HostedHarnessError as exc:
+            code = exc.code
+        except Exception:
+            logger.exception("Source refresh %s could not be accepted", review_id)
+            code = "source_processor_unavailable"
+    if code is not None:
+        _cancel_refresh(review_id, code)
 
 
 def _finish_preparation(row, digest, retained, pending, draft) -> None:
@@ -827,6 +909,7 @@ def _finish_preparation(row, digest, retained, pending, draft) -> None:
         **pending["choices"],
     }
     next_state = State.NEEDS_REPAIR if blocking else State.READY
+    refresh = is_refresh(row)
     if not HarnessSourceReview.objects.filter(
         pk=row.id,
         state=State.READING,
@@ -841,6 +924,21 @@ def _finish_preparation(row, digest, retained, pending, draft) -> None:
         preview=preview,
     ):
         raise _conflict()
+    if refresh:
+        # A refresh never waits for a person: it is accepted with its ticked changes.
+        first_blocking = next(
+            (
+                item["code"]
+                for item in preview.get("diagnostics", [])
+                if item.get("severity") == "blocking"
+            ),
+            None,
+        )
+        if blocking:
+            _cancel_refresh(row.id, first_blocking or "source_review_blocked")
+        else:
+            _accept_refresh(row.id)
+        return
     _notify_review_state(
         row.organization_id, row.workspace_id, row.owner_id, row.id, next_state
     )
@@ -955,6 +1053,32 @@ def prepare_environment_review(
         "suggested_purposes": {item.source_id: item.role for item in captured},
         "capabilities": sources.source_capabilities(owner),
     }
+
+
+def stage_source_refresh(
+    owner: HostedHarnessJob, captured: CapturedKnowledgeBaseSource, marker: dict
+) -> HarnessSourceReview:
+    """Stage a refreshed copy of an accepted source; it is accepted once prepared."""
+    _require_no_unsaved_scenario_edits(owner)
+    basis, schema = _owner_basis(
+        owner,
+        Owner.ENVIRONMENT,
+        {
+            "environment_version_id": str(owner.environment_version_id),
+            "expected_draft": sources._ref_value(
+                drafts.draft_refs(owner)["environment"]
+            ),
+        },
+        records=False,
+    )
+    row: HarnessSourceReview = _stage_review(
+        owner,
+        Owner.ENVIRONMENT,
+        {**basis, "refresh": marker},
+        schema,
+        lambda: (captured,),
+    )
+    return row
 
 
 def create_review(
@@ -1297,7 +1421,11 @@ def public_review(row: HarnessSourceReview) -> dict:
         "id": str(row.id),
         "state": row.state,
         "revision": row.revision,
-        "scope": {"kind": row.owner_kind, "id": str(row.owner_id), **row.basis},
+        "scope": {
+            "kind": row.owner_kind,
+            "id": str(row.owner_id),
+            **_without_refresh(row.basis),
+        },
         "draft_digest": row.draft_digest or None,
         "preview": public_source_preview(row.preview),
         "receipt": row.receipt,
@@ -1305,7 +1433,11 @@ def public_review(row: HarnessSourceReview) -> dict:
         # Why the last acceptance failed; the review is back to ready for a retry.
         "acceptance_error": (row.acceptance or {}).get("error"),
     }
-    if row.owner_kind == Owner.ENVIRONMENT and row.state == State.ACCEPTED:
+    if is_refresh(row):
+        # Set once the refresh's versions were made, or left open for the Save bar.
+        result["refresh"] = (row.receipt or {}).get("refresh")
+        result["scenario_generation"] = None
+    elif row.owner_kind == Owner.ENVIRONMENT and row.state == State.ACCEPTED:
         from simulate.services.harness_source_generation import summary
 
         generation = HarnessSourceScenarioGeneration.objects.filter(review=row).first()
@@ -1529,6 +1661,14 @@ def _read_staging(row: HarnessSourceReview) -> dict:
     return staged
 
 
+def _acceptance_digest(decisions, revision, draft_digest) -> str:
+    return hashlib.sha256(
+        sources._canonical(
+            {"review": decisions, "revision": revision, "draft_digest": draft_digest}
+        )
+    ).hexdigest()
+
+
 def _accept(
     request,
     row,
@@ -1541,15 +1681,9 @@ def _accept(
     """Validate and record an acceptance, then hand the sandbox apply to a background task."""
     from simulate.services.harness_designs import design_base_url
 
-    digest = hashlib.sha256(
-        sources._canonical(
-            {
-                "review": decisions,
-                "revision": expected_revision,
-                "draft_digest": expected_draft_digest,
-            }
-        )
-    ).hexdigest()
+    if is_refresh(row):
+        raise _conflict("A source refresh is accepted from its Review changes drawer.")
+    digest = _acceptance_digest(decisions, expected_revision, expected_draft_digest)
     if row.state == State.ACCEPTED:
         if row.acceptance_key == idempotency_key and row.acceptance_digest == digest:
             if row.owner_kind == Owner.ENVIRONMENT:
@@ -1574,6 +1708,36 @@ def _accept(
         != (expected_revision, expected_draft_digest)
     ):
         raise _conflict()
+    return _begin_acceptance(
+        row,
+        decisions,
+        reviewer_id=str(request.user.id),
+        request=request,
+        return_state=row.state,
+        base_url=design_base_url(request)
+        if _build_selection(row.owner, row.owner_kind)
+        else None,
+        key=idempotency_key,
+        digest=digest,
+    )
+
+
+def _begin_acceptance(
+    row,
+    decisions,
+    *,
+    reviewer_id: str,
+    request,
+    return_state: str,
+    base_url: str | None,
+    key: str,
+    digest: str,
+):
+    """Check a reviewable row's decisions and record its acceptance; the one writer of it.
+
+    Without a request the Knowledge Base access re-check is skipped: a source refresh ran it
+    on the upstream file when it was asked for.
+    """
     owner = row.owner
     if row.owner_kind == Owner.ENVIRONMENT:
         # Before the acceptance is recorded, so no job is queued and nothing is spent.
@@ -1597,7 +1761,8 @@ def _accept(
         raise _conflict("A source review was already accepted for this checkpoint.")
     # Refuse bad decisions and lost Knowledge Base access now, not in the background.
     sources._checked_review(request, _read_staging(row), decisions)
-    if row.owner_kind == Owner.ENVIRONMENT:
+    # A refresh generates no scenarios, so it needs no generation capacity.
+    if row.owner_kind == Owner.ENVIRONMENT and not is_refresh(row):
         from simulate.services.harness_source_generation import (
             acceptance_generates_scenarios,
             require_environment_generation_capacity,
@@ -1610,17 +1775,15 @@ def _accept(
             require_harness_authoring(str(owner.organization_id))
     row.acceptance = {
         "decisions": decisions,
-        "reviewer_id": str(request.user.id),
-        "base_url": design_base_url(request)
-        if _build_selection(owner, row.owner_kind)
-        else None,
-        "return_state": row.state,
+        "reviewer_id": reviewer_id,
+        "base_url": base_url,
+        "return_state": return_state,
         "started_at": timezone.now().isoformat(),
         # Fences each finishing write to this acceptance: a retry with the same decisions,
         # and so the same digest, is a new attempt a timed-out one cannot complete.
         "attempt": uuid4().hex,
     }
-    row.acceptance_key = idempotency_key
+    row.acceptance_key = key
     row.acceptance_digest = digest
     row.state = State.ACCEPTING
     row.save(
@@ -1854,7 +2017,8 @@ def _record_acceptance(review_id, attempt, user, staged, applied) -> None:
             "revision",
         ]
     )
-    if row.owner_kind == Owner.ENVIRONMENT:
+    # A refresh's finish step makes its versions instead of generating scenarios.
+    if row.owner_kind == Owner.ENVIRONMENT and not is_refresh(row):
         from simulate.services.harness_source_generation import reserve
 
         reserve(row, user)

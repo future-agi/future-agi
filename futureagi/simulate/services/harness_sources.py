@@ -1076,16 +1076,31 @@ def accept_checkpoint_review(
     }, digest
 
 
-def read_accepted_snapshot(owner, digest: str) -> tuple[bytes, dict]:
+def _snapshot_invalid() -> HostedHarnessError:
+    return HostedHarnessError(
+        "source_snapshot_invalid",
+        "The accepted source snapshot could not be verified.",
+        status_code=409,
+    )
+
+
+def read_accepted_artifact(owner, digest: str) -> dict:
+    """The accepted private artifact, checked against its digest."""
     try:
         raw = _get_private(_snapshot_key(owner, digest))
         if hashlib.sha256(raw).hexdigest() != digest:
             raise ValueError("Accepted snapshot digest mismatch")
         artifact = json.loads(raw)
+    except (S3Error, ValueError):
+        raise _snapshot_invalid() from None
+    if not isinstance(artifact, dict):
+        raise _snapshot_invalid()
+    return artifact
+
+
+def read_accepted_snapshot(owner, digest: str) -> tuple[bytes, dict]:
+    artifact = read_accepted_artifact(owner, digest)
+    try:
         return _canonical(artifact["snapshot"]), artifact["launch_receipt"]
-    except (S3Error, ValueError, KeyError):
-        raise HostedHarnessError(
-            "source_snapshot_invalid",
-            "The accepted source snapshot could not be verified.",
-            status_code=409,
-        ) from None
+    except KeyError:
+        raise _snapshot_invalid() from None
