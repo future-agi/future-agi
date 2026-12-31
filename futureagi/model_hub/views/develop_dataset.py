@@ -34,7 +34,6 @@ from django.db import (
 from django.db.models import (
     Case,
     Count,
-    DateTimeField,
     Exists,
     F,
     FloatField,
@@ -285,6 +284,12 @@ from model_hub.services.dataset_schema import (
 )
 from model_hub.services.dataset_share import SharingRefusal, require_saved_edit
 from model_hub.services.dataset_table_format import stored_column_role
+from model_hub.services.dataset_table_query import (
+    ROW_ORDER_SORT,
+    DatasetFilterError,
+    filter_error_message,
+    sort_key_values,
+)
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -2663,8 +2668,14 @@ class GetDatasetTableView(APIView):
         strict: bool = False,
         dataset=None,
         user_id=None,
+        deadline=None,
     ):
-        # Apply filters if any
+        """Narrow ``rows`` by every filter, or raise ``DatasetFilterError``.
+
+        A filter that cannot be answered must never be skipped: the caller
+        would show, select or delete rows the user filtered out. That holds with
+        or without ``strict``, which callers pass to say they rely on it.
+        """
         for filter_item in filters:
             # The grid's own filters and nested paths raise when they can't be
             # applied, strict or not: skipping one would show every row.
@@ -2675,6 +2686,7 @@ class GetDatasetTableView(APIView):
                 columns_map,
                 dataset=dataset,
                 user_id=user_id,
+                deadline=deadline,
             )
             if narrowed is not None:
                 rows = narrowed
@@ -2684,11 +2696,9 @@ class GetDatasetTableView(APIView):
                 filter_config = filter_item.get("filter_config") or {}
 
                 if not column_id or not filter_config:
-                    if strict:
-                        raise ValueError("Invalid filter item.")
-                    continue
+                    raise ValueError("Invalid filter item.")
 
-                if strict and str(column_id) not in columns_map:
+                if str(column_id) not in columns_map:
                     raise ValueError(f"Unknown filter column: {column_id}")
 
                 filter_type = filter_config.get("filter_type")
@@ -2851,26 +2861,16 @@ class GetDatasetTableView(APIView):
                     valid_dates = []
 
                     if isinstance(filter_value, str):
-                        try:
-                            valid_dates = [
-                                datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
-                            ]
-                        except Exception:
-                            if strict:
-                                raise
-                            pass  # Silently skip invalid format
+                        valid_dates = [
+                            datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
+                        ]
 
                     elif isinstance(filter_value, list):
                         for date_str in filter_value:
                             if date_str:
-                                try:
-                                    valid_dates.append(
-                                        datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
-                                    )
-                                except Exception:
-                                    if strict:
-                                        raise
-                                    continue  # Silently skip invalid format or type
+                                valid_dates.append(
+                                    datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
+                                )
 
                     # No valid datetime to filter on
                     if not valid_dates and filter_op in [
@@ -2881,9 +2881,7 @@ class GetDatasetTableView(APIView):
                         "greater_than_or_equal",
                         "less_than_or_equal",
                     ]:
-                        if strict:
-                            raise ValueError("Invalid datetime filter value.")
-                        return rows  # skip filtering
+                        raise ValueError("Invalid datetime filter value.")
 
                     # Determine filter kwargs
                     if filter_op in ["between", "not_between"]:
@@ -2891,9 +2889,7 @@ class GetDatasetTableView(APIView):
                         end = valid_dates[1] if len(valid_dates) > 1 else None
 
                         if start is None and end is None:
-                            if strict:
-                                raise ValueError("Invalid datetime filter range.")
-                            return rows  # nothing to filter
+                            raise ValueError("Invalid datetime filter range.")
 
                         elif start is None:
                             filter_kwargs = {"value__lte": end}
@@ -2923,12 +2919,12 @@ class GetDatasetTableView(APIView):
                                 cells = cells.filter(~Q(**filter_kwargs), deleted=False)
                             else:
                                 cells = cells.filter(**filter_kwargs, deleted=False)
-                        elif strict:
+                        else:
                             raise ValueError(
                                 f"Invalid datetime filter operation: {filter_op}"
                             )
 
-                elif strict:
+                else:
                     raise ValueError(f"Unsupported filter type: {filter_type}")
 
                 # Filter the rows based on matching cell row IDs
@@ -2937,10 +2933,17 @@ class GetDatasetTableView(APIView):
                 )
                 # return
 
-            except Exception as e:
-                if strict:
-                    raise
-                logger.exception(f"error in filter : {e}")
+            except (
+                ValueError,
+                TypeError,
+                AttributeError,
+                LookupError,
+                OverflowError,
+                ValidationError,
+                serializers.ValidationError,
+            ) as e:
+                logger.warning("dataset_filter_refused", error=str(e))
+                raise DatasetFilterError(filter_error_message(e)) from e
         return rows
 
     def _apply_sorting(
@@ -2955,13 +2958,15 @@ class GetDatasetTableView(APIView):
         """
 
         for sort_item in sort_configs:
-            try:
-                column_id = sort_item.get("column_id")
-                sort_type = sort_item.get("type")
+            column_id = str(sort_item.get("column_id") or "")
+            sort_type = sort_item.get("type")
+            if not column_id or not sort_type:
+                continue
 
-                if not column_id or not sort_type:
-                    continue
-
+            sort_value: F | Subquery
+            if column_id == ROW_ORDER_SORT:
+                sort_value = F("order")
+            else:
                 column = columns_map.get(column_id)
                 if column is None:
                     continue
@@ -2970,55 +2975,18 @@ class GetDatasetTableView(APIView):
                     row_id=OuterRef("pk"),
                     deleted=False,
                 ).order_by("id")
-                column_type = column.data_type
+                value_subquery = sort_key_values(cells, column.data_type)[:1]
+                sort_value = Subquery(value_subquery)
 
-                if (
-                    column_type == DataTypeChoices.TEXT.value
-                    or column_type == DataTypeChoices.BOOLEAN.value
-                ):
-                    value_subquery = cells.values("value")[:1]
-
-                elif (
-                    column_type == DataTypeChoices.INTEGER.value
-                    or column_type == DataTypeChoices.FLOAT.value
-                ):
-                    cells = cells.filter(
-                        value__regex=r"^-?\d*\.?\d+$",
-                    ).annotate(numeric_value=Cast("value", FloatField()))
-                    value_subquery = cells.values("numeric_value")[:1]
-
-                elif column_type == DataTypeChoices.DATETIME.value:
-                    cells = cells.annotate(
-                        datetime_value=Cast("value", DateTimeField()),
-                    )
-                    value_subquery = cells.values("datetime_value")[:1]
-
-                elif column_type == DataTypeChoices.AUDIO.value:
-                    cells = cells.annotate(
-                        numeric_value=Cast(
-                            "column_metadata__audio_duration_seconds",
-                            output_field=FloatField(),
-                        ),
-                    )
-                    value_subquery = cells.values("numeric_value")[:1]
-
-                else:
-                    continue
-
-                cell_id_subquery = cells.values("id")[:1]
-                rows = rows.annotate(
-                    _dataset_sort_cell_id=Subquery(cell_id_subquery),
-                    _dataset_sort_value=Subquery(value_subquery),
-                ).filter(_dataset_sort_cell_id__isnull=False, deleted=False)
-                value_order = F("_dataset_sort_value")
-                if sort_type == "descending":
-                    value_order = value_order.desc(nulls_last=True)
-                else:
-                    value_order = value_order.asc(nulls_last=True)
-                rows = rows.order_by(value_order, "id")
-
-            except Exception as e:
-                logger.error(f"error in sort : {e}")
+            # Sorting only orders. A row whose cell is missing, blank or not a
+            # number stays in the table, last in both directions.
+            rows = rows.annotate(_dataset_sort_value=sort_value)
+            value_order = F("_dataset_sort_value")
+            if sort_type == "descending":
+                value_order = value_order.desc(nulls_last=True)
+            else:
+                value_order = value_order.asc(nulls_last=True)
+            rows = rows.order_by(value_order, "id")
         return rows
 
     def _apply_search(self, cells, rows, search, dataset_id, error_messages):
@@ -3111,6 +3079,7 @@ class GetDatasetTableView(APIView):
         *,
         strict: bool = False,
         user_id=None,
+        deadline=None,
     ):
         """The rows the table shows under these filters and this search.
 
@@ -3129,6 +3098,7 @@ class GetDatasetTableView(APIView):
                 strict=strict,
                 dataset=dataset,
                 user_id=user_id,
+                deadline=deadline,
             )
         if not search:
             return rows, {}
@@ -4410,7 +4380,7 @@ class GetRowDataView(APIView):
                         *sort_configs,
                     ]
                     if item.get("column_id")
-                }
+                } - {ROW_ORDER_SORT}
                 unknown_column_ids = sorted(
                     requested_column_ids - set(columns_map.keys())
                 )
@@ -4439,6 +4409,7 @@ class GetRowDataView(APIView):
                         columns_map,
                         strict=True,
                         user_id=request.user.id,
+                        deadline=deadline,
                     )
                 except GRID_FILTER_ERRORS as exc:
                     return grid_filter_refusal(exc)
@@ -5574,6 +5545,7 @@ class GetCellDataView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @read_only_post
     @validated_request(
         request_serializer=DatasetCellDataRequestSerializer,
         responses={200: DatasetCellDataResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
@@ -10267,6 +10239,24 @@ class EditAndRunUserEvalView(APIView):
                         eval_metric, effective_config=new_config
                     )
 
+                # The binding's config repeats a composite's child weights (the
+                # edit form can read them there), so both are saved together.
+                from model_hub.services.composite_weights import (
+                    WEIGHTS_UNSET,
+                    edited_weight_overrides,
+                    store_weight_overrides,
+                )
+
+                try:
+                    weights = edited_weight_overrides(
+                        {**request_data, "template_id": eval_metric.template_id},
+                        eval_metric.template,
+                        eval_metric,
+                    )
+                except ValueError as e:
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(str(e))
+
                 # An explicitly selected version becomes the binding's version
                 # before maybe_pin_new_version compares the request with it:
                 #   - the version alone, or with settings of its own → that exact
@@ -10321,8 +10311,9 @@ class EditAndRunUserEvalView(APIView):
                         request_data["config"]["run_config"]["error_localizer_enabled"]
                     )
                 eval_metric.model = request_data.get("model") or eval_metric.model
-                # Persist composite weight overrides when provided
-                if request_data.get("composite_weight_overrides") is not None:
+                if weights is not WEIGHTS_UNSET:
+                    store_weight_overrides(eval_metric, weights)
+                elif request_data.get("composite_weight_overrides") is not None:
                     eval_metric.composite_weight_overrides = request_data[
                         "composite_weight_overrides"
                     ]
