@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.31.0",
-    "sha256": "bd037b845226d6088232eaa8ec598a97adf1165bdbb9f1d607429a8b1ee04299"
+    "version": "2026.12.31.1",
+    "sha256": "2190e653f37dc11c7d74c6b178a6570ec2078a42ffad67f5452e308c4713b688"
   },
   "servers": [
     {
@@ -328,7 +328,7 @@
       }
     },
     {
-      "catalogRef": "acerdp/vendor-mcp@1.0.0",
+      "catalogRef": "acerdp/vendor-mcp@1.1.0",
       "app": "acerdp",
       "provider": "vendor-mcp",
       "default": true,
@@ -338,7 +338,7 @@
       "server": {
         "url": "https://acerdp.io/mcp",
         "transport": "http",
-        "catalog_ref": "acerdp/vendor-mcp@1.0.0"
+        "catalog_ref": "acerdp/vendor-mcp@1.1.0"
       }
     },
     {
@@ -4598,7 +4598,7 @@
       }
     },
     {
-      "catalogRef": "apisign/vendor-mcp@1.0.0",
+      "catalogRef": "apisign/vendor-mcp@1.1.0",
       "app": "apisign",
       "provider": "vendor-mcp",
       "default": true,
@@ -4608,7 +4608,7 @@
       "server": {
         "url": "https://apisign.io/mcp",
         "transport": "http",
-        "catalog_ref": "apisign/vendor-mcp@1.0.0"
+        "catalog_ref": "apisign/vendor-mcp@1.1.0"
       }
     },
     {
@@ -5566,7 +5566,7 @@
       }
     },
     {
-      "catalogRef": "armor-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "armor-mcp/vendor-mcp@1.1.0",
       "app": "armor-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -5576,7 +5576,7 @@
       "server": {
         "url": "https://mcp.anomalyarmor.ai/mcp",
         "transport": "http",
-        "catalog_ref": "armor-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "armor-mcp/vendor-mcp@1.1.0"
       }
     },
     {
@@ -5764,7 +5764,7 @@
       }
     },
     {
-      "catalogRef": "ashby/mcp@1.0.0",
+      "catalogRef": "ashby/mcp@1.1.0",
       "app": "ashby",
       "provider": "mcp",
       "default": true,
@@ -5774,7 +5774,7 @@
       "server": {
         "url": "https://mcp.ashbyhq.com/mcp/v1",
         "transport": "http",
-        "catalog_ref": "ashby/mcp@1.0.0"
+        "catalog_ref": "ashby/mcp@1.1.0"
       }
     },
     {
@@ -6396,7 +6396,7 @@
       }
     },
     {
-      "catalogRef": "attio/mcp@1.0.0",
+      "catalogRef": "attio/mcp@1.1.0",
       "app": "attio",
       "provider": "mcp",
       "default": true,
@@ -6406,7 +6406,7 @@
       "server": {
         "url": "https://mcp.attio.com/mcp",
         "transport": "http",
-        "catalog_ref": "attio/mcp@1.0.0"
+        "catalog_ref": "attio/mcp@1.1.0"
       }
     },
     {
@@ -8504,7 +8504,7 @@
       }
     },
     {
-      "catalogRef": "baseten/api-key@1.1.0",
+      "catalogRef": "baseten/api-key@1.2.0",
       "app": "baseten",
       "provider": "api-key",
       "default": true,
@@ -8522,7 +8522,7 @@
       "server": {
         "url": "https://api.baseten.co/mcp",
         "transport": "http",
-        "catalog_ref": "baseten/api-key@1.1.0"
+        "catalog_ref": "baseten/api-key@1.2.0"
       }
     },
     {
@@ -9330,7 +9330,7 @@
       }
     },
     {
-      "catalogRef": "bitbucket/mcp-oauth@1.0.0",
+      "catalogRef": "bitbucket/mcp-oauth@1.1.0",
       "app": "bitbucket",
       "provider": "mcp-oauth",
       "default": false,
@@ -9340,7 +9340,7 @@
       "server": {
         "url": "https://mcp.atlassian.com/v2/mcp",
         "transport": "http",
-        "catalog_ref": "bitbucket/mcp-oauth@1.0.0"
+        "catalog_ref": "bitbucket/mcp-oauth@1.1.0"
       }
     },
     {
@@ -10154,7 +10154,7 @@
       }
     },
     {
-      "catalogRef": "boardmark/vendor-mcp@1.0.0",
+      "catalogRef": "boardmark/vendor-mcp@1.1.0",
       "app": "boardmark",
       "provider": "vendor-mcp",
       "default": true,
@@ -10164,7 +10164,7 @@
       "server": {
         "url": "https://mcp.boardmark.ai/mcp",
         "transport": "http",
-        "catalog_ref": "boardmark/vendor-mcp@1.0.0"
+        "catalog_ref": "boardmark/vendor-mcp@1.1.0"
       }
     },
     {
@@ -11780,7 +11780,7 @@
       }
     },
     {
-      "catalogRef": "buildcord/vendor-mcp@1.0.0",
+      "catalogRef": "buildcord/vendor-mcp@1.1.0",
       "app": "buildcord",
       "provider": "vendor-mcp",
       "default": true,
@@ -11790,7 +11790,7 @@
       "server": {
         "url": "https://api.buildcord.dev/mcp",
         "transport": "http",
-        "catalog_ref": "buildcord/vendor-mcp@1.0.0"
+        "catalog_ref": "buildcord/vendor-mcp@1.1.0"
       }
     },
     {
@@ -14085,7 +14085,7 @@
       }
     },
     {
-      "catalogRef": "chatley/vendor-mcp@1.0.0",
+      "catalogRef": "chatley/vendor-mcp@1.1.0",
       "app": "chatley",
       "provider": "vendor-mcp",
       "default": true,
@@ -14095,7 +14095,7 @@
       "server": {
         "url": "https://mcp.chatley.ai/mcp",
         "transport": "http",
-        "catalog_ref": "chatley/vendor-mcp@1.0.0"
+        "catalog_ref": "chatley/vendor-mcp@1.1.0"
       }
     },
     {
@@ -14999,7 +14999,7 @@
       }
     },
     {
-      "catalogRef": "clearout/vendor-mcp@1.0.0",
+      "catalogRef": "clearout/vendor-mcp@1.1.0",
       "app": "clearout",
       "provider": "vendor-mcp",
       "default": true,
@@ -15009,7 +15009,7 @@
       "server": {
         "url": "https://mcp.clearout.io/mcp",
         "transport": "http",
-        "catalog_ref": "clearout/vendor-mcp@1.0.0"
+        "catalog_ref": "clearout/vendor-mcp@1.1.0"
       }
     },
     {
@@ -15747,7 +15747,7 @@
       }
     },
     {
-      "catalogRef": "cloudconvert/mcp@1.0.0",
+      "catalogRef": "cloudconvert/mcp@1.1.0",
       "app": "cloudconvert",
       "provider": "mcp",
       "default": true,
@@ -15757,7 +15757,7 @@
       "server": {
         "url": "https://mcp.cloudconvert.com",
         "transport": "http",
-        "catalog_ref": "cloudconvert/mcp@1.0.0"
+        "catalog_ref": "cloudconvert/mcp@1.1.0"
       }
     },
     {
@@ -16879,7 +16879,7 @@
       }
     },
     {
-      "catalogRef": "codeqr/vendor-mcp@1.0.0",
+      "catalogRef": "codeqr/vendor-mcp@1.1.0",
       "app": "codeqr",
       "provider": "vendor-mcp",
       "default": true,
@@ -16889,7 +16889,7 @@
       "server": {
         "url": "https://mcp.codeqr.io/mcp",
         "transport": "http",
-        "catalog_ref": "codeqr/vendor-mcp@1.0.0"
+        "catalog_ref": "codeqr/vendor-mcp@1.1.0"
       }
     },
     {
@@ -19549,7 +19549,7 @@
       }
     },
     {
-      "catalogRef": "crowfly/vendor-mcp@1.0.0",
+      "catalogRef": "crowfly/vendor-mcp@1.1.0",
       "app": "crowfly",
       "provider": "vendor-mcp",
       "default": true,
@@ -19559,7 +19559,7 @@
       "server": {
         "url": "https://mcp.crowfly.org/mcp",
         "transport": "http",
-        "catalog_ref": "crowfly/vendor-mcp@1.0.0"
+        "catalog_ref": "crowfly/vendor-mcp@1.1.0"
       }
     },
     {
@@ -21398,7 +21398,7 @@
       }
     },
     {
-      "catalogRef": "dbt-cloud/api-key@1.0.1",
+      "catalogRef": "dbt-cloud/api-key@1.1.0",
       "app": "dbt-cloud",
       "provider": "api-key",
       "default": true,
@@ -21434,7 +21434,7 @@
       "server": {
         "url": "https://cloud.getdbt.com/api/ai/v1/mcp/",
         "transport": "http",
-        "catalog_ref": "dbt-cloud/api-key@1.0.1"
+        "catalog_ref": "dbt-cloud/api-key@1.1.0"
       }
     },
     {
@@ -22560,7 +22560,7 @@
       }
     },
     {
-      "catalogRef": "dial/vendor-mcp@1.0.0",
+      "catalogRef": "dial/vendor-mcp@1.1.0",
       "app": "dial",
       "provider": "vendor-mcp",
       "default": true,
@@ -22570,7 +22570,7 @@
       "server": {
         "url": "https://getdial.ai/mcp",
         "transport": "http",
-        "catalog_ref": "dial/vendor-mcp@1.0.0"
+        "catalog_ref": "dial/vendor-mcp@1.1.0"
       }
     },
     {
@@ -23338,7 +23338,7 @@
       }
     },
     {
-      "catalogRef": "docusign/mcp@1.0.0",
+      "catalogRef": "docusign/mcp@1.1.0",
       "app": "docusign",
       "provider": "mcp",
       "default": true,
@@ -23348,7 +23348,7 @@
       "server": {
         "url": "https://mcp.docusign.com/mcp",
         "transport": "http",
-        "catalog_ref": "docusign/mcp@1.0.0"
+        "catalog_ref": "docusign/mcp@1.1.0"
       }
     },
     {
@@ -24198,7 +24198,7 @@
       }
     },
     {
-      "catalogRef": "dub/mcp-oauth@1.0.0",
+      "catalogRef": "dub/mcp-oauth@1.1.0",
       "app": "dub",
       "provider": "mcp-oauth",
       "default": false,
@@ -24208,7 +24208,7 @@
       "server": {
         "url": "https://mcp.dub.sh/mcp/dub-partners",
         "transport": "http",
-        "catalog_ref": "dub/mcp-oauth@1.0.0"
+        "catalog_ref": "dub/mcp-oauth@1.1.0"
       }
     },
     {
@@ -26346,7 +26346,7 @@
       }
     },
     {
-      "catalogRef": "eroq/vendor-mcp@1.0.0",
+      "catalogRef": "eroq/vendor-mcp@1.1.0",
       "app": "eroq",
       "provider": "vendor-mcp",
       "default": true,
@@ -26356,7 +26356,7 @@
       "server": {
         "url": "https://eroq.ai/mcp",
         "transport": "http",
-        "catalog_ref": "eroq/vendor-mcp@1.0.0"
+        "catalog_ref": "eroq/vendor-mcp@1.1.0"
       }
     },
     {
@@ -26964,7 +26964,7 @@
       }
     },
     {
-      "catalogRef": "exa/mcp-oauth@1.0.0",
+      "catalogRef": "exa/mcp-oauth@1.1.0",
       "app": "exa",
       "provider": "mcp-oauth",
       "default": false,
@@ -26974,7 +26974,7 @@
       "server": {
         "url": "https://mcp.exa.ai/mcp",
         "transport": "http",
-        "catalog_ref": "exa/mcp-oauth@1.0.0"
+        "catalog_ref": "exa/mcp-oauth@1.1.0"
       }
     },
     {
@@ -27730,7 +27730,7 @@
       }
     },
     {
-      "catalogRef": "famulor-mcp/vendor-mcp@1.0.0",
+      "catalogRef": "famulor-mcp/vendor-mcp@1.1.0",
       "app": "famulor-mcp",
       "provider": "vendor-mcp",
       "default": true,
@@ -27740,7 +27740,7 @@
       "server": {
         "url": "https://app.famulor.io/mcp",
         "transport": "http",
-        "catalog_ref": "famulor-mcp/vendor-mcp@1.0.0"
+        "catalog_ref": "famulor-mcp/vendor-mcp@1.1.0"
       }
     },
     {
@@ -28424,7 +28424,7 @@
       }
     },
     {
-      "catalogRef": "filecheck/vendor-mcp@1.0.0",
+      "catalogRef": "filecheck/vendor-mcp@1.1.0",
       "app": "filecheck",
       "provider": "vendor-mcp",
       "default": true,
@@ -28434,7 +28434,7 @@
       "server": {
         "url": "https://api.filecheck.io/mcp",
         "transport": "http",
-        "catalog_ref": "filecheck/vendor-mcp@1.0.0"
+        "catalog_ref": "filecheck/vendor-mcp@1.1.0"
       }
     },
     {
@@ -31280,7 +31280,7 @@
       }
     },
     {
-      "catalogRef": "gainflow/vendor-mcp@1.0.0",
+      "catalogRef": "gainflow/vendor-mcp@1.1.0",
       "app": "gainflow",
       "provider": "vendor-mcp",
       "default": true,
@@ -31290,7 +31290,7 @@
       "server": {
         "url": "https://mcp.gainflow.ai/mcp",
         "transport": "http",
-        "catalog_ref": "gainflow/vendor-mcp@1.0.0"
+        "catalog_ref": "gainflow/vendor-mcp@1.1.0"
       }
     },
     {
@@ -32674,7 +32674,7 @@
       }
     },
     {
-      "catalogRef": "gitbook/pat@1.0.0",
+      "catalogRef": "gitbook/pat@1.1.0",
       "app": "gitbook",
       "provider": "pat",
       "default": true,
@@ -32692,7 +32692,7 @@
       "server": {
         "url": "https://mcp.gitbook.com/mcp",
         "transport": "http",
-        "catalog_ref": "gitbook/pat@1.0.0"
+        "catalog_ref": "gitbook/pat@1.1.0"
       }
     },
     {
@@ -34966,7 +34966,7 @@
       }
     },
     {
-      "catalogRef": "hapti/vendor-mcp@1.0.0",
+      "catalogRef": "hapti/vendor-mcp@1.1.0",
       "app": "hapti",
       "provider": "vendor-mcp",
       "default": true,
@@ -34976,7 +34976,7 @@
       "server": {
         "url": "https://api.hapti.dev/mcp",
         "transport": "http",
-        "catalog_ref": "hapti/vendor-mcp@1.0.0"
+        "catalog_ref": "hapti/vendor-mcp@1.1.0"
       }
     },
     {
@@ -35846,7 +35846,7 @@
       }
     },
     {
-      "catalogRef": "heygen/mcp@1.0.0",
+      "catalogRef": "heygen/mcp@1.1.0",
       "app": "heygen",
       "provider": "mcp",
       "default": true,
@@ -35856,7 +35856,7 @@
       "server": {
         "url": "https://mcp.heygen.com/mcp/v1/",
         "transport": "http",
-        "catalog_ref": "heygen/mcp@1.0.0"
+        "catalog_ref": "heygen/mcp@1.1.0"
       }
     },
     {
@@ -36166,7 +36166,7 @@
       }
     },
     {
-      "catalogRef": "holded/vendor-mcp@1.0.0",
+      "catalogRef": "holded/vendor-mcp@1.1.0",
       "app": "holded",
       "provider": "vendor-mcp",
       "default": true,
@@ -36184,7 +36184,7 @@
       "server": {
         "url": "https://mcp.holded.com/mcp",
         "transport": "http",
-        "catalog_ref": "holded/vendor-mcp@1.0.0"
+        "catalog_ref": "holded/vendor-mcp@1.1.0"
       }
     },
     {
@@ -38590,7 +38590,7 @@
       }
     },
     {
-      "catalogRef": "ipe-data/vendor-mcp@1.0.0",
+      "catalogRef": "ipe-data/vendor-mcp@1.1.0",
       "app": "ipe-data",
       "provider": "vendor-mcp",
       "default": true,
@@ -38600,7 +38600,7 @@
       "server": {
         "url": "https://ipe.com.ai/mcp",
         "transport": "http",
-        "catalog_ref": "ipe-data/vendor-mcp@1.0.0"
+        "catalog_ref": "ipe-data/vendor-mcp@1.1.0"
       }
     },
     {
@@ -40408,7 +40408,7 @@
       }
     },
     {
-      "catalogRef": "kloakd/vendor-mcp@1.0.0",
+      "catalogRef": "kloakd/vendor-mcp@1.1.0",
       "app": "kloakd",
       "provider": "vendor-mcp",
       "default": true,
@@ -40418,7 +40418,7 @@
       "server": {
         "url": "https://mcp.kloakd.dev/mcp",
         "transport": "http",
-        "catalog_ref": "kloakd/vendor-mcp@1.0.0"
+        "catalog_ref": "kloakd/vendor-mcp@1.1.0"
       }
     },
     {
@@ -41028,7 +41028,7 @@
       }
     },
     {
-      "catalogRef": "kustomer/mcp@1.0.0",
+      "catalogRef": "kustomer/mcp@1.1.0",
       "app": "kustomer",
       "provider": "mcp",
       "default": true,
@@ -41038,7 +41038,7 @@
       "server": {
         "url": "https://server.mcp.kustomerapp.com/mcp",
         "transport": "http",
-        "catalog_ref": "kustomer/mcp@1.0.0"
+        "catalog_ref": "kustomer/mcp@1.1.0"
       }
     },
     {
@@ -41344,7 +41344,7 @@
       }
     },
     {
-      "catalogRef": "langfuse/api-key@1.0.0",
+      "catalogRef": "langfuse/api-key@1.1.0",
       "app": "langfuse",
       "provider": "api-key",
       "default": true,
@@ -41362,11 +41362,11 @@
       "server": {
         "url": "https://cloud.langfuse.com/api/public/mcp",
         "transport": "http",
-        "catalog_ref": "langfuse/api-key@1.0.0"
+        "catalog_ref": "langfuse/api-key@1.1.0"
       }
     },
     {
-      "catalogRef": "langsmith/api-key@1.0.0",
+      "catalogRef": "langsmith/api-key@1.1.0",
       "app": "langsmith",
       "provider": "api-key",
       "default": true,
@@ -41392,7 +41392,7 @@
       "server": {
         "url": "https://{apiHost}/mcp",
         "transport": "http",
-        "catalog_ref": "langsmith/api-key@1.0.0"
+        "catalog_ref": "langsmith/api-key@1.1.0"
       }
     },
     {
@@ -41538,7 +41538,7 @@
       }
     },
     {
-      "catalogRef": "launchdarkly/mcp@1.0.0",
+      "catalogRef": "launchdarkly/mcp@1.1.0",
       "app": "launchdarkly",
       "provider": "mcp",
       "default": true,
@@ -41548,7 +41548,7 @@
       "server": {
         "url": "https://mcp.launchdarkly.com/mcp",
         "transport": "http",
-        "catalog_ref": "launchdarkly/mcp@1.0.0"
+        "catalog_ref": "launchdarkly/mcp@1.1.0"
       }
     },
     {
@@ -43694,7 +43694,7 @@
       }
     },
     {
-      "catalogRef": "lusha/api-key@1.0.0",
+      "catalogRef": "lusha/api-key@1.1.0",
       "app": "lusha",
       "provider": "api-key",
       "default": true,
@@ -43712,7 +43712,7 @@
       "server": {
         "url": "https://mcp.lusha.com",
         "transport": "http",
-        "catalog_ref": "lusha/api-key@1.0.0"
+        "catalog_ref": "lusha/api-key@1.1.0"
       }
     },
     {
@@ -45366,7 +45366,7 @@
       }
     },
     {
-      "catalogRef": "medusa/api-key@1.1.0",
+      "catalogRef": "medusa/api-key@1.2.0",
       "app": "medusa",
       "provider": "api-key",
       "default": true,
@@ -45384,7 +45384,7 @@
       "server": {
         "url": "https://docs.medusajs.com/mcp",
         "transport": "http",
-        "catalog_ref": "medusa/api-key@1.1.0"
+        "catalog_ref": "medusa/api-key@1.2.0"
       }
     },
     {
@@ -45516,7 +45516,7 @@
       }
     },
     {
-      "catalogRef": "melso/vendor-mcp@1.0.0",
+      "catalogRef": "melso/vendor-mcp@1.1.0",
       "app": "melso",
       "provider": "vendor-mcp",
       "default": true,
@@ -45526,7 +45526,7 @@
       "server": {
         "url": "https://mcp.melso.ai/mcp",
         "transport": "http",
-        "catalog_ref": "melso/vendor-mcp@1.0.0"
+        "catalog_ref": "melso/vendor-mcp@1.1.0"
       }
     },
     {
@@ -45994,7 +45994,7 @@
       }
     },
     {
-      "catalogRef": "mercury/mcp@1.0.0",
+      "catalogRef": "mercury/mcp@1.1.0",
       "app": "mercury",
       "provider": "mcp",
       "default": true,
@@ -46004,7 +46004,7 @@
       "server": {
         "url": "https://mcp.mercury.com/mcp",
         "transport": "http",
-        "catalog_ref": "mercury/mcp@1.0.0"
+        "catalog_ref": "mercury/mcp@1.1.0"
       }
     },
     {
@@ -46080,7 +46080,7 @@
       }
     },
     {
-      "catalogRef": "mesharc/vendor-mcp@1.0.0",
+      "catalogRef": "mesharc/vendor-mcp@1.1.0",
       "app": "mesharc",
       "provider": "vendor-mcp",
       "default": true,
@@ -46090,7 +46090,7 @@
       "server": {
         "url": "https://mcp.mesharc.dev/mcp",
         "transport": "http",
-        "catalog_ref": "mesharc/vendor-mcp@1.0.0"
+        "catalog_ref": "mesharc/vendor-mcp@1.1.0"
       }
     },
     {
@@ -47251,7 +47251,7 @@
       }
     },
     {
-      "catalogRef": "mobilebox/vendor-mcp@1.0.0",
+      "catalogRef": "mobilebox/vendor-mcp@1.1.0",
       "app": "mobilebox",
       "provider": "vendor-mcp",
       "default": true,
@@ -47261,7 +47261,7 @@
       "server": {
         "url": "https://mobilebox.dev/mcp",
         "transport": "http",
-        "catalog_ref": "mobilebox/vendor-mcp@1.0.0"
+        "catalog_ref": "mobilebox/vendor-mcp@1.1.0"
       }
     },
     {
@@ -47495,7 +47495,7 @@
       }
     },
     {
-      "catalogRef": "mollie/mcp@1.0.0",
+      "catalogRef": "mollie/mcp@1.1.0",
       "app": "mollie",
       "provider": "mcp",
       "default": true,
@@ -47505,7 +47505,7 @@
       "server": {
         "url": "https://mcp.mollie.com/mcp",
         "transport": "http",
-        "catalog_ref": "mollie/mcp@1.0.0"
+        "catalog_ref": "mollie/mcp@1.1.0"
       }
     },
     {
@@ -48273,7 +48273,7 @@
       }
     },
     {
-      "catalogRef": "mux/mcp-oauth@1.0.0",
+      "catalogRef": "mux/mcp-oauth@1.1.0",
       "app": "mux",
       "provider": "mcp-oauth",
       "default": false,
@@ -48283,7 +48283,7 @@
       "server": {
         "url": "https://mcp.mux.com",
         "transport": "http",
-        "catalog_ref": "mux/mcp-oauth@1.0.0"
+        "catalog_ref": "mux/mcp-oauth@1.1.0"
       }
     },
     {
@@ -53996,7 +53996,7 @@
       }
     },
     {
-      "catalogRef": "percia/vendor-mcp@1.0.0",
+      "catalogRef": "percia/vendor-mcp@1.1.0",
       "app": "percia",
       "provider": "vendor-mcp",
       "default": true,
@@ -54006,7 +54006,7 @@
       "server": {
         "url": "https://playground.percia.ai/mcp/directory",
         "transport": "http",
-        "catalog_ref": "percia/vendor-mcp@1.0.0"
+        "catalog_ref": "percia/vendor-mcp@1.1.0"
       }
     },
     {
@@ -54817,7 +54817,7 @@
       }
     },
     {
-      "catalogRef": "plane/api-key@1.0.1",
+      "catalogRef": "plane/api-key@1.1.0",
       "app": "plane",
       "provider": "api-key",
       "default": true,
@@ -54841,7 +54841,7 @@
       "server": {
         "url": "https://mcp.plane.so/http/api-key/mcp",
         "transport": "http",
-        "catalog_ref": "plane/api-key@1.0.1"
+        "catalog_ref": "plane/api-key@1.1.0"
       }
     },
     {
@@ -54867,7 +54867,7 @@
       }
     },
     {
-      "catalogRef": "planetscale/api-key@1.1.0",
+      "catalogRef": "planetscale/api-key@1.2.0",
       "app": "planetscale",
       "provider": "api-key",
       "default": true,
@@ -54885,7 +54885,7 @@
       "server": {
         "url": "https://mcp.pscale.dev/mcp/planetscale",
         "transport": "http",
-        "catalog_ref": "planetscale/api-key@1.1.0"
+        "catalog_ref": "planetscale/api-key@1.2.0"
       }
     },
     {
@@ -56161,7 +56161,7 @@
       }
     },
     {
-      "catalogRef": "preuve/vendor-mcp@1.0.0",
+      "catalogRef": "preuve/vendor-mcp@1.1.0",
       "app": "preuve",
       "provider": "vendor-mcp",
       "default": true,
@@ -56171,7 +56171,7 @@
       "server": {
         "url": "https://mcp.preuve.ai/mcp",
         "transport": "http",
-        "catalog_ref": "preuve/vendor-mcp@1.0.0"
+        "catalog_ref": "preuve/vendor-mcp@1.1.0"
       }
     },
     {
@@ -56261,7 +56261,7 @@
       }
     },
     {
-      "catalogRef": "printify/futureagi-rest@1.0.1",
+      "catalogRef": "printify/futureagi-rest@1.1.0",
       "app": "printify",
       "provider": "futureagi-rest",
       "default": true,
@@ -56291,7 +56291,7 @@
       "server": {
         "url": "https://{connectorsHost}/printify/mcp",
         "transport": "http",
-        "catalog_ref": "printify/futureagi-rest@1.0.1"
+        "catalog_ref": "printify/futureagi-rest@1.1.0"
       }
     },
     {
@@ -57165,7 +57165,7 @@
       }
     },
     {
-      "catalogRef": "pulumi/api-key@1.1.0",
+      "catalogRef": "pulumi/api-key@1.2.0",
       "app": "pulumi",
       "provider": "api-key",
       "default": true,
@@ -57183,7 +57183,7 @@
       "server": {
         "url": "https://mcp.ai.pulumi.com/mcp",
         "transport": "http",
-        "catalog_ref": "pulumi/api-key@1.1.0"
+        "catalog_ref": "pulumi/api-key@1.2.0"
       }
     },
     {
@@ -57925,7 +57925,7 @@
       }
     },
     {
-      "catalogRef": "railway/mcp@1.0.0",
+      "catalogRef": "railway/mcp@1.1.0",
       "app": "railway",
       "provider": "mcp",
       "default": true,
@@ -57935,7 +57935,7 @@
       "server": {
         "url": "https://mcp.railway.com",
         "transport": "http",
-        "catalog_ref": "railway/mcp@1.0.0"
+        "catalog_ref": "railway/mcp@1.1.0"
       }
     },
     {
@@ -58069,7 +58069,7 @@
       }
     },
     {
-      "catalogRef": "ramp/mcp@1.0.0",
+      "catalogRef": "ramp/mcp@1.1.0",
       "app": "ramp",
       "provider": "mcp",
       "default": true,
@@ -58079,7 +58079,7 @@
       "server": {
         "url": "https://mcp.ramp.com/mcp",
         "transport": "http",
-        "catalog_ref": "ramp/mcp@1.0.0"
+        "catalog_ref": "ramp/mcp@1.1.0"
       }
     },
     {
@@ -58697,7 +58697,7 @@
       }
     },
     {
-      "catalogRef": "recomma/vendor-mcp@1.0.0",
+      "catalogRef": "recomma/vendor-mcp@1.1.0",
       "app": "recomma",
       "provider": "vendor-mcp",
       "default": true,
@@ -58707,7 +58707,7 @@
       "server": {
         "url": "https://api.recomma.ai/mcp",
         "transport": "http",
-        "catalog_ref": "recomma/vendor-mcp@1.0.0"
+        "catalog_ref": "recomma/vendor-mcp@1.1.0"
       }
     },
     {
@@ -61497,7 +61497,7 @@
       }
     },
     {
-      "catalogRef": "sapling/vendor-mcp@1.0.0",
+      "catalogRef": "sapling/vendor-mcp@1.1.0",
       "app": "sapling",
       "provider": "vendor-mcp",
       "default": true,
@@ -61507,7 +61507,7 @@
       "server": {
         "url": "https://mcp.sapling.ai/mcp",
         "transport": "http",
-        "catalog_ref": "sapling/vendor-mcp@1.0.0"
+        "catalog_ref": "sapling/vendor-mcp@1.1.0"
       }
     },
     {
@@ -61921,7 +61921,7 @@
       }
     },
     {
-      "catalogRef": "scrapfly/api-key@1.0.0",
+      "catalogRef": "scrapfly/api-key@1.1.0",
       "app": "scrapfly",
       "provider": "api-key",
       "default": true,
@@ -61939,7 +61939,7 @@
       "server": {
         "url": "https://mcp.scrapfly.io/mcp",
         "transport": "http",
-        "catalog_ref": "scrapfly/api-key@1.0.0"
+        "catalog_ref": "scrapfly/api-key@1.1.0"
       }
     },
     {
@@ -62577,7 +62577,7 @@
       }
     },
     {
-      "catalogRef": "secretpaste/vendor-mcp@1.0.0",
+      "catalogRef": "secretpaste/vendor-mcp@1.1.0",
       "app": "secretpaste",
       "provider": "vendor-mcp",
       "default": true,
@@ -62587,7 +62587,7 @@
       "server": {
         "url": "https://api.secretpaste.com/v1/mcp",
         "transport": "http",
-        "catalog_ref": "secretpaste/vendor-mcp@1.0.0"
+        "catalog_ref": "secretpaste/vendor-mcp@1.1.0"
       }
     },
     {
@@ -63939,7 +63939,7 @@
       }
     },
     {
-      "catalogRef": "shopify/futureagi-rest@1.1.2",
+      "catalogRef": "shopify/futureagi-rest@1.2.0",
       "app": "shopify",
       "provider": "futureagi-rest",
       "default": true,
@@ -63963,7 +63963,7 @@
       "server": {
         "url": "https://{connectorsHost}/shopify/mcp",
         "transport": "http",
-        "catalog_ref": "shopify/futureagi-rest@1.1.2"
+        "catalog_ref": "shopify/futureagi-rest@1.2.0"
       }
     },
     {
@@ -67047,7 +67047,7 @@
       }
     },
     {
-      "catalogRef": "stream/vendor-mcp@1.0.0",
+      "catalogRef": "stream/vendor-mcp@1.1.0",
       "app": "stream",
       "provider": "vendor-mcp",
       "default": true,
@@ -67057,7 +67057,7 @@
       "server": {
         "url": "https://mcp.getstream.io/mcp",
         "transport": "http",
-        "catalog_ref": "stream/vendor-mcp@1.0.0"
+        "catalog_ref": "stream/vendor-mcp@1.1.0"
       }
     },
     {
@@ -67999,7 +67999,7 @@
       }
     },
     {
-      "catalogRef": "tally/mcp@1.0.0",
+      "catalogRef": "tally/mcp@1.1.0",
       "app": "tally",
       "provider": "mcp",
       "default": true,
@@ -68009,7 +68009,7 @@
       "server": {
         "url": "https://api.tally.so/mcp",
         "transport": "http",
-        "catalog_ref": "tally/mcp@1.0.0"
+        "catalog_ref": "tally/mcp@1.1.0"
       }
     },
     {
@@ -70329,7 +70329,7 @@
       }
     },
     {
-      "catalogRef": "twilio/futureagi-rest@1.1.0",
+      "catalogRef": "twilio/futureagi-rest@1.2.0",
       "app": "twilio",
       "provider": "futureagi-rest",
       "default": true,
@@ -70347,7 +70347,7 @@
       "server": {
         "url": "https://{connectorsHost}/twilio/mcp",
         "transport": "http",
-        "catalog_ref": "twilio/futureagi-rest@1.1.0"
+        "catalog_ref": "twilio/futureagi-rest@1.2.0"
       }
     },
     {
@@ -73115,7 +73115,7 @@
       }
     },
     {
-      "catalogRef": "woocommerce/futureagi-rest@2.0.2",
+      "catalogRef": "woocommerce/futureagi-rest@2.1.0",
       "app": "woocommerce",
       "provider": "futureagi-rest",
       "default": true,
@@ -73139,7 +73139,7 @@
       "server": {
         "url": "https://{connectorsHost}/woocommerce/mcp",
         "transport": "http",
-        "catalog_ref": "woocommerce/futureagi-rest@2.0.2"
+        "catalog_ref": "woocommerce/futureagi-rest@2.1.0"
       }
     },
     {
