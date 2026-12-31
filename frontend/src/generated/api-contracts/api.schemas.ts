@@ -74754,7 +74754,7 @@ export const AddToExistingDatasetObserveApiSourceKind = {
 } as const;
 
 export type AddToExistingDatasetObserveApiFiltersItem = {
-  [key: string]: string;
+  [key: string]: { [key: string]: unknown };
 };
 
 export type AddToExistingDatasetObserveApiMappingConfigItem = {

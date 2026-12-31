@@ -167996,7 +167996,14 @@ export const TracerDatasetAddToExistingDatasetBody = zod.object({
     .boolean()
     .default(tracerDatasetAddToExistingDatasetBodyBulkSyncDefault),
   source_kind: zod.enum(["trace", "span", "session"]).optional(),
-  filters: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  filters: zod
+    .array(
+      zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    )
+    .optional(),
   project: zod.guid().optional(),
   mapping_config: zod.array(zod.record(zod.string(), zod.string())).optional(),
   new_mapping_config: zod
