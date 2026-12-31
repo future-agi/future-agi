@@ -22,6 +22,7 @@ from agentcc.services.key_metadata import (
     PLATFORM_ALLOWED_IPS,
     PLATFORM_BYOK_RELAY,
     PLATFORM_SPEECH_RELAY,
+    RL_SESSION_METERING_PURPOSE,
     edited_limits,
     held_limits,
     key_allowed_ips,
@@ -269,9 +270,16 @@ def gateway_loadable_keys(
     """The keys the gateway should hold: live ones with a stored hash, since
     the gateway loads keys by hash. The gateway's startup pull and Sync's push
     both send exactly these, so a key Sync pushes is one the next pull keeps.
-    Expired keys are left out even for gateways that predate expiry
-    enforcement."""
-    return _live_keys(org).exclude(key_hash="")
+    Expired keys and ephemeral RL session metering keys are left out."""
+    return (
+        _live_keys(org)
+        .exclude(key_hash="")
+        .exclude(
+            user__isnull=True,
+            owner=RL_SESSION_METERING_PURPOSE,
+            metadata__purpose=RL_SESSION_METERING_PURPOSE,
+        )
+    )
 
 
 BULK_KEY_VALUE_FIELDS = (
@@ -444,6 +452,8 @@ def provision_key(
     byok_relay=False,
     is_platform_key=False,
     encrypt_raw_key=False,
+    service_user_id=None,
+    key_type=None,
 ):
     """
     Create an API key on the Go gateway and store the reference locally.
@@ -483,7 +493,7 @@ def provision_key(
             **platform_key_metadata(
                 metadata,
                 org.id if org else None,
-                user_id=user.pk if user else None,
+                user_id=user.pk if user else service_user_id,
                 workspace_id=key_workspace_id,
                 byok_relay=byok_relay,
             ),
@@ -493,6 +503,8 @@ def provision_key(
     }
     if cleaned_allowed_ips:
         create_kwargs["allowed_ips"] = cleaned_allowed_ips
+    if key_type is not None:
+        create_kwargs["key_type"] = key_type
     result = client.create_key(**create_kwargs)
 
     raw_key = result.get("key", "")

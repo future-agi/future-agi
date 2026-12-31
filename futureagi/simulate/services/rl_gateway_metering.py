@@ -19,18 +19,25 @@ import hashlib
 import os
 import time
 from collections.abc import Iterable, Mapping
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import httpx
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 from django.db.models.functions import Greatest
+from django.db.models.signals import pre_delete
+from django.dispatch import receiver
 from django.utils import timezone
 
+from agentcc.services.key_metadata import (
+    KEY_BILLING_METADATA,
+    PLATFORM_FUNDED_BILLING,
+)
 from agentcc.services.key_metadata import (
     RL_SESSION_METERING_PURPOSE as METERING_PURPOSE,
 )
@@ -45,6 +52,13 @@ _REVOKE_BATCH = 100
 _REVOKE_SECONDS = 60
 # Settle attempts: the first after the delay, the last after twice the delay.
 _LAST_ATTEMPT = 2
+# Bounded expiry for session metering keys (within the gateway's 24h platform_sandbox cap).
+_MAX_METERING_KEY_TTL_SECONDS = 23 * 3600
+_METERING_KEY_TTL_BUFFER_SECONDS = 3600
+_GATEWAY_PROBE_TIMEOUT = httpx.Timeout(connect=2.0, read=5.0, write=2.0, pool=2.0)
+# Grace window before unattached metering keys are treated as orphaned by the sweep.
+_ORPHAN_KEY_GRACE_SECONDS = 120
+_KEY_GONE_CODES = frozenset({"key_not_held_tombstoned"})
 
 
 # --- which organization meters ------------------------------------------------------------
@@ -86,17 +100,85 @@ def _host(url: str) -> str:
         return ""
 
 
+def _sandbox_gateway_url() -> str:
+    return str(os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL") or "").strip()
+
+
+def _public_gateway_url() -> str:
+    return str(
+        os.environ.get("AGENTCC_GATEWAY_PUBLIC_URL")
+        or getattr(settings, "AGENTCC_GATEWAY_PUBLIC_URL", "")
+        or ""
+    ).strip()
+
+
+def _models_probe_url(sandbox_url: str) -> str:
+    base = sandbox_url.strip().rstrip("/")
+    if not base:
+        return ""
+    try:
+        parsed = urlsplit(base)
+    except ValueError:
+        return ""
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return ""
+    if parsed.path.rstrip("/").endswith("/v1"):
+        return f"{base}/models"
+    return f"{base}/v1/models"
+
+
+def _sandbox_gateway_recognizes_key(sandbox_url: str, raw_key: str) -> bool:
+    """Confirm that ``sandbox_url`` authenticates ``raw_key`` on ``GET /v1/models``."""
+    probe_url = _models_probe_url(sandbox_url)
+    if not probe_url or not raw_key:
+        return False
+    try:
+        response = httpx.get(
+            probe_url,
+            headers={"Authorization": f"Bearer {raw_key}"},
+            timeout=_GATEWAY_PROBE_TIMEOUT,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "rl_metering_gateway_probe_failed",
+            sandbox_host=_host(sandbox_url),
+            error_class=type(exc).__name__,
+        )
+        return False
+    return response.status_code == 200
+
+
 def gateways_match() -> bool:
-    """Whether the gateway the sandbox calls is the one the control plane mints keys on. A
-    key minted on another gateway would not authenticate there, so when both URLs are set and
-    their hosts differ, the session keeps the shared platform key."""
+    """Whether the sandbox URL host matches the configured internal or public
+    host of this deployment's gateway without requiring a live key probe."""
     from agentcc.services import gateway_client
 
-    sandbox_url = str(os.environ.get("ALK_HOSTED_AGENTCC_BASE_URL") or "").strip()
+    sandbox_url = _sandbox_gateway_url()
     admin_url = str(gateway_client.AGENTCC_GATEWAY_INTERNAL_URL or "").strip()
     if not (sandbox_url and admin_url):
         return True
-    return _host(sandbox_url) == _host(admin_url)
+    sandbox_host = _host(sandbox_url)
+    if not sandbox_host:
+        return False
+    if sandbox_host == _host(admin_url):
+        return True
+    public_url = _public_gateway_url()
+    return bool(public_url and sandbox_host == _host(public_url))
+
+
+def _metering_key_expires_at() -> datetime:
+    """Bounded expiry for a session metering key within the gateway's 24h limit."""
+    from simulate.services.rl_sessions import _session_ttl_seconds
+
+    ttl = max(
+        60,
+        min(
+            int(_session_ttl_seconds()) + _METERING_KEY_TTL_BUFFER_SECONDS,
+            _MAX_METERING_KEY_TTL_SECONDS,
+        ),
+    )
+    return timezone.now() + timedelta(seconds=ttl)
 
 
 def session_models(simulator_env: Mapping[str, str]) -> list[str]:
@@ -137,8 +219,6 @@ def bind_session_key(
         )
         return simulator_env
 
-    if not gateways_match():
-        return fallback("gateway_url_mismatch")
     try:
         org = platform_org()
     except Exception as exc:  # noqa: BLE001 - non-DB tests or transient DB lookup failures fall back safely
@@ -148,19 +228,36 @@ def bind_session_key(
     if str(org.id) == str(session.organization_id):
         # The platform training on itself: its own key would be billed to itself.
         return fallback("platform_org_session")
+    needs_gateway_probe = not gateways_match()
+    sandbox_url = _sandbox_gateway_url()
+    if needs_gateway_probe and not _models_probe_url(sandbox_url):
+        return fallback("gateway_url_mismatch")
     try:
         api_key, raw_key = provision_key(
             name=f"rl-session-{session.id}",
-            owner="rl_session_metering",
+            owner=METERING_PURPOSE,
             models=session_models(simulator_env),
-            metadata={"purpose": METERING_PURPOSE, "rl_session_id": str(session.id)},
+            metadata={
+                "purpose": METERING_PURPOSE,
+                "rl_session_id": str(session.id),
+                "ephemeral": "true",
+            },
             organization=org,
+            expires_at=_metering_key_expires_at(),
+            service_user_id=f"rl-session:{session.id}",
+            server_metadata={KEY_BILLING_METADATA: PLATFORM_FUNDED_BILLING},
+            key_type="platform_sandbox",
         )
     except Exception as exc:  # noqa: BLE001 - gateway outage falls back to shared key without breaking boot
         return fallback("mint_failed", error_class=type(exc).__name__)
     if not raw_key:
         _revoke(api_key)
         return fallback("mint_returned_no_key")
+    if needs_gateway_probe and not _sandbox_gateway_recognizes_key(
+        sandbox_url, raw_key
+    ):
+        _revoke(api_key)
+        return fallback("gateway_url_mismatch")
     # A boot retried after its sandbox was deleted binds a new key in place of the one that
     # sandbox held, which is revoked. Compare-and-set: of two boots racing, one key is bound.
     previous = (
@@ -191,28 +288,39 @@ def bind_session_key(
     }
 
 
+def _revoke_gateway_key_id(gateway_key_id: str) -> bool:
+    """Revoke ``gateway_key_id`` directly on the gateway."""
+    from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+
+    try:
+        get_gateway_client().revoke_key(gateway_key_id)
+    except GatewayClientError as exc:
+        status_code = getattr(exc, "status_code", None)
+        error_code = getattr(exc, "error_code", None)
+        if status_code == 404 or (status_code == 503 and error_code in _KEY_GONE_CODES):
+            return True
+        logger.warning(
+            "rl_metering_key_revoke_failed",
+            metering_key_id=gateway_key_id,
+            error_class=type(exc).__name__,
+        )
+        return False
+    except Exception as exc:  # noqa: BLE001 - retry failed revokes on subsequent sweep
+        logger.warning(
+            "rl_metering_key_revoke_failed",
+            metering_key_id=gateway_key_id,
+            error_class=type(exc).__name__,
+        )
+        return False
+    return True
+
+
 def _revoke(api_key) -> bool:
     """Revoke on the gateway, then mark the row revoked. A gateway failure leaves the row
     active, so the next sweep tries again."""
     from agentcc.models import AgentccAPIKey
-    from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 
-    try:
-        get_gateway_client().revoke_key(api_key.gateway_key_id)
-    except GatewayClientError as exc:
-        if getattr(exc, "status_code", None) != 404:
-            logger.warning(
-                "rl_metering_key_revoke_failed",
-                metering_key_id=api_key.gateway_key_id,
-                error_class=type(exc).__name__,
-            )
-            return False
-    except Exception as exc:  # noqa: BLE001 - retry failed revokes on subsequent sweep
-        logger.warning(
-            "rl_metering_key_revoke_failed",
-            metering_key_id=api_key.gateway_key_id,
-            error_class=type(exc).__name__,
-        )
+    if not _revoke_gateway_key_id(api_key.gateway_key_id):
         return False
     AgentccAPIKey.no_workspace_objects.filter(id=api_key.id).update(
         status=AgentccAPIKey.REVOKED, updated_at=timezone.now()
@@ -244,8 +352,8 @@ def revoke_session_key(session_id) -> bool:
 
 
 def revoke_ended_session_keys(terminal_states) -> tuple[int, int]:
-    """The sweep's part: revoke every ended session's key still live. Returns how many were
-    revoked and how many failed (tried again next sweep).
+    """The sweep's part: revoke every ended or orphaned session's key still live.
+    Returns how many were revoked and how many failed (tried again next sweep).
 
     Read from the live metering keys, which revoking empties, never from every ended session
     ever. A failed revoke goes to the back of the queue, so keys that keep failing never hold
@@ -253,6 +361,7 @@ def revoke_ended_session_keys(terminal_states) -> tuple[int, int]:
     """
     from agentcc.models import AgentccAPIKey
 
+    now = timezone.now()
     live = AgentccAPIKey.no_workspace_objects.filter(
         status=AgentccAPIKey.ACTIVE, metadata__purpose=METERING_PURPOSE
     )
@@ -260,11 +369,24 @@ def revoke_ended_session_keys(terminal_states) -> tuple[int, int]:
         state__in=terminal_states,
         metering_gateway_key_id__in=live.values("gateway_key_id"),
     ).values("metering_gateway_key_id")
+    active_sessions = (
+        RlSession.no_workspace_objects.exclude(state__in=terminal_states)
+        .exclude(metering_gateway_key_id="")
+        .values("metering_gateway_key_id")
+    )
+    due = live.filter(
+        Q(gateway_key_id__in=ended)
+        | (
+            (
+                Q(expires_at__lte=now)
+                | Q(created_at__lte=now - timedelta(seconds=_ORPHAN_KEY_GRACE_SECONDS))
+            )
+            & ~Q(gateway_key_id__in=active_sessions)
+        )
+    )
     revoked = failed = 0
     deadline = time.monotonic() + _REVOKE_SECONDS
-    for key in live.filter(gateway_key_id__in=ended).order_by("updated_at")[
-        :_REVOKE_BATCH
-    ]:
+    for key in due.order_by("updated_at")[:_REVOKE_BATCH]:
         if time.monotonic() >= deadline:
             break
         if _revoke(key):
@@ -275,6 +397,104 @@ def revoke_ended_session_keys(terminal_states) -> tuple[int, int]:
                 updated_at=timezone.now()
             )
     return revoked, failed
+
+
+def retire_metering_keys(
+    key_ids: Iterable[str],
+    *,
+    session_key_pairs: Iterable[tuple[str, str]] = (),
+    direct_key_ids: Iterable[str] = (),
+) -> tuple[int, int]:
+    """Revoke RL session metering keys collected before an organization is erased.
+
+    Active ``AgentccAPIKey`` rows whose gateway revocation fails are marked
+    expired so the periodic sweep retries them after the erased sessions are gone.
+    """
+    from agentcc.models import AgentccAPIKey
+    from simulate.services import rl_sessions
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
+    unique_key_ids = [kid for kid in dict.fromkeys(key_ids) if kid]
+    revoked = failed = 0
+    handled_db_ids: set[str] = set()
+    now = timezone.now()
+
+    for key in _live_metering_keys(unique_key_ids):
+        handled_db_ids.add(key.gateway_key_id)
+        if _revoke(key):
+            revoked += 1
+        else:
+            failed += 1
+            AgentccAPIKey.no_workspace_objects.filter(id=key.id).update(
+                expires_at=now, updated_at=now
+            )
+
+    for kid in dict.fromkeys(direct_key_ids):
+        if kid and kid not in handled_db_ids:
+            if _revoke_gateway_key_id(kid):
+                revoked += 1
+            else:
+                failed += 1
+
+    seen_sessions: set[str] = set()
+    for sid, kid in session_key_pairs:
+        if not sid or sid in seen_sessions:
+            continue
+        seen_sessions.add(sid)
+        run_id = rl_sessions._rl_gateway_run_id(sid)
+        ephemeral_key_id = kid if kid and kid not in handled_db_ids else None
+        try:
+            revoke_ephemeral_sandbox_key(run_id, key_id=ephemeral_key_id)
+        except Exception:  # noqa: BLE001 - best-effort cleanup after org erasure
+            logger.warning("rl_metering_ephemeral_retire_failed", session_id=sid)
+        rl_sessions._forget_rl_gateway_key_id(sid)
+
+    return revoked, failed
+
+
+@receiver(
+    pre_delete,
+    sender="accounts.Organization",
+    dispatch_uid="simulate_retire_organization_rl_metering_keys",
+)
+def retire_organization_rl_metering_keys(
+    sender: Any, instance: Any, using: str, **kwargs: Any
+) -> None:
+    """Retire active RL session metering keys after an organization erase commits."""
+    org_id = getattr(instance, "pk", None)
+    if not org_id:
+        return
+    from agentcc.models import AgentccAPIKey
+
+    rows = list(
+        RlSession._base_manager.using(using)
+        .filter(organization_id=org_id)
+        .values_list("id", "metering_gateway_key_id")
+    )
+    session_key_pairs = [(str(sid), str(kid or "")) for sid, kid in rows]
+    key_ids = [kid for _, kid in session_key_pairs if kid]
+    direct_key_ids = [
+        str(kid)
+        for kid in AgentccAPIKey._base_manager.using(using)
+        .filter(
+            organization_id=org_id,
+            status=AgentccAPIKey.ACTIVE,
+            metadata__purpose=METERING_PURPOSE,
+        )
+        .values_list("gateway_key_id", flat=True)
+        if kid
+    ]
+    if not key_ids and not session_key_pairs and not direct_key_ids:
+        return
+    transaction.on_commit(
+        lambda: retire_metering_keys(
+            key_ids,
+            session_key_pairs=session_key_pairs,
+            direct_key_ids=direct_key_ids,
+        ),
+        using=using,
+        robust=True,
+    )
 
 
 # --- settling a finished episode ----------------------------------------------------------
@@ -297,9 +517,11 @@ def settle_delay_seconds() -> int:
 def _server_move_count(session: RlSession, explicit: int | None = None) -> int:
     if explicit is not None:
         return max(0, int(explicit))
-    if session.finished_at is not None and session.moves:
+    if not session.moves:
+        return 0
+    if session.finished_at is not None:
         return max(0, len(session.moves) - 1)
-    return 0
+    return len(session.moves)
 
 
 def schedule_settle(session_id, hint: Any, *, billable: bool, attempt: int = 1) -> None:
@@ -410,6 +632,48 @@ def metered_tokens(
     return tokens, request_count
 
 
+def _session_metered_tokens(session: RlSession, key_id: str) -> tuple[int, int]:
+    """Read metered gateway tokens for ``session`` across persistent or ephemeral keys."""
+    from agentcc.models import AgentccAPIKey
+    from simulate.services import rl_sessions
+
+    if not key_id:
+        return 0, 0
+    key_org_id = (
+        AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id=key_id,
+            deleted=False,
+            organization__isnull=False,
+        )
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if key_org_id is not None:
+        return metered_tokens(key_id, organization_id=key_org_id)
+
+    cached_key_id, cached_org_id = rl_sessions._lookup_rl_gateway_key(session.id)
+    candidate_org_ids: list[str] = []
+    if cached_key_id == key_id and cached_org_id:
+        candidate_org_ids.append(cached_org_id)
+    try:
+        org = platform_org()
+    except Exception:  # noqa: BLE001 - safe fallback on platform org lookup failure
+        org = None
+    for raw_org_id in (
+        str(getattr(org, "id", "") or "").strip(),
+        str(session.organization_id or "").strip(),
+    ):
+        if raw_org_id and raw_org_id not in candidate_org_ids:
+            candidate_org_ids.append(raw_org_id)
+    total_tokens = 0
+    total_rows = 0
+    for org_id in candidate_org_ids:
+        org_tokens, org_rows = metered_tokens(key_id, organization_id=org_id)
+        total_tokens += org_tokens
+        total_rows += org_rows
+    return total_tokens, total_rows
+
+
 def settle_episode_usage(
     session_id, hint: Any, *, billable: bool, attempt: int = 1
 ) -> str:
@@ -425,8 +689,12 @@ def settle_episode_usage(
         )
         if session is None or session.metering_settled_at is not None:
             return "settled"
-        key_id = session.metering_gateway_key_id
-        tokens, rows = metered_tokens(key_id)
+        key_id = (
+            session.metering_gateway_key_id
+            or rl_sessions._lookup_rl_gateway_key_id(session.id)
+            or ""
+        )
+        tokens, rows = _session_metered_tokens(session, key_id)
         if not rows and attempt < _LAST_ATTEMPT:
             transaction.on_commit(
                 lambda: schedule_settle(
@@ -468,6 +736,9 @@ def settle_episode_usage(
             charged_amount=amount,
         )
         if record is not None:
+            record["metering_source"] = "gateway_ledger"
+            record["gateway_request_count"] = rows
+            record["gateway_total_tokens"] = tokens
             transaction.on_commit(
                 lambda: rl_sessions._emit_usage_event(session=session, record=record)
             )

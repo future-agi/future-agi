@@ -4949,6 +4949,14 @@ def _bind_rl_ephemeral_gateway_key(
     _remember_rl_gateway_key_id(
         session.id, ephemeral.key_id, organization_id=key_org_id
     )
+    if getattr(session, "id", None) and not getattr(
+        session, "metering_gateway_key_id", ""
+    ):
+        updated = RlSession.no_workspace_objects.filter(
+            id=session.id, metering_gateway_key_id=""
+        ).update(metering_gateway_key_id=ephemeral.key_id)
+        if updated:
+            session.metering_gateway_key_id = ephemeral.key_id
     return ephemeral.key_id
 
 
@@ -5220,7 +5228,10 @@ def _charge_finished_episode(
     only a hint. Any other session is charged the sandbox's record with server floor guards."""
     if server_platform_failure:
         return
-    if not getattr(session, "metering_gateway_key_id", ""):
+    if not (
+        getattr(session, "metering_gateway_key_id", "")
+        or _lookup_rl_gateway_key_id(session.id)
+    ):
         _emit_episode_usage(
             session,
             record,
@@ -5277,7 +5288,11 @@ def emit_interrupted_usage(session: RlSession) -> None:
         return
     grading = session.grading or {}
     prior_move_count = len(session.moves or [])
-    key_id = str(getattr(session, "metering_gateway_key_id", "") or "")
+    key_id = (
+        str(getattr(session, "metering_gateway_key_id", "") or "")
+        or _lookup_rl_gateway_key_id(session.id)
+        or ""
+    )
     if key_id:
         has_activity = bool(grading.get("customer_spoke") or prior_move_count > 0)
         _charge_finished_episode(

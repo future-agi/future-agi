@@ -337,6 +337,8 @@ def test_without_a_platform_key_the_episode_is_charged_as_today(
     cause,
     django_capture_on_commit_callbacks,
 ):
+    import httpx
+
     from accounts.models import Organization
 
     settings.RL_METERING_PLATFORM_ORG_ID = ""
@@ -346,11 +348,22 @@ def test_without_a_platform_key_the_episode_is_charged_as_today(
         monkeypatch.setenv(
             "ALK_HOSTED_AGENTCC_BASE_URL", "https://gateway.other.example"
         )
+        monkeypatch.setattr(
+            httpx,
+            "get",
+            lambda *_a, **_kw: httpx.Response(401, json={"error": {"code": "invalid"}}),
+        )
     session = _session(lock)
     env = {"AGENTCC_API_KEY": "shared", "ALK_CLAUDE_GATEWAY_API_KEY": "shared"}
     assert rl_gateway_metering.bind_session_key(session, env) == env
     session.refresh_from_db()
-    assert session.metering_gateway_key_id == "" and gateway.created == []
+    assert session.metering_gateway_key_id == ""
+    assert len(gateway.revoked) == len(gateway.created)
+    if cause == "no_platform_org":
+        assert gateway.created == []
+    assert not AgentccAPIKey.no_workspace_objects.filter(
+        status=AgentccAPIKey.ACTIVE
+    ).exists()
 
     with django_capture_on_commit_callbacks(execute=True):
         _finished(session, _record(150))
