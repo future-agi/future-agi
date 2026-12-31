@@ -397,7 +397,7 @@ from model_hub.utils.remote_address import config_for_reader
 from model_hub.utils.SQL_queries import SQLQueryHandler
 from model_hub.utils.synthetic_task_manager import SyntheticTaskManager
 from model_hub.utils.utils import contains_sql, get_diff
-from model_hub.utils.workspace_scope import request_organization
+from model_hub.utils.workspace_scope import request_organization, workspace_filter
 from model_hub.views.eval_runner import EvaluationRunner
 from model_hub.views.run_prompt import PROVIDERS_WITH_JSON
 from model_hub.views.utils.dataset_limit import (
@@ -6807,12 +6807,18 @@ class UpdateColumnNameView(APIView):
                         ) or run_prompt_config.get("prompt_id")
 
                 if prompt_template is not None or prompt_template_id is not None:
-                    prompt_versions = PromptVersion.objects.filter(
+                    prompt_versions = PromptVersion.no_workspace_objects.filter(
+                        workspace_filter(
+                            dataset.workspace,
+                            field_name="original_template__workspace",
+                        ),
                         **(
                             {"original_template": prompt_template}
                             if prompt_template is not None
                             else {"original_template_id": prompt_template_id}
                         ),
+                        original_template__organization=dataset.organization,
+                        original_template__deleted=False,
                         deleted=False,
                     )
 
@@ -7948,9 +7954,8 @@ class UpdateColumnTypeView(APIView):
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     if cell.value is None or not str(cell.value).strip():
                         continue
-                    if (
-                        re.match(url_pattern, cell.value)
-                        or re.match(base64_pattern, cell.value)
+                    if re.match(url_pattern, cell.value) or re.match(
+                        base64_pattern, cell.value
                     ):
                         valid_conversion_samples[cell.value] = "Valid image URL/base64"
                     else:
@@ -8263,14 +8268,12 @@ class DatatypeConverter:
 
     @staticmethod
     def _is_blank_cell_value(value):
-        """Return whether a cell contains an unfilled value."""
-        return value is None or (
-            isinstance(value, str) and not value.strip()
-        )
+        """Return whether a cell contains a blank or whitespace-only value."""
+        return value is None or (isinstance(value, str) and not value.strip())
 
     @staticmethod
     def _preserve_blank_cell_value(value):
-        """Keep the database's two blank representations unchanged."""
+        """Preserve ``None`` and normalize empty or whitespace strings to ``""``."""
         return None if value is None else ""
 
     def _convert_cell_to_text(self, cell):
@@ -8408,6 +8411,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_image(self, cell):
         """Convert to image - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8441,6 +8446,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_images(self, cell):
         """Convert to images (multiple) - uploads each image to S3 and stores as JSON array"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8483,6 +8490,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_document(self, cell):
         """Convert to document - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if self._is_default_empty_value(cell.value, self.new_data_type):
             return None, {}
 
@@ -8502,6 +8511,8 @@ class DatatypeConverter:
 
     def _convert_cell_to_audio(self, cell):
         """Convert to audio - uploads to S3"""
+        if isinstance(cell.value, str) and cell.value and not cell.value.strip():
+            return self._preserve_blank_cell_value(cell.value), {}
         if not cell.value:
             return None, {}
 

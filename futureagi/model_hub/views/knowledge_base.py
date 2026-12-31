@@ -53,7 +53,9 @@ class KnowledgeBaseView(CreateKnowledgeBaseView):
         try:
             return not KnowledgeBaseFile.objects.filter(
                 _request_workspace_filter(request),
-                id__in=kb_ids, organization=organization, deleted=False
+                id__in=kb_ids,
+                organization=organization,
+                deleted=False,
             ).exists()
         except (TypeError, ValueError, ValidationError):
             return False

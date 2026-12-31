@@ -152,29 +152,26 @@ class TestDatatypeConverter(APITestCase):
                 assert result.status == CellStatus.ERROR.value
                 assert expected_error in result.error_message
 
-    @pytest.mark.parametrize("value", ["", "   ", None])
-    @pytest.mark.parametrize(
-        "target_type",
-        [
+    def test_blank_cells_are_preserved_without_conversion_errors(self):
+        target_types = [
             DataTypeChoices.BOOLEAN.value,
             DataTypeChoices.INTEGER.value,
             DataTypeChoices.FLOAT.value,
             DataTypeChoices.DATETIME.value,
             DataTypeChoices.ARRAY.value,
             DataTypeChoices.JSON.value,
-        ],
-    )
-    def test_blank_cells_are_preserved_without_conversion_errors(
-        self, target_type, value
-    ):
-        converter = DatatypeConverter(target_type)
-        cell = self._create_cell(value)
+        ]
+        for target_type in target_types:
+            for value in ("", "   ", None):
+                with self.subTest(target_type=target_type, value=value):
+                    converter = DatatypeConverter(target_type)
+                    cell = self._create_cell(value)
 
-        result = converter._convert_single_cell(cell)
+                    result = converter._convert_single_cell(cell)
 
-        assert result.success is True
-        assert result.status == CellStatus.PASS.value
-        assert result.new_value == (None if value is None else "")
+                    assert result.success is True
+                    assert result.status == CellStatus.PASS.value
+                    assert result.new_value == (None if value is None else "")
 
     # ============= INTEGER CONVERSION TESTS =============
 
