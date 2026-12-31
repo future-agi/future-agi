@@ -2,9 +2,11 @@ import { test, expect as baseExpect, signInThroughPage } from '../../lib/page-si
 import { columnId, deleteDataset, readDataset, seedDataset } from '../../lib/dataset-seed';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// model_hub/urls.py; DatasetListQuerySerializer and DatasetAddEmptyRowsRequestSerializer.
+// model_hub/urls.py; DatasetListQuerySerializer, DatasetAddEmptyRowsRequestSerializer and
+// DatasetAddRowsRequestSerializer.
 const LIST = '/model-hub/develops/get-datasets/';
 const addEmptyRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_empty_rows/`;
+const addRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_rows/`;
 // EditColumnName.jsx saves with PUT; UploadFileModal.jsx imports with POST.
 const renamePath = (datasetId: string, column: string) =>
   `/model-hub/develops/${datasetId}/update_column_name/${column}/`;
@@ -24,7 +26,7 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
     id: 'DATA-E2E-213', area: 'datasets',
     userGoal: 'Learn what is wrong with a column name or a CSV file before anything is saved, and trust the row numbers when several people add rows at once',
     steps: [
-      'API seed a dataset with three rows, then add empty rows in four requests at the same time',
+      'API seed a dataset with three rows, then add empty and filled rows in four requests at the same time',
       'sign in, click Dataset in the sidebar and open the dataset',
       'rename a column to spaces only, then to a real name',
       'go back to the list, click New dataset and choose Upload a file',
@@ -63,8 +65,11 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
 
   try {
     await test.step('backend check 1: overlapping appends never share a row number', async () => {
-      const answers = await Promise.all(Array.from({ length: REQUESTS }, () =>
-        actor.api.request('post', addEmptyRowsPath(datasetId), { data: { num_rows: ROWS_PER_REQUEST } })));
+      const filledRows = Array.from({ length: ROWS_PER_REQUEST }, (_, index) =>
+        ({ cells: [{ column_name: 'question', value: `added ${index} ${suffix}` }] }));
+      const answers = await Promise.all(Array.from({ length: REQUESTS }, (_, index) => index % 2
+        ? actor.api.request('post', addRowsPath(datasetId), { data: { rows: filledRows } })
+        : actor.api.request('post', addEmptyRowsPath(datasetId), { data: { num_rows: ROWS_PER_REQUEST } })));
       expect(answers.map((answer) => answer.status)).toEqual(Array(REQUESTS).fill(200));
       const stored = await probe.pg<{ order: number }>(
         'SELECT "order" FROM model_hub_row WHERE dataset_id = $1 AND NOT deleted ORDER BY "order"', [datasetId]);

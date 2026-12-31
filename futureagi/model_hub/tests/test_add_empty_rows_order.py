@@ -1,4 +1,4 @@
-"""Empty row appends must derive the next order from MAX(order), not created_at."""
+"""Row appends must derive the next order from MAX(order), one append at a time."""
 
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -146,17 +146,32 @@ def test_add_empty_rows_handles_empty_dataset_and_zero_order(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_add_empty_rows_waits_for_another_append_to_the_same_dataset(
-    auth_client, user, workspace, monkeypatch
+@pytest.mark.parametrize(
+    ("endpoint", "payload"),
+    [
+        ("add_empty_rows", {"num_rows": 2}),
+        (
+            "add_rows",
+            {
+                "rows": [
+                    {"cells": [{"column_name": "prompt", "value": "first"}]},
+                    {"cells": [{"column_name": "prompt", "value": "second"}]},
+                ]
+            },
+        ),
+    ],
+)
+def test_appends_wait_for_another_append_to_the_same_dataset(
+    auth_client, user, workspace, monkeypatch, endpoint, payload
 ):
     dataset = _create_dataset(user, workspace, monkeypatch, name="Concurrent appends")
     Row.objects.create(dataset=dataset, order=0)
-    url = f"/model-hub/develops/{dataset.pk}/add_empty_rows/"
+    url = f"/model-hub/develops/{dataset.pk}/{endpoint}/"
 
     def add_two_rows():
         close_old_connections()
         try:
-            return auth_client.post(url, {"num_rows": 2}, format="json").status_code
+            return auth_client.post(url, payload, format="json").status_code
         finally:
             connections.close_all()
 

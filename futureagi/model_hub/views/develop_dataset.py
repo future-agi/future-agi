@@ -6562,6 +6562,10 @@ class AddDataRowsView(APIView):
             batch_size = self._BULK_BATCH_SIZE
             # A failed batch must not leave earlier rows behind for a retry.
             with transaction.atomic():
+                dataset = get_object_or_404(
+                    Dataset.objects.select_for_update(of=("self",), no_key=True),
+                    id=dataset_id,
+                )
                 # Re-check inside the transaction in case a timed-out first
                 # attempt committed concurrently with this retry.
                 if provided_ids:
