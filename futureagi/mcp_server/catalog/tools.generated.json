@@ -4651,7 +4651,7 @@
     },
     {
       "name": "get_trace",
-      "description": "Open one trace and see what happened, step by step: every span with its parent, type, status, error message, start in ms after the trace began, latency, model, tokens, cost, eval results and the start and end of its input and output. summary has the totals and failed_span_ids, issues the linked Error Feed issues. Read the full prompt, answer and attributes of a step with get_span.",
+      "description": "Open one trace and see what happened, step by step: every span with its parent, type, status, error message, start in ms after the trace began, latency, model, tokens, cost, eval results and the start and end of its input and output. summary has the totals and failed_span_ids, issues the linked Error Feed issues. attribute_names are facts your app recorded on the first span. Read their values, and the full prompt and answer of a step, with get_span.",
       "group": "observability",
       "inputSchema": {
         "type": "object",
@@ -5020,7 +5020,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "session_id from list_sessions or search_traces, or the session name that your own app sent. For a name with a dot or a slash use the session_id."
+            "description": "session_id from list_sessions or search_traces, or the session name that your own app sent. For a name with a slash use the session_id."
           },
           "page_number": {
             "type": "integer",

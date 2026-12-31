@@ -11,6 +11,7 @@ of the web app and the SDKs do not pass through this module.
 
 import difflib
 import json
+import re
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -100,6 +101,11 @@ _FAILING_COLUMNS = {
 _STATUSES = ("OK", "ERROR", "UNSET")
 _VALUE_OPS = frozenset({"equals", "not_equals", "in", "not_in"})
 _MAX_NAMES = 20
+# Attributes of the instrumentation, not facts that the app itself recorded.
+_STANDARD_ATTRIBUTES = re.compile(
+    r"(input|output|llm|gen_ai|fi|openinference|embedding|retrieval|reranker"
+    r"|metadata|telemetry|service|raw)\b"
+)
 
 
 def _values(config: dict[str, Any]) -> list[Any]:
@@ -717,6 +723,11 @@ def _span_row(entry: dict[str, Any], began: Any, limit: int) -> dict[str, Any]:
         own = limit if span.get("parent_span_id") else max(limit, 1000)
         row["input"] = preview(span.get("input"), own)
         row["output"] = preview(span.get("output"), own)
+    if not span.get("parent_span_id"):
+        names = span.get("span_attributes") or {}
+        row["attribute_names"] = [
+            name for name in sorted(names) if not _STANDARD_ATTRIBUTES.match(name)
+        ][: 2 * _MAX_NAMES]
     row["evals"] = _eval_rows(entry.get("eval_scores") or [], min(limit, 200))
     row["annotations"] = [
         {"name": note.get("label_name"), "value": _score(note.get("value"))}
@@ -733,7 +744,8 @@ def _bytes(value: Any) -> int:
 def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
     """One trace as a flat list of its spans, parents first, with short texts.
 
-    The full text, attributes and events of a span are in get_span.
+    The full text, attributes and events of a span are in get_span. Apps record their
+    own facts on the first span, so its attributes are named here.
     """
     entries = list(_walk(result.get("observation_spans") or []))
     spans = [entry.get("observation_span") or {} for entry in entries]

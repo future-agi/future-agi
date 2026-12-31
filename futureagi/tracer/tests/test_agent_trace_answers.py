@@ -647,7 +647,11 @@ def test_get_trace_is_a_short_list_of_steps_and_the_web_app_gets_all(
     assert len(trace["spans"]) == 40
     root = trace["spans"][0]
     assert root["input"] == QUESTION
+    # The values are in get_span; the names tell that there is something to read.
     assert "span_attributes" not in root
+    assert {"agent.config", "customer.tier"} < set(root["attribute_names"])
+    assert "input.value" not in root["attribute_names"]
+    assert not any("attribute_names" in row for row in trace["spans"][1:])
     assert "characters left out" in json.dumps(trace["spans"][1], ensure_ascii=False)
 
     web = auth_client.get(f"/tracer/trace/{stored['failed']}/").json()["result"]
