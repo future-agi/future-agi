@@ -327,7 +327,7 @@ services:
   postgres-schema-bootstrap:
     <<: &backend-bootstrap
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
       # x-release-please-end
       working_dir: /app/backend
       restart: "no"
@@ -469,7 +469,7 @@ services:
 
   frontend:
     # x-release-please-start-version
-    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.2}
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.3}
     # x-release-please-end
     # Every interface while the bind is unset; the installer and deploy/setup.sh
     # write 127.0.0.1 for a new install.
@@ -509,7 +509,7 @@ services:
 
   backend:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
     # x-release-please-end
     ports:
       - "${BACKEND_PORT:-8000}:80"
@@ -567,7 +567,7 @@ services:
 
   worker:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
     # x-release-please-end
     env_file:
       - path: .env
@@ -605,7 +605,7 @@ services:
   worker-default:
     <<: &queue-worker
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.3}
       # x-release-please-end
       profiles: ["workers", "all", "full"]
       env_file:
@@ -726,7 +726,7 @@ services:
     # instead of requiring the var — avoids breaking every compose command when
     # SIMULATION_RUNNER_VERSION is unset.
     # x-release-please-start-version
-    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.68.2}
+    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.68.3}
     # x-release-please-end
     environment:
       <<: *backend-env
@@ -791,7 +791,7 @@ services:
   # the shipped example via AGENTCC_CONFIG_PATH).
   agentcc-gateway:
     # x-release-please-start-version
-    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.2}
+    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.3}
     # x-release-please-end
     # As FI_UI_BIND on the frontend above.
     ports:
@@ -840,7 +840,7 @@ services:
 
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.68.2}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.3}
     # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
@@ -918,7 +918,7 @@ services:
   # must list both networks: [default, executor].
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.2}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.3}
     # x-release-please-end
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
