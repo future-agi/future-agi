@@ -7554,6 +7554,11 @@ def eval_usage_snapshot_lists_by_source(snapshot) -> bool:
 # deploy, so a payload without this value is a cache miss.
 EVAL_USAGE_RANGE_END = "exclusive"
 
+# ClickHouse timestamps are normalized to UTC-aware datetimes before they are
+# serialized. Keep this in the snapshot identity so rows computed before the
+# explicit offset was added cannot be served after deployment.
+EVAL_USAGE_TIMESTAMP_FORMAT = "utc-offset-v1"
+
 
 def eval_usage_snapshot_is_servable(snapshot) -> bool:
     """Whether a cached Usage payload was computed under the current rules."""
@@ -7779,6 +7784,9 @@ class EvalUsageStatsView(APIView):
                 # threshold: a snapshot computed under another one, or before
                 # scores were judged, is never served.
                 "pass_threshold": pass_threshold,
+                # Invalidate snapshots serialized without an explicit UTC
+                # offset on usage log timestamps.
+                "timestamp_format": EVAL_USAGE_TIMESTAMP_FORMAT,
                 # Which logs are listed depends on the projects the caller may
                 # read and, for older logs, on the projects running this eval:
                 # a snapshot computed for another scope is never served.
