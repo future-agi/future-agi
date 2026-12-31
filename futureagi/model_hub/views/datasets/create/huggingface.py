@@ -342,9 +342,7 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             # A supplied row count does not need the lookup.
                             return dataset_info
                         rows_in_dataset = (
-                            int(num_rows)
-                            if num_rows
-                            else int(dataset_info["num_rows"])
+                            int(num_rows) if num_rows else int(dataset_info["num_rows"])
                         )
                     if log_and_deduct_cost_for_resource_request is not None:
                         call_log_row = log_and_deduct_cost_for_resource_request(
