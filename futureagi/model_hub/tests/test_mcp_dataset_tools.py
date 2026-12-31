@@ -985,3 +985,32 @@ def test_the_edit_form_still_removes_tools_it_leaves_out(auth_client, world, pro
 
     assert response.status_code == 200, response.data
     assert RunPrompter.objects.get(id=prompt.saved.id).tools.count() == 0
+
+
+def test_a_page_that_was_cut_points_to_a_smaller_page(call, world):
+    """Following the next page would skip the rows that did not fit."""
+    columns = [_column(world.dataset, f"answer {index}") for index in range(12)]
+    rows = Row.objects.bulk_create(
+        [Row(dataset=world.dataset, order=order) for order in range(3, 103)]
+    )
+    Cell.objects.bulk_create(
+        [
+            Cell(
+                dataset=world.dataset,
+                column=column,
+                row=row,
+                value="refund " * 12,
+                status=CellStatus.PASS.value,
+            )
+            for row in rows
+            for column in columns
+        ]
+    )
+
+    answer = call("get_dataset", dataset_id=world.id, page_size=100).data
+
+    kept = len(answer["table"])
+    assert kept < 100
+    assert answer["_mcp"]["retry_arguments"]["page_size"] == kept
+    assert "next_page_index" not in answer["metadata"]
+    assert answer["metadata"]["has_more"] is True

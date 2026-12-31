@@ -254,6 +254,15 @@ def test_an_offset_stays_in_the_smaller_page():
             {"metadata": {"has_more": True, "next_page_index": 1}},
             {"metadata": {"has_more": True}},
         ),
+        # What get_dataset sends: its metadata holds a list too.
+        (
+            {"metadata": {"error_messages": [], "next_page_index": 1}},
+            {"metadata": {"error_messages": [], "has_more": True}},
+        ),
+        (
+            {"metadata": {"error_messages": [], "has_more": True, "next": 1}},
+            {"metadata": {"error_messages": [], "has_more": True}},
+        ),
         ({"next_offset": 100}, {"has_more": True}),
         ({"table_has_more": False, "table_next": None}, {"table_has_more": True}),
         # The page of another list is still right.
@@ -295,3 +304,18 @@ def test_the_advised_page_size_is_one_that_the_tool_takes():
         parameters=["page_size", "column_config_only"],
     )
     assert "retry_arguments" not in columns["_mcp"]
+
+
+def test_a_smaller_page_is_not_the_way_to_the_columns_that_are_missing():
+    answer = shortened_response(
+        {
+            "metadata": {"has_more": True, "next_page_index": 1},
+            "column_config": _page(300, 400),
+            "table": [{"id": 1}],
+        },
+        arguments={"page_size": 1},
+        parameters=["page_size", "current_page_index"],
+    )
+    assert len(answer["column_config"]) < 300
+    assert "retry_arguments" not in answer["_mcp"]
+    assert answer["metadata"] == {"has_more": True, "next_page_index": 1}

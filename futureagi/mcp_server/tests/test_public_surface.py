@@ -321,6 +321,17 @@ def test_search_adds_the_tool_that_gives_the_id():
     )
 
 
+def test_search_returns_every_tool_that_the_query_names():
+    query = {"query": "pause_eval_task resume_eval_task", "limit": 2}
+    found = run_search(Surface(), ALL_NAMES, query)["tools"]
+    assert {tool["name"] for tool in found} == {"pause_eval_task", "resume_eval_task"}
+
+
+def test_the_options_of_the_url_ignore_upper_and_lower_case():
+    assert _ask("READ_ONLY=true") == Surface(read_only=True)
+    assert _ask("TOOLSETS=core") == Surface(frozenset({"core"}))
+
+
 def test_a_found_tool_says_how_to_run_it():
     found = run_search(Surface(), ALL_NAMES, {"query": "delete_datasets", "limit": 1})
     assert found["tools"][0]["name"] == "delete_datasets"

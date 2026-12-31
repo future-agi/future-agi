@@ -209,9 +209,13 @@ def search_tools(
     if query.strip() and matches and count > 1:
         # A match often needs an ID that only a list tool gives, and people do not
         # mention that step. The last place goes to it, unless it is there or listed.
+        # Not when the query names the tool in that place: it was asked for.
+        named = set(re.findall(r"[a-z0-9_]+", query[:MAX_QUERY_CHARS].lower()))
+        last_is_named = len(matches) >= count and matches[count - 1]["name"] in named
         source = _source_of_ids(matches[0], everything)
         if (
             source
+            and not last_is_named
             and source["name"] not in listed
             and source not in matches[: count - 1]
         ):

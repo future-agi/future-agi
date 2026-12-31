@@ -427,14 +427,18 @@ def shortened_response(
     )
     if left_out:
         note["left_out"] = left_out[:20]
-        rows = left_out[0]
+        # The columns of a dataset come whole on every page, so a smaller page or
+        # another one does not bring those that are missing.
+        rows = next(
+            (item for item in left_out if item["path"] != "/column_config"),
+            left_out[0],
+        )
         advice.append(f"{rows['path']} holds {rows['kept']} of {rows['total']} items.")
         size_argument = next(
             (name for name in _PAGE_SIZE_ARGUMENTS if name in parameters), None
         )
         sent = arguments or {}
-        # The columns of a dataset are one list, whatever the page size.
-        paged = size_argument and sent.get("column_config_only") is not True
+        paged = size_argument and rows["path"] != "/column_config"
         if paged and rows["kept"] and rows["path"].count("/") <= 2:
             _drop_next_page(result, rows["path"])
             fits = min(rows["kept"], _largest_page(parameters, size_argument))
@@ -483,9 +487,13 @@ def _drop_next_page(result: dict[str, Any], path: str) -> None:
     for holder in holders:
         beside = [
             value
-            for value in holder.values()
+            for key, value in holder.items()
             if isinstance(value, dict)
-            and not any(isinstance(item, list) for item in value.values())
+            # The metadata of a page can hold a list of its own, such as errors.
+            and (
+                key == "metadata"
+                or not any(isinstance(item, list) for item in value.values())
+            )
         ]
         for value in (holder, *beside):
             had_next = [

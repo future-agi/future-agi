@@ -172,12 +172,14 @@ def surface_from_request(
     A wrong name is an error, not an empty list: a client with a typo would
     otherwise see a server without tools.
     """
-    query = parse_qs(
+    query: dict[str, list[str]] = {}
+    for name, values in parse_qs(
         query_string.decode("latin-1"), keep_blank_values=True, max_num_fields=50
-    )
+    ).items():
+        query.setdefault(name.lower(), []).extend(values)
     sent = {name.lower(): value.decode("latin-1") for name, value in headers}
     for wrong in query:
-        if right := _MISSPELT.get(wrong.lower()):
+        if right := _MISSPELT.get(wrong):
             raise SurfaceError(f"Unknown option {wrong}. Use {right}.")
     for wrong_header, right in _MISSPELT_HEADERS.items():
         if wrong_header in sent:
