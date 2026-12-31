@@ -207,7 +207,11 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await expect(rows.filter({ hasText: 'Sign-up credit' })).toHaveText(`Sign-up credit${SIGNUP_CREDIT}.00`);
     await expect(rows.filter({ hasText: 'Total' })).toHaveText(`Total${PERIOD_TOTAL}.00`);
     // The fixture bills no metered usage, so the split itself is covered by WorkspaceCostSection.test.jsx.
-    await expect(main.getByRole('heading', { name: 'Cost by workspace' })).toBeVisible({ timeout: UI_READY });
+    // Cost by workspace starts collapsed on Billing; expand it to verify its empty-state message.
+    const workspaceCostToggle = main.getByRole('button', { name: /Cost by workspace/i });
+    await expect(workspaceCostToggle).toBeVisible({ timeout: UI_READY });
+    await expect(workspaceCostToggle).toHaveAttribute('aria-expanded', 'false');
+    await workspaceCostToggle.click();
     await expect(main.getByText('No workspace spend yet')).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText(`visa •••• ${TEST_CARD.last4}`)).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText('Default', { exact: true })).toBeVisible();
