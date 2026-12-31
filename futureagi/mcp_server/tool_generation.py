@@ -405,6 +405,9 @@ def _apply_guide(
         if properties.get(field, {}).get("type") != "string" or not values:
             raise ToolGenerationError(f"Cannot list the values of {field!r} in {name}")
         properties[field]["enum"] = list(values)
+        # Often "" for "not sent", which the list would refuse.
+        if properties[field].get("default", values[0]) not in values:
+            del properties[field]["default"]
     for field, text in (words.get("params") or {}).items():
         if not isinstance(text, str) or not text.strip():
             raise ToolGenerationError(f"Empty text for {field!r} in {name}")

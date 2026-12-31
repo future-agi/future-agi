@@ -171,6 +171,15 @@ def test_a_text_is_stored_as_type_count_size_and_hash(last_record):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("end", ["}", ""], ids=["complete", "cut off"])
+def test_a_map_sent_as_json_text_keeps_no_secret(last_record, end):
+    policy = '{"api_key": "sk-canary"' + end
+    row = last_record("create_rl_run", {"name": "run", "policy": policy})
+    assert "canary" not in _stored(row)
+    assert row.request_params["policy"]["type"] == "string"
+
+
+@pytest.mark.django_db
 def test_files_of_an_attempt_are_stored_as_path_size_and_hash(last_record):
     text = f"# {CANARY}\n"
     row = last_record(

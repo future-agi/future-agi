@@ -1,5 +1,6 @@
 """The short default tool list, and the tools that reach everything else."""
 
+import difflib
 import json
 import re
 from pathlib import Path
@@ -201,7 +202,7 @@ def test_the_instructions_are_true_with_and_without_the_search_tools():
         ("toolsets=simulation,epoch", (), Surface(frozenset({"simulation", "epoch"}))),
         ("toolsets=core&toolsets=epoch", (), Surface(frozenset({"core", "epoch"}))),
         ("toolsets=ALL&read_only=true", (), Surface(frozenset({"all"}), True)),
-        ("read_only=", (), Surface()),
+        ("", ((b"x-mcp-read-only", b""),), Surface()),
         ("other=1", ((b"X-MCP-Toolsets", b"all"),), Surface(frozenset({"all"}))),
         # The URL is what a person can see in the client's settings, so it wins.
         (
@@ -216,11 +217,26 @@ def test_the_url_or_a_header_chooses_the_list(url, headers, expected):
 
 
 @pytest.mark.parametrize(
-    "url", ["toolsets=simulatoin", "toolsets=core,nope", "read_only=maybe"]
+    "url",
+    [
+        "toolsets=simulatoin",
+        "toolsets=core,nope",
+        "read_only=maybe",
+        "read_only",
+        "read_only=",
+        "readonly=true",
+        "read-only=true",
+        "toolset=core",
+    ],
 )
 def test_a_typo_is_an_error_and_not_an_empty_list(url):
     with pytest.raises(SurfaceError):
         _ask(url)
+
+
+def test_a_misspelt_header_is_an_error():
+    with pytest.raises(SurfaceError, match="Use X-MCP-Read-Only"):
+        _ask("", ((b"X-MCP-Readonly", b"true"),))
 
 
 def test_toolsets():
@@ -305,6 +321,13 @@ def test_a_group_alone_lists_its_tools():
     assert {tool["group"] for tool in found["tools"]} == {"epoch"}
 
 
+def test_a_large_group_alone_names_all_its_tools():
+    found = run_search(Surface(), ALL_NAMES, {"group": "simulation"})
+    names = {tool["name"] for tool in found["tools"]} | set(found["more"])
+    group = registry.list_by_groups(["simulation"])
+    assert names == {tool.name for tool in group if tool.tier != "hidden"}
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -313,6 +336,9 @@ def test_a_group_alone_lists_its_tools():
         {"query": "x", "limit": "3"},
         {"query": "x", "limit": True},
         {"group": "nope"},
+        {"group": ["epoch"]},
+        {"group": {"name": "epoch"}},
+        {"query": "x", "group": []},
     ],
 )
 def test_wrong_search_arguments_are_errors(arguments):
@@ -323,6 +349,19 @@ def test_wrong_search_arguments_are_errors(arguments):
 def test_nearest_names():
     assert "search_traces" in nearest("search_trace", ALL_NAMES)
     assert nearest("zzzzzzzz", ALL_NAMES) == []
+
+
+def test_a_long_name_is_compared_by_its_start(monkeypatch):
+    compared = []
+    real = difflib.get_close_matches
+
+    def record(word, *args, **kwargs):
+        compared.append(word)
+        return real(word, *args, **kwargs)
+
+    monkeypatch.setattr(difflib, "get_close_matches", record)
+    nearest("list_" * 100_000, ALL_NAMES)
+    assert [len(word) for word in compared] == [100]
 
 
 # --- over the wire ----------------------------------------------------------
@@ -441,6 +480,8 @@ class TestOverTheWire:
             ),
             ({"name": "search_tools"}, "Call it directly"),
             ({"name": "list_dashboards", "arguments": [1]}, "must be an object"),
+            ({"name": "list_dashboards", "arguments": "{'a': 1"}, "must be an object"),
+            ({"name": "list_dashboards", "arguments": "[1]"}, "must be an object"),
             ({"name": "list_dashboards", "page": 2}, "Put page inside arguments"),
         ],
     )
@@ -460,6 +501,31 @@ class TestOverTheWire:
                 "run_read_tool", {"name": "list_dashboards", "arguments": "{}"}
             )
             assert not ran.isError
+            blank = await session.call_tool(
+                "run_read_tool", {"name": "list_dashboards", "arguments": " "}
+            )
+            assert not blank.isError
+
+    async def test_a_hint_names_only_tools_that_the_caller_can_find(
+        self,
+        protocol_client,  # noqa: F811
+    ):
+        hidden = next(t.name for t in registry.list_all() if t.tier == "hidden")
+        async with protocol_client(with_http=True) as (session, http_client):
+            refused = await session.call_tool(f"{hidden}s", {})
+            assert hidden not in _error(refused)["details"]["similar"]
+            answer = await http_client.post(
+                "/mcp?read_only=true",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "create_dashbord", "arguments": {}},
+                },
+                headers={"accept": "application/json, text/event-stream"},
+            )
+            error = answer.json()["result"]["structuredContent"]["error"]
+            assert "create_dashboard" not in error["details"]["similar"]
 
     async def test_an_unknown_tool_gets_the_nearest_names(self, protocol_client):  # noqa: F811
         async with protocol_client() as session:

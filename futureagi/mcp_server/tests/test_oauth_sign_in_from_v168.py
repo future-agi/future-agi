@@ -36,6 +36,7 @@ from mcp_server.oauth_utils import (
 )
 from mcp_server.tests.test_oauth_observability_scope_consent import (
     EVAL_WRITE_TOOLS,
+    OBSERVABILITY_WRITE_TOOLS,
     findable_names,
 )
 from mcp_server.tests.test_oauth_provider import V1_68_GROUPS
@@ -132,6 +133,18 @@ class _SignIn:
     async def eval_write_tools(self) -> set[str]:
         async with _mcp_bearer_session(self.monkeypatch, self.access) as session:
             return await findable_names(session) & EVAL_WRITE_TOOLS
+
+    async def observability_writes(self) -> set[str]:
+        async with _mcp_bearer_session(self.monkeypatch, self.access) as session:
+            return await findable_names(session) & OBSERVABILITY_WRITE_TOOLS
+
+    async def create_alert_rule(self) -> dict:
+        async with _mcp_bearer_session(self.monkeypatch, self.access) as session:
+            result = await session.call_tool(
+                "run_write_tool", {"name": "create_alert_rule", "arguments": {}}
+            )
+            assert result.isError is True, result
+            return result.structuredContent["error"]
 
     async def pause(self, task):
         """Call pause_eval_task on a running task and return the tool's answer."""
@@ -294,6 +307,21 @@ class TestSignInFromV168:
         for _ in range(2):
             await old.refresh()
             await _assert_pauses(old, eval_task)
+
+    @ROUTES
+    async def test_newer_writes_of_the_group_need_a_new_sign_in(
+        self, monkeypatch, user, workspace, route
+    ):
+        old = await _v168_sign_in(
+            monkeypatch, route, user, workspace, ["context", "observability"]
+        )
+
+        for _ in range(2):
+            assert await old.observability_writes() == EVAL_WRITE_TOOLS
+            error = await old.create_alert_rule()
+            assert error["code"] == "FORBIDDEN"
+            assert "Sign in to the MCP server again" in error["message"]
+            await old.refresh()
 
     @pytest.mark.parametrize(
         "extra", [[], ["observability_eval_writes"]], ids=["old list", "new list"]

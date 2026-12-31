@@ -397,7 +397,11 @@ def test_a_refused_object_or_list_is_not_quoted_back():
             Draft7Validator(tool.input_schema).validate(arguments)
         return _argument_error(tool, refused.value)
 
-    assert refusal(text={"note": "my own words"}) == "text failed the type check"
-    assert refusal(text=["my own words"]) == "text failed the type check"
+    wanted = "text failed the type check: it must be of type string; send it as JSON text"
+    assert refusal(text={"note": "my own words"}) == wanted
+    assert refusal(text=["my own words"]) == wanted
+    assert refusal(limit=["my own words"]) == (
+        "limit failed the type check: it must be of type integer"
+    )
     # A short plain value stays in the text: it shows the caller the slip.
     assert refusal(limit=500) == "500 is greater than the maximum of 100"

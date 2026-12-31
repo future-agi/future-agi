@@ -49,7 +49,18 @@ META_GROUP = "context"
 TOOLSETS_HEADER = b"x-mcp-toolsets"
 READ_ONLY_HEADER = b"x-mcp-read-only"
 _TRUE = frozenset({"1", "true", "yes", "on"})
-_FALSE = frozenset({"", "0", "false", "no", "off"})
+_FALSE = frozenset({"0", "false", "no", "off"})
+# Near names of the two options. Ignoring one would open more than was asked for.
+_MISSPELT = {
+    "readonly": "read_only",
+    "read-only": "read_only",
+    "toolset": "toolsets",
+    "tool_sets": "toolsets",
+}
+_MISSPELT_HEADERS = {
+    b"x-mcp-readonly": "X-MCP-Read-Only",
+    b"x-mcp-toolset": "X-MCP-Toolsets",
+}
 
 INSTRUCTIONS = (
     "Future AGI holds this team's LLM traces, errors, evaluations, datasets, "
@@ -148,7 +159,7 @@ def _flag(value: str, name: str) -> bool:
         return True
     if word in _FALSE:
         return False
-    raise SurfaceError(f"{name} must be true or false, not {value!r}.")
+    raise SurfaceError(f"{name} must be true or false, not {value[:100]!r}.")
 
 
 def surface_from_request(
@@ -163,6 +174,12 @@ def surface_from_request(
         query_string.decode("latin-1"), keep_blank_values=True, max_num_fields=50
     )
     sent = {name.lower(): value.decode("latin-1") for name, value in headers}
+    for wrong in query:
+        if right := _MISSPELT.get(wrong.lower()):
+            raise SurfaceError(f"Unknown option {wrong}. Use {right}.")
+    for wrong_header, right in _MISSPELT_HEADERS.items():
+        if wrong_header in sent:
+            raise SurfaceError(f"Unknown header {wrong_header.decode()}. Use {right}.")
     raw = (
         ",".join(query["toolsets"])
         if "toolsets" in query
@@ -178,7 +195,7 @@ def surface_from_request(
     flag = (
         query["read_only"][-1]
         if "read_only" in query
-        else sent.get(READ_ONLY_HEADER, "")
+        else sent.get(READ_ONLY_HEADER, "").strip() or "false"
     )
     return Surface(toolsets=names, read_only=_flag(flag, "read_only"))
 
@@ -313,6 +330,8 @@ def run_search(
     surface: Surface, allowed: Iterable[str], arguments: Mapping[str, Any]
 ) -> dict[str, Any]:
     query, group, limit = (arguments.get(key) for key in ("query", "group", "limit"))
+    if group is not None and not isinstance(group, str):
+        raise SurfaceError("group must be text: one area name.")
     if not query and not group:
         raise SurfaceError("Pass query (the task in plain words) or group.")
     if query is not None and not isinstance(query, str):
@@ -330,4 +349,5 @@ def nearest(name: str, allowed: Iterable[str], count: int = 3) -> list[str]:
     """Tool names close to one that does not exist, for the error text."""
     import difflib
 
-    return difflib.get_close_matches(name, sorted(allowed), n=count, cutoff=0.6)
+    # No tool name is this long, and the time to compare grows with the length.
+    return difflib.get_close_matches(name[:100], sorted(allowed), n=count, cutoff=0.6)

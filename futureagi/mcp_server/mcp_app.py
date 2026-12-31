@@ -54,6 +54,7 @@ from mcp_server.surface import (
     listed_tools,
     nearest,
     run_search,
+    searchable,
     surface_from_request,
 )
 from tfc.constants.levels import Level
@@ -396,7 +397,8 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         return None
 
     oauth_scopes = _parse_oauth_scopes(payload.get("scope"))
-    if payload.get("scope_version") is None:
+    pre_split = payload.get("scope_version") is None
+    if pre_split:
         oauth_scopes = frozenset(widen_pre_split_scopes(oauth_scopes))
     return _bind_context(
         MCPRequestContext(
@@ -404,6 +406,7 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
             organization=organization,
             workspace=workspace,
             oauth_scopes=oauth_scopes,
+            pre_split_scopes=pre_split,
         )
     )
 
@@ -426,7 +429,20 @@ def _parse_oauth_scopes(raw) -> frozenset[str]:
 
 def _tool_in_token_scope(context: MCPRequestContext, tool) -> bool:
     """Whether the caller's OAuth token, if any, was granted the tool's group."""
-    return context.oauth_scopes is None or tool.group in context.oauth_scopes
+    if context.oauth_scopes is None:
+        return True
+    return tool.group in context.oauth_scopes and not _needs_new_sign_in(context, tool)
+
+
+def _needs_new_sign_in(context: MCPRequestContext, tool) -> bool:
+    """Whether the tool joined its group after this token's sign-in was approved."""
+    from mcp_server.oauth_utils import PRE_SPLIT_EVAL_WRITES
+
+    return (
+        context.pre_split_scopes
+        and tool.group == "observability_eval_writes"
+        and tool.name not in PRE_SPLIT_EVAL_WRITES
+    )
 
 
 def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
@@ -522,9 +538,9 @@ def _unwrap_run(runner: str, arguments: dict):
     if isinstance(inner, str):
         # Some clients send nested objects as JSON text.
         try:
-            inner = json.loads(inner)
-        except ValueError:
-            inner = arguments
+            inner = json.loads(inner) if inner.strip() else {}
+        except (ValueError, RecursionError):
+            pass  # Still a text, which is refused below.
     if not isinstance(name, str) or not name.strip():
         problem = "name is required: the tool name that search_tools returned."
     elif name in META_TOOLS:
@@ -548,7 +564,8 @@ def _without_client_argument(arguments: dict, input_schema: dict) -> dict:
 
 async def _tool_not_found(context: MCPRequestContext, name: str) -> CallToolResult:
     _, enabled_names = await sync_to_async(_enabled_tools_for_context)(context)
-    close = nearest(name, enabled_names)
+    offered = searchable(_request_surface.get(), enabled_names)
+    close = nearest(name, [tool["name"] for tool in offered])
     hint = f" Did you mean {', '.join(close)}?" if close else ""
     return _error_result(
         f"Tool not found: {name[:100]}.{hint} Use search_tools to find a tool.",
@@ -640,8 +657,14 @@ async def call_generated_tool(name: str, arguments: dict):
         )
     # Refuse out-of-scope tools before any bookkeeping, rate limiting or dispatch.
     if not _tool_in_token_scope(context, tool):
+        message = f"Tool is outside the token's granted scopes: {name}"
+        if _needs_new_sign_in(context, tool):
+            message += (
+                ". This sign-in is older than the tool. Sign in to the MCP server "
+                "again to approve it."
+            )
         return _error_result(
-            f"Tool is outside the token's granted scopes: {name}",
+            message,
             code="FORBIDDEN",
             data={"required_scope": tool.group},
         )

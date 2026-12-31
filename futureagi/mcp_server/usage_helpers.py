@@ -816,11 +816,11 @@ def _keep_no_texts(tool_name: str, params: object) -> tuple[object, bool]:
             try:
                 decoded = json.loads(value)
             except (ValueError, RecursionError):
-                return value if readable is None else summarize(value)
+                return summarize(value)
             before, replaced = replaced, False
             visit(decoded, name, readable)
             holds_text, replaced = replaced, before
-            if holds_text:
+            if holds_text or redact_params(decoded) != decoded:
                 return summarize(value)
         return value
 

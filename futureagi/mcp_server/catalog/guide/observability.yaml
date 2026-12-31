@@ -191,6 +191,7 @@ list_trace_properties:
     cursor: 'next_cursor of the previous answer, with the other inputs unchanged.'
   drop: [page, workflow, exclude_custom_attributes, agent_definition_id, context, level, role, dashboard_query]
   require: [cursor_mode, page_size, source]
+  no_default: [cursor_mode, category, source]
   enum:
     source: [traces, spans, sessions]
     category: [custom_attribute, eval_metric, annotation_metric, system_metric]

@@ -1,6 +1,7 @@
 """The work of shortening one answer has limits on time, values and depth."""
 
 import json
+import re
 import time
 from types import SimpleNamespace
 
@@ -206,3 +207,91 @@ def test_an_object_makes_room_and_a_cursor_stays_whole(set_clock):
     assert answer["page"] == data["page"]
     assert answer["usage"].startswith("[left out: ")
     assert answer["_mcp"]["left_out"] == [{"path": "/usage", "kept": 0, "total": 1}]
+
+
+def _page(count=100, size=2000):
+    return [{"id": i, "values": [i] * (size // 4)} for i in range(count)]
+
+
+@pytest.mark.parametrize(
+    "position",
+    [{"cursor": "c1"}, {"page": 5}, {"page_number": 5}, {"current_page_index": 5}],
+)
+def test_a_smaller_page_starts_from_the_first_one(position):
+    answer = shortened_response(
+        {"metadata": {"next_cursor": "c2", "has_more": True}, "table": _page()},
+        arguments={"q": "a", "page_size": 100, **position},
+        parameters=["page_size", "q", *position],
+    )
+    kept = len(answer["table"])
+    assert 0 < kept < 100
+    assert answer["_mcp"]["retry_arguments"] == {"q": "a", "page_size": kept}
+    assert "starts again from the first page" in answer["_mcp"]["message"]
+    assert answer["metadata"] == {"has_more": True}
+
+
+def test_an_offset_stays_in_the_smaller_page():
+    answer = shortened_response(
+        {"rows": _page()},
+        arguments={"offset": 200, "limit": 100},
+        parameters=["offset", "limit"],
+    )
+    assert answer["_mcp"]["retry_arguments"] == {
+        "offset": 200,
+        "limit": len(answer["rows"]),
+    }
+    assert "first page" not in answer["_mcp"]["message"]
+
+
+@pytest.mark.parametrize(
+    ("page", "left"),
+    [
+        (
+            {"metadata": {"has_more": False, "next_page_index": None}},
+            {"metadata": {"has_more": True}},
+        ),
+        (
+            {"metadata": {"has_more": True, "next_page_index": 1}},
+            {"metadata": {"has_more": True}},
+        ),
+        ({"next_offset": 100}, {"has_more": True}),
+        ({"table_has_more": False, "table_next": None}, {"table_has_more": True}),
+        # The page of another list is still right.
+        (
+            {"has_more": False, "other": {"items": [1], "next": "p2"}},
+            {"has_more": True, "other": {"items": [1], "next": "p2"}},
+        ),
+    ],
+)
+def test_no_pointer_to_the_next_page_after_rows_were_cut(page, left):
+    answer = shortened_response(
+        {**page, "table": _page()},
+        arguments={"page_size": 100},
+        parameters=["page_size"],
+    )
+    assert len(answer.pop("table")) < 100
+    answer.pop("_mcp")
+    assert answer == left
+
+
+def test_the_marker_counts_all_the_text_that_is_missing():
+    answer = shortened_response({"rows": [{"t": "x" * 100_000} for _ in range(100)]})
+    text = answer["rows"][0]["t"]
+    missing = int(re.search(r"\[(\d+) characters left out\]", text)[1])
+    assert missing + text.count("x") == 100_000
+
+
+def test_the_advised_page_size_is_one_that_the_tool_takes():
+    data = {"items": [{"id": i, "text": "x" * 200} for i in range(900)]}
+    answer = shortened_response(
+        data, parameters={"page_size": {"type": "integer", "maximum": 100}}
+    )
+    assert len(answer["items"]) > 100
+    assert answer["_mcp"]["retry_arguments"] == {"page_size": 100}
+
+    columns = shortened_response(
+        {"column_config": _page()},
+        arguments={"column_config_only": True},
+        parameters=["page_size", "column_config_only"],
+    )
+    assert "retry_arguments" not in columns["_mcp"]

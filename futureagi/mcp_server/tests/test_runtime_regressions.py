@@ -1847,7 +1847,7 @@ def test_oversized_read_post_is_shortened(user, workspace):
 
 @pytest.mark.django_db
 def test_oversized_read_says_which_rows_had_to_go_and_how_to_read_them(user, workspace):
-    rows = [{"id": i, "text": "x" * 200} for i in range(900)]
+    rows = [{"id": i, "text": "x" * 200, "n": [i] * 300} for i in range(100)]
     with patch.object(executor, "_normalize_response", return_value={"items": rows}):
         result = executor.execute_sync(
             registry.get("list_eval_templates"),
@@ -1855,10 +1855,10 @@ def test_oversized_read_says_which_rows_had_to_go_and_how_to_read_them(user, wor
             MCPRequestContext(user, user.organization, workspace),
         )
     kept = len(result["items"])
-    assert 0 < kept < 900
+    assert 0 < kept < 100
     assert result["items"] == rows[:kept]
     assert result["_mcp"]["left_out"] == [
-        {"path": "/items", "kept": kept, "total": 900}
+        {"path": "/items", "kept": kept, "total": 100}
     ]
     assert result["_mcp"]["retry_arguments"] == {"search": "tone", "page_size": kept}
 

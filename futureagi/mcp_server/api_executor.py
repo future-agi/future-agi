@@ -290,7 +290,14 @@ def _argument_error(tool: GeneratedTool, exc: ValidationError) -> str:
         or redact_params(exc.instance) != exc.instance
     ):
         return str(exc.message)
-    return f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+    message = f"{'.'.join(path) or 'arguments'} failed the {exc.validator} check"
+    if exc.validator == "type":
+        wanted = exc.validator_value
+        wanted = [wanted] if isinstance(wanted, str) else list(wanted)
+        message += f": it must be of type {' or '.join(wanted)}"
+        if "string" in wanted and isinstance(exc.instance, (dict, list)):
+            message += "; send it as JSON text"
+    return message
 
 
 class APIExecutionError(RuntimeError):
@@ -504,6 +511,8 @@ class MCPRequestContext:
     Django request resolves the tenant exactly as the REST API would for it.
     ``oauth_scopes`` is the set of tool groups an OAuth access token was granted;
     ``None`` means the caller did not authenticate with an OAuth token.
+    ``pre_split_scopes`` is ``True`` for a token of a sign-in from before the
+    online evaluation writes had a group of their own.
     ``support_session`` is ``True`` when the caller is acting through a session
     started by support rather than the user's own sign-in.
     """
@@ -513,6 +522,7 @@ class MCPRequestContext:
     workspace: Any
     api_key: Any = None
     oauth_scopes: frozenset[str] | None = None
+    pre_split_scopes: bool = False
     support_session: bool = False
 
 

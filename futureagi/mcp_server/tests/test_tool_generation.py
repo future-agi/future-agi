@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from jsonschema import Draft7Validator
 
+from mcp_server.generated_registry import registry
 from mcp_server.tool_generation import (
     ToolGenerationError,
     _apply_guide,
@@ -548,6 +549,18 @@ def test_guide_takes_a_harmful_default_out_of_the_schema():
         "page_size": {"type": "integer", "default": 30},
     }
     assert mapping["query"] == ["cursor_mode", "page_number", "page_size"]
+
+
+def test_no_tool_shows_a_default_that_it_refuses():
+    wrong = [
+        (tool.name, name)
+        for tool in registry.list_all()
+        for name, node in tool.input_schema["properties"].items()
+        if "enum" in node and node.get("default", node["enum"][0]) not in node["enum"]
+    ]
+    assert wrong == []
+    paging = registry.get("list_trace_properties").input_schema["properties"]
+    assert "default" not in paging["cursor_mode"]
 
 
 def test_guide_refuses_no_default_for_an_unknown_input():

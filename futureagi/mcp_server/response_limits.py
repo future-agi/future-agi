@@ -128,7 +128,17 @@ def bounded_response(data: Any, *, whole_text: bool = False) -> Any:
 # many records as it can.
 _TEXT_STEPS = (2000, 1000, 500, 250)
 _PAGE_SIZE_ARGUMENTS = ("page_size", "limit")
-_NEXT_PAGE_FIELDS = ("next", "next_cursor", "next_arguments")
+_NEXT_PAGE_FIELDS = (
+    "next",
+    "next_cursor",
+    "next_arguments",
+    "next_page_index",
+    "next_offset",
+    "next_page",
+)
+# These hold for one page size only: with another one the server refuses the
+# cursor, and the page number means other rows. An offset stays right.
+_PAGE_POSITION_ARGUMENTS = ("cursor", "page", "page_number", "current_page_index")
 # The end of a conversation or an event log is where it failed.
 _KEEP_THE_END = frozenset(
     {"messages", "transcript", "transcripts", "turns", "events", "chat_history"}
@@ -185,7 +195,8 @@ class _Shortener:
         self.has_lists = True
         self.lists: dict[str, dict[str, Any]] = {}
         self.text: list[str] = []
-        self.data = self._copy(data, None, 0)
+        # Every text step cuts this copy, so that it counts all that is left out.
+        self.source = self.data = self._copy(data, None, 0)
 
     def _check_time(self) -> None:
         if time.monotonic() > self.deadline:
@@ -260,7 +271,7 @@ class _Shortener:
             self.characters += _length(value)
             return value
 
-        self.data = visit(self.data, None)
+        self.data = visit(self.source, None)
 
     def _weigh(self, value: Any) -> int:
         """About the size of ``value``; each object and list is added up once."""
@@ -395,7 +406,7 @@ def shortened_response(
 ) -> Any:
     """``data`` made to fit, with ``_mcp`` saying what is missing and how to get it.
 
-    ``parameters`` are the names the tool accepts. When rows of a page had to go,
+    ``parameters`` are the inputs the tool accepts, with their schemas. When rows of a page had to go,
     the pointer to the next page goes too (following it would skip those rows)
     and ``_mcp.retry_arguments`` holds the same call with a page size that fits.
     """
@@ -421,17 +432,26 @@ def shortened_response(
         size_argument = next(
             (name for name in _PAGE_SIZE_ARGUMENTS if name in parameters), None
         )
-        if size_argument and rows["kept"] and rows["path"].count("/") <= 2:
-            _drop_next_page(result)
+        sent = arguments or {}
+        # The columns of a dataset are one list, whatever the page size.
+        paged = size_argument and sent.get("column_config_only") is not True
+        if paged and rows["kept"] and rows["path"].count("/") <= 2:
+            _drop_next_page(result, rows["path"])
+            fits = min(rows["kept"], _largest_page(parameters, size_argument))
             note["retry_arguments"] = {
-                **(arguments or {}),
-                size_argument: rows["kept"],
+                **{k: v for k, v in sent.items() if k not in _PAGE_POSITION_ARGUMENTS},
+                size_argument: fits,
             }
             advice.append(
                 "The rest of this page is missing here. To read every item, repeat "
-                f"the call with _mcp.retry_arguments ({size_argument}="
-                f"{rows['kept']}) and page on from there."
+                f"the call with _mcp.retry_arguments ({size_argument}={fits}) and "
+                "page on from there."
             )
+            if any(sent.get(name) for name in _PAGE_POSITION_ARGUMENTS):
+                advice.append(
+                    "That starts again from the first page, because a cursor or a "
+                    "page number holds for one page size only."
+                )
         else:
             advice.append("Narrow the call or open single records to see the rest.")
     note["message"] = " ".join(advice)
@@ -439,12 +459,39 @@ def shortened_response(
     return result
 
 
-def _drop_next_page(value: Any, depth: int = 0) -> None:
-    if not isinstance(value, dict) or depth > 2:
-        return
-    for key in _NEXT_PAGE_FIELDS:
-        if value.get(key):
-            value.pop(key)
-            value["has_more"] = True
-    for child in value.values():
-        _drop_next_page(child, depth + 1)
+def _largest_page(parameters: Any, name: str) -> int:
+    schema = parameters.get(name) if isinstance(parameters, dict) else None
+    maximum = schema.get("maximum") if isinstance(schema, dict) else None
+    return maximum if isinstance(maximum, int) else _MAX_LIST_ITEMS
+
+
+def _drop_next_page(result: dict[str, Any], path: str) -> None:
+    """Take out the pointer to the page after a list that was cut.
+
+    It is in an object that holds the list, or in the one next to the list that
+    describes the page. The fields of another list stay.
+    """
+    *parents, name = path.strip("/").split("/")
+    holders = [result]
+    for key in parents:
+        inner = holders[-1].get(key)
+        if not isinstance(inner, dict):
+            break
+        holders.append(inner)
+    own = any(f"{name}_has_more" in holder for holder in holders)
+    prefix = f"{name}_" if own else ""
+    for holder in holders:
+        beside = [
+            value
+            for value in holder.values()
+            if isinstance(value, dict)
+            and not any(isinstance(item, list) for item in value.values())
+        ]
+        for value in (holder, *beside):
+            had_next = [
+                value.pop(f"{prefix}{field}", None) for field in _NEXT_PAGE_FIELDS
+            ]
+            if any(item is not None for item in had_next) or (
+                f"{prefix}has_more" in value
+            ):
+                value[f"{prefix}has_more"] = True

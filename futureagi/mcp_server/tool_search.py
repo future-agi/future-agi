@@ -207,10 +207,12 @@ def search_tools(
         "total_matches": len(matches),
     }
     if len(matches) > count:
-        # Enough to notice a better match without paying for its schema.
+        # Enough to notice a better match without paying for its schema. A group
+        # without a query is a list of its tools, so it names all of them.
+        last = count + 12 if query.strip() else len(matches)
         answer["more"] = {
             tool["name"]: _first_sentence(tool["description"])
-            for tool in matches[count : count + 12]
+            for tool in matches[count:last]
         }
     if not matches:
         answer["groups"] = dict(sorted(groups.items()))
