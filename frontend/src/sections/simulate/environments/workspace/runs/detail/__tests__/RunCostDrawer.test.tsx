@@ -179,14 +179,32 @@ describe("RunCostDrawer", () => {
     expect(screen.getByTestId("run-cost-unavailable")).toBeVisible();
   });
 
-  it("shows sandbox compute in vCPU-hours and says that its credits include memory", () => {
-    // The generated contract does not name this action and its unit yet.
+  it.each([
+    [
+      "names its memory",
+      { memory_gib_hours: 48, memory_rate_credits: 0.008 },
+      "Credits include memory: 48 GiB-hours at 0.008 / GiB-hour.",
+    ],
+    ["has an older server", {}, "Credits include memory."],
+    [
+      "has no memory figures",
+      { memory_gib_hours: null, memory_rate_credits: null },
+      "Credits include memory.",
+    ],
+    [
+      "has no memory rate",
+      { memory_gib_hours: 48, memory_rate_credits: null },
+      "Credits include memory.",
+    ],
+  ])("shows sandbox compute in hours when it %s", (_name, memory, says) => {
+    // The generated contract does not name this action, unit and memory yet.
     const sandboxCompute = {
       action: "sandbox compute",
       quantity: 0.1234,
       unit: "vcpu_hours",
       rate_credits: 0.048,
       credits: 0.02,
+      ...memory,
     } as unknown as NonNullable<RunCostDetailApi>["by_action"][number];
     renderDrawer({
       ...FINAL_DETAIL,
@@ -197,7 +215,9 @@ describe("RunCostDrawer", () => {
     expect(row).toHaveTextContent("Sandbox compute");
     expect(row).toHaveTextContent("0.12 vCPU-hours");
     expect(row).toHaveTextContent("0.048 / vCPU-hour");
-    expect(row).toHaveTextContent("Credits include memory.");
+    expect(
+      within(row).getByText(`Quantity and rate are for vCPU. ${says}`),
+    ).toBeVisible();
     expect(row).not.toHaveTextContent(/\bmin\b/);
   });
 

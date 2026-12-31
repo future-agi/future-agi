@@ -204,12 +204,11 @@ function shownPricing(data) {
 
 // A contract's price steps start at their own number and end at none or the next.
 function contractTierRange({ start, end }, unit) {
-  const from = Number(start) || 0;
+  const [from, to] = [start, end].map((step) => Number(step) || 0);
   const name = billingUnit(unit);
-  if (end) {
-    return `${from.toLocaleString()} – ${end.toLocaleString()} ${name}`;
-  }
-  return from > 0 ? `Above ${from.toLocaleString()} ${name}` : "All usage";
+  const amount = `${(to || from).toLocaleString("en-US")}${name && ` ${name}`}`;
+  if (to > 0) return `${from.toLocaleString("en-US")} – ${amount}`;
+  return from > 0 ? `Above ${amount}` : "All usage";
 }
 
 // A feature that is sent both as a yes and as a number is named once, by its number.
@@ -717,10 +716,12 @@ function AddonCard({
   isPlanEnding = false,
   canEdit = true,
   cancelAt,
+  isWaiting = false,
   onAdd,
   onRemove,
   onReinstate,
 }) {
+  const cancelDay = billingDay(cancelAt);
   const iconName = ADDON_ICONS[addon.key] || "solar:star-bold";
   // Add-ons have one monthly price (ee bills them monthly whatever the plan's
   // interval), so the card always shows that price.
@@ -848,8 +849,8 @@ function AddonCard({
           pendingCancel && !endsWithPlan ? (
             <Stack spacing={1}>
               <Typography variant="caption" color="warning.main">
-                {cancelAt
-                  ? `Inactive on ${billingDay(cancelAt)}`
+                {cancelDay
+                  ? `Inactive on ${cancelDay}`
                   : "Scheduled to cancel at period end"}
               </Typography>
               <Button
@@ -857,7 +858,7 @@ function AddonCard({
                 color="primary"
                 size="small"
                 fullWidth
-                disabled={!canEdit}
+                disabled={!canEdit || isWaiting}
                 onClick={() => onReinstate(addon.key)}
               >
                 Reinstate add-on
@@ -869,7 +870,7 @@ function AddonCard({
               color="error"
               size="small"
               fullWidth
-              disabled={!canEdit}
+              disabled={!canEdit || isWaiting}
               onClick={() => onRemove(addon.key)}
             >
               Remove add-on
@@ -906,6 +907,7 @@ function AddonCard({
             color="primary"
             size="small"
             fullWidth
+            disabled={isWaiting}
             onClick={() => onAdd(addon.key)}
           >
             Add {addon.display_name}
@@ -939,6 +941,7 @@ AddonCard.propTypes = {
   isPlanEnding: PropTypes.bool,
   canEdit: PropTypes.bool,
   cancelAt: PropTypes.string,
+  isWaiting: PropTypes.bool,
   onAdd: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
   onReinstate: PropTypes.func.isRequired,
@@ -2592,7 +2595,9 @@ export default function PricingPage() {
   const changesWithPlan = otherChanges(preview);
   const isAddingAddon = addonDialog.open && addonDialog.action === "add";
   const limitWithAddon = isAddingAddon
-    ? limitAfterAddon(data, addonDialog.plan)
+    ? limitAfterAddon(data, addonDialog.plan, {
+        hasContract: isCustomPricing || Boolean(customContract),
+      })
     : null;
   const currentPlanRank = Number(catalogPlans[v2PlanKey]?.rank);
   // An org on an old plan gets only that plan's own tiers from the server. The
@@ -3168,6 +3173,7 @@ export default function PricingPage() {
                   isPlanEnding={planIsEnding}
                   canEdit={canEditAddons}
                   cancelAt={data?.cancel_at}
+                  isWaiting={isReadingNewPlan}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}
                   onReinstate={handleReinstateAddon}
@@ -3612,8 +3618,9 @@ export default function PricingPage() {
                   data-testid="addon-preview-fallback"
                   sx={{ my: 2 }}
                 >
-                  {isWarmPoolAddonKey(addonDialog.plan)
-                    ? poolCharge(dialogAddon?.platform_fee_monthly || 0)
+                  {isWarmPoolAddonKey(addonDialog.plan) &&
+                  Number(dialogAddon?.platform_fee_monthly) > 0
+                    ? poolCharge(dialogAddon.platform_fee_monthly)
                     : CHARGED_ON_CONFIRM}
                 </Alert>
               )}

@@ -17,11 +17,23 @@ export function errorReason(err, fallback) {
   return reason || fallback;
 }
 
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}(?:$|[T ])/;
+const HAS_ZONE = /(?:Z|[+-]\d{2}:?\d{2})$/i;
+
+function billingDate(value) {
+  if (typeof value === "number") {
+    return new Date(value > 0 ? value * 1000 : NaN);
+  }
+  if (typeof value !== "string" || !ISO_DAY.test(value)) return new Date(NaN);
+  // A time without a zone is UTC on the server, but local time to the browser.
+  const isLocal = value.length > 10 && !HAS_ZONE.test(value);
+  return new Date(isLocal ? `${value}Z` : value);
+}
+
 // A billing date as its UTC day, "Jan 1, 2027". The plans reply sends ISO text, a
 // plan change Unix seconds. Empty when there is no date to show.
 export function billingDay(value) {
-  if (value == null || value === "") return "";
-  const date = new Date(typeof value === "number" ? value * 1000 : value);
+  const date = billingDate(value);
   return Number.isNaN(date.getTime())
     ? ""
     : date.toLocaleDateString("en-US", {
@@ -65,28 +77,38 @@ export const otherChanges = (preview) => {
 
 const SANDBOX_LINE = "Concurrent sandboxes:";
 
-// The server names the burst number of a plan as its limit. What a plan is sold
-// with is the lower number, so that one goes first, as in the plan comparison.
-function withSoldLimits(line, plans) {
-  if (!String(line).startsWith(SANDBOX_LINE)) return line;
-  return line.replace(/\d+/g, (number) => {
-    const plan = plans.find(
-      (one) => String(one.sandbox_elastic_concurrency) === number,
+// "Concurrent sandboxes: <now> -> <then>". The server names the burst number of a
+// plan as its limit. What a plan is sold with is the lower number, so that one goes
+// first, as in the plan comparison. A line that names the burst itself stays.
+function withSoldLimits(line, preview, catalogPlans) {
+  const text = String(line);
+  if (!text.startsWith(SANDBOX_LINE) || /\bburst\b/i.test(text)) return line;
+  const planKeys = [preview.current_plan, preview.target_plan];
+  const soldLimit = (named, shown) => {
+    const number = Number(shown.replace(/,/g, ""));
+    if (Number(named?.sandbox_concurrency) === number) return shown;
+    // The end of an old plan can lead to the limits of a plan that is not named.
+    const plan = [named, ...Object.values(catalogPlans ?? {})].find(
+      (one) => Number(one?.sandbox_elastic_concurrency) === number,
     );
     const limit = Number(plan?.sandbox_concurrency);
-    if (!(limit > 0) || limit === Number(number)) return number;
-    const [sold, burst] = [limit, Number(number)].map((one) =>
-      one.toLocaleString("en-US"),
-    );
-    return `${sold} (burst ${burst})`;
-  });
+    if (!(limit > 0 && limit < number)) return shown;
+    return `${limit.toLocaleString("en-US")} (burst ${number.toLocaleString("en-US")})`;
+  };
+  return text
+    .split("->")
+    .map((side, index) =>
+      side.replace(/\d[\d,]*/g, (shown) =>
+        soldLimit(catalogPlans?.[planKeys[index]], shown),
+      ),
+    )
+    .join("->");
 }
 
 /** A plan preview as the windows show it: its dates, and the sandbox limits by
  * `catalogPlans`, the plans of the price catalog. */
 export function shownPreview(preview, catalogPlans) {
   if (!preview) return preview;
-  const plans = Object.values(catalogPlans ?? {});
   const withDays = (part, names) => ({
     ...part,
     ...Object.fromEntries(
@@ -109,7 +131,7 @@ export function shownPreview(preview, catalogPlans) {
     }),
     ...(Array.isArray(preview.lost_features) && {
       lost_features: preview.lost_features.map((line) =>
-        withSoldLimits(line, plans),
+        withSoldLimits(line, preview, catalogPlans),
       ),
     }),
   };

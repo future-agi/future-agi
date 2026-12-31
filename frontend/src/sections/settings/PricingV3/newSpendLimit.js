@@ -45,24 +45,29 @@ const monthlyFee = (pricingV2, key) =>
  * The monthly spend limit after an add-on is bought, or null when it stays. As the
  * server does it: a limit that is some plan's default, with or without the add-ons,
  * becomes the default of the plan with the add-ons; any other is the customer's own.
- * Null as well where the server decides by more than this reply says: without a limit
- * yet, and under a contract.
+ * Null as well for an add-on without a price in the catalog, and where the server
+ * decides by more than this reply says: without a limit yet, and under a contract.
  */
-export function limitAfterAddon(data, addonKey) {
+export function limitAfterAddon(data, addonKey, { hasContract = false } = {}) {
   const { pricing_v2: pricingV2, hard_cap_usd: limit } = data ?? {};
   const plans = catalogPlansByKey(pricingV2);
   const planDefault = Number(plans[data?.plan_v2]?.default_hard_cap_usd);
   if (!(Number(limit) > 0) || !(planDefault > 0)) return null;
-  if (data.custom_contract?.active) return null;
+  if (hasContract) return null;
 
   const highest = Number(pricingV2.spend_limits?.max_hard_cap_usd) || Infinity;
   const poolKey = pricingV2.addons?.find?.((addon) =>
     isWarmPoolAddonKey(addon.key),
   )?.key;
+  const fee = monthlyFee(
+    pricingV2,
+    isWarmPoolAddonKey(addonKey) ? poolKey : addonKey,
+  );
+  if (!(fee > 0)) return null;
   const feesNow =
     (data.security_pack_enabled ? monthlyFee(pricingV2, "security_pack") : 0) +
     (Number(data.burst_packs) || 0) * monthlyFee(pricingV2, poolKey);
-  const feesAfter = feesNow + monthlyFee(pricingV2, addonKey);
+  const feesAfter = feesNow + fee;
   const isDefault = Object.values(plans).some((plan) => {
     const base = Number(plan.default_hard_cap_usd);
     return (

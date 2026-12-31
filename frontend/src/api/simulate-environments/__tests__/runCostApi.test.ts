@@ -133,6 +133,11 @@ describe("run budgets API helpers", () => {
     expect(formatCostQuantity(0.1234, "vcpu_hours")).toBe("0.12 vCPU-hours");
     expect(formatCostQuantity(1, "vcpu_hours")).toBe("1 vCPU-hour");
     expect(formatCostQuantity(0.0042, "gib_hours")).toBe("0.0042 GiB-hours");
+    // By the number that is shown, not the one that was sent.
+    expect(formatCostQuantity(1.001, "vcpu_hours")).toBe("1 vCPU-hour");
+    expect(formatCostQuantity(2, "vcpu_hour")).toBe("2 vCPU-hours");
+    expect(formatCostQuantity(48, "gib_hour")).toBe("48 GiB-hours");
+    expect(formatCostRate(0.008, "gib_hour")).toBe("0.008 / GiB-hour");
     expect(formatCostRate(0.048, "vcpu_hours")).toBe("0.048 / vCPU-hour");
     expect(formatCostRate(0.012, "gib_hours")).toBe("0.012 / GiB-hour");
   });

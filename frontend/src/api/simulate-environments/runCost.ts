@@ -166,7 +166,9 @@ export function formatRunCreditsWithUnit(value: CreditAmount): string {
 // Sandbox compute is billed by the hour. The generated contract does not name
 // these units yet, so a unit nobody named here is written as it was sent.
 const HOURLY_UNITS: Record<string, string> = {
+  vcpu_hour: "vCPU-hour",
   vcpu_hours: "vCPU-hour",
+  gib_hour: "GiB-hour",
   gib_hours: "GiB-hour",
 };
 
@@ -191,7 +193,8 @@ export function formatCostQuantity(
     return `${Math.round(quantity).toLocaleString("en-US")} tokens`;
   }
   if (unit !== "minutes") {
-    return `${formatCreditTotal(quantity)} ${costUnit(unit, quantity === 1)}`;
+    const formatted = formatCreditTotal(quantity);
+    return `${formatted} ${costUnit(unit, formatted === "1")}`;
   }
   const rounded = Math.round(quantity * 100) / 100;
   return `${rounded.toLocaleString("en-US", { maximumFractionDigits: 2 })} min`;

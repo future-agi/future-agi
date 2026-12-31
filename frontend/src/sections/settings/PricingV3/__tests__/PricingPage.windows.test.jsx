@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -155,13 +155,16 @@ const press = async (name) => {
   fireEvent.click(button);
 };
 
+let windowObserver;
+
 /** Everything a window says from now on, also while it fades out. */
 function listenToWindow() {
   const heard = [];
-  new MutationObserver(() => {
+  windowObserver = new MutationObserver(() => {
     const dialog = screen.queryByRole("dialog", { hidden: true });
     if (dialog) heard.push(dialog.textContent);
-  }).observe(document.body, {
+  });
+  windowObserver.observe(document.body, {
     childList: true,
     subtree: true,
     characterData: true,
@@ -185,6 +188,11 @@ beforeEach(() => {
   );
 });
 
+afterEach(() => {
+  windowObserver?.disconnect();
+  windowObserver = undefined;
+});
+
 describe("after a plan change with a saved card", () => {
   it("says that the new plan is loading, with the plan buttons off until it is there", async () => {
     openPage(plansReply("team"));
@@ -206,6 +214,9 @@ describe("after a plan change with a saved card", () => {
     expect(
       screen.getByRole("button", { name: "Switch to Developer" }),
     ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).toBeDisabled();
 
     await act(async () => answer(plansReply("business")));
     await waitFor(() =>
@@ -216,6 +227,9 @@ describe("after a plan change with a saved card", () => {
     ).toBeNull();
     expect(
       screen.getByRole("button", { name: "Switch to Team" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
     ).toBeEnabled();
   });
 
@@ -328,26 +342,48 @@ describe("the windows that add something", () => {
     },
   );
 
-  it("names what the organization has already, apart from what the Security Pack adds", async () => {
-    capabilities = () =>
-      Promise.resolve({
-        data: {
-          display_mode: "cloud",
-          features: {
-            saml_sso: { allowed: true },
-            audit_logs: { allowed: true },
-            custom_roles: { allowed: false },
-          },
-        },
-      });
-    openPage(plansReply("business"));
+  it.each([
+    ["the contract is active", { custom_contract: { active: true } }],
+    ["the contract has no flag of its own", { custom_contract: { id: "c" } }],
+  ])("says nothing of the spend limit when %s", async (_name, contract) => {
+    openPage(plansReply("business", { hard_cap_usd: 66, ...contract }));
     await press("Add Security Pack");
-    await waitFor(() =>
-      expect(screen.getByTestId("security-pack-contents")).toHaveTextContent(
-        /^Your organization already has SAML SSO and audit-log export\. The Security Pack adds HIPAA BAA and custom roles\.$/,
-      ),
-    );
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByTestId("addon-spend-limit-change")).toBeNull();
   });
+
+  it.each([
+    [
+      "single sign-on",
+      { saml_sso: { allowed: true }, audit_logs: { allowed: true } },
+      "Your organization already has SAML SSO and audit-log export. The Security Pack adds HIPAA BAA and custom roles. If you removed the pack in the last 14 days, SAML SSO ends soon unless you add it again.",
+    ],
+    [
+      "something else",
+      { saml_sso: { allowed: false }, audit_logs: { allowed: true } },
+      "Your organization already has audit-log export. The Security Pack adds SAML SSO, HIPAA BAA and custom roles.",
+    ],
+  ])(
+    "names what the organization has already, with %s, apart from what the Security Pack adds",
+    async (_name, features, says) => {
+      let answer;
+      capabilities = () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        });
+      openPage(plansReply("business"));
+      await press("Add Security Pack");
+      const contents = await screen.findByTestId("security-pack-contents");
+      // No list at all until it is known which one is right.
+      expect(contents.textContent).toBe("");
+      expect(contents.querySelector(".MuiSkeleton-root")).not.toBeNull();
+
+      await act(async () =>
+        answer({ data: { display_mode: "cloud", features } }),
+      );
+      await waitFor(() => expect(contents.textContent).toBe(says));
+    },
+  );
 
   it.each([
     ["the answer fails", () => Promise.reject({ statusCode: 500 })],
@@ -365,13 +401,15 @@ describe("the windows that add something", () => {
     capabilities = vi.fn(answer);
     openPage(plansReply("business"));
     await press("Add Security Pack");
-    await waitFor(() => expect(capabilities).toHaveBeenCalled());
-    await act(async () => {});
-    expect(
-      await screen.findByTestId("security-pack-contents"),
-    ).toHaveTextContent(
-      "Turns on SAML SSO, HIPAA BAA, audit-log export and custom roles.",
+    // A failed read is tried once more first, after a second.
+    await waitFor(
+      () =>
+        expect(screen.getByTestId("security-pack-contents").textContent).toBe(
+          "Turns on SAML SSO, HIPAA BAA, audit-log export and custom roles.",
+        ),
+      { timeout: 4000 },
     );
+    expect(capabilities).toHaveBeenCalled();
   });
 
   it("says how the Dedicated Warm Pool is charged, without an amount for today", async () => {
@@ -386,9 +424,43 @@ describe("the windows that add something", () => {
     );
     expect(mockPost).not.toHaveBeenCalledWith(ADDON_URL, expect.anything());
   });
+
+  it("names no fee for the Dedicated Warm Pool when none was sent", async () => {
+    const reply = plansReply("team");
+    reply.data.result.addons[1].platform_fee_monthly = undefined;
+    openPage(reply);
+    await press("Add Dedicated Warm Pool");
+    const notice = await screen.findByTestId("addon-preview-fallback");
+    expect(notice).toHaveTextContent("The exact amount cannot be shown here");
+    expect(notice).not.toHaveTextContent("$0");
+  });
 });
 
 describe("the page", () => {
+  it.each([
+    ["2027-01-01T00:00:00", "Inactive on Jan 1, 2027"],
+    ["soon", "Scheduled to cancel at period end"],
+  ])("names the end of an add-on sent as %s", async (day, says) => {
+    const reply = plansReply("team", {
+      pending_cancel: true,
+      cancel_at: day,
+      current_plan: "boost",
+      plan_v2: "",
+      tiers: [],
+      addons: [
+        {
+          key: "boost",
+          display_name: "Boost",
+          platform_fee_monthly: 9,
+          is_current: true,
+          features: {},
+        },
+      ],
+    });
+    openPage(reply);
+    expect(await screen.findByText(says)).toBeInTheDocument();
+  });
+
   it("writes the renewal day in words", async () => {
     openPage(plansReply("team"));
     expect(await screen.findByText(/Renews Jan 1, 2027/)).toBeInTheDocument();
@@ -414,6 +486,14 @@ describe("the page", () => {
                 { start: 1024, end: null, rate: 0.1 },
               ],
             },
+            // Numbers as text, and no unit.
+            other: {
+              display_name: "Other",
+              tiers: [
+                { start: "0", end: "2048", rate: 3 },
+                { start: "2048", end: null, rate: 2 },
+              ],
+            },
             text_sim: {
               display_name: "Text",
               display_unit: "credits",
@@ -433,6 +513,8 @@ describe("the page", () => {
     ["0 – 1,024 GB", "$0.50 per GB/mo", "Above 1,024 GB", "$0.10 per GB/mo"]
       .concat(["All usage", "$0.25 per credit"])
       .forEach((text) => expect(screen.getByText(text)).toBeInTheDocument());
+    const cells = screen.getAllByRole("cell").map((cell) => cell.textContent);
+    expect(cells).toEqual(expect.arrayContaining(["0 – 2,048", "Above 2,048"]));
   });
 
   it.each([
