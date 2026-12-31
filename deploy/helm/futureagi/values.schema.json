@@ -2766,7 +2766,7 @@
           "properties": {
             "existingSecret": {
               "type": "string",
-              "description": "Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend copies it into a private in-memory file; restart the backend after rotating this Secret."
+              "description": "Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend and worker pods copy it into private in-memory files; restart them after rotating this Secret."
             },
             "key": {
               "type": "string",

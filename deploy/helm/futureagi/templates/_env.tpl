@@ -227,7 +227,7 @@ while the API is only port-forwarded. */ -}}
 {{- if and $connectors (or (eq (get (.component | default dict) "SERVICE_TYPE" | default "") "backend") (eq (get (.component | default dict) "SERVICE_TYPE" | default "") "temporal-worker")) (eq (include "futureagi.agentccConnectors.enabled" $root) "true") -}}
 {{- $explicitConnectorURL := dig "runtime" "url" "" $connectors | trim -}}
 {{- $explicitConnectorURLLower := lower $explicitConnectorURL -}}
-{{- if and $explicitConnectorURL (not (regexMatch "^https://[^/?#[:space:]]+([/?#].*)?$" $explicitConnectorURLLower)) -}}
+{{- if and $explicitConnectorURL (not (regexMatch "^https://[^:/?#[:space:]][^/?#[:space:]]*([/?#].*)?$" $explicitConnectorURLLower)) -}}
 {{- fail "agentccConnectors.runtime.url must be an absolute https:// URL with a host; use the chart-owned ClusterIP URL with allowInsecureRuntimeURL=true for internal HTTP" -}}
 {{- end -}}
 {{- if and (not $explicitConnectorURL) (not (dig "allowInsecureRuntimeURL" false $connectors)) -}}
@@ -247,8 +247,8 @@ while the API is only port-forwarded. */ -}}
 {{- $appRegistration := dig "appRegistrationEnabled" false $features -}}
 {{- $dcrOneClick := and $appRegistration (dig "dcrOneClickEnabled" false $features) -}}
 {{- $_ := set $plain "AGENTCC_MCP_APP_REGISTRATION_ENABLED" (toString $appRegistration) -}}
-{{- if $dcrOneClick -}}
-{{- $_ := set $plain "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED" "true" -}}
+{{- if $appRegistration -}}
+{{- $_ := set $plain "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED" (toString $dcrOneClick) -}}
 {{- end -}}
 {{- $_ := set $plain "AGENTCC_MANAGED_VENDOR_ENABLED" (toString (dig "managedVendorEnabled" false $features)) -}}
 {{- $_ := set $plain "AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS" (toString (dig "managedVendorBridgeStandardKeys" false $features)) -}}
@@ -655,7 +655,7 @@ explicitly enabled only by the connector profile; extraEnv still wins below. */ 
 {{- if and $connectors (eq (include "futureagi.agentccConnectors.enabled" $root) "true") -}}
 {{- $explicitConnectorURL := dig "runtime" "url" "" $connectors | trim -}}
 {{- $explicitConnectorURLLower := lower $explicitConnectorURL -}}
-{{- if and $explicitConnectorURL (not (regexMatch "^https://[^/?#[:space:]]+([/?#].*)?$" $explicitConnectorURLLower)) -}}
+{{- if and $explicitConnectorURL (not (regexMatch "^https://[^:/?#[:space:]][^/?#[:space:]]*([/?#].*)?$" $explicitConnectorURLLower)) -}}
 {{- fail "agentccConnectors.runtime.url must be an absolute https:// URL with a host; use the chart-owned ClusterIP URL with allowInsecureRuntimeURL=true for internal HTTP" -}}
 {{- end -}}
 {{- if and (not $explicitConnectorURL) (not (dig "allowInsecureRuntimeURL" false $connectors)) -}}

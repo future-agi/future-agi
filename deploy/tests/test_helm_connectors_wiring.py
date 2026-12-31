@@ -131,6 +131,28 @@ def test_dcr_is_gated_by_app_registration():
     assert benv["AGENTCC_MCP_APP_REGISTRATION_ENABLED"]["value"] == "false"
     assert "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED" not in benv
 
+    docs = _render(
+        "--set",
+        "agentccConnectors.enabled=true",
+        "--set",
+        "agentccConnectors.mcpFeatures.appRegistrationEnabled=true",
+        "--set",
+        "agentccConnectors.mcpFeatures.dcrOneClickEnabled=false",
+    )
+    benv = _env(_deployment(docs, "futureagi-backend")["spec"]["template"]["spec"]["containers"][0])
+    assert benv["AGENTCC_MCP_DCR_ONE_CLICK_ENABLED"]["value"] == "false"
+
+    docs = _render(
+        "--set",
+        "agentccConnectors.enabled=true",
+        "--set",
+        "agentccConnectors.mcpFeatures.appRegistrationEnabled=true",
+        "--set",
+        "agentccConnectors.mcpFeatures.dcrOneClickEnabled=true",
+    )
+    benv = _env(_deployment(docs, "futureagi-backend")["spec"]["template"]["spec"]["containers"][0])
+    assert benv["AGENTCC_MCP_DCR_ONE_CLICK_ENABLED"]["value"] == "true"
+
 
 def test_connector_extra_env_and_oauth_secret_use_private_init_copy():
     docs = _render(
@@ -231,6 +253,10 @@ def test_oauth_secret_is_ignored_when_connectors_are_disabled():
         ),
         (
             ("--set", "agentccConnectors.enabled=true", "--set-string", "agentccConnectors.runtime.url=ftp://x.example"),
+            "runtime.url must be an absolute https:// URL",
+        ),
+        (
+            ("--set", "agentccConnectors.enabled=true", "--set-string", "agentccConnectors.runtime.url=https://:8090"),
             "runtime.url must be an absolute https:// URL",
         ),
     ],

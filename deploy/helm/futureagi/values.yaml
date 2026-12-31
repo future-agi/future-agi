@@ -994,7 +994,7 @@ agentccConnectors:
     # -- Optional complete HTTPS runtime base URL. Empty uses the chart's private HTTP ClusterIP Service. An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service.
     url: ""
   oauthClients:
-    # -- Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend copies it into a private in-memory file; restart the backend after rotating this Secret.
+    # -- Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend and worker pods copy it into private in-memory files; restart them after rotating this Secret.
     existingSecret: ""
     # -- Key in oauthClients.existingSecret containing the JSON document.
     key: oauth-clients.json

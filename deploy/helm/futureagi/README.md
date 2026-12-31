@@ -2052,7 +2052,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccConnectors.terminationGracePeriodSeconds` | `40` | Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain. |
 | `agentccConnectors.allowInsecureRuntimeURL` | `true` | Allow the default private HTTP ClusterIP runtime URL. Set false only when runtime.url points at an HTTPS endpoint. |
 | `agentccConnectors.runtime.url` | `""` | Optional complete HTTPS runtime base URL. Empty uses the chart's private HTTP ClusterIP Service. An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service. |
-| `agentccConnectors.oauthClients.existingSecret` | `""` | Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend copies it into a private in-memory file; restart the backend after rotating this Secret. |
+| `agentccConnectors.oauthClients.existingSecret` | `""` | Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend and worker pods copy it into private in-memory files; restart them after rotating this Secret. |
 | `agentccConnectors.oauthClients.key` | `"oauth-clients.json"` | Key in oauthClients.existingSecret containing the JSON document. |
 | `agentccConnectors.mcpFeatures.appRegistrationEnabled` | `false` | [AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. Off by default. |
 | `agentccConnectors.mcpFeatures.dcrOneClickEnabled` | `false` | [AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. Effective only when appRegistrationEnabled is true. |
