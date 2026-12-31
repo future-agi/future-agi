@@ -503,13 +503,16 @@ EnvironmentPicker.propTypes = {
   onPick: PropTypes.func.isRequired,
 };
 
-// Shown on hover or keyboard focus of the row; always there without a mouse.
+// Shown on hover or keyboard focus of the row, and out of the layout until then so the
+// message has the whole row. Always there without a mouse.
 const rowActionSx = {
-  opacity: 0,
-  "[data-testid=epoch-pick]:hover &, [data-testid=epoch-pick]:focus-within &": {
-    opacity: 1,
+  "@media (hover: hover)": {
+    "[data-testid=epoch-pick]:not(:hover):not(:focus-within) &": {
+      position: "absolute",
+      opacity: 0,
+      pointerEvents: "none",
+    },
   },
-  "@media (hover: none)": { opacity: 1 },
 };
 
 // One picked trace by what the user said in it. The message opens the trace; hovering
@@ -522,6 +525,7 @@ function PickRow({ pick, message, loading, projectId, taken, onSwap }) {
       spacing={1}
       sx={{
         px: 1.25,
+        position: "relative",
         minHeight: 36,
         borderTop: 1,
         borderColor: "divider",
@@ -861,29 +865,30 @@ function PlanForm({
           )}
           <Row k="Traces">
             <Typography sx={{ typography: "s2" }}>{traceSummary}</Typography>
-            {picks.length > 0 ? (
-              <Box
-                sx={{
-                  mt: 0.75,
-                  border: 1,
-                  borderColor: "divider",
-                  borderRadius: 1,
-                }}
-              >
-                {picks.map((pick, i) => (
-                  <PickRow
-                    key={pick.member_id}
-                    pick={pick}
-                    message={messages.get(pick.member_id)}
-                    loading={traces.isLoading}
-                    projectId={projectId}
-                    taken={taken.has(pick.member_id)}
-                    onSwap={spares.length ? () => swap(i) : undefined}
-                  />
-                ))}
-              </Box>
-            ) : null}
           </Row>
+          {/* The full width of the sheet, so the messages have room. */}
+          {picks.length > 0 ? (
+            <Box
+              sx={{
+                mb: 1.5,
+                border: 1,
+                borderColor: "divider",
+                borderRadius: 1,
+              }}
+            >
+              {picks.map((pick, i) => (
+                <PickRow
+                  key={pick.member_id}
+                  pick={pick}
+                  message={messages.get(pick.member_id)}
+                  loading={traces.isLoading}
+                  projectId={projectId}
+                  taken={taken.has(pick.member_id)}
+                  onSwap={spares.length ? () => swap(i) : undefined}
+                />
+              ))}
+            </Box>
+          ) : null}
           <Row k="Drafting">
             <Typography sx={{ typography: "s2" }}>
               One builder turn, billed as authoring credits.
