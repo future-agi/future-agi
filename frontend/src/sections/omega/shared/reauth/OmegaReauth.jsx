@@ -94,6 +94,7 @@ export default function OmegaReauth({ children }) {
   const ways = useRef(null);
   ways.current = { action, secondaryAction, signIn };
   const actionLabel = action.label;
+  const isLeaving = action.disabled;
   const secondLabel = secondaryAction?.label ?? null;
   const value = useMemo(
     () => ({
@@ -102,17 +103,19 @@ export default function OmegaReauth({ children }) {
       copy,
       action: {
         label: actionLabel,
+        disabled: isLeaving,
         onClick: () => ways.current.action.onClick(),
       },
       secondaryAction: secondLabel
         ? {
             label: secondLabel,
+            disabled: isLeaving,
             onClick: () => ways.current.secondaryAction?.onClick(),
           }
         : null,
       signIn: () => ways.current.signIn(),
     }),
-    [needed, confirmed, copy, actionLabel, secondLabel],
+    [needed, confirmed, copy, actionLabel, secondLabel, isLeaving],
   );
 
   const closeInfo = () => setInfoOpen(false);

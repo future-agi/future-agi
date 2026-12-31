@@ -245,7 +245,7 @@ def sign_in_provider(token_id, user_id):
         .values_list("auth_origin", flat=True)
         .first()
     )
-    return _PROVIDER_OF_ORIGIN.get(origin)
+    return _PROVIDER_OF_ORIGIN.get(origin) if origin else None
 
 
 def check_password(user, password):

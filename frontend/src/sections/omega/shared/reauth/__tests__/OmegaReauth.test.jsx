@@ -370,6 +370,27 @@ describe("a session that cannot confirm here", () => {
     expect(strip()).toHaveTextContent(REAUTH_COPY[way].notice);
   });
 
+  it("shows on every button that the provider is opening", async () => {
+    await open();
+    server.fresh = false;
+    server.status = methods({}, "google");
+    await press("Save");
+    const info = await screen.findByTestId("omega-reauth-info");
+    const address = heldBack();
+    server.providerLogin = address.promise;
+    fireEvent.click(
+      within(info).getByRole("button", { name: "Sign in again with Google" }),
+    );
+    await waitFor(() =>
+      expect(
+        within(info).getByRole("button", { name: "Opening Google…" }),
+      ).toBeDisabled(),
+    );
+    expect(screen.getByTestId("omega-reauth-action")).toBeDisabled();
+    await address.release({ status: 503, data: {} });
+    await waitFor(() => expect(location.pathname).toBe("/auth/jwt/login"));
+  });
+
   it("puts the prompt in place of what it said when a social session confirms another way", async () => {
     await open();
     server.fresh = false;

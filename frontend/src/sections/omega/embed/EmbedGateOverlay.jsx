@@ -17,7 +17,7 @@ import { EMBED_STATUS } from "./use-embed-session";
 // refused), or no hello in time.
 //
 // A surface may name its own next step through `copy`:
-// - `copy.action(status)` returns { label, onClick, testId } to replace the
+// - `copy.action(status)` returns { label, onClick, disabled, testId } to replace the
 //   default button (Reconnect, or Try again after no hello) for that state,
 //   and adds the button under the spinner while waiting. Studio uses it when a
 //   reconnect cannot bring a key back, so the button goes where one can be
@@ -107,6 +107,7 @@ export default function EmbedGateOverlay({
       color="inherit"
       size="small"
       sx={gateActionSx}
+      disabled={action.disabled}
       onClick={action.onClick}
       data-testid={action.testId}
     >
@@ -208,6 +209,7 @@ export default function EmbedGateOverlay({
                 variant="outlined"
                 size="small"
                 color="inherit"
+                disabled={action.secondary.disabled}
                 onClick={action.secondary.onClick}
                 data-testid={action.secondary.testId}
               >

@@ -751,6 +751,27 @@ describe("a session that began with Google, GitHub or Microsoft", () => {
     },
   );
 
+  it("says that the provider opens while its address is on the way, and takes no other click", async () => {
+    const address = heldBack();
+    const answered = server.providerLogin;
+    server.providerLogin = address.promise;
+    server.status = methods({ password: true }, "google");
+    await showPanel();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in again with Google" }),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "Opening Google…" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Confirm another way" }),
+    ).toBeDisabled();
+    expect(logout).not.toHaveBeenCalled();
+    await address.release(answered);
+    await waitFor(() => expect(left).toEqual([PROVIDER_URL]));
+  });
+
   it("opens the sign-in page, which leads back here, when the provider cannot be reached", async () => {
     server.status = methods({}, "google");
     server.providerLogin = refusal(503, "service_unavailable");

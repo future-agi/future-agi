@@ -121,8 +121,10 @@ export function useConsoleReauth({
   // The person opened the prompt before the status was here; it does not come
   // a second time by itself.
   const askedFor = useRef(false);
-  // A second click does not start a second sign-in at the provider.
+  // A second click does not start a second sign-in at the provider. The buttons
+  // say that it opens: its address can take a moment.
   const leaving = useRef(false);
+  const [isLeaving, setLeaving] = useState(false);
   const latest = useRef({});
   latest.current = {
     promptsItself: open && !stepUpOpen,
@@ -231,11 +233,14 @@ export function useConsoleReauth({
     if (!provider) return signIn();
     if (leaving.current) return undefined;
     leaving.current = true;
+    setLeaving(true);
     return signInAgainWith(provider, { logout, navigate, returnTo });
   };
-  const signInLabel = provider
-    ? `Sign in again with ${SOCIAL_PROVIDER_NAMES[provider]}`
-    : "Sign in again";
+  let signInLabel = "Sign in again";
+  if (provider) {
+    const name = SOCIAL_PROVIDER_NAMES[provider];
+    signInLabel = isLeaving ? `Opening ${name}…` : `Sign in again with ${name}`;
+  }
 
   const buttons = {
     [REAUTH_WAY.PROMPT]: [openPrompt, signInAgain],
@@ -250,10 +255,20 @@ export function useConsoleReauth({
   return {
     way: known?.way ?? null,
     copy,
-    action: { label: copy.action ?? signInLabel, onClick: first, testId },
+    action: {
+      label: copy.action ?? signInLabel,
+      onClick: first,
+      disabled: isLeaving,
+      testId,
+    },
     secondaryAction:
       second && copy.other
-        ? { label: copy.other, onClick: second, testId: `${testId}-other` }
+        ? {
+            label: copy.other,
+            onClick: second,
+            disabled: isLeaving,
+            testId: `${testId}-other`,
+          }
         : null,
     signIn,
     dialog:
@@ -271,6 +286,7 @@ export function useConsoleReauth({
             confirm((stepUp, context) => stepUp.passkey(context))
           }
           signInLabel={signInLabel}
+          leaving={isLeaving}
           onSignIn={signInAgain}
           onCancel={close}
         />

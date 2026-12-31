@@ -27,12 +27,13 @@ export default function ConsoleReauthNotice({ text, action, secondaryAction }) {
       <Typography variant="s1" color="text.primary">
         {text}
       </Typography>
-      {[action, secondaryAction].filter(Boolean).map((way) => (
+      {[action, secondaryAction].filter(Boolean).map((way, index) => (
         <Button
-          key={way.label}
+          key={index === 0 ? "first" : "second"}
           variant="outlined"
           color="inherit"
           size="small"
+          disabled={way.disabled}
           onClick={way.onClick}
           data-testid={way.testId}
           sx={{ flexShrink: 0 }}
@@ -47,6 +48,7 @@ export default function ConsoleReauthNotice({ text, action, secondaryAction }) {
 const wayShape = PropTypes.shape({
   label: PropTypes.string.isRequired,
   onClick: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
   testId: PropTypes.string,
 });
 

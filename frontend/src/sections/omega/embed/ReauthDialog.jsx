@@ -148,13 +148,14 @@ export default function ReauthDialog({
   password: takesPassword = true,
   passkey,
   signInLabel,
+  leaving = false,
   onPassword,
   onPasskey,
   onSignIn,
   onCancel,
 }) {
   const [password, setPassword] = useState("");
-  const working = phase === "working";
+  const working = phase === "working" || leaving;
   const failed = phase === "failed";
   return (
     <ClosableDialog open onClose={onCancel} maxWidth="xs" fullWidth>
@@ -261,6 +262,8 @@ ReauthDialog.propTypes = {
   password: PropTypes.bool,
   passkey: PropTypes.bool,
   signInLabel: PropTypes.string,
+  /** The new sign-in is opening: nothing else can be started here. */
+  leaving: PropTypes.bool,
   onPassword: PropTypes.func.isRequired,
   onPasskey: PropTypes.func.isRequired,
   /** Offer a new sign-in too, named by `signInLabel`; none without it. */
