@@ -29,7 +29,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from datetime import timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import NamedTuple, TypedDict
 
 import structlog
@@ -808,11 +808,19 @@ def _fits(
 
 def _usd_amount(credits: float) -> str:
     """Server credits ($0.01 each) formatted in US dollars, matching frontend
-    ``creditsAsUsd`` ("$1.20", "<$0.01", "$0.00")."""
-    safe = Decimal(str(max(0.0, float(credits))))
+    ``creditsAsUsd`` ("$1.20", "<$0.01", "$0.00", "–")."""
+    value = float(credits)
+    if not math.isfinite(value):
+        return "–"
+    safe = Decimal(str(max(0.0, value)))
     if 0 < safe < 1:
         return "<$0.01"
-    quantized = (safe / Decimal(100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    try:
+        quantized = (safe / Decimal(100)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    except InvalidOperation:
+        return f"${float(safe) / 100:,.2f}"
     return f"${quantized:,.2f}"
 
 

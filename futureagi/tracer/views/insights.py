@@ -20,8 +20,9 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+import math
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from itertools import islice
 
 import structlog
@@ -977,11 +978,19 @@ CREDIT_MESSAGES = {
 
 def _usd_amount(credits: float) -> str:
     """Server credits ($0.01 each) formatted in US dollars, matching frontend
-    ``creditsAsUsd`` ("$14.74", "<$0.01", "$0.00")."""
-    safe = Decimal(str(max(0.0, float(credits))))
+    ``creditsAsUsd`` ("$14.74", "<$0.01", "$0.00", "–")."""
+    value = float(credits)
+    if not math.isfinite(value):
+        return "–"
+    safe = Decimal(str(max(0.0, value)))
     if 0 < safe < 1:
         return "<$0.01"
-    quantized = (safe / Decimal(100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    try:
+        quantized = (safe / Decimal(100)).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+    except InvalidOperation:
+        return f"${float(safe) / 100:,.2f}"
     return f"${quantized:,.2f}"
 
 
