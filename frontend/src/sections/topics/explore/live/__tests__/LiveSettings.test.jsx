@@ -87,8 +87,14 @@ describe("The unit of Topics' costs", () => {
     [100, "$1.00"],
     [123_456_700, "$1,234,567.00"],
     [0, "$0.00"],
+    [-1, "$0.00"],
+    [-0.01, "$0.00"],
     // Something was spent, so it never reads as nothing.
     [0.4, "<$0.01"],
+    [0.9999999, "<$0.01"],
+    [1.4999999, "$0.01"],
+    [1.5, "$0.02"],
+    [255.5, "$2.56"],
     [null, "–"],
     [undefined, "–"],
   ])("says %s credits of the server's as %s", (credits, words) => {
@@ -120,6 +126,7 @@ describe("The unit of Topics' costs", () => {
     expect(estimateAsUsd(0.07 * 100)).toBe("~$0.07");
     expect(estimateAsUsd(12.1)).toBe("~$0.13");
     expect(estimateAsUsd(0.1)).toBe("~$0.01");
+    expect(estimateAsUsd(-1)).toBe("~$0.00");
     expect(estimateAsUsd(undefined)).toBe("–");
   });
 

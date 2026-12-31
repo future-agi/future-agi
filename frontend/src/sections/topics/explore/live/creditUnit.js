@@ -14,12 +14,16 @@ const DIGITS = 6;
 const tidy = (n) => Number(n.toFixed(DIGITS));
 
 /** What so many of the server's credits cost: "$14.74", "<$0.01"; "–" while
- * it is not known. */
+ * it is not known. Negative inputs clamp to "$0.00". */
 export function creditsAsUsd(credits) {
   if (!Number.isFinite(credits)) return "–";
-  const usd = credits / CREDITS_PER_USD;
-  if (usd > 0 && usd < 0.01) return "<$0.01";
-  return usd.toLocaleString("en-US", { style: "currency", currency: "USD" });
+  const safe = Math.max(0, credits);
+  if (safe > 0 && safe < 1) return "<$0.01";
+  const cents = Math.floor(safe + 0.5);
+  return (cents / CREDITS_PER_USD).toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+  });
 }
 
 /** Prose estimate in USD: "about $0.60", "under $0.01", "about $0.00". */
@@ -35,9 +39,12 @@ export function creditsAsUnitUsd(credits) {
   return formatCatalogUnitPrice(tidy(Math.max(0, credits) / CREDITS_PER_USD));
 }
 
-/** An estimate, "~$0.13": a started cent counts as one. */
+/** An estimate, "~$0.13": a started cent counts as one. Negative inputs clamp
+ * to "~$0.00". */
 export const estimateAsUsd = (credits) =>
-  Number.isFinite(credits) ? `~${creditsAsUsd(Math.ceil(tidy(credits)))}` : "–";
+  Number.isFinite(credits)
+    ? `~${creditsAsUsd(Math.ceil(tidy(Math.max(0, credits))))}`
+    : "–";
 
 /** The server's limit as the dollars somebody types; "" where there is none. */
 export const capToUsdInput = (cap) =>

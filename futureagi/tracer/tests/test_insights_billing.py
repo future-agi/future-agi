@@ -766,10 +766,14 @@ def test_off_cloud_a_report_over_any_cap_starts(
 
 
 def test_refusal_display_uses_usd_on_observe_and_preserves_dollar_credits_on_calls():
+    assert views._usd_amount(-1) == "$0.00"
     assert views._usd_amount(0) == "$0.00"
     assert views._usd_amount(0.5) == "<$0.01"
+    assert views._usd_amount(0.9999999) == "<$0.01"
     assert views._usd_amount(1.2) == "$0.01"
+    assert views._usd_amount(1.4999999) == "$0.01"
     assert views._usd_amount(1.5) == "$0.02"
+    assert views._usd_amount(255.5) == "$2.56"
     assert views._usd_amount(130.0) == "$1.30"
     assert views._usd_amount(6000.0) == "$60.00"
     assert views._credit_words(0.5) == "under $0.01"

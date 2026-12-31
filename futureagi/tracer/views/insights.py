@@ -978,10 +978,10 @@ CREDIT_MESSAGES = {
 def _usd_amount(credits: float) -> str:
     """Server credits ($0.01 each) formatted in US dollars, matching frontend
     ``creditsAsUsd`` ("$14.74", "<$0.01", "$0.00")."""
-    usd = Decimal(str(round(max(0.0, float(credits)), 6))) / Decimal(100)
-    if 0 < usd < Decimal("0.01"):
+    safe = Decimal(str(max(0.0, float(credits))))
+    if 0 < safe < 1:
         return "<$0.01"
-    quantized = usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    quantized = (safe / Decimal(100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return f"${quantized:,.2f}"
 
 

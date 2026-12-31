@@ -134,7 +134,7 @@ const RESERVE_ALL_DETAIL =
   "Reads up to 100,000 rows · about 6,000 points · about 7 h";
 const RESERVE_ALL_NOTE = "You confirm the cost here before it begins.";
 // A hub row's short cost, as long as a big view's.
-const RESERVE_SHORT_COST = "~6,000 credits · ~7 h";
+const RESERVE_SHORT_COST = "~$60.00 · ~7 h";
 // The least a hub size row's skeleton fills.
 const CHOICE_ROW_HEIGHT = 40;
 const SAMPLE_PICK = "Picked at random; the same rows each time.";
