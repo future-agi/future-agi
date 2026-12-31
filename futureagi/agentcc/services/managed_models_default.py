@@ -40,6 +40,9 @@ DEFAULT_ON_FOR_ORGS_CREATED_FROM = datetime(2026, 10, 25, tzinfo=UTC)
 
 _TRUE = {"1", "true", "yes", "on"}
 
+FIRST_CONFIG_DESCRIPTION = "Future AGI models on for a new organization"
+UNPUSHED_FIRST_CONFIG_DESCRIPTION = "Initial organization config (pending gateway push)"
+
 
 def declared_by_deployment() -> bool:
     """Whether the deployment declares Future AGI models on for new orgs."""
@@ -79,13 +82,33 @@ def initial_managed_models(org) -> dict:
 def ensure_first_org_config(org, user=None):
     """Give a new organization with no org config its first version when that
     version turns Future AGI models on, and push it, so the key it has just
-    created works. Returns the version written, or None when the org already
-    has a version or the default does not apply. Best effort: a failure is
-    logged and the caller carries on."""
+    created works. If version 1 was already created without a push (for example
+    by ``get_or_create_org_config`` during key provisioning), push it once.
+    Returns the version written or pushed, or None when nothing needed doing.
+    Best effort: a failure is logged and the caller carries on."""
     try:
-        if AgentccOrgConfig.no_workspace_objects.filter(
-            organization=org, deleted=False
-        ).exists():
+        existing = list(
+            AgentccOrgConfig.no_workspace_objects.filter(
+                organization=org, deleted=False
+            ).order_by("version")[:2]
+        )
+        if existing:
+            if (
+                len(existing) == 1
+                and existing[0].version == 1
+                and existing[0].is_active
+                and (existing[0].managed_models or {}).get("enabled")
+                and existing[0].change_description == UNPUSHED_FIRST_CONFIG_DESCRIPTION
+            ):
+                from agentcc.services import config_push
+
+                if config_push.push_org_config(str(org.id), existing[0]):
+                    AgentccOrgConfig.no_workspace_objects.filter(
+                        pk=existing[0].pk,
+                        change_description=UNPUSHED_FIRST_CONFIG_DESCRIPTION,
+                    ).update(change_description=FIRST_CONFIG_DESCRIPTION)
+                    existing[0].change_description = FIRST_CONFIG_DESCRIPTION
+                return existing[0]
             return None
         if not declared_by_deployment() or not is_new_org(org):
             return None
@@ -99,7 +122,7 @@ def ensure_first_org_config(org, user=None):
             org,
             {},
             user=user,
-            description="Future AGI models on for a new organization",
+            description=FIRST_CONFIG_DESCRIPTION,
         )
         if not (config.managed_models or {}).get("enabled"):
             logger.info("managed_models_default_not_applied", org_id=str(org.id))

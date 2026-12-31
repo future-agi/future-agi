@@ -337,3 +337,90 @@ def test_build_estimate_billing_off(auth_client, oss_billing):
         "high": None,
         "basis_builds": 0,
     }
+
+
+def test_build_estimate_sub_half_cent_build_floors_to_one_cent(
+    auth_client, organization, workspace, cloud_billing
+):
+    # 0.3 AI credits = $0.003, which rounds to 0.00 at 2dp; a real charged
+    # build must floor to one display unit ($0.01) instead of showing 0.00.
+    tiny = _make_build_job(organization, workspace)
+    _add_key_and_request(
+        tiny, _add_attempt(tiny), report={"records": [{"credits": 0.3}]}
+    )
+
+    resp = auth_client.get(POLICY)
+    assert resp.status_code == 200, resp.content
+    assert resp.json()["build_estimate"] == {
+        "available": True,
+        "reason": None,
+        "low": 0.01,
+        "high": 0.01,
+        "basis_builds": 1,
+    }
+
+    # Alongside a $0.50 build, low stays floored at $0.01 and high is $0.50.
+    normal = _make_build_job(
+        organization, workspace, terminal_at=timezone.now() + timedelta(minutes=1)
+    )
+    _add_key_and_request(
+        normal, _add_attempt(normal), report={"records": [{"credits": 50}]}
+    )
+    resp2 = auth_client.get(POLICY)
+    assert resp2.status_code == 200, resp2.content
+    assert resp2.json()["build_estimate"] == {
+        "available": True,
+        "reason": None,
+        "low": 0.01,
+        "high": 0.50,
+        "basis_builds": 2,
+    }
+
+
+def test_build_estimate_stops_after_five_priced_builds_and_bounds_queries(
+    organization, workspace
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.selectors.build_cost import estimate_build
+
+    now = timezone.now()
+    # Seed 12 priced builds (oldest 7 should never have their keys/requests read).
+    older_ids: list[str] = []
+    for idx in range(12):
+        job = _make_build_job(
+            organization, workspace, terminal_at=now - timedelta(minutes=120 - idx * 5)
+        )
+        _add_key_and_request(
+            job, _add_attempt(job), report={"records": [{"credits": (idx + 1) * 10}]}
+        )
+        if idx < 7:
+            older_ids.append(str(job.id).replace("-", ""))
+
+    with CaptureQueriesContext(connection) as ctx:
+        result = estimate_build(organization.id, workspace.id)
+
+    assert result == {
+        "available": True,
+        "reason": None,
+        "low": 0.80,
+        "high": 1.20,
+        "basis_builds": 5,
+    }
+    # 1 query for candidate job IDs + 1 batch of (keys, requests, attempts) = 4 queries.
+    assert len(ctx) <= 4, [q["sql"] for q in ctx]
+
+    # None of the older 7 builds' IDs may appear in key/attempt follow-up queries.
+    followup_sql = "\n".join(q["sql"] for q in ctx[1:])
+    for old_hex in older_ids:
+        assert old_hex not in followup_sql.replace("-", "")
+
+    # Attempt queries must use .only(...) and not select heavy unrelated JSON columns.
+    attempt_queries = [
+        q["sql"] for q in ctx[1:] if "simulate_hosted_harness_attempt" in q["sql"]
+    ]
+    assert attempt_queries
+    for sql in attempt_queries:
+        assert "sandbox_runtime" not in sql
+        assert "receipt_history" not in sql

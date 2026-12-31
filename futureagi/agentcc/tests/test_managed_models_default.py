@@ -139,6 +139,19 @@ def key_gateway():
         client.create_key.assert_called_once()
 
 
+@pytest.fixture
+def multi_key_gateway():
+    """Gateway client stub for tests that create more than one key."""
+    client = MagicMock()
+    client.create_key.side_effect = lambda **_kwargs: {
+        "id": f"gw-{uuid.uuid4().hex[:8]}",
+        "key": "pk-test-raw-key-value",  # a test value, not a credential
+        "key_prefix": "pk-test",
+    }
+    with patch("agentcc.services.auth_bridge.get_gateway_client", return_value=client):
+        yield client
+
+
 @pytest.mark.integration
 @pytest.mark.api
 class TestFirstKey:
@@ -275,21 +288,73 @@ class TestEveryFirstVersion:
         assert (config.version, config.managed_models) == (1, {"enabled": True})
 
     def test_org_config_service_first_then_first_key_keeps_them_on(
+        self, declared, auth_client, workspace, user, multi_key_gateway
+    ):
+        org = user.organization
+        with (
+            patch(PROBE, return_value=_offering_gateway()),
+            patch(PUSH, return_value=True) as push,
+        ):
+            org_config_service.get_or_create_org_config(org)
+            response = auth_client.post(KEYS, {"name": "first-key"}, format="json")
+            second = auth_client.post(KEYS, {"name": "second-key"}, format="json")
+
+        assert response.status_code in (200, 201), response.content
+        assert second.status_code in (200, 201), second.content
+        assert (_active(org).version, _active(org).managed_models) == (
+            1,
+            {"enabled": True},
+        )
+        push.assert_called_once()
+
+    def test_first_key_with_metadata_enforcement_pushes_once(
+        self, declared, auth_client, workspace, user, multi_key_gateway
+    ):
+        org = user.organization
+        with (
+            patch(PROBE, return_value=_offering_gateway()),
+            patch(PUSH, return_value=True) as push,
+        ):
+            first = auth_client.post(
+                KEYS,
+                {"name": "reject-key", "metadata_enforcement": "reject"},
+                format="json",
+            )
+            second = auth_client.post(
+                KEYS,
+                {"name": "second-key", "metadata_enforcement": "reject"},
+                format="json",
+            )
+
+        assert first.status_code in (200, 201), first.content
+        assert second.status_code in (200, 201), second.content
+        assert (_active(org).version, _active(org).managed_models) == (
+            1,
+            {"enabled": True},
+        )
+        push.assert_called_once()
+
+    def test_first_key_with_metadata_enforcement_survives_gateway_push_failure(
         self, declared, auth_client, workspace, user, key_gateway
     ):
         org = user.organization
         with (
             patch(PROBE, return_value=_offering_gateway()),
-            patch(PUSH, return_value=True),
+            patch(PUSH, side_effect=RuntimeError("gateway push failed")) as push,
         ):
-            org_config_service.get_or_create_org_config(org)
-            response = auth_client.post(KEYS, {"name": "first-key"}, format="json")
+            response = auth_client.post(
+                KEYS,
+                {"name": "reject-key", "metadata_enforcement": "reject"},
+                format="json",
+            )
 
         assert response.status_code in (200, 201), response.content
+        assert response.json().get("result", response.json()).get("key")
         assert (_active(org).version, _active(org).managed_models) == (
             1,
             {"enabled": True},
         )
+        push.assert_called_once()
 
     def test_gateway_update_org_config_first_turns_future_agi_models_on(
         self, declared, organization, user

@@ -35,10 +35,17 @@ _USAGE_LIMIT_REFUSED_KEY_PREFIX = "eval_usage_limit_refused"
 _USAGE_CODES_REPORTED_ELSEWHERE = frozenset(
     {"BUDGET_CHECK_UNAVAILABLE", "RATE_LIMITED"}
 )
-# Refusals that can pass by themselves in seconds: the budget could not be read,
-# or a short rate window. Trying these again is right; any other refusal stands
-# until someone acts, so a later try would run work the user saw refused.
-_PASSING_USAGE_CODES = frozenset({"BUDGET_CHECK_UNAVAILABLE", "RATE_LIMITED"})
+# Refusals that can pass by themselves in seconds: the budget or entitlement
+# check could not be read, or a short rate window. Trying these again is right;
+# any other refusal stands until someone acts, so a later try would run work
+# the user saw refused.
+_PASSING_USAGE_CODES = frozenset(
+    {
+        "BUDGET_CHECK_UNAVAILABLE",
+        "ENTITLEMENT_CHECK_UNAVAILABLE",
+        "RATE_LIMITED",
+    }
+)
 
 _PLAN_REFUSAL_STATUSES = frozenset(
     {

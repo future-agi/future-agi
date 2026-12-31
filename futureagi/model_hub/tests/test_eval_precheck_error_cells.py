@@ -1,5 +1,6 @@
 """Tests for pre-check failures writing ERROR cells (OSS agent / usage limits)."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -136,10 +137,11 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
             ) as exc_info:
                 process_single_evaluation(uem)
 
-        from tfc.utils.evaluation_denials import UsageRefused
+        from tfc.utils.evaluation_denials import UsageRefused, is_final_usage_refusal
 
         assert isinstance(exc_info.value, UsageRefused)
         assert exc_info.value.code == "ENTITLEMENT_DENIED"
+        assert is_final_usage_refusal(exc_info.value) is True
 
         uem.refresh_from_db()
         assert uem.status == StatusType.FAILED.value
@@ -150,6 +152,60 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
             (c.value_infos or {}).get("error_code") == "ENTITLEMENT_DENIED"
             for c in eval_cells
         )
+
+    @pytest.mark.parametrize(
+        "check_patch",
+        [
+            pytest.param(
+                {"side_effect": RuntimeError("transient db blip")},
+                id="exception",
+            ),
+            pytest.param(
+                {
+                    "return_value": SimpleNamespace(
+                        allowed=False, reason_code="RESOLVER_UNAVAILABLE"
+                    )
+                },
+                id="resolver-unavailable",
+            ),
+        ],
+    )
+    def test_agent_capability_check_unavailable_is_retryable(
+        self, organization, workspace, check_patch
+    ):
+        from model_hub.models.choices import StatusType
+        from model_hub.tasks.user_evaluation import process_single_evaluation
+        from tfc.utils.evaluation_denials import UsageRefused, is_final_usage_refusal
+
+        uem, eval_col, _reason_col, Cell, _CellStatus = self._seed(
+            organization, workspace
+        )
+        uem.status = StatusType.NOT_STARTED.value
+        uem.save(update_fields=["status"])
+
+        with (
+            patch("model_hub.tasks.user_evaluation.evaluation_tracker") as tracker,
+            patch("model_hub.tasks.user_evaluation.track_mixpanel_event"),
+            patch(
+                "model_hub.tasks.user_evaluation.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("tfc.capabilities.service.is_configured", return_value=True),
+            patch("tfc.capabilities.service.check", **check_patch),
+        ):
+            tracker.is_running.return_value = False
+            tracker.instance_id = "test"
+            with pytest.raises(UsageRefused) as exc_info:
+                process_single_evaluation(uem)
+
+        assert exc_info.value.code == "ENTITLEMENT_CHECK_UNAVAILABLE"
+        assert is_final_usage_refusal(exc_info.value) is False
+
+        # Transient check faults must not permanently mark the run failed or
+        # write plan-denial error cells.
+        uem.refresh_from_db()
+        assert uem.status == StatusType.NOT_STARTED.value
+        assert not Cell.objects.filter(column_id=eval_col.id, deleted=False).exists()
 
     @pytest.mark.parametrize(
         "task", ["process_single_evaluation", "process_experiment_evaluation"]
