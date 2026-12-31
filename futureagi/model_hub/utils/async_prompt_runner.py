@@ -175,6 +175,9 @@ async def run_template_async(
 
         responses = _prepare_result_slots(execution.output, max_len)
         value_infos = _prepare_result_slots(execution.metadata, max_len)
+        if run_index is None:
+            # A run of all rows leaves no answer of an earlier, longer run behind.
+            del responses[max_len:], value_infos[max_len:]
 
         run_version = version_to_run or execution.template_version
         finished_rows: list[int] = []

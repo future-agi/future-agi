@@ -25,12 +25,12 @@ CONFIG = {
 def socket_run(prompt_template, prompt_version, workspace):
     """Run a version with these stored values and report what it cost."""
 
-    def run(variable_names, run_index=None):
+    def run(variable_names, run_index=None, saved=()):
         PromptVersion.no_workspace_objects.filter(pk=prompt_version.pk).update(
             prompt_config_snapshot=CONFIG,
             variable_names=variable_names,
-            output=[],
-            metadata=[],
+            output=list(saved),
+            metadata=[{} for _ in saved],
         )
         texts = []
 
@@ -78,6 +78,7 @@ def socket_run(prompt_template, prompt_version, workspace):
             ],
             errors=manager.send_error_message.await_count,
             output=prompt_version.output,
+            metadata=prompt_version.metadata,
         )
 
     return run
@@ -123,3 +124,23 @@ def test_a_character_of_a_stored_value_is_not_a_row(socket_run):
     assert run.texts == []
     assert run.charges == 0
     assert run.errors == 1
+
+
+@pytest.mark.parametrize(
+    ("variable_names", "rows"),
+    [({"topic": "cats"}, 1), ({"topic": ["cats", "dogs"]}, 2)],
+    ids=["one-answer-per-character", "fewer-rows-than-before"],
+)
+def test_a_new_run_replaces_all_answers_of_a_longer_run(
+    socket_run, variable_names, rows
+):
+    run = socket_run(variable_names, saved=["on c", "on a", "on t", "on s"])
+
+    assert run.output == [f"answer {row + 1}" for row in range(rows)]
+    assert len(run.metadata) == rows
+
+
+def test_a_run_of_one_row_keeps_the_other_answers(socket_run):
+    run = socket_run({"topic": ["a", "b"]}, run_index=0, saved=["old a", "old b"])
+
+    assert run.output == ["answer 1", "old b"]
