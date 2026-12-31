@@ -6,6 +6,7 @@ import {
   markCreatePending,
   markCreateSettled,
 } from "src/components/share-dialog/createGuard";
+import { isPermissionError } from "src/components/share-dialog/shareLinkHelpers";
 
 const SHARED_LINKS_KEY = "shared-links";
 
@@ -46,6 +47,7 @@ export const useGetSharedLinks = (
       return [];
     },
     enabled: !!resourceType && !!resourceId,
+    retry: false,
     staleTime: 30_000,
     meta: { errorHandled: true },
   });
@@ -165,16 +167,19 @@ export const useCreateSharedLink = () => {
       );
     },
     // A failed or lost response may still have committed a link: reread the
-    // resource's links whatever the outcome.
-    onSettled: (_data, _error, variables) => {
-      markCreateSettled(
-        createGuardKey(
-          variables.resource_type,
-          variables.resource_id,
-          variables.project_id,
-        ),
-        false,
+    // resource's links whatever the outcome — except HTTP 403, where the server
+    // definitively refused permission and invalidating would loop on 403.
+    onSettled: (_data, error, variables) => {
+      const key = createGuardKey(
+        variables.resource_type,
+        variables.resource_id,
+        variables.project_id,
       );
+      if (isPermissionError(error)) {
+        markCreateSettled(key, true);
+        return;
+      }
+      markCreateSettled(key, false);
       queryClient.invalidateQueries({
         queryKey: [
           SHARED_LINKS_KEY,

@@ -33,7 +33,8 @@ vi.mock("../sdkRunner", async (importOriginal) => {
 
 import WaitingForResultsPanel from "../WaitingForResultsPanel";
 
-const { store, navigate } = vi.hoisted(() => ({
+const { store, navigate, downloadText } = vi.hoisted(() => ({
+  downloadText: vi.fn(),
   store: {},
   navigate: vi.fn(),
 }));
@@ -89,7 +90,13 @@ vi.mock("src/sections/common/ux/CopyButton", () => ({
   ),
 }));
 vi.mock("src/sections/common/RunSources/ScriptBlock", () => ({
-  default: ({ text }) => <pre>{text}</pre>,
+  default: ({ text }) => (
+    <pre>
+      {text}
+      <button type="button" data-testid="copy-command" data-value={text} />
+    </pre>
+  ),
+  downloadText,
 }));
 /* eslint-enable react/prop-types */
 
@@ -243,5 +250,90 @@ describe("WaitingForResultsPanel command guidance", () => {
       within(block).getByRole("link", { name: "How Your code works" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  });
+
+  const show = async (r4, run = {}) => {
+    store.launched = {
+      ...store.launched,
+      runs: [{ ...store.launched.runs[0], ...run }],
+      r4: [r4],
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <WaitingForResultsPanel launched={store.launched} onDone={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await tick();
+  };
+  const copied = () =>
+    screen.getAllByTestId("copy-command").map((b) => b.dataset.value);
+
+  it("prints a CI run's workflow, its files and the lines that name the run", async () => {
+    await show({
+      entryId: "langchain",
+      kind: "code",
+      mode: "ci",
+      slot: { ci: { trigger: "push", threshold: 0.7 } },
+      config: { ...CODE_LOCAL, execution: { mode: "ci" } },
+    });
+    const yaml = copied().find((v) => v.startsWith("# .github/workflows/"));
+    expect(yaml).toContain("--fail-under 0.7");
+    expect(yaml).toContain("fagi eval run --json --dataset-id dataset-1");
+    expect(document.body.textContent).toContain("branches: [main]");
+    expect(screen.getByTestId("ci-setup-commands").textContent).toContain(
+      `gh variable set FI_RUN_ID --body ${RUN}`,
+    );
+    expect(screen.getByTestId("ci-setup-download").textContent).toBe(
+      "Download agent.py",
+    );
+    expect(copied().every(Boolean)).toBe(true);
+  });
+
+  it("starts a local harness run with its runner, which holds this run's ids", async () => {
+    await show({
+      entryId: "claude_code",
+      kind: "harness",
+      mode: "local",
+      config: {
+        kind: "harness",
+        harness: { id: "claude_code" },
+        execution: { mode: "local" },
+        limits: { tries: 1 },
+      },
+    });
+    expect(screen.getByTestId("run-command-line").textContent).toBe(
+      `python run_harness_and_upload.py --workdir . --run ${RUN}`,
+    );
+    expect(screen.getByTestId("run-upload-command").textContent).toBe(
+      `fagi experiments upload --file results.jsonl --run-id ${RUN} --wait`,
+    );
+    expect(screen.getByTestId("persisted-run-status")).toBeInTheDocument();
+    expect(screen.getByTestId("open-experiment")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("run-harness-download"));
+    const [fileName, file] = downloadText.mock.lastCall;
+    expect(fileName).toBe("run_harness_and_upload.py");
+    expect(file).toContain('DATASET_ID = "dataset-1"');
+    expect(file).toContain('EXPERIMENT_ID = "experiment-1"');
+    expect(file).toContain(`RUN_ID = "${RUN}"`);
+  });
+
+  it("prints the upload line of a run that waits for results", async () => {
+    await show(null);
+    expect(screen.getByTestId("run-upload-command").textContent).toContain(
+      `--run-id ${RUN}`,
+    );
+  });
+
+  it("holds the CI workflow with guidance when the publish switch is off", async () => {
+    gate.published = false;
+    await show({
+      entryId: "langchain",
+      kind: "code",
+      mode: "ci",
+      config: { ...CODE_LOCAL, execution: { mode: "ci" } },
+    });
+    expect(screen.getByTestId("run-command-unavailable")).toBeInTheDocument();
+    expect(screen.queryByTestId("ci-how-to-run")).toBeNull();
+    expect(screen.queryAllByTestId("copy-command")).toEqual([]);
   });
 });

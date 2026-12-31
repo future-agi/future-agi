@@ -11,6 +11,8 @@ const KEY_FAILED = new Set([
   ...NO_KEY,
   "session_exchange_throttled",
   "session_exchange_refused",
+  "session_ended",
+  "omega_reauthentication_required",
 ]);
 
 /** The request never left the browser, so it can't have changed anything. */

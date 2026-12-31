@@ -344,10 +344,6 @@ class TopicTranscriptSerializer(serializers.Serializer):
     # Additive: the conversation's text can't be read (no longer stored),
     # and what its reading recorded instead.
     text_missing = serializers.BooleanField(required=False)
-    # Additive: the text is stored but its full content can't be read (lost
-    # or corrupt deduplicated items, the kill switch), so it can't be shown;
-    # text_missing is set too, and no preview is ever sent in its place.
-    content_unavailable = serializers.BooleanField(required=False)
     reading = TopicTranscriptReadingSerializer(required=False, allow_null=True)
     # Additive: what its reading found; null for a unit no reading is kept of.
     diagnosis = TopicDiagnosisSerializer(required=False, allow_null=True)

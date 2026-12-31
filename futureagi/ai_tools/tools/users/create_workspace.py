@@ -1,5 +1,3 @@
-from typing import Optional
-
 from pydantic import BaseModel as PydanticBaseModel
 from pydantic import Field
 
@@ -10,7 +8,7 @@ from ai_tools.registry import register_tool
 
 class CreateWorkspaceInput(PydanticBaseModel):
     name: str = Field(description="Name for the new workspace")
-    description: Optional[str] = Field(
+    description: str | None = Field(
         default=None, description="Optional description for the workspace"
     )
 
@@ -30,7 +28,11 @@ class CreateWorkspaceTool(BaseTool):
 
         from accounts.models.workspace import OrganizationRoles, Workspace
         from accounts.services.organization_access import is_organization_admin
-        from accounts.views.workspace import enforce_workspace_plan_limit
+        from accounts.views.workspace import (
+            WORKSPACE_NAME_MAX_LENGTH,
+            WORKSPACE_NAME_TOO_LONG,
+            enforce_workspace_plan_limit,
+        )
         from tfc.ee_gating import FeatureUnavailable
 
         org = context.organization
@@ -43,8 +45,15 @@ class CreateWorkspaceTool(BaseTool):
                 error_code="PERMISSION_DENIED",
             )
 
-        if not params.name.strip():
+        name = params.name.strip()
+        if not name:
             return ToolResult.validation_error("Workspace name cannot be blank.")
+        if len(name) > WORKSPACE_NAME_MAX_LENGTH:
+            return ToolResult.validation_error(f"{WORKSPACE_NAME_TOO_LONG}.")
+        name_in_use = ToolResult.error(
+            f"A workspace with the name '{name}' already exists in this organization.",
+            error_code="VALIDATION_ERROR",
+        )
 
         try:
             with transaction.atomic():
@@ -53,8 +62,8 @@ class CreateWorkspaceTool(BaseTool):
                 enforce_workspace_plan_limit(org)
 
                 workspace = Workspace(
-                    name=params.name,
-                    display_name=params.name,
+                    name=name,
+                    display_name=name,
                     description=params.description or "",
                     organization=org,
                     created_by=actor,
@@ -79,15 +88,12 @@ class CreateWorkspaceTool(BaseTool):
                 error_code=exc.error_code,
             )
         except IntegrityError:
-            return ToolResult.error(
-                f"A workspace with the name '{params.name}' already exists in this organization.",
-                error_code="VALIDATION_ERROR",
-            )
+            return name_in_use
 
         info = key_value_block(
             [
                 ("Workspace ID", f"`{workspace.id}`"),
-                ("Name", workspace.name),
+                ("Name", workspace.display_name),
                 ("Description", workspace.description or "—"),
                 ("Organization", org.display_name or org.name),
                 ("Created By", f"{actor.name} ({actor.email})"),
@@ -100,7 +106,7 @@ class CreateWorkspaceTool(BaseTool):
             content=content,
             data={
                 "workspace_id": str(workspace.id),
-                "name": workspace.name,
+                "name": workspace.display_name,
                 "description": workspace.description,
                 "organization_id": str(org.id),
             },

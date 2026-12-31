@@ -1,5 +1,6 @@
 import React from "react";
 import { createTheme, ThemeProvider } from "@mui/material/styles";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -234,15 +235,17 @@ describe("R10 Settings page", () => {
       );
       const listFrame = screen.getByTestId("list-frame");
       const settings = render(
-        <ThemeProvider theme={createTheme()}>
-          <MemoryRouter initialEntries={[SANDBOX_SETTINGS_PATH]}>
-            <Routes>
-              <Route path="/dashboard/settings" element={<SettingsLayout />}>
-                <Route path="sandboxes" element={<SandboxSettingsPage />} />
-              </Route>
-            </Routes>
-          </MemoryRouter>
-        </ThemeProvider>,
+        <QueryClientProvider client={new QueryClient()}>
+          <ThemeProvider theme={createTheme()}>
+            <MemoryRouter initialEntries={[SANDBOX_SETTINGS_PATH]}>
+              <Routes>
+                <Route path="/dashboard/settings" element={<SettingsLayout />}>
+                  <Route path="sandboxes" element={<SandboxSettingsPage />} />
+                </Route>
+              </Routes>
+            </MemoryRouter>
+          </ThemeProvider>
+        </QueryClientProvider>,
       );
       const shell = settings.container.firstElementChild.firstElementChild;
       const page = shell.firstElementChild;

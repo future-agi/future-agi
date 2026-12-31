@@ -14,8 +14,9 @@ import pytest
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
+from evaluations.engine.formatting import format_eval_value
 from model_hub.models.choices import OwnerChoices
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.views.separate_evals import (
     _imported_eval_name,
     _user_eval_name_error,
@@ -88,6 +89,35 @@ class TestEvalTemplateCreateV2API:
         assert template.output_type_normalized == "percentage"
         assert template.pass_threshold == 0.7
 
+    @pytest.mark.parametrize(
+        "sent, stored",
+        [
+            ({"Choice 1": 0.5}, None),
+            ({"good": 1.0, "bad": 0.0}, {"good": 1.0, "bad": 0.0}),
+        ],
+        ids=["one_label_is_dropped", "a_real_map_is_kept"],
+    )
+    def test_create_percentage_eval_choice_scores(self, auth_client, sent, stored):
+        """One label would give every item the same score, so it is not saved."""
+        response = auth_client.post(
+            self.url,
+            _valid_payload(output_type="percentage", choice_scores=sent),
+            format="json",
+        )
+        assert response.status_code == 200
+        template = EvalTemplate.objects.get(id=response.data["result"]["id"])
+        assert template.config["output"] == "score"
+        assert template.choice_scores == stored
+        assert template.config["choice_scores"] == stored
+        assert template.choices == list(stored or {})
+        version = EvalTemplateVersion.objects.get(eval_template=template)
+        assert version.choice_scores == stored
+
+        # What a run of the saved eval makes of a judge's number.
+        if stored is None:
+            result = {"output": "score", "metrics": [{"id": "score", "value": 0.9}]}
+            assert format_eval_value(result, template) == 0.9
+
     def test_create_deterministic_eval(self, auth_client):
         """Create a Deterministic Choices eval with choice_scores.
 
@@ -112,6 +142,29 @@ class TestEvalTemplateCreateV2API:
         assert template.output_type_normalized == "deterministic"
         assert template.choice_scores == {"yes": 1.0, "no": 0.0, "maybe": 0.5}
         assert template.pass_threshold == 0.6
+
+    @pytest.mark.parametrize(
+        "choices",
+        [
+            {"Yes": 1.0, "yes": 0.0},
+            {"Yes": 1.0, "Yes ": 0.0},
+            {"Only": 1.0},
+        ],
+    )
+    def test_create_rejects_duplicate_or_single_choices(self, auth_client, choices):
+        response = auth_client.post(
+            self.url,
+            _valid_payload(
+                name=f"invalid-choice-{abs(hash(str(choices)))}",
+                output_type="deterministic",
+                choice_scores=choices,
+            ),
+            format="json",
+        )
+        assert response.status_code == 400
+        assert not EvalTemplate.objects.filter(
+            name__startswith="invalid-choice-"
+        ).exists()
 
     def test_create_sets_backward_compat_fields(self, auth_client):
         """New eval also sets backward-compatible config fields."""

@@ -106,6 +106,24 @@ describe("useAgentPlaygroundStore", () => {
       expect(result.ports[0].data_schema).toEqual({ type: "string" });
     });
 
+    it("gives an HTTP step a response port with an empty schema for server template typing", () => {
+      const result = useAgentPlaygroundStore
+        .getState()
+        .addOptimisticNode(NODE_TYPES.HTTP_REQUEST, null, null, "tpl-http");
+
+      // The server types the HTTP step's response port from its node template (#17911).
+      expect(result.ports).toHaveLength(1);
+      expect(result.ports[0]).toMatchObject({
+        key: "response",
+        display_name: "response_1",
+        direction: "output",
+      });
+      expect(result.ports[0].data_schema).toEqual({});
+      const { nodes } = useAgentPlaygroundStore.getState();
+      const [apiNode] = buildVersionPayload(nodes, []).nodes;
+      expect(apiNode.ports[0].data_schema).toEqual({});
+    });
+
     it("is blocked during workflow run", () => {
       useWorkflowRunStore.setState({ isRunning: true });
       const result = useAgentPlaygroundStore

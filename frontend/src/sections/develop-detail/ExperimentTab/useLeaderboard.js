@@ -6,6 +6,7 @@ import { useCallback, useMemo } from "react";
 import { endpoints } from "src/utils/axios";
 import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { useParams } from "react-router";
+import { isAgGridEnterpriseEnabled } from "src/utils/ag-grid-license";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { useDatasetRuns } from "src/api/develop/runs";
 import { pollIntervalFor } from "src/sections/common/Runs/runStatus";
@@ -81,7 +82,11 @@ export function useLeaderboardView() {
   );
 
   const q = asText(qRaw);
-  const group = normalizeGroup(asText(groupRaw));
+  // Row groups need AG Grid Enterprise. Without it (a self-hosted install with
+  // no licence key) a grouped grid has no Experiment column, so runs list flat.
+  const group = isAgGridEnterpriseEnabled()
+    ? normalizeGroup(asText(groupRaw))
+    : "none";
   const baselineParam = asText(baselineRaw);
   const version = asText(versionRaw) || "all";
   const agg = asText(aggRaw) === "median" ? "median" : "avg";

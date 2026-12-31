@@ -54,8 +54,11 @@ func isSeed(cmd string) bool {
 
 func (k *lossyKey) goAway() { k.proxy.set(anyCommand, away, 1<<30) }
 
+// comeBack lets Redis answer again. Each probe that failed meanwhile doubled the
+// breaker's cooldown, so it is set back: the next command must reach Redis.
 func (k *lossyKey) comeBack() {
 	k.proxy.set(anyCommand, away, 0)
+	k.proxy.client.SetCooldown(time.Millisecond)
 	time.Sleep(2 * time.Millisecond) // the breaker's cooldown
 }
 
@@ -518,6 +521,44 @@ func TestLoadingRedisIsNoAnswerToTheSeed(t *testing.T) {
 			k.wantStored(stored - callHold)
 		})
 	}
+}
+
+// Redis comes back empty while the breaker is in a long cooldown, as after many
+// failed probes. The replays drop the releases, keep the charges, and warn once;
+// the charges are booked when a balance is there.
+func TestChargesWaitForABalanceAfterALongCooldown(t *testing.T) {
+	const n = keyFlushBatch + 4
+	lines := logged(t)
+	prefix := newPrefix(t)
+	k := startGateway(t, prefix, nil)
+	var running []*models.RequestContext
+	for i := range 2 * n {
+		running = append(running, k.wantCall(fmt.Sprint("req-", i), http.StatusOK))
+	}
+	k.proxy.client.SetCooldown(time.Hour)
+	k.goAway()
+	for i, rc := range running {
+		k.end(rc, int64(i%2)*12_500)
+	}
+	k.wantQueued(2 * n)
+	if k.proxy.client.Available() {
+		t.Fatal("the breaker is not open after the failures")
+	}
+	k.loseAll()
+	k.comeBack()
+	for range 3 {
+		k.replay()
+		k.wantQueued(n)
+	}
+	k.wantStored(-1)
+	if lost, waiting := lines(lostLine), lines(waitingLine); lost != 1 || waiting != 0 {
+		t.Errorf("%d lines about the loss and %d about the queue, want 1 and 0", lost, waiting)
+	}
+
+	startGateway(t, prefix, nil)
+	k.replay()
+	k.wantQueued(0)
+	k.want(n * 12_500)
 }
 
 // Charges and releases wait together. The replay ends, drops the releases, keeps

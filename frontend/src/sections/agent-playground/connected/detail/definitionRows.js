@@ -336,7 +336,11 @@ export const storedAgentRows = (
     behaviour.length > 1
       ? {
           label: `Agents · ${behaviour.length}`,
-          flow: { behaviour, gaps: agent.gaps ?? [] },
+          flow: {
+            behaviour,
+            gaps: agent.gaps ?? [],
+            flowEntry: agent.flow_entry,
+          },
         }
       : {
           label: "Prompt",

@@ -534,6 +534,22 @@ class TestBuildFailureAlert:
         # The only fences left are the code block's own two.
         assert body.count("```") == 2
 
+    @pytest.mark.parametrize(
+        ("display_name", "shown"), [("Shown name", "Shown name"), ("", "stored-name")]
+    )
+    def test_names_a_renamed_workspace_as_shown(self, eval_task, display_name, shown):
+        from accounts.models.workspace import Workspace
+        from tracer.services.eval_tasks.failure_alert import build_failure_alert
+
+        # .update(): Workspace.save() fills a blank display_name.
+        Workspace.objects.filter(pk=eval_task.project.workspace_id).update(
+            name="stored-name", display_name=display_name
+        )
+
+        _, blocks = build_failure_alert(self._failed_task(eval_task), "wf", None)
+
+        assert f"*Workspace:* {shown}\n" in _blocks_text(blocks)
+
     def test_falls_back_without_reason_owner_or_app_url(self, eval_task, settings):
         from accounts.models.organization_membership import OrganizationMembership
         from tracer.services.eval_tasks.failure_alert import build_failure_alert

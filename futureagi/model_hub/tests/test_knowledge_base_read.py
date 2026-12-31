@@ -108,6 +108,40 @@ class TestKnowledgeBaseTableView:
         assert rows["completed-kb"]["error"] is None
         assert rows["failed-kb"]["error"] == "ingestion exploded"
 
+    def test_an_old_empty_kb_is_no_longer_shown_as_processing(
+        self, auth_client, organization, workspace
+    ):
+        """v1.68.0 stored one created without files as Processing, for good."""
+        processing = StatusType.PROCESSING.value
+        busy = _file("busy.txt", status_value=processing)
+        kbs = {
+            kb.name: kb
+            for kb in (
+                _kb(organization, workspace, "old-empty", status=processing, size=0),
+                # Being filled from a dataset: no files, but the size of its cells.
+                _kb(organization, workspace, "dataset", status=processing, size=34),
+                _kb(organization, workspace, "files", files=[busy], status=processing),
+            )
+        }
+        expected = {
+            "old-empty": "NotStarted",
+            "dataset": "Processing",
+            "files": "Processing",
+        }
+
+        rows = auth_client.get(TABLE_URL).json()["result"]["table_data"]
+        assert {row["name"]: row["status"] for row in rows} == expected
+        for name, kb in kbs.items():
+            opened = auth_client.post(FILES_URL, {"kb_id": str(kb.id)}, format="json")
+            assert opened.json()["result"]["status"] == expected[name]
+
+        renamed = auth_client.patch(
+            "/model-hub/knowledge-base/",
+            {"kb_id": str(kbs["old-empty"].id), "name": "renamed"},
+            format="json",
+        )
+        assert renamed.json()["result"]["status"] == "NotStarted"
+
     def test_org_without_any_kb_returns_empty_result(self, auth_client):
         response = auth_client.get(TABLE_URL)
 

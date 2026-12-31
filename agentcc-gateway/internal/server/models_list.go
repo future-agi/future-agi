@@ -266,7 +266,11 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 			// unlisted IDs are routable.
 			if len(providerModels) == 0 && pc != nil && pc.HasCredentials() &&
 				config.IsVercel(providerID) && h.catalog != nil {
-				providerModels = vercelCatalogModels(h.catalog.Load(), providerID)
+				if snap := vercelCatalog(h.catalog.Load(), providerID); snap != nil {
+					for _, model := range snap.Sorted() {
+						providerModels = append(providerModels, model.ID)
+					}
+				}
 			}
 			for _, m := range providerModels {
 				if m == "" {
@@ -352,9 +356,9 @@ func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCf
 	return out
 }
 
-// vercelCatalogModels are the IDs in Vercel's catalog: the one kept for providerID, else
-// the one kept under another name.
-func vercelCatalogModels(cat *catalog.Catalog, providerID string) []string {
+// vercelCatalog is Vercel's catalog: the one kept for providerID, else the one kept under
+// another name, and nil without one.
+func vercelCatalog(cat *catalog.Catalog, providerID string) *catalog.Snapshot {
 	if cat == nil {
 		return nil
 	}
@@ -368,14 +372,39 @@ func vercelCatalogModels(cat *catalog.Catalog, providerID string) []string {
 			found = snap
 		}
 	}
-	if found == nil {
-		return nil
+	return found
+}
+
+// vercelKeyServing is the org's usable Vercel key that has no model list of its own and
+// whose catalog has model, by its id or behind the "<provider>/" prefix: the key's ID (the
+// smallest of several that excluded does not name) and the catalog's id of the model. Such
+// a key is listed with that catalog (orgModelObjectsForID), so a call of a listed model
+// runs on it.
+func (h *Handlers) vercelKeyServing(orgCfg *tenant.OrgConfig, model string, excluded map[string]bool) (string, string) {
+	if orgCfg == nil || h.catalog == nil {
+		return "", ""
 	}
-	var ids []string
-	for _, model := range found.Sorted() {
-		ids = append(ids, model.ID)
+	var bestID, bestModel string
+	for providerID, pcfg := range orgCfg.Providers {
+		if !config.IsVercel(providerID) || excluded[providerID] || (bestID != "" && providerID >= bestID) ||
+			!orgProviderUsable(pcfg) || len(pcfg.Models) > 0 {
+			continue
+		}
+		snap := vercelCatalog(h.catalog.Load(), providerID)
+		if snap == nil {
+			continue
+		}
+		if m := snap.Models[model]; m != nil {
+			bestID, bestModel = providerID, m.ID
+			continue
+		}
+		if prefix, bare, ok := strings.Cut(model, "/"); ok && strings.EqualFold(prefix, providerID) {
+			if m := snap.Models[bare]; m != nil {
+				bestID, bestModel = providerID, m.ID
+			}
+		}
 	}
-	return ids
+	return bestID, bestModel
 }
 
 // applyOrgLimitsAndSwitches puts ov's token limits and capability switches on

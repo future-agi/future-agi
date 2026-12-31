@@ -20,12 +20,6 @@ import { canIterate } from "../iterate/iterateModel";
 import { MAX_COMPARE_RUNS } from "./useResultsUrlState";
 import { configKeyOf, useRunConfigs } from "src/api/develop/r2";
 import {
-  standInBodyOf,
-  standInOf,
-} from "src/sections/develop-detail/Experiment/waitingModel";
-import axios, { endpoints } from "src/utils/axios";
-import { useQueryClient } from "@tanstack/react-query";
-import {
   byDatasetHref,
   compareSummaryHref,
   iterateHref,
@@ -45,11 +39,9 @@ const RunBarChip = ({
   // eslint-disable-next-line no-unused-vars
   kind,
   readOnly,
-  config,
   baselineRunId,
 }) => {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { pathname, search } = useLocation();
   const boxRef = useRef(null);
   const actions = useRunActions(run.not_found ? null : run);
@@ -203,33 +195,6 @@ const RunBarChip = ({
           },
         ]
       : []),
-    // L3 G5 (S2): the stand-in is named by how the run runs (your
-    // terminal, the CI job, the upload) and plays the same mock path.
-    ...(status.waiting && !readOnly
-      ? (() => {
-          const full = config ? { ...run, config } : run;
-          const stand = config ? standInOf(full) : null;
-          if (config && !stand) return [];
-          return [
-            {
-              label: stand?.label ?? "Simulate the upload",
-              icon:
-                stand && stand.label !== "Simulate the upload"
-                  ? "solar:play-linear"
-                  : "solar:upload-linear",
-              onClick: () =>
-                stand && stand.label !== "Simulate the upload"
-                  ? axios
-                      .post(
-                        endpoints.develop.r4.simulateUpload(run.run_id),
-                        standInBodyOf(full, { datasetId }),
-                      )
-                      .finally(() => queryClient.invalidateQueries())
-                  : actions.simulateUpload(),
-            },
-          ];
-        })()
-      : []),
     ...(mode === "compare"
       ? [
           {
@@ -278,7 +243,6 @@ RunBarChip.propTypes = {
   onShowDetails: PropTypes.func,
   onHowToRun: PropTypes.func,
   kind: PropTypes.string,
-  config: PropTypes.object,
   readOnly: PropTypes.bool,
   baselineRunId: PropTypes.string,
 };
@@ -399,7 +363,6 @@ const RunBar = ({
             kind={
               fullById[run.run_id] ? runKindOf(fullById[run.run_id]) : undefined
             }
-            config={fullById[run.run_id]?.config ?? run.config ?? null}
             baselineRunId={live.length > 1 ? baselineId : null}
           />
         ))}

@@ -4,6 +4,8 @@ import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
+import { errorToShow } from "src/sections/omega/shared/omegaStates";
+
 import { useFileBlob } from "../api/queries";
 import SandboxErrorState from "../components/SandboxErrorState";
 import { formatBytes } from "../lib/format";
@@ -39,11 +41,12 @@ export default function FilePreview({ sandboxId, path, bytes }) {
       </Typography>
     );
   }
-  if (blob.error)
+  const error = errorToShow(blob);
+  if (error)
     return (
       <SandboxErrorState
         compact
-        error={blob.error}
+        error={error}
         notFoundTitle="File not found"
         onRetry={() => blob.refetch()}
       />

@@ -50,7 +50,7 @@ except ImportError:
         return updated
 
 
-from model_hub.models.choices import OwnerChoices
+from model_hub.models.choices import ModelChoices, OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 # The entry names no version (create and edit both run the template default).
@@ -250,6 +250,24 @@ def _with_default_reason_column(config):
     return config
 
 
+def binding_model(requested, template, pin):
+    """The model a new experiment eval stores: the one asked for, else its own.
+
+    Every way to add an eval resolves an omitted or blank model here, so the same
+    request runs, is charged and is compared the same whichever endpoint took it.
+    The eval's own model is its pinned version's, then its template's; an eval that
+    names none is judged by the default model.
+    """
+    if requested:
+        return requested
+    if pin is not None and pin is not PIN_UNSET:
+        own = (pin.config_snapshot or {}).get("model") or pin.model
+        if own:
+            return own
+    own = (template.config or {}).get("model") or template.model
+    return own or ModelChoices.TURING_LARGE.value
+
+
 def prepare_experiment_eval(entry, template, pin, *, config=None):
     config = _with_default_reason_column(entry["config"] if config is None else config)
     _validate_eval_metric_mapping(template, config)
@@ -257,7 +275,7 @@ def prepare_experiment_eval(entry, template, pin, *, config=None):
         "name": entry["name"],
         "template": template,
         "config": pinned_config(config, pin),
-        "model": entry.get("model", ""),
+        "model": binding_model(entry.get("model"), template, pin),
         "error_localizer": entry.get("error_localizer", False),
         "kb_id": entry.get("kb_id"),
         "composite_weight_overrides": entry.get("composite_weight_overrides"),

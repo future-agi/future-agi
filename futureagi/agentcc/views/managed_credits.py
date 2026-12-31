@@ -82,7 +82,11 @@ from agentcc.auto_reload_terms import (
 from agentcc.contracts.gateway_admin import contract_default
 from agentcc.managed_credit_schema import NullableGatewayCreditInspector
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.permissions import IsAdminToken, IsOrgGatewayAdmin
+from agentcc.permissions import (
+    IsAdminToken,
+    IsOrgGatewayAdmin,
+    RefusesSupportWritesMixin,
+)
 from agentcc.serializers.managed_credits import (
     CREDIT_KINDS,
     CSV_DESCRIPTION,
@@ -753,7 +757,13 @@ def _allowed_checkout_redirect_hosts(request) -> set[str]:
             hosts.add(req_host)
     except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
-    for attr in ("FRONTEND_URL", "BASE_URL", "APP_URL", "SITE_URL"):
+    for attr in (
+        "FRONTEND_URL",
+        "FRONTEND_BASE_URL",
+        "BASE_URL",
+        "APP_URL",
+        "SITE_URL",
+    ):
         val = getattr(django_settings, attr, None)
         if isinstance(val, str) and val.strip():
             parsed = urlparse(val.strip())
@@ -1129,7 +1139,7 @@ def _dependency_errors(operation):
     return wrapped
 
 
-class _ManagedCreditsView(APIView):
+class _ManagedCreditsView(RefusesSupportWritesMixin, APIView):
     # Balances and entries are an org Owner's or Admin's (billing-ledger-read-v1).
     permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
     _gm = GeneralMethods()

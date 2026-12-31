@@ -28,6 +28,7 @@ class TraceProjectionPermission(BasePermission):
 class TraceSkillsView(SkillsView):
     permission_classes = [IsAuthenticated, TraceProjectionPermission]
 
+    # The sign-in's own workspace write check runs before the permission above.
     @read_only_post
     @contract(
         TraceSkillsResult,

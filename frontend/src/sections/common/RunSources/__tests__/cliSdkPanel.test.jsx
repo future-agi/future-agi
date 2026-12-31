@@ -109,7 +109,7 @@ describe.each([
     expect(lines()).toBeLessThanOrEqual(35);
     expect(text(`${id}-command`)).toBe("python run_experiment.py");
     click(`${id}-lang-typescript`);
-    expect(text(`${id}-install`)).toBe("npm i @future-agi/sdk");
+    expect(text(`${id}-install`)).toBe("npm i @future-agi/sdk@latest");
     expect(text(`${id}-script`)).toContain('const DATASET_ID = "ds-1";');
     expect(lines()).toBeLessThanOrEqual(45);
     expect(text(`${id}-command`)).toBe("npx tsx run_experiment.ts");
@@ -222,7 +222,7 @@ describe("PathTabs", () => {
       "aria-checked",
       "true",
     );
-    expect(text("path-install")).toBe("npm i @future-agi/sdk");
+    expect(text("path-install")).toBe("npm i @future-agi/sdk@latest");
   });
   it("opens the full runner's steps for the footer, but not for the run status", () => {
     const { rerender } = render(tabs("langgraph"));
@@ -297,5 +297,20 @@ describe("CiConfig", () => {
     expect(
       screen.getAllByTestId("ci-commit-download").map((b) => b.textContent),
     ).toEqual(["Download run_harness_and_upload.py"]);
+  });
+  it("never starts a second run from a harness's own CI step", async () => {
+    render(ci("claude_code", { ids: { runLabel: "#4A" } }));
+    expect(text("ci-harness-upload-command")).toBe(
+      'fagi experiments upload --file results.jsonl --run-id "$FI_RUN_ID" --wait',
+    );
+    expect(text("ci-harness-run-id")).toContain(
+      "FI_RUN_ID: ${{ vars.FI_RUN_ID }}",
+    );
+    const { shortScript } = await import("../snippets/sdkShort");
+    const code = shortScript({ datasetId: "ds-1", runIdEnv: "FI_RUN_ID" }).code;
+    expect(code).toContain('RUN_ID = os.environ["FI_RUN_ID"]');
+    cleanup();
+    render(ci("claude_code"));
+    expect(screen.queryByTestId("ci-harness-run-id")).toBeNull();
   });
 });

@@ -425,7 +425,11 @@ def _unit_root_span_ids(project, unit: str, failing: list[dict], window) -> list
 
 
 def _agent_for(project):
-    """The newest agent whose production traces land in the project."""
+    """The newest agent whose production traces land in the project; None for
+    an organization that sees only Simulate's environments, which could not
+    open the scenario a guard makes for it."""
+    if restrict_simulate_to_environments(project.organization):
+        return None
     return (
         AgentDefinition.no_workspace_objects.filter(
             Q(production_project_id=project.id)
@@ -440,6 +444,8 @@ def _agent_for(project):
 
 
 def _scenario_for(name: str, organization, workspace):
+    if restrict_simulate_to_environments(organization):
+        return None
     return (
         Scenarios.no_workspace_objects.filter(
             workspace_scope_q("workspace", workspace, organization),

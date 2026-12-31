@@ -383,6 +383,7 @@ class RolloutRoutingConfig(GatewayAdminContractModel):
     prompt_caching: PromptCachingConfig | None = Field(None, validation_alias=AliasChoices('prompt_caching', 'promptCaching'))
     max_total_attempts: Annotated[int, Field(ge=1, le=16)] | None = Field(None, validation_alias=AliasChoices('max_total_attempts', 'maxTotalAttempts'))
     retry_budget: RetryBudgetConfig | None = Field(None, validation_alias=AliasChoices('retry_budget', 'retryBudget'))
+    provider_rules_all_endpoints: bool | None = Field(None, validation_alias=AliasChoices('provider_rules_all_endpoints', 'providerRulesAllEndpoints'))
 
 
 class RolloutConfig(GatewayAdminContractModel):
@@ -420,6 +421,7 @@ class RoutingConfig(GatewayAdminContractModel):
     prompt_caching: PromptCachingConfig | None = Field(None, validation_alias=AliasChoices('prompt_caching', 'promptCaching'))
     max_total_attempts: Annotated[int, Field(ge=1, le=16)] | None = Field(None, validation_alias=AliasChoices('max_total_attempts', 'maxTotalAttempts'))
     retry_budget: RetryBudgetConfig | None = Field(None, validation_alias=AliasChoices('retry_budget', 'retryBudget'))
+    provider_rules_all_endpoints: bool | None = Field(None, validation_alias=AliasChoices('provider_rules_all_endpoints', 'providerRulesAllEndpoints'))
     rollout: RolloutConfig | None = None
 
 
@@ -564,6 +566,7 @@ class BudgetLevelConfig(GatewayAdminContractModel):
     alert_thresholds: list[Annotated[float, Field(gt=0)]] | None = Field(None, validation_alias=AliasChoices('alert_thresholds', 'alertThresholds'))
     throttle_rpm: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('throttle_rpm', 'throttleRpm', 'throttleRPM'))
     request_tags: bool | None = Field(None, validation_alias=AliasChoices('request_tags', 'requestTags'))
+    per_model_alone: bool | None = Field(None, validation_alias=AliasChoices('per_model_alone', 'perModelAlone'))
 
 
 class AdmissionCapRefusalMetadata(GatewayAdminContractModel):

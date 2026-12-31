@@ -1,9 +1,10 @@
 """``manage.py bootstrap_install``: the Helm chart's bootstrap Job, whose
 steps the Standalone install's deploy/standalone/bin/bootstrap.py runs too.
 
-No datastore is contacted: every step that would reach Postgres, ClickHouse,
-Redis or Temporal is replaced, and the tests pin the order, the authorization
-contract and the failure behaviour both install paths rely on.
+Every step that would reach Postgres, ClickHouse, Redis or Temporal is
+replaced, and the tests pin the order, the authorization contract and the
+failure behaviour both install paths rely on. Only the tests of the bundled
+Postgres's limit on idle transactions use a datastore: the test database.
 """
 
 from __future__ import annotations
@@ -142,6 +143,115 @@ def test_the_standalone_bootstrap_runs_the_same_steps_in_the_same_order(
     standalone.main()
 
     assert recorded_steps == job
+
+
+def test_the_bundled_postgres_limit_follows_the_migrations(
+    local_operator, recorded_steps, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        command,
+        "bundled_postgres_idle_limit",
+        lambda log: recorded_steps.append("idle limit"),
+    )
+
+    call_command("bootstrap_install")
+
+    assert recorded_steps[2:5] == ["migrate", "idle limit", "clickhouse 600"]
+
+
+def _database_idle_limit() -> str | None:
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT item FROM pg_db_role_setting s, unnest(s.setconfig) AS item"
+            " WHERE s.setrole = 0 AND item LIKE 'idle%%transaction%%'"
+            " AND s.setdatabase = (SELECT oid FROM pg_database"
+            " WHERE datname = current_database())"
+        )
+        row = cursor.fetchone()
+    return row and row[0]
+
+
+def _set_database_idle_limit(value: str) -> None:
+    from django.db import connection
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            f'ALTER DATABASE "{connection.settings_dict["NAME"]}"'
+            f" SET idle_in_transaction_session_timeout = '{value}'"
+        )
+
+
+def _bundled_idle_limit(mode: str) -> list[str]:
+    logs: list[str] = []
+    command.bundled_postgres_idle_limit(
+        logs.append, env={"FI_BUNDLED_POSTGRES_IDLE_LIMIT": mode}
+    )
+    return logs
+
+
+@pytest.mark.django_db
+def test_bundled_postgres_gets_the_idle_limit_once() -> None:
+    first = _bundled_idle_limit("database")
+
+    assert _database_idle_limit() == "idle_in_transaction_session_timeout=60s"
+    assert first == ["Postgres idle_in_transaction_session_timeout: 60s"]
+    assert _bundled_idle_limit("database") == []
+    assert _database_idle_limit() == "idle_in_transaction_session_timeout=60s"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mode", ["database", "server"])
+def test_a_limit_set_on_the_database_by_hand_stays(mode: str) -> None:
+    _set_database_idle_limit("5min")
+
+    assert _bundled_idle_limit(mode) == []
+    assert _database_idle_limit() == "idle_in_transaction_session_timeout=5min"
+
+
+@pytest.mark.django_db
+def test_a_server_parameter_takes_over_from_the_databases_limit() -> None:
+    _bundled_idle_limit("database")
+
+    logs = _bundled_idle_limit("server")
+
+    assert _database_idle_limit() is None
+    assert logs == ["Postgres idle_in_transaction_session_timeout: the server's own"]
+    assert _bundled_idle_limit("server") == []
+
+
+@pytest.mark.parametrize("env", [{}, {"FI_BUNDLED_POSTGRES_IDLE_LIMIT": ""}])
+def test_a_postgres_of_your_own_is_never_asked(env: dict[str, str]) -> None:
+    # No database mark: pytest-django refuses any query here.
+    logs: list[str] = []
+
+    command.bundled_postgres_idle_limit(logs.append, env=env)
+
+    assert logs == []
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        ("OperationalError", "must be owner of database futureagi"),
+        ("InterfaceError", "the connection is closed"),
+    ],
+)
+def test_an_idle_limit_that_cannot_be_set_never_stops_the_bootstrap(
+    monkeypatch: pytest.MonkeyPatch, error: str, reason: str
+) -> None:
+    from django import db
+
+    def refused(*_args, **_kwargs):
+        raise getattr(db, error)(reason)
+
+    monkeypatch.setattr(db.connection, "cursor", refused)
+
+    assert _bundled_idle_limit("database") == [
+        "Postgres idle_in_transaction_session_timeout not changed (continuing): "
+        + reason
+    ]
 
 
 def test_property_catalog_can_be_skipped(local_operator, recorded_steps) -> None:

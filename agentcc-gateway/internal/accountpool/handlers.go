@@ -8,11 +8,23 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 const maxAccountPoolBodyBytes = 64 << 10 // 64 KiB
+
+// storeUnavailableMessage is shown on the Connected accounts page as it is.
+const storeUnavailableMessage = "This gateway has no writable place to keep connected accounts. " +
+	"Set GATEWAY_POOL_STORE_PATH to a file it can write, or connect Redis, then restart it."
+
+// providerStatusPattern finds the provider's HTTP status in the text of an
+// ErrOAuthExchangeFailed. oauth.go writes it ahead of any word of the provider;
+// a failure without an answer has none.
+var providerStatusPattern = regexp.MustCompile(`status (\d{3})`)
 
 // CallerResolver extracts and verifies the authenticated workspace/user caller from an HTTP request.
 // It MUST fail closed (returning ErrUnauthenticated) whenever the request is unauthenticated.
@@ -125,6 +137,33 @@ func (h *HTTPHandler) CreateAccount(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := h.mgr.CreateAccount(caller, req)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writePoolJSON(w, http.StatusOK, view)
+}
+
+// restoreAccountRequest is a saved account and the member who connected it.
+type restoreAccountRequest struct {
+	RehydrateAccountPayload
+	OwnerUserID string `json:"owner_user_id"`
+}
+
+// RestoreAccount handles POST /-/account-pools/restore: the control plane puts back a
+// shared account this gateway has lost. The account keeps its ID, pause and owner, unlike
+// one that CreateAccount makes, so sending it again changes nothing.
+func (h *HTTPHandler) RestoreAccount(w http.ResponseWriter, r *http.Request) {
+	caller, ok := h.authenticate(w, r)
+	if !ok {
+		return
+	}
+	var req restoreAccountRequest
+	if err := decodeJSONBody(r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	view, err := h.mgr.RestoreAccount(caller, req.OwnerUserID, req.RehydrateAccountPayload)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -524,10 +563,21 @@ func writeMappedError(w http.ResponseWriter, err error) {
 	case errors.Is(err, ErrInvalidInput), errors.Is(err, ErrUnsupportedProvider), errors.Is(err, ErrInvalidOAuthState):
 		writePoolError(w, http.StatusBadRequest, "invalid_request", err.Error())
 	case errors.Is(err, ErrOAuthExchangeFailed):
+		// Its text can hold words of the provider: only the status is for the log.
+		status := "none"
+		if found := providerStatusPattern.FindStringSubmatch(err.Error()); found != nil {
+			status = found[1]
+		}
+		slog.Warn("oauth token exchange failed", "provider_status", status)
 		writePoolError(w, http.StatusBadGateway, "oauth_exchange_failed", "OAuth token exchange failed")
 	case errors.Is(err, ErrNoEligibleAccount):
 		writePoolError(w, http.StatusServiceUnavailable, "no_eligible_account", "No eligible pooled account available")
+	case errors.Is(err, ErrStoreUnavailable):
+		// The cause names a path on the gateway's host: it is for the log only.
+		slog.Error("account pool store write failed", "error", models.RedactSecrets(err.Error()))
+		writePoolError(w, http.StatusServiceUnavailable, "pool_store_unavailable", storeUnavailableMessage)
 	default:
+		slog.Error("account pool request failed", "error", models.RedactSecrets(err.Error()))
 		writePoolError(w, http.StatusInternalServerError, "internal_error", "Internal account pool error")
 	}
 }
@@ -612,6 +662,11 @@ func sanitizeUsageProbeError(source string, err error) string {
 	case "unsupported_provider":
 		return "provider has no live usage endpoint"
 	case "upstream_probe_error":
+		// Any other failure can name a host or an address.
+		var refused *upstreamRefusal
+		if errors.As(err, &refused) {
+			return "upstream usage probe failed: " + refused.Error()
+		}
 		return "upstream usage probe failed"
 	case "probe_error":
 		return "unable to refresh account usage"
@@ -719,12 +774,12 @@ func (m *Manager) refreshUsage(ctx context.Context, acct *Account) (QuotaSnapsho
 		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", refusalOf(acct, "usage", resp))
+	}
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 512<<10))
 	if readErr != nil {
 		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", readErr)
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return m.cacheUsageProbe(acct.ID, m.quota.Snapshot(acct), false, "upstream_probe_error", fmt.Errorf("upstream usage returned HTTP %d", resp.StatusCode))
 	}
 	upd, parseErr := parseUsageProbePayload(body, isAnthropic, isCodex, now)
 	if parseErr != nil {

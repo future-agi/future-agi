@@ -476,6 +476,29 @@ def test_after_change_statement_counts(
         assert _keys_listed(meter) == [("probe", traces), ("evidence", traces)]
 
 
+def test_without_a_simulation_run_only_rows_with_a_url_are_probed(
+    auth_client, organization, workspace, monkeypatch
+):
+    """One row with a URL does not have every trace of the page probed."""
+    traces, spans, url_rows, linked = _SMALL
+    page = _seed(
+        organization,
+        workspace,
+        None,
+        TRACE_ROWS,
+        _shapes(traces, url_rows, linked)["mixed"],
+        traces=traces,
+        spans=spans,
+    )
+    meter = _Meter(monkeypatch)
+
+    response = _request(auth_client, TRACE_ROWS, page, traces)
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    assert len(_served_rows(TRACE_ROWS, response)) == traces
+    assert _keys_listed(meter) == [("resource_mark", url_rows)]
+
+
 # --- No transaction held across the gate's ClickHouse reads -------------------------
 
 

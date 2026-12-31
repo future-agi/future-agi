@@ -22,8 +22,11 @@ from model_hub.tests.test_native_run_binding import (
 )
 from model_hub.views import eval_runner
 from model_hub.views.separate_evals import EvalPlayGroundAPIView
+from tfc.tests import usage_refusal_fixtures
 
 pytestmark = pytest.mark.django_db
+
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 def post(world, body, *, user=None):
@@ -197,7 +200,7 @@ def transports(monkeypatch, feedback_transport):
 )
 @pytest.mark.parametrize("saved_choices", [False, True])
 def test_preview_matches_native_row(
-    prepared, transports, mode, saved_choices, settings, monkeypatch
+    prepared, transports, mode, saved_choices, settings, monkeypatch, usage_refusals
 ):
     w, metric, pin, run, binding, link, body = prepared
     settings.EVAL_PINNED_VERSION_SAVED_CHOICES_ENABLED = saved_choices
@@ -220,7 +223,9 @@ def test_preview_matches_native_row(
             column_diagnostics,
         )
     if mode == "preflight":
-        transports[4].return_value.allowed = False
+        transports[4].return_value = SimpleNamespace(
+            allowed=False, error_code="BUDGET_PAUSED", dimension="ai_credits"
+        )
     if mode == "failure":
         monkeypatch.setattr(
             registry._REGISTRY["CustomPromptEvaluator"],
@@ -303,6 +308,9 @@ def test_preview_matches_native_row(
             if mode == "prompt"
             else "evaluator_execution_failed"
         )
+        if mode == "preflight":
+            # The preview and the native row are each refused.
+            usage_refusals.assert_one_warning(w["dataset"].organization_id, refusals=2)
         return
     expected = "Passed" if function else {"score": 0.5, "choices": ["Saved", "Other"]}
     assert preview["output"] == expected
@@ -343,6 +351,58 @@ def test_preview_matches_native_row(
     # A function is billed as a code check, though its call is logged by its model.
     billed = "code_evaluator" if function else logs[0][0][1]
     assert events[0].event_type == events[1].event_type == billed
+
+
+@pytest.mark.parametrize("prepared", [("text", "candidate")], indirect=True)
+@pytest.mark.parametrize("diagnostics", [False, True])
+@pytest.mark.parametrize(
+    ("metadata", "kept"),
+    [
+        ({"usage": {"tokens": 12}}, {"usage": {"tokens": 12}}),
+        # The LLM judge sends its metadata JSON-encoded.
+        ('{"usage": {"tokens": 12}}', {"usage": {"tokens": 12}}),
+        ("judge note", {"raw": "judge note"}),
+        ("[1, 2]", {"raw": "[1, 2]"}),
+        (["judge", "note"], {"raw": ["judge", "note"]}),
+        ("", {}),
+        (None, {}),
+    ],
+    ids=["dict", "json", "text", "json_list", "list", "empty", "none"],
+)
+def test_preview_keeps_evaluator_metadata_of_any_shape(
+    prepared, transports, monkeypatch, metadata, kept, diagnostics
+):
+    w, _, _, _, _, _, body = prepared
+    evaluator = registry._REGISTRY["CustomPromptEvaluator"]
+    run = evaluator.run
+
+    def run_with_metadata(self, **values):
+        result = run(self, **values)
+        result.eval_results[0]["metadata"] = metadata
+        return result
+
+    monkeypatch.setattr(evaluator, "run", run_with_metadata)
+    if diagnostics:
+        # Error localization without a usage log reports why it is missing.
+        monkeypatch.setattr(eval_runner, "log_and_deduct_cost_for_api_request", None)
+        body["experiment_preview"]["evaluator"]["error_localizer"] = True
+        kept = {
+            **kept,
+            "diagnostics": {
+                "status": "unavailable",
+                "reason": "evaluation_log_unavailable",
+            },
+        }
+
+    response = post(w, body)
+
+    assert response.status_code == 200, response.data
+    preview = response.data["result"]
+    assessment = preview["metadata"].pop("assessment")
+    assert (assessment["status"], assessment["value"]) == ("assessed", 0.5)
+    assert preview["metadata"] == kept
+    assert preview["output"] == {"score": 0.5, "choices": ["Saved", "Other"]}
+    assert preview["reason"] == "saved evidence"
 
 
 @pytest.mark.parametrize("failure", [None, "retrieve", "close"])

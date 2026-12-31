@@ -4,13 +4,16 @@ Long-running workflows finalize their DB rows in ordinary execution, including
 in error handlers. When a worker dies mid-run or a database outage interrupts
 finalization, the workflow closes without updating the database and the row
 stays PENDING or RUNNING indefinitely. This sweep detects runs whose backing
-workflow is gone (or whose hard runtime ceiling has elapsed) and transitions
-them atomically to FAILED with a truthful reason.
+workflow is gone and transitions them atomically to FAILED with a truthful
+reason. A simulation or prompt-optimizer run whose workflow is still running is
+left alone however old it is: a large run, or one queued behind a concurrency
+limit, may need days, and its calls keep going whatever the row says.
 """
 
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -22,18 +25,16 @@ logger = structlog.get_logger(__name__)
 START_GRACE = timedelta(minutes=5)
 # Exceeds EVAL_ONLY_CLAIM_TTL_SECONDS (300s) before treating legacy reservations as stale.
 ORPHAN_RESERVATION_GRACE = timedelta(minutes=5)
-# Exceeds the 4h run_optimization_activity timeout plus setup/finalize grace.
-PROMPT_OPTIMISER_MAX_RUNTIME = timedelta(hours=5)
 # Exceeds execute_optimiser_run's 3600s time limit (max_retries=0) plus grace.
 AGENT_OPTIMISER_STALE_AFTER = timedelta(minutes=75)
-# Hard ceiling for executor-driven test executions whose workflow hung.
-TEST_EXECUTION_MAX_RUNTIME = timedelta(hours=12)
 # Grace window before settling an active CallExecution whose parent run is terminal.
 CALL_EXECUTION_STALE_GRACE = timedelta(minutes=15)
 # Hard ceiling for a call stuck in an active status with no live workflow.
 CALL_EXECUTION_MAX_RUNTIME = timedelta(hours=1)
 
 _BATCH_LIMIT = 100
+# Most pages of _BATCH_LIMIT runs one pass over the open runs reads.
+_MAX_PAGES = 20
 
 REASON_PROMPT_OPT_NOT_SCHEDULED = (
     "Optimization run could not be scheduled; start it again."
@@ -41,13 +42,11 @@ REASON_PROMPT_OPT_NOT_SCHEDULED = (
 REASON_PROMPT_OPT_WORKER_LOST = (
     "Optimization worker stopped before completing this run."
 )
-REASON_PROMPT_OPT_TIMEOUT = "Optimization run exceeded its maximum runtime."
 REASON_AGENT_OPT_STALE = "Agent analyser worker stopped before completing this run."
 REASON_TEST_EXEC_NOT_SCHEDULED = (
     "Simulation run could not be scheduled; start it again."
 )
 REASON_TEST_EXEC_WORKER_LOST = "Simulation worker stopped before completing this run."
-REASON_TEST_EXEC_TIMEOUT = "Simulation run exceeded its maximum runtime."
 REASON_ORPHANED_RESERVATION = (
     "Execution reservation expired before workflow handoff; start the rerun again."
 )
@@ -119,7 +118,7 @@ def workflow_running_by_id(workflow_id: str) -> bool:
 def sweep_stranded_prompt_optimiser_runs(
     now: datetime | None = None,
 ) -> dict[str, int]:
-    """Fail active AgentPromptOptimiserRun rows whose workflow is gone or overdue."""
+    """Fail active AgentPromptOptimiserRun rows whose workflow is gone."""
     current = _now(now)
     model = _prompt_optimiser_run_model()
     active_statuses = [model.Status.PENDING, model.Status.RUNNING]
@@ -132,17 +131,13 @@ def sweep_stranded_prompt_optimiser_runs(
     for run in runs:
         counts["checked"] += 1
         try:
-            overdue = (current - run.created_at) >= PROMPT_OPTIMISER_MAX_RUNTIME
-            if overdue:
-                reason = REASON_PROMPT_OPT_TIMEOUT
-            else:
-                if agent_prompt_optimiser_workflow_running(str(run.id)):
-                    continue
-                reason = (
-                    REASON_PROMPT_OPT_NOT_SCHEDULED
-                    if run.status == model.Status.PENDING
-                    else REASON_PROMPT_OPT_WORKER_LOST
-                )
+            if agent_prompt_optimiser_workflow_running(str(run.id)):
+                continue
+            reason = (
+                REASON_PROMPT_OPT_NOT_SCHEDULED
+                if run.status == model.Status.PENDING
+                else REASON_PROMPT_OPT_WORKER_LOST
+            )
             updated = model.no_workspace_objects.filter(
                 id=run.id,
                 status__in=active_statuses,
@@ -277,6 +272,51 @@ def _test_execution_workflow_running(execution: Any, metadata: dict[str, Any]) -
     return test_execution_workflow_running(str(execution.id))
 
 
+def _executor_driven_executions(
+    model: Any, active_statuses: list[str], current: datetime
+) -> Iterator[Any]:
+    """Open runs the platform started, oldest first, read page by page.
+
+    A run that is left alone (an SDK caller's, or one whose workflow still
+    runs) stays open, so a single page could hold only such runs for good and
+    hide every stranded run behind them.
+    """
+    if not hasattr(model, "_meta"):
+        yield from model.no_workspace_objects.filter(
+            status__in=active_statuses,
+            picked_up_by_executor=True,
+            created_at__lte=current - START_GRACE,
+        ).order_by("created_at")[:_BATCH_LIMIT]
+        return
+
+    from django.db.models import Q
+
+    open_runs = (
+        model.no_workspace_objects.filter(
+            Q(picked_up_by_executor=True)
+            | Q(execution_metadata__contains={"result_sink": "native_temporal"}),
+            status__in=active_statuses,
+            created_at__lte=current - START_GRACE,
+        )
+        .exclude(execution_metadata__contains={"result_sink": "sdk"})
+        .order_by("created_at", "id")
+    )
+    after: Any = None
+    deadline = time.monotonic() + 30.0
+    for _ in range(_MAX_PAGES):
+        page = open_runs
+        if after is not None:
+            page = page.filter(
+                Q(created_at__gt=after.created_at)
+                | Q(created_at=after.created_at, id__gt=after.id)
+            )
+        rows = list(page[:_BATCH_LIMIT])
+        yield from rows
+        if len(rows) < _BATCH_LIMIT or time.monotonic() >= deadline:
+            return
+        after = rows[-1]
+
+
 def sweep_stranded_test_executions(
     now: datetime | None = None,
 ) -> dict[str, int]:
@@ -287,21 +327,7 @@ def sweep_stranded_test_executions(
         model.ExecutionStatus.PENDING,
         model.ExecutionStatus.RUNNING,
     ]
-    if hasattr(model, "_meta"):
-        from django.db.models import Q
-
-        executions = model.no_workspace_objects.filter(
-            Q(picked_up_by_executor=True)
-            | Q(execution_metadata__contains={"result_sink": "native_temporal"}),
-            status__in=active_statuses,
-            created_at__lte=current - START_GRACE,
-        ).order_by("created_at")[:_BATCH_LIMIT]
-    else:
-        executions = model.no_workspace_objects.filter(
-            status__in=active_statuses,
-            picked_up_by_executor=True,
-            created_at__lte=current - START_GRACE,
-        ).order_by("created_at")[:_BATCH_LIMIT]
+    executions = _executor_driven_executions(model, active_statuses, current)
 
     counts = {"checked": 0, "failed": 0, "errors": 0}
     for execution in executions:
@@ -313,17 +339,13 @@ def sweep_stranded_test_executions(
             latest_start = _test_execution_latest_start(execution, metadata)
             if (current - latest_start) < START_GRACE:
                 continue
-            overdue = (current - latest_start) >= TEST_EXECUTION_MAX_RUNTIME
-            if overdue:
-                reason = REASON_TEST_EXEC_TIMEOUT
-            else:
-                if _test_execution_workflow_running(execution, metadata):
-                    continue
-                reason = (
-                    REASON_TEST_EXEC_NOT_SCHEDULED
-                    if execution.status == model.ExecutionStatus.PENDING
-                    else REASON_TEST_EXEC_WORKER_LOST
-                )
+            if _test_execution_workflow_running(execution, metadata):
+                continue
+            reason = (
+                REASON_TEST_EXEC_NOT_SCHEDULED
+                if execution.status == model.ExecutionStatus.PENDING
+                else REASON_TEST_EXEC_WORKER_LOST
+            )
             updated = model.no_workspace_objects.filter(
                 id=execution.id,
                 status__in=active_statuses,
@@ -363,6 +385,56 @@ def _claim_token_from_metadata(metadata: Any) -> str | None:
     return token if isinstance(token, str) and token else None
 
 
+def _reserved_executions_q(model: Any) -> Any:
+    """Runs a workflow or an eval-only claim holds, or was about to hold.
+
+    An open run without such a mark is no reservation and may be hard at work:
+    a chat run moves on with its caller's messages, and a run whose finished
+    calls are being graded has no workflow at all. The chat monitor and
+    timeout close the first, the scoring sweep the second.
+    """
+    from django.db.models import Exists, OuterRef, Q
+
+    from simulate.models.hosted_harness import HostedHarnessJob
+    from simulate.services.alk_simulate_ingestion import (
+        HOSTED_HARNESS_RESULT_SINK,
+        HOSTED_RUNNER_RESULT_SINK,
+        PLATFORM_RESULT_SINKS,
+        RESULT_SINK_KEY,
+    )
+    from simulate.services.call_rerun import EVAL_ONLY_CLAIM_KEY
+
+    platform_run = Q()
+    for sink in PLATFORM_RESULT_SINKS:
+        platform_run |= Q(execution_metadata__contains={RESULT_SINK_KEY: sink})
+    # A hosted run is marked when it is created and keeps the mark for good, so
+    # while its finished calls are graded the mark holds nothing. An older
+    # environment run names no sink; its job says that it was hosted.
+    hosted_run = (
+        Q(execution_metadata__contains={RESULT_SINK_KEY: HOSTED_RUNNER_RESULT_SINK})
+        | Q(execution_metadata__contains={RESULT_SINK_KEY: HOSTED_HARNESS_RESULT_SINK})
+        | Q(
+            Exists(
+                HostedHarnessJob._base_manager.filter(test_execution_id=OuterRef("pk"))
+            )
+        )
+    )
+    hosted_scoring = Q(status=model.ExecutionStatus.EVALUATING) & hosted_run
+    return (
+        (Q(picked_up_by_executor=True) & ~hosted_scoring)
+        | (Q(status=model.ExecutionStatus.RUNNING) & platform_run)
+        # A rerun of evaluations on a run still RUNNING leaves its calls going,
+        # so only a run it moved to EVALUATING is its reservation.
+        | Q(
+            status=model.ExecutionStatus.EVALUATING,
+            execution_metadata__has_any_keys=[
+                EVAL_ONLY_CLAIM_KEY,
+                "active_rerun_workflow_id",
+            ],
+        )
+    )
+
+
 def sweep_orphaned_execution_reservations(
     now: datetime | None = None,
     *,
@@ -388,7 +460,10 @@ def sweep_orphaned_execution_reservations(
         model.ExecutionStatus.RUNNING,
         model.ExecutionStatus.EVALUATING,
     )
-    qs = model.no_workspace_objects.filter(status__in=reservation_statuses)
+    reserved = _reserved_executions_q(model)
+    qs = model.no_workspace_objects.filter(
+        reserved, status__in=reservation_statuses
+    ).exclude(execution_metadata__contains={"result_sink": "sdk"})
     if organization_id is not None:
         qs = qs.filter(run_test__organization_id=organization_id)
     candidates = list(qs.order_by("updated_at", "id")[:batch_limit])
@@ -452,7 +527,7 @@ def sweep_orphaned_execution_reservations(
             with transaction.atomic():
                 lock_qs = model.no_workspace_objects.select_for_update(
                     skip_locked=True
-                ).filter(id=execution.id)
+                ).filter(reserved, id=execution.id)
                 if organization_id is not None:
                     lock_qs = lock_qs.filter(run_test__organization_id=organization_id)
                 locked = lock_qs.first()

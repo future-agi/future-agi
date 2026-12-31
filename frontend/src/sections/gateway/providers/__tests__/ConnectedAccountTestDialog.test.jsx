@@ -24,6 +24,9 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("src/utils/axios", () => ({ default: api }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ orgLevel: 8 }),
+}));
 
 const OK_RUN = {
   data: {

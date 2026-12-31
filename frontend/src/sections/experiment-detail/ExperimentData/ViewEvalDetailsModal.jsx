@@ -110,7 +110,10 @@ export default function ViewDetailsModal({
                   <ShowComponent condition={!Array.isArray(finalArray)}>
                     <Chip
                       variant="soft"
-                      label={getLabel(evalDetail?.cellValue)}
+                      label={getLabel(
+                        evalDetail?.cellValue,
+                        evalDetail?.valueInfos?.output,
+                      )}
                       size="small"
                       sx={{
                         ...getStatusColor(evalDetail?.cellValue, theme),

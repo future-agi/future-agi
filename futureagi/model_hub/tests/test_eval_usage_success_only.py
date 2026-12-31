@@ -272,9 +272,8 @@ def test_evaluations_usage_page_counts_only_successful_runs(
 # ── Constant success-only fields ────────────────────────────────────────────
 #
 # Usage counts only successful runs, so ``success_count`` equals
-# ``runs_period``, ``error_count`` is 0 and ``pass_rate`` is 100 whenever there
-# are runs. The response keeps the fields; these pin their values and prove the
-# read no longer asks the database for them.
+# ``runs_period`` and ``error_count`` is 0. ``pass_rate`` is derived from the
+# pass/fail verdicts among those successful runs.
 
 
 def _usage_stats(auth_client, template):
@@ -322,7 +321,7 @@ def test_usage_stats_publish_success_only_constants(
         "runs_period": 3,
         "success_count": 3,
         "error_count": 0,
-        "pass_rate": 100.0,
+        "pass_rate": 50.0,
     }
     assert result["logs"]["total"] == 3
     assert sum(point["calls"] for point in result["chart"]) == 3
@@ -505,7 +504,7 @@ def test_clickhouse_usage_stats_publish_success_only_constants(
         "runs_period": 3,
         "success_count": 3,
         "error_count": 0,
-        "pass_rate": 100.0,
+        "pass_rate": 50.0,
     }
     assert busy["logs"]["total"] == 3
     assert sum(point["pass_count"] for point in busy["chart"]) == 1

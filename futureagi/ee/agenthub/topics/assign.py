@@ -379,10 +379,12 @@ def assign_fact(
     returns ``{lens id: topic id or None}`` for the lenses it wrote.
     ``chosen`` holds the topics a model chose (``ask``); one closed since is
     no choice. Anything else goes by its vector, and a lens whose topics have
-    no centroid of the fact's embedding model is then skipped. In a lens
-    without topics the fact is in none, where the nightly run (``grow``) finds
-    it. ``frozen_centroids`` keeps what was read of each lens for the next
-    fact of the batch."""
+    no centroid of the fact's embedding model is then skipped, unless the
+    fact was read as having no answer in it: that one is in no topic, and a
+    lens's sessions without a problem are counted by it. In a lens without
+    topics the fact is in none, where the nightly run (``grow``) finds it.
+    ``frozen_centroids`` keeps what was read of each lens for the next fact
+    of the batch."""
     from tracer.services.topics import same, store
 
     placed: dict[str, str | None] = {}
@@ -427,9 +429,14 @@ def assign_fact(
                 choice = None
             elif choice[1] not in open_topics:
                 choice = (choice[0], None)
+        raw_reading = readings.get(lens_id)
+        unanswered = raw_reading is not None and not any(
+            str(raw_reading.get(part) or "").strip() for part in ("answer", "label")
+        )
         if (
             choice is None
             and not comparable
+            and not unanswered
             and _open_ids(project, lens_id, frozen_centroids)
         ):
             continue

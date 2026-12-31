@@ -45,6 +45,9 @@ from redis.exceptions import RedisError
 
 logger = logging.getLogger(__name__)
 
+# After a failed connection, wait this long until the next attempt.
+RECONNECT_COOLDOWN_SECONDS = 5.0
+
 
 @dataclass
 class RunningTaskInfo:
@@ -92,6 +95,8 @@ class DistributedStateManager:
         self._redis_client: Optional[redis.Redis] = None
         self._pubsub: Optional[redis.client.PubSub] = None
         self._redis_available = False
+        self._connect_failed_at: float | None = None  # time.monotonic()
+        self._reconnect_lock = threading.Lock()
         self._subscribers: Dict[str, List[Callable]] = {}
         self._listener_thread: Optional[threading.Thread] = None
         self._stop_listener = threading.Event()
@@ -109,10 +114,36 @@ class DistributedStateManager:
             )
             self._redis_client.ping()
             self._redis_available = True
+            self._connect_failed_at = None
             logger.info(f"Distributed state manager connected to Redis")
         except RedisError as e:
             logger.warning(f"Failed to connect to Redis for state management: {e}")
             self._redis_available = False
+            self._connect_failed_at = time.monotonic()
+
+    def _ready(self) -> bool:
+        """True if Redis is connected, after a reconnect attempt when one is due."""
+        return self._redis_available or self._reconnect()
+
+    def _reconnect(self) -> bool:
+        """
+        Retry a failed connection, at most once per cooldown.
+
+        One thread makes the attempt; the others do not wait for it and see Redis
+        as unavailable.
+        """
+        if not self._reconnect_lock.acquire(blocking=False):
+            return self._redis_available
+        try:
+            failed_at = self._connect_failed_at
+            if (
+                failed_at is not None
+                and time.monotonic() - failed_at >= RECONNECT_COOLDOWN_SECONDS
+            ):
+                self._connect_redis()
+            return self._redis_available
+        finally:
+            self._reconnect_lock.release()
 
     def _get_key(self, name: str) -> str:
         """Generate the full Redis key."""
@@ -133,7 +164,7 @@ class DistributedStateManager:
         Returns:
             True if set successfully.
         """
-        if not self._redis_available:
+        if not self._ready():
             return False
 
         full_key = self._get_key(key)
@@ -162,7 +193,7 @@ class DistributedStateManager:
         Returns:
             The stored value or default.
         """
-        if not self._redis_available:
+        if not self._ready():
             if strict:
                 raise RedisError("Distributed state is unavailable")
             return default
@@ -185,7 +216,7 @@ class DistributedStateManager:
 
     def delete(self, key: str) -> bool:
         """Delete a key from distributed state."""
-        if not self._redis_available:
+        if not self._ready():
             return False
 
         full_key = self._get_key(key)
@@ -197,7 +228,7 @@ class DistributedStateManager:
 
     def exists(self, key: str) -> bool:
         """Check if a key exists."""
-        if not self._redis_available:
+        if not self._ready():
             return False
 
         full_key = self._get_key(key)
@@ -218,7 +249,7 @@ class DistributedStateManager:
         Returns:
             Number of subscribers that received the message.
         """
-        if not self._redis_available:
+        if not self._ready():
             return 0
 
         try:
@@ -377,8 +408,8 @@ class DistributedEvaluationTracker(DistributedStateManager):
 
     def _delete_if_token(self, key: str, run_token: str) -> bool:
         """Owner-only delete: WATCH/MULTI so a successor's freshly published entry is never removed."""
-        client = self._redis_client
-        if not self._redis_available or client is None:
+        client = self._redis_client if self._ready() else None
+        if client is None:
             return False
         full_key = self._get_key(key)
 
@@ -401,9 +432,9 @@ class DistributedEvaluationTracker(DistributedStateManager):
         return bool(client.transaction(_release, full_key, value_from_callable=True))
 
     def is_reachable(self) -> bool:
-        """True if Redis answers right now (is_available() is only the boot-time flag)."""
-        client = self._redis_client
-        if not self._redis_available or client is None:
+        """True if Redis answers right now; is_available is only the last connect."""
+        client = self._redis_client if self._ready() else None
+        if client is None:
             return False
         try:
             return bool(client.ping())
@@ -414,8 +445,8 @@ class DistributedEvaluationTracker(DistributedStateManager):
         self, eval_id: int, ttl: int | None = None, run_token: str | None = None
     ) -> bool:
         """Owner-only lease renewal: re-sets the entry with a fresh TTL and stamps metadata["renewed_at"]."""
-        client = self._redis_client
-        if not self._redis_available or client is None:
+        client = self._redis_client if self._ready() else None
+        if client is None:
             return False
         full_key = self._get_key(str(eval_id))
         ttl = ttl or self.default_ttl
@@ -576,7 +607,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
         Returns:
             List of RunningTaskInfo for all running evaluations.
         """
-        if not self._redis_available:
+        if not self._ready():
             return []
 
         try:
@@ -627,7 +658,7 @@ class DistributedEvaluationTracker(DistributedStateManager):
         Returns:
             Number of entries cleaned up.
         """
-        if not self._redis_available:
+        if not self._ready():
             return 0
 
         cleaned = 0

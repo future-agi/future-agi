@@ -29,33 +29,32 @@ import {
 import {
   CLI_INSTALL,
   cliCommands,
-  shortWayFor,
   shortWayGapsLine,
 } from "./snippets/sdkShort";
 import {
-  CI_THRESHOLD,
   CI_TRIGGERS,
-  ciCommitFiles,
   ciOffer,
-  ciRunnerOf,
+  ciPlanOf,
   ciRunnersOf,
-  ciSecretCommands,
-  ciWorkflow,
-  ciWorkflowPath,
+  ciValueOf,
 } from "./snippets/ci";
 import useScriptIds from "./recipe/useScriptIds";
 
-/** The CI slot value with its defaults (pure). */
-export function ciValueOf(v = {}) {
-  const t = Number(v?.threshold);
-  return {
-    provider: "github",
-    trigger: v?.trigger ?? "pull_request",
-    threshold: Number.isFinite(t) && t >= 0 && t <= 1 ? t : CI_THRESHOLD,
-    // what the job runs, once picked (ciRunnerOf has the default)
-    ...(v?.runner ? { runner: v.runner } : {}),
-  };
-}
+/** The variable a harness's own CI step reads its run's id from. */
+const RUN_ID_ENV = "FI_RUN_ID";
+
+/**
+ * The upload line of a harness's own CI step (pure). It always names the run:
+ * by its id, or, before the run is created, by the FI_RUN_ID variable this
+ * panel sets. Naming neither would start a second, unconnected run.
+ */
+const harnessUploadLine = (ids) =>
+  ids.runId
+    ? cliCommands(ids).upload
+    : cliCommands({ ...ids, runId: "RUN" }).upload.replace(
+        "--run-id RUN",
+        `--run-id "$${RUN_ID_ENV}"`,
+      );
 
 export default function CiConfig({
   entry,
@@ -84,11 +83,17 @@ export default function CiConfig({
   const cmdFlags = flags ?? ids?.run;
   const tries = limits?.tries ?? cmdFlags?.trials ?? scriptIds?.tries;
   const runIds = { ...scriptIds, runId: ids?.runId ?? scriptIds?.runId, tries };
-  // fagi makes one try per row, so several tries start on the short script
-  const runner = ciRunnerOf(
+  // `commit`: the files the job runs (the workflow calls them)
+  const { runner, path, yaml, commit, secretLines } = ciPlanOf({
     entry,
-    ci.runner ?? (shortWayFor({ tries }) === "cli" ? "cli" : "sdk"),
-  );
+    ids: runIds,
+    ci,
+    limits,
+    models: modelList,
+    depth,
+    recipe,
+    flags: cmdFlags,
+  });
   const runners = ciRunnersOf(entry);
   const gaps =
     runner === "standalone"
@@ -99,32 +104,6 @@ export default function CiConfig({
           limits,
           params: cmdFlags?.params,
         });
-  const path = ciWorkflowPath(runIds.runLabel ?? ids?.runLabel);
-  const yaml = ciWorkflow({
-    entry,
-    ids: runIds,
-    ci,
-    limits,
-    models: modelList,
-    depth,
-    recipe,
-    flags: cmdFlags,
-    runner,
-  });
-  // the files the job runs (the workflow calls them), to commit with it
-  const commit = ciCommitFiles({
-    entry,
-    ids: { ...runIds, run: cmdFlags },
-    recipe,
-    runner,
-  });
-  const secretLines = ciSecretCommands({
-    entry,
-    models: modelList,
-    recipe,
-    params: cmdFlags?.params,
-    runId: runIds.runId,
-  });
   const isHarness = entry?.kind === "harness";
   const commitRow = commit.length ? (
     <RecipeRow
@@ -261,12 +240,19 @@ export default function CiConfig({
           >
             <Stack spacing={0.75}>
               <CodeLine
-                text={cliCommands(runIds).upload}
+                text={harnessUploadLine(runIds)}
                 testId="ci-harness-upload-command"
                 copy="Copy upload command"
               />
+              {runIds.runId ? null : (
+                <Hint testId="ci-harness-run-id">
+                  {`Add ${RUN_ID_ENV}: \${{ vars.${RUN_ID_ENV} }} to that step's env, so the results fill this run. Its id is ready once you add the run.`}
+                </Hint>
+              )}
               <ShortRunDownloads
-                ids={runIds}
+                ids={
+                  runIds.runId ? runIds : { ...runIds, runIdEnv: RUN_ID_ENV }
+                }
                 lang="python"
                 testId="ci-harness"
               />

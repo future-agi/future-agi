@@ -58,6 +58,28 @@ def test_without_billing_nothing_is_metered():
         assert ee_boundary.is_usage_limit(RuntimeError("no")) is False
 
 
+def test_without_pricing_v2_every_organization_is_an_existing_one():
+    with _absent("ee.cloud.billing.entitlements_v2"):
+        assert ee_boundary.predates_pricing_v2("org") is True
+    with patch.object(ee_boundary, "_ee", return_value=SimpleNamespace()):
+        assert ee_boundary.predates_pricing_v2("org") is True
+
+
+def test_pricing_v2_says_which_organization_is_an_existing_one():
+    from django.db import OperationalError
+
+    def predates(organization_id):
+        if organization_id == "unreadable":
+            raise OperationalError("no connection")
+        return organization_id == "existing"
+
+    billing = SimpleNamespace(org_predates_pricing_v2=predates)
+    with patch.object(ee_boundary, "_ee", return_value=billing):
+        assert ee_boundary.predates_pricing_v2("existing") is True
+        assert ee_boundary.predates_pricing_v2("newer") is False
+        assert ee_boundary.predates_pricing_v2("unreadable") is True
+
+
 def test_without_the_agent_evaluator_nothing_is_cut_and_nothing_is_offered():
     with _absent(
         "ee.evals.llm.agent_evaluator.evaluator",

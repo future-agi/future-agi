@@ -458,6 +458,24 @@ type oauthTokenResponse struct {
 	ResourceURL  string `json:"resource_url"`
 	Error        string `json:"error"`
 	ErrorDesc    string `json:"error_description"`
+	// Scope is what was granted. It is not part of the token, so one of another
+	// form must not fail the sign-in.
+	Scope json.RawMessage `json:"scope"`
+}
+
+// keepGrantedScopes makes the scopes of p those that the provider granted, when
+// it names them, instead of those that were asked for. GitHub's stay as asked:
+// Copilot falls back to GitHub Models by them, and GitHub leaves out of its
+// answer a scope that it does not know.
+func (tok *oauthTokenResponse) keepGrantedScopes(p *oauthPendingState) {
+	var text string
+	if json.Unmarshal(tok.Scope, &text) != nil || p.Provider == "github-models" {
+		return
+	}
+	granted := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == ',' })
+	if len(granted) > 0 && validateOAuthScopes(granted) == nil {
+		p.Scopes = granted
+	}
 }
 
 type deviceAuthResponse struct {
@@ -986,18 +1004,18 @@ func (m *OAuthManager) startDeviceAuthorization(
 		deviceCode = strings.TrimSpace(dResp.DeviceAuthID)
 	}
 	if deviceCode == "" {
-		return nil, fmt.Errorf("%w: empty device_code returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: empty device_code returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	verificationURI := strings.TrimSpace(dResp.VerificationURI)
 	if verificationURI == "" {
 		verificationURI = strings.TrimSpace(spec.VerificationURI)
 	}
 	if !isSafeOAuthURL(verificationURI) {
-		return nil, fmt.Errorf("%w: unsafe verification_uri returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: unsafe verification_uri returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	verificationURIComplete := strings.TrimSpace(dResp.VerificationURIComplete)
 	if verificationURIComplete != "" && !isSafeOAuthURL(verificationURIComplete) {
-		return nil, fmt.Errorf("%w: unsafe verification_uri_complete returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: unsafe verification_uri_complete returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	expiresIn := dResp.ExpiresIn
 	if expiresIn <= 0 {
@@ -1628,12 +1646,13 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 		return nil, CredentialMaterial{}, fmt.Errorf("%w: status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, tok.Error)
 	}
 	if strings.TrimSpace(tok.AccessToken) == "" {
-		return nil, CredentialMaterial{}, fmt.Errorf("%w: empty token returned", ErrOAuthExchangeFailed)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: empty token returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	if !consumedFallback && !m.consumePendingIfPresent(caller, state, now) {
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
 	}
 
+	tok.keepGrantedScopes(pending)
 	resourceURL := normalizeQwenResourceURL(tok.ResourceURL)
 	mat := CredentialMaterial{
 		AccessToken:  tok.AccessToken,
@@ -1746,6 +1765,7 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		return CredentialMaterial{}, fmt.Errorf("%w: status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, tok.Error)
 	}
 
+	tok.keepGrantedScopes(p)
 	resourceURL := strings.TrimSpace(tok.ResourceURL)
 	if resourceURL != "" && !isAllowedQwenResourceURL(resourceURL) {
 		resourceURL = ""
@@ -1764,7 +1784,7 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		mat.APIKey = tok.Key
 	}
 	if mat.ActiveSecret() == "" {
-		return CredentialMaterial{}, fmt.Errorf("%w: empty token returned", ErrOAuthExchangeFailed)
+		return CredentialMaterial{}, fmt.Errorf("%w: empty token returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	if tok.ExpiresIn > 0 {
 		exp := m.now().Add(time.Duration(tok.ExpiresIn) * time.Second)

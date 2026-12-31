@@ -33,6 +33,7 @@ import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
@@ -48,6 +49,8 @@ import {
 import { GATEWAY_MONO } from "../utils/fonts";
 import { LogoMark } from "../components/frame";
 import GatewayEmptyState from "../components/GatewayEmptyState";
+import { GATEWAY_VIEWER_ACCOUNTS_REASON } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import AccountPoolRow from "./AccountPoolRow";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
 import ConnectedAccountTestDialog from "./ConnectedAccountTestDialog";
@@ -80,9 +83,14 @@ import {
 } from "./hooks/useAccountPools";
 import { canManagePoolAccount, refreshModelsToast } from "./refreshModelsToast";
 
-// Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
-// are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
-
+// Django takes PUT /account-pools/policy and forwards strategy and
+// fallback_to_byok to the gateway as POST /-/account-pools/policy, the method
+// the gateway serves; it saves them only when the gateway took them. Codex
+// workspace sharing (allow_shared_codex_subscriptions) is Django's own.
+// The gateway's list always holds its policy; the saved copy Django answers
+// with while the gateway is away does not, and then nothing can be changed.
+const POOL_POLICY_AWAY_TOOLTIP =
+  "The gateway did not answer, so this setting can't be changed now.";
 const POLICY_SWITCH_SX = { m: 0, ml: "-7px", minHeight: 28 };
 
 // Every balancing strategy the gateway serves (accountpool.Strategy).
@@ -469,9 +477,12 @@ export default function AccountPoolsPanel({
   });
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [busyIds, setBusyIds] = useState(() => new Set());
+  // Accounts whose last Refresh failed: their row offers Reconnect while the
+  // token is expired.
+  const [refreshFailedIds, setRefreshFailedIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
   const [testOpen, setTestOpen] = useState(false);
-  const [testAccountId, setTestAccountId] = useState(null);
+  const [testAccount, setTestAccount] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
   const [limits, setLimits] = useState({
     daily_token_cap: "",
@@ -482,19 +493,25 @@ export default function AccountPoolsPanel({
     authContext?.user?.id != null ? String(authContext.user.id) : "";
   const { policy: sharingPolicy, setCodexSharing } = useAccountPoolPolicy();
   const poolsQuery = useAccountPools();
+  // silent: a gateway refusal of the model list must not sign the user out.
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
+    silent: true,
   });
   const updateAccount = useUpdatePoolAccount();
   const deleteAccount = useDeletePoolAccount();
   const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
+  const [savedPolicy, setSavedPolicy] = useState({});
   const refreshOAuth = useRefreshPoolOAuth();
   const refreshModels = useRefreshPoolModels();
   const accountLimits = useRefreshAccountLimits();
   const [oauthNotice, setOauthNotice] = useState(null);
 
+  // The server refuses a Viewer every write here, their own account included.
+  const readOnly = useGatewayReadOnly();
   const canMutateAccount = (account) => {
+    if (readOnly) return false;
     const isWorkspace =
       account?.scope === "workspace_pool" || account?.scope === "workspace";
     const isOwner =
@@ -521,7 +538,11 @@ export default function AccountPoolsPanel({
     [payload],
   );
   const health = payload?.health;
-  const policy = payload?.policy;
+  const policyKnown = Boolean(payload?.policy);
+  const policyTooltip = payload && !policyKnown ? POOL_POLICY_AWAY_TOOLTIP : "";
+  // While the gateway is away: the saved choice as read when the page opened,
+  // with what was saved here since.
+  const policy = payload?.policy ?? { ...sharingPolicy, ...savedPolicy };
   const oauthClientConfigs = payload?.oauth_client_configs;
   const models = modelsQuery.data?.models;
 
@@ -536,23 +557,13 @@ export default function AccountPoolsPanel({
 
   // Only users who can manage at least one account get the control; the gateway
   // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
-  const managedAccounts = useMemo(
+  const canRefreshModels = useMemo(
     () =>
-      accounts.filter((acc) =>
+      !readOnly &&
+      accounts.some((acc) =>
         canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
       ),
-    [accounts, currentUserId, canEdit],
-  );
-  const canRefreshModels = managedAccounts.length > 0;
-
-  // Read from the list, so a refresh while the dialog is open reaches it.
-  const testAccount = useMemo(() => {
-    const live = accounts.find((acc) => acc.id === testAccountId);
-    return live ? { ...live, label: accountDisplayLabel(live) } : null;
-  }, [accounts, testAccountId]);
-  const testModels = useMemo(
-    () => modelsForAccount(testAccount),
-    [testAccount],
+    [accounts, currentUserId, canEdit, readOnly],
   );
 
   const handleRefreshModels = async () => {
@@ -636,7 +647,19 @@ export default function AccountPoolsPanel({
   const handleRefreshOAuth = (account) =>
     run(
       account.id,
-      () => refreshOAuth.mutateAsync(account.id),
+      async () => {
+        try {
+          await refreshOAuth.mutateAsync(account.id);
+          setRefreshFailedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(account.id);
+            return next;
+          });
+        } catch (err) {
+          setRefreshFailedIds((prev) => new Set(prev).add(account.id));
+          throw err;
+        }
+      },
       `Refreshed OAuth token for ${account.label || account.provider}`,
     );
 
@@ -677,7 +700,7 @@ export default function AccountPoolsPanel({
   };
 
   const openTest = (account) => {
-    setTestAccountId(account.id);
+    setTestAccount({ ...account, label: accountDisplayLabel(account) });
     setTestOpen(true);
   };
 
@@ -724,7 +747,14 @@ export default function AccountPoolsPanel({
   };
 
   const handlePolicyPatch = (patch, msg) =>
-    run("policy", () => updatePolicy.mutateAsync(patch), msg);
+    run(
+      "policy",
+      async () => {
+        await updatePolicy.mutateAsync(patch);
+        setSavedPolicy((prev) => ({ ...prev, ...patch }));
+      },
+      msg,
+    );
 
   return (
     <Stack spacing={3} data-testid="account-pools-panel">
@@ -792,65 +822,73 @@ export default function AccountPoolsPanel({
             sx={{ rowGap: 1.5, columnGap: 2.5 }}
           >
             <Stack direction="row" spacing={1} alignItems="center">
-              <TextField
-                select
-                size="small"
-                label="Balancing strategy"
-                value={strategy}
-                disabled={!canEdit || isBusy("policy")}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  const match = strategyOptions.find((o) => o.id === next);
-                  handlePolicyPatch(
-                    { strategy: next },
-                    `Balancing set to ${match?.label || next}`,
-                  );
-                }}
-                SelectProps={{
-                  inputProps: {
-                    "aria-label": "Balancing strategy",
-                    "data-testid": "pool-strategy-select",
-                  },
-                }}
-                sx={{ minWidth: 220 }}
-              >
-                {strategyOptions.map((opt) => (
-                  <MenuItem key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </MenuItem>
-                ))}
-              </TextField>
+              <Tooltip title={policyTooltip}>
+                <Box component="span" sx={{ display: "inline-flex" }}>
+                  <TextField
+                    select
+                    size="small"
+                    label="Balancing strategy"
+                    value={strategy}
+                    disabled={!policyKnown || !canEdit || isBusy("policy")}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      const match = strategyOptions.find((o) => o.id === next);
+                      handlePolicyPatch(
+                        { strategy: next },
+                        `Balancing set to ${match?.label || next}`,
+                      );
+                    }}
+                    SelectProps={{
+                      inputProps: {
+                        "aria-label": "Balancing strategy",
+                        "data-testid": "pool-strategy-select",
+                      },
+                    }}
+                    sx={{ minWidth: 220 }}
+                  >
+                    {strategyOptions.map((opt) => (
+                      <MenuItem key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                </Box>
+              </Tooltip>
             </Stack>
 
-            <FormControlLabel
-              sx={POLICY_SWITCH_SX}
-              control={
-                <Switch
-                  size="small"
-                  checked={Boolean(fallbackToByok)}
-                  disabled={!canEdit || isBusy("policy")}
-                  onChange={(e) =>
-                    handlePolicyPatch(
-                      { fallback_to_byok: e.target.checked },
-                      e.target.checked
-                        ? "BYOK & Credits fallback enabled"
-                        : "BYOK & Credits fallback disabled",
-                    )
+            <Tooltip title={policyTooltip}>
+              <Box component="span" sx={{ display: "inline-flex" }}>
+                <FormControlLabel
+                  sx={POLICY_SWITCH_SX}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={Boolean(fallbackToByok)}
+                      disabled={!policyKnown || !canEdit || isBusy("policy")}
+                      onChange={(e) =>
+                        handlePolicyPatch(
+                          { fallback_to_byok: e.target.checked },
+                          e.target.checked
+                            ? "BYOK & Credits fallback enabled"
+                            : "BYOK & Credits fallback disabled",
+                        )
+                      }
+                      inputProps={{
+                        "aria-label":
+                          "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
+                        "data-testid": "byok-fallback-toggle",
+                      }}
+                    />
                   }
-                  inputProps={{
-                    "aria-label":
-                      "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
-                    "data-testid": "byok-fallback-toggle",
-                  }}
+                  label={
+                    <Typography variant="s3" color="text.secondary">
+                      Fall back to Providers (BYOK) / Credits when OAuth
+                      accounts hit rate limits
+                    </Typography>
+                  }
                 />
-              }
-              label={
-                <Typography variant="s3" color="text.secondary">
-                  Fall back to Providers (BYOK) / Credits when OAuth accounts
-                  hit rate limits
-                </Typography>
-              }
-            />
+              </Box>
+            </Tooltip>
 
             <FormControlLabel
               sx={POLICY_SWITCH_SX}
@@ -915,6 +953,14 @@ export default function AccountPoolsPanel({
         </Alert>
       )}
 
+      {payload?.source === "persisted" && accounts.length > 0 && (
+        <Alert severity="warning" data-testid="pool-saved-copy-notice">
+          The gateway did not report these accounts. This is the saved list:
+          their status and usage, the balancing method and the fallback are not
+          known right now.
+        </Alert>
+      )}
+
       {/* Zone 1: Connected Subscriptions (Grouped by Provider, Multi-Account First) */}
       <Stack spacing={1.5} data-testid="connected-subscriptions-zone">
         <Stack
@@ -941,9 +987,9 @@ export default function AccountPoolsPanel({
                 size="small"
                 variant="outlined"
                 onClick={handleRefreshModels}
-                disabled={refreshModels.isPending}
-                data-testid="connected-accounts-refresh-models-btn"
-              >
+              disabled={refreshModels.isPending}
+              data-testid="connected-accounts-refresh-models-btn"
+            >
                 {refreshModels.isPending ? "Refreshing..." : "Refresh models"}
               </Button>
             </Stack>
@@ -1006,6 +1052,7 @@ export default function AccountPoolsPanel({
                     startIcon={
                       <Iconify icon="solar:add-circle-linear" width={16} />
                     }
+                    disabled={readOnly}
                     data-testid={`pool-group-add-${group.id}`}
                   >
                     Add account
@@ -1020,6 +1067,7 @@ export default function AccountPoolsPanel({
                         mobile
                         account={account}
                         busy={isBusy(account.id)}
+                        refreshFailed={refreshFailedIds.has(account.id)}
                         canMutate={canMutateAccount(account)}
                         canToggleScope={canEdit}
                         onToggleScope={handleToggleScope}
@@ -1053,6 +1101,7 @@ export default function AccountPoolsPanel({
                             key={account.id}
                             account={account}
                             busy={isBusy(account.id)}
+                            refreshFailed={refreshFailedIds.has(account.id)}
                             canMutate={canMutateAccount(account)}
                             canToggleScope={canEdit}
                             onToggleScope={handleToggleScope}
@@ -1085,6 +1134,11 @@ export default function AccountPoolsPanel({
             Sign in with official OAuth2 to pool personal or team subscriptions
             with zero API key management.
           </Typography>
+          {readOnly && (
+            <Typography component="div" variant="s2" color="text.secondary">
+              {GATEWAY_VIEWER_ACCOUNTS_REASON}
+            </Typography>
+          )}
         </Stack>
 
         {/* Tier 1: Featured 1-Click OAuth cards (4-col responsive grid) */}
@@ -1159,6 +1213,7 @@ export default function AccountPoolsPanel({
                   color="inherit"
                   fullWidth
                   onClick={() => openConnectModal(prov.id)}
+                  disabled={readOnly}
                   data-testid={`featured-oauth-btn-${prov.id}`}
                 >
                   {prov.oauthCta}
@@ -1221,6 +1276,7 @@ export default function AccountPoolsPanel({
                     size="small"
                     variant="outlined"
                     onClick={() => openConnectModal(prov.id)}
+                    disabled={readOnly}
                     data-testid={`more-oauth-btn-${prov.id}`}
                     sx={{ flexShrink: 0 }}
                   >
@@ -1263,7 +1319,7 @@ export default function AccountPoolsPanel({
         open={testOpen}
         onClose={() => setTestOpen(false)}
         account={testAccount}
-        models={testModels}
+        models={modelsForAccount(testAccount)}
       />
 
       <ClosableDialog

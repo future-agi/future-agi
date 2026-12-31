@@ -37,9 +37,13 @@ vi.mock(
   }),
 );
 
+const readyAccessCalls = vi.hoisted(() => []);
 vi.mock("src/api/rl-training/rlAccess", async (importOriginal) => ({
   ...(await importOriginal()),
-  useReadyRlAccess: () => ({ data: undefined, isPending: true }),
+  useReadyRlAccess: (id, options) => {
+    readyAccessCalls.push({ id, options });
+    return { data: undefined, isPending: true };
+  },
 }));
 
 const access = vi.hoisted(() => ({ canEdit: true }));
@@ -48,6 +52,7 @@ vi.mock("src/sections/simulate/environments/hooks/useSimulationAccess", () => ({
 }));
 
 const { default: RlTrainingPage } = await import("../RlTrainingPage");
+const { default: RlReadySetupDrawer } = await import("../RlReadySetupDrawer");
 
 const pollMs = (results, environments) =>
   read.args.at(-1).refetchInterval({
@@ -114,6 +119,7 @@ beforeEach(() => {
   read.current = ok(ROWS);
   read.readyRuns = null;
   read.deleteMany = vi.fn();
+  readyAccessCalls.length = 0;
   access.canEdit = true;
 });
 
@@ -597,5 +603,80 @@ describe("RlTrainingPage", () => {
       `ready:${sid}|Retail`,
     );
     expect(read.args.at(-1)).toMatchObject({ enabled: false });
+  });
+
+  it("ignores malformed non-UUID ?ready=1 params instead of hitting the ready 404 route", () => {
+    renderPage("/dashboard/simulate/rl-training?ready=1");
+    expect(screen.queryByTestId("rl-training-ready-page")).toBeNull();
+    expect(screen.getByTestId("rl-training-page")).toBeInTheDocument();
+    expect(read.args.at(-1)).toMatchObject({ enabled: true });
+  });
+
+  it("locks Set up training and Build environment with ViewerLock for Viewers and guards RlReadySetupDrawer", async () => {
+    access.canEdit = false;
+    const sid = "11111111-2222-3333-4444-5555555555aa";
+    read.current = ok([
+      ...ROWS,
+      {
+        environment_id: null,
+        suite_release_id: sid,
+        environment_name: "Retail",
+        active_lock: null,
+        run: {
+          ...runsFixture.full.results[0],
+          run_ref: "tr_ready-1",
+          name: "retail-ppo-1",
+          lock: null,
+        },
+      },
+    ]);
+    const { unmount } = renderPage();
+
+    const envSetupBtn = screen.getByRole("button", {
+      name: "Set up training on Airline Rebooking Assistant",
+    });
+    const readySetupBtn = screen.getByRole("button", {
+      name: "Set up training on Retail",
+    });
+    expect(envSetupBtn).toBeDisabled();
+    expect(readySetupBtn).toBeDisabled();
+
+    await userEvent.hover(envSetupBtn.parentElement);
+    expect(
+      await screen.findByText(
+        "You don't have permission to set up RL training.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "RL training" })).toBeNull();
+    unmount();
+
+    // Empty state Build environment is also locked for Viewers.
+    read.current = ok([]);
+    const empty = renderPage();
+    expect(
+      screen.getByRole("button", { name: "Build environment" }),
+    ).toBeDisabled();
+    empty.unmount();
+
+    // Direct RlReadySetupDrawer mount stays closed and skips the API read for Viewers.
+    readyAccessCalls.length = 0;
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ThemeProvider theme={createTheme({ palette: palette("light") })}>
+          <MemoryRouter>
+            <RlReadySetupDrawer
+              open
+              group={{ suiteReleaseId: sid, environmentName: "Retail" }}
+              onClose={vi.fn()}
+            />
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+    expect(screen.queryByRole("dialog", { name: "RL training" })).toBeNull();
+    expect(readyAccessCalls.at(-1)).toMatchObject({
+      id: sid,
+      options: { enabled: false },
+    });
   });
 });

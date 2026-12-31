@@ -54,12 +54,13 @@ const isChainOf = (units) =>
       : unit.transitions.length === 0;
   });
 
-const roleOf = (index, isChain) => {
+const roleOf = (index, isChain, isEntry, totalUnits) => {
   if (isChain) return `Step ${index + 1}`;
-  return index === 0 ? "Coordinator · starts the conversation" : "Agent";
+  if (isEntry && totalUnits > 1) return "Coordinator · starts the conversation";
+  return "Agent";
 };
 
-export const buildAgentFlow = (behaviour, gaps) => {
+export const buildAgentFlow = (behaviour, gaps, flowEntry) => {
   const list = Array.isArray(behaviour) ? behaviour.filter(Boolean) : [];
   const ids = keysOf(list);
   const keyById = new Map();
@@ -82,15 +83,19 @@ export const buildAgentFlow = (behaviour, gaps) => {
       instructions: textOf(unit.instructions),
       tools: [...new Set(listOf(unit.tools))],
       transitions,
-      isEntry: index === 0,
     };
   });
 
   const isChain = isChainOf(drafts);
-  const units = drafts.map((unit, index) => ({
-    ...unit,
-    role: roleOf(index, isChain),
-  }));
+  const entryKey = keyById.get(flowEntry) ?? null;
+  const units = drafts.map((unit, index) => {
+    const isEntry = unit.key === entryKey;
+    return {
+      ...unit,
+      isEntry,
+      role: roleOf(index, isChain, isEntry, drafts.length),
+    };
+  });
   const edges = units.flatMap((unit) =>
     unit.transitions.map((target) => ({
       id: `${unit.key}->${target}`,
@@ -100,8 +105,9 @@ export const buildAgentFlow = (behaviour, gaps) => {
   );
   const handoffsMissing =
     units.length > 1 && listOf(gaps).includes(FLOW_NOT_DESCRIBED);
+  const hasEntry = entryKey !== null;
 
-  return { units, edges, isChain, handoffsMissing };
+  return { units, edges, isChain, handoffsMissing, hasEntry };
 };
 
 export const nodeHeightOf = (unit) =>
@@ -149,8 +155,10 @@ export const layoutAgentFlow = (units, edges, direction = "TB") => {
 
 export const edgeHandles = (from, to, direction = "TB") => {
   if (direction === "LR") {
-    if (!from || !to) return { sourceHandle: "right-out", targetHandle: "left-in" };
-    if (to.x > from.x) return { sourceHandle: "right-out", targetHandle: "left-in" };
+    if (!from || !to)
+      return { sourceHandle: "right-out", targetHandle: "left-in" };
+    if (to.x > from.x)
+      return { sourceHandle: "right-out", targetHandle: "left-in" };
     if (to.x < from.x)
       return from.y <= to.y
         ? { sourceHandle: "bottom", targetHandle: "bottom-in" }

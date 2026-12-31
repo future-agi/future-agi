@@ -331,6 +331,41 @@ describe("executionToRun", () => {
     expect(run.durationS).toBeNull();
   });
 
+  it("maps total_tokens and cost summary from the executions list, defaulting absent values to null", () => {
+    const cost = {
+      credits: 0.05,
+      basis: "list_rate",
+      state: "final",
+      reason: null,
+    };
+    const withUsage = executionToRun({
+      id: "ex-usage",
+      status: "Completed",
+      total_tokens: 1069,
+      cost,
+    });
+    expect(withUsage.tokens).toBe(1069);
+    expect(withUsage.cost).toEqual(cost);
+
+    const zeroUsage = executionToRun({
+      id: "ex-zero",
+      status: "Completed",
+      total_tokens: 0,
+      cost: { credits: 0, basis: "list_rate", state: "final", reason: null },
+    });
+    expect(zeroUsage.tokens).toBe(0);
+    expect(zeroUsage.cost.credits).toBe(0);
+
+    const absentUsage = executionToRun({
+      id: "ex-none",
+      status: "Completed",
+      total_tokens: null,
+      cost: null,
+    });
+    expect(absentUsage.tokens).toBeNull();
+    expect(absentUsage.cost).toBeNull();
+  });
+
   it("prefers authoritative trial-aware counts and preserves the Run manifest", () => {
     const run = executionToRun({
       id: "ex-trials",

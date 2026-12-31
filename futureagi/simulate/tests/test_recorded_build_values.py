@@ -1737,6 +1737,19 @@ DECRYPTION_USE = re.compile(
     r"|[\"']get_credentials[\"']"
     r"|import[^\n]*\bget_credentials\b"
 )
+# These names overlap with the primitives above but are unrelated reads. Keep
+# the scanner strict everywhere else while allowing the local row comparison
+# helper and the self-hosted Bedrock credential probe.
+ALLOWED_EXTERNAL_VALUE_READ_LINES = {
+    "ee/evals/llm/agent_evaluator/evaluator.py": {
+        "return boto3.Session().get_credentials() is not None",
+    },
+    "model_hub/services/experiment_carry_over.py": {
+        "def _row_values(item, unread):",
+        "and _row_values(earlier_row, unread)",
+        "== _row_values(link.version_item, unread)",
+    },
+}
 # Every function of the helper's own module that names one, and why it may.
 HELPER_USES = {
     # The side row's decryption, under credential_set alone.
@@ -1902,8 +1915,12 @@ def test_no_code_outside_the_helper_names_a_value_read():
     for path in _source_files():
         if path == HELPER_MODULE:
             continue
+        relative = path.relative_to(FUTUREAGI).as_posix()
+        allowed_lines = ALLOWED_EXTERNAL_VALUE_READ_LINES.get(relative, set())
         text = path.read_text(encoding="utf-8", errors="replace")
         for number, line in enumerate(text.splitlines(), start=1):
+            if line.strip() in allowed_lines:
+                continue
             if FORBIDDEN_NAME.search(line) or DECRYPTION_USE.search(line):
                 found.append(f"{path.relative_to(FUTUREAGI)}:{number}: {line.strip()}")
 

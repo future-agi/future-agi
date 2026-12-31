@@ -247,7 +247,7 @@ func TestKeyPolicyRedactWhoseSearchTakesTooLong(t *testing.T) {
 		code, want    string
 	}{
 		{name: "redact", action: "redact", code: "guardrail_unavailable", want: "blocked"},
-		{name: "redact, fail_open", action: "redact", failOpen: true, want: "redacted"},
+		{name: "redact, fail_open", action: "redact", failOpen: true, code: "guardrail_unavailable", want: "blocked"},
 		{name: "remediation of its own", action: "log", own: true, failOpen: true, code: "remediation_unavailable", want: "blocked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

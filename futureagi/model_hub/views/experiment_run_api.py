@@ -4,6 +4,7 @@ from typing import Any
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
+from django.db import transaction
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -40,6 +41,7 @@ from model_hub.services.experiment_run_read import (
     plan_identities,
     result_summaries,
 )
+from model_hub.services.experiment_run_snapshot import dataset_version_for_run
 from model_hub.services.experiment_run_writes import _RUN_KEY, RunWriteError
 from model_hub.services.run_metadata_public import public_run_metadata
 from model_hub.utils.json_parser import BoundedJSONParser
@@ -106,7 +108,7 @@ class ExternalRunCreateView(APIView):
         },
         reject_unknown_fields=True,
         operation_id="external_experiment_runs_create",
-        operation_description="Create or replay a pinned external-task run. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.",
+        operation_description="Create or replay a pinned external-task run. Name the dataset version to pin, or only the dataset: the run is then pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them, and expected_items may name rows by row id. A replay keeps the version its first request got. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.",
     )
     @primary_required
     def post(self, request: Request) -> Any:
@@ -114,49 +116,73 @@ class ExternalRunCreateView(APIView):
         if denied is not None:
             return denied
         data = request.validated_data
-        version = DatasetVersion.no_workspace_objects.filter(
-            id=data["dataset_version_id"],
-            deleted=False,
-            dataset__in=scoped_dataset_queryset(request),
-        ).first()
-        if version is None:
-            return _gm.not_found("Dataset version not found")
-        # Creation and replay both authorize the required version's parent,
-        # independently of an optional experiment or a not-yet-persisted run id.
+        version, dataset = None, None
+        if data["dataset_version_id"] is not None:
+            version = (
+                DatasetVersion.no_workspace_objects.select_related("dataset")
+                .filter(
+                    id=data["dataset_version_id"],
+                    deleted=False,
+                    dataset__in=scoped_dataset_queryset(request),
+                )
+                .first()
+            )
+            if version is None or data["dataset_id"] not in (None, version.dataset_id):
+                return _gm.not_found("Dataset version not found")
+            dataset = version.dataset
+        else:
+            dataset = (
+                scoped_dataset_queryset(request).filter(id=data["dataset_id"]).first()
+            )
+            if dataset is None:
+                return _gm.not_found("Dataset not found")
+        # Creation and replay both authorize the run's dataset, independently of
+        # an optional experiment or a not-yet-persisted run id.
         from model_hub.services.dataset_share import access_view, require_permission
 
-        require_permission(access_view(request, version.dataset), "run")
+        require_permission(access_view(request, dataset), "run")
         experiment = None
         if data["experiment_id"] is not None:
             experiment = ExperimentsTable.no_workspace_objects.filter(
-                id=data["experiment_id"], dataset_id=version.dataset_id, deleted=False
+                id=data["experiment_id"], dataset_id=dataset.id, deleted=False
             ).first()
             if experiment is None:
                 return _gm.not_found("Experiment not found")
         metrics = list(
             UserEvalMetric.no_workspace_objects.filter(
                 id__in=data["evaluator_metric_ids"],
-                dataset_id=version.dataset_id,
+                dataset_id=dataset.id,
                 deleted=False,
             )
         )
         if len(metrics) != len(data["evaluator_metric_ids"]):
             return _gm.not_found("Evaluator binding not found")
         try:
-            run = create_experiment_run(
-                run_id=data["run_id"],
-                dataset_version=version,
-                created_by=request.user,  # type: ignore[arg-type]
-                task_kind="external",
-                expected_items=[
-                    (item["example_id"], item["trial_number"])
-                    for item in data["expected_items"]
-                ],
-                experiment=experiment,
-                evaluator_metrics=metrics,
-                model_config=data["model_config"],
-                metadata=data["metadata"],
-            )
+            # One transaction: a refused run leaves no snapshot behind.
+            with transaction.atomic():
+                if version is None:
+                    version = dataset_version_for_run(
+                        dataset=dataset,
+                        created_by=request.user,  # type: ignore[arg-type]
+                        run_id=data["run_id"],
+                        example_ids=[
+                            item["example_id"] for item in data["expected_items"]
+                        ],
+                    )
+                run = create_experiment_run(
+                    run_id=data["run_id"],
+                    dataset_version=version,
+                    created_by=request.user,  # type: ignore[arg-type]
+                    task_kind="external",
+                    expected_items=[
+                        (item["example_id"], item["trial_number"])
+                        for item in data["expected_items"]
+                    ],
+                    experiment=experiment,
+                    evaluator_metrics=metrics,
+                    model_config=data["model_config"],
+                    metadata=data["metadata"],
+                )
         except RunWriteError as exc:
             return _conflict(exc)
         return _gm.success_response(ExternalRunHeaderSerializer(_header(run)).data)
@@ -197,6 +223,10 @@ class ExternalRunEvaluationView(APIView):
         parent = get_run(run_id=run_id, datasets=scoped_dataset_queryset(request))
         if parent is None:
             return _gm.not_found("Experiment run not found")
+        # The same rule as creating the run: scoring makes paid evaluator calls.
+        from model_hub.services.dataset_share import access_view, require_permission
+
+        require_permission(access_view(request, parent.dataset_version.dataset), "run")
         try:
             child = admit_external_run_evaluation(
                 parent=parent, actor=request.user, **request.validated_data

@@ -57,6 +57,7 @@ const NOT_SENT = new Set([
   "session_exchange_throttled",
   "session_exchange_unavailable",
   "invalid_session_exchange_response",
+  "omega_reauthentication_required",
 ]);
 export const isNotSent = (error) => NOT_SENT.has(error?.code);
 

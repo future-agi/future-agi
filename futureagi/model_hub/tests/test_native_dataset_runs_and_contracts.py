@@ -259,6 +259,43 @@ class TestDatasetColumnRunsStatus:
         )
         assert bad.status_code == status.HTTP_400_BAD_REQUEST
 
+    def test_column_runs_status_ignores_cells_of_deleted_rows(
+        self, auth_client, organization, workspace
+    ):
+        dataset = Dataset.objects.create(
+            name=f"col-status-deleted-{uuid.uuid4().hex[:8]}",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.BUILD.value,
+        )
+        live_row = Row.objects.create(dataset=dataset, order=1)
+        deleted_row = Row.objects.create(dataset=dataset, order=2)
+        column = Column.objects.create(
+            name="dyn_out",
+            data_type=DataTypeChoices.TEXT.value,
+            dataset=dataset,
+            source=SourceChoices.CLASSIFICATION.value,
+            status=StatusType.COMPLETED.value,
+        )
+        Cell.objects.create(
+            row=live_row, column=column, value="x", status=CellStatus.PASS.value
+        )
+        Cell.objects.create(
+            row=deleted_row, column=column, value="", status=CellStatus.RUNNING.value
+        )
+        # Save version deletes the row and leaves its cells live.
+        deleted_row.delete()
+
+        response = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/column-runs/status/"
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        result = response.data["result"]
+        assert result["status"] == StatusType.COMPLETED.value
+        assert result["running_columns"] == 0
+        assert result["columns"][0]["total_cells"] == 1
+        assert result["columns"][0]["running_cells"] == 0
+
 
 @pytest.mark.django_db
 class TestAddUserEvalExperimentScopeAndQueueMetadata:

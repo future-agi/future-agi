@@ -8,9 +8,12 @@ teardown, cleanup, billing, the fix and the verify read) query the models direct
 keep them.
 """
 
+from collections.abc import Iterable
+from typing import Any
+
 from django.db.models import Q, QuerySet
 
-from simulate.models import HostedHarnessJob, TestExecution
+from simulate.models import AgentVersion, HostedHarnessJob, TestExecution
 
 
 def user_executions() -> QuerySet[TestExecution]:
@@ -103,11 +106,33 @@ def validation_jobs(path: str = "") -> Q:
     return Q(**{f"{path}payload__contains": {"metadata": {"certify_only": True}}})
 
 
-def run_agent_version(execution: TestExecution):
+def run_agent_version(execution: TestExecution) -> AgentVersion | None:
     """The agent version a run names: the one it recorded, else its run test's,
     else its agent's latest. The runs list, the run page and compare all read it."""
-    version = execution.agent_version or execution.run_test.agent_version
-    if version is not None:
-        return version
-    agent = execution.agent_definition
-    return agent.latest_version if agent is not None else None
+    return run_agent_versions([execution])[execution.id]
+
+
+def run_agent_versions(
+    executions: Iterable[TestExecution],
+) -> dict[Any, AgentVersion | None]:
+    """``run_agent_version`` for many runs, reading their agents' latest versions
+    in one query."""
+    executions = list(executions)
+    named = {
+        one.id: one.agent_version or one.run_test.agent_version for one in executions
+    }
+    agent_ids = {
+        one.agent_definition_id for one in executions if named[one.id] is None
+    } - {None}
+    if not agent_ids:
+        return named
+    latest: dict[Any, AgentVersion] = {
+        version.agent_definition_id: version
+        for version in AgentVersion.objects.filter(agent_definition_id__in=agent_ids)
+        .order_by("agent_definition_id", "-version_number")
+        .distinct("agent_definition_id")
+    }
+    return {
+        one.id: named[one.id] or latest.get(one.agent_definition_id)
+        for one in executions
+    }

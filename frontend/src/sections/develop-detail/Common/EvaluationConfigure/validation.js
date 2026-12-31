@@ -6,6 +6,20 @@ export const encloseString = (string, options) => {
   return `${options.rulePromptStartEnclosures}${string}${options.rulePromptEndEnclosures}`;
 };
 
+const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Column names are free text, so match them literally. The replacer callback
+// keeps "$" in the replacement from being read as a substitution pattern.
+const replaceColumnNamesWithFields = (text, allColumns) =>
+  allColumns?.reduce(
+    (acc, col) =>
+      acc.replace(
+        new RegExp(escapeRegExp(`{{${col.headerName}}}`), "g"),
+        () => `{{${col.field}}}`,
+      ),
+    text,
+  );
+
 // Generate zod validation schema from evalConfig
 export const generateValidationSchema = (
   evalConfig,
@@ -105,12 +119,7 @@ export const generateValidationSchema = (
           "Prompt is required",
         ).transform((str) => {
           if (str) {
-            return allColumns?.reduce((acc, col) => {
-              return acc.replace(
-                new RegExp(`{{${col.headerName}}}`, "g"),
-                `{{${col.field}}}`,
-              );
-            }, str);
+            return replaceColumnNamesWithFields(str, allColumns);
           } else {
             return str;
           }
@@ -146,25 +155,7 @@ export const generateValidationSchema = (
         configSchema[key] = z
           .string({ error: "Code is required" })
           .min(1, "Code is required")
-          .transform((val) => {
-            return allColumns?.reduce((acc, col) => {
-              const newVal = `{{${col.field}}}`;
-              // if (
-              //   !col?.dataType ||
-              //   col?.dataType === "boolean" ||
-              //   col?.dataType === "float" ||
-              //   col?.dataType === "integer"
-              // ) {
-              //   newVal = `{{${col.field}}}`;
-              // } else {
-              //   newVal = `'{{${col.field}}}'`;
-              // }
-              return acc.replace(
-                new RegExp(`{{${col.headerName}}}`, "g"),
-                newVal,
-              );
-            }, val);
-          });
+          .transform((val) => replaceColumnNamesWithFields(val, allColumns));
         break;
       case "rule_string":
         configSchema[key] = z
@@ -206,14 +197,7 @@ export const generateValidationSchema = (
         configSchema[key] = HtmlPromptValidationSchema.refine(
           (str) => str.length > 1,
           "Rule Prompt is required",
-        ).transform((str) => {
-          return allColumns?.reduce((acc, col) => {
-            return acc.replace(
-              new RegExp(`{{${col.headerName}}}`, "g"),
-              `{{${col.field}}}`,
-            );
-          }, str);
-        });
+        ).transform((str) => replaceColumnNamesWithFields(str, allColumns));
         isRulePrompt = true;
         break;
       }
@@ -232,12 +216,7 @@ export const generateValidationSchema = (
       let matched = false;
       Object.entries(mapping).forEach(([key, value]) => {
         if (key === "evalPrompt" || key === "systemPrompt") {
-          const newVal = allColumns?.reduce((acc, col) => {
-            return acc.replace(
-              new RegExp(`{{${col.headerName}}}`, "g"),
-              `{{${col.field}}}`,
-            );
-          }, value);
+          const newVal = replaceColumnNamesWithFields(value, allColumns);
           requiredColumnIds.forEach((columnId) => {
             if (newVal.includes(columnId)) {
               matched = true;

@@ -11,7 +11,6 @@ import Chart from "react-apexcharts";
 import {
   isVolumeRouteMissing,
   requestLogQueryParams,
-  useOldestRequestTime,
   useRequestVolume,
 } from "./hooks/useRequestLogs";
 import { countAxisLabel } from "../analytics/axisLabels";
@@ -37,9 +36,11 @@ import {
 // rate limit) as their own Refused series, never as errors; under every
 // filter the table has (search included; GET /agentcc/request-logs/volume/
 // applies the list's own filters), so the strip counts the requests the
-// table lists. With no start time the table lists every request, so the
-// strip runs from the oldest request that matches the table to now. A failed
-// read is one quiet line, never a toast next to the table.
+// table lists. With no start time the strip covers the last 24 hours, as its
+// title says: counting a history of tens of millions of requests is too slow
+// for a page load. For the same reason the API refuses a window with too many
+// requests, and the strip shows its reason. A failed read is a notice in the
+// strip, with Try again where that can help, never a toast next to the table.
 
 const CHART_HEIGHT = 88;
 // The smallest part a bar draws, of the tallest bar: 2 to 3 px of the plot.
@@ -70,19 +71,13 @@ LegendItem.propTypes = {
 export default function RequestVolumeStrip({ filters, now }) {
   const theme = useTheme();
   const { startedAfter, startedBefore } = filters;
-  const oldest = useOldestRequestTime(filters, {
-    enabled: !startedAfter,
-  });
-  const waiting = !startedAfter && oldest.isLoading;
-  const none = !startedAfter && !oldest.isLoading && oldest.data === null;
   const range = useMemo(
     () =>
       volumeWindow(
         { startedAfter, startedBefore },
         now == null ? new Date() : new Date(now),
-        oldest.data,
       ),
-    [startedAfter, startedBefore, oldest.data, now],
+    [startedAfter, startedBefore, now],
   );
   const {
     data,
@@ -100,10 +95,7 @@ export default function RequestVolumeStrip({ filters, now }) {
       granularity: range.granularity,
       openEnd: range.openEnd,
     },
-    {
-      meta: { errorHandled: true },
-      enabled: !waiting && !none,
-    },
+    { meta: { errorHandled: true } },
   );
 
   // Keep a failed moving-clock read usable, but never retain another filter's
@@ -207,38 +199,33 @@ export default function RequestVolumeStrip({ filters, now }) {
       variant="outlined"
       color="inherit"
       size="small"
-      onClick={() => {
-        if (oldest.isError) oldest.refetch?.();
-        if (isError) refetch?.();
-      }}
+      onClick={() => refetch?.()}
     >
       Try again
     </Button>
   );
 
-  const readError = error ?? oldest.error;
-  // The API refuses a window with too many bars, and would refuse it again.
-  const windowTooLong =
-    readError?.statusCode === 400 &&
-    /choose a shorter window/i.test(readError.message);
+  // The API refuses a window with too many bars or too many requests, and would
+  // refuse it again.
+  const refused = (reason) =>
+    error?.statusCode === 400 && reason.test(error.message);
+  const windowTooLong = refused(/choose a shorter window/i);
+  const tooManyRequests = refused(/too many for the chart/i);
   let failedText = "Request volume could not be loaded.";
   if (windowTooLong)
     failedText =
       "This time range is too long for the chart. Choose a shorter one.";
-  else if (readError?.code === READ_TIMEOUT_CODE)
-    failedText = readError.message;
+  else if (tooManyRequests || error?.code === READ_TIMEOUT_CODE)
+    failedText = error.message;
   let body;
-  if (none) {
-    body = (
-      <Typography typography="s2" color="text.secondary">
-        No requests in this window.
-      </Typography>
-    );
-  } else if ((waiting || isLoading) && !displayed) {
+  if (isLoading && !displayed) {
     body = <Skeleton variant="rounded" height={CHART_HEIGHT} />;
-  } else if ((isError || oldest.isError) && !displayed) {
+  } else if (isError && !displayed) {
     body = (
-      <Alert severity="error" action={windowTooLong ? null : retryButton}>
+      <Alert
+        severity="error"
+        action={windowTooLong || tooManyRequests ? null : retryButton}
+      >
         {failedText}
       </Alert>
     );
@@ -327,7 +314,7 @@ export default function RequestVolumeStrip({ filters, now }) {
       </Box>
       {/* The table reports only the logs read, so a failed volume refresh
           says here that the chart shows the last successful load. */}
-      {(isError || oldest.isError) && displayed && (
+      {isError && displayed && (
         <Alert severity="warning" action={retryButton} sx={{ mt: 0.5 }}>
           Request volume could not be refreshed. Showing stale data from the
           last successful load.

@@ -84,10 +84,17 @@ def _validate(env, apply, timeout):
         )
     # Match schema_topology's ENV/CLOUD guard without importing v2.__init__,
     # which loads Django. Replicated ClickHouse also disallows local apply.
-    hosted = str(env.get("ENV_TYPE", "")).strip().lower() in {
-        "prod",
-        "production",
-    } and str(env.get("CLOUD_DEPLOYMENT", "")).strip().upper() in {"US", "EU"}
+    hosted = str(env.get("CLOUD_DEPLOYMENT", "")).strip().upper() in {
+        "US",
+        "EU",
+    } and str(env.get("ENV_TYPE", "")).strip().lower() not in {
+        "local",
+        "test",
+        "ci",
+        "dev",
+        "development",
+        "staging",
+    }
     replicated = str(env.get("CH_USE_REPLICATED_ENGINES", "false")).strip().lower()
     if apply and (hosted or replicated in {"1", "true", "yes", "on"}):
         raise TemporalSetupError("hosted/replicated Temporal apply is not supported")

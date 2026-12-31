@@ -211,6 +211,72 @@ def test_extract_json_async_rerun_writes_missing_cell(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("is_rerun", [False, True])
+@pytest.mark.parametrize(
+    ("job", "patched", "result", "source_arg", "job_args"),
+    [
+        (
+            classify_column_async,
+            "ClassifyColumnView._classify_cell",
+            ("positive", {}),
+            "column_id",
+            {"labels": ["positive"], "model": "gpt-4o-mini"},
+        ),
+        (
+            extract_async,
+            "ExtractEntitiesView._extract_entities",
+            ("Acme Corp", {}),
+            "source_column_id",
+            {"instruction": "Extract company names", "model": "gpt-4o-mini"},
+        ),
+        (
+            extract_json_async,
+            "ExtractJsonColumnView._process_cell",
+            "v1",
+            "column_id",
+            {"json_key": "k"},
+        ),
+    ],
+)
+def test_column_jobs_skip_live_cells_of_deleted_rows(
+    dataset_with_stale_and_new_row,
+    job,
+    patched,
+    result,
+    source_arg,
+    job_args,
+    is_rerun,
+):
+    """Save version deletes a row and leaves its cells live."""
+    fx = dataset_with_stale_and_new_row
+    fx["row_missing"].delete()
+    source_cell = Cell.objects.get(column=fx["src_col"], row=fx["row_missing"])
+    assert source_cell.deleted is False
+    if not is_rerun:
+        Cell.objects.filter(column=fx["target_col"]).delete()
+    processed = []
+
+    def fake_process(self, cell, *args):
+        processed.append(cell.row_id)
+        return result
+
+    with patch(f"model_hub.views.dynamic_columns.{patched}", new=fake_process):
+        job(
+            **{source_arg: str(fx["src_col"].id)},
+            **job_args,
+            concurrency=1,
+            dataset_id=str(fx["dataset"].id),
+            new_column_id=str(fx["target_col"].id),
+            is_rerun=is_rerun,
+        )
+
+    assert processed == [fx["row_existing"].id]
+    assert not Cell.objects.filter(
+        column=fx["target_col"], row=fx["row_missing"], deleted=False
+    ).exists()
+
+
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize("fail_new_row", [False, True])
 def test_execute_python_code_async_rerun_writes_missing_cell(
     dataset_with_stale_and_new_row, fail_new_row

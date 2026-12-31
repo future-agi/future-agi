@@ -287,7 +287,7 @@ def _numeric_score(normalized: str | None, pass_fail: bool) -> float | None:
 
 
 def _safe_float(text: str | None) -> float | None:
-    """``_safe_json_float``."""
+    """``safe_json_float``."""
     return (
         float(text) if text is not None and _JSON_NUMBER_TEXT.fullmatch(text) else None
     )

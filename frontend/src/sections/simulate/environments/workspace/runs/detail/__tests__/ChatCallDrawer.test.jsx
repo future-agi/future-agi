@@ -1,6 +1,7 @@
 /* eslint-disable react/prop-types */
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent } from "src/utils/test-utils";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 
 const mocks = vi.hoisted(() => ({
   runTraces: vi.fn(() => ({ projectId: null, traces: [], isError: false })),
@@ -57,6 +58,14 @@ const { STATUS_META } = await import("../../runs.constants");
 const { TRIAL_CHANGES_COPY } = await import("../trialChanges.constants");
 
 describe("ChatCallDrawer share", () => {
+  beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
+  });
+
   it("opens the share dialog for the call execution", async () => {
     const user = userEvent.setup();
     render(
@@ -75,6 +84,29 @@ describe("ChatCallDrawer share", () => {
     expect(dialog).toHaveAttribute("data-resource-id", "call-execution-1");
 
     await user.click(screen.getByRole("button", { name: "close share" }));
+    expect(screen.queryByTestId("share-dialog")).not.toBeInTheDocument();
+  });
+
+  it("locks Share call with ViewerLock and prevents opening ShareDialog for Viewers", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    const user = userEvent.setup();
+    render(
+      <ChatCallDrawer
+        task={{ id: "call-execution-1", status: "completed" }}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const shareButton = screen.getByRole("button", { name: "Share call" });
+    expect(shareButton).toBeDisabled();
+    await user.hover(shareButton.parentElement);
+    expect(
+      await screen.findByText("You don't have permission to share calls."),
+    ).toBeInTheDocument();
     expect(screen.queryByTestId("share-dialog")).not.toBeInTheDocument();
   });
 });
@@ -190,6 +222,40 @@ describe("ChatCallDrawer tabs", () => {
       />,
     );
     expect(screen.getByRole("tab", { name: "Evals (1)" })).toBeInTheDocument();
+  });
+
+  it("says there are no messages instead of printing an empty list", async () => {
+    render(
+      <ChatCallDrawer
+        task={{ id: "call-execution-9", status: "error" }}
+        onClose={vi.fn()}
+      />,
+    );
+    await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+    expect(screen.queryByText("[]")).toBeNull();
+    // Once in the transcript on the left, once in the tab.
+    expect(
+      screen.getAllByText("No messages captured for this conversation."),
+    ).toHaveLength(2);
+  });
+
+  it("does not say there are no messages while the call still loads", async () => {
+    mocks.loading = true;
+    try {
+      render(
+        <ChatCallDrawer
+          task={{ id: "call-execution-9", status: "completed" }}
+          onClose={vi.fn()}
+        />,
+      );
+      await userEvent.click(screen.getByRole("tab", { name: "Messages" }));
+      expect(screen.queryByText("[]")).toBeNull();
+      expect(
+        screen.queryByText("No messages captured for this conversation."),
+      ).toBeNull();
+    } finally {
+      mocks.loading = false;
+    }
   });
 
   it("names a call's outcome instead of printing its raw status", async () => {

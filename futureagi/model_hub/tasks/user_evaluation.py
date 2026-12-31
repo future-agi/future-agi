@@ -18,6 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from model_hub.services.localization_errors import LocalizationFailure
+from tfc.utils.evaluation_denials import record_usage_limit_denial
 from tfc.utils.media_tools import MediaToolUnavailable
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
@@ -499,6 +500,7 @@ def process_single_evaluation(user_eval_metric):
                 status=StatusType.FAILED.value
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
+            record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
     # Stamp which eval version will run — pinned version wins, else the
@@ -626,6 +628,21 @@ def process_experiment_evaluation(user_eval_metric):
         instance_id=evaluation_tracker.instance_id,
     )
 
+    from model_hub.services.experiment_submit import (
+        mark_results_in_cells,
+        recorded_run_scores,
+    )
+
+    if recorded_run_scores(experiment_id, user_eval_metric.id):
+        # Picked up between the save of a run and its start: that run scores it,
+        # and scoring it here as well would be paid for twice.
+        logger.info(
+            "process_experiment_evaluation_left_to_recorded_run",
+            experiment_id=str(experiment_id),
+            eval_metric_id=str(user_eval_metric.id),
+        )
+        return
+
     # Check if experiment is already running and request cancellation if needed
     if evaluation_tracker.is_running(tracking_key):
         running_info = evaluation_tracker.get_running_info(tracking_key)
@@ -676,6 +693,7 @@ def process_experiment_evaluation(user_eval_metric):
                 status=StatusType.FAILED.value
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
+            record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
             raise ValueError(usage_check.reason or "Usage limit exceeded")
 
     runner = ExperimentRunner(experiment_id=user_eval_metric.source_id)
@@ -698,6 +716,8 @@ def process_experiment_evaluation(user_eval_metric):
                 tracking_key
             )
 
+        # These scores go to the result cells only, never to a recorded run.
+        mark_results_in_cells(experiment_id)
         runner.run_additional_evaluations([user_eval_metric.id])
 
         # Check if all evaluations for this experiment are finished. An eval
@@ -802,6 +822,20 @@ def process_evaluation_single_task(evaluation):
 
         try:
             return process_summary_result(evaluation["result_id"])
+        finally:
+            close_old_connections()
+
+    # External evaluator runs are persisted runs rather than UserEvalMetric
+    # records.  Keep this dispatch ahead of the metric lookup: the publisher
+    # intentionally sends only the run id, so falling through would raise a
+    # misleading KeyError for ``eval_id`` and leave the child queued forever.
+    if evaluation.get("type") == "stored_run":
+        from model_hub.services.external_run_evaluations import (
+            process_stored_run_evaluation,
+        )
+
+        try:
+            return process_stored_run_evaluation(evaluation["run_id"])
         finally:
             close_old_connections()
 

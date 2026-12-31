@@ -10,7 +10,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace
-from model_hub.models.choices import SourceChoices
+from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.experiments import (
@@ -25,12 +25,22 @@ from model_hub.models.native_experiment_runs import (
     NativeExperimentSnapshot,
     NativeRunBinding,
 )
+from model_hub.serializers.experiment_iterate import IterateRequestSerializer
 from model_hub.services.dataset_snapshot import create_dataset_snapshot
 from model_hub.services.experiment_iterate import stage_iteration
+from model_hub.services.experiment_run_read import plan_identities
 from model_hub.services.experiment_run_writes import RunWriteError
-from model_hub.services.experiment_submit import stage_rerun_batch
-from model_hub.services.native_run_binding import bind_native_run
+from model_hub.services.experiment_submit import (
+    stage_rerun_batch,
+    stage_subset_submission,
+)
+from model_hub.services.native_run_binding import (
+    bind_native_run,
+    carried_snapshot_row_ids,
+)
 from model_hub.services.native_run_projection import project_run, unbound_experiment
+from model_hub.services.results_catalog import project_run as catalog_row
+from model_hub.tests.eval_version_rewrite import allow_content_rewrites
 from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
@@ -277,6 +287,84 @@ def test_rerun_with_changes_is_created_by_the_person_who_asks(
     assert recorded_creator(binding.run) == str(user.id)
 
 
+def rerun_with_model(client, world, model):
+    config = world["config"]
+    with patch(
+        "tfc.temporal.experiments.start_experiment_v2_workflow",
+        return_value="wf-test",
+    ):
+        return client.put(
+            f"/model-hub/experiments/v2/{world['experiment'].id}/",
+            {
+                "append_only": True,
+                "prompt_config": [
+                    {
+                        "prompt_id": str(config.prompt_template_id),
+                        "prompt_version": str(config.prompt_version_id),
+                        "model": model,
+                    }
+                ],
+            },
+            format="json",
+        )
+
+
+def stop_with_nothing_running(client, experiment):
+    with patch(
+        "tfc.temporal.experiments.cancel_all_experiment_workflows",
+        return_value={
+            "main_cancelled": False,
+            "rerun_cancelled": 0,
+            "main_confirmed": True,
+            "reruns_confirmed": True,
+        },
+    ):
+        return client.post(
+            f"/model-hub/experiments/v2/{experiment.id}/stop/", {}, format="json"
+        )
+
+
+def test_stop_ends_a_run_an_old_worker_left_queued(native_world, auth_client):
+    """During a rolling upgrade a v1.68 worker can finish an experiment without
+    ending its recorded run, which then refuses every rerun."""
+    experiment = native_world["experiment"]
+    assert rerun_with_model(auth_client, native_world, "model-b").status_code == 200
+    ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk).update(
+        status=StatusType.COMPLETED.value
+    )
+    run = NativeRunBinding.objects.get(snapshot__experiment=experiment).run
+    assert (run.status, run.completed_at) == ("queued", None)
+    assert rerun_with_model(auth_client, native_world, "model-c").status_code != 200
+
+    response = stop_with_nothing_running(auth_client, experiment)
+
+    assert response.status_code == 200, response.data
+    run.refresh_from_db()
+    assert run.status == "cancelled"
+    assert run.completed_at is not None
+    rerun = rerun_with_model(auth_client, native_world, "model-c")
+    assert rerun.status_code == 200, rerun.data
+
+
+@pytest.mark.parametrize("completed_at", [None, timezone.now()])
+def test_stop_leaves_a_finished_experiment_alone(
+    native_world, auth_client, completed_at
+):
+    """An imported run can be over without a completion time."""
+    experiment = native_world["experiment"]
+    run = bind(native_world)
+    ExperimentRun.no_workspace_objects.filter(pk=run.pk).update(
+        status=ExperimentRun.Status.COMPLETED, completed_at=completed_at
+    )
+    experiments = ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk)
+    experiments.update(status=StatusType.COMPLETED.value)
+
+    response = stop_with_nothing_running(auth_client, experiment)
+
+    assert response.status_code == 400
+    assert experiments.get().status == StatusType.COMPLETED.value
+
+
 def test_iteration_is_created_by_the_person_who_asks(
     native_world, organization, workspace, user
 ):
@@ -300,6 +388,111 @@ def test_iteration_is_created_by_the_person_who_asks(
 
     assert run.pk != parent.pk
     assert recorded_creator(run) == str(user.id)
+
+
+@pytest.mark.parametrize("door", ["test a fix", "rerun failed rows"])
+def test_a_run_on_some_rows_holds_only_those(native_world, workspace, user, door):
+    """What the "Test a fix" panel and the "Rerun failed rows" window say: the
+    other rows are left out of the new run, and the panel can read the model."""
+    w = native_world
+    parent = bind(w)
+    ExperimentRun.no_workspace_objects.filter(pk=parent.pk).update(
+        status=ExperimentRun.Status.COMPLETED, completed_at=timezone.now()
+    )
+    parent.refresh_from_db()
+    shown = project_run(parent, dataset=w["dataset"])
+    assert shown["config"] == {
+        "model": {"name": "model-a", "params": {"temperature": 0.2}},
+        "tools": [],
+    }
+    assert shown["label"] == f"#{parent.ordinal}"
+    link = NativeExampleBinding.objects.filter(
+        snapshot__experiment=w["experiment"]
+    ).first()
+    example = str(link.version_item.example_id)
+
+    if door == "test a fix":
+        scope = {"type": "rows", "row_ids": [example]}
+        request = {
+            "parent_run_id": str(parent.pk),
+            "kind": "iteration",
+            "scope": scope,
+            "trials": 1,
+            "changes": [],
+        }
+        assert IterateRequestSerializer(
+            data={**request, "carry_over": False}
+        ).is_valid()
+        assert not IterateRequestSerializer(
+            data={**request, "carry_over": True}
+        ).is_valid()
+        _, child = stage_iteration(
+            w["experiment"],
+            parent,
+            {"changes": [], "scope": scope},
+            workspace,
+            actor=user,
+        )
+    else:
+        Cell.objects.create(
+            dataset=w["snapshot"],
+            column=w["output_column"],
+            row=link.snapshot_row,
+            value="",
+            status=CellStatus.ERROR.value,
+        )
+        state = stage_subset_submission(
+            w["experiment"],
+            {"source_ids": [str(w["variant"].id)], "failed_only": True},
+            workspace,
+            actor=user,
+        )
+        child = NativeRunBinding.objects.get(execution_id=state["admission_id"]).run
+
+    assert child.pk != parent.pk
+    assert {entry["example_id"] for entry in plan_identities(child)} == {example}
+    assert carried_snapshot_row_ids(child) == set()
+    assert len(plan_identities(parent)) == 2
+
+
+# (3, 1): a run that only scored stored answers has one trial of its own.
+@pytest.mark.parametrize("trials,parent_trials", [(1, 1), (3, 3), (3, 1)])
+@pytest.mark.parametrize("parent_rows", [1, 2])
+def test_a_fix_on_all_rows_runs_what_its_parent_ran(
+    native_world, workspace, user, parent_rows, trials, parent_trials
+):
+    """The page counts, prices and compares the parent's own rows, also when the
+    parent is itself a run on some of them, and the experiment's trials."""
+    w = native_world
+    ExperimentsTable.no_workspace_objects.filter(pk=w["experiment"].pk).update(
+        run_policy={"trials": trials}
+    )
+    w["experiment"].refresh_from_db()
+    links = NativeExampleBinding.objects.filter(snapshot__experiment=w["experiment"])
+    parent = bind(
+        w,
+        snapshot_row_ids=[str(link.snapshot_row_id) for link in links[:parent_rows]],
+        requested_settings={"trials": parent_trials},
+        effective_settings={"trials": parent_trials, "concurrency": 10},
+    )
+    ExperimentRun.no_workspace_objects.filter(pk=parent.pk).update(
+        status=ExperimentRun.Status.COMPLETED, completed_at=timezone.now()
+    )
+    parent.refresh_from_db()
+
+    _, child = stage_iteration(
+        w["experiment"],
+        parent,
+        {"changes": [], "scope": {"type": "all"}, "trials": 1},
+        workspace,
+        actor=user,
+    )
+
+    assert len(plan_identities(child)) == parent_rows * trials
+    shown, base = catalog_row(child), catalog_row(parent)
+    assert (shown["trials"], base["trials"]) == (trials, parent_trials)
+    same = shown["comparison_group"] == base["comparison_group"]
+    assert same == (trials == parent_trials)
 
 
 def test_source_mutation_cannot_change_pinned_input(native_world):
@@ -533,6 +726,127 @@ def test_native_snapshot_evaluator_is_pinned_without_source_dataset_alias(native
     pin.delete()
     with pytest.raises(RunWriteError):
         bind(native_world)
+
+
+def test_a_version_that_records_its_type_keeps_it_in_the_run_pin(native_world):
+    metric, pin = add_native_eval(native_world)
+    # The evaluator was changed after the pinned version was saved.
+    type(metric.template).no_workspace_objects.filter(pk=metric.template_id).update(
+        output_type_normalized="deterministic"
+    )
+    with allow_content_rewrites():
+        pin.output_type_normalized = "pass_fail"
+        pin.save(update_fields=["output_type_normalized"])
+
+    [saved] = bind(native_world).evaluator_versions
+
+    assert saved["output_type_normalized"] == "pass_fail"
+
+
+def test_system_evaluator_without_version_gets_recorded_run_pin(native_world):
+    """Seeded system templates without a version must still admit a native run.
+
+    Admission pins the definition the evaluator runs with instead of dropping the
+    run from the recording catalog. Every organization shares the template, so no
+    ``EvalTemplateVersion`` row is written for it.
+    """
+    from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
+
+    w = native_world
+    with workspace_context(None, organization=None, user=None):
+        template = EvalTemplate.no_workspace_objects.create(
+            name=f"system-native-{uuid.uuid4().hex}",
+            owner="system",
+            organization=None,
+            workspace=None,
+            eval_type="code",
+            config={"eval_type_id": "CustomCodeEval", "code": "return True"},
+        )
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name=template.name,
+        template=template,
+        dataset=w["snapshot"],
+        source_id=str(w["experiment"].id),
+        user=w["created_by"],
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        config={},
+    )
+    w["experiment"].user_eval_template_ids.add(metric)
+
+    assert not template.versions.exists()
+    run = bind(w)
+
+    run.refresh_from_db()
+    [pin] = run.evaluator_versions
+    assert pin["metric_id"] == str(metric.id)
+    assert pin["template_id"] == str(template.id)
+    assert pin["definition_source"] == "template"
+    assert pin["version_number"] is None
+    assert pin["evaluator_version_id"]
+    assert not template.versions.exists()
+    # Read again, the pin still names the same definition.
+    assert bind(w).evaluator_versions == run.evaluator_versions
+
+
+def test_post_completion_eval_is_added_to_recorded_run_catalog(native_world):
+    """An eval added after a completed run is visible to Results/leaderboards."""
+    from model_hub.services.experiment_additional_eval_catalog import (
+        append_metric_to_recorded_runs,
+    )
+    from model_hub.services.results_catalog import metric_definitions
+
+    w = native_world
+    first, _ = add_native_eval(w)
+    run = bind(w)
+    ExperimentRun.no_workspace_objects.filter(pk=run.pk).update(
+        status=ExperimentRun.Status.COMPLETED
+    )
+
+    second_template_name = f"native-eval-added-{uuid.uuid4().hex}"
+    from model_hub.models.evals_metric import (
+        EvalTemplate,
+        EvalTemplateVersion,
+        UserEvalMetric,
+    )
+
+    template = EvalTemplate.no_workspace_objects.create(
+        name=second_template_name,
+        owner="user",
+        eval_type="llm",
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+    )
+    pin = EvalTemplateVersion.objects.create(
+        eval_template=template,
+        version_number=1,
+        is_default=True,
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+        config_snapshot={"fixture": "post-completion"},
+    )
+    metric = UserEvalMetric.no_workspace_objects.create(
+        name=second_template_name,
+        template=template,
+        pinned_version=pin,
+        dataset=w["snapshot"],
+        source_id=str(w["experiment"].id),
+        user=w["created_by"],
+        organization=w["dataset"].organization,
+        workspace=w["dataset"].workspace,
+    )
+
+    assert append_metric_to_recorded_runs(w["experiment"], metric) == 1
+    run.refresh_from_db()
+    assert {entry["metric_id"] for entry in run.evaluator_versions} == {
+        str(first.id),
+        str(metric.id),
+    }
+    definitions = metric_definitions([run])
+    assert {entry["key"] for entry in definitions} == {
+        str(first.id),
+        str(metric.id),
+    }
 
 
 def test_requested_version_reuse_requires_exact_captured_inputs(native_world):

@@ -833,9 +833,22 @@ class CallExecutionWorkflow:
                 fetch_cancelled = True
                 fetch_persist_result = FetchAndPersistCallResultOutput(success=False)
 
+            # While workers are replaced, a worker of an earlier version may have
+            # stored this result. It checks the call id for Vapi only, so a good
+            # result of another provider comes back without one. That result
+            # keeps the path the earlier version gave it.
+            from_older_worker = (
+                fetch_persist_result.success
+                and fetch_persist_result.verified_provider_call_id is None
+                and not fetch_persist_result.result_id_checked
+            )
             trust = workflow.patched(_CALL_RESULT_TRUST_PATCH)
             trust_result = trust and (
-                vapi_result or workflow.patched(_ALL_PROVIDER_RESULT_TRUST_PATCH)
+                vapi_result
+                or (
+                    workflow.patched(_ALL_PROVIDER_RESULT_TRUST_PATCH)
+                    and not from_older_worker
+                )
             )
             if trust_result:
                 # A call result counts only when this run's read returned the

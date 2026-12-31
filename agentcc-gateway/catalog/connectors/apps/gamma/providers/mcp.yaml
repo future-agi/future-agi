@@ -12,7 +12,7 @@
 schema: "connector-manifest/v1#provider"
 app: gamma
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -33,6 +33,11 @@ auth:
     tokenBody: form
     clientAuth: body
     registration: [dcr]
+  clientApproval:
+    required: true
+    program: "Gamma MCP redirect-URI allowlist (new clients must request MCP access)"
+    url: https://docs.google.com/forms/d/1y5EJFP8pbl2-0PfTQexcs5vsvWpnPj3Q9bKOaH_4wuE/viewform
+    source: https://developers.gamma.app/docs/gamma-mcp-server
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -71,4 +76,7 @@ sources:
   - fact: auth.oauth2.scopes
     url: https://mcp.gamma.app/.well-known/oauth-protected-resource
     fetchedAt: 2026-11-21
+  - fact: auth.clientApproval
+    url: https://developers.gamma.app/docs/gamma-mcp-server
+    fetchedAt: 2026-12-30
 x-omega: { ee: exclude }

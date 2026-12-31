@@ -57,9 +57,9 @@ async function rowsOf(probe: StateProbe, datasetId: string): Promise<Record<stri
 const expectedRows = (loop: LoopProject, keys: readonly SessionKey[]) => keys.flatMap((key) => {
   const { outcome, turns } = SESSIONS[key];
   const failure = 'failure' in SESSIONS[key] ? (SESSIONS[key] as { failure: string }).failure : '';
-  // input and output are JSON columns, so a cell holds the text as JSON writes it.
+  // input and output are JSON columns, and a cell holds text as it is, without JSON's quotes.
   return turns.map(([input, output], index) => ({
-    input: JSON.stringify(input), output: JSON.stringify(output),
+    input, output,
     result: outcome === 'resolved' ? 'Went right' : 'Went wrong', outcome: OUTCOMES[outcome],
     what_went_wrong: failure, model: 'gpt-4o-mini', session_id: loop.sessions[key].id,
     trace_id: loop.sessions[key].traceIds[index],

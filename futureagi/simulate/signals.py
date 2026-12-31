@@ -12,6 +12,7 @@ from model_hub.models.error_localizer_model import (
 from simulate.models import (
     AgentVersion,
     EvidenceImport,
+    EvidenceImportCase,
     HarnessAgentVersionRuntime,
     HarnessBenchmarkImport,
     HarnessNudge,
@@ -97,6 +98,9 @@ _EVIDENCE_IMPORT_NOTIFY_FIELDS = frozenset(
         "check_environment_version",
         "check_environment_version_id",
     }
+)
+_EVIDENCE_IMPORT_CASE_NOTIFY_FIELDS = frozenset(
+    {"status", "reproduction", "reason_code"}
 )
 _BENCHMARK_IMPORT_NOTIFY_FIELDS = frozenset(
     {"status", "locked_at", "parity_matched", "job_failure"}
@@ -311,6 +315,28 @@ def _evidence_import_ws_notify(
 
 @receiver(
     post_save,
+    sender=EvidenceImportCase,
+    dispatch_uid="ws_evidence_import_case_saved",
+)
+def _evidence_import_case_ws_notify(
+    sender, instance, created, raw=False, update_fields=None, **kwargs
+):
+    if raw:
+        return
+    if created and instance.status == EvidenceImportCase.Status.PENDING:
+        return
+    if not _should_notify(created, update_fields, _EVIDENCE_IMPORT_CASE_NOTIFY_FIELDS):
+        return
+    from simulate.services.evidence_drafts import schedule_import_update
+
+    schedule_import_update(
+        instance.evidence_import_id,
+        evidence_import=instance._state.fields_cache.get("evidence_import"),
+    )
+
+
+@receiver(
+    post_save,
     sender=HarnessBenchmarkImport,
     dispatch_uid="ws_harness_benchmark_import_saved",
 )
@@ -338,7 +364,7 @@ def _simulate_ask_ws_notify(
     if raw or not _should_notify(created, update_fields, _ASK_NOTIFY_FIELDS):
         return
     selection = instance.selection if isinstance(instance.selection, dict) else {}
-    run_ids = selection.get("run_ids") or []
+    run_ids = (selection.get("description") or {}).get("run_ids") or []
     schedule_environment_update(
         organization_id=instance.organization_id,
         workspace_id=instance.workspace_id,

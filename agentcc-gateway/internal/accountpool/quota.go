@@ -432,8 +432,8 @@ func (q *QuotaTracker) IsCapped(acct *Account) bool {
 // hold is what keeps acct from taking a request for model now: a cap it has
 // reached (the daily token cap resets at the next UTC day, the monthly USD cap
 // at the next UTC month), or else its own rest or the model's. A resting hold
-// with no wait is an account whose calls in flight hold what is left of a cap
-// (Reserve).
+// with no wait is an account that Reserve refused, though its cap is not
+// reached here yet.
 func (q *QuotaTracker) hold(acct *Account, model string) AccountHold {
 	now := q.now().UTC()
 	snap := q.Snapshot(acct)
@@ -467,8 +467,13 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	st, ok := q.states[acct.ID]
 	store := q.store
 	var cp accountQuotaState
+	var windows []QuotaWindow
 	if ok {
 		cp = *st
+		// The struct copy still shares the live map, which every recorded answer
+		// writes: read it before the lock is released.
+		windows = cloneQuotaWindows(st.windows)
+		cp.windows = nil
 	}
 	q.mu.RUnlock()
 
@@ -540,7 +545,7 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 		OverageStatus:            cp.overageStatus,
 		UsageSource:              cp.usageSource,
 		UsageSyncedAt:            timePtr(cp.usageSyncedAt),
-		Windows:                  cloneQuotaWindows(cp.windows),
+		Windows:                  windows,
 		RPMResetAt:               timePtr(cp.rpmResetAt),
 		TPMResetAt:               timePtr(cp.tpmResetAt),
 		DailyResetAt:             &dailyReset,

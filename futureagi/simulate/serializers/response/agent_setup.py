@@ -88,6 +88,10 @@ class StoredAgentSerializer(serializers.Serializer):
     name = serializers.CharField()
     provider_ref = StoredProviderRefSerializer(allow_null=True)
     behaviour = StoredBehaviourUnitSerializer(many=True)
+    flow_entry = serializers.CharField(
+        allow_null=True,
+        help_text="Id of the agent the conversation starts at; null when the code does not say.",
+    )
     tools = StoredToolSerializer(many=True)
     model = StoredModelSerializer(allow_null=True)
     voice = StoredVoiceSerializer(allow_null=True)

@@ -60,7 +60,19 @@ func NewSyncer(p *Pricer, base *Table, url string, interval time.Duration, log *
 			"configured", interval, "minimum", MinSyncInterval)
 		interval = MinSyncInterval
 	}
-	return &Syncer{pricer: p, url: url, logURL: maskURL(url), interval: interval, client: &http.Client{}, base: base, log: log}
+	return &Syncer{
+		pricer:   p,
+		url:      url,
+		logURL:   maskURL(url),
+		interval: interval,
+		client: &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+		base: base,
+		log:  log,
+	}
 }
 
 // maskURL hides a password and every query value, where a catalogue URL

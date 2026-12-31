@@ -7,11 +7,15 @@ the Demo-dataset ranks nothing.
 
 The run is written through the same services an SDK-recorded (external) run
 uses: ``create_dataset_version`` freezes the rows, ``create_experiment_run``
-pins the plan and the two evaluator versions, and
-``ingest_external_run_results`` records each row's output, cost, latency,
-tokens and scores, then finalizes the run. The demo outputs already exist, so
-no model is called. The run id is derived from the experiment id, so seeding
-again returns the existing run instead of adding one.
+pins the plan, and ``ingest_external_run_results`` records each row's output,
+cost, latency and tokens, then finalizes the run. The demo outputs already
+exist, so no model is called. The run id is derived from the experiment id, so
+seeding again returns the existing run instead of adding one.
+
+An external run records scores only against a saved evaluator version, and
+built-in evaluators have none. Their scores stay in the experiment's own columns,
+and the run is recorded on the dataset without the experiment, whose page then
+keeps showing those columns.
 """
 
 import json
@@ -21,7 +25,7 @@ from typing import Any
 import structlog
 from django.db import transaction
 
-from model_hub.models.choices import SourceChoices
+from model_hub.models.choices import OwnerChoices, SourceChoices
 from model_hub.models.dataset_splits import DatasetSplit
 from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
 from model_hub.models.develop_dataset import Cell, Column
@@ -289,12 +293,20 @@ def seed_demo_experiment_run(experiment, user):
     if existing is not None and existing.completed_at is not None:
         return existing
     dataset = experiment.dataset
-    metrics = sorted(
+    evaluators = list(
         experiment.user_eval_template_ids.filter(deleted=False).select_related(
             "template"
-        ),
+        )
+    )
+    # Every organization shares a built-in evaluator: a version saved on it here
+    # would change how it runs for all of them, so the run leaves it out.
+    metrics = sorted(
+        (m for m in evaluators if m.template.owner != OwnerChoices.SYSTEM.value),
         key=lambda m: str(m.id),
     )
+    # With a run of its own, the experiment's page shows only that run's scores.
+    # A run without every evaluator would hide some, so only the dataset gets it.
+    run_experiment = experiment if len(metrics) == len(evaluators) else None
     with transaction.atomic():
         for metric in metrics:
             _ensure_evaluator_version(metric)
@@ -317,7 +329,7 @@ def seed_demo_experiment_run(experiment, user):
             dataset_version=version,
             created_by=user,
             task_kind="external",
-            experiment=experiment,
+            experiment=run_experiment,
             evaluator_metrics=metrics,
             expected_items=[(examples[str(row.id)], 1) for row in rows],
             model_config={"model": "o1-mini"},

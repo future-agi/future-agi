@@ -25,7 +25,7 @@ import { useLeaderboardActions } from "../useLeaderboardActions";
 const state = vi.hoisted(() => ({ notify: vi.fn() }));
 vi.mock("../cellContext", () => ({ useCell: (props) => props }));
 vi.mock("src/sections/common/Runs/useRunActions", () => ({
-  default: () => ({ runControlOff: false, held: {}, simulateUpload: vi.fn() }),
+  default: () => ({ runControlOff: false, held: {} }),
 }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
 vi.mock("src/sections/common/ux/toast", async (original) => ({

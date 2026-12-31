@@ -6,6 +6,8 @@ with and without ``ee/`` on the path.
 """
 
 import json
+import sys
+import types
 import uuid
 
 import pytest
@@ -288,6 +290,41 @@ class TestLegacyKbCreateHappyPath:
         assert kb.organization_id == organization.id
         assert kb.size == 0
 
+    @pytest.mark.parametrize("body_format", ["json", "multipart"])
+    def test_kb_created_without_files_waits_for_them(
+        self, mocker, auth_client, allow_entitlements, body_format
+    ):
+        """``create_kb(name)`` of the SDK sends no files (as JSON); ``update_kb``
+        adds them later. Until then nothing is being processed."""
+        created = auth_client.post(KB_URL, {"name": "later"}, format=body_format)
+
+        assert created.status_code == status.HTTP_200_OK
+        assert created.json()["result"]["file_ids"] == []
+        kb_id = created.json()["result"]["kb_id"]
+        kb = KnowledgeBaseFile.objects.get(id=kb_id)
+        assert kb.status == StatusType.NOT_STARTED.value
+        table = auth_client.get(f"{KB_URL}get/").json()["result"]["table_data"]
+        assert [(row["status"], row["files_uploaded"]) for row in table] == [
+            ("NotStarted", 0)
+        ]
+        files = auth_client.post(f"{KB_URL}files/", {"kb_id": kb_id}, format="json")
+        assert files.json()["result"]["status"] == "NotStarted"
+        # Completed without files means "filled from a dataset": not this one.
+        ready = auth_client.get(f"{KB_URL}list/", {"status": "indexed"})
+        assert ready.json()["result"]["table_data"] == []
+
+        added = _existing_file("added-later.txt")
+        mocker.patch(
+            f"{VIEW}.create_files_and_upload",
+            return_value={"files": [str(added.id)], "file_metadata": {}},
+        )
+        updated = auth_client.patch(
+            KB_URL, {"kb_id": kb_id, "file": _upload()}, format="multipart"
+        )
+
+        assert updated.status_code == status.HTTP_200_OK
+        assert updated.json()["result"]["status"] == "Processing"
+
     def test_sdk_create_reports_kb_id_in_analytics_properties(
         self, mocker, auth_client, allow_entitlements, stub_upload_pipeline
     ):
@@ -518,6 +555,45 @@ class TestLegacyKbSdkSnippet:
         code = response.json()["result"]["code"]
         assert "create_kb(name=" not in code
         assert "snippet-kb" in code
+
+    @pytest.mark.parametrize("kind", ["create", "update"])
+    def test_snippet_runs_against_the_sdk_signatures(
+        self, auth_client, monkeypatch, kind
+    ):
+        """The snippet is executed. The class copies the signatures of
+        ``fi.kb.client.KnowledgeBase`` (futureagi-sdk), which is not installed
+        here; its real ``__init__`` also hides unknown names in ``**kwargs``."""
+        calls = []
+
+        class KnowledgeBase:
+            def __init__(
+                self,
+                kb_name=None,
+                fi_api_key=None,
+                fi_secret_key=None,
+                fi_base_url=None,
+            ):
+                assert fi_api_key and fi_secret_key
+
+            def create_kb(self, name=None, file_paths=None):
+                calls.append(("create", name, None, file_paths))
+
+            def update_kb(self, kb_name, new_name=None, file_paths=None):
+                calls.append(("update", kb_name, new_name, file_paths))
+
+        client_module = types.ModuleType("fi.kb.client")
+        client_module.__dict__["KnowledgeBase"] = KnowledgeBase
+        monkeypatch.setitem(sys.modules, "fi", types.ModuleType("fi"))
+        monkeypatch.setitem(sys.modules, "fi.kb", types.ModuleType("fi.kb"))
+        monkeypatch.setitem(sys.modules, "fi.kb.client", client_module)
+
+        response = auth_client.get(KB_URL, {"name": "snippet-kb", "type": kind})
+        exec(response.json()["result"]["code"], {})  # noqa: S102
+
+        new_name = "UPDATED_KB_NAME" if kind == "update" else None
+        assert calls == [
+            (kind, "snippet-kb", new_name, ["PATH_TO_FILE_1", "PATH_TO_FILE_2"])
+        ]
 
     def test_defaults_to_create_branch_without_type(self, auth_client):
         default = auth_client.get(KB_URL, {"name": "snippet-kb"})

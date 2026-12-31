@@ -8,7 +8,8 @@
 //     inflated and checked, and its own bytes are sent unchanged, unless the
 //     tool that packed it added members the control plane refuses (./tar.js):
 //     then its files are packed again here, as for a picked folder. One that is
-//     fine but holds .env or key files is packed again without those.
+//     fine but holds .env or key files is packed again without those. One that
+//     holds the project in a single top folder is packed again without it.
 // Either way the result carries what the control plane verifies: the gzip
 // bytes, their sha256, the uncompressed tar's sha256 (contentSha256), the
 // size and a root omega.studio.json that names at least one entry, or, without
@@ -467,10 +468,34 @@ const isSecretFile = (path) => {
 };
 
 /**
+ * The one top folder of an archive, as "name/", when every kept file is in it
+ * and a project file is directly in it: `tar -czf project.tar.gz project` and
+ * a repository's source download are packed so. "" for any other archive.
+ */
+function wrappingFolder(members) {
+  const kept = members.filter(({ reason }) => !reason).map(({ path }) => path);
+  const [first = ""] = kept;
+  const folder = first.slice(0, first.indexOf("/") + 1);
+  const wraps =
+    kept.every((path) => path.startsWith(folder)) &&
+    kept.some((path) => PROJECT_FILES.includes(path.slice(folder.length)));
+  return wraps ? folder : "";
+}
+
+/** An archive's members, with their paths and exclusions as in `folder`. */
+const unwrap = (members, folder) =>
+  members.map((member) => {
+    if (!member.path.startsWith(folder)) return member;
+    const path = member.path.slice(folder.length);
+    return { ...member, path, reason: archiveExclusion(path) };
+  });
+
+/**
  * Check a .tar.gz. One that `omega deploy bundle --out` wrote is sent as it is.
  * One with extra members of another tool is packed again without the files a
  * picked folder leaves out, and one that only holds .env or key files without
- * those: the rest of it is what somebody packed on purpose.
+ * those: the rest of it is what somebody packed on purpose. One that holds the
+ * project in a single top folder is packed again as if that folder was picked.
  */
 export async function readBundleArchive(file) {
   if (!file) throw new BundleError("Choose a .tar.gz bundle.");
@@ -490,11 +515,13 @@ export async function readBundleArchive(file) {
   let excluded = [];
   try {
     const read = readTar(tar, archiveExclusion);
-    members = read.files;
-    const left = read.plain
+    const folder = wrappingFolder(read.files);
+    members = folder ? unwrap(read.files, folder) : read.files;
+    const plain = read.plain && !folder;
+    const left = plain
       ? ({ path }) => isSecretFile(path)
       : ({ reason }) => Boolean(reason);
-    if (!read.plain || members.some(left)) {
+    if (!plain || members.some(left)) {
       excluded = members
         .filter(left)
         .map(({ path, reason }) => ({ path, reason }));

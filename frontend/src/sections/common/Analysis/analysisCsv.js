@@ -1,6 +1,7 @@
 // CSV of a comparison's Summary (compare page `Download CSV`): one row per
 // run with every metric's value and its delta vs the baseline run.
 import { getRunStatus } from "src/sections/common/Runs/runStatus";
+import { shownRowOrder } from "src/sections/experiment-detail/results/boardEntryLabel";
 
 const esc = (v) => {
   if (v === null || v === undefined) return "";
@@ -150,13 +151,17 @@ const firstText = (inputs) => {
 
 /**
  * L7c g6: `{example_id: {row_order, input_preview}}` from R3 result rows
- * (`rows[]` of GET …/results/), for worseTasksCsv.
+ * (`rows[]` of GET …/results/), for worseTasksCsv. The read counts rows from
+ * 0; the file names them as every screen does, from 1.
  */
 export function rowPreviewsOf(rows) {
   return Object.fromEntries(
     (rows ?? []).map((r) => [
       r.example_id,
-      { row_order: r.row_order ?? "", input_preview: firstText(r.inputs) },
+      {
+        row_order: shownRowOrder(r.row_order, true) ?? "",
+        input_preview: firstText(r.inputs),
+      },
     ]),
   );
 }

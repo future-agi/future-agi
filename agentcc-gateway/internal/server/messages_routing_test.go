@@ -213,10 +213,17 @@ func TestMessagesRoutingProviderFailover(t *testing.T) {
 	}
 }
 
-// A chain saved for "org-model" leaves a call for "alpha/org-model" on the
-// pass-through: the provider gets the body as written and the caller its answer,
-// also where the canonical path would change one of them without a word.
+// A chain saved for "writer", or for "Alpha/writer", leaves a call for
+// "alpha/writer" on the pass-through: the provider gets the body as written and the
+// caller its answer, also where the canonical path would change one of them without
+// a word.
 func TestMessagesUnderTheFullIDPassThroughAsWritten(t *testing.T) {
+	for _, chain := range []string{"writer", "Alpha/writer"} {
+		t.Run(chain, func(t *testing.T) { messagesPassThroughAsWritten(t, chain) })
+	}
+}
+
+func messagesPassThroughAsWritten(t *testing.T, chain string) {
 	const answer = `{"id":"msg_1","type":"message","role":"assistant","model":"writer","content":[{"type":"text","text":"ok"}],"stop_reason":"stop_sequence","stop_sequence":"###","usage":{"input_tokens":3,"output_tokens":1}}`
 	const events = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"writer\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":0}}}\n\n" +
 		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":1}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
@@ -249,7 +256,7 @@ func TestMessagesUnderTheFullIDPassThroughAsWritten(t *testing.T) {
 		p.APIFormat = "anthropic"
 		cfg.Providers["alpha"] = p
 	})
-	r7Push(t, srv, r7OrgA, `{"providers":{"alpha":{"api_key":"org-alpha-key","api_format":"anthropic","models":["writer","spare"],"enabled":true}},"routing":{"model_fallbacks":{"writer":["spare"]}}}`)
+	r7Push(t, srv, r7OrgA, `{"providers":{"alpha":{"api_key":"org-alpha-key","api_format":"anthropic","models":["writer","spare"],"enabled":true}},"routing":{"model_fallbacks":{"`+chain+`":["spare"]}}}`)
 
 	long := strings.Repeat("documents_", 7)
 	for _, tt := range []struct {
@@ -316,6 +323,7 @@ func TestMessagesFallbackRunsForEitherNameOfTheModel(t *testing.T) {
 		{"alpha/org-model", "org-model", 2},
 		{"Alpha/org-model", "org-model", 2},
 		{"alpha/org-model", "alpha/org-model", 2},
+		{"alpha/org-model", "Alpha/org-model", 2},
 		{"org-model", "org-model", 2},
 		{"alpha/org-model", "another-model", 1},
 	} {

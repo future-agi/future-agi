@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   CI_WORKFLOW_PATH,
   ciStepsOf,
-  standInBodyOf,
   trayActionOf,
+  waitingCopiesOf,
 } from "../waitingModel";
 
 const run = (execution, extra = {}) => ({
@@ -59,17 +59,45 @@ describe("ciStepsOf", () => {
   });
 });
 
-describe("standInBodyOf", () => {
-  it("posts the run's own config, tries and stand-in kind", () => {
-    const r = run({ mode: "ci" }, { limits: { tries: 3 } });
-    expect(standInBodyOf(r, { datasetId: "d" })).toEqual({
-      rows: "all",
-      as: "ci_job",
-      dataset_id: "d",
-      entry_id: "crewai",
-      tries: 3,
-      config: r.config,
-    });
-    expect(standInBodyOf(run({ mode: "local" })).tries).toBe(2);
+describe("waitingCopiesOf", () => {
+  const opts = { datasetId: "ds-1" };
+  const upload = {
+    label: "Copy upload command",
+    text: "fagi experiments upload --file results.jsonl --run-id r1 --wait",
+  };
+  const id = { label: "Copy run ID", text: "r1" };
+  it("copies the id and the run and upload lines of a one-try local run", () => {
+    const r = { ...run({ mode: "local" }), trials: 1 };
+    expect(waitingCopiesOf(r, opts)).toEqual([
+      id,
+      {
+        label: "Copy run command",
+        text: "fagi eval run --dataset-id ds-1 --run-id r1 agent.py:target",
+      },
+      upload,
+    ]);
+  });
+  it("leaves out a command that needs a file from the closed drawer", () => {
+    expect(waitingCopiesOf(run({ mode: "local" }), opts)).toEqual([id, upload]);
+  });
+  it("adds a CI run's workflow and the lines that name this run", () => {
+    const copies = waitingCopiesOf(run({ mode: "ci" }), opts);
+    expect(copies.map((c) => c.label)).toEqual([
+      "Copy run ID",
+      "Copy CI workflow",
+      "Copy CI setup commands",
+      "Copy upload command",
+    ]);
+    expect(copies[2].text).toContain("gh variable set FI_RUN_ID --body r1");
+  });
+  it("still offers the upload when the server sent no config", () => {
+    expect(waitingCopiesOf({ run_id: "r1", kind: "run" }, opts)).toEqual([
+      id,
+      upload,
+    ]);
+  });
+  it("gives a run that starts itself only its id", () => {
+    expect(waitingCopiesOf(run({ mode: "sandbox" }), opts)).toEqual([id]);
+    expect(waitingCopiesOf({}, opts)).toEqual([]);
   });
 });

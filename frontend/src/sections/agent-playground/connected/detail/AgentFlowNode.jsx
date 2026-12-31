@@ -114,7 +114,7 @@ function NodeMeta({ unit, isChain }) {
       text: unit.role,
       muted: false,
     });
-  } else if (unit.isEntry) {
+  } else if (unit.isEntry && unit.role?.startsWith("Coordinator")) {
     items.push({
       key: "role",
       icon: null,

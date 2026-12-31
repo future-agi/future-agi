@@ -142,7 +142,11 @@ describe("waitingOf CI (snippet:ci:workflow): the waiting YAML is the drawer's",
     };
     const w = waitingOf(run);
     expect(w.mode).toBe("ci");
-    // dataset integration FE-0: the waiting surface prints no generated workflow.
-    expect(w.command).toBeNull();
+    expect(w.command).toContain("npm i -g @google/gemini-cli@0.9.0");
+    expect(w.command).toContain(
+      "GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}",
+    );
+    expect(w.command).toContain("python run_harness_and_upload.py");
+    expect(w.setup).toContain(`gh variable set FI_RUN_ID --body ${IDS.runId}`);
   });
 });

@@ -16,6 +16,7 @@ import { paths } from "src/routes/paths";
 import { GatewayDetailDrawer, GatewayStatusChip } from "../../components/frame";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import EventTime from "../../components/EventTime";
+import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { formatLatency } from "../../utils/formatters";
 import {
   useMCPPrompts,
@@ -31,7 +32,6 @@ import { OWN_CALLS_ONLY, callOutcomeOf, toolLabel } from "../calls/toolCalls";
 import { plural } from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
-import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isGatewayControlHidden } from "../../shell/page-status";
 import { removeServerMessage } from "./removeServer";
 import ServedToolsPanel from "./ServedToolsPanel";
@@ -210,8 +210,8 @@ export default function ServerDrawer({
   onRetryTools,
   usedBy = [],
 }) {
-  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const navigate = useNavigate();
+  const { canEdit: readsAllCalls } = useGatewayAdmin();
   const { explorer } = useMCPToolCallFeatures(gatewayId);
   const features = useMCPReleaseFeatures(gatewayId);
   // Shown unless the vault switch is off, which disables it with the line.

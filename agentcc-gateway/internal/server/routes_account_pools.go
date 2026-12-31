@@ -171,6 +171,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			router.Handle("PUT", prefix+"/oauth/client-config", s.handleAccountPoolUnavailable)
 			if prefix == "/-/account-pools" {
 				router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.handleAccountPoolUnavailable)
+				router.Handle("POST", prefix+"/restore", s.handleAccountPoolUnavailable)
 			}
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
@@ -198,6 +199,7 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		router.Handle("PUT", prefix+"/oauth/client-config", s.accountPoolHandler.SaveOAuthClientConfig)
 		if prefix == "/-/account-pools" {
 			router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.accountPoolHandler.DeleteOAuthClientConfig)
+			router.Handle("POST", prefix+"/restore", s.accountPoolHandler.RestoreAccount)
 		}
 		router.Handle("POST", prefix+"/{id}/oauth/refresh", s.accountPoolHandler.RefreshOAuth)
 		router.Handle("GET", prefix+"/models", s.accountPoolHandler.ListModels)
@@ -442,7 +444,7 @@ func (h *Handlers) mergeAccountPoolModels(r *http.Request, existing []models.Enr
 			ID:          displayID,
 			Object:      "model",
 			OwnedBy:     pm.Provider,
-			BillingMode: "byos",
+			BillingMode: billingBYOS,
 			AccountPool: true,
 		}
 		if db != nil {
@@ -493,17 +495,16 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		return nil, "", false, nil
 	}
 
-	var key *auth.APIKey
-	if h.keyStore != nil {
-		key = h.keyStore.Snapshot(h.keyStore.Get(id.KeyID))
-		if key == nil || !key.IsActive() {
-			return nil, "", false, nil
-		}
+	key := h.accountPoolKey(ctx, id.KeyID)
+	if (key == nil && h.keyStore != nil) || (key != nil && !key.IsActive()) {
+		return nil, "", false, nil
 	}
 
-	trustedProxy := hasTrustedAccountPoolAdminContext(ctx) ||
+	// A delegated call acts as the person its verified grant names, never as one
+	// that a header names.
+	trustedProxy := auth.DelegatedPrincipal(ctx) == nil && (hasTrustedAccountPoolAdminContext(ctx) ||
 		(key != nil && key.Source == "config" && key.Metadata != nil &&
-			strings.EqualFold(strings.TrimSpace(key.Metadata["internal_service"]), "true"))
+			strings.EqualFold(strings.TrimSpace(key.Metadata["internal_service"]), "true")))
 
 	workspaceID := strings.TrimSpace(orgID)
 	if workspaceID == "" {
@@ -554,6 +555,19 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 	return h.selectAccountPoolProvider(ctx, rc, caller, model, excludeIDs, allowed)
 }
 
+// accountPoolKey is the key that ctx's request was admitted with: the principal
+// of a verified delegated call, which no key store holds, else a snapshot of
+// the stored key keyID. nil when there is none.
+func (h *Handlers) accountPoolKey(ctx context.Context, keyID string) *auth.APIKey {
+	if key := auth.DelegatedPrincipal(ctx); key != nil {
+		return key
+	}
+	if h.keyStore == nil {
+		return nil
+	}
+	return h.keyStore.Snapshot(h.keyStore.Get(keyID))
+}
+
 // codeAccountPoolExhausted is the code of a 429 for a model whose connected
 // accounts are all resting or at a cap.
 const codeAccountPoolExhausted = "account_pool_exhausted"
@@ -594,7 +608,7 @@ func accountHoldError(hold accountpool.AccountHold) *models.APIError {
 	case accountpool.HoldResting:
 		message := "All connected accounts for this model are currently rate-limited or cooling down. Retry after the time in the Retry-After header."
 		if hold.Wait <= 0 {
-			message = "The connected accounts for this model have no room right now: calls in flight hold what is left of their caps. Retry shortly."
+			message = "The connected accounts for this model have no room right now. Retry shortly."
 		}
 		return &models.APIError{
 			Status:        http.StatusTooManyRequests,
@@ -620,15 +634,15 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 	if rc != nil && rc.Request != nil {
 		selReq.SystemPrompt, selReq.Tools, selReq.OpeningMessages = extractAccountPoolPrefixSignals(rc.Request)
 	}
-	selReq.EstimatedTokens, selReq.EstimatedUSD = h.estimateAccountPoolReservation(rc, model)
+	// A cap counts recorded use only: calls in flight do not hold it, so selReq names no estimate.
 	// A failover re-selection replaces the previous account: drop its reservation first.
 	h.releaseAccountPoolReservation(rc)
 	sel, err := h.accountPoolMgr.Select(ctx, caller, selReq)
 	if err != nil || sel == nil || sel.Account == nil {
 		if errors.Is(err, accountpool.ErrNoEligibleAccount) {
 			var key *auth.APIKey
-			if id, ok := middleware.KeyIdentity(ctx); ok && h.keyStore != nil {
-				key = h.keyStore.Snapshot(h.keyStore.Get(id.KeyID))
+			if id, ok := middleware.KeyIdentity(ctx); ok {
+				key = h.accountPoolKey(ctx, id.KeyID)
 			}
 			hold := h.accountPoolMgr.Hold(caller, model, func(provider string) bool { return keyAllowsProvider(key, provider) })
 			if answer := accountHoldError(hold); answer != nil {
@@ -689,10 +703,14 @@ func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.Req
 }
 
 // accountUpstreamModel is model as an account of provider is sent it, without
-// that provider's prefix.
+// that provider's prefix. OpenRouter names every model "<author>/<model>" and
+// is itself the author of its routers, so "openrouter/auto" keeps the prefix.
 func accountUpstreamModel(provider, model string) string {
 	if prefix, suffix, ok := strings.Cut(model, "/"); ok && strings.EqualFold(provider, prefix) {
-		return suffix
+		model = suffix
+	}
+	if strings.EqualFold(provider, "openrouter") && !strings.Contains(model, "/") {
+		return "openrouter/" + model
 	}
 	return model
 }
@@ -709,14 +727,16 @@ const metaAccountPoolModel = "account_pool_model"
 // metaAccountPoolWait is how many seconds after an account's 429 the caller's next call can be served.
 const metaAccountPoolWait = "account_pool_wait"
 
-// estimateAccountPoolReservation is the pre-dispatch estimate reserved against a pooled account's
-// caps: counted prompt tokens plus requested output limit (max_completion_tokens, max_tokens, or
-// native GenAI maxOutputTokens), falling back to accountPoolFallbackOutputCap when no output limit
-// is set, and priced with the same model pricing the settle step uses.
-func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, model string) (int64, float64) {
-	if h == nil || rc == nil {
-		return 0, 0
-	}
+// maxUnreportedAccountPoolTokens is the most tokens an answer without usage counts. The estimate
+// takes the output limit its caller asks for, and the account's counter must not overflow.
+const maxUnreportedAccountPoolTokens = int64(1) << 40
+
+// estimateUnreportedAccountPoolUsage is what an answer of a connected account that does not report
+// its usage counts against the account's caps: the counted prompt tokens plus the requested output
+// limit (max_completion_tokens, max_tokens, or native GenAI maxOutputTokens), or
+// accountPoolFallbackOutputCap when no output limit is set, and their price. It is taken once the
+// call has ended, so that calls in flight hold nothing of a cap.
+func (h *Handlers) estimateUnreportedAccountPoolUsage(rc *models.RequestContext) (int64, float64) {
 	req := rc.Request
 	if req == nil && rc.PassThrough != nil {
 		req, _ = rc.PassThrough.ChatRequest(context.Background())
@@ -724,13 +744,17 @@ func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, mod
 	if req == nil {
 		return 0, 0
 	}
-	prompt := billing.EstimateInputTokens(req)
-	if prompt < 0 {
-		prompt = 0
+	model := rc.ResolvedModel
+	if model == "" {
+		model = rc.Model
 	}
+	if model == "" {
+		model = rc.Metadata[metaAccountPoolModel]
+	}
+	prompt := max(billing.EstimateInputTokens(req), 0)
 	output := 0
 	_, noChatAnswer := rc.PassThrough.(interface{ NoChatAnswer() })
-	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_count_tokens" || rc.EndpointType == "genai_embed")
+	noOutputAction := rc.Request == nil && (noChatAnswer || rc.EndpointType == "genai_embed")
 	if !noOutputAction {
 		if m := req.MaxCompletionTokens; m != nil && *m > 0 {
 			output = *m
@@ -740,26 +764,24 @@ func (h *Handlers) estimateAccountPoolReservation(rc *models.RequestContext, mod
 			output = h.accountPoolFallbackOutputCap(rc, model)
 		}
 	}
-	var total int64
-	if int64(prompt) > math.MaxInt64-int64(output) {
-		total = math.MaxInt64
-	} else {
-		total = int64(prompt) + int64(output)
-	}
+	output = int(min(int64(output), maxUnreportedAccountPoolTokens))
 	usd := 0.0
 	if db := h.ModelDB(); db != nil {
-		if calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{}); ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
+		calc, ok := db.CalculateCost(model, prompt, output, modeldb.CostOptions{})
+		if !ok && rc.Model != "" && rc.Model != model {
+			calc, ok = db.CalculateCost(rc.Model, prompt, output, modeldb.CostOptions{})
+		}
+		if ok && calc > 0 && !math.IsNaN(calc) && !math.IsInf(calc, 0) {
 			usd = calc
 		}
 	}
-	return total, usd
+	return min(int64(prompt)+int64(output), maxUnreportedAccountPoolTokens), usd
 }
 
-// accountPoolFallbackOutputCap returns the output reserved for a request without max_tokens or
+// accountPoolFallbackOutputCap returns the output counted for a request without max_tokens or
 // maxOutputTokens: the model's output cap, at most managed.reserve_default_output_tokens, as
-// credit holds do (billing.DefaultMaxOut). Reserving the whole model cap (128,000 tokens on some
-// models) would refuse a few parallel calls while the account's caps are almost unused; the
-// tokens really used are recorded when each call ends.
+// credit holds do (billing.DefaultMaxOut). Counting the whole model cap (128,000 tokens on some
+// models) would use up the account's caps with a few short answers.
 func (h *Handlers) accountPoolFallbackOutputCap(rc *models.RequestContext, model string) int {
 	modelOut := h.modelMaxOutput(rc.Provider, model)
 	if modelOut <= 0 && rc.Model != "" && rc.Model != model {
@@ -1208,7 +1230,7 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	if h == nil || h.accountPoolMgr == nil || rc == nil || rc.Metadata == nil {
 		return
 	}
-	// The reservation is settled below by recording the actual usage, or its own estimate when the
+	// The reservation is settled below by recording the actual usage, or an estimate when the
 	// answer has none; it is released on every path (success after the usage is recorded, error,
 	// cache hit, dry run).
 	defer h.releaseAccountPoolReservation(rc)
@@ -1381,12 +1403,13 @@ func (h *Handlers) recordAccountPoolStatusOutcome(ctx context.Context, rc *model
 	})
 }
 
-// settleAccountPoolEstimate counts what rc reserved against its account's caps as used, for an
-// answer of the account that does not say how many tokens it used. usd is the cost when that is
-// known, else 0 and the reserved cost counts. It reports whether it settled the reservation: not
-// for a status outside 2xx (0 is a success with no status of its own), a request that a plugin
-// answered before any call, a token count, which uses no quota, or an account without caps, which
-// has no reservation.
+// settleAccountPoolEstimate counts an estimate against the account's caps as used, for an answer
+// of the account that does not say how many tokens it used: what rc reserved, or, as selection
+// reserves none, estimateUnreportedAccountPoolUsage. usd is the cost when that is known, else 0
+// and the estimated cost counts. It reports whether it settled the reservation: not for a status
+// outside 2xx (0 is a success with no status of its own), a request that a plugin answered before
+// any call, a token count, which uses no quota, or an account without caps, which has no
+// reservation.
 func (h *Handlers) settleAccountPoolEstimate(rc *models.RequestContext, status int, usd float64) bool {
 	if status != 0 && (status < http.StatusOK || status >= http.StatusMultipleChoices) {
 		return false
@@ -1399,6 +1422,9 @@ func (h *Handlers) settleAccountPoolEstimate(rc *models.RequestContext, status i
 	tokens, reservedUSD, ok := quota.ReservationEstimate(id)
 	if !ok {
 		return false
+	}
+	if tokens <= 0 && reservedUSD <= 0 {
+		tokens, reservedUSD = h.estimateUnreportedAccountPoolUsage(rc)
 	}
 	if usd <= 0 {
 		usd = reservedUSD

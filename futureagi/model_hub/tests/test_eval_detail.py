@@ -242,6 +242,29 @@ class TestEvalTemplateUpdateAPI:
         user_template.refresh_from_db()
         assert user_template.choice_scores == {"yes": 1.0, "no": 0.0}
 
+    @pytest.mark.parametrize(
+        "sent, stored",
+        [
+            ({"Choice 1": 0.5}, None),
+            ({"good": 1.0, "bad": 0.0}, {"good": 1.0, "bad": 0.0}),
+        ],
+        ids=["one_label_is_dropped", "a_real_map_is_kept"],
+    )
+    def test_update_percentage_choice_scores(
+        self, auth_client, user_template, sent, stored
+    ):
+        """Also when the update names only the choices of a saved Scoring eval."""
+        user_template.output_type_normalized = "percentage"
+        user_template.config = {**(user_template.config or {}), "output": "score"}
+        user_template.save()
+        response = auth_client.put(
+            self._url(user_template.id), {"choice_scores": sent}, format="json"
+        )
+        assert response.status_code == 200
+        user_template.refresh_from_db()
+        assert user_template.choice_scores == stored
+        assert user_template.config.get("choice_scores") == stored
+
     def test_update_description(self, auth_client, user_template):
         response = auth_client.put(
             self._url(user_template.id),
@@ -417,6 +440,25 @@ class TestEvalTemplateUpdateAPI:
         assert isinstance(user_template.choices, list)
         assert "good" in user_template.choices
 
+    @pytest.mark.parametrize(
+        "output_type, choices",
+        [
+            ("deterministic", {"Yes": 1.0, "yes": 0.0}),
+            ("deterministic", {"Yes": 1.0, "Yes ": 0.0}),
+            ("deterministic", {"Only": 1.0}),
+            ("percentage", {"Yes": 1.0, "yes": 0.0}),
+        ],
+    )
+    def test_update_rejects_duplicate_or_single_choices(
+        self, auth_client, user_template, output_type, choices
+    ):
+        response = auth_client.put(
+            self._url(user_template.id),
+            {"output_type": output_type, "choice_scores": choices},
+            format="json",
+        )
+        assert response.status_code == 400
+
     def test_update_invalid_threshold(self, auth_client, user_template):
         response = auth_client.put(
             self._url(user_template.id),
@@ -427,7 +469,7 @@ class TestEvalTemplateUpdateAPI:
 
     def test_update_nonexistent(self, auth_client):
         response = auth_client.put(
-            f"/model-hub/eval-templates/00000000-0000-0000-0000-000000000000/update/",
+            "/model-hub/eval-templates/00000000-0000-0000-0000-000000000000/update/",
             {"name": "test"},
             format="json",
         )
@@ -561,8 +603,8 @@ class TestEvalTemplateUpdateAPI:
         config["template_format"], so the fixture must already carry that
         key for the write to genuinely no-op.
         """
-        from django.test.utils import CaptureQueriesContext
         from django.db import connection
+        from django.test.utils import CaptureQueriesContext
 
         user_template.config["template_format"] = "mustache"
         user_template.save(update_fields=["config"])
@@ -600,8 +642,8 @@ class TestEvalTemplateUpdateAPI:
         uniqueness checks from EvalTemplate.clean() (user-org + system) +
         1 UPDATE; the pre-PR code fired ~7-8 on the same payload.
         """
-        from django.test.utils import CaptureQueriesContext
         from django.db import connection
+        from django.test.utils import CaptureQueriesContext
 
         user_template.config["template_format"] = "mustache"
         user_template.save(update_fields=["config"])

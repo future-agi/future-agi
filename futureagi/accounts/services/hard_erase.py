@@ -290,7 +290,21 @@ def locked_preflight(roots, *, using, origin=None):
                 _refuse("a selected root belongs to a different database alias")
             groups.setdefault(type(obj), set()).add(obj.pk)
         scope = set(configured_scope[1]) if configured_scope else set()
-        scope.update(obj.pk for obj in roots if _label(obj) == "accounts.organization")
+        root_org_ids = [
+            obj.pk for obj in roots if _label(obj) == "accounts.organization"
+        ]
+        scope.update(root_org_ids)
+        if root_org_ids:
+            from accounts.services.hard_erase_stripe import (
+                check_stripe_before_erase,
+                is_stripe_checked,
+            )
+
+            unchecked_orgs = [
+                org_id for org_id in root_org_ids if not is_stripe_checked(org_id)
+            ]
+            if unchecked_orgs:
+                check_stripe_before_erase(unchecked_orgs, using=using)
         initial, initial_roots = _collect_groups(groups, using, origin)
         keys = closure_keys(initial, initial_roots)
         with lifecycle_lock(using, keys=keys):

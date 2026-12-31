@@ -105,3 +105,115 @@ describe("Customize panel: a connector's credential", () => {
     });
   });
 });
+
+const ID_FIELD = "OAuth Client ID (optional)";
+const SECRET_FIELD = "OAuth Client Secret (optional)";
+const OAUTH_SAVED = {
+  ...SAVED,
+  auth_type: "oauth",
+  oauth_client_id: "client-123",
+  has_oauth_client_secret: true,
+};
+
+const fill = (placeholder, value) =>
+  fireEvent.change(screen.getByPlaceholderText(placeholder), {
+    target: { value },
+  });
+
+const openAddForm = async () => {
+  renderPanel();
+  fireEvent.click(await screen.findByText("Connectors"));
+  fireEvent.click(await screen.findByTitle("Add connector"));
+  await screen.findByPlaceholderText("Name");
+  fill("Name", "Acme");
+  fill("Remote MCP server URL", "https://mcp.acme.test/mcp");
+  fireEvent.click(screen.getByText("Advanced settings"));
+};
+
+// Opens the saved connector's form, applies `change` and returns what is sent.
+const editConnector = async (change = () => {}) => {
+  renderPanel();
+  fireEvent.click(await screen.findByText("Connectors"));
+  fireEvent.click(await screen.findByText("Acme"));
+  fireEvent.click(await screen.findByRole("button", { name: /^edit$/i }));
+  await screen.findByPlaceholderText(ID_FIELD);
+  change();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(mocks.updateConnector).toHaveBeenCalledTimes(1));
+  return mocks.updateConnector.mock.calls[0][1];
+};
+
+describe("Customize panel: a connector's own OAuth client", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.listSkills.mockResolvedValue({ results: [] });
+    mocks.fetchConnectors.mockResolvedValue({ results: [OAUTH_SAVED] });
+    mocks.getConnector.mockResolvedValue(OAUTH_SAVED);
+    mocks.createConnector.mockResolvedValue({ result: OAUTH_SAVED });
+    mocks.updateConnector.mockResolvedValue({ result: OAUTH_SAVED });
+    mocks.authenticateConnector.mockResolvedValue({});
+  });
+
+  it("saves the client ID and secret with a new connector", async () => {
+    await openAddForm();
+    fill(ID_FIELD, " client-123 ");
+    fill(SECRET_FIELD, "test-client-secret");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    await waitFor(() => expect(mocks.createConnector).toHaveBeenCalledTimes(1));
+    expect(mocks.createConnector).toHaveBeenCalledWith({
+      name: "Acme",
+      server_url: "https://mcp.acme.test/mcp",
+      oauth_client_id: "client-123",
+      oauth_client_secret: "test-client-secret",
+    });
+  });
+
+  it("asks for the client ID of a secret before it saves", async () => {
+    await openAddForm();
+    fill(SECRET_FIELD, "test-client-secret");
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+
+    expect(
+      await screen.findByText("Enter the OAuth client ID for this secret."),
+    ).toBeInTheDocument();
+    expect(mocks.createConnector).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Add" })).toBeEnabled();
+  });
+
+  it("leaves the saved client as it is when nothing about it changes", async () => {
+    const payload = await editConnector();
+
+    expect(payload).toEqual({
+      name: "Acme",
+      server_url: "https://mcp.acme.test/mcp",
+    });
+  });
+
+  it("sends a new secret together with its client ID", async () => {
+    const payload = await editConnector(() =>
+      fill(SECRET_FIELD, "next-client-secret"),
+    );
+
+    expect(payload.oauth_client_id).toBe("client-123");
+    expect(payload.oauth_client_secret).toBe("next-client-secret");
+  });
+
+  it("sends another client ID", async () => {
+    const payload = await editConnector(() => fill(ID_FIELD, "client-456"));
+
+    expect(payload.oauth_client_id).toBe("client-456");
+    expect(payload).not.toHaveProperty("oauth_client_secret");
+  });
+
+  it("does not carry the client ID over to a new address", async () => {
+    const payload = await editConnector(() =>
+      fill("Remote MCP server URL", "https://mcp.other.test/mcp"),
+    );
+
+    expect(payload).toEqual({
+      name: "Acme",
+      server_url: "https://mcp.other.test/mcp",
+    });
+  });
+});

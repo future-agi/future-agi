@@ -1,4 +1,4 @@
-"""Tests queue membership, status, and archive checks on explicit queue_item_id."""
+"""Tests who can score an explicit queue_item_id, in each state of its queue."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
     QueueItem,
+    QueueItemReviewComment,
 )
 from model_hub.models.choices import (
     AnnotationQueueStatusChoices,
@@ -106,20 +107,37 @@ def test_resolve_queue_item_enforces_queue_role_status_and_archive():
     assert _resolve_queue_item(item.id, "trace", source_obj, org, member_in) == item
     assert _resolve_queue_item(item.id, "trace", source_obj, org, owner) == item
 
-    # Paused queue returns 400.
-    queue.status = AnnotationQueueStatusChoices.PAUSED.value
-    queue.save(update_fields=["status"])
-    with pytest.raises(QueueItemAccessError) as paused_exc:
-        _resolve_queue_item(item.id, "trace", source_obj, org, member_in)
-    assert paused_exc.value.status_code == 400
+    # The same people are allowed in every status and in an archived queue; a
+    # non-member stays refused.
+    states = [(choice.value, False) for choice in AnnotationQueueStatusChoices]
+    states.append((AnnotationQueueStatusChoices.ACTIVE.value, True))
+    for queue_status, archived in states:
+        queue.status = queue_status
+        queue.deleted = archived
+        queue.save(update_fields=["status", "deleted"])
+        for allowed in (member_in, owner):
+            assert (
+                _resolve_queue_item(item.id, "trace", source_obj, org, allowed) == item
+            )
+        with pytest.raises(QueueItemAccessError) as exc_info:
+            _resolve_queue_item(item.id, "trace", source_obj, org, member_out)
+        assert exc_info.value.status_code == 403
 
-    # Archived queue returns 404.
-    queue.status = AnnotationQueueStatusChoices.ACTIVE.value
-    queue.deleted = True
-    queue.save(update_fields=["status", "deleted"])
-    with pytest.raises(QueueItemAccessError) as archived_exc:
+    # An item sent back to one annotator waits for that annotator or an admin,
+    # also in an archived queue.
+    QueueItemReviewComment.objects.create(
+        queue_item=item,
+        reviewer=owner,
+        target_annotator=member_out,
+        action=QueueItemReviewComment.ACTION_REQUEST_CHANGES,
+        comment="Please check again",
+        organization=org,
+        workspace=ws,
+    )
+    assert _resolve_queue_item(item.id, "trace", source_obj, org, owner) == item
+    with pytest.raises(QueueItemAccessError) as rework_exc:
         _resolve_queue_item(item.id, "trace", source_obj, org, member_in)
-    assert archived_exc.value.status_code == 404
+    assert rework_exc.value.status_code == 403
 
     # Default queue skips role check when active and not archived.
     default_q = AnnotationQueue.no_workspace_objects.create(

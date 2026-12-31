@@ -18,28 +18,20 @@ import {
 import { refreshModelsToast } from "../../providers/refreshModelsToast";
 import { formatChartTime } from "../../utils/timeZone";
 
-// The model list itself carries no sync time: each account has its own, and
-// the pool's health the last refresh of them all.
-function latestSync(...times) {
-  const known = times.map((time) => Date.parse(time)).filter(Number.isFinite);
-  return known.length ? Math.max(...known) : null;
-}
-
 export default function ConnectedAccountModelsStrip() {
+  // Every member opens this page: silent keeps a gateway refusal of this list
+  // from signing them out.
   const modelsQuery = useAccountPoolModels({
     enabled: POOL_MODELS_ROUTES_AVAILABLE,
-  });
-  const pooledModels = Array.isArray(modelsQuery.data?.models)
-    ? modelsQuery.data.models
-    : [];
-  // Read only for the sync time, so not while there is no strip to show it.
-  const poolsQuery = useAccountPools({
-    enabled: pooledModels.length > 0,
     silent: true,
   });
   const refreshModels = useRefreshPoolModels();
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
 
+  const pooledModels = Array.isArray(modelsQuery.data?.models)
+    ? modelsQuery.data.models
+    : [];
+  const poolsQuery = useAccountPools({ enabled: pooledModels.length > 0, silent: true });
   const connectedProviderCount = new Set(
     pooledModels.map((m) => m?.provider).filter(Boolean),
   ).size;
@@ -65,18 +57,24 @@ export default function ConnectedAccountModelsStrip() {
   const accounts = Array.isArray(poolsQuery.data?.accounts)
     ? poolsQuery.data.accounts
     : [];
-  const syncedAt = latestSync(
+  const syncTimes = [
     lastSyncedAt,
     modelsQuery.data?.last_refreshed_at,
-    poolsQuery.data?.health?.last_models_refresh_at,
+    modelsQuery.data?.health?.last_models_refresh_at,
     ...accounts.map((account) => account?.last_models_sync_at),
-  );
-  const formattedSync =
-    syncedAt === null ? "Not synced yet" : formatChartTime(syncedAt);
+  ]
+    .map((time) => Date.parse(time))
+    .filter(Number.isFinite);
+  const formattedSync = syncTimes.length
+    ? formatChartTime(Math.max(...syncTimes))
+    : "Not synced yet";
+  // Nothing to show until a connected account offers models; a failed read is
+  // shown so the user can retry it.
+  if (!pooledModels.length && !modelsQuery.isError) return null;
 
-  // Nothing to show until an account is connected; the Connected accounts
-  // page is where that starts.
-  if (!pooledModels.length) return null;
+  const summary = pooledModels.length
+    ? `${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`
+    : "Model list unavailable";
 
   return (
     <Box
@@ -105,7 +103,7 @@ export default function ConnectedAccountModelsStrip() {
           >
             <Typography variant="m3">Models via connected accounts</Typography>
             <Typography variant="s2" color="text.secondary">
-              {`${pooledModels.length} ${pooledModels.length === 1 ? "model" : "models"} · ${connectedProviderCount} ${connectedProviderCount === 1 ? "provider" : "providers"}`}
+              {summary}
             </Typography>
             {!poolsQuery.isLoading && (
               <Typography
@@ -138,16 +136,18 @@ export default function ConnectedAccountModelsStrip() {
           </Stack>
         </Stack>
 
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-          {pooledModels.slice(0, 10).map((m) => (
-            <Chip
-              key={`${m.provider}-${m.id}`}
-              size="small"
-              variant="outlined"
-              label={m.id}
-            />
-          ))}
-        </Stack>
+        {pooledModels.length > 0 && (
+          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+            {pooledModels.slice(0, 10).map((m) => (
+              <Chip
+                key={`${m.provider}-${m.id}`}
+                size="small"
+                variant="outlined"
+                label={m.id}
+              />
+            ))}
+          </Stack>
+        )}
       </Stack>
     </Box>
   );

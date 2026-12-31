@@ -279,7 +279,8 @@ Console inside Future AGI may frame it. The listener also serves the same API un
 base path, which here **accepts pre-minted assertions only**: a Future AGI browser token is
 `401 omega_assertion_required` and never reaches the issuer from this origin. Trusted Types are
 report-only until `OMEGA_CONSOLE_TRUSTED_TYPES=enforce`. CSP reports go to
-`/__omega/csp-report` and are logged as directive and blocked origin only.
+`/omega/console/__omega/csp-report` (with `/__omega/csp-report` still accepted for
+backwards compatibility) and are logged as directive and blocked origin only.
 
 ## Observability
 

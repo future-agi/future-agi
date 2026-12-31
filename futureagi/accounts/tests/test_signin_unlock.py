@@ -55,6 +55,65 @@ class TestSigninUnlockService:
         cache.set(attempts_key, account_failure_limit(), 3600)
         assert is_account_signin_blocked(email) is True
 
+    def test_request_signin_unlock_respects_disabled_setting(
+        self, organization, settings
+    ):
+        settings.FRONTEND_BASE_URL = "https://app.example.test"
+        settings.SIGNIN_UNLOCK_EMAIL_ENABLED = False
+        user = User.objects.create_user(
+            email="unlock-disabled@example.com",
+            password="Strong-Password-123!",
+            name="Disabled Setting",
+            organization=organization,
+        )
+        _block_account(user.email)
+
+        with patch(
+            "accounts.services.signin_unlock.send_mail", return_value=1
+        ) as mock_mail:
+            assert request_signin_unlock(user.email) is False
+            mock_mail.assert_not_called()
+
+    def test_login_lockout_sends_no_unlock_email_when_disabled(
+        self, organization, settings
+    ):
+        from rest_framework.test import APIClient
+
+        settings.FRONTEND_BASE_URL = "https://app.example.test"
+        settings.MAX_LOGIN_ATTEMPTS = 2
+        settings.MAX_LOGIN_ATTEMPTS_PER_ACCOUNT = 2
+        settings.SIGNIN_UNLOCK_EMAIL_ENABLED = False
+        user = User.objects.create_user(
+            email="unlock-view-off@example.com",
+            password="Strong-Password-123!",
+            name="View Off",
+            organization=organization,
+        )
+
+        client = APIClient()
+        with (
+            patch("accounts.views.user.verify_recaptcha", return_value=True),
+            patch(
+                "accounts.views.user.get_auth_peer",
+                side_effect=["198.51.100.1", "198.51.100.2", "198.51.100.3"],
+            ),
+            patch(
+                "accounts.services.signin_unlock.send_mail", return_value=1
+            ) as mock_mail,
+        ):
+            for attempt in range(3):
+                if attempt == 2:
+                    # Drop the block key so the third attempt exercises the
+                    # counter-cap branch in CustomTokenObtainPairView.post too.
+                    cache.delete(account_attempt_keys(user.email)[1])
+                resp = client.post(
+                    "/accounts/token/",
+                    {"email": user.email, "password": "wrong-password"},
+                    format="json",
+                )
+                assert resp.status_code == 400
+            mock_mail.assert_not_called()
+
     def test_request_signin_unlock_emails_only_blocked_active_user(
         self, organization, settings
     ):

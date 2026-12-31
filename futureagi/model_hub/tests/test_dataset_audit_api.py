@@ -199,7 +199,71 @@ def test_workspace_scope_lists_dataset_and_member_history(tenants):
     assert body["scope"]["kind"] == "workspace"
     member = next(e for e in body["entries"] if e["target"]["kind"] == "user")
     assert member["changes"] == {"before": {"level": 3}, "after": {"level": 8}}
+    assert member["diff"] == [{"field": "level", "before": "Member", "after": "Admin"}]
     assert body["groups"][-1]["key"] == "members"
+
+
+@pytest.mark.parametrize(
+    ("action", "stored", "diff"),
+    [
+        pytest.param(
+            # WorkspaceMemberRoleUpdateAPIView, the Members page.
+            AuditAction.WS_MEMBER_ROLE_UPDATED,
+            {"ws_level": {"old": 1, "new": 3}},
+            [("level", "Viewer", "Member")],
+            id="role-changed-on-members-page",
+        ),
+        pytest.param(
+            # accounts/views/workspace.py, adding someone who is a member already.
+            AuditAction.WS_MEMBER_ROLE_UPDATED,
+            {
+                "role": {"old": "workspace_viewer", "new": "workspace_admin"},
+                "level": {"old": None, "new": 8},
+            },
+            [
+                ("level", "—", "Admin"),
+                ("role", "workspace_viewer", "workspace_admin"),
+            ],
+            id="role-changed-by-adding-again",
+        ),
+        pytest.param(
+            AuditAction.WS_MEMBER_ADDED,
+            {"role": "workspace_member", "level": 3},
+            [("level", "—", "Member"), ("role", "—", "workspace_member")],
+            id="added",
+        ),
+        pytest.param(
+            # accounts/views/workspace_management.py stores no level.
+            AuditAction.WS_MEMBER_ADDED,
+            {"role": "workspace_member"},
+            [("role", "—", "workspace_member")],
+            id="added-without-level",
+        ),
+        pytest.param(
+            # accounts/signals/membership_signals.py: the access that was taken.
+            AuditAction.MEMBER_REMOVED,
+            {"role": "workspace_member", "level": 3},
+            [("level", "Member", "—"), ("role", "workspace_member", "—")],
+            id="removed",
+        ),
+        pytest.param(AuditAction.WS_MEMBER_REMOVED, {}, [], id="removed-id-only"),
+    ],
+)
+def test_workspace_scope_names_the_access_of_every_stored_member_shape(
+    tenants, action, stored, diff
+):
+    """The shapes v1.68.0 and this release store beside the workspace id."""
+    a, _, clients = tenants
+    AuditLog.objects.create(
+        organization=a["org"],
+        actor=a["user"],
+        action=action,
+        scope=AuditScope.WORKSPACE,
+        target_id=a["user"].pk,
+        changes={"workspace_id": str(a["workspace"].pk), **stored},
+    )
+    [entry] = read(clients["a"], query(a, "workspace", action=action))["entries"]
+    assert [(d["field"], d["before"], d["after"]) for d in entry["diff"]] == diff
 
 
 def test_organization_scope_shows_gateway_key_history_to_admins(tenants):

@@ -49,6 +49,7 @@ import {
   scopedVerdict,
   shipLineOf,
   verdictsAsText,
+  withUnscoredCandidate,
 } from "./verdictScope";
 import { copyText } from "src/sections/common/ux/CopyButton";
 import useShortcuts from "src/sections/common/ux/useShortcuts";
@@ -114,6 +115,7 @@ import { pageCandidateId, whoText } from "./pageShip";
 import { LegendHelp } from "./MatrixLegend";
 import { explainCoverage, whoFailsText } from "./explainCoverage";
 import { canRerunHere } from "src/sections/common/Runs/runKind";
+import { getRunStatus } from "src/sections/common/Runs/runStatus";
 import { mergeLedgers } from "src/sections/common/Runs/runLedger";
 import { canIterate } from "../iterate/iterateModel";
 import useMatrixRunActions from "src/sections/common/MatrixRuns/MatrixRunMenu";
@@ -663,13 +665,13 @@ const MatrixView = ({
   const noteDraftHref = (row, runId) => {
     const cell = row.cells?.[runId];
     const failIdx = (cell?.trials ?? []).findIndex(
-      (t) => t === 0 || t === "error",
+      (t) => t === 0 || t === false || t === "error",
     );
     const trial = failIdx >= 0 ? failIdx + 1 : 1;
     const label =
       runsById[runId]?.label ?? model?.columnsById[runId]?.label ?? "";
     const draft = `${label} · trial ${trial}: `;
-    return `${DEVELOP}/${datasetId}?tab=data&row=${row.row_id}&rowTab=annotations&noteDraft=${encodeURIComponent(draft)}`;
+    return `${DEVELOP}/${datasetId}?tab=data&row=${row.legacy_row_id}&rowTab=annotations&noteDraft=${encodeURIComponent(draft)}`;
   };
   const setRowsPill = (ids, label) =>
     patch({
@@ -977,7 +979,16 @@ const MatrixView = ({
     // IT-R3 G6 P1 (S6): the ship / don't-ship line is part of the verdict
     // (pinned under the lead line, never behind `+N more`).
     const ship = shipLineOf(
-      pageCompare ? scopedInputs.filter((v) => v.summary) : scopedInputs,
+      withUnscoredCandidate(
+        pageCompare ? scopedInputs.filter((v) => v.summary) : scopedInputs,
+        {
+          matrix: hasPagePair ? matrix : null,
+          baselineId: model.baselineId,
+          candId: leadCandidate,
+          noun: verdictNoun,
+          ended: getRunStatus(runsById[leadCandidate]).terminal,
+        },
+      ),
       {
         candId: leadCandidate,
         strictCandidate: mode === "compare",
@@ -1065,6 +1076,7 @@ const MatrixView = ({
     leadCandidate,
     mode,
     pageCompare,
+    hasPagePair,
     scopedInputs,
   ]);
   const foldItems = useMemo(() => {
@@ -1476,7 +1488,11 @@ const MatrixView = ({
   );
   const groupOptions = [
     ...(voice ? [{ value: "persona", label: "Persona" }] : []),
-    ...GROUP_OPTIONS.filter((o) => o.value !== "none"),
+    // Category, Difficulty, Split and Source are example metadata too: each is
+    // offered only when an example has it, else every row reads "No split".
+    ...GROUP_OPTIONS.filter(
+      (o) => o.value === "failed_eval" || candidateKeys.includes(o.value),
+    ),
     ...metaKeys.map((k) => ({ value: `meta:${k}`, label: k })),
     { value: "none", label: "None" },
   ];
@@ -1598,6 +1614,14 @@ const MatrixView = ({
       onPick={addRuns}
     />
   );
+  // A matrix row's id is its example's; the dataset opens by its own row id.
+  // An example that was uploaded has none, and then no link is offered.
+  const datasetRowIds = (items) => {
+    const own = new Map(model.allRows.map((r) => [r.row_id, r.legacy_row_id]));
+    return items.map((item) => own.get(item.id)).filter(Boolean);
+  };
+  const nobodyRowIds = datasetRowIds(model.nobody);
+  const everyoneRowIds = datasetRowIds(model.everyone);
   // IT-R4 G6 P3: `Row checks` opens from the View menu; the popover
   // anchors to this spot in the toolbar.
   const rowChecks = (
@@ -1633,25 +1657,26 @@ const MatrixView = ({
             <BottomLine
               label={`${model.nobody.length} ${model.nobody.length === 1 ? "row" : "rows"} no run passes every time`}
               action={
-                <CalloutAction
-                  tooltip={`No run passes ${model.nobody[0].label} in all trials. Check the row and its evals before blaming the agents.`}
-                  onClick={() =>
-                    navigate(
-                      `${datasetGridHref(
-                        datasetId,
-                        [
-                          rowIdsFilter(
-                            model.nobody.map((r) => r.id),
-                            { label: "No run passes every time" },
-                          ),
-                        ],
-                        { row: model.nobody[0].id },
-                      )}&rowTab=row`,
-                    )
-                  }
-                >
-                  Review these rows →
-                </CalloutAction>
+                nobodyRowIds.length > 0 && (
+                  <CalloutAction
+                    tooltip={`No run passes ${model.nobody[0].label} in all trials. Check the row and its evals before blaming the agents.`}
+                    onClick={() =>
+                      navigate(
+                        `${datasetGridHref(
+                          datasetId,
+                          [
+                            rowIdsFilter(nobodyRowIds, {
+                              label: "No run passes every time",
+                            }),
+                          ],
+                          { row: nobodyRowIds[0] },
+                        )}&rowTab=row`,
+                      )
+                    }
+                  >
+                    Review these rows →
+                  </CalloutAction>
+                )
               }
             >
               {labelList(model.nobody)}
@@ -1661,20 +1686,21 @@ const MatrixView = ({
             <BottomLine
               label={`${model.everyone.length} ${model.everyone.length === 1 ? "row" : "rows"} every run passes every time`}
               action={
-                <CalloutAction
-                  onClick={() =>
-                    navigate(
-                      datasetGridHref(datasetId, [
-                        rowIdsFilter(
-                          model.everyone.map((r) => r.id),
-                          { label: "Every run passes" },
-                        ),
-                      ]),
-                    )
-                  }
-                >
-                  Consider harder variants →
-                </CalloutAction>
+                everyoneRowIds.length > 0 && (
+                  <CalloutAction
+                    onClick={() =>
+                      navigate(
+                        datasetGridHref(datasetId, [
+                          rowIdsFilter(everyoneRowIds, {
+                            label: "Every run passes",
+                          }),
+                        ]),
+                      )
+                    }
+                  >
+                    Consider harder variants →
+                  </CalloutAction>
+                )
               }
             >
               {labelList(model.everyone)}
@@ -1917,10 +1943,13 @@ const MatrixView = ({
 
   // IT-R4 G6 P6: `Why` is a visible outlined split button — the main part
   // opens the worst task (call) side by side, the caret opens the menu
-  // (Show the N that got worse · Explain).
+  // (Show the N that got worse · Explain). Beside the page candidate's own
+  // line it never opens another run's rows.
   const leadItem =
     verdictItems.find((i) => i.key === leadCandidate) ??
-    (mode === "compare" ? null : verdictItems[0]) ??
+    (mode === "compare" || (nextStepItem && leadCandidate)
+      ? null
+      : verdictItems[0]) ??
     null;
   const leadWhy = leadItem?.actions?.find((a) => a.label === "Why") ?? null;
   const whyUnit = voice ? "call" : verdictNoun;
@@ -2505,7 +2534,13 @@ const MatrixView = ({
         onAddNote={() =>
           hover && navigate(noteDraftHref(hover.row, hover.runId))
         }
-        addNoteDisabledReason={readOnly ? "Editors can add notes" : null}
+        addNoteDisabledReason={
+          readOnly
+            ? "Editors can add notes"
+            : hover && !hover.row.legacy_row_id
+              ? "This example was uploaded, so it has no dataset row to note"
+              : null
+        }
         onEnter={() => clearTimeout(leaveTimer.current)}
         onLeave={onLeaveCell}
         call={

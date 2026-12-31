@@ -12,8 +12,6 @@ import Typography from "@mui/material/Typography";
 import { useAuthContext } from "src/auth/hooks";
 import { CAPABILITY, useFeatureAllowed } from "src/hooks/useCapabilities";
 import { fetchConnectors } from "src/sections/falcon-ai/hooks/useFalconAPI";
-import { isMCPRuntimeOff } from "src/sections/gateway/mcp/hooks/mcpRuntimeState";
-import { useMCPStatus } from "src/sections/gateway/mcp/hooks/useMCPConfig";
 
 const ConnectorSettingsPage = lazy(
   () =>
@@ -33,11 +31,8 @@ const LEGACY_CONNECTOR_ALLOWED_ROLES = [
   "workspace_member",
 ];
 
-// The API lets only an organization owner or admin add a connector.
+// The organization roles that may add a Chat connector.
 const CONNECTOR_ADD_ROLES = ["Owner", "Admin"];
-
-// The API serves one gateway, under this id.
-const GATEWAY_ID = "default";
 
 function canManageLegacyConnectors(auth) {
   const orgRole = auth?.user?.organization_role;
@@ -67,11 +62,11 @@ function LegacyFalconConnectorsBridgeContent({ canAdd }) {
   }, [data]);
 
   const count = legacyOnlyConnectors.length;
-  // With MCP off, the gateway page below offers no app to connect, so this is
-  // the only place to add the first Chat connector.
-  const mayAddFirst = Boolean(data) && count === 0 && canAdd;
-  const { data: mcpStatus } = useMCPStatus(mayAddFirst ? GATEWAY_ID : null);
-  const offerFirst = mayAddFirst && isMCPRuntimeOff(mcpStatus);
+  // A Chat connector needs nothing from the gateway, so the first one can be
+  // added here whether MCP is on there or off. A server that refuses Chat's
+  // list (no licence for Chat) refuses a new connector as well.
+  const offerFirst =
+    Boolean(data) && !data.legacyFailed && count === 0 && canAdd;
 
   if (count === 0 && !offerFirst) {
     return null;
@@ -92,16 +87,13 @@ function LegacyFalconConnectorsBridgeContent({ canAdd }) {
         open: "Add a Chat connector",
         close: "Hide Chat connectors",
         title: "Connect an MCP server to Chat",
-        body: "MCP is off in the gateway, so no app can be connected there. You can still add an MCP server for Chat. It applies to this workspace only.",
+        body: "Add an MCP server that only Chat uses. It applies to this workspace.",
       }
     : {
-        open: "Manage legacy connectors",
-        close: "Hide legacy connectors",
-        title:
-          count === 1
-            ? "1 legacy Falcon connector found"
-            : `${count} legacy Falcon connectors found`,
-        body: `${nameSummary ? `${nameSummary}: ` : ""}These connectors exist only in legacy Falcon MCP settings and are not yet in the Gateway catalog. Open the legacy manager below to edit, authenticate, test, or remove them.`,
+        open: "Manage Chat connectors",
+        close: "Hide Chat connectors",
+        title: count === 1 ? "1 Chat connector" : `${count} Chat connectors`,
+        body: `${nameSummary ? `${nameSummary}. ` : ""}Only Chat uses these connectors. They are not in the Gateway catalog. Open the manager to edit, authenticate, test, or remove them.`,
       };
 
   return (
@@ -148,7 +140,7 @@ function LegacyFalconConnectorsBridgeContent({ canAdd }) {
               >
                 <CircularProgress size={20} />
                 <Typography variant="body2" color="text.secondary">
-                  Loading legacy connectors...
+                  Loading Chat connectors...
                 </Typography>
               </Stack>
             }

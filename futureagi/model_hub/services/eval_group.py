@@ -1,5 +1,6 @@
 import json
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -93,6 +94,13 @@ def get_accessible_eval_templates_by_ids(eval_template_ids, organization, worksp
         raise ValueError(
             "One or more eval templates are unavailable for this workspace."
         )
+    # A group is applied to datasets, experiments and tasks, which cannot run a tree.
+    if any(template.eval_type == "dag" for template in templates):
+        raise ValueError(
+            "Decision trees cannot join an eval group. Run them from their own page."
+        )
+    if any(template.eval_type == "remote" for template in templates):
+        raise ValueError("Remote scorers cannot join an eval group.")
     return templates
 
 
@@ -771,4 +779,16 @@ def apply_eval_group_to_experiment(
 
     created_metrics = UserEvalMetric.objects.bulk_create(user_eval_metrics)
     experiment.user_eval_template_ids.add(*created_metrics)
-    return
+    from model_hub.services.experiment_submit import records_runs
+
+    if not records_runs(experiment):
+        # Finished runs list these evaluations before they score. Those that the
+        # caller scores in a recorded run of their own are listed by that run.
+        from model_hub.services.experiment_additional_eval_catalog import (
+            append_metric_to_recorded_runs,
+        )
+
+        with transaction.atomic():
+            for metric in created_metrics:
+                append_metric_to_recorded_runs(experiment, metric)
+    return [str(metric.id) for metric in created_metrics]

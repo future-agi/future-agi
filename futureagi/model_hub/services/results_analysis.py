@@ -4,6 +4,7 @@ Selection is {example_ids: [str UUID], examples_total: int, complete: True}.
 It must use the same filtered identity population as R3, never an R3 page.
 """
 
+from dataclasses import replace
 from math import fsum, isfinite
 from uuid import UUID
 
@@ -15,6 +16,10 @@ from model_hub.models.develop_dataset import Column
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.native_experiment_runs import NativeExperimentSnapshot
 from model_hub.services.dataset_runs import run_label
+from model_hub.services.evaluator_comparison_identity import (
+    comparison_keys,
+    comparison_signature,
+)
 from model_hub.services.experiment_analysis import (
     compare_run_items,
     summarize_run_items,
@@ -82,7 +87,7 @@ def _incompatibility(before, after, metric, shared=False):
             return "Runs use different immutable dataset versions."
         if before["plan"] != after["plan"]:
             return "Runs do not share the exact example/trial plan."
-    left, right = before["bindings"].get(metric), after["bindings"].get(metric)
+    left, right = before["signature"].get(metric), after["signature"].get(metric)
     if left is None or right is None:
         return "The evaluator is not pinned in both runs."
     if _canonical(left) != _canonical(right):
@@ -172,6 +177,19 @@ def _shared_identities(before, after, selected):
         for identity in before["plan"] & after["plan"]
         if identity[0] in selected
     }
+
+
+def _metric_records(entry, metric):
+    """The run's records for one shared evaluator, scored under its shared key.
+
+    Items and pins name the run's own copy of the evaluator, and every reference
+    is checked against those pins before the score takes the shared key.
+    """
+    local = entry["local_ids"][metric]
+    return [
+        replace(record, scores={metric: record.scores[local]})
+        for record in _records(entry["items"], entry["local_bindings"], local)
+    ]
 
 
 def _split_breakdown(
@@ -461,7 +479,9 @@ def build_analysis(dataset, runs, selection, query):
             raise AnalysisUnavailable("Evaluator bindings exceed the S1 read bound.")
         try:
             plan = _bounded_plan(run)
-            bindings = _bindings(run)
+            local_bindings = _bindings(run)
+            keys = comparison_keys(run)
+            signature = comparison_signature(run)
         except RunWriteError as exc:
             incomplete_run_ids.append(str(run.id))
             last_write_error = exc
@@ -472,7 +492,16 @@ def build_analysis(dataset, runs, selection, query):
             if incomplete_run_ids:
                 break
             raise
-        loaded[str(run.id)] = {"run": run, "plan": plan, "bindings": bindings}
+        # Each experiment has its own copy of an evaluator, so runs are compared
+        # by the shared key and settings their pins were sealed with.
+        loaded[str(run.id)] = {
+            "run": run,
+            "plan": plan,
+            "bindings": {keys[local]: pin for local, pin in local_bindings.items()},
+            "local_bindings": local_bindings,
+            "local_ids": {keys[local]: local for local in local_bindings},
+            "signature": signature,
+        }
     if incomplete_run_ids:
         raise RunComparisonError(
             "Immutable run evidence is incomplete or incompatible with analysis.",
@@ -520,6 +549,20 @@ def build_analysis(dataset, runs, selection, query):
         raise AnalysisUnavailable(
             "Complete analysis exceeds the S1 work bound; narrow the run set."
         )
+    # A caller may also name a run's own copy of a shared evaluator.
+    shared_key = {
+        local: key
+        for entry in loaded.values()
+        for key, local in entry["local_ids"].items()
+    }
+    query = {
+        **query,
+        **{
+            field: shared_key.get(query[field], query[field])
+            for field in ("bmetric", "wmetric")
+            if query.get(field) is not None and query[field] not in metric_ids
+        },
+    }
     for field in ("bmetric", "wmetric"):
         if query.get(field) is not None and query[field] not in metric_ids:
             raise ValidationError({field: "Metric is not pinned in the selected runs."})
@@ -581,7 +624,11 @@ def build_analysis(dataset, runs, selection, query):
         descriptor["cost_total"] = price["total"]
         descriptor["cost_n"] = price["n"]
         descriptor["cost_expected_n"] = price["expected_n"]
-    names = _metric_names(dataset, runs, every_metric)
+    local_names = _metric_names(dataset, runs, set(shared_key))
+    names = {
+        shared_key[local]: name
+        for local, name in sorted(local_names.items(), reverse=True)
+    }
     unshared = [
         {
             "key": metric,
@@ -600,10 +647,7 @@ def build_analysis(dataset, runs, selection, query):
     breakdown = None
     primary = query.get("bmetric") or (metric_ids[0] if metric_ids else None)
     for metric in metric_ids:
-        records = {
-            key: _records(entry["items"], entry["bindings"], metric)
-            for key, entry in loaded.items()
-        }
+        records = {key: _metric_records(entry, metric) for key, entry in loaded.items()}
         group_by = query.get("group_by", "none")
         if group_by.startswith("meta:") and metric == primary:
             by_example = _meta_labels(loaded, selected, group_by[5:])

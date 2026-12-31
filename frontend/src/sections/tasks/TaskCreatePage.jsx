@@ -10,6 +10,10 @@ import { useNavigate } from "react-router";
 import { useSearchParams } from "react-router-dom";
 import axios, { endpoints } from "src/utils/axios";
 import { closeSnackbar, enqueueSnackbar } from "src/components/snackbar";
+import {
+  executionPayload,
+  withoutFieldName,
+} from "src/sections/common/EvalsTasks/task_execution";
 import { formatDate } from "src/utils/report-utils";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { isUUID } from "src/utils/utils";
@@ -25,15 +29,11 @@ import { z } from "zod";
 import { NewTaskValidationSchema } from "./schema";
 import { useTaskDraft } from "./hooks/useTaskDraft";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
-import { executionPayload } from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import {
   webhookErrors,
   webhookPayload,
 } from "src/sections/common/EvalsTasks/task_webhook";
-import {
-  EVAL_TASK_DATASET_SOURCE_URL,
-  parseDatasetSourceParams,
-} from "./datasetSourceApi";
+import { EVAL_TASK_DATASET_SOURCE_URL } from "./datasetSourceApi";
 
 const DatasetSourceTaskValidationSchema = z
   .object({
@@ -58,8 +58,6 @@ const TaskCreatePage = () => {
   const canCreateTask =
     RolePermission.OBSERVABILITY[PERMISSIONS.ADD_TASKS_ALERTS][role];
   const [searchParams] = useSearchParams();
-  const datasetSourceParams = parseDatasetSourceParams(searchParams);
-  const isDatasetPrefill = datasetSourceParams.sourceType === "dataset";
   const preselectedProject = searchParams.get("project") || "";
   const preselectedFilters = (() => {
     try {
@@ -101,13 +99,13 @@ const TaskCreatePage = () => {
 
   const baseDefaults = {
     name: "",
-    sourceType: datasetSourceParams.sourceType,
-    datasetId: datasetSourceParams.datasetId,
-    datasetName: datasetSourceParams.datasetName,
-    datasetVersionId: datasetSourceParams.datasetVersionId,
-    rowIds: datasetSourceParams.rowIds,
+    sourceType: "trace",
+    datasetId: "",
+    datasetName: "",
+    datasetVersionId: "",
+    rowIds: null,
     columnMapping: {},
-    project: isDatasetPrefill ? "" : preselectedProject,
+    project: preselectedProject,
     rowType: "spans",
     filters: Array.isArray(preselectedFilters) ? preselectedFilters : [],
     spansLimit: 100000,
@@ -119,6 +117,11 @@ const TaskCreatePage = () => {
     // The default range above is twelve months; a preselected one isn't ours.
     datePreset: preselectedStartDate || preselectedEndDate ? "Custom" : "12M",
     runType: "historical",
+    // Null is "not set": sent only once someone fills it in.
+    weekly_spend_limit_usd: null,
+    run_condition: null,
+    webhook_url: null,
+    webhook_condition: null,
   };
 
   // A draft without a preset would inherit the 12M default from the spread
@@ -135,42 +138,12 @@ const TaskCreatePage = () => {
         }
       : draftValues || {};
 
-  // Explicit dataset-source URL prefill must open in dataset mode with the
-  // requested dataset/version/rowIds instead of falling back to an unrelated
-  // live-trace draft.
-  const urlDatasetOverrides = isDatasetPrefill
-    ? {
-        sourceType: "dataset",
-        project: "",
-        ...(datasetSourceParams.datasetId
-          ? { datasetId: datasetSourceParams.datasetId }
-          : {}),
-        ...(datasetSourceParams.datasetName
-          ? { datasetName: datasetSourceParams.datasetName }
-          : {}),
-        ...(datasetSourceParams.datasetVersionId
-          ? { datasetVersionId: datasetSourceParams.datasetVersionId }
-          : {}),
-        ...(datasetSourceParams.rowIds
-          ? { rowIds: datasetSourceParams.rowIds }
-          : {}),
-      }
-    : {};
-
-  const initialFormValues = {
-    ...baseDefaults,
-    ...draft,
-    ...urlDatasetOverrides,
-  };
-  if (initialFormValues.sourceType === "dataset") {
-    initialFormValues.project = "";
-  }
-
   const { control, handleSubmit, getValues, setValue, watch } = useForm({
     // Spread saved draft values OVER the defaults so any new fields
-    // we add later still get their defaults when an old draft loads, while
-    // explicit dataset prefill params take precedence on entry.
-    defaultValues: initialFormValues,
+    // we add later still get their defaults when an old draft loads.
+    // A new task cannot evaluate dataset rows yet, so a link or an old draft
+    // that asks for a dataset source opens the live-trace form.
+    defaultValues: { ...baseDefaults, ...draft, sourceType: "trace" },
     resolver: buildTaskCreateResolver(),
   });
 
@@ -252,9 +225,10 @@ const TaskCreatePage = () => {
       navigate(returnTo);
     },
     onError: (err) => {
-      enqueueSnackbar(getSafeActionErrorMessage(err, creationUnconfirmed), {
-        variant: "error",
-      });
+      enqueueSnackbar(
+        withoutFieldName(getSafeActionErrorMessage(err, creationUnconfirmed)),
+        { variant: "error" },
+      );
     },
   });
 

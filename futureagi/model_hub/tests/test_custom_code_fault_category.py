@@ -807,6 +807,87 @@ def test_selected_code_provenance_handles_copied_system_and_shell_templates(
     assert instance._code_provenance == sandbox.CODE_PROVENANCE_USER
 
 
+@pytest.mark.parametrize(
+    ("code", "stored", "expected"),
+    [
+        # The stored setting names the other language ("python" is its default).
+        (USER_JS_CODE, "python", "javascript"),
+        (USER_PY_CODE, "javascript", "python"),
+        ("const evaluate = (d) => true;\n", "python", "javascript"),
+        (USER_JS_CODE, None, "javascript"),
+        (USER_PY_CODE, None, "python"),
+        # Code that could be either: the setting decides.
+        ("evaluate = pick(1)\n", "javascript", "javascript"),
+        ("evaluate = pick(1)\n", "python", "python"),
+        ("evaluate = pick(1)\n", None, None),
+    ],
+    ids=[
+        "js-stored-python",
+        "python-stored-js",
+        "js-const-stored-python",
+        "js-not-stored",
+        "python-not-stored",
+        "unclear-stored-js",
+        "unclear-stored-python",
+        "unclear-not-stored",
+    ],
+)
+def test_code_decides_the_language_and_the_setting_only_when_unclear(
+    code, stored, expected
+):
+    config = {"eval_type_id": "CustomCodeEval", "code": code}
+    if stored is not None:
+        config["language"] = stored
+    template = SimpleNamespace(owner=OwnerChoices.USER.value, config=config)
+
+    assert resolve_custom_code_spec(template, {})[1] == expected
+    # The same for code the caller supplies to a template without any.
+    shell = SimpleNamespace(owner=OwnerChoices.SYSTEM.value, config={})
+    assert resolve_custom_code_spec(shell, config)[1] == expected
+
+
+@pytest.mark.parametrize("checked", ["python", "json", "javascript"])
+def test_language_input_of_syntax_validation_does_not_pick_the_sandbox(checked):
+    # The built-in's own "language" input names the text it checks.
+    path = CONTAINS_YAML.with_name("syntax_validation.yaml")
+    template = SimpleNamespace(
+        owner=OwnerChoices.SYSTEM.value,
+        config=yaml.safe_load(path.read_text())["config"],
+    )
+
+    assert resolve_custom_code_spec(template, {"language": checked})[1] == "python"
+
+
+@pytest.mark.django_db
+def test_javascript_eval_stored_as_python_runs_as_javascript(
+    user, workspace, monkeypatch, settings
+):
+    _mock_service_response(
+        monkeypatch,
+        settings,
+        {"status": "success", "data": {"result": 1.0, "reason": "ok"}},
+        fault_category="none",
+        language="javascript",
+    )
+    template = _make_template(
+        user,
+        workspace,
+        name="js-stored-as-python",
+        code=USER_JS_CODE,
+        language="python",
+    )
+    instance, _ = create_eval_instance(CustomCodeEval, template)
+    with mock.patch.object(
+        sandbox,
+        "_call_executor_service",
+        wraps=sandbox._call_executor_service,
+    ) as called:
+        result = instance._evaluate(output="x")
+
+    assert called.call_args.args[2] == "javascript"
+    assert result["metrics"][0]["value"] == 1.0
+
+
 # ---------------------------------------------------------------------------
 # 4. End-to-end consumer logging, persistence, and narrow public error tests
 # ---------------------------------------------------------------------------

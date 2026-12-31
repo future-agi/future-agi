@@ -218,11 +218,33 @@ describe("useEnvironmentStatusSocket", () => {
     act(() => socket.open());
     expect(result.current.connected).toBe(true);
 
-    // Socket up => no polling even while active.
+    // Socket up => no polling even while active (default, no connectedPollMs).
     expect(
       result.current.fallbackRefetchInterval(
         { state: { dataUpdateCount: 1, data: { stage: "running" } } },
         { active: true, baseMs: 5000 },
+      ),
+    ).toBe(false);
+
+    // Optional connectedPollMs enables low-frequency safety polling only while active and visible.
+    expect(
+      result.current.fallbackRefetchInterval(
+        { state: { dataUpdateCount: 1, data: { stage: "running" } } },
+        { active: true, baseMs: 5000, connectedPollMs: 10_000 },
+      ),
+    ).toBe(10_000);
+    // Floor enforced at MIN_FALLBACK_POLL_MS.
+    expect(
+      result.current.fallbackRefetchInterval(
+        { state: { dataUpdateCount: 1, data: { stage: "running" } } },
+        { active: true, baseMs: 5000, connectedPollMs: 1_000 },
+      ),
+    ).toBe(MIN_FALLBACK_POLL_MS);
+    // Stops immediately when inactive.
+    expect(
+      result.current.fallbackRefetchInterval(
+        { state: { dataUpdateCount: 2, data: { stage: "completed" } } },
+        { active: false, baseMs: 5000, connectedPollMs: 10_000 },
       ),
     ).toBe(false);
 

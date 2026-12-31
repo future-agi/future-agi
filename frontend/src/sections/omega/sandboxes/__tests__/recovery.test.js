@@ -670,6 +670,11 @@ describe("frozen shape, scoped check results and held failures", () => {
     ],
     ["signed-out", null, "Your Future AGI session ended. Sign in again."],
     [
+      "reauth-required",
+      null,
+      "Future AGI needs a recent check that it's you. Confirm it's you if the page asks, then check again.",
+    ],
+    [
       "session-refused",
       null,
       "Your sign-in doesn't have access to finish this check. Ask your workspace admin (an Owner or Admin of Example Lab) to check your access to Sandboxes.",
@@ -772,7 +777,13 @@ describe("frozen shape, scoped check results and held failures", () => {
     },
   );
 
-  it.each(["signed-out", "sign-in-unconfirmed", "other"])(
+  it("leaves the button for a recent sign-in check to the page", () => {
+    expect(
+      resolve(f.failureEvidence(f.c3, "reauth-required"), f.updater),
+    ).toStrictEqual(f.c8ReauthRequired);
+  });
+
+  it.each(["signed-out", "reauth-required", "sign-in-unconfirmed", "other"])(
     "R2-SIGNIN-RESULT leaves the ordinary shell when %s precedes any confirmation",
     (kind) => {
       expect(resolve(f.failureEvidence(null, kind))).toStrictEqual(f.blank());

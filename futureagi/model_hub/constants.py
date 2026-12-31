@@ -453,23 +453,20 @@ UPDATE_KB_SDK_CODE = """
 # export FI_API_KEY="{}"
 # export FI_SECRET_KEY="{}"
 {}from fi.kb.client import KnowledgeBase
-from fi.kb.types import KnowledgeBaseConfig
-# To update a knowledge base
-kbase = KnowledgeBaseConfig(
-    name="{}",
-    files=["PATH_TO_FILE_1", "PATH_TO_FILE_2"]
-)
+# To rename a knowledge base and add files to it
 client = KnowledgeBase(
-    kbase = kbase,
     fi_api_key="{}",
     fi_secret_key="{}",
 )
-updated_kb = client.update_kb(name = "{}", file_paths=['PATH_TO_FILE_3', 'PATH_TO_FILE_4',])
+updated_kb = client.update_kb(kb_name="{}", new_name="{}", file_paths=['PATH_TO_FILE_1', 'PATH_TO_FILE_2',])
 """
 
 MAX_KB_SIZE = 1024 * 1024 * 1024
 
 MAX_KB_SIZE = 1024 * 1024 * 1024  # 1GB
+
+# Pages of an uploaded PDF that are searched for text before it is accepted.
+MAX_KB_PDF_PAGES_CHECKED = 20
 
 
 # The first placeholder takes sdk_base_url_export().

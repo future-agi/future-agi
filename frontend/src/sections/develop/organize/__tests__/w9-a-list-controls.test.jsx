@@ -25,8 +25,13 @@ import {
   DatasetListControls,
 } from "../DatasetListControls";
 import { DATASET_FIELDS } from "../datasetFields";
+import { chipText } from "src/sections/common/ListFilter/listFilterModel";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setLaunchOverrideForTest(null);
+});
 
 const FACETS = {
   owner: [{ value: "Asha Rao", label: "Asha Rao", count: 4 }],
@@ -227,6 +232,101 @@ describe("DatasetListControls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Group by: Owner" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: "None" }));
     expect(onGroup).toHaveBeenCalledWith("");
+  });
+
+  // datasets/query answers each of these (dataset_query.py ANSWERED_FIELDS).
+  it("offers every field the server answers in a launch build", () => {
+    setLaunchOverrideForTest({ launch: true });
+    render(
+      <DatasetListControls
+        filters={[]}
+        onFilters={() => {}}
+        group=""
+        onGroup={() => {}}
+        facets={FACETS}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a condition" }));
+    fireEvent.mouseDown(screen.getByLabelText("Field"));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Name",
+      "Kind",
+      "Source",
+      "Owner",
+      "Tag",
+      "Folder",
+      "Agent",
+      "Starred",
+      "Rows",
+      "Experiments",
+      "Updated",
+      "Created",
+      "Baseline",
+      "Best",
+      "domain",
+      "tier",
+    ]);
+  });
+
+  it("filters Baseline and Best by percentage and sends the fraction", () => {
+    const fields = listFields(FACETS);
+    for (const id of ["baseline", "best"]) {
+      const field = fields.find((f) => f.id === id);
+      const condition = {
+        column_id: id,
+        filter_config: {
+          filter_type: "number",
+          filter_op: "greater_than",
+          filter_value: 0.85,
+        },
+      };
+      expect(chipText(condition, fields)).toBe(`${field.label} > 85%`);
+    }
+    const onFilters = vi.fn();
+    render(
+      <DatasetListControls
+        filters={[]}
+        onFilters={onFilters}
+        group=""
+        onGroup={() => {}}
+        facets={FACETS}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add a condition" }));
+    fireEvent.mouseDown(screen.getByLabelText("Field"));
+    fireEvent.click(screen.getByRole("option", { name: "Baseline" }));
+    fireEvent.change(screen.getByLabelText("Baseline value"), {
+      target: { value: "80" },
+    });
+    expect(onFilters).toHaveBeenLastCalledWith([
+      {
+        column_id: "baseline",
+        filter_config: {
+          filter_type: "number",
+          filter_op: "less_than",
+          filter_value: 0.8,
+        },
+      },
+    ]);
+  });
+
+  it("asks for the value lists when a menu opens and says when they fail", () => {
+    const onOpen = vi.fn();
+    const props = {
+      filters: [],
+      onFilters: () => {},
+      group: "",
+      onGroup: () => {},
+      onOpen,
+    };
+    const { rerender } = render(<DatasetListControls {...props} />);
+    expect(onOpen).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Filter" }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    rerender(<DatasetListControls {...props} valuesError="No values." />);
+    expect(screen.getByRole("alert")).toHaveTextContent("No values.");
   });
 
   it("chips name the agent; removing the chip clears it", () => {

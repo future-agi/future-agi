@@ -609,7 +609,7 @@ def test_shared_link_create_rejects_unsupported_and_cross_workspace_resources(
     unsupported = auth_client.post(
         "/tracer/shared-links/",
         data={
-            "resource_type": "dataset",
+            "resource_type": "eval_run",
             "resource_id": unsupported_id,
             "access_type": "public",
         },
@@ -617,7 +617,7 @@ def test_shared_link_create_rejects_unsupported_and_cross_workspace_resources(
     )
     assert unsupported.status_code == status.HTTP_400_BAD_REQUEST
     assert not SharedLink.no_workspace_objects.filter(
-        resource_type="dataset",
+        resource_type="eval_run",
         resource_id=unsupported_id,
     ).exists()
 
@@ -1242,6 +1242,66 @@ def test_call_shared_link_without_a_workspace_still_resolves(
     assert len(resolved.json()["data"]["transcript"]) == 1
 
 
+# A run that ended as a whole keeps its sentence on the calls it cut off, with no
+# source: the call's end reason and its outcome both say it, signed in.
+@pytest.mark.django_db
+@pytest.mark.parametrize("recordings_kept", [True, False])
+@pytest.mark.parametrize(
+    ("reason", "shown"),
+    [
+        (
+            "The environment blocked the request to crm.acme.example. "
+            "Only approved websites are allowed.",
+            "The call ended.",
+        ),
+        (
+            "Your agent's repository https://git.acme.example/bot at crm.acme.example "
+            "could not be read.",
+            "The call ended.",
+        ),
+        (
+            "The call stopped because of an error. Re-run it.",
+            "The call stopped because of an error. Re-run it.",
+        ),
+    ],
+)
+def test_call_shared_link_hides_the_reason_of_the_run_that_cut_the_call_off(
+    api_client,
+    auth_client,
+    shared_test_execution,
+    shared_scenario,
+    monkeypatch,
+    recordings_kept,
+    reason,
+    shown,
+):
+    from simulate.models.test_execution import CallExecution, TestExecution
+
+    monkeypatch.setattr(
+        "simulate.views.run_results_v3.call_recordings_kept",
+        lambda *_args: recordings_kept,
+    )
+    shared_test_execution.status = TestExecution.ExecutionStatus.FAILED
+    shared_test_execution.error_reason = reason
+    shared_test_execution.save()
+    call = CallExecution.objects.create(
+        test_execution=shared_test_execution,
+        scenario=shared_scenario,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.FAILED,
+        ended_reason=reason,
+    )
+    in_app = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+    assert ("acme.example" in in_app["outcome_reason"]) == ("acme.example" in reason)
+
+    token = _share_call(auth_client, call).json()["result"]["token"]
+    data = api_client.get(f"/tracer/shared/{token}/").json()["data"]
+
+    assert data["ended_reason"] == shown
+    assert data["outcome_reason"] == shown
+    assert "acme.example" not in json.dumps(data)
+
+
 @pytest.mark.django_db
 def test_removed_invite_can_be_invited_again(
     api_client,
@@ -1331,13 +1391,13 @@ def test_restricted_trace_link_matches_the_viewer_email_case_insensitively(
     ]
 
 
-def _seed_collector_span(project, trace_id):
+def _seed_collector_span(project, trace_id, *, root_id=None, observation_type="agent"):
     """A root span that only ClickHouse holds, as the collector writes it."""
     from types import SimpleNamespace
 
     from tracer.tests._ch_seed import seed_ch_span
 
-    root_id = f"span_{uuid.uuid4().hex[:16]}"
+    root_id = root_id or f"span_{uuid.uuid4().hex[:16]}"
     started = timezone.now() - timedelta(seconds=5)
     seed_ch_span(
         SimpleNamespace(
@@ -1347,7 +1407,7 @@ def _seed_collector_span(project, trace_id):
             project=project,
             parent_span_id=None,
             name="collector root",
-            observation_type="agent",
+            observation_type=observation_type,
             status="OK",
             start_time=started,
             end_time=timezone.now(),
@@ -1617,6 +1677,97 @@ def test_shared_collector_trace_is_gone_not_broken_while_clickhouse_is_down(
     assert SharedLink.objects.filter(id=link["id"]).exists()
     recovered = api_client.get(f"/tracer/shared/{link['token']}/")
     assert recovered.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_shared_trace_read_is_bounded_and_says_what_it_leaves_out(
+    api_client, auth_client, project, monkeypatch
+):
+    """An anonymous open is one statement with a server time limit and a row
+    limit. A trace past the row limit opens with its first spans and says so;
+    one past the time limit is refused with its own status, never as a trace
+    that no longer exists."""
+    from clickhouse_driver.errors import ErrorCodes, ServerException
+
+    from tracer.services.clickhouse import application_read_policy
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TRACE_DETAIL_DEADLINE_MS,
+    )
+    from tracer.views import shared_link
+
+    trace_id = str(uuid.uuid4())
+    for _ in range(3):
+        _seed_collector_span(project, trace_id)
+    link = _share_trace(auth_client, trace_id).json()["result"]
+    path = f"/tracer/shared/{link['token']}/"
+    read = CHSpanReader.list_by_trace
+    sent = []
+
+    def recorded(self, *args, **kwargs):
+        settings = application_read_policy.application_read_settings()
+        sent.append((kwargs["limit"], settings["max_execution_time"]))
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(CHSpanReader, "list_by_trace", recorded)
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 3)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    whole = resolved.json()["data"]
+    assert whole["summary"]["total_spans"] == 3
+    assert "spans_truncated" not in whole
+    ((limit, max_execution_time),) = sent
+    assert limit == 4
+    assert 0 < max_execution_time <= TRACE_DETAIL_DEADLINE_MS / 1000
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    first = resolved.json()["data"]
+    assert first["spans_truncated"] is True
+    assert first["summary"]["total_spans"] == 2
+
+    def ids(data):
+        return [entry["observation_span"]["id"] for entry in data["observation_spans"]]
+
+    assert ids(first) == ids(whole)[:2]
+
+    def stopped(self, *args, **kwargs):
+        raise ServerException("too slow", ErrorCodes.TIMEOUT_EXCEEDED)
+
+    monkeypatch.setattr(CHSpanReader, "list_by_trace", stopped)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert resolved.json()["code"] == "service_unavailable"
+
+
+@pytest.mark.django_db
+def test_shared_trace_bound_counts_spans_and_not_their_stored_copies(
+    api_client, auth_client, project, monkeypatch
+):
+    """A span stored under two sort keys is two rows of its trace. The second
+    row neither counts toward the bound nor hides that the trace is over it."""
+    from tracer.views import shared_link
+
+    trace_id = str(uuid.uuid4())
+    twice = _seed_collector_span(project, trace_id)
+    _seed_collector_span(project, trace_id, root_id=twice, observation_type="llm")
+    for _ in range(2):
+        _seed_collector_span(project, trace_id)
+    link = _share_trace(auth_client, trace_id).json()["result"]
+    path = f"/tracer/shared/{link['token']}/"
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 3)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["summary"]["total_spans"] == 3
+    assert "spans_truncated" not in resolved.json()["data"]
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["summary"]["total_spans"] == 2
+    assert resolved.json()["data"]["spans_truncated"] is True
 
 
 @pytest.mark.django_db

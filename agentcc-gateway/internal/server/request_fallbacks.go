@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
@@ -43,7 +44,8 @@ var requestFallbackStatusCodes = func() []int {
 // requestFallbackErr reports whether err moves a request that sent models[]
 // to its next model: a provider that refuses the key, credit, access or
 // model, a rate limit or an upstream failure, whatever failover the org
-// configured. So does the gateway's own refusal of the model or its provider
+// configured. A 403 for content moderation moves it too, unless its code is
+// content_blocked. So does the gateway's own refusal of the model or its provider
 // (none serves it, or the key or the org's rules do not allow it): the caller
 // listed what to try instead, and each hop is judged for itself.
 // An explicit false on the effective org disables caller chains as well.
@@ -51,11 +53,14 @@ func requestFallbackErr(rc *models.RequestContext, orgCfg *tenant.OrgConfig, err
 	if !declaresFallbackPlan(rc) || !requestFallbacksEnabled(orgCfg) {
 		return false
 	}
+	var apiErr *models.APIError
+	if !errors.As(err, &apiErr) || (apiErr.Status == http.StatusForbidden && apiErr.Code == "content_blocked") {
+		return false
+	}
 	if routing.MatchesFailoverStatus(requestFallbackStatusCodes, err) {
 		return true
 	}
-	var apiErr *models.APIError
-	if !errors.As(err, &apiErr) || apiErr.ProviderStatus != 0 {
+	if apiErr.ProviderStatus != 0 {
 		return false
 	}
 	switch apiErr.Code {

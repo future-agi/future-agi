@@ -7,16 +7,17 @@ import { isIncludedAtNoCharge, sharedAllowanceFor } from "./statement-families";
 
 /** "Above 1,000,000 requests" for the server's "Above 1000000 request". */
 export function readableTierRange(range, unit) {
-  return String(range ?? "")
+  const text = String(range ?? "")
     .split(" ")
-    .map((word) => {
-      if (unit && word === unit) return formatUsageUnit(unit);
-      if (unit && word === `(${unit})`) return `(${formatUsageUnit(unit)})`;
-      return /^\d{4,}$/.test(word)
-        ? Number(word).toLocaleString("en-US")
-        : word;
-    })
+    .map((word) =>
+      /^\d{4,}$/.test(word) ? Number(word).toLocaleString("en-US") : word,
+    )
     .join(" ");
+  if (!unit) return text;
+  // Also in brackets or before a comma: "All usage (gb_month)".
+  const label = formatUsageUnit(unit);
+  const escaped = String(unit).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`\\b${escaped}\\b`, "g"), label);
 }
 
 export function getSingularUnit(unit) {

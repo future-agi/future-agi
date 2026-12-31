@@ -110,7 +110,7 @@ from tracer.queries.grouping_redirect import (
 from tracer.services.clickhouse.v2.span_reader import TraceUnit
 from tracer.tests.test_observe_evidence import _root
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 ISSUES = "/simulate/api/agent-fix-issues"
 T0 = datetime(2026, 11, 10, 9, 0, tzinfo=UTC)
@@ -3262,6 +3262,53 @@ class TestApi:
         assert second.json()["id"] == first.json()["id"]
         assert boundaries.dispatch.call_count == 1
         assert boundaries.workflow.call_count == 1
+
+    @pytest.mark.parametrize(
+        ("sent", "usd"), [(50, 0.5), (250, 2.5), (1229, 12.29), (1500, 15)]
+    )
+    def test_a_budget_in_cent_credits_starts_the_epoch_with_its_cents(
+        self,
+        auth_client,
+        environment,
+        issue,
+        user,
+        boundaries,
+        temporal,
+        django_capture_on_commit_callbacks,
+        sent,
+        usd,
+    ):
+        job, case = _in_review(environment, issue, user)
+        payload = {
+            "case_ids": [str(case.id)],
+            "surfaces": ["prompt"],
+            "budget_credits": sent,
+        }
+
+        with _roots({}), django_capture_on_commit_callbacks(execute=True):
+            started, repeated = (
+                auth_client.post(
+                    f"{ISSUES}/{job.id}/run/",
+                    payload,
+                    format="json",
+                    HTTP_X_FI_CREDIT_UNIT="",
+                )
+                for _ in range(2)
+            )
+
+        assert started.status_code == 202, started.content
+        assert repeated.status_code == 202, repeated.content
+        job.refresh_from_db()
+        assert job.launch["budget_credits"] == usd
+
+        _receipts(job.baseline_run, {case.scenario_key: {"refunded": False}})
+        HostedHarnessJob.no_workspace_objects.filter(id=job.baseline_run_id).update(
+            state="completed"
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            assert jobs.advance_issue_job(str(job.id)) is True
+        job.refresh_from_db()
+        assert job.fix_run.request["budget_usd"] == usd
 
 
 def test_the_pull_request_links_the_issue(environment, issue, source_run, settings):

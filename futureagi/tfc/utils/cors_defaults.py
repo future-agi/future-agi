@@ -8,17 +8,24 @@ The order of precedence:
 
 1. ``CORS_ALLOWED_ORIGINS`` containing ``*``: any origin (an explicit opt-in).
 2. ``CORS_ALLOWED_ORIGINS`` with origins: exactly those.
-3. ``CORS_ALLOWED_ORIGIN_REGEXES``: only origins those match.
-4. A public UI URL (``FRONTEND_URL`` or ``APP_URL`` naming a host other than
-   ``localhost`` or a loopback address): the UI's origins, the API's own
-   origin (``BASE_URL``) and, on local or debug installs, the usual dev-server
-   origins.
-5. Otherwise, any origin, as before explicit defaults existed. A compose
-   install ships ``APP_URL=localhost:<port>``, so "APP_URL is set" does not
-   mean the operator named the UI's address: the UI may be served from another
-   host or port (split origins, a LAN address, the E2E stacks), and a list
-   built from the loopback default would refuse it. Such installs log a
-   warning that tells the operator how to restrict origins.
+3. ``CORS_RESTRICT_TO_UI`` on, with ``CORS_ALLOWED_ORIGIN_REGEXES``: only
+   origins those match.
+4. ``CORS_RESTRICT_TO_UI`` on, with a public UI URL (``FRONTEND_URL`` or
+   ``APP_URL`` naming a host other than ``localhost`` or a loopback address):
+   the UI's origins, the origins the sign-in checks already trust
+   (``EXTRA_CSRF_ORIGINS`` / ``trusted_origins``), the API's own origin
+   (``BASE_URL``) and, on local or debug installs, the usual dev-server
+   origins. A trusted ``https://*.example.com`` cannot be listed as an origin:
+   settings add it with ``wildcard_origin_regexes``.
+5. Otherwise, any origin, and a warning in the log tells the operator how to
+   restrict origins. Naming the UI's address does not restrict them by itself:
+   ``FRONTEND_URL`` and ``APP_URL`` also serve the links in emails, and other
+   pages may call the API with an API key. ``deploy/setup.sh`` turns
+   ``CORS_RESTRICT_TO_UI`` on for a new production install. The switch does not
+   restrict an install that has only the loopback ``APP_URL=localhost:<port>``
+   compose ships: its UI may be served from another host or port (split
+   origins, a LAN address, the E2E stacks), and a list built from the loopback
+   default would refuse it.
 
 This module imports only the standard library: settings import it.
 """
@@ -27,6 +34,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 from collections.abc import Iterable
 from urllib.parse import urlsplit
 
@@ -42,8 +50,9 @@ LOCAL_DEV_CORS_ORIGINS = (
 )
 
 ANY_ORIGIN_WARNING = (
-    "CORS allows any origin: set FRONTEND_URL (or APP_URL) to the UI's public "
-    "URL, or CORS_ALLOWED_ORIGINS, to allow only your own origins."
+    "CORS allows any origin: to allow only your own origins, set "
+    "CORS_ALLOWED_ORIGINS, or CORS_RESTRICT_TO_UI=true with FRONTEND_URL (or "
+    "APP_URL) set to the UI's public URL."
 )
 
 
@@ -110,6 +119,21 @@ def _unique(values: Iterable[str | None]) -> list[str]:
     return out
 
 
+def wildcard_origin_regexes(origins: Iterable[str] | None) -> list[str]:
+    """A ``CORS_ALLOWED_ORIGIN_REGEXES`` entry for each ``scheme://*.host`` origin.
+
+    That is the wildcard form ``CSRF_TRUSTED_ORIGINS`` takes. Other entries are
+    skipped: ``resolve_cors_policy`` lists those.
+    """
+    out: list[str] = []
+    for item in origins or []:
+        origin = normalize_cors_origin(item) or ""
+        scheme, _, host = origin.partition("://*.")
+        if host and "*" not in host:
+            out.append(rf"^{scheme}://[a-z0-9.-]+\.{re.escape(host)}$")
+    return out
+
+
 def resolve_cors_policy(
     *,
     explicit_origins: Iterable[str] | None,
@@ -118,6 +142,9 @@ def resolve_cors_policy(
     frontend_base_url: str | None,
     base_url: str | None,
     is_local: bool,
+    restrict_to_ui: bool = False,
+    extra_origins: Iterable[str] | None = None,
+    trusted_origins: Iterable[str] | None = None,
     log: logging.Logger | None = None,
 ) -> tuple[bool, list[str]]:
     """``(allow_all, allowed_origins)``; see the module docstring for the order."""
@@ -127,17 +154,29 @@ def resolve_cors_policy(
     explicit = _unique(normalize_cors_origin(item) or item for item in raw)
     if explicit:
         return False, explicit
-    if any(str(item).strip() for item in (origin_regexes or [])):
-        return False, []
+    if restrict_to_ui:
+        if any(str(item).strip() for item in (origin_regexes or [])):
+            return False, []
 
-    ui_origins = _unique(
-        normalize_cors_origin(url) for url in (frontend_base_url, app_base_url)
-    )
-    if any(is_public_origin(origin) for origin in ui_origins):
-        origins = _unique([*ui_origins, normalize_cors_origin(base_url)])
-        if is_local:
-            origins = _unique([*origins, *LOCAL_DEV_CORS_ORIGINS])
-        return False, origins
+        ui_origins = _unique(
+            normalize_cors_origin(url) for url in (frontend_base_url, app_base_url)
+        )
+        if any(is_public_origin(origin) for origin in ui_origins):
+            trusted = [
+                normalize_cors_origin(item)
+                for item in (*(extra_origins or ()), *(trusted_origins or ()))
+            ]
+            origins = _unique(
+                [
+                    *ui_origins,
+                    normalize_cors_origin(base_url),
+                    # A list of origins has no wildcard form.
+                    *(origin for origin in trusted if origin and "*" not in origin),
+                ]
+            )
+            if is_local:
+                origins = _unique([*origins, *LOCAL_DEV_CORS_ORIGINS])
+            return False, origins
 
     if not is_local:
         (log or logger).warning(ANY_ORIGIN_WARNING)

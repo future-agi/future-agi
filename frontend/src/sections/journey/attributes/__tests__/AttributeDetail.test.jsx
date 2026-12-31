@@ -127,6 +127,35 @@ describe("AttributeDetail", () => {
     expect(screen.getByText("Rejected")).toBeVisible();
   });
 
+  it("says that values with links were left out unchecked", async () => {
+    mocks.get.mockResolvedValue({
+      data: {
+        key: "http.url",
+        type: "string",
+        count: 3,
+        unique_values: 2,
+        top_values: [],
+        top_values_omitted: 2,
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        query_refreshing: false,
+        query_refresh_failed: false,
+      },
+    });
+
+    render(
+      <AttributeDetail projectId="project-large" attributeKey="http.url" />,
+      { wrapper: Wrapper },
+    );
+
+    expect(
+      await screen.findByText(
+        "Some values with links are not shown because they could not be checked for private recordings.",
+      ),
+    ).toBeVisible();
+  });
+
   it("shows a sanitized retry state when the exact snapshot request fails", async () => {
     mocks.get.mockRejectedValue(new Error("secret database error"));
 

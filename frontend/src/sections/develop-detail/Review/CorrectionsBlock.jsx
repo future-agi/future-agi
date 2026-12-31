@@ -40,9 +40,14 @@ function CorrectionsContent({ datasetId, queueId }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const query = useReviewCorrections(datasetId, { queueId });
-  const rescore = useRescoreOnVersion(datasetId);
-  const addOp = useChangeSetStore((state) => state.addOp);
   const list = useMemo(() => query.data?.corrections ?? [], [query.data]);
+  const waiting = list.some((c) => c.status === "suggested");
+  // The run list is a heavy read: only an owner with something to decide
+  // needs it.
+  const rescore = useRescoreOnVersion(datasetId, {
+    enabled: waiting && Boolean(query.data?.can_apply),
+  });
+  const addOp = useChangeSetStore((state) => state.addOp);
   const defaults = useMemo(() => defaultAccepted(list), [list]);
   const [accepted, setAccepted] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -139,6 +144,12 @@ function CorrectionsContent({ datasetId, queueId }) {
     );
   };
 
+  // A server without this route yet has no corrections to show.
+  if (
+    query.isError &&
+    (query.error?.statusCode ?? query.error?.response?.status) === 404
+  )
+    return null;
   if (query.isError)
     return (
       <ErrorState
@@ -149,6 +160,10 @@ function CorrectionsContent({ datasetId, queueId }) {
       />
     );
   if (!list.length) return null;
+  // On the Data tab (no review) a decided correction leaves the page; an
+  // applied one stays in the version history. The re-score door stays until
+  // it is used.
+  if (!queueId && !waiting && !rescore.line) return null;
   return (
     <Box
       data-testid="corrections-block"

@@ -86,11 +86,18 @@ describe("Prompt summary null avgTime handling", () => {
       data: {
         result: {
           "ds-1": {
+            // functions.py get_prompt_stats, through compare-stats.
             avg_tokens: 10,
             avg_cost: 0.001,
             avg_time: null,
             prompts: [
-              { name: "P1", input_token: 4, output_token: 6, total_token: 10 },
+              {
+                id: "rp-1",
+                name: "P1",
+                input_token: 4,
+                output_token: 6,
+                total_token: 10,
+              },
             ],
           },
         },

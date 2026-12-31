@@ -189,12 +189,12 @@ func TestGRPCInFlightLimitIsUnavailable(t *testing.T) {
 	if err := exportRaw(conn, context.Background(), emptySpans(t, 10)); err != nil {
 		t.Fatalf("Export after the slots freed up: %v", err)
 	}
-	// Every slot is given back when its call ends.
-	if !s.grpcStreams.TryAcquire(grpcMaxStreams) {
-		t.Error("a finished call kept its in-flight slot")
-	} else {
-		s.grpcStreams.Release(grpcMaxStreams)
-	}
+	// Every slot is given back when its call ends, on a goroutine of its own
+	// that can run after the client has its answer.
+	waitFor(t, "a finished call to give back its in-flight slot", func() bool {
+		return s.grpcStreams.TryAcquire(grpcMaxStreams)
+	})
+	s.grpcStreams.Release(grpcMaxStreams)
 }
 
 // With auth off, every limit still applies: a call priced over the work pool

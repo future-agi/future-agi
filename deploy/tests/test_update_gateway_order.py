@@ -213,6 +213,46 @@ class GatewayFirstVersionGuardTests(unittest.TestCase):
                     self.assertIn("FUTURE_AGI_VERSION", proc.stderr)
                     self.assertNotIn("to at least v1.53.0@", proc.stderr)
 
+    def test_bash_images_helper_refuses_a_collector_older_than_the_backend(
+        self,
+    ) -> None:
+        digest = "sha256:" + "b" * 64
+        cases = [
+            ("v1.69.0", "v1.68.0", 1),
+            ("v1.69.0", "v1.69.0-rc.1", 1),
+            (f"v1.69.0@{digest}", "v1.68.0", 1),
+            ("v1.69.0", "v1.69.0", 0),
+            ("v1.68.0", "v1.69.0", 0),
+            ("v1.69.0", "local", 0),
+            ("v1.69.0", "", 0),
+            ("", "v1.68.0", 0),
+            ("local", "v1.68.0", 0),
+        ]
+        for backend, collector, expected_rc in cases:
+            with self.subTest(backend=backend, collector=collector):
+                script = (
+                    f"source {str(ROOT / 'bin/lib/images.sh')!r}; "
+                    f"check_collector_version_order {backend!r} {collector!r}"
+                )
+                proc = subprocess.run(
+                    ["/bin/bash", "-c", script],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, expected_rc, proc.stderr)
+                if expected_rc == 1:
+                    self.assertIn("FI_COLLECTOR_VERSION (", proc.stderr)
+                    self.assertIn("Set FI_COLLECTOR_VERSION to v1.69.0 too", proc.stderr)
+
+    def test_bin_install_checks_the_collector_order_before_it_pulls(self) -> None:
+        source = (ROOT / "bin/install").read_text(encoding="utf-8")
+        check = source.index("check_collector_version_order")
+        gate = source.rindex("if (( DISTRIBUTED == 1 )); then", 0, check)
+        self.assertNotIn("\nfi\n", source[gate:check])
+        self.assertLess(check, source.index('if $DC "${pull_command[@]}"'))
+
     def test_bin_install_guard_is_gated_on_distributed_mode(self) -> None:
         install_source = (ROOT / "bin/install").read_text(encoding="utf-8")
         anchor = "# Enforce gateway-first upgrade order"

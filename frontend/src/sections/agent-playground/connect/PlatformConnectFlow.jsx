@@ -6,9 +6,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Stack, Tab, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
-import { useAuthContext } from "src/auth/hooks";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
-import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import { AGENT_TYPES, connectPromptError } from "src/api/agents/agentConstants";
 import Field from "src/sections/simulate/environments/components/Field";
 import { COUNTRY_BY_ISO } from "src/sections/simulate/environments/components/countryCodes";
@@ -91,6 +92,7 @@ const ENDPOINT_HELPERS = {
 
 const DEFAULT_CONCURRENCY = 5;
 const COMMIT_MESSAGE = "Connected from Agents";
+const VIEWER_CONNECT_LOCK = "You don't have permission to connect agents.";
 
 // "+14155551234" from the country picker and the typed number.
 const fullNumber = (dial, number) => {
@@ -155,9 +157,7 @@ export default function PlatformConnectFlow({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { enqueueSnackbar } = useSnackbar();
-  const { role } = useAuthContext();
-  const canConnect =
-    !!RolePermission.SIMULATION_AGENT[PERMISSIONS.CREATE][role];
+  const { canEdit: canConnect } = useSimulationAccess();
   const canPickRetellChannel = platform === "retell" && !agentType;
   const [selectedModality, setSelectedModality] = useState(modality);
   const resolvedType =
@@ -197,6 +197,12 @@ export default function PlatformConnectFlow({
     observabilityEnabled: true,
     transport: "http",
   });
+  const { data: capabilities } = useCapabilities({ enabled: isHostedPlatform });
+  // Where call import can't be turned on, the server refuses an agent sent with
+  // observability on, so the switch is off there.
+  const importUnavailable =
+    capabilities?.voice_provider_import_enabled === false;
+  const observabilityEnabled = form.observabilityEnabled && !importUnavailable;
   const [mapping, setMapping] = useState(EMPTY_MAPPING);
   const [connectionCheck, setConnectionCheck] = useState(null);
   const [tracingProject, setTracingProject] = useState(() =>
@@ -310,7 +316,7 @@ export default function PlatformConnectFlow({
               system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
             }),
         ...(isHostedPlatform
-          ? { observability_enabled: form.observabilityEnabled }
+          ? { observability_enabled: observabilityEnabled }
           : {}),
         ...(isPhone
           ? {}
@@ -406,7 +412,7 @@ export default function PlatformConnectFlow({
   }, [save.isPending, onBusyChange]);
 
   const submit = (confirmMove = false) => {
-    if (submitting.current) return;
+    if (!canConnect || submitting.current) return;
     submitting.current = true;
     setRefusal(null);
     setProjectConflict(null);
@@ -527,7 +533,7 @@ export default function PlatformConnectFlow({
             autoComplete="new-password"
             mono
             helper={
-              isHostedPlatform && form.observabilityEnabled
+              isHostedPlatform && observabilityEnabled
                 ? "Used to call the agent and pull its production calls."
                 : spec.chatEndpoint
                   ? "Optional bearer token or API key if your chat endpoint requires authentication."
@@ -591,7 +597,8 @@ export default function PlatformConnectFlow({
         {isHostedPlatform ? (
           <HostedObservabilityRow
             agentName={form.name}
-            observabilityEnabled={form.observabilityEnabled}
+            observabilityEnabled={observabilityEnabled}
+            importUnavailable={importUnavailable}
             onObservabilityChange={set("observabilityEnabled")}
             value={tracingProject}
             onChange={(next) => {
@@ -648,31 +655,46 @@ export default function PlatformConnectFlow({
         <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
           {hint}
         </Typography>
-        <DisabledReason
-          disabled={
-            !save.isPending &&
-            (!canConnect ||
-              missing.length > 0 ||
-              Boolean(projectConflict?.activePoller))
-          }
-          reason={!canConnect || missing.length > 0 ? hint : DISABLED_FALLBACK}
-        >
-          <Button
-            variant="contained"
-            color="primary"
+        {!canConnect ? (
+          <ViewerLock locked title={VIEWER_CONNECT_LOCK}>
+            <Button
+              variant="contained"
+              color="primary"
+              disabled
+              endIcon={
+                <Iconify icon="solar:alt-arrow-right-linear" width={13} />
+              }
+              sx={ACTION_SX}
+            >
+              Connect agent
+            </Button>
+          </ViewerLock>
+        ) : (
+          <DisabledReason
             disabled={
-              !canConnect ||
-              missing.length > 0 ||
-              save.isPending ||
-              Boolean(projectConflict?.activePoller)
+              !save.isPending &&
+              (missing.length > 0 || Boolean(projectConflict?.activePoller))
             }
-            onClick={() => submit(false)}
-            endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={13} />}
-            sx={ACTION_SX}
+            reason={missing.length > 0 ? hint : DISABLED_FALLBACK}
           >
-            Connect agent
-          </Button>
-        </DisabledReason>
+            <Button
+              variant="contained"
+              color="primary"
+              disabled={
+                missing.length > 0 ||
+                save.isPending ||
+                Boolean(projectConflict?.activePoller)
+              }
+              onClick={() => submit(false)}
+              endIcon={
+                <Iconify icon="solar:alt-arrow-right-linear" width={13} />
+              }
+              sx={ACTION_SX}
+            >
+              Connect agent
+            </Button>
+          </DisabledReason>
+        )}
       </Stack>
     </Box>
   );

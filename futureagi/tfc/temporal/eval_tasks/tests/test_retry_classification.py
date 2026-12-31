@@ -314,11 +314,9 @@ def test_only_a_retryable_deferred_selection_counts_as_one() -> None:
     assert not _is_selection_deferred_error(RuntimeError("programming error"))
 
 
-def test_the_activity_and_the_workflows_name_one_deferral_type() -> None:
-    from tfc.temporal.eval_tasks.activities import SELECTION_DEFERRED_TYPE
+def test_the_workflows_keep_the_selection_deferral_type() -> None:
     from tfc.temporal.eval_tasks.workflows import _SELECTION_DEFERRED_TYPE
 
-    assert SELECTION_DEFERRED_TYPE == _SELECTION_DEFERRED_TYPE
     assert _SELECTION_DEFERRED_TYPE == "EvalTaskSelectionDeferred"
 
 

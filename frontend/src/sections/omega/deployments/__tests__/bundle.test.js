@@ -699,6 +699,123 @@ describe("archives of other tools", () => {
     const bundle = await readBundleArchive(file);
     expect(bundle.archive).toEqual(await readBytes(file));
   });
+
+  describe("with the project in one top folder", () => {
+    it.each([
+      ["project/", []],
+      ["./project/", [member("./", "5", "", 0o755)]],
+    ])("packs the files of %s again without the folder", async (top, root) => {
+      const bundle = await readBundleArchive(
+        await pack(...root, member(top, "5", "", 0o755), ...project(top)),
+      );
+      const tar = await clean();
+      expect(await gunzip(bundle.archive)).toEqual(tar);
+      expect(bundle.contentSha256).toBe(await sha256Hex(tar));
+      expect(bundle.sha256).toBe(await sha256Hex(bundle.archive));
+      expect(bundle.size).toBe(bundle.archive.length);
+      expect(bundle.files).toEqual([
+        { path: "omega.studio.json", size: FILES["omega.studio.json"].length },
+        { path: "run.sh", size: FILES["run.sh"].length },
+      ]);
+      expect(bundle.excluded).toEqual([]);
+      expect(bundle.manifest.name).toBe("packed");
+    });
+
+    it("leaves out what it leaves out of a folder, by the path in the project", async () => {
+      const bundle = await readBundleArchive(
+        await pack(
+          member("._project", "0", "attributes"),
+          member("project/", "5", "", 0o755),
+          member("project/.env", "0", "API_KEY=value"),
+          member("project/.git/config", "0", "x"),
+          member("project/certs/server.key", "0", "not a real key"),
+          member("project/node_modules/.bin/tsc", "2"),
+          member("project/node_modules/a/index.js", "0", "x"),
+          ...project("project/"),
+        ),
+      );
+      expect(await gunzip(bundle.archive)).toEqual(await clean());
+      expect(bundle.excluded).toEqual([
+        { path: "._project", reason: "system file" },
+        { path: ".env", reason: "may hold secrets" },
+        { path: ".git/config", reason: "version control" },
+        { path: "certs/server.key", reason: "may hold secrets" },
+        { path: "node_modules/a/index.js", reason: "dependencies" },
+      ]);
+    });
+
+    it("leaves dependencies out of a plain archive too", async () => {
+      const bundle = await readBundleArchive(
+        await pack(
+          member("project/node_modules/a/index.js", "0", "x"),
+          ...project("project/"),
+        ),
+      );
+      expect(await gunzip(bundle.archive)).toEqual(await clean());
+      expect(bundle.excluded).toEqual([
+        { path: "node_modules/a/index.js", reason: "dependencies" },
+      ]);
+    });
+
+    it.each([
+      ["omega.workflow.json", '{"steps":[]}', "workflow"],
+      ["omega.agent.json", '{"model":"m"}', "agent"],
+      ["langgraph.json", UPSTREAM_LANGGRAPH_JSON, "agent"],
+    ])("finds %s in the folder", async (file, text, id) => {
+      const bundle = await readBundleArchive(
+        await pack(member(`project/${file}`, "0", text)),
+      );
+      expect(bundle.files.map((item) => item.path)).toEqual([file]);
+      expect(bundle.manifest).toMatchObject({ file, name: null });
+      expect(bundle.manifest.entries.map((entry) => entry.id)).toEqual([id]);
+    });
+
+    it("sends an archive with a project file at its root as it came", async () => {
+      const file = await pack(...project("example/"), ...project());
+      const bundle = await readBundleArchive(file);
+      expect(bundle.archive).toEqual(await readBytes(file));
+      expect(bundle.files).toHaveLength(4);
+    });
+
+    it.each([
+      ["two top folders", [...project("one/"), ...project("two/")]],
+      [
+        "a file next to the folder",
+        [...project("project/"), member("README.md", "0", "x")],
+      ],
+      ["a project file two folders down", project("outer/project/")],
+      ["no project file", [member("project/index.ts", "0", "x")]],
+      ["only files that are left out", [member("project/.env", "0", "x")]],
+    ])("refuses an archive with %s", async (_what, members) => {
+      await expect(readBundleArchive(await pack(...members))).rejects.toThrow(
+        /^This archive has no omega\.studio\.json, .* at its root/,
+      );
+    });
+
+    it.each([
+      ["a symbolic link", [member("project/src", "2")], /link or special file/],
+      ["a hard link", [member("project/src", "1")], /link or special file/],
+      [
+        "a path that leaves the folder",
+        [member("project/../x", "0", "x")],
+        /not a plain relative path/,
+      ],
+      [
+        "a file name of more than 100 bytes",
+        [
+          member("PaxHeader/x", "x", pax("path", `project/${"n".repeat(101)}`)),
+          member("project/cut-off", "0", "x"),
+        ],
+        /too long for a tar header/,
+      ],
+    ])("still refuses %s", async (_what, members, message) => {
+      const reading = readBundleArchive(
+        await pack(...project("project/"), ...members),
+      );
+      await expect(reading).rejects.toThrow(BundleError);
+      await expect(reading).rejects.toThrow(message);
+    });
+  });
 });
 
 describe("tar details", () => {

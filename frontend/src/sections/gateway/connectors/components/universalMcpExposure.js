@@ -1,3 +1,4 @@
+import { catalogTag } from "../../mcp/virtual/virtualServers";
 import { API_KEY_ENV } from "../../models/snippets";
 import {
   clientInstalls,
@@ -191,6 +192,11 @@ function computeVirtualServerToolCount(
     return { toolCount: 0, discoveryMode: "direct" };
   }
 
+  // An override can hide a tool; whether the counts include it is not known.
+  if (Object.values(entry.overrides || {}).some((o) => o?.hidden === true)) {
+    return { toolCount: null, discoveryMode: "direct" };
+  }
+
   if (hasFilters) {
     // Only compute an exact filtered count if every active member has an explicit tool name list.
     const allHaveLists = activeMembers.every((id) => meta.toolLists.has(id));
@@ -370,7 +376,9 @@ export function resolveEffectiveMcpEndpoint({
     };
   }
 
-  // 3. Compat view: enabled org servers without catalog_ref (sorted).
+  // 3. Compat view: enabled org servers without catalog_ref (sorted), served
+  // only while the organization's access default is "allow"; with none saved
+  // it is deny (MCPAccess, config_mcp.go).
   const servers = mcpConfig?.servers || {};
   const meta = buildServerMetadataMap(mcpConfig, connectedApps);
   const compatMembers = Object.keys(servers)
@@ -379,9 +387,7 @@ export function resolveEffectiveMcpEndpoint({
       const srv = servers[id];
       if (!srv || typeof srv !== "object") return false;
       if (srv.enabled === false) return false;
-      const catalogRef =
-        typeof srv.catalog_ref === "string" ? srv.catalog_ref.trim() : "";
-      return catalogRef === "";
+      return !catalogTag(srv);
     });
 
   const deniedByDefault =
@@ -403,7 +409,7 @@ export function resolveEffectiveMcpEndpoint({
     virtualServer: null,
     deniedByDefault,
     effectiveTools,
-    effectiveServerCount: compatMembers.length,
+    effectiveServerCount: deniedByDefault ? 0 : compatMembers.length,
     virtualServerOptions,
   };
 }

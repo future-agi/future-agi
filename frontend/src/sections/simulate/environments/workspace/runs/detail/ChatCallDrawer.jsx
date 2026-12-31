@@ -1,5 +1,5 @@
 import PropTypes from "prop-types";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Box,
   Chip,
@@ -15,6 +15,8 @@ import EvalsTabView from "src/components/traceDetail/EvalsTabView";
 import EvalRequirementBadge from "src/components/traceDetail/EvalRequirementBadge";
 import { CustomTabs } from "src/components/tabs/tabs";
 import { ShareDialog } from "src/components/share-dialog";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import {
   useCallDetail,
   useCallTraces,
@@ -26,6 +28,7 @@ import {
   errorTurnsOf,
   firstErrorOf,
 } from "src/sections/simulate/components/logs";
+import { takesArrowStep } from "src/utils/arrowStep";
 
 import { SCORING_STATUS } from "../runs.constants";
 import {
@@ -60,6 +63,7 @@ import GraderVerdictReview from "./calibration/GraderVerdictReview";
 
 const num = (n) => (n == null ? "-" : Number(n).toLocaleString());
 const secs = (ms) => (ms == null ? "-" : `${(ms / 1000).toFixed(1)}s`);
+const VIEWER_SHARE_LOCK = "You don't have permission to share calls.";
 
 // This eval was removed from the environment after it graded this call.
 // The verdict stands as it was stored — it is marked, never hidden and
@@ -120,13 +124,13 @@ export default function ChatCallDrawer({
   runCompletedAt,
   reviewable = false,
 }) {
+  const { canEdit } = useSimulationAccess();
   const [shareOpen, setShareOpen] = useState(false);
+  const rootRef = useRef(null);
   useEffect(() => {
     if (shareOpen || traceOpen) return undefined;
     const onKeyDown = (e) => {
-      const tag = e.target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable)
-        return;
+      if (!takesArrowStep(e, rootRef.current)) return;
       if (e.key === "ArrowDown" && hasNext) {
         e.preventDefault();
         onNext?.();
@@ -341,7 +345,7 @@ export default function ChatCallDrawer({
     : 0;
 
   return (
-    <Stack sx={{ height: "100%" }}>
+    <Stack ref={rootRef} sx={{ height: "100%" }}>
       <Stack
         direction="row"
         alignItems="center"
@@ -408,19 +412,31 @@ export default function ChatCallDrawer({
           onChange={setAttempt}
         />
         <Box flex={1} />
-        <Tooltip arrow title="Share call">
-          <IconButton
-            size="small"
-            aria-label="Share call"
-            onClick={() => setShareOpen(true)}
-          >
-            <Iconify
-              icon="basil:share-outline"
-              width={14}
-              sx={{ color: "text.subtitle" }}
-            />
-          </IconButton>
-        </Tooltip>
+        {canEdit ? (
+          <Tooltip arrow title="Share call">
+            <IconButton
+              size="small"
+              aria-label="Share call"
+              onClick={() => setShareOpen(true)}
+            >
+              <Iconify
+                icon="basil:share-outline"
+                width={14}
+                sx={{ color: "text.subtitle" }}
+              />
+            </IconButton>
+          </Tooltip>
+        ) : (
+          <ViewerLock locked title={VIEWER_SHARE_LOCK}>
+            <IconButton size="small" aria-label="Share call" disabled>
+              <Iconify
+                icon="basil:share-outline"
+                width={14}
+                sx={{ color: "text.disabled" }}
+              />
+            </IconButton>
+          </ViewerLock>
+        )}
         <IconButton size="small" onClick={onClose} aria-label="Close">
           <Iconify
             icon="solar:close-linear"
@@ -854,7 +870,6 @@ export default function ChatCallDrawer({
                 emptyMessage="No evaluations ran on this call."
                 showSpanColumn={false}
                 showFixWithFalcon={false}
-                showAddEvals={false}
               />
             )}
             {side === "evals" && !attempt && (
@@ -872,7 +887,18 @@ export default function ChatCallDrawer({
               />
             )}
 
-            {side === "messages" && (
+            {side === "messages" &&
+              !turns.length &&
+              (isLoading || switching ? (
+                <TranscriptSkeleton />
+              ) : (
+                <Typography
+                  sx={{ p: 2, typography: "s2", color: "text.subtitle" }}
+                >
+                  No messages captured for this conversation.
+                </Typography>
+              ))}
+            {side === "messages" && turns.length > 0 && (
               <Box
                 component="pre"
                 sx={{
@@ -903,7 +929,7 @@ export default function ChatCallDrawer({
         </Stack>
       </Stack>
 
-      {shareOpen && (
+      {shareOpen && canEdit && (
         <ShareDialog
           open
           onClose={() => setShareOpen(false)}

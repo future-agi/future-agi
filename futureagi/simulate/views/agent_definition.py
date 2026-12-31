@@ -18,7 +18,6 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
-from common.utils.page_limits import enforce_page_size
 from model_hub.utils.workspace_scope import request_organization
 from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
@@ -71,6 +70,7 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    order_agent_queryset,
     public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
@@ -112,6 +112,10 @@ from simulate.services.provider_profile import (
     connect_document,
     profile_digest,
     reads_at_connect,
+)
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
 )
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -468,7 +472,6 @@ class AgentDefinitionView(APIView):
         Get paginated list of agent definitions for the user's organization.
         """
         try:
-            enforce_page_size(request.query_params.get("limit"))
             user_organization = request_organization(request)
 
             if not user_organization:
@@ -526,11 +529,15 @@ class AgentDefinitionView(APIView):
                         default=models.Value(1),
                         output_field=models.IntegerField(),
                     )
-                ).order_by("_pin_order", "-updated_at", "-created_at", "-id")
-            else:
-                agents = agents.order_by("-updated_at", "-created_at", "-id")
+                )
+            agents = order_agent_queryset(
+                agents,
+                validated.get("ordering"),
+                workspace=workspace,
+                first=("_pin_order",) if required_agent_id else (),
+            )
 
-            # The order is total (the last use, then creation, then id), so two
+            # The order is total (it ends in the last use, creation, then id), so two
             # requests at the same moment never repeat or drop a row. Paging is
             # by page number because clients ask for a page by number (the
             # agents grid sends ?page=N); an agent used between two page
@@ -600,7 +607,7 @@ class AgentDefinitionView(APIView):
             )
 
 
-class CreateAgentDefinitionView(APIView):
+class CreateAgentDefinitionView(CallersCreditUnitMixin, APIView):
     """
     API View to create a new agent definition.
     """
@@ -952,7 +959,7 @@ class CreateAgentDefinitionView(APIView):
         return agent, version
 
 
-class AgentDefinitionDetailView(APIView):
+class AgentDefinitionDetailView(CallersCreditUnitMixin, APIView):
     """
     API View to retrieve a specific agent definition with version history.
     """
@@ -1103,7 +1110,9 @@ class AgentRunsView(APIView):
         return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
-class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentDefinitionOperationsViewSet(
+    CallersCreditUnitMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentDefinitionResponseSerializer
@@ -1358,7 +1367,7 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return _provider_fetch_error_response(self._gm, e)
 
 
-class EditAgentDefinitionView(APIView):
+class EditAgentDefinitionView(CallersCreditUnitMixin, APIView):
     """
     API View to edit an existing agent definition.
     """
@@ -1377,6 +1386,7 @@ class EditAgentDefinitionView(APIView):
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @primary_required
     def put(self, request, agent_id, *args, **kwargs):

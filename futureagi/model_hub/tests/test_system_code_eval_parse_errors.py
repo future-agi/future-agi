@@ -1,4 +1,8 @@
-"""Unit tests verifying system code evals raise ValueError on unparseable inputs."""
+"""What the built-in code evals do with input they cannot parse.
+
+Graded text that cannot be parsed scores 0 with the reason: an error would stop
+an SDK batch at that item and drop the row from a CI/CD average. Settings that
+cannot be parsed raise."""
 
 from __future__ import annotations
 
@@ -21,17 +25,16 @@ def _load_eval_fn(name: str):
     return ns["evaluate"]
 
 
-def test_latency_check_raises_value_error_on_unparseable_input() -> None:
+def test_latency_check_scores_zero_on_unparseable_input() -> None:
     evaluate = _load_eval_fn("latency_check")
-    with pytest.raises(ValueError, match="Cannot parse latency value"):
-        evaluate(
-            input="",
-            output="https://example.com/not-a-number",
-            expected="",
-            context="",
-            text="https://example.com/not-a-number",
-            max_latency_ms=500,
-        )
+    assert evaluate(
+        input="",
+        output="https://example.com/not-a-number",
+        expected="",
+        context="",
+        text="https://example.com/not-a-number",
+        max_latency_ms=500,
+    ) == {"score": 0.0, "reason": "Cannot parse latency value"}
     assert evaluate("", "120", "", "", text="120", max_latency_ms=500)["score"] == 1.0
     assert evaluate("", "850", "", "", text="850", max_latency_ms=500)["score"] == 0.0
 
@@ -64,20 +67,23 @@ def test_audio_signal_metrics_raises_value_error_on_unparseable_thresholds() -> 
     )
 
 
-def test_fleiss_kappa_raises_value_error_on_unparseable_matrix() -> None:
+def test_fleiss_kappa_scores_zero_on_unparseable_matrix() -> None:
     evaluate = _load_eval_fn("fleiss_kappa")
-    with pytest.raises(ValueError, match="Cannot parse matrix"):
-        evaluate("", "{not valid json", "", "")
+    assert evaluate("", "{not valid json", "", "") == {
+        "score": 0.0,
+        "reason": "Cannot parse matrix",
+    }
 
 
-def test_code_complexity_raises_value_error_on_unparseable_code() -> None:
+def test_code_complexity_scores_zero_on_unparseable_code() -> None:
     evaluate = _load_eval_fn("code_complexity")
-    with pytest.raises(ValueError, match="Cannot parse code"):
-        evaluate("", "def broken(:\n", "", "")
+    broken = evaluate("", "def broken(:\n", "", "")
+    assert broken["score"] == 0.0
+    assert broken["reason"].startswith("Cannot parse: ")
     assert evaluate("", "def ok(x):\n    return x + 1\n", "", "")["score"] == 1.0
 
 
-def test_seed_system_evals_version_bumped_past_48() -> None:
+def test_seed_system_evals_version_bumped_past_50() -> None:
     seed_cmd_path = (
         Path(__file__).resolve().parents[1]
         / "management"
@@ -96,4 +102,5 @@ def test_seed_system_evals_version_bumped_past_48() -> None:
                     and isinstance(node.value.value, int)
                 ):
                     version = node.value.value
-    assert version is not None and version >= 49
+    # Installs seeded at 49 or 50 hold the code that raised on graded text.
+    assert version is not None and version >= 51

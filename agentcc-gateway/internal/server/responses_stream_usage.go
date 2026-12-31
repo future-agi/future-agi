@@ -73,7 +73,8 @@ func (o *responsesStreamOutput) event(ev streaming.Event) {
 		o.chars += ev.TextSize
 		return
 	}
-	o.Write(ev.Raw)
+	// The line that a cut left without its end is never read, so it is not kept.
+	o.Write(ev.Raw[:bytes.LastIndexByte(ev.Raw, '\n')+1])
 }
 
 // Write takes the next bytes of the relayed stream, which split lines

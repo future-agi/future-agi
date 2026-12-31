@@ -189,6 +189,7 @@ class SpanAttributeDetailResponseSerializer(serializers.Serializer):
     unique_values = serializers.IntegerField(required=False)
     types = SpanAttributeTypeSummarySerializer(many=True, required=False)
     top_values = SpanAttributeTopValueSerializer(many=True, required=False)
+    top_values_omitted = serializers.IntegerField(min_value=1, required=False)
     min = serializers.FloatField(required=False, allow_null=True)
     max = serializers.FloatField(required=False, allow_null=True)
     avg = serializers.FloatField(required=False, allow_null=True)

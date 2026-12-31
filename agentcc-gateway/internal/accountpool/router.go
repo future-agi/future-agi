@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sort"
 	"strings"
@@ -38,9 +39,9 @@ type SelectRequest struct {
 	// AccountID, when set, pins selection to that one account. It is applied
 	// after CanAccess, so a caller can never reach an account it cannot see.
 	AccountID string
-	// EstimatedTokens / EstimatedUSD are this request's pre-dispatch estimate (max output tokens plus
-	// counted prompt tokens, and its price). Select reserves them against the chosen account's caps
-	// atomically; an account whose reservation is refused is skipped like a capped one.
+	// EstimatedTokens / EstimatedUSD are an estimate that Select reserves against the chosen account's
+	// caps atomically; an account whose reservation is refused is skipped like a capped one. The
+	// gateway's requests leave both 0: a cap counts what finished calls used.
 	EstimatedTokens int64
 	EstimatedUSD    float64
 	// Peek only asks for an account that could take the request: nothing is
@@ -108,6 +109,7 @@ type Manager struct {
 	totalFailovers  atomic.Int64
 
 	createMu                  sync.Mutex
+	restoreMu                 sync.Mutex
 	maxAccountsPerWorkspace   int
 	maxAccountsGlobal         int
 	maxUnverifiedPerWorkspace int
@@ -469,6 +471,7 @@ type RehydrateAccountPayload struct {
 	AuthType      AuthType           `json:"auth_type"`
 	Scope         Scope              `json:"scope"`
 	Models        []string           `json:"models,omitempty"`
+	UserModels    []string           `json:"user_models,omitempty"` // the ones of Models a person chose
 	Paused        bool               `json:"paused"`
 	BaseURL       string             `json:"base_url,omitempty"`
 	OAuthProvider string             `json:"oauth_provider,omitempty"`
@@ -508,6 +511,42 @@ func (m *Manager) RehydratePolicy(workspaceID string, policy PoolPolicy) error {
 	return nil
 }
 
+// RestoreAccount puts back a shared account that the store has lost, under the ID it was
+// saved with (RehydrateAccount), for an organization Owner or Admin. An account the store
+// still holds stays as it is. A personal account is its owner's and is not restored here.
+func (m *Manager) RestoreAccount(caller Caller, ownerUserID string, req RehydrateAccountPayload) (*AccountView, error) {
+	if !caller.Valid() {
+		return nil, ErrUnauthenticated
+	}
+	if !caller.IsAdmin {
+		return nil, ErrForbidden
+	}
+	var err error
+	if req.Scope, err = NormalizeScope(req.Scope); err != nil {
+		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
+	}
+	if req.Scope != ScopeWorkspacePool {
+		return nil, ErrForbidden
+	}
+	if req.AuthType, err = NormalizeAuthType(req.AuthType); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(req.Credentials.APIKey) != "" {
+		return nil, ErrOAuthOnly
+	}
+	if req.Credentials.ActiveSecret() == "" {
+		return nil, fmt.Errorf("%w: oauth_access_token is required", ErrInvalidInput)
+	}
+	if err := m.RehydrateAccount(caller.WorkspaceID, ownerUserID, req); err != nil {
+		return nil, err
+	}
+	acct, ok := m.store.Get(strings.TrimSpace(req.ID))
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return m.toView(acct), nil
+}
+
 // RehydrateAccount restores a durable mirrored account from the control plane at
 // startup when the local/Redis pool store does not already hold it.
 func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req RehydrateAccountPayload) error {
@@ -516,12 +555,26 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 	if ws == "" || id == "" {
 		return ErrInvalidInput
 	}
-	if _, exists := m.store.Get(id); exists {
+	// One at a time, so that a second restore of the same account finds the first.
+	m.restoreMu.Lock()
+	defer m.restoreMu.Unlock()
+	if held, exists := m.store.Get(id); exists {
+		if held.WorkspaceID != ws {
+			return ErrForbidden
+		}
 		return nil
 	}
 	provider := strings.ToLower(strings.TrimSpace(req.Provider))
 	if provider == "" {
 		return ErrInvalidInput
+	}
+	if NormalizeOAuthProviderID(req.OAuthProvider) == "openai-codex" && req.Credentials.ChatGPTAccountID == "" {
+		// Codex calls name the ChatGPT account, which a sign-in saved without it
+		// still says in its token.
+		claims := ExtractOpenAICodexClaims("", req.Credentials.AccessToken)
+		if claims.ChatGPTAccountID != "" {
+			req.Credentials.ChatGPTAccountID, req.Credentials.PlanType, req.Credentials.Email = claims.ChatGPTAccountID, claims.PlanType, claims.Email
+		}
 	}
 	ct, err := m.vault.Encrypt(ws, id, req.Credentials)
 	if err != nil {
@@ -558,6 +611,7 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 			return err
 		}
 	}
+	userModels := sanitizeModels(req.UserModels)
 	now := m.now()
 	acct := &Account{
 		ID:             id,
@@ -568,6 +622,8 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		AuthType:       authType,
 		Scope:          scope,
 		Models:         sanitizeModels(req.Models),
+		UserModels:     userModels,
+		ExplicitModels: len(userModels) > 0,
 		Priority:       req.Priority,
 		Weight:         weight,
 		DailyTokenCap:  req.DailyTokenCap,
@@ -582,6 +638,10 @@ func (m *Manager) RehydrateAccount(workspaceID, ownerUserID string, req Rehydrat
 		TokenExpiresAt: req.Credentials.ExpiresAt,
 		CreatedAt:      now,
 		UpdatedAt:      now,
+
+		ChatGPTAccountID: req.Credentials.ChatGPTAccountID,
+		PlanType:         req.Credentials.PlanType,
+		Email:            req.Credentials.Email,
 	}
 	if err := m.store.Put(acct); err != nil {
 		return err
@@ -682,7 +742,7 @@ const (
 	HoldNotAllowed                   // only accounts of providers the key may not use
 	HoldReauth                       // needs a new sign-in
 	HoldCapped                       // at its own daily or monthly cap until ResetsAt
-	HoldResting                      // rate-limited, cooling down or full of calls in flight for Wait
+	HoldResting                      // rate-limited, cooling down or refused by Reserve for Wait
 )
 
 // AccountHold is what keeps an account from taking a request.
@@ -1317,8 +1377,8 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 	reservationID := ""
 	for {
 		chosen, stickyHit = m.pickCandidateWithAffinity(caller.WorkspaceID, caller.UserID, scopeKey, withoutModelRests(candidates), strategy, prefixHash, policy)
-		// reserve the request's estimate atomically before dispatch, so concurrent requests
-		// cannot all pass a cap check made on a stale snapshot. A refused account is skipped.
+		// Check the caps once more on the use that all replicas share, and reserve the request's
+		// estimate, if it has one, in the same step. A refused account is skipped.
 		id, ok := m.quota.Reserve(chosen.acct, req.EstimatedTokens, req.EstimatedUSD)
 		if ok {
 			reservationID = id
@@ -1390,7 +1450,20 @@ func (m *Manager) Select(ctx context.Context, caller Caller, req SelectRequest) 
 					return nil
 				})
 				m.quota.Release(reservationID)
-				return nil, err
+				// Another account may still serve. When none does, the caller is told as for
+				// any request without an eligible account (Hold), so its fallback policy
+				// applies to this first request too.
+				rest := maps.Clone(req.ExcludeIDs)
+				if rest == nil {
+					rest = make(map[string]bool, 1)
+				}
+				rest[acctID] = true
+				req.ExcludeIDs = rest
+				next, nextErr := m.Select(ctx, caller, req)
+				if errors.Is(nextErr, ErrNoEligibleAccount) {
+					return nil, fmt.Errorf("%w: %w", nextErr, err)
+				}
+				return next, nextErr
 			}
 		}
 	}
@@ -2506,7 +2579,7 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return codexFallbackModels(), true, fmt.Errorf("codex models returned HTTP %d", resp.StatusCode)
+			return codexFallbackModels(), true, fmt.Errorf("codex models returned %w", refusalOf(acct, "models", resp))
 		}
 		body, reqErr := answer.Read(ctx2, resp, maxModelsResponseBytes)
 		if reqErr != nil {
@@ -2633,7 +2706,7 @@ func (m *Manager) fetchLiveProviderModelsWithCreds(ctx context.Context, acct *Ac
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, false, fmt.Errorf("upstream /models returned HTTP %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("upstream /models returned %w", refusalOf(acct, "models", resp))
 	}
 	body, err := answer.Read(reqCtx, resp, maxModelsResponseBytes)
 	if err != nil {
@@ -3092,8 +3165,9 @@ func accountModelKey(a *Account, model string) string {
 			continue
 		}
 		// Match exact entry (including aggregator-qualified IDs like
-		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form.
-		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) {
+		// "anthropic/claude-sonnet-5.5" on openrouter) or provider-prefixed form,
+		// whichever of the two has the prefix ("openrouter/auto" asked as "auto").
+		if strings.EqualFold(m, model) || strings.EqualFold(a.Provider+"/"+m, model) || strings.EqualFold(m, a.Provider+"/"+model) {
 			found = m
 			break
 		}

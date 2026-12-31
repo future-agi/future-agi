@@ -22,7 +22,7 @@ from agentcc.mcp_personal_auth import IsIndividualPrincipal, is_individual_membe
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_vendor import AgentccMCPVendorBinding as Binding
 from agentcc.models.mcp_vendor import AgentccMCPVendorConnection as Connection
-from agentcc.permissions import is_gateway_admin
+from agentcc.permissions import RefusesSupportWritesMixin, is_gateway_admin
 from agentcc.serializers.contracts import AgentccEmptyRequestSerializer
 from agentcc.serializers.mcp_vendor import (
     VendorBindingDisabledResponse,
@@ -50,7 +50,7 @@ _VENDOR_ERRORS = {
 }
 
 
-class VendorView(APIView):
+class VendorView(RefusesSupportWritesMixin, APIView):
     """Base view enforcing opt-in feature flag, active org membership, and no-store headers."""
 
     permission_classes = [IsAuthenticated, IsIndividualPrincipal]

@@ -56,6 +56,15 @@ export function boundPerRequestCost(value) {
   return Number(n.toPrecision(2));
 }
 
+const averageDisplayValue = (value) => {
+  if (value == null || value === "") return value;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n === 0) return value;
+  const abs = Math.abs(n);
+  const places = abs < 1 ? Math.max(2, Math.ceil(-Math.log10(abs)) + 2) : 2;
+  return Number(n.toFixed(Math.min(20, places)));
+};
+
 // A row's cost over requests the gateway found no price for (stored at 0):
 // unknown when none had one, a floor when some had none.
 // An unknown sorts as missing, not as 0.
@@ -154,10 +163,10 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+        rowCost(averageDisplayValue(data.avg_cost_per_request), data, "average")
           .text,
       tooltipValueGetter: ({ data }) =>
-        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+        rowCost(averageDisplayValue(data.avg_cost_per_request), data, "average")
           .title,
     },
     {

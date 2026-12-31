@@ -57,8 +57,9 @@ func w2B1Tenants(mode string) *tenant.Store {
 	return s
 }
 
-// Exercise the actual queue and webhook encoder without sending any HTTP.
-// The emitter has no worker so its pre-enqueue snapshot is also inspectable.
+// w2B1Log runs the plugin and the webhook encoder without sending any HTTP, and
+// returns the record of the request log and its entry. The emitter has no
+// worker, so its queued record can be read: it has no body and no header.
 func w2B1Log(t *testing.T, rc *models.RequestContext, tenants *tenant.Store, global *privacy.Redactor) (TraceRecord, map[string]any) {
 	t.Helper()
 	cfg := config.RequestLoggingConfig{Enabled: true, IncludeBodies: true}
@@ -66,9 +67,11 @@ func w2B1Log(t *testing.T, rc *models.RequestContext, tenants *tenant.Store, glo
 	f := NewLogFlusher("http://127.0.0.1:1/never", "", time.Hour, 100)
 	p := &Plugin{cfg: cfg, tenantStore: tenants, redactor: global, emitter: e, flusher: f}
 	p.ProcessResponse(context.Background(), rc)
-	var traced TraceRecord
 	select {
-	case traced = <-e.ch:
+	case queued := <-e.ch:
+		if queued.RequestBody != nil || queued.ResponseBody != nil || queued.RequestBodyJSON != nil || queued.ResponseBodyJSON != nil || queued.RequestHeaders != nil {
+			t.Errorf("the queued trace record has a body or a header: %+v", queued)
+		}
 	default:
 		t.Fatal("no trace record enqueued")
 	}
@@ -76,6 +79,7 @@ func w2B1Log(t *testing.T, rc *models.RequestContext, tenants *tenant.Store, glo
 	if len(records) != 1 {
 		t.Fatalf("queued records = %d, want one", len(records))
 	}
+	record := records[0]
 	body, err := f.encodeLogs(records, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +90,7 @@ func w2B1Log(t *testing.T, rc *models.RequestContext, tenants *tenant.Store, glo
 	if err := json.Unmarshal(body, &batch); err != nil || len(batch.Logs) != 1 {
 		t.Fatalf("webhook payload = %s, error = %v", body, err)
 	}
-	return traced, batch.Logs[0]
+	return record, batch.Logs[0]
 }
 
 func TestW2B1FullPrivacyMasksNonChatBodies(t *testing.T) {
@@ -107,7 +111,7 @@ func TestW2B1FullPrivacyMasksNonChatBodies(t *testing.T) {
 				} else {
 					global = privacy.New(privacy.ModeFull, nil)
 				}
-				trace, entry := w2B1Log(t, rc, tenants, global)
+				record, entry := w2B1Log(t, rc, tenants, global)
 				for _, field := range []string{"request_body", "response_body"} {
 					body, ok := entry[field]
 					if !ok {
@@ -119,11 +123,11 @@ func TestW2B1FullPrivacyMasksNonChatBodies(t *testing.T) {
 						t.Errorf("%s exposes unmasked content: %s (error %v)", field, encoded, err)
 					}
 				}
-				queued, err := json.Marshal(trace)
-				if err != nil || bytes.Contains(queued, []byte(w2B1Marker)) {
-					t.Errorf("trace queue contains unmasked body: %s (error %v)", queued, err)
+				buffered, err := json.Marshal(record)
+				if err != nil || bytes.Contains(buffered, []byte(w2B1Marker)) {
+					t.Errorf("the record of the request log contains an unmasked body: %s (error %v)", buffered, err)
 				}
-				if entry["content_mode"] != "full" || entry["model"] != rc.Model || trace.Metadata["privacy_redacted"] != "true" {
+				if entry["content_mode"] != "full" || entry["model"] != rc.Model || record.Metadata["privacy_redacted"] != "true" {
 					t.Errorf("redaction lost request metadata: %v", entry)
 				}
 				afterReq, afterResp := payloads.ForEndpoint(rc)

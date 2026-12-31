@@ -132,6 +132,11 @@ def _answer(exc, context) -> Response | None:
             (value for kind, value in _DRF_CODES if isinstance(exc, kind)),
             "OMEGA_HUB_INVALID",
         )
+        if (
+            isinstance(exc, drf.PermissionDenied)
+            and exc.get_codes() == "support_session"
+        ):
+            code = "support_session"
         detail = str(exc.detail) if isinstance(exc.detail, str) else None
         headers = {}
         wait = getattr(exc, "wait", None)

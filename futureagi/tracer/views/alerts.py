@@ -4,11 +4,12 @@ from typing import Any
 
 from django.db import transaction
 from rest_framework import serializers
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.email_fields import IDNAEmailField
@@ -309,6 +310,12 @@ class AlertDeletedResponseSerializer(serializers.Serializer):
 class AlertView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     @validated_request(
         query_serializer=AlertListQuerySerializer,
         responses={200: AlertListResponseSerializer},
@@ -408,6 +415,12 @@ class AlertOptionsView(APIView):
 class AlertDetailView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     def _get_metric(self, alert_id, organization, workspace):
         monitor = _metric_queryset(organization, workspace).filter(pk=alert_id).first()
         if monitor is None:
@@ -489,6 +502,12 @@ class ErrorFeedAlertTestRateThrottle(UserRateThrottle):
 class ErrorFeedAlertTestView(APIView):
     permission_classes = [IsAuthenticated]
     throttle_classes = [ErrorFeedAlertTestRateThrottle]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @validated_request(
         AlertTestRequestSerializer,

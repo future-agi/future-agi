@@ -145,6 +145,20 @@ def get_usable_input_names(version_ids: list) -> set[str]:
     return shown
 
 
+def get_required_input_names(version_ids: list) -> set[str]:
+    """
+    Get the exposed input names of the given versions that need a value: at
+    least one port of that name is required and has no default.
+    """
+    return {
+        port.display_name
+        for port in _exposed_ports(version_ids)
+        if port.direction == PortDirection.INPUT
+        and port.required
+        and port.default_value is None
+    }
+
+
 def get_global_variable_names_for_versions(version_ids: list) -> dict:
     """Get global variable names (exposed input port display_names) per version.
 

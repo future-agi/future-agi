@@ -47,7 +47,10 @@ def _install_trace_stubs(monkeypatch, trace, rows, evidence_rows):
     sent: list[str] = []
 
     class Reader(_trace_reader(rows, rows, [])):
-        def list_by_trace(self, trace_id, *, include_heavy=True, project_id=None):
+        def list_by_trace(self, trace_id, *, project_id=None, limit=None):
+            return rows[:limit]
+
+        def scalar_metrics_by_trace_ids(self, trace_ids, *, project_id=None):
             return rows
 
     def fake_completion(*args, **kwargs):
@@ -262,6 +265,55 @@ def test_explore_trace_legacy_withholds_on_resource_mark(tool_context, monkeypat
     assert "kept input" in sent[0]
     assert "kept output" in sent[0]
     assert "kept goal" in sent[0]
+
+
+def test_explore_trace_legacy_withholds_on_a_mark_of_a_span_past_the_read_limit(
+    tool_context, monkeypatch
+):
+    """Only the first spans of a large trace are read. A mark on one that is
+    not read still withholds the recordings of those that are, in an
+    organization with no simulation run too."""
+    monkeypatch.setattr(
+        "ai_tools.tools.tracing.explore_trace.EXPLORE_TRACE_MAX_SPANS", 1
+    )
+    trace = make_trace(tool_context)
+    resources = json.dumps({"fi.simulation.origin": "simulation"})
+    metadata = json.dumps({"tool_result": RECORDING_URL})
+    first, marked = (
+        replace(
+            ch_span(
+                str(trace.id),
+                str(trace.project_id),
+                {},
+                metadata,
+                start=SPAN_START + timedelta(seconds=index),
+            ),
+            name=name,
+            status=span_status,
+            input=f"{name} input {RECORDING_URL}",
+            resource_attrs=span_resources,
+        )
+        for index, (name, span_status, span_resources) in enumerate(
+            [("first", "OK", ""), ("marked", "ERROR", resources)]
+        )
+    )
+    sent = _install_trace_stubs(
+        monkeypatch,
+        trace,
+        [first, marked],
+        [({}, metadata), ({}, metadata, resources)],
+    )
+
+    result = _run(trace, tool_context)
+
+    assert not result.is_error, result.content
+    assert result.data["total_spans"] == 2
+    assert "Only the first 1 of 2 spans" in result.content
+    assert f"1 of the spans left out failed (ids: `{marked.id}`)" in result.content
+    assert len(sent) == 1
+    assert "first input" in sent[0]
+    assert "marked input" not in sent[0]
+    assert_no_recording(sent[0])
 
 
 @pytest.mark.parametrize("failure", ["evidence", "lookup"])

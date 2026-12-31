@@ -31,7 +31,11 @@ from agentcc.mcp_personal_auth import (
     PersonalConnectionAuthentication,
 )
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
+from agentcc.permissions import (
+    IsOrgGatewayAdmin,
+    RefusesSupportWritesMixin,
+    may_change_gateway,
+)
 from agentcc.serializers.connector_managed_page import (
     ConnectorManagedPageResponseSerializer,
 )
@@ -40,14 +44,14 @@ from agentcc.serializers.connector_quick_connect import (
     ConnectorQuickConnectResponseSerializer,
 )
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
+from agentcc.services import connector_catalog as _catalog_service
 from agentcc.services import connector_managed_page as managed_page_service
 from agentcc.services import connector_quick_connect as quick_connect_service
+from agentcc.services import connector_tool_router as _tool_router
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services import managed_connector_catalog as managed_catalog
 from agentcc.services import managed_tool_pricing
-from agentcc.services.config_push import (
-    OrgConfigRejected,
-)
+from agentcc.services.config_push import OrgConfigRejected
 from agentcc.services.connector_catalog_filter import (
     enrich_app_one_click,
     filter_app_providers,
@@ -61,12 +65,29 @@ from agentcc.services.connector_oauth_readiness import (
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.mcp_server_health import reported_health
+from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE
+from agentcc.services.routing_key_rules import with_rejection_param
+from agentcc.views.mcp_probe import MCPProbeOrgThrottle
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.utils.credential_encryption import log_credential_write_refused
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
+_DEFAULT_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
+)
+_DEFAULT_GZ_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
+_GATEWAY_FALLBACK_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "agentcc-gateway"
+    / "catalog"
+    / "connectors"
+    / "dist"
+    / "catalog.json.gz"
+)
 _CACHE_LOCK = threading.Lock()
 _CACHED_KEY: (
     tuple[
@@ -109,6 +130,19 @@ def _rest_runtime_configured() -> bool | None:
     if explicit in {"1", "true", "yes", "on"}:
         return True
     return None
+
+
+def _bundle_path() -> Path:
+    override = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
+    if override:
+        return Path(override)
+    if _DEFAULT_BUNDLE_PATH.exists():
+        return _DEFAULT_BUNDLE_PATH
+    if _DEFAULT_GZ_BUNDLE_PATH.exists():
+        return _DEFAULT_GZ_BUNDLE_PATH
+    if _GATEWAY_FALLBACK_BUNDLE_PATH.exists():
+        return _GATEWAY_FALLBACK_BUNDLE_PATH
+    return _DEFAULT_BUNDLE_PATH
 
 
 def _read_bundle_json(path: Path) -> dict[str, Any]:
@@ -255,7 +289,7 @@ def _load_catalog_bundle() -> dict[str, Any]:
             return _CACHED_BUNDLE
 
     try:
-        raw = _read_bundle_json(path)
+        raw = _catalog_service.read_bundle_json(path)
     except (OSError, ValueError, TypeError):
         return {
             "version": "",
@@ -413,6 +447,20 @@ def _sign_in_servers(
     return result
 
 
+def _credential_mode(cfg: dict[str, Any]) -> str:
+    """How a saved server signs in: its credential's mode, ``shared`` for a key
+    saved in the entry itself, else ``none``."""
+    credential = cfg.get("credential")
+    mode = cfg.get("credential_mode") or (
+        credential.get("mode") if isinstance(credential, dict) else None
+    )
+    if mode:
+        return str(mode).strip()
+    auth = cfg.get("auth")
+    has_key = isinstance(auth, dict) and bool(auth.get("token") or auth.get("key"))
+    return "shared" if has_key else "none"
+
+
 def _org_catalog_servers_by_app(
     organization,
     apps_by_id: dict[str, dict[str, Any]] | None = None,
@@ -429,6 +477,7 @@ def _org_catalog_servers_by_app(
     """
     try:
         config_row = (
+            # The org's one config: the caller's workspace must not hide it.
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=organization, is_active=True, deleted=False
             )
@@ -486,7 +535,7 @@ def _org_catalog_servers_by_app(
             "server_id": server_key,
             "catalog_ref": catalog_ref,
             "provider": prov_ref or str(cfg.get("provider") or ""),
-            "credential_mode": str(cfg.get("credential_mode") or ""),
+            "credential_mode": _credential_mode(cfg),
             # The approval preview needs this: the gateway trusts a tool's
             # readOnlyHint only on a server marked trusted_annotations.
             "trusted_annotations": _server_trusts_annotations(cfg),
@@ -540,6 +589,77 @@ def _connected_app_ids(
         ):
             connected.add(app_id)
     return connected
+
+
+def _server_cards(
+    organization, user, apps_by_id: dict[str, dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """Per app, its servers: what the gateway reports of each, and what is
+    saved for it. A server whose key the push does not send is not connected,
+    whatever the gateway last reported."""
+    by_app = _org_catalog_servers_by_app(organization, apps_by_id, user)
+    if not by_app:
+        return by_app
+    saved = _catalog_service.saved_servers(organization, user)
+    return {
+        app_id: [
+            {
+                **card,
+                **saved[card["server_id"]],
+                "connected": bool(
+                    saved[card["server_id"]]["connected"]
+                    and card["reachable"] is not False
+                    and card["enabled"]
+                ),
+            }
+            if card["server_id"] in saved
+            else card
+            for card in cards
+        ]
+        for app_id, cards in by_app.items()
+    }
+
+
+def _with_connect_facts(organization, apps: list[dict[str, Any]]) -> list[dict]:
+    """``apps`` with how the org connects each: its providers' ``credential``,
+    URL variables, account modes and tools.
+
+    A catalogue record declares a key (``auth``); only the service's plan says
+    what this deployment can take and store. A provider without a plan gets no
+    ``credential``, so the console does not offer it."""
+    slots = managed_catalog.active_managed_vault_slots()
+    shown = []
+    for app in apps:
+        try:
+            card = _catalog_service.connect_card(
+                organization,
+                app["id"],
+                app.get("servers") or [],
+                active_vault_slots=slots,
+            )
+        except _catalog_service.CatalogUnavailable:
+            return apps
+        shown.append(app if card is None else _merged_card(app, card))
+    return shown
+
+
+def _merged_card(app: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
+    planned = {provider["id"]: provider for provider in card["providers"]}
+    held = "coming_soon" in (app.get("status"), card.get("status"))
+    default = app.get("default_provider")
+    return {
+        **app,
+        **card,
+        "providers": [
+            {**provider, **planned.get(provider.get("id"), {})}
+            for provider in app.get("providers") or []
+        ],
+        "default_provider": None
+        if held
+        else default
+        if default in planned
+        else card["default_provider"],
+    }
 
 
 class ConnectorCatalogQuerySerializer(serializers.Serializer):
@@ -629,7 +749,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             if isinstance(bundle.get("enriched_by_id"), dict)
             else {app["id"]: app for app in source_apps}
         )
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
+        servers_by_app = _server_cards(org, request.user, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
@@ -725,7 +845,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                 ),
                 "total_pages": paged["total_pages"],
                 "current_page": paged["page"],
-                "results": page_results,
+                "results": _with_connect_facts(org, page_results),
                 "catalog": {
                     "version": bundle["version"],
                     "sha256": bundle["sha256"],
@@ -751,7 +871,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         app, chain = resolve_app_alias(app_id, apps_by_id)
         if app is None or is_sunset_app(app):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
+        servers_by_app = _server_cards(org, request.user, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         runtime_flag = _rest_runtime_configured()
         enriched_by_id = bundle.get("enriched_by_id")
@@ -781,6 +901,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
                 else {}
             ),
         }
+        result = _with_connect_facts(org, [result])[0]
         if chain:
             result["resolved_from"] = app_id
         return self.gm.success_response(result)
@@ -1315,16 +1436,11 @@ _ADD_ERRORS = dict.fromkeys(
 
 
 # --- Connector catalog parity views (part-values, connection-scope, router, parity-summary) ---
-from agentcc.services import connector_catalog as _catalog_service  # noqa: E402
 from agentcc.services import (  # noqa: E402
     connector_k2,
     connector_tool_listing,
     microsoft_connect_gate,
 )
-from agentcc.services import connector_tool_router as _tool_router  # noqa: E402
-from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE  # noqa: E402
-from agentcc.services.routing_key_rules import with_rejection_param  # noqa: E402
-from agentcc.views.mcp_probe import MCPProbeOrgThrottle  # noqa: E402
 
 _PARITY_STATUS = (
     (_catalog_service.CatalogUnavailable, 503),
@@ -1344,7 +1460,18 @@ _PARITY_ERRORS = {
 }
 
 
-class _CatalogParityView(APIView):
+def _catalog_refusal(gm, error):
+    """The catalogue service's refusal, or the config writer's, as a response."""
+    if isinstance(error, OrgConfigRejected):
+        return with_rejection_param(gm.bad_request(error), error)
+    status_code = next(code for kind, code in _PARITY_STATUS if isinstance(error, kind))
+    return with_rejection_param(
+        gm.custom_error_response(status_code, str(error), code=error.code),
+        error,
+    )
+
+
+class _CatalogParityView(RefusesSupportWritesMixin, APIView):
     """Reads need a login in the org; writes an org gateway admin."""
 
     permission_classes = [IsAuthenticated]
@@ -1354,19 +1481,11 @@ class _CatalogParityView(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method in self.write_methods:
-            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
+            permissions.append(IsOrgGatewayAdmin())
         return permissions
 
     def _refused(self, error):
-        if isinstance(error, OrgConfigRejected):
-            return with_rejection_param(self._gm.bad_request(error), error)
-        status_code = next(
-            code for kind, code in _PARITY_STATUS if isinstance(error, kind)
-        )
-        return with_rejection_param(
-            self._gm.custom_error_response(status_code, str(error), code=error.code),
-            error,
-        )
+        return _catalog_refusal(self._gm, error)
 
     def _no_org(self):
         return self._gm.bad_request("Organization context is required")
@@ -1449,9 +1568,6 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
     (``connector_catalog.add_connector``). An add lists the provider's tools
     through the gateway's probe, so it spends the probe's budget too."""
 
-    def get_permissions(self):
-        return [*super().get_permissions(), RefusesSupportSession()]
-
     def get_throttles(self):
         throttles = super().get_throttles()
         if self.request.method == "POST":
@@ -1530,6 +1646,8 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
             return self.gm.bad_request(
                 log_credential_write_refused(e, endpoint="connector_add")
             )
+        # Where the platform's own key is kept is not the organization's to know.
+        result.pop("platform_key_source", None)
         result["app_id"] = canonical_app_id
         result["managed_by_platform"] = managed
         result["billing_mode"] = "managed" if managed else "byok"
@@ -1546,14 +1664,24 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
             return err
 
         bundle = _load_catalog_bundle()
-        raw_app, _chain = resolve_app_alias(
-            app_id, {app["id"]: app for app in bundle["apps"]}
-        )
+        apps_by_id = {app["id"]: app for app in bundle["apps"]}
+        raw_app, _chain = resolve_app_alias(app_id, apps_by_id)
         canonical_app_id = str(raw_app["id"]) if raw_app is not None else app_id
+        # A server added under a retired id is listed on this app's card too.
+        retired_ids = [
+            app["id"]
+            for app in bundle["apps"]
+            if is_sunset_app(app)
+            and (resolve_app_alias(app["id"], apps_by_id)[0] or {}).get("id")
+            == canonical_app_id
+        ]
         try:
             try:
                 result = _catalog_service.remove_connector(
-                    org, canonical_app_id, actor=request.user
+                    org,
+                    canonical_app_id,
+                    actor=request.user,
+                    retired_ids=retired_ids,
                 )
             except _catalog_service.ConnectorNotFound:
                 if canonical_app_id == app_id:

@@ -53,6 +53,9 @@ export const COMPARE_COPY = {
   loading: "Comparing runs…",
   error: "Couldn't compare these runs",
   errorBody: "Go back to the runs and pick other finished runs.",
+  // The comparison on screen is from before a run was taken up again.
+  waitingForRun: (ordinal?: number | null) =>
+    `${ordinal ? `Run ${ordinal}` : "One of these runs"} is being graded again. These are its earlier results; they update when it finishes.`,
   refused: (ordinal?: number | null) =>
     ordinal ? `Run ${ordinal} can't be compared` : "A run can't be compared",
   removeRefused: (ordinal?: number | null) =>

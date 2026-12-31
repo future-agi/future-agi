@@ -116,6 +116,7 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
+  defaultExperimentEvalName,
   mergeCodeFunctionParamsSchema,
   splitCodeEvaluateParams,
   getSourceModeVariables,
@@ -366,12 +367,11 @@ const EvalPickerConfigFull = ({
     onClose,
     requireInputs,
     defaultContextOptions,
+    hasEarlierResults,
+    existingEvals,
+    takenEvalNames,
   } = useEvalPickerContext();
   const bindingEdit = isEditMode && CREATE_VERSION_EDIT_HOSTS.has(source);
-  // "pick", "default only" or none (versionPickHosts.js).
-  const versionChoice = versionChoiceFor(source, {
-    editingBinding: bindingEdit,
-  });
   const normalizedEvalData = useMemo(
     () => normalizeEvalPickerEval(evalData),
     [evalData],
@@ -391,6 +391,14 @@ const EvalPickerConfigFull = ({
     () => normalizeEvalPickerEval(fullEval),
     [fullEval],
   );
+  const isComposite =
+    (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
+    "composite";
+  // "pick", "default only" or none (versionPickHosts.js).
+  const versionChoice = versionChoiceFor(source, {
+    editingBinding: bindingEdit,
+    isComposite,
+  });
   const {
     data: versionsData,
     isLoading: versionsLoading,
@@ -455,7 +463,21 @@ const EvalPickerConfigFull = ({
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
-  const [evalName, setEvalName] = useState("");
+  const [enteredName, setEvalName] = useState("");
+  // The name is part of what makes two runs' scores comparable, so an eval
+  // added to an experiment starts with the name the experiment wizard gives
+  // it, until the user types another.
+  const namedLikeWizard = source === "experiment" && !isEditMode;
+  const [nameEdited, setNameEdited] = useState(false);
+  const evalName =
+    namedLikeWizard && !nameEdited && fullEval
+      ? defaultExperimentEvalName(
+          fullEval.name ||
+            normalizedEvalData?.name ||
+            getEvalBaseName(fullEval),
+          [...takenEvalNames, ...existingEvals.map((e) => e?.name)],
+        )
+      : enteredName;
   // Instance note on UserEvalMetric.config.description. Only dataset bindings
   // have this field; other hosts keep their config free of a blank key.
   const showInstanceDescription = source === "dataset";
@@ -682,9 +704,6 @@ const EvalPickerConfigFull = ({
     evalType === "code" &&
     !!functionTypeId &&
     functionTypeId !== "CustomCodeEval";
-  const isComposite =
-    (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
-    "composite";
   // What gets saved: a host default never reaches an eval that cannot read it.
   const sentContextOptions = useMemo(
     () =>
@@ -1296,7 +1315,15 @@ const EvalPickerConfigFull = ({
         : Object.keys(config.tools || {}).filter((key) => config.tools[key]),
     );
     setKnowledgeBaseIds(config.knowledge_bases || []);
-    setContextOptions(bindingContextOptions(config.data_injection));
+    // A version saved without a context choice reads the task's own row, as the
+    // evaluator does on a task before a version is chosen.
+    const taskContext =
+      source === "task" && config.data_injection == null
+        ? contextOptionsForRowType(sourceRowType)
+        : null;
+    setContextOptions(
+      taskContext || bindingContextOptions(config.data_injection),
+    );
     setErrorLocalizerEnabled(
       isEditMode
         ? bindingErrorLocalizerOf(evalData, config.error_localizer_enabled)
@@ -1345,6 +1372,8 @@ const EvalPickerConfigFull = ({
     defaultVersion,
     runsDefaultVersion,
     hydrateCompositeWeights,
+    source,
+    sourceRowType,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -1641,10 +1670,12 @@ const EvalPickerConfigFull = ({
       // "is_good_summary_dataset_14_may_2026_15_42". The source slug ties
       // the name to where the eval was created (dataset / experiment /
       // workbench / …); the timestamp avoids collisions on the backend
-      // uniqueness check for same-source same-day repeats.
+      // uniqueness check for same-source same-day repeats, which can refuse a
+      // name the picker cannot see (a dataset eval removed with its column
+      // kept). An experiment add is named above instead.
       if (isEditMode || source === "composite") {
         setEvalName(evalData?.name || fullEval.name || "");
-      } else {
+      } else if (!namedLikeWizard) {
         const baseName =
           fullEval.name ||
           normalizedEvalData?.name ||
@@ -2808,6 +2839,24 @@ const EvalPickerConfigFull = ({
                     data-testid="eval-picker-pin-status"
                   />
                 </CustomTooltip>
+                {/* Results carry the choice they were made with, so another
+                    choice replaces them, even one that names the version that
+                    already runs. */}
+                {hasEarlierResults &&
+                  isEditMode &&
+                  versionSelectionChanged &&
+                  (selectedVersionId || null) !==
+                    (storedPinReference || null) && (
+                    <Typography
+                      role="status"
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ maxWidth: 280 }}
+                    >
+                      Results this evaluation already has are evaluated again
+                      with this choice, and billed again.
+                    </Typography>
+                  )}
               </Box>
             );
           })()}
@@ -2851,11 +2900,15 @@ const EvalPickerConfigFull = ({
           disabled={nameLocked}
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
-            const raw = e.target.value
-              .toLowerCase()
-              .replace(/\s+/g, "-")
-              .replace(/[^a-z0-9_-]/g, "");
+            // An experiment's eval names are free text ("Task completion").
+            const raw = namedLikeWizard
+              ? e.target.value
+              : e.target.value
+                  .toLowerCase()
+                  .replace(/\s+/g, "-")
+                  .replace(/[^a-z0-9_-]/g, "");
             setEvalName(raw);
+            setNameEdited(true);
             setIsDirty(true);
           }}
           error={!nameLocked && evalName.length >= 51}
@@ -2864,7 +2917,9 @@ const EvalPickerConfigFull = ({
               ? undefined
               : evalName.length >= 51
                 ? "Name can't be longer than 50 characters"
-                : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
+                : namedLikeWizard
+                  ? `${evalName.length}/50`
+                  : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
           FormHelperTextProps={{ sx: { fontSize: "11px", mt: 0.25, mx: 0 } }}
           sx={{ "& .MuiInputBase-root": { fontSize: "11px", height: 32 } }}
@@ -3568,6 +3623,8 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     decisionTest={decisionTest}
                     templateId={templateId}
+                    evalType={evalType}
+                    isSystemEval={isSystemEval}
                     // shared-edit(F68): include structured jury inputs in dataset mappings.
                     variables={datasetModeVariables}
                     model={evalType === "code" ? "" : model}
@@ -3683,6 +3740,8 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     decisionTest={decisionTest}
                     templateId={templateId}
+                    evalType={evalType}
+                    isSystemEval={isSystemEval}
                     variables={variables}
                     model={evalType === "code" ? "" : model}
                     codeParams={sendableCodeParams}

@@ -379,7 +379,7 @@ const PdfPreviewDrawer = () => {
                 width: "20px",
               }}
               alt="document icon"
-              src={getFileIcon(type, "pdf")}
+              src={getFileIcon(type?.toLowerCase())}
             />
             <Typography
               variant="m3"

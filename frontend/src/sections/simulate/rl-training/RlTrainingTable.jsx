@@ -23,14 +23,16 @@ import {
 import Iconify from "src/components/iconify";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 import { RouterLink } from "src/routes/components";
+import { paths } from "src/routes/paths";
 import { fDateTime } from "src/utils/format-time";
+import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
+import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import RlHeldOutCell from "src/sections/simulate/environments/workspace/rl/RlHeldOutCell";
 import {
   RlPickCell,
   RlRunStatus,
 } from "src/sections/simulate/environments/workspace/rl/RlRunsTable";
 import { neutralCheckboxSx } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
-import { TextLink } from "src/sections/simulate/environments/workspace/rl/RlTrainingGuide";
 import {
   NUM_SX,
   RL_RUNS_COPY,
@@ -60,6 +62,7 @@ import {
 } from "./runPicks";
 
 const COLS = RL_TRAINING_COLUMNS.length + 2;
+const VIEWER_SETUP_LOCK = "You don't have permission to set up RL training.";
 const [RUN_COLUMN, TRAINS_ON_COLUMN] = RL_TRAINING_COLUMNS;
 const CHECKBOX_WIDTH = 24;
 const MENU_BUTTON_WIDTH = 24;
@@ -167,7 +170,7 @@ Head.propTypes = {
   onSort: PropTypes.func,
 };
 
-function GroupRow({ group, open, onToggle, onSetup }) {
+function GroupRow({ group, open, onToggle, onSetup, canEdit = true }) {
   const {
     environmentId,
     suiteReleaseId,
@@ -178,12 +181,20 @@ function GroupRow({ group, open, onToggle, onSetup }) {
   } = group;
   const href = isReady
     ? readyPath(suiteReleaseId)
-    : groupPath(environmentId, runs.length > 0);
+    : canEdit || runs.length > 0
+      ? groupPath(environmentId, runs.length > 0)
+      : paths.dashboard.simulate.environments.workspaceTab(
+          environmentId,
+          "overview",
+        );
   return (
     <TableRow
       data-testid={`rl-group-${environmentId}`}
       aria-expanded={open}
-      onClick={onToggle}
+      onClick={(event) => {
+        if (event.target.closest("[data-rl-setup-slot]")) return;
+        onToggle();
+      }}
       sx={{ cursor: "pointer", "&:hover td": { bgcolor: "action.hover" } }}
     >
       <TableCell colSpan={COLS}>
@@ -258,17 +269,37 @@ function GroupRow({ group, open, onToggle, onSetup }) {
               {RL_TRAINING_COPY.readyBadge}
             </Box>
           )}
-          <Box sx={{ display: "flex", pl: 2, "&&": { ml: "auto" } }}>
-            <TextLink
-              label={RL_TRAINING_COPY.setupOn(environmentName)}
-              onClick={(event) => {
-                event.stopPropagation();
-                onSetup(group);
-              }}
-              sx={{ typography: "s3", color: "text.secondary" }}
-            >
-              {RL_TRAINING_COPY.setup}
-            </TextLink>
+          <Box
+            data-rl-setup-slot=""
+            sx={{ display: "flex", pl: 2, "&&": { ml: "auto" } }}
+          >
+            <ViewerLock locked={!canEdit} title={VIEWER_SETUP_LOCK}>
+              <Box
+                component="button"
+                type="button"
+                disabled={!canEdit}
+                aria-label={RL_TRAINING_COPY.setupOn(environmentName)}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (!canEdit) return;
+                  onSetup(group);
+                }}
+                sx={{
+                  border: 0,
+                  p: 0,
+                  background: "none",
+                  cursor: canEdit ? "pointer" : "not-allowed",
+                  font: "inherit",
+                  typography: "s3",
+                  fontWeight: "fontWeightMedium",
+                  color: canEdit ? "text.secondary" : "text.disabled",
+                  textDecoration: "underline",
+                  flexShrink: 0,
+                }}
+              >
+                {RL_TRAINING_COPY.setup}
+              </Box>
+            </ViewerLock>
           </Box>
         </Stack>
       </TableCell>
@@ -280,13 +311,22 @@ GroupRow.propTypes = {
   open: PropTypes.bool.isRequired,
   onToggle: PropTypes.func.isRequired,
   onSetup: PropTypes.func.isRequired,
+  canEdit: PropTypes.bool,
 };
 
 // The row a group without runs keeps: its active lock. Refs and the rest go to the row,
 // for the fold's Fade.
-const NextStepRow = forwardRef(function NextStepRow({ group, ...fade }, ref) {
+const NextStepRow = forwardRef(function NextStepRow(
+  { group, canEdit = true, ...fade },
+  ref,
+) {
   const navigate = useNavigate();
-  const path = groupPath(group.environmentId, false);
+  const path = canEdit
+    ? groupPath(group.environmentId, false)
+    : paths.dashboard.simulate.environments.workspaceTab(
+        group.environmentId,
+        "overview",
+      );
   const lead = RL_TRAINING_COPY.noRuns(lockText(group.lock));
   return (
     <TableRow
@@ -313,7 +353,10 @@ const NextStepRow = forwardRef(function NextStepRow({ group, ...fade }, ref) {
     </TableRow>
   );
 });
-NextStepRow.propTypes = { group: PropTypes.object.isRequired };
+NextStepRow.propTypes = {
+  group: PropTypes.object.isRequired,
+  canEdit: PropTypes.bool,
+};
 
 function Score({ score }) {
   if (!score || score.rate == null) return DASH;
@@ -526,6 +569,7 @@ export default function RlTrainingTable({
   groups,
   paged = false,
   managed = false,
+  canEdit: canEditProp,
   selection,
   onPick,
   sort,
@@ -533,6 +577,8 @@ export default function RlTrainingTable({
   onSetup,
   onDelete,
 }) {
+  const { canEdit: defaultCanEdit } = useSimulationAccess();
+  const canEdit = canEditProp ?? defaultCanEdit;
   const [menu, setMenu] = useState({ open: false });
   const openMenu = (run, group, anchorEl) =>
     setMenu({ open: true, run, group, anchorEl });
@@ -588,9 +634,14 @@ export default function RlTrainingTable({
                   open={open}
                   onToggle={() => toggle(group.environmentId)}
                   onSetup={onSetup}
+                  canEdit={canEdit}
                 />
                 {group.runs.length === 0
-                  ? fade(open, "next", <NextStepRow group={group} />)
+                  ? fade(
+                      open,
+                      "next",
+                      <NextStepRow group={group} canEdit={canEdit} />,
+                    )
                   : group.runs.map((run) =>
                       fade(
                         open,
@@ -624,6 +675,7 @@ RlTrainingTable.propTypes = {
   // The pager's top line stands in for the last row's.
   paged: PropTypes.bool,
   managed: PropTypes.bool,
+  canEdit: PropTypes.bool,
   onDelete: PropTypes.func,
   selection: PropTypes.shape({
     all: PropTypes.bool.isRequired,
