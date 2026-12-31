@@ -3485,11 +3485,13 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             # if missing_eval_configs:
             #     return self._gm.bad_request(f"Following evaluation configs do not exist: {', '.join(missing_eval_configs)}")
 
-            executions = PromptVersion.objects.filter(
-                original_template=template,
-                original_template__organization=org,
-                template_version__in=version_to_run,
-                deleted=False,
+            executions = list(
+                PromptVersion.objects.filter(
+                    original_template=template,
+                    original_template__organization=org,
+                    template_version__in=version_to_run,
+                    deleted=False,
+                )
             )
             if run_index is not None:
                 # A row that a version does not have would stay "Running" for ever.
