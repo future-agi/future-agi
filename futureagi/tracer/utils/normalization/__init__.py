@@ -36,7 +36,7 @@ def uses_content_presence(attributes: dict[str, Any]) -> bool:
 def requires_immutable_admission(attributes: dict[str, Any]) -> bool:
     return any(key in attributes for key in CONTRACT["reserved_admission_keys"]) or (
         "fi.usage.contribution" in attributes
-        and attributes["fi.usage.contribution"] != "none"
+        and attributes["fi.usage.contribution"] not in ("none", "additive")
     )
 
 
