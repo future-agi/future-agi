@@ -4,18 +4,21 @@ from typing import Any, Dict, List, Optional, Callable, Union
 
 import litellm
 
+# Optional: importing this package must work without the `prompt-opt` extra.
 try:
-    import gepa.optimize_anything as oa
-    from gepa.optimize_anything import (
-        optimize_anything,
-        GEPAConfig,
-        EngineConfig,
-        ReflectionConfig,
-    )
+    import gepa.optimize_anything as _oa
 except ImportError:
-    raise ImportError(
-        "To use GEPAOptimizer, please install the 'gepa' library (>=0.1.1) with: pip install 'gepa>=0.1.1'"
-    )
+    oa: Any = None
+    optimize_anything: Any = None
+    GEPAConfig: Any = None
+    EngineConfig: Any = None
+    ReflectionConfig: Any = None
+else:
+    oa = _oa
+    optimize_anything = _oa.optimize_anything
+    GEPAConfig = _oa.GEPAConfig
+    EngineConfig = _oa.EngineConfig
+    ReflectionConfig = _oa.ReflectionConfig
 
 from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
@@ -29,7 +32,7 @@ from ..utils.template_variables import (
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from simulate.utils.llm import litellm_credential_kwargs
-from tfc.utils.optimiser_errors import error_log_fields
+from tfc.utils.optimiser_errors import error_log_fields, missing_prompt_opt_error
 
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
 
@@ -47,6 +50,12 @@ class GEPAOptimizer(BaseOptimizer):
       3. Logs the eval reason as Actionable Side Information (ASI) so GEPA's
          reflection LM sees *why* the candidate failed, not just that it did.
     """
+
+    @staticmethod
+    def ensure_dependencies() -> None:
+        """Raise an ImportError naming `gepa` when it is not installed."""
+        if oa is None:
+            raise missing_prompt_opt_error("gepa")
 
     def __init__(self, reflection_model: str, generator_model: str = "gpt-4o-mini"):
         self.reflection_model = reflection_model
@@ -138,6 +147,7 @@ class GEPAOptimizer(BaseOptimizer):
         task_description: str = "",
         **kwargs: Any,
     ) -> OptimizationResult:
+        self.ensure_dependencies()
         opt_start = time.time()
         logger.info("--- Starting GEPA Prompt Optimization (optimize_anything) ---")
 
