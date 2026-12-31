@@ -166,6 +166,18 @@ describe("w5-c leaderboards: definitions and copy", () => {
     expect(leftOutText({ not_finished: 3 }, "Tone")).toBe(
       "3 not finished yet, left out",
     );
+    // Failed and stopped runs have their own counts, never "not finished".
+    expect(
+      leftOutText({ no_value: 0, not_finished: 0, failed: 2 }, "Tone"),
+    ).toBe("2 failed, left out");
+    expect(
+      leftOutText(
+        { no_value: 1, not_finished: 3, failed: 2, stopped: 1 },
+        "Tone",
+      ),
+    ).toBe(
+      "1 matching run with no Tone value, listed unranked · 3 not finished yet, left out · 2 failed, left out · 1 stopped, left out",
+    );
     expect(boardCountsText({ rows: 1, datasets: 2 })).toBe(
       "1 run · 2 datasets",
     );
