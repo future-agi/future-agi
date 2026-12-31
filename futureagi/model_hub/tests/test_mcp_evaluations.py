@@ -358,6 +358,9 @@ def test_agent_run_with_an_unreadable_trace_is_not_billed(
     run_eval_func.assert_not_called()
 
 
+NOT_FOR_LLM = "cannot read a whole span"
+
+
 @pytest.mark.parametrize("eval_type", ["agent", "llm"])
 @pytest.mark.parametrize(
     ("instructions", "flags", "mapping", "reason"),
@@ -379,6 +382,8 @@ def test_agent_run_with_an_unreadable_trace_is_not_billed(
 def test_agent_run_without_what_the_judge_reads_is_not_billed(
     agent, auth_client, run_eval_func, eval_type, instructions, flags, mapping, reason
 ):
+    if eval_type == "llm" and not reason.startswith("'"):
+        reason = NOT_FOR_LLM
     made = agent(
         "create_eval_template",
         {
@@ -400,6 +405,74 @@ def test_agent_run_without_what_the_judge_reads_is_not_billed(
     response = auth_client.post(PLAYGROUND, arguments, format="json")
     assert response.status_code == 200
     run_eval_func.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("eval_type", "criteria", "messages", "reason"),
+    [
+        ("CustomPromptEvaluator", "Pass if {{span}} is polite.", [], NOT_FOR_LLM),
+        ("CustomPromptEvaluator", "Pass if {{ trace.input }} is.", [], NOT_FOR_LLM),
+        (
+            "CustomPromptEvaluator",
+            "Pass if it is polite.",
+            [{"role": "user", "content": "Read {{span}}"}],
+            NOT_FOR_LLM,
+        ),
+        ("AgentEvaluator", "Pass if {{row}} is polite.", [], "cannot supply"),
+        ("AgentEvaluator", "Pass if {{call.transcript}} is.", [], "cannot supply"),
+        ("AgentEvaluator", "Pass if {{span}} is polite.", [], None),
+    ],
+)
+def test_a_span_id_does_not_stand_in_for_what_the_judge_cannot_read(
+    agent, organization, workspace, run_eval_func, eval_type, criteria, messages, reason
+):
+    template = saved_evaluation(
+        "polite-judge",
+        organization=organization,
+        workspace=workspace,
+        criteria=criteria,
+        config={
+            "eval_type_id": eval_type,
+            "required_keys": [],
+            "rule_prompt": criteria,
+            "messages": messages,
+        },
+    )
+    project = Project.no_workspace_objects.create(
+        name="bot",
+        model_type="GenerativeLLM",
+        trace_type="observe",
+        metadata={},
+        organization=organization,
+        workspace=workspace,
+    )
+    trace = Trace.objects.create(project=project, name="chat")
+    now = timezone.now()
+    span = ObservationSpan.objects.create(
+        id=uuid.uuid4().hex[:16],
+        project=project,
+        trace=trace,
+        name="answer",
+        observation_type="llm",
+        start_time=now - timedelta(seconds=2),
+        end_time=now,
+        input="Hello",
+        output="Good day",
+        status="OK",
+    )
+    arguments = {"template_id": str(template.id), "span_id": span.id}
+    try:
+        seed_ch_spans([span])
+        if reason is None:
+            agent(RUN_SAVED, arguments)
+            run_eval_func.assert_called_once()
+        else:
+            with pytest.raises(APIExecutionError, match=reason) as refused:
+                agent(RUN_SAVED, arguments)
+            assert refused.value.status_code == 400
+            run_eval_func.assert_not_called()
+    finally:
+        truncate_ch_spans()
 
 
 def test_agent_run_reads_a_trace_of_its_own_workspace_only(

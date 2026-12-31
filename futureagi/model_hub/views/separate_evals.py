@@ -9115,6 +9115,24 @@ def _playground_requested_contexts(
     return wanted
 
 
+def _roots_in_the_text(template, roots) -> set[str]:
+    """Which ``{{root}}`` or ``{{root.field}}`` the instructions of a judge name."""
+    import re
+
+    config = getattr(template, "config", None)
+    if not isinstance(config, dict):
+        config = {}
+    text = json.dumps(
+        [
+            config.get("rule_prompt"),
+            getattr(template, "criteria", None),
+            config.get("messages"),
+        ],
+        default=str,
+    )
+    return set(re.findall(rf"\{{\{{\s*({'|'.join(roots)})(?:\.\w+)*\s*\}}\}}", text))
+
+
 def _clean_ch_id(value) -> str | None:
     text = str(value or "").strip()
     if text in ("", "None", "NULL", "00000000-0000-0000-0000-000000000000"):
@@ -9873,6 +9891,25 @@ class EvalPlayGroundAPIView(APIView):
             _wanted_contexts = _playground_requested_contexts(
                 eval_template, runtime_config
             )
+
+            if for_agent and not mapping:
+                # These would reach the model as an empty text, and the run would
+                # be billed all the same.
+                judge = (eval_template.config or {}).get("eval_type_id")
+                if judge == "CustomPromptEvaluator" and _roots_in_the_text(
+                    eval_template, ("span", "trace", "session", "call", "row")
+                ):
+                    return self._gm.bad_request(
+                        "An llm evaluation cannot read a whole span, trace or session. "
+                        "Create it with eval_type agent, or use {{variables}} and send "
+                        "them in mapping. Nothing was run."
+                    )
+                absent = sorted(_roots_in_the_text(eval_template, ("call", "row")))
+                if judge == "AgentEvaluator" and absent:
+                    return self._gm.bad_request(
+                        f"This evaluation reads a whole {' or '.join(absent)}. "
+                        "This tool cannot supply that. Nothing was run."
+                    )
 
             # Validate + coerce function params (matches Dataset / Experiments
             # paths). Without this, FE-sent blank strings flow straight into
