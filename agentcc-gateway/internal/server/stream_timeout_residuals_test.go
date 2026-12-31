@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -21,6 +20,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/providers/admission"
 	"github.com/futureagi/agentcc-gateway/internal/providers/anthropic"
+	"github.com/futureagi/agentcc-gateway/internal/providers/openai"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -35,19 +35,12 @@ type timedServerFrame struct {
 	raw   string
 }
 
-var warmStreamingUsherOnce sync.Once
-
-// warmStreamingUsher starts the process-wide streaming usher goroutine outside
-// any synctest bubble and lets it settle to idle before entering a bubble.
-func warmStreamingUsher() {
-	warmStreamingUsherOnce.Do(func() {
-		warm := streaming.NewFlusher(httptest.NewRecorder(), streaming.Stream{})
-		warm.Sent(1)
-		warm.Sent(1)
-		warm.Rest()
-		warm.End()
-	})
-	time.Sleep(time.Millisecond)
+// disableStreamingUsherForSynctest disables the process-wide streaming usher
+// goroutine for the duration of t so synctest bubbles never hand bubbled
+// channels to an outside-bubble usher goroutine.
+func disableStreamingUsherForSynctest(t *testing.T) {
+	t.Helper()
+	t.Cleanup(streaming.DisableLineForTest())
 }
 
 func newSynctestAnthropicHandlers(
@@ -83,7 +76,7 @@ func newSynctestAnthropicHandlers(
 	t.Cleanup(func() { _ = registry.Close() })
 	registry.RegisterProvider("anthropic", p, []string{"claude-sonnet-5-5"})
 
-	warmStreamingUsher()
+	disableStreamingUsherForSynctest(t)
 
 	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil))
 	return NewHandlers(registry, pipeline.NewEngine(), 1<<20, defaultTimeout, maxTimeout,
@@ -443,7 +436,7 @@ func newSynctestAnthropicFallbackHandlers(
 	registry.RegisterProvider("anthropic-primary", p1, []string{primaryModel})
 	registry.RegisterProvider("anthropic-fallback", p2, []string{fallbackModel})
 
-	warmStreamingUsher()
+	disableStreamingUsherForSynctest(t)
 
 	cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
 	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), cbReg)
@@ -902,7 +895,7 @@ func newSynctestAnthropicMultiAttemptHandlers(
 		ap.Through(tr.rt, admission.New(tr.id, 10, time.Second))
 	}
 
-	warmStreamingUsher()
+	disableStreamingUsherForSynctest(t)
 
 	cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
 	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), cbReg)
@@ -1053,11 +1046,7 @@ func TestAnthropicThinkingStallEqualLimitsFailsOver(t *testing.T) {
 		t.Cleanup(func() { _ = registry.Close() })
 		registry.RegisterProvider("anthropic-retry", p, []string{model})
 
-		warm := streaming.NewFlusher(httptest.NewRecorder(), streaming.Stream{})
-		warm.Sent(1)
-		warm.Sent(1)
-		warm.Rest()
-		warm.End()
+		disableStreamingUsherForSynctest(t)
 
 		tenantStore := tenant.NewStore()
 		tenantStore.Set("org-retry", &tenant.OrgConfig{
@@ -1310,84 +1299,515 @@ func TestAnthropicThinkingEqualLimitsEdgeGuards(t *testing.T) {
 	})
 
 	t.Run("AnthropicMessages routed stream equal-limits failover", func(t *testing.T) {
-		const (
-			shortLimit      = 100 * time.Millisecond
-			shortClient     = 500 * time.Millisecond
-			shortCeiling    = 5 * time.Second
-			shortThinkStart = 30 * time.Millisecond
-		)
-		shortStall := []timedServerFrame{
-			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stall\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
-			{shortThinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
-		}
 		var primaryCalls, fallbackCalls atomic.Int32
-		h := newSynctestAnthropicFallbackHandlers(t, shortClient, shortClient, shortLimit, shortCeiling,
-			map[string]time.Duration{"claude-sonnet-5-5": shortLimit},
+		h := newSynctestAnthropicFallbackHandlers(t, clientLimit, clientLimit, limit, ceiling,
+			map[string]time.Duration{"claude-sonnet-5-5": limit},
 			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				primaryCalls.Add(1)
-				return anthropicPipeResponse(r, 0, shortStall, true)
+				return anthropicPipeResponse(r, 0, stallFrames, true)
 			}),
 			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				fallbackCalls.Add(1)
 				return anthropicPipeResponse(r, 0, answerFrames("claude-haiku-5-5", "messages fallback ok"), false)
 			}),
 		)
-		began := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), shortCeiling)
-		defer cancel()
-		body := `{"model":"claude-sonnet-5-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"think"}]}`
-		req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(body)).WithContext(ctx)
-		w := httptest.NewRecorder()
-		h.AnthropicMessages(w, req)
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "messages fallback ok") {
-			t.Fatalf("status=%d elapsed=%v body=%s; want 200 with messages fallback ok", w.Code, time.Since(began), w.Body.String())
-		}
-		if took := time.Since(began); took < shortThinkStart+shortLimit || took >= shortClient {
-			t.Errorf("elapsed=%v, want in [%v, %v)", took, shortThinkStart+shortLimit, shortClient)
-		}
-		if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
-			t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
-		}
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.AnthropicMessages(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "messages fallback ok") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with messages fallback ok", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + limit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
 	})
 
 	t.Run("CreateResponse canonical stream equal-limits failover", func(t *testing.T) {
-		const (
-			shortLimit      = 100 * time.Millisecond
-			shortClient     = 500 * time.Millisecond
-			shortCeiling    = 5 * time.Second
-			shortThinkStart = 30 * time.Millisecond
-		)
-		shortStall := []timedServerFrame{
-			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_stall\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
-			{shortThinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
-		}
 		var primaryCalls, fallbackCalls atomic.Int32
-		h := newSynctestAnthropicFallbackHandlers(t, shortClient, shortClient, shortLimit, shortCeiling,
-			map[string]time.Duration{"claude-sonnet-5-5": shortLimit},
+		h := newSynctestAnthropicFallbackHandlers(t, clientLimit, clientLimit, limit, ceiling,
+			map[string]time.Duration{"claude-sonnet-5-5": limit},
 			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				primaryCalls.Add(1)
-				return anthropicPipeResponse(r, 0, shortStall, true)
+				return anthropicPipeResponse(r, 0, stallFrames, true)
 			}),
 			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
 				fallbackCalls.Add(1)
 				return anthropicPipeResponse(r, 0, answerFrames("claude-haiku-5-5", "responses fallback ok"), false)
 			}),
 		)
-		began := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), shortCeiling)
-		defer cancel()
-		body := `{"model":"claude-sonnet-5-5","stream":true,"input":"think"}`
-		req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(body)).WithContext(ctx)
-		w := httptest.NewRecorder()
-		h.CreateResponse(w, req)
-		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "responses fallback ok") {
-			t.Fatalf("status=%d elapsed=%v body=%s; want 200 with responses fallback ok", w.Code, time.Since(began), w.Body.String())
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"input":"think"}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "responses fallback ok") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with responses fallback ok", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + limit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
+	})
+}
+
+func newSynctestNativeResponsesHandlers(
+	t *testing.T,
+	clientTimeout, defaultTimeout, maxTimeout time.Duration,
+	modelTimeouts map[string]time.Duration,
+	enableFailover bool,
+	targetRTs []struct {
+		id string
+		rt http.RoundTripper
+	},
+) *Handlers {
+	t.Helper()
+	const model = "gpt-5.6"
+	cfg := routingFixtureConfig()
+	cfg.Server.DefaultRequestTimeout = defaultTimeout
+	cfg.Server.MaxRequestTimeout = maxTimeout
+	cfg.Routing.ModelTimeouts = modelTimeouts
+	cfg.Routing.DefaultStrategy = "least-latency"
+	targets := make([]config.RoutingTargetConfig, 0, len(targetRTs))
+	for i, tr := range targetRTs {
+		cfg.Providers[tr.id] = config.ProviderConfig{
+			BaseURL:        "https://" + tr.id + ".openai.test",
+			APIKey:         "test-key-" + tr.id,
+			APIFormat:      "openai",
+			Models:         []string{model},
+			DefaultTimeout: clientTimeout,
+			MaxConcurrent:  10,
 		}
-		if took := time.Since(began); took < shortThinkStart+shortLimit || took >= shortClient {
-			t.Errorf("elapsed=%v, want in [%v, %v)", took, shortThinkStart+shortLimit, shortClient)
+		targets = append(targets, config.RoutingTargetConfig{Provider: tr.id, Priority: i + 1})
+	}
+	cfg.Routing.Targets = map[string][]config.RoutingTargetConfig{model: targets}
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("providers.NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+
+	for _, tr := range targetRTs {
+		p, ok := registry.GetProvider(tr.id)
+		if !ok {
+			t.Fatalf("provider %s not found in registry", tr.id)
 		}
-		if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
-			t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+		op, ok := p.(*openai.Provider)
+		if !ok {
+			t.Fatalf("provider %s has type %T, want *openai.Provider", tr.id, p)
 		}
+		op.Through(tr.rt, admission.New(tr.id, 10, time.Second))
+	}
+
+	disableStreamingUsherForSynctest(t)
+
+	cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
+	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), cbReg)
+	var fo *routing.Failover
+	if enableFailover {
+		fo = routing.NewFailover(config.FailoverConfig{
+			Enabled:       true,
+			MaxAttempts:   len(targetRTs),
+			OnTimeout:     true,
+			OnStatusCodes: []int{502, 503, 504},
+		}, registry.Router(), nil, cbReg)
+	}
+	return NewHandlers(registry, pipeline.NewEngine(), 1<<20, defaultTimeout, maxTimeout,
+		fo, nil, nil, hm, modelTimeouts, nil, nil, nil, config.StreamingGuardrailConfig{}, testModelDBPtr(), nil, nil, nil)
+}
+
+func nativeResponsesSSEResponse(req *http.Request, frames []timedServerFrame, holdOpen bool) (*http.Response, error) {
+	return anthropicPipeResponse(req, 0, frames, holdOpen)
+}
+
+func TestNativeResponsesStreamFailover(t *testing.T) {
+	const model = "gpt-5.6"
+	okFrames := func(text string) []timedServerFrame {
+		return []timedServerFrame{
+			{0, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_ok\",\"status\":\"in_progress\",\"model\":\"" + model + "\"}}\n\n"},
+			{0, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"" + text + "\"}\n\n"},
+			{0, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_ok\",\"status\":\"completed\",\"model\":\"" + model + "\",\"usage\":{\"input_tokens\":5,\"output_tokens\":3,\"total_tokens\":8}}}\n\n"},
+		}
+	}
+	hangHeadersRT := func(counter *atomic.Int32) http.RoundTripper {
+		return stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			counter.Add(1)
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+	}
+
+	t.Run("multi-target failover when model_timeouts exceeds provider client timeout", func(t *testing.T) {
+		const (
+			clientLimit = time.Minute
+			modelLimit  = 2 * time.Minute
+			ceiling     = 5 * time.Minute
+		)
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, clientLimit, ceiling,
+			map[string]time.Duration{model: modelLimit}, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: hangHeadersRT(&p1Calls)},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, okFrames("native responses failover ok"), false)
+				})},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "native responses failover ok") {
+				t.Fatalf("status=%d elapsed=%v p1=%d p2=%d body=%s; want 200 from failover target 2",
+					w.Code, time.Since(began), p1Calls.Load(), p2Calls.Load(), w.Body.String())
+			}
+			if took := time.Since(began); took != modelLimit {
+				t.Errorf("elapsed=%v, want %v (attempt 1 times out at model_timeouts)", took, modelLimit)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+
+	t.Run("multi-target failover when model_timeouts is shorter than provider client timeout", func(t *testing.T) {
+		const (
+			clientLimit = 2 * time.Minute
+			modelLimit  = 30 * time.Second
+			ceiling     = 5 * time.Minute
+		)
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, clientLimit, ceiling,
+			map[string]time.Duration{model: modelLimit}, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: hangHeadersRT(&p1Calls)},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, okFrames("short model timeout failover ok"), false)
+				})},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "short model timeout failover ok") {
+				t.Fatalf("status=%d elapsed=%v p1=%d p2=%d body=%s; want 200", w.Code, time.Since(began), p1Calls.Load(), p2Calls.Load(), w.Body.String())
+			}
+			if took := time.Since(began); took != modelLimit {
+				t.Errorf("elapsed=%v, want %v (attempt 1 must not exceed shorter model_timeouts)", took, modelLimit)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+
+	t.Run("multi-target failover without model_timeouts bounds at defaultTimeout", func(t *testing.T) {
+		const (
+			clientLimit  = 2 * time.Minute
+			defaultLimit = time.Minute
+			ceiling      = 5 * time.Minute
+		)
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, defaultLimit, ceiling,
+			nil, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: hangHeadersRT(&p1Calls)},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, okFrames("default timeout failover ok"), false)
+				})},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "default timeout failover ok") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200", w.Code, time.Since(began), w.Body.String())
+			}
+			if took := time.Since(began); took != defaultLimit {
+				t.Errorf("elapsed=%v, want %v", took, defaultLimit)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+
+	t.Run("multi-target failover without model_timeouts preserves shorter provider client timeout", func(t *testing.T) {
+		const (
+			clientLimit  = time.Minute
+			defaultLimit = 2 * time.Minute
+			ceiling      = 5 * time.Minute
+		)
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, defaultLimit, ceiling,
+			nil, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: hangHeadersRT(&p1Calls)},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, okFrames("client timeout preserved ok"), false)
+				})},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "client timeout preserved ok") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200", w.Code, time.Since(began), w.Body.String())
+			}
+			if took := time.Since(began); took != clientLimit {
+				t.Errorf("elapsed=%v, want %v (shorter client.Timeout must stay intact without ExplicitTimeout)", took, clientLimit)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+
+	t.Run("committed multi-target stream restores mid-stream silence timeout to serving timeout", func(t *testing.T) {
+		const (
+			clientLimit  = 2 * time.Minute
+			defaultLimit = time.Minute
+			ceiling      = 5 * time.Minute
+		)
+		midStall := []timedServerFrame{
+			{0, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_mid\",\"status\":\"in_progress\",\"model\":\"" + model + "\"}}\n\n"},
+			{0, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"first delta\"}\n\n"},
+		}
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, defaultLimit, ceiling,
+			nil, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return nativeResponsesSSEResponse(r, midStall, true)
+				})},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return nativeResponsesSSEResponse(r, okFrames("unused"), false)
+				})},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if !strings.Contains(w.Body.String(), "first delta") || !strings.Contains(w.Body.String(), "gateway_timeout") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want first delta followed by gateway_timeout", w.Code, time.Since(began), w.Body.String())
+			}
+			if took := time.Since(began); took != defaultLimit {
+				t.Errorf("elapsed=%v, want %v (restored defaultTimeout, not max_request_timeout or clientLimit)", took, defaultLimit)
+			}
+		})
+	})
+
+	t.Run("single-shot native responses is not widened past model_timeouts", func(t *testing.T) {
+		const (
+			clientLimit = time.Minute
+			modelLimit  = 2 * time.Minute
+			ceiling     = 5 * time.Minute
+		)
+		var calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, clientLimit, ceiling,
+			map[string]time.Duration{model: modelLimit}, false,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: hangHeadersRT(&calls)},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusGatewayTimeout {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 504", w.Code, time.Since(began), w.Body.String())
+			}
+			if took := time.Since(began); took != modelLimit {
+				t.Errorf("elapsed=%v, want %v (single-shot must not widen to max_request_timeout)", took, modelLimit)
+			}
+			if calls.Load() != 1 {
+				t.Errorf("calls=%d, want 1", calls.Load())
+			}
+		})
+	})
+
+	t.Run("caller x-agentcc-timeout strictly caps multi-target native responses", func(t *testing.T) {
+		const (
+			clientLimit = time.Minute
+			modelLimit  = 2 * time.Minute
+			ceiling     = 5 * time.Minute
+		)
+		var p1Calls, p2Calls atomic.Int32
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, clientLimit, ceiling,
+			map[string]time.Duration{model: modelLimit}, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: hangHeadersRT(&p1Calls)},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, okFrames("unexpected"), false)
+				})},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			req.Header.Set("x-agentcc-timeout", "45s")
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusGatewayTimeout {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 504 at caller header", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := 45 * time.Second; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 0 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 0", p1Calls.Load(), p2Calls.Load())
+			}
+		})
+	})
+
+	t.Run("committed native responses stream actively delivering events past servingTimeout completes within ceiling", func(t *testing.T) {
+		const (
+			clientLimit = time.Minute
+			modelLimit  = 2 * time.Minute
+			ceiling     = 5 * time.Minute
+		)
+		longFrames := []timedServerFrame{
+			{0, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_long\",\"status\":\"in_progress\",\"model\":\"" + model + "\"}}\n\n"},
+			{50 * time.Second, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"part1 \"}\n\n"},
+			{50 * time.Second, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"part2 \"}\n\n"},
+			{50 * time.Second, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"part3\"}\n\n"},
+			{10 * time.Second, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_long\",\"status\":\"completed\",\"model\":\"" + model + "\",\"usage\":{\"input_tokens\":5,\"output_tokens\":6,\"total_tokens\":11}}}\n\n"},
+		}
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, clientLimit, ceiling,
+			map[string]time.Duration{model: modelLimit}, true,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return nativeResponsesSSEResponse(r, longFrames, false)
+				})},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return nativeResponsesSSEResponse(r, okFrames("unused"), false)
+				})},
+			})
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"long"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "part3") || !strings.Contains(w.Body.String(), "response.completed") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 completed stream", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := 160 * time.Second; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+		})
+	})
+
+	t.Run("PerAttemptTimeout triggers failover without truncating target 2 mid-stream idle limit", func(t *testing.T) {
+		const (
+			clientLimit       = time.Minute
+			modelLimit        = 2 * time.Minute
+			perAttemptTimeout = 40 * time.Second
+			ceiling           = 5 * time.Minute
+		)
+		var p1Calls, p2Calls atomic.Int32
+		slowGapFrames := []timedServerFrame{
+			{0, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_pa\",\"status\":\"in_progress\",\"model\":\"" + model + "\"}}\n\n"},
+			{60 * time.Second, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"survived past perAttempt\"}\n\n"},
+			{0, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_pa\",\"status\":\"completed\",\"model\":\"" + model + "\",\"usage\":{\"input_tokens\":5,\"output_tokens\":4,\"total_tokens\":9}}}\n\n"},
+		}
+		h := newSynctestNativeResponsesHandlers(t, clientLimit, clientLimit, ceiling,
+			map[string]time.Duration{model: modelLimit}, false,
+			[]struct {
+				id string
+				rt http.RoundTripper
+			}{
+				{id: "openai-1", rt: hangHeadersRT(&p1Calls)},
+				{id: "openai-2", rt: stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					p2Calls.Add(1)
+					return nativeResponsesSSEResponse(r, slowGapFrames, false)
+				})},
+			})
+		cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
+		h.failover.Store(routing.NewFailover(config.FailoverConfig{
+			Enabled:           true,
+			MaxAttempts:       2,
+			PerAttemptTimeout: perAttemptTimeout,
+			OnTimeout:         true,
+			OnStatusCodes:     []int{502, 503, 504},
+		}, h.registry.Router(), nil, cbReg))
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+			defer cancel()
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewBufferString(`{"model":"gpt-5.6","stream":true,"input":"hi"}`)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.CreateResponse(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "survived past perAttempt") {
+				t.Fatalf("status=%d elapsed=%v p1=%d p2=%d body=%s; want 200", w.Code, time.Since(began), p1Calls.Load(), p2Calls.Load(), w.Body.String())
+			}
+			if want := perAttemptTimeout + 60*time.Second; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if p1Calls.Load() != 1 || p2Calls.Load() != 1 {
+				t.Errorf("calls p1=%d p2=%d, want 1 and 1", p1Calls.Load(), p2Calls.Load())
+			}
+		})
 	})
 }

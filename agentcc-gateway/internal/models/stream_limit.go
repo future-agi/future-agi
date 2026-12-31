@@ -93,6 +93,8 @@ type streamLimit struct {
 	read         bool          // the stream's reader reports its waits
 	resting      bool          // the timer is off: nothing waits for the provider
 	paused       int           // streams that the gateway lets wait now (StreamPaused)
+	pauseSince   time.Time     // start of the active pause interval (reset when until is reset while paused)
+	timerDirty   bool          // timeout changed while paused; timer must be re-armed on resume
 	cut          bool          // the time of the call ended while its stream waited so
 	goOn         func() time.Duration
 }
@@ -217,9 +219,15 @@ func (l *streamLimit) timeIsUp() bool {
 
 // moveOnLocked gives the provider the whole timeout again.
 func (l *streamLimit) moveOnLocked() {
-	l.until = time.Now().Add(l.timeout)
+	now := time.Now()
+	l.until = now.Add(l.timeout)
+	if l.paused > 0 {
+		l.pauseSince = now
+		return
+	}
 	if l.resting && l.err == nil {
 		l.resting = false
+		l.timerDirty = false
 		l.timer.Reset(l.timeout)
 	}
 }
@@ -331,9 +339,16 @@ func StreamSetTimeout(ctx context.Context, d time.Duration) {
 	if l.err != nil {
 		return
 	}
+	now := time.Now()
 	l.timeout = d
-	l.until = time.Now().Add(d)
-	if !l.resting && l.paused == 0 {
+	l.until = now.Add(d)
+	if l.paused > 0 {
+		l.pauseSince = now
+		l.timerDirty = true
+		return
+	}
+	if !l.resting {
+		l.timerDirty = false
 		l.timer.Reset(d)
 	}
 }
@@ -412,22 +427,36 @@ func StreamPaused(ctx context.Context) (goOn func()) {
 	from := time.Now()
 	for l := streamLimitOf(ctx); l != nil; l = l.outer {
 		l.mu.Lock()
+		if l.paused == 0 {
+			l.pauseSince = from
+		}
 		l.paused++
 		l.mu.Unlock()
 	}
+	var once sync.Once
 	return func() {
-		cut := ctx.Err() == context.DeadlineExceeded
-		for l := streamLimitOf(ctx); l != nil; l = l.outer {
-			l.mu.Lock()
-			l.paused--
-			l.cut = cut
-			l.until = l.until.Add(time.Since(from))
-			if l.resting && l.err == nil {
-				l.resting = false
-				l.timer.Reset(time.Until(l.until))
+		once.Do(func() {
+			now := time.Now()
+			cut := ctx.Err() == context.DeadlineExceeded
+			for l := streamLimitOf(ctx); l != nil; l = l.outer {
+				l.mu.Lock()
+				if l.paused > 0 {
+					l.paused--
+				}
+				l.cut = cut
+				if l.paused == 0 {
+					if added := now.Sub(l.pauseSince); added > 0 {
+						l.until = l.until.Add(added)
+					}
+					if l.err == nil && (l.resting || l.timerDirty) {
+						l.resting = false
+						l.timerDirty = false
+						l.timer.Reset(max(0, l.until.Sub(now)))
+					}
+				}
+				l.mu.Unlock()
 			}
-			l.mu.Unlock()
-		}
+		})
 	}
 }
 

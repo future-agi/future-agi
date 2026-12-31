@@ -554,3 +554,109 @@ func TestStreamLimitTimeoutAndSetTimeout(t *testing.T) {
 		}
 	})
 }
+
+func TestStreamSetTimeoutWhilePaused(t *testing.T) {
+	t.Run("tightening while paused before timer fires bounds post-resume hang", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hard, cancelHard := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancelHard()
+			ctx, cancel := WithStreamLimit(hard, 5*time.Minute)
+			defer cancel()
+
+			StreamStarted(ctx)
+			StreamWait(ctx)
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+
+			resume := StreamPaused(ctx)
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+
+			StreamSetTimeout(ctx, 30*time.Second)
+			if got := StreamLimitTimeout(ctx); got != 30*time.Second {
+				t.Fatalf("StreamLimitTimeout = %v, want 30s", got)
+			}
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+			if ctx.Err() != nil {
+				t.Fatalf("ctx ended while paused: %v", ctx.Err())
+			}
+
+			resume()
+			time.Sleep(29 * time.Second)
+			synctest.Wait()
+			if ctx.Err() != nil {
+				t.Fatalf("ctx ended before restored 30s limit after resume: %v", ctx.Err())
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if ctx.Err() != context.DeadlineExceeded {
+				t.Fatalf("ctx.Err() = %v, want DeadlineExceeded 30s after resume (not stuck at 5m)", ctx.Err())
+			}
+		})
+	})
+
+	t.Run("tightening while paused after timer rested bounds post-resume hang", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hard, cancelHard := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancelHard()
+			ctx, cancel := WithStreamLimit(hard, time.Minute)
+			defer cancel()
+
+			StreamStarted(ctx)
+			StreamWait(ctx)
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+
+			resume := StreamPaused(ctx)
+			// Let original 1m timer fire while paused so l.resting becomes true.
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if ctx.Err() != nil {
+				t.Fatalf("ctx ended while paused: %v", ctx.Err())
+			}
+
+			StreamSetTimeout(ctx, 30*time.Second)
+			time.Sleep(15 * time.Second)
+			synctest.Wait()
+
+			resume()
+			time.Sleep(29 * time.Second)
+			synctest.Wait()
+			if ctx.Err() != nil {
+				t.Fatalf("ctx ended before restored 30s limit after resume: %v", ctx.Err())
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if ctx.Err() != context.DeadlineExceeded {
+				t.Fatalf("ctx.Err() = %v, want DeadlineExceeded 30s after resume", ctx.Err())
+			}
+		})
+	})
+
+	t.Run("tightening while running with longer timer remaining cuts hang at new timeout", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hard, cancelHard := context.WithTimeout(context.Background(), 5*time.Minute)
+			defer cancelHard()
+			ctx, cancel := WithStreamLimit(hard, 5*time.Minute)
+			defer cancel()
+
+			StreamStarted(ctx)
+			StreamWait(ctx)
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+
+			StreamSetTimeout(ctx, 30*time.Second)
+			time.Sleep(29 * time.Second)
+			synctest.Wait()
+			if ctx.Err() != nil {
+				t.Fatalf("ctx ended early: %v", ctx.Err())
+			}
+			time.Sleep(time.Second)
+			synctest.Wait()
+			if ctx.Err() != context.DeadlineExceeded {
+				t.Fatalf("ctx.Err() = %v, want DeadlineExceeded at tightened 30s", ctx.Err())
+			}
+		})
+	})
+}

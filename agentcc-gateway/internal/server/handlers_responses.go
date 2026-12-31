@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -439,6 +440,11 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Stream {
+		if !isAsyncJobContext(ctx) {
+			if outer := h.resolveNativeResponsesOuterTimeout(r, rc, orgCfg, allowFailover, timeout); outer > models.StreamLimitTimeout(ctx) {
+				models.StreamSetTimeout(ctx, outer)
+			}
+		}
 		h.handleResponseStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, allowFailover, deferredPinErr)
 	} else {
 		h.handleResponseNonStream(ctx, w, rc, rp, passThrough, ownerOrgID, background, orgCfg, allowFailover, deferredPinErr)
@@ -571,6 +577,36 @@ func (h *Handlers) responsesFailover(rc *models.RequestContext, orgCfg *tenant.O
 		return nil
 	}
 	return fo
+}
+
+// resolveNativeResponsesOuterTimeout widens a multi-target streamed native
+// /v1/responses request's outer silence ceiling up to server.max_request_timeout
+// (or 2*outer when maxTimeout is unset) so a per-attempt timeout on target 1
+// leaves the request context alive for failover to target 2. Explicit caller
+// timeout headers and single-shot requests are never widened.
+func (h *Handlers) resolveNativeResponsesOuterTimeout(r *http.Request, rc *models.RequestContext, orgCfg *tenant.OrgConfig, allowFailover bool, timeout time.Duration) time.Duration {
+	outer := timeout
+	if _, hasHeader := middleware.RequestTimeoutHeader(r); hasHeader {
+		return outer
+	}
+	fo := h.responsesFailover(rc, orgCfg, allowFailover)
+	if fo == nil {
+		return outer
+	}
+	cfg, retryer := fo.Settings()
+	if cfg.MaxAttempts <= 1 && (retryer == nil || !retryer.IsEnabled()) {
+		return outer
+	}
+	if def := h.clampTimeout(h.defaultTimeout); def > outer {
+		outer = def
+	}
+	if h.maxTimeout > outer {
+		return h.maxTimeout
+	}
+	if h.maxTimeout == 0 && outer > 0 {
+		return 2 * outer
+	}
+	return outer
 }
 
 // inspectedResponsesBodyRejection maps a failed HTTP 200 Responses body to a
@@ -889,6 +925,13 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	// post-plugins run, preventing leaked upstream goroutines and token burn.
 	streamRootCtx, cancelUpstream := context.WithCancel(models.WithDispatchTrace(ctx))
 	defer cancelUpstream()
+	var servingTimeout time.Duration
+	var cancelAttemptStream context.CancelFunc
+	defer func() {
+		if cancelAttemptStream != nil {
+			cancelAttemptStream()
+		}
+	}()
 
 	var nativeAttempt capbudget.NativeAttempt
 	var stream io.ReadCloser
@@ -917,6 +960,10 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 	atOnce := false   // the target that streams has no work in the background
 	openSingle := func(callCtx context.Context, callRC *models.RequestContext, targetRP providers.ResponsesProvider, targetProviderID string, modelOverride string) error {
 		unserved = false
+		models.StreamAgain(streamRootCtx)
+		if err := callCtx.Err(); err != nil {
+			return wrapAttemptTimeout(streamRootCtx, callCtx, err)
+		}
 		// The body after the checks on the request, with any rewrite of
 		// theirs.
 		gate, refusal := prepareNativeStream(callCtx, req, callRC.Routing.ComputerUse)
@@ -933,7 +980,33 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if modelOverride != "" {
 			askedModel, attemptModel = "", modelOverride
 		}
+		attemptIdleTimeout := h.streamAttemptIdleTimeout(streamRootCtx, callRC, orgCfg, askedModel, attemptModel)
 		dispatchCtx = h.withExplicitStreamModelTimeoutFor(dispatchCtx, callRC, orgCfg, askedModel, attemptModel)
+		var openLimit time.Duration
+		if attemptIdleTimeout > 0 {
+			if outerLimit := models.StreamLimitTimeout(streamRootCtx); outerLimit == 0 || outerLimit > attemptIdleTimeout {
+				openLimit = attemptIdleTimeout
+			}
+		}
+		if d, ok := callCtx.Deadline(); ok {
+			if rootD, rootOK := streamRootCtx.Deadline(); !rootOK || d.Before(rootD) {
+				remaining := time.Until(d)
+				if remaining <= 0 {
+					h.endNativeAttempt(attempt, capbudget.NativeAborted)
+					return wrapAttemptTimeout(streamRootCtx, callCtx, context.DeadlineExceeded)
+				}
+				if openLimit == 0 || remaining < openLimit {
+					openLimit = remaining
+				}
+			}
+		}
+		var attemptCancel context.CancelFunc
+		if openLimit > 0 {
+			// Bound this attempt with a stream limit (not context.WithTimeout) so
+			// headers/startup time out cleanly while streamRootCtx stays alive for
+			// failover, and an opened stream keeps advancing as events arrive.
+			dispatchCtx, attemptCancel = withRequestTimeout(dispatchCtx, nil, openLimit, true)
+		}
 		if modelOverride != "" && modelOverride != callRC.Model {
 			if rewritten, err := rewriteRequestModel(body, modelOverride); err == nil {
 				body = rewritten
@@ -943,6 +1016,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		opened := false
 		defer func() {
 			if !opened {
+				if attemptCancel != nil {
+					attemptCancel()
+				}
 				h.endNativeAttempt(attempt, capbudget.NativeAborted)
 			}
 		}()
@@ -958,18 +1034,35 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		ttft.begin()
 		s, _, err := targetRP.StreamResponse(dispatchCtx, body)
 		unserved = cannotServeResponses(targetRP, err)
-		stampProvider(callRC, err, targetProviderID)
 		if err != nil {
 			if s != nil {
 				s.Close()
 			}
+			err = wrapAttemptTimeout(streamRootCtx, dispatchCtx, err)
+			stampProvider(callRC, err, targetProviderID)
 			return err
 		}
+		stampProvider(callRC, err, targetProviderID)
 		if targetProviderID != "" {
 			callRC.Provider = targetProviderID
 		}
 		recordServedBy(callRC, targetRP)
 		h.pinPromptCacheProvider(callRC, callRC.Model, callRC.Provider)
+		if attemptCancel != nil {
+			models.StreamOpened(dispatchCtx)
+			restore := attemptIdleTimeout
+			if restore <= 0 {
+				restore = models.StreamLimitTimeout(ctx)
+			}
+			if restore > 0 && models.StreamLimitTimeout(dispatchCtx) != restore {
+				models.StreamSetTimeout(dispatchCtx, restore)
+			}
+		}
+		if cancelAttemptStream != nil {
+			cancelAttemptStream()
+		}
+		cancelAttemptStream = attemptCancel
+		servingTimeout = attemptIdleTimeout
 		streamCallCtx = dispatchCtx
 		atOnce = background && runsBackgroundAtOnce(targetRP)
 		stream = gate.wrap(dispatchCtx, s)
@@ -1067,6 +1160,9 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		models.WriteError(w, models.ErrInternal("no stream from provider"))
 		return
 	}
+	if servingTimeout > 0 && models.StreamLimitTimeout(ctx) > servingTimeout {
+		models.StreamSetTimeout(ctx, servingTimeout)
+	}
 	closeStream := closeNativeStreamOnce(stream)
 	defer closeStream()
 
@@ -1142,7 +1238,11 @@ relay:
 	for {
 		ev, readErr := events.Next()
 		if !keepsAlive(ev) {
+			models.StreamStarted(streamCallCtx)
 			models.StreamStarted(ctx)
+			if len(ev.Raw) > 0 {
+				models.StreamActivity(streamCallCtx)
+			}
 		}
 		if readErr != nil && readErr != io.EOF {
 			slog.Warn("error reading response stream",

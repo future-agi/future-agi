@@ -1613,9 +1613,11 @@ func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Durat
 		return context.WithTimeout(ctx, timeout)
 	}
 	release := func() {}
-	if _, asked := middleware.RequestTimeoutHeader(r); asked {
-		ctx, release = context.WithTimeout(ctx, timeout)
-		ctx = models.WithExplicitTimeout(ctx, timeout)
+	if r != nil {
+		if _, asked := middleware.RequestTimeoutHeader(r); asked {
+			ctx, release = context.WithTimeout(ctx, timeout)
+			ctx = models.WithExplicitTimeout(ctx, timeout)
+		}
 	}
 	ctx, cancel := models.WithStreamLimit(ctx, timeout)
 	return ctx, func() {
