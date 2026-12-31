@@ -1123,20 +1123,20 @@ func TestPIIEffectiveQueryUsesTheSharedPIIRedactionExpr(t *testing.T) {
 		t.Fatal("piiEffectiveQuery must be one backtick literal in pgresolver.go")
 	}
 	flag := "AND (" + projectPIIRedactionExpr + ")"
-	if n := strings.Count(piiEffectiveQuery, flag); n != 2 {
-		t.Errorf("piiEffectiveQuery has the setting expression %d times, want 2", n)
+	if n := strings.Count(piiEffectiveQuery, flag); n != 4 {
+		t.Errorf("piiEffectiveQuery has the setting expression %d times, want 4", n)
 	}
-	if n := strings.Count(piiNameWideQuery, flag); n != 1 {
-		t.Errorf("piiNameWideQuery has the setting expression %d times, want 1", n)
+	if n := strings.Count(piiNameWideQuery, flag); n != 2 {
+		t.Errorf("piiNameWideQuery has the setting expression %d times, want 2", n)
 	}
-	if n := strings.Count(piiEffectiveQuery, "workspace_id IS NOT DISTINCT FROM"); n != 2 {
-		t.Errorf("piiEffectiveQuery matches workspaces %d times with IS NOT DISTINCT FROM, want 2", n)
+	if n := strings.Count(piiEffectiveQuery, "workspace_id IS NOT DISTINCT FROM"); n != 4 {
+		t.Errorf("piiEffectiveQuery matches workspaces %d times with IS NOT DISTINCT FROM, want 4", n)
 	}
-	if n := strings.Count(piiEffectiveQuery, "accounts_workspace"); n != 2 {
-		t.Errorf("piiEffectiveQuery checks accounts_workspace %d times for NULL-workspace default inheritance, want 2", n)
+	if n := strings.Count(piiEffectiveQuery, "accounts_workspace"); n != 4 {
+		t.Errorf("piiEffectiveQuery checks accounts_workspace %d times for NULL-workspace default inheritance, want 4", n)
 	}
-	if n := strings.Count(piiNameWideQuery, "accounts_workspace"); n != 1 {
-		t.Errorf("piiNameWideQuery checks accounts_workspace %d times for NULL-workspace default inheritance, want 1", n)
+	if n := strings.Count(piiNameWideQuery, "accounts_workspace"); n != 2 {
+		t.Errorf("piiNameWideQuery checks accounts_workspace %d times for NULL-workspace default inheritance, want 2", n)
 	}
 	for name, q := range map[string]string{"piiEffectiveQuery": piiEffectiveQuery, "piiNameWideQuery": piiNameWideQuery} {
 		if strings.Count(q, "$1") != 1 || strings.Contains(q, "$2") || strings.Contains(q, "%") {

@@ -253,7 +253,7 @@ restart the age clock.
 
 | Project setting at the time of the decision | What the collector does in `enforce` mode |
 | --- | --- |
-| The last known setting is on. | Redact, regardless of its age or a failed refresh. |
+| The last known setting is on. | Redact in the last known mode, regardless of its age or a failed refresh. |
 | The setting is fresh and off. | Store the content as sent. |
 | An off setting went stale during this request, without a read failure. | Store as sent if its age is less than `auth.pii_max_age` plus the 2-second read timeout. |
 | A refresh failed after a known off setting. | Store as sent and count a grace pass while the last successful read is at most `auth.cache_ttl` old (default 5 minutes). |
@@ -265,6 +265,31 @@ A skipped or failed settings refresh keeps end-user identity resolution intact r
 
 Confirmed deletion alone does not trigger a retry. For a live hidden simulation
 project, the fallback read selects redaction if its source settings cannot be checked.
+
+**Redaction mode.** While redaction is on, `pii_redaction_mode` in the project's
+metadata selects what happens to content:
+
+- `mask_pii`, or no value, scans content and replaces the personal data found in
+  it, as described under Scope.
+- `hide_io` replaces content with `[hidden: io]`, the text that the backend's
+  shared trace view uses. It covers the attributes that hold inputs, outputs,
+  messages, prompts, transcripts and tool payloads, span metadata and request
+  parameters, status messages, and the text of event attributes. The same names
+  nested in any other attribute, including one that holds JSON text, are hidden
+  too. JSON text that cannot be decoded and names one of them is hidden whole.
+
+`hide_io` keeps what describes a span: ids, roles, tool names, the model and
+provider, tags, token counts, cost and timings, numbers in event attributes, and
+short text under names such as `.id` or `.type`. Span and event names, end-user
+IDs, `user.metadata` and the kept attributes follow the same scan rules as
+`mask_pii`. Text that an application stores under a name of its own that
+does not say it is content stays as sent.
+
+When several projects decide one setting (projects that share a name, or the
+sources of a hidden simulation project), `hide_io` applies if any of them that
+has redaction on selects it. A known off setting that is too old is scanned, not
+hidden. So is a hidden simulation project whose source settings cannot be
+checked.
 
 **Redaction work limits.** The default 16 MiB body cap bounds the bytes to
 search, not the number of distinct strings. Separately, the collector admits

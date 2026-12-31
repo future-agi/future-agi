@@ -35,6 +35,9 @@ type ResourceStats struct {
 //   - every span event's attributes, every value;
 //   - flattened metadata key suffixes on resources, spans and events.
 //
+// For a cache set to the hide_io mode (Cache.HideIO), content values, status
+// messages and event text are replaced with HiddenIO instead of being scanned.
+//
 // Links and scope attributes are not changed.
 //
 // c is the cache of the request's project that rs belongs to; it must not be
@@ -66,7 +69,9 @@ func ScrubResourceSpansWithStats(rs ptrace.ResourceSpans, c *Cache) (ResourceSta
 			if scrubbed, changed := st.scrubString(sp.Name(), c); changed {
 				sp.SetName(scrubbed)
 			}
-			if scrubbed, changed := st.scrubString(sp.Status().Message(), c); changed {
+			if c.hideIO && sp.Status().Message() != "" {
+				sp.Status().SetMessage(HiddenIO)
+			} else if scrubbed, changed := st.scrubString(sp.Status().Message(), c); changed {
 				sp.Status().SetMessage(scrubbed)
 			}
 			events := sp.Events()
@@ -194,6 +199,8 @@ func (st *ResourceStats) scrubAttributes(m pcommon.Map, c *Cache, event bool) er
 	var idMasked, idBudget, idCap int
 	m.Range(func(k string, v pcommon.Value) bool {
 		switch {
+		case c.hideIO && (event || !isEndUserID(k)) && hideValue(k, v, event, 0):
+			// Replaced as a whole: nothing of it is left to scan.
 		case !event && isEndUserID(k):
 			mode := scanID
 			if k == "user.id" {
