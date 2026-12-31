@@ -661,6 +661,331 @@ describe("ImagineTab analysis", () => {
       expect(screen.getByText("New rerun answer.")).toBeInTheDocument();
     });
 
+    it("waits for a slow first-run POST prior to starting its polling interval", async () => {
+      axios.post.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(
+              () =>
+                resolve({
+                  data: {
+                    result: {
+                      analyses: [{ widget_id: "summary", status: "running" }],
+                    },
+                  },
+                }),
+              5000,
+            );
+          }),
+      );
+      axios.get.mockResolvedValueOnce({
+        data: {
+          result: {
+            analyses: [
+              {
+                widget_id: "summary",
+                status: "completed",
+                content: "First-run answer.",
+              },
+            ],
+          },
+        },
+      });
+      vi.useFakeTimers();
+
+      render(
+        tab({
+          traceId: TRACE_A,
+          projectId: PROJECT_1,
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(4999);
+      });
+      expect(axios.get).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.get).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(screen.getByText("First-run answer.")).toBeInTheDocument();
+    });
+
+    it("shows a completed shared analysis after a forbidden trigger", async () => {
+      axios.post.mockRejectedValueOnce({
+        status: false,
+        statusCode: 403,
+        message: "forbidden",
+      });
+      axios.get.mockResolvedValueOnce({
+        data: {
+          result: {
+            analyses: [
+              {
+                widget_id: "summary",
+                status: "completed",
+                content: "Shared summary content",
+              },
+            ],
+          },
+        },
+      });
+
+      render(
+        tab({
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+
+      expect(
+        await screen.findByText("Shared summary content"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          /This request was refused because it is not authorized/,
+        ),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows a readable failure when the analysis request is refused and GET has no row", async () => {
+      axios.post.mockRejectedValueOnce({
+        status: false,
+        statusCode: 403,
+        message: "forbidden",
+      });
+
+      render(
+        tab({
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+
+      expect(
+        await screen.findByText(
+          /This request was refused because it is not authorized/,
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Click Rerun/)).not.toBeInTheDocument();
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("shows a readable failure when the analysis request returns a server error", async () => {
+      axios.post.mockRejectedValueOnce({
+        status: false,
+        statusCode: 500,
+        message: "server error",
+      });
+
+      render(
+        tab({
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+
+      expect(
+        await screen.findByText(/The analysis request failed with status 500/),
+      ).toBeInTheDocument();
+    });
+
+    it.each(["403 Client Error", "Forbidden"])(
+      "keeps the retry hint when an analysis failed with %s",
+      async (error) => {
+        axios.post.mockResolvedValueOnce({
+          data: {
+            result: {
+              analyses: [{ widget_id: "summary", status: "failed", error }],
+            },
+          },
+        });
+
+        render(
+          tab({
+            savedViewId: VIEW_1,
+            savedWidgets: [summaryWidget()],
+            readOnly: true,
+          }),
+        );
+
+        expect(
+          await screen.findByText(
+            `Analysis failed: ${error}. Click Rerun to retry.`,
+          ),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByRole("button", { name: "Rerun" }),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("stops polling when the server returns no analyses", async () => {
+      vi.useFakeTimers();
+
+      render(
+        tab({
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      expect(axios.get).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps polling a pending analysis after a failed trigger and a failed poll", async () => {
+      const reply = (analysis) => ({
+        data: {
+          result: { analyses: [{ widget_id: "summary", ...analysis }] },
+        },
+      });
+      axios.post.mockRejectedValueOnce({
+        status: false,
+        statusCode: 500,
+        message: "server error",
+      });
+      axios.get
+        .mockResolvedValueOnce(reply({ status: "running" }))
+        .mockRejectedValueOnce(new Error("network error"))
+        .mockResolvedValueOnce(
+          reply({ status: "completed", content: "Recovered answer." }),
+        );
+      vi.useFakeTimers();
+
+      render(
+        tab({
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Analyzing this trace...")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      await act(async () => {});
+      expect(screen.getByText("Recovered answer.")).toBeInTheDocument();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(3);
+    });
+
+    it("ignores a stale poll after switching traces and keeps polling the new trace", async () => {
+      let resolveTraceA;
+      let traceBPolls = 0;
+      axios.post.mockResolvedValue({
+        data: {
+          result: {
+            analyses: [{ widget_id: "summary", status: "running" }],
+          },
+        },
+      });
+      axios.get.mockImplementation((...args) => {
+        const { params } = args[1];
+        if (params.trace_id === TRACE_A) {
+          return new Promise((resolve) => {
+            resolveTraceA = resolve;
+          });
+        }
+        traceBPolls += 1;
+        return Promise.resolve({
+          data: {
+            result: {
+              analyses: [
+                traceBPolls === 1
+                  ? { widget_id: "summary", status: "running" }
+                  : {
+                      widget_id: "summary",
+                      status: "completed",
+                      content: "Trace B answer.",
+                    },
+              ],
+            },
+          },
+        });
+      });
+      vi.useFakeTimers();
+
+      const view = render(
+        tab({
+          traceId: TRACE_A,
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(axios.get).toHaveBeenCalledTimes(1);
+
+      view.rerender(
+        tab({
+          traceId: TRACE_B,
+          savedViewId: VIEW_1,
+          savedWidgets: [summaryWidget()],
+          readOnly: true,
+        }),
+      );
+      await act(async () => {});
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(screen.queryByText("Trace B answer.")).not.toBeInTheDocument();
+
+      await act(async () => {
+        resolveTraceA({
+          data: {
+            result: {
+              analyses: [
+                {
+                  widget_id: "summary",
+                  status: "completed",
+                  content: "Stale Trace A answer.",
+                },
+              ],
+            },
+          },
+        });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(screen.getByText("Trace B answer.")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Stale Trace A answer."),
+      ).not.toBeInTheDocument();
+    });
+
     it("keeps each saved view's own answer on the same trace", async () => {
       axios.post.mockImplementation(async (url, body) => ({
         data: {
