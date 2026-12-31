@@ -5,6 +5,7 @@ import json
 import re
 from typing import Any, Literal
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import structlog
 from django.conf import settings
@@ -27,6 +28,9 @@ from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.permissions import RefusesSupportWritesMixin
 from agentcc.serializers.account_pools import (
     AccountPoolCreateRequestSerializer,
+    AccountPoolLimitResetConsumeRequestSerializer,
+    AccountPoolLimitResetResultSerializer,
+    AccountPoolLimitResetStatusSerializer,
     AccountPoolMutationResponseSerializer,
     AccountPoolOAuthCallbackQuerySerializer,
     AccountPoolOAuthCallbackResponseSerializer,
@@ -38,6 +42,7 @@ from agentcc.serializers.account_pools import (
     AccountPoolOAuthStartResponseSerializer,
     AccountPoolPolicyRequestSerializer,
     AccountPoolPolicyResponseSerializer,
+    AccountPoolRefreshResponseSerializer,
     AccountPoolsHealthResponseSerializer,
     AccountPoolsListResponseSerializer,
     AccountPoolsModelsRefreshResponseSerializer,
@@ -63,6 +68,7 @@ from agentcc.services.account_pool_persistence import (
     rehydrate_org_accounts_to_gateway,
     rehydrate_org_policy_to_gateway,
     soft_delete_persisted_account,
+    strip_polluted_fallback_user_models,
     update_persisted_account,
 )
 from agentcc.services.gateway_client import GatewayClientError
@@ -88,6 +94,35 @@ OAUTH_COOKIE_NAME = "_fa_ap_oauth"
 OAUTH_COOKIE_SALT = "agentcc.account_pools.oauth.v1"
 OAUTH_COOKIE_MAX_AGE = 600
 OAUTH_RETURN_PATH = "/dashboard/gateway/accounts"
+
+# A row refresh renews the sign-in and then asks the provider twice.
+ACCOUNT_REFRESH_TIMEOUT_SEC = 30.0
+# The gateway waits up to 25 seconds for the provider, after reading its credits.
+LIMIT_RESET_CONSUME_TIMEOUT_SEC = 40.0
+_LIMIT_RESET_OUTCOMES = frozenset(
+    {
+        "reset",
+        "already_redeemed",
+        "nothing_to_reset",
+        "no_credit",
+        "refused",
+        "reauth_required",
+        "unconfirmed",
+    }
+)
+# Codes of a 503 that say the provider was not asked.
+_LIMIT_RESET_NOT_SENT = frozenset({"gateway_unavailable", "reset_not_started"})
+_LIMIT_RESET_FIELDS = (
+    "supported",
+    "state",
+    "can_reset",
+    "available_count",
+    "next_expires_at",
+    "next_available_at",
+    "synced_at",
+)
+# A credit's ID stays on the server.
+_LIMIT_RESET_CREDIT_FIELDS = ("type", "status", "granted_at", "expires_at", "title")
 
 
 def _pool_error(http_status, code, message):
@@ -240,18 +275,55 @@ def _oauth_only(accounts):
     return [a for a in accounts if _is_oauth_listing(a)]
 
 
+def _reported_model_fields(acc):
+    """What the gateway said about an account's models, for the saved record.
+
+    It names ``user_models`` only when a person chose them. Its ``models`` can be
+    the fallback list of a new account, so that is never taken for a choice.
+    """
+    user_models = acc.get("user_models")
+    return {
+        "user_models": user_models if isinstance(user_models, list) else [],
+        "discovered_models": None,
+        "models_verified": None,
+        **_discovery_patch(acc),
+    }
+
+
+def _discovery_patch(acc):
+    """The discovery result in a gateway answer; {} when it has none."""
+    patch: dict[str, Any] = {}
+    if isinstance(acc.get("discovered_models"), list):
+        patch["discovered_models"] = acc["discovered_models"]
+    if isinstance(acc.get("models_verified"), bool):
+        patch["models_verified"] = acc["models_verified"]
+    return patch
+
+
 def _attach_model_metadata(accounts, persisted):
-    """Merge separate user-chosen vs discovered model stores and explicit verification state."""
+    """Merge separate user-chosen vs discovered model stores and explicit verification state.
+
+    An account that only the saved records know carries its own ``user_models``.
+    One the gateway answered for has none unless it says so: the saved ones are
+    not put back, as a refresh may have replaced them. A polluted historical
+    fallback list in ``user_models`` is treated as ``[]`` so stale defaults are
+    never returned to the UI as explicit pins.
+    """
     by_id = {str(p.get("id")): p for p in (persisted or []) if isinstance(p, dict)}
     out = []
     for acc in accounts:
         if not isinstance(acc, dict):
             continue
         p = by_id.get(str(acc.get("id")), {})
-        raw_user_models = acc.get("user_models")
-        if not isinstance(raw_user_models, list):
-            raw_user_models = p.get("user_models")
-        user_models = list(raw_user_models) if isinstance(raw_user_models, list) else []
+        provider = acc.get("provider") or p.get("provider") or ""
+        oauth_provider = acc.get("oauth_provider") or p.get("oauth_provider") or ""
+        raw_user_models = (
+            list(acc["user_models"]) if isinstance(acc.get("user_models"), list) else []
+        )
+        user_models = strip_polluted_fallback_user_models(
+            provider, oauth_provider, raw_user_models
+        )
+        polluted_user_models = bool(raw_user_models) and not user_models
         raw_discovered = acc.get("discovered_models")
         if not isinstance(raw_discovered, list):
             raw_discovered = p.get("discovered_models")
@@ -261,9 +333,14 @@ def _attach_model_metadata(accounts, persisted):
         gw_models = list(acc.get("models") or [])
         if not discovered_models and gw_models and not user_models:
             discovered_models = gw_models
+        effective_sources = (
+            [*user_models, *discovered_models]
+            if polluted_user_models and discovered_models
+            else [*user_models, *discovered_models, *gw_models]
+        )
         merged = []
         seen = set()
-        for m in [*user_models, *discovered_models, *gw_models]:
+        for m in effective_sources:
             s = str(m or "").strip()
             if s and s not in seen:
                 seen.add(s)
@@ -475,6 +552,21 @@ def _reconnect_required_error(gw_status, body):
     return None
 
 
+def _refused_account_action(gw_status, body):
+    """The answer for a new account action the gateway refused, or None.
+
+    A lost sign-in of the account is a 409 here: the browser reads a 401 as its
+    own session having ended.
+    """
+    if gw_status < status.HTTP_400_BAD_REQUEST:
+        return None
+    reconnect = _reconnect_required_error(gw_status, body)
+    if reconnect is not None:
+        reconnect.status_code = status.HTTP_409_CONFLICT
+        return reconnect
+    return Response(body or {}, status=gw_status)
+
+
 def _forward_gateway(
     method,
     path,
@@ -645,10 +737,12 @@ class AccountPoolsCollectionView(RefusesSupportWritesMixin, APIView):
                     scope=acc.get("scope") or payload.get("scope", "personal"),
                     credentials=payload.get("credentials"),
                     models_list=acc.get("models") or payload.get("models"),
-                    user_models=explicit_models
-                    if isinstance(explicit_models, list)
-                    else [],
-                    models_verified=False,
+                    **{
+                        **_reported_model_fields(acc),
+                        "user_models": explicit_models
+                        if isinstance(explicit_models, list)
+                        else [],
+                    },
                     oauth_provider=acc.get("oauth_provider")
                     or payload.get("oauth_provider", ""),
                 )
@@ -739,7 +833,16 @@ class AccountPoolsDetailView(RefusesSupportWritesMixin, APIView):
             "PATCH", f"/-/account-pools/{account_id}", caller, json_body=patch_data
         )
         if 200 <= gw_status < 300:
-            update_persisted_account(caller[0], account_id, patch_data)
+            # Here `models` is the list a person chose. What was discovered is
+            # the gateway's to say.
+            saved = {
+                k: v
+                for k, v in patch_data.items()
+                if k not in ("models", "discovered_models", "models_verified")
+            }
+            if isinstance(patch_data.get("models"), list):
+                saved.setdefault("user_models", patch_data["models"])
+            update_persisted_account(caller[0], account_id, saved)
         return Response(body or {}, status=gw_status)
 
     @validated_request(
@@ -1030,6 +1133,7 @@ class AccountPoolOAuthExchangeView(RefusesSupportWritesMixin, APIView):
                     else None,
                     base_url=acc.get("base_url") or "",
                     models_list=acc.get("models"),
+                    **_reported_model_fields(acc),
                     oauth_provider=acc.get("oauth_provider")
                     or body.get("provider")
                     or data.get("oauth_provider")
@@ -1072,16 +1176,220 @@ class AccountPoolsOAuthRefreshView(RefusesSupportWritesMixin, APIView):
                 acc_creds = raw_acc.pop("credentials", None)
                 if refreshed_creds is None:
                     refreshed_creds = acc_creds
-            patch: dict[str, Any] = {}
-            models = acc.get("models")
-            if isinstance(models, list) and models:
-                # Persist only what the gateway actually reported, never a static list.
-                patch["models"] = models
+            # Never `models`: that list says nothing about who chose it.
+            patch: dict[str, Any] = _discovery_patch(acc)
             if isinstance(refreshed_creds, dict) and refreshed_creds:
                 patch["credentials"] = refreshed_creds
             if patch:
                 update_persisted_account(caller[0], account_id, patch)
         return Response(body or {}, status=gw_status)
+
+
+class AccountPoolsRefreshView(RefusesSupportWritesMixin, APIView):
+    """POST /agentcc/account-pools/<account_id>/refresh[/]
+
+    Renew one account's sign-in when it is about to expire, then read its models
+    and limits. The answer has a result for each part.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        request_serializer=AgentccEmptyRequestSerializer,
+        responses={200: AccountPoolRefreshResponseSerializer},
+    )
+    def post(self, request, account_id):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        if not _SAFE_ID_RE.fullmatch(account_id):
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
+            )
+        gw_status, body = _forward_gateway(
+            "POST",
+            f"/-/account-pools/{account_id}/refresh",
+            caller,
+            timeout=ACCOUNT_REFRESH_TIMEOUT_SEC,
+            extra_headers={"X-Agentcc-Mirror-Credentials": "1"},
+        )
+        refused = _refused_account_action(gw_status, body)
+        if refused is not None:
+            return refused
+        body = body if isinstance(body, dict) else {}
+        raw_acc = body.get("account")
+        acc: dict[str, Any] = dict(raw_acc) if isinstance(raw_acc, dict) else {}
+        # `credentials` is a word for the browser. A renewed sign-in, which only
+        # this trusted call is sent, is in `mirror_credentials`.
+        acc.pop("credentials", None)
+        credentials = body.get("credentials")
+        patch: dict[str, Any] = _discovery_patch(acc)
+        renewed = body.get("mirror_credentials")
+        if isinstance(renewed, dict) and renewed:
+            patch["credentials"] = renewed
+        if patch:
+            update_persisted_account(caller[0], account_id, patch)
+        # Only these fields: a renewed sign-in must not reach the browser.
+        answer: dict[str, Any] = {
+            "account": acc,
+            "credentials": credentials if isinstance(credentials, str) else "ok",
+        }
+        for part in ("models", "usage"):
+            if isinstance(body.get(part), dict):
+                answer[part] = body[part]
+        return Response(answer, status=gw_status)
+
+
+def _public_limit_reset(source):
+    """An account's limit resets as the browser may see them."""
+    if not isinstance(source, dict):
+        return {}
+    shown = {k: source[k] for k in _LIMIT_RESET_FIELDS if k in source}
+    if isinstance(source.get("credits"), list):
+        shown["credits"] = [
+            {k: credit[k] for k in _LIMIT_RESET_CREDIT_FIELDS if k in credit}
+            for credit in source["credits"]
+            if isinstance(credit, dict)
+        ]
+    return shown
+
+
+class AccountPoolsLimitResetView(APIView):
+    """GET /agentcc/account-pools/<account_id>/limit-reset[/]"""
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(responses={200: AccountPoolLimitResetStatusSerializer})
+    def get(self, request, account_id):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        if not _SAFE_ID_RE.fullmatch(account_id):
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
+            )
+        gw_status, body = _forward_gateway(
+            "GET", f"/-/account-pools/{account_id}/limit-reset", caller
+        )
+        refused = _refused_account_action(gw_status, body)
+        if refused is not None:
+            return refused
+        body = body if isinstance(body, dict) else {}
+        nested = body.get("limit_reset")
+        return Response(
+            _public_limit_reset(nested if isinstance(nested, dict) else body),
+            status=gw_status,
+        )
+
+
+def _limit_reset_error(body):
+    """The code of a gateway error, and the attempt that it names, if any."""
+    error = body.get("error")
+    error = error if isinstance(error, dict) else {}
+    code = str(error.get("code") or body.get("code") or "").strip().lower()
+    named = error.get("redeem_request_id") or body.get("redeem_request_id")
+    try:
+        return code, str(UUID(str(named)))
+    except ValueError:
+        return code, None
+
+
+class AccountPoolsLimitResetConsumeView(RefusesSupportWritesMixin, APIView):
+    """POST /agentcc/account-pools/<account_id>/limit-reset/consume[/]
+
+    Spends one of the account's limit resets, which cannot be undone. The gateway
+    decides who may (the owner of a personal account, an organization Owner or
+    Admin for a shared one). Repeating a ``redeem_request_id`` never spends a
+    second reset, so every answer that leaves it open whether one was spent is
+    ``unconfirmed`` with the ID to repeat.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @validated_request(
+        request_serializer=AccountPoolLimitResetConsumeRequestSerializer,
+        responses={
+            200: AccountPoolLimitResetResultSerializer,
+            409: AccountPoolLimitResetResultSerializer,
+        },
+    )
+    def post(self, request, account_id):
+        caller, err = _verified_caller_context(request)
+        if err is not None:
+            return err
+        if not _SAFE_ID_RE.fullmatch(account_id):
+            return _pool_error(
+                status.HTTP_400_BAD_REQUEST, "invalid_account_id", "Invalid account ID."
+            )
+        request_id = str(request.validated_data["redeem_request_id"])
+        gw_status, raw = _forward_gateway(
+            "POST",
+            f"/-/account-pools/{account_id}/limit-reset/consume",
+            caller,
+            json_body={"redeem_request_id": request_id},
+            timeout=LIMIT_RESET_CONSUME_TIMEOUT_SEC,
+        )
+        body: dict[str, Any] = raw if isinstance(raw, dict) else {}
+        outcome, response = self._result(gw_status, body, request_id)
+        org_id, user_id, role = caller
+        # The record of who spent a reset: no sign-in and no credit ID.
+        logger.info(
+            "account_pool_limit_reset",
+            org_id=org_id,
+            user_id=user_id,
+            role=role,
+            account_id=account_id,
+            redeem_request_id=request_id,
+            outcome=outcome,
+            gateway_status=gw_status,
+        )
+        return response
+
+    def _result(self, gw_status, body, request_id):
+        """``(outcome, response)`` for the gateway's answer."""
+        code, named_id = _limit_reset_error(body)
+        if status.is_success(gw_status):
+            outcome = str(body.get("outcome") or "")
+            if outcome not in _LIMIT_RESET_OUTCOMES:
+                outcome = "unconfirmed"
+            answer: dict[str, Any] = {
+                "outcome": outcome,
+                "redeem_request_id": request_id,
+            }
+            if isinstance(body.get("windows_reset"), int):
+                answer["windows_reset"] = body["windows_reset"]
+            if isinstance(body.get("reason"), str):
+                answer["reason"] = body["reason"][:300]
+            quota = body.get("quota")
+            limit_reset = _public_limit_reset(
+                quota.get("limit_reset") if isinstance(quota, dict) else None
+            )
+            if limit_reset:
+                answer["limit_reset"] = limit_reset
+            if isinstance(limit_reset.get("available_count"), int):
+                answer["available_count"] = limit_reset["available_count"]
+            return outcome, Response(answer)
+        if code == "reset_in_progress":
+            response = _pool_error(
+                status.HTTP_409_CONFLICT,
+                code,
+                "Somebody is already resetting this account.",
+            )
+            response.data.update(outcome=code, redeem_request_id=request_id)
+            return code, response
+        if code == "reset_unresolved":
+            # An earlier attempt is still open: that one has to be finished first.
+            request_id = named_id or request_id
+        elif gw_status < status.HTTP_500_INTERNAL_SERVER_ERROR or (
+            gw_status == status.HTTP_503_SERVICE_UNAVAILABLE
+            and code in _LIMIT_RESET_NOT_SENT
+        ):
+            # Refused, or never sent: this request used nothing.
+            refused = _refused_account_action(gw_status, body)
+            return code or "refused", refused
+        return "unconfirmed", Response(
+            {"outcome": "unconfirmed", "redeem_request_id": request_id}
+        )
 
 
 class AccountPoolsOAuthClientConfigView(RefusesSupportWritesMixin, APIView):
@@ -1325,8 +1633,7 @@ class AccountPoolsOAuthCallbackView(APIView):
                     else None,
                     base_url=acc.get("base_url") or "",
                     models_list=acc.get("models"),
-                    discovered_models=acc.get("discovered_models"),
-                    models_verified=acc.get("models_verified"),
+                    **_reported_model_fields(acc),
                     oauth_provider=acc.get("oauth_provider")
                     or body.get("provider", ""),
                     oauth_scopes=acc.get("oauth_scopes"),
@@ -1426,7 +1733,11 @@ def account_pools_internal_state(request):
 
 @csrf_exempt
 def account_pools_internal_mirror(request):
-    """Gateway-only callback to persist rotated OAuth tokens after background refresh."""
+    """Gateway-only callback to persist what it changed on its own: a renewed
+    sign-in (``credentials``), a new model list (``models``), or both.
+
+    ``{"mirrored": false}`` means the account is not saved here, which for a new
+    one can mean not yet: the gateway tries again."""
     import json  # noqa: PLC0415
 
     if request.method != "POST":
@@ -1473,8 +1784,18 @@ def account_pools_internal_mirror(request):
         )
     ws_raw = str(payload.get("workspace_id") or "").strip()
     acc_id = str(payload.get("account_id") or "").strip()
+    patch: dict[str, Any] = {}
     creds = payload.get("credentials")
-    if not ws_raw or not acc_id or not isinstance(creds, dict) or not creds:
+    if isinstance(creds, dict) and creds:
+        patch["credentials"] = creds
+    models = payload.get("models")
+    if isinstance(models, dict) and isinstance(models.get("discovered_models"), list):
+        patch.update(_discovery_patch(models))
+    # A part that was sent but cannot be read is an error, never half a save.
+    unread = (bool(creds) and "credentials" not in patch) or (
+        bool(models) and "discovered_models" not in patch
+    )
+    if not ws_raw or not acc_id or not patch or unread:
         return JsonResponse(
             {
                 "type": "error",
@@ -1484,5 +1805,9 @@ def account_pools_internal_mirror(request):
             },
             status=400,
         )
-    updated = update_persisted_account(ws_raw, acc_id, {"credentials": creds})
+    try:
+        updated = update_persisted_account(ws_raw, acc_id, patch)
+    except ValidationError:
+        # A workspace ID that is not one names no saved account.
+        updated = None
     return JsonResponse({"mirrored": updated is not None}, status=200)

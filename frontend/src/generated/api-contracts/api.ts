@@ -37,6 +37,9 @@ import type {
   AccessRemoveApi,
   AccessRequestedResponseApi,
   AccountPoolCreateRequestApi,
+  AccountPoolLimitResetConsumeRequestApi,
+  AccountPoolLimitResetResultApi,
+  AccountPoolLimitResetStatusApi,
   AccountPoolMutationResponseApi,
   AccountPoolOAuthCallbackResponseApi,
   AccountPoolOAuthClientConfigListResponseApi,
@@ -47,6 +50,7 @@ import type {
   AccountPoolOAuthStartResponseApi,
   AccountPoolPolicyRequestApi,
   AccountPoolPolicyResponseApi,
+  AccountPoolRefreshResponseApi,
   AccountPoolTestRequestApi,
   AccountPoolTestResponseApi,
   AccountPoolUpdateRequestApi,
@@ -15588,6 +15592,109 @@ export const agentccAccountPoolsDelete = async (
   );
 };
 
+export type agentccAccountPoolsLimitResetListResponse200 = {
+  data: AccountPoolLimitResetStatusApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsLimitResetListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsLimitResetListResponseSuccess =
+  agentccAccountPoolsLimitResetListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsLimitResetListResponseError =
+  agentccAccountPoolsLimitResetListResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsLimitResetListResponse =
+  | agentccAccountPoolsLimitResetListResponseSuccess
+  | agentccAccountPoolsLimitResetListResponseError;
+
+export const getAgentccAccountPoolsLimitResetListUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/limit-reset/`;
+};
+
+/**
+ * GET /agentcc/account-pools/<account_id>/limit-reset[/]
+ */
+export const agentccAccountPoolsLimitResetList = async (
+  accountId: string,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsLimitResetListResponse> => {
+  return apiMutator<agentccAccountPoolsLimitResetListResponse>(
+    getAgentccAccountPoolsLimitResetListUrl(accountId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponse200 = {
+  data: AccountPoolLimitResetResultApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponse409 = {
+  data: AccountPoolLimitResetResultApi;
+  status: 409;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 409>;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponseSuccess =
+  agentccAccountPoolsLimitResetConsumeCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsLimitResetConsumeCreateResponseError = (
+  | agentccAccountPoolsLimitResetConsumeCreateResponse409
+  | agentccAccountPoolsLimitResetConsumeCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccAccountPoolsLimitResetConsumeCreateResponse =
+  | agentccAccountPoolsLimitResetConsumeCreateResponseSuccess
+  | agentccAccountPoolsLimitResetConsumeCreateResponseError;
+
+export const getAgentccAccountPoolsLimitResetConsumeCreateUrl = (
+  accountId: string,
+) => {
+  return `/agentcc/account-pools/${accountId}/limit-reset/consume/`;
+};
+
+/**
+ * Spends one of the account's limit resets, which cannot be undone. The gateway
+decides who may (the owner of a personal account, an organization Owner or
+Admin for a shared one). Repeating a ``redeem_request_id`` never spends a
+second reset, so every answer that leaves it open whether one was spent is
+``unconfirmed`` with the ID to repeat.
+ * @summary POST /agentcc/account-pools/<account_id>/limit-reset/consume[/]
+ */
+export const agentccAccountPoolsLimitResetConsumeCreate = async (
+  accountId: string,
+  accountPoolLimitResetConsumeRequestApi: AccountPoolLimitResetConsumeRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsLimitResetConsumeCreateResponse> => {
+  return apiMutator<agentccAccountPoolsLimitResetConsumeCreateResponse>(
+    getAgentccAccountPoolsLimitResetConsumeCreateUrl(accountId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accountPoolLimitResetConsumeRequestApi),
+    },
+  );
+};
+
 export type agentccAccountPoolsOauthRefreshCreateResponse200 = {
   data: AccountPoolMutationResponseApi;
   status: 200;
@@ -15624,6 +15731,54 @@ export const agentccAccountPoolsOauthRefreshCreate = async (
 ): Promise<agentccAccountPoolsOauthRefreshCreateResponse> => {
   return apiMutator<agentccAccountPoolsOauthRefreshCreateResponse>(
     getAgentccAccountPoolsOauthRefreshCreateUrl(accountId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(agentccEmptyRequestApi),
+    },
+  );
+};
+
+export type agentccAccountPoolsRefreshCreateResponse200 = {
+  data: AccountPoolRefreshResponseApi;
+  status: 200;
+};
+
+export type agentccAccountPoolsRefreshCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200>;
+};
+
+export type agentccAccountPoolsRefreshCreateResponseSuccess =
+  agentccAccountPoolsRefreshCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccAccountPoolsRefreshCreateResponseError =
+  agentccAccountPoolsRefreshCreateResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type agentccAccountPoolsRefreshCreateResponse =
+  | agentccAccountPoolsRefreshCreateResponseSuccess
+  | agentccAccountPoolsRefreshCreateResponseError;
+
+export const getAgentccAccountPoolsRefreshCreateUrl = (accountId: string) => {
+  return `/agentcc/account-pools/${accountId}/refresh/`;
+};
+
+/**
+ * Renew one account's sign-in when it is about to expire, then read its models
+and limits. The answer has a result for each part.
+ * @summary POST /agentcc/account-pools/<account_id>/refresh[/]
+ */
+export const agentccAccountPoolsRefreshCreate = async (
+  accountId: string,
+  agentccEmptyRequestApi: AgentccEmptyRequestApi,
+  options?: RequestInit,
+): Promise<agentccAccountPoolsRefreshCreateResponse> => {
+  return apiMutator<agentccAccountPoolsRefreshCreateResponse>(
+    getAgentccAccountPoolsRefreshCreateUrl(accountId),
     {
       ...options,
       method: "POST",

@@ -13,6 +13,9 @@ import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { GatewayStatusChip } from "../components/frame";
 import { extractQuotaWindows, formatAbsoluteReset } from "../utils/resetWindow";
+import { accountModelsLine, isFindingModels } from "./accountRefresh";
+import { limitResetFacts } from "./limitReset";
+import LimitResetLine from "./LimitResetLine";
 import { useLiveText } from "../utils/useLiveText";
 import QuotaWindowBar from "./QuotaWindowBar";
 import {
@@ -224,6 +227,7 @@ function QuotaAndCacheCell({ account }) {
           </Typography>
         </Tooltip>
       ))}
+      <LimitResetLine account={account} testId={`pool-resets-${account.id}`} />
     </Box>
   );
 }
@@ -243,8 +247,9 @@ export default function AccountPoolRow({
   onViewUsage,
   onTest,
   onEditLimits,
-  onRefreshOAuth,
+  onRefresh,
   onReconnect,
+  onResetLimit,
 }) {
   const isWorkspace =
     account.scope === "workspace_pool" || account.scope === "workspace";
@@ -297,8 +302,10 @@ export default function AccountPoolRow({
   );
 
   const modelsUnverified =
-    account?.models_status === "unverified" ||
-    account?.models_verified === false;
+    !isFindingModels(account) &&
+    (account?.models_status === "unverified" ||
+      account?.models_verified === false);
+  const modelsLine = accountModelsLine(account);
   const healthBadge = (
     <Stack
       direction="row"
@@ -327,10 +334,54 @@ export default function AccountPoolRow({
           data-testid="models-unverified-chip"
         />
       )}
+      {modelsLine && (
+        <Tooltip title={modelsLine.detail}>
+          <Typography
+            variant="s3"
+            color="text.secondary"
+            sx={{ ...NUM_SX, flexBasis: "100%" }}
+            data-testid={`pool-models-line-${account.id}`}
+          >
+            {modelsLine.text}
+          </Typography>
+        </Tooltip>
+      )}
     </Stack>
   );
 
   const usageHref = `${paths.dashboard.gateway.accounts}?tab=usage&account_pool_id=${encodeURIComponent(account.id)}`;
+
+  // Offered only where somebody could use it, and with the reason when not now.
+  const resets = onResetLimit
+    ? limitResetFacts(account.quota?.limit_reset)
+    : null;
+  let resetBlocked = resets?.button === "off" ? resets.reason : "";
+  if (resets?.button === "on") {
+    if (!canMutate) {
+      resetBlocked = "Only someone who manages this account can reset it.";
+    } else if (needsReauth) resetBlocked = "Reconnect this account first.";
+    else if (isPaused) resetBlocked = "Resume this account first.";
+  }
+
+  const secondaryActions = [
+    onEditLimits && {
+      testId: `pool-limits-btn-${account.id}`,
+      label: "Limits",
+      onClick: () => onEditLimits(account),
+    },
+    onTogglePause && {
+      testId: `pool-pause-toggle-${account.id}`,
+      label: isPaused ? "Resume" : "Pause",
+      onClick: () => onTogglePause(account),
+    },
+    {
+      testId: `pool-remove-btn-${account.id}`,
+      label: "Disconnect",
+      onClick: () => onRemove(account),
+    },
+  ]
+    .filter(Boolean)
+    .map((action) => ({ ...action, disabled: busy || !canMutate }));
 
   const actionButtons = (
     <Stack
@@ -362,7 +413,7 @@ export default function AccountPoolRow({
           Test
         </Button>
       )}
-      {(onRefreshOAuth || onReconnect) && (
+      {(onRefresh || onReconnect) && (
         <Button
           size="small"
           variant="outlined"
@@ -370,44 +421,40 @@ export default function AccountPoolRow({
           onClick={() =>
             needsReauth && onReconnect
               ? onReconnect(account)
-              : onRefreshOAuth?.(account)
+              : onRefresh?.(account)
           }
           data-testid={`pool-refresh-oauth-btn-${account.id}`}
         >
           {needsReauth ? "Reconnect" : "Refresh"}
         </Button>
       )}
-      {onEditLimits && (
+      {resets?.button && (
+        <Tooltip title={resetBlocked}>
+          <span>
+            <Button
+              size="small"
+              variant="outlined"
+              disabled={busy || Boolean(resetBlocked)}
+              onClick={() => onResetLimit(account)}
+              data-testid={`pool-reset-limit-btn-${account.id}`}
+            >
+              Reset limit
+            </Button>
+          </span>
+        </Tooltip>
+      )}
+      {secondaryActions.map(({ testId, label, disabled, onClick }) => (
         <Button
+          key={testId}
           size="small"
           variant="outlined"
-          disabled={busy || !canMutate}
-          onClick={() => onEditLimits(account)}
-          data-testid={`pool-limits-btn-${account.id}`}
+          disabled={disabled}
+          onClick={onClick}
+          data-testid={testId}
         >
-          Limits
+          {label}
         </Button>
-      )}
-      {onTogglePause && (
-        <Button
-          size="small"
-          variant="outlined"
-          disabled={busy || !canMutate}
-          onClick={() => onTogglePause(account)}
-          data-testid={`pool-pause-toggle-${account.id}`}
-        >
-          {isPaused ? "Resume" : "Pause"}
-        </Button>
-      )}
-      <Button
-        size="small"
-        variant="outlined"
-        disabled={busy || !canMutate}
-        onClick={() => onRemove(account)}
-        data-testid={`pool-remove-btn-${account.id}`}
-      >
-        Disconnect
-      </Button>
+      ))}
     </Stack>
   );
 
@@ -498,6 +545,7 @@ AccountPoolRow.propTypes = {
   onViewUsage: PropTypes.func,
   onTest: PropTypes.func,
   onEditLimits: PropTypes.func,
-  onRefreshOAuth: PropTypes.func,
+  onRefresh: PropTypes.func,
   onReconnect: PropTypes.func,
+  onResetLimit: PropTypes.func,
 };

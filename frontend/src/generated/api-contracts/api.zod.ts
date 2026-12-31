@@ -4683,6 +4683,7 @@ export const AgentccAccountPoolsListResponse = zod.object({
               agentccAccountPoolsListResponseAccountsItemModelsVerifiedDefault,
             ),
           models_status: zod.string().optional(),
+          models_sync: zod.string().optional(),
           oauth_provider: zod.string().optional(),
           owner_name: zod.string().optional(),
           owner_email: zod.string().optional(),
@@ -4793,6 +4794,7 @@ export const AgentccAccountPoolsCreateResponse = zod.object({
         .boolean()
         .default(agentccAccountPoolsCreateResponseAccountModelsVerifiedDefault),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -4975,6 +4977,7 @@ export const AgentccAccountPoolsHealthListResponse = zod.object({
               agentccAccountPoolsHealthListResponseAccountsItemModelsVerifiedDefault,
             ),
           models_status: zod.string().optional(),
+          models_sync: zod.string().optional(),
           oauth_provider: zod.string().optional(),
           owner_name: zod.string().optional(),
           owner_email: zod.string().optional(),
@@ -5258,6 +5261,7 @@ export const AgentccAccountPoolsOauthCallbackListResponse = zod.object({
           agentccAccountPoolsOauthCallbackListResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5488,6 +5492,7 @@ export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
           agentccAccountPoolsOauthExchangeCreateResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5818,6 +5823,7 @@ export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
           agentccAccountPoolsPartialUpdateResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5897,6 +5903,7 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
         .boolean()
         .default(agentccAccountPoolsDeleteResponseAccountModelsVerifiedDefault),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5922,6 +5929,82 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsDeleteResponseAccountDefault),
+});
+
+/**
+ * GET /agentcc/account-pools/<account_id>/limit-reset[/]
+ */
+export const AgentccAccountPoolsLimitResetListParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsLimitResetListResponse = zod.object({
+  supported: zod.boolean().optional(),
+  state: zod.string().optional(),
+  can_reset: zod.boolean().optional(),
+  available_count: zod.number().optional(),
+  next_expires_at: zod.string().min(1).optional(),
+  next_available_at: zod.string().min(1).optional(),
+  credits: zod
+    .array(
+      zod.object({
+        type: zod.string().optional(),
+        status: zod.string().optional(),
+        granted_at: zod.string().min(1).optional(),
+        expires_at: zod.string().min(1).optional(),
+        title: zod.string().optional(),
+      }),
+    )
+    .optional(),
+  synced_at: zod.string().min(1).optional(),
+});
+
+/**
+ * Spends one of the account's limit resets, which cannot be undone. The gateway
+decides who may (the owner of a personal account, an organization Owner or
+Admin for a shared one). Repeating a ``redeem_request_id`` never spends a
+second reset, so every answer that leaves it open whether one was spent is
+``unconfirmed`` with the ID to repeat.
+ * @summary POST /agentcc/account-pools/<account_id>/limit-reset/consume[/]
+ */
+export const AgentccAccountPoolsLimitResetConsumeCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsLimitResetConsumeCreateBody = zod.object({
+  redeem_request_id: zod.guid(),
+});
+
+export const AgentccAccountPoolsLimitResetConsumeCreateResponse = zod.object({
+  outcome: zod.string().min(1).optional(),
+  redeem_request_id: zod.guid().optional(),
+  windows_reset: zod.number().optional(),
+  available_count: zod.number().optional(),
+  reason: zod.string().optional(),
+  limit_reset: zod
+    .object({
+      supported: zod.boolean().optional(),
+      state: zod.string().optional(),
+      can_reset: zod.boolean().optional(),
+      available_count: zod.number().optional(),
+      next_expires_at: zod.string().min(1).optional(),
+      next_available_at: zod.string().min(1).optional(),
+      credits: zod
+        .array(
+          zod.object({
+            type: zod.string().optional(),
+            status: zod.string().optional(),
+            granted_at: zod.string().min(1).optional(),
+            expires_at: zod.string().min(1).optional(),
+            title: zod.string().optional(),
+          }),
+        )
+        .optional(),
+      synced_at: zod.string().min(1).optional(),
+    })
+    .optional(),
+  code: zod.string().min(1).optional(),
+  detail: zod.string().min(1).optional(),
 });
 
 export const AgentccAccountPoolsOauthRefreshCreateParams = zod.object({
@@ -5983,6 +6066,7 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
           agentccAccountPoolsOauthRefreshCreateResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -6008,6 +6092,54 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthRefreshCreateResponseAccountDefault),
+});
+
+/**
+ * Renew one account's sign-in when it is about to expire, then read its models
+and limits. The answer has a result for each part.
+ * @summary POST /agentcc/account-pools/<account_id>/refresh[/]
+ */
+export const AgentccAccountPoolsRefreshCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsRefreshCreateBody = zod.object({});
+
+export const AgentccAccountPoolsRefreshCreateResponse = zod.object({
+  account: zod
+    .object({
+      id: zod.string().min(1).optional(),
+      status: zod.string().optional(),
+      models: zod.array(zod.string().min(1)).optional(),
+      discovered_models: zod.array(zod.string().min(1)).optional(),
+      models_verified: zod.boolean().optional(),
+      models_sync: zod.string().optional(),
+      last_models_sync_at: zod.string().min(1).optional(),
+      last_models_sync_error: zod.string().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+    })
+    .optional(),
+  credentials: zod.string().optional(),
+  models: zod
+    .object({
+      status: zod.string().optional(),
+      count: zod.number().optional(),
+      added: zod.array(zod.string().min(1)).optional(),
+      removed: zod.array(zod.string().min(1)).optional(),
+      error: zod.string().optional(),
+    })
+    .optional(),
+  usage: zod
+    .object({
+      status: zod.string().optional(),
+      error: zod.string().optional(),
+    })
+    .optional(),
 });
 
 /**

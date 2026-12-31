@@ -158,4 +158,13 @@ describe("routes an older server does not have", () => {
       );
     },
   );
+
+  it("rejects a 502 from the usage refresh route", async () => {
+    api.post.mockRejectedValueOnce({ statusCode: 502 });
+    const { result } = renderHook(() => useRefreshPoolUsage(), { wrapper });
+
+    await expect(result.current.mutateAsync("a1")).rejects.toEqual({
+      statusCode: 502,
+    });
+  });
 });

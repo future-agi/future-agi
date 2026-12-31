@@ -12,6 +12,7 @@ import { GatewayStatusChip } from "../components/frame";
 import { extractQuotaWindows, formatAbsoluteReset } from "../utils/resetWindow";
 import { useLiveText } from "../utils/useLiveText";
 import { providerLabelFor } from "./hooks/useConnectedAccountModels";
+import LimitResetLine from "./LimitResetLine";
 import QuotaWindowBar from "./QuotaWindowBar";
 import {
   accountCapFacts,
@@ -103,6 +104,10 @@ function AccountLimits({ account }) {
               : "Awaiting live usage"}
           </Typography>
         )}
+        <LimitResetLine
+          account={account}
+          testId={`live-quota-resets-${account.id}`}
+        />
       </Stack>
     </Box>
   );
