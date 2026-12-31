@@ -14096,6 +14096,351 @@
             },
             "parameters": []
         },
+        "/agentcc/connectors/servers/{server_id}/webhooks/": {
+            "get": {
+                "operationId": "agentcc_connectors_servers_webhooks_list",
+                "description": "",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookSetupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/connectors/servers/{server_id}/webhooks/reveal/": {
+            "post": {
+                "operationId": "agentcc_connectors_servers_webhooks_reveal_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookEventRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookSecretResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/connectors/servers/{server_id}/webhooks/rotate/": {
+            "post": {
+                "operationId": "agentcc_connectors_servers_webhooks_rotate_create",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookEventRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookSecretResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/agentcc/connectors/servers/{server_id}/webhooks/vendor-secret/": {
+            "put": {
+                "operationId": "agentcc_connectors_servers_webhooks_vendor-secret_update",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookVendorSecretRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookSetupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "agentcc_connectors_servers_webhooks_vendor-secret_delete",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "event",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ConnectorWebhookSetupResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AgentccErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "agentcc"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "server_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/agentcc/connectors/virtual-bundles/": {
             "get": {
                 "operationId": "agentcc_connectors_virtual-bundles_list",
@@ -138046,6 +138391,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "403": {
                         "description": "",
                         "schema": {
@@ -138098,6 +138449,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -191966,6 +192323,217 @@
                 }
             }
         },
+        "ConnectorWebhookHealth": {
+            "required": [
+                "triggers",
+                "last_received_at",
+                "last_fired_at",
+                "last_status"
+            ],
+            "type": "object",
+            "properties": {
+                "triggers": {
+                    "title": "Triggers",
+                    "description": "How many agent triggers use this event.",
+                    "type": "integer"
+                },
+                "last_received_at": {
+                    "title": "Last received at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_fired_at": {
+                    "title": "Last fired at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "last_status": {
+                    "title": "Last status",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "ConnectorWebhookEvent": {
+            "required": [
+                "event",
+                "description",
+                "webhook_url",
+                "secret_mode",
+                "has_vendor_secret",
+                "vendor_secret_set_at",
+                "vendor_issued",
+                "health"
+            ],
+            "type": "object",
+            "properties": {
+                "event": {
+                    "title": "Event",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "description": {
+                    "title": "Description",
+                    "type": "string"
+                },
+                "webhook_url": {
+                    "title": "Webhook url",
+                    "description": "Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "secret_mode": {
+                    "title": "Secret mode",
+                    "description": "Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.",
+                    "type": "string",
+                    "enum": [
+                        "generated",
+                        "vendor"
+                    ]
+                },
+                "has_vendor_secret": {
+                    "title": "Has vendor secret",
+                    "type": "boolean"
+                },
+                "vendor_secret_set_at": {
+                    "title": "Vendor secret set at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "vendor_issued": {
+                    "title": "Vendor issued",
+                    "description": "Whether this vendor issues the secret itself.",
+                    "type": "boolean"
+                },
+                "health": {
+                    "$ref": "#/definitions/ConnectorWebhookHealth"
+                }
+            }
+        },
+        "ConnectorWebhookSetup": {
+            "required": [
+                "server_id",
+                "personal",
+                "can_manage",
+                "events"
+            ],
+            "type": "object",
+            "properties": {
+                "server_id": {
+                    "title": "Server id",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "personal": {
+                    "title": "Personal",
+                    "description": "Whether these are the webhooks of your own account.",
+                    "type": "boolean"
+                },
+                "can_manage": {
+                    "title": "Can manage",
+                    "type": "boolean"
+                },
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ConnectorWebhookEvent"
+                    }
+                }
+            }
+        },
+        "ConnectorWebhookSetupResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorWebhookSetup"
+                }
+            }
+        },
+        "ConnectorWebhookEventRequest": {
+            "required": [
+                "event"
+            ],
+            "type": "object",
+            "properties": {
+                "event": {
+                    "title": "Event",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
+        "ConnectorWebhookSecret": {
+            "required": [
+                "event",
+                "secret"
+            ],
+            "type": "object",
+            "properties": {
+                "event": {
+                    "title": "Event",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "secret": {
+                    "title": "Secret",
+                    "description": "Enter it at the vendor.",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "ConnectorWebhookSecretResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/ConnectorWebhookSecret"
+                }
+            }
+        },
+        "ConnectorWebhookVendorSecretRequest": {
+            "required": [
+                "event",
+                "secret"
+            ],
+            "type": "object",
+            "properties": {
+                "event": {
+                    "title": "Event",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "secret": {
+                    "title": "Secret",
+                    "description": "The signing secret as the vendor shows it. Stored encrypted and never returned.",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
+                }
+            }
+        },
         "ConnectorVirtualBundleSummary": {
             "required": [
                 "slug",
@@ -195338,6 +195906,20 @@
                     "type": "number",
                     "maximum": 1.0,
                     "minimum": 0.0
+                },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "x-nullable": true
                 },
                 "tools": {
                     "type": "array",
@@ -227340,6 +227922,17 @@
                     "x-nullable": true,
                     "x-json-value": true,
                     "description": "Any valid JSON value."
+                },
+                "supports_reasoning": {
+                    "title": "Supports reasoning",
+                    "type": "boolean"
+                },
+                "reasoning_levels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -249112,6 +249705,25 @@
                         "jinja"
                     ],
                     "default": "mustache"
+                },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -251843,6 +252455,25 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "x-nullable": true
+                },
                 "aggregation_enabled": {
                     "title": "Aggregation enabled",
                     "type": "boolean"
@@ -253141,6 +253772,25 @@
                     "enum": [
                         "mustache",
                         "jinja"
+                    ],
+                    "x-nullable": true
+                },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
                     ],
                     "x-nullable": true
                 }
@@ -313362,6 +314012,18 @@
                     "minimum": 0,
                     "x-nullable": true
                 },
+                "memory_gib_hours": {
+                    "title": "Memory gib hours",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "memory_rate_credits": {
+                    "title": "Memory rate credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
                 "credits": {
                     "title": "Credits",
                     "type": "number",
@@ -350165,6 +350827,49 @@
                 }
             }
         },
+        "BuildEstimate": {
+            "required": [
+                "available",
+                "reason",
+                "low",
+                "high",
+                "basis_builds"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "no_history",
+                        "billing_off",
+                        "unavailable"
+                    ],
+                    "x-nullable": true
+                },
+                "low": {
+                    "title": "Low",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "high": {
+                    "title": "High",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "basis_builds": {
+                    "title": "Basis builds",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "SimulationRunPolicy": {
             "required": [
                 "max_run_credits",
@@ -350208,6 +350913,9 @@
                             "text"
                         ]
                     }
+                },
+                "build_estimate": {
+                    "$ref": "#/definitions/BuildEstimate"
                 }
             }
         },

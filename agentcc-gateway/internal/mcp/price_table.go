@@ -89,7 +89,7 @@ func NewManagedToolPriceTable(cards ...ManagedToolPriceCard) *ManagedToolPriceTa
 }
 
 // DefaultManagedToolPriceTable returns a table seeded with fallback defaults
-// for all 34 Instant-Managed connectors.
+// for all 35 Instant-Managed connectors.
 func DefaultManagedToolPriceTable() *ManagedToolPriceTable {
 	return NewManagedToolPriceTable(defaultManagedToolPriceCards()...)
 }
@@ -312,5 +312,6 @@ func defaultManagedToolPriceCardsWithMarkup(defaultMarkup int) []ManagedToolPric
 		mk("frankfurter-fx", "query", 0.0, "2026-12-30", "https://frankfurter.dev/"),
 		mk("wikipedia", "query", 0.0, "2026-12-30", "https://en.wikipedia.org/api/rest_v1/"),
 		mk("nws-weather", "query", 0.0, "2026-12-30", "https://www.weather.gov/documentation/services-web-api"),
+		mk("context7", "call", 0.005, "2026-12-31", "https://context7.com/plans"),
 	}
 }

@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.pairwise_preferences import PairwisePreference
@@ -46,7 +47,7 @@ def _pair(request, experiment_id, data):
     return {"experiment": experiment, "run_a": a, "run_b": b}, rows
 
 
-class PairwisePreferenceView(APIView):
+class PairwisePreferenceView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(

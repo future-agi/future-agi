@@ -35,7 +35,9 @@ const chains = new WeakMap();
 
 const newestNotFailed = (writes) => {
   for (let i = writes.length - 1; i >= 0; i -= 1) {
-    if (writes[i].state !== "failed") return writes[i];
+    if (writes[i].state !== "failed" && writes[i].state !== "superseded") {
+      return writes[i];
+    }
   }
   return undefined;
 };
@@ -52,7 +54,12 @@ const newestNotFailed = (writes) => {
 export function cellWriteDisplay(api, rowNode, columnId, oldValue) {
   const cell = rowNode?.data?.[columnId];
   if (!cell || typeof cell !== "object") {
-    return { saved: () => {}, failed: () => {} };
+    return {
+      saved: () => {},
+      failed: () => {},
+      superseded: () => {},
+      preserved: () => {},
+    };
   }
   let chain = chains.get(cell);
   if (!chain) {
@@ -69,12 +76,18 @@ export function cellWriteDisplay(api, rowNode, columnId, oldValue) {
   chain.writes.push(write);
 
   const settle = (state, value) => {
-    if (write.state !== "pending") return;
+    if (write.state !== "pending" && write.state !== "preserved") return;
     // Only the write the cell currently follows can change what it shows.
     const followed = newestNotFailed(chain.writes) === write;
     write.state = state;
     write.value = value;
-    if (chain.writes.every((w) => w.state !== "pending")) chains.delete(cell);
+    if (
+      chain.writes.every(
+        (w) => w.state !== "pending" && w.state !== "preserved",
+      )
+    ) {
+      chains.delete(cell);
+    }
     if (!followed || rowNode.data?.[columnId] !== cell) return;
     const next = newestNotFailed(chain.writes);
     const display = !next
@@ -85,8 +98,24 @@ export function cellWriteDisplay(api, rowNode, columnId, oldValue) {
     showCellValue(api, rowNode, columnId, display);
   };
 
+  const preserved = (value) => {
+    if (write.state !== "pending") return;
+    write.state = "preserved";
+    if (value !== undefined) {
+      write.shown = value;
+      if (
+        newestNotFailed(chain.writes) === write &&
+        rowNode.data?.[columnId] === cell
+      ) {
+        showCellValue(api, rowNode, columnId, value);
+      }
+    }
+  };
+
   return {
     saved: (value) => settle("saved", value),
     failed: () => settle("failed"),
+    superseded: () => settle("superseded"),
+    preserved,
   };
 }

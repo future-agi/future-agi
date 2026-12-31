@@ -10,6 +10,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import PropTypes from "prop-types";
 import Actions from "./Actions";
 import { StatusCell, TrendChartCell } from "./AlertCells";
 import FilterChipsRenderer from "../../../../common/EvalsTasks/Renderers/FilterChipsRenderer";
@@ -147,15 +148,15 @@ const matchMedia = (query) =>
     removeListener() {},
   };
 
-export default function AlertsListView() {
+export default function AlertsListView({ isMainPage, projectId }) {
   const queryClient = useQueryClient();
   const theme = useTheme();
   const isPhone = useMediaQuery(theme.breakpoints.down("sm"), { matchMedia });
   const listRef = useRef(null);
   const {
     handleOpenSheetView,
-    selectedProject: observeId,
-    mainPage,
+    selectedProject: storeObserveId,
+    mainPage: storeMainPage,
     searchQuery,
     setHasData,
     selectedRows,
@@ -165,6 +166,9 @@ export default function AlertsListView() {
     setRefreshFn,
     columns: storeColumns,
   } = useAlertStore();
+  const mainPage = isMainPage ?? storeMainPage;
+  const resolvedObserveId = projectId ?? storeObserveId;
+  const observeId = mainPage ? null : resolvedObserveId;
 
   const debouncedSearchTerm = useDebounce(searchQuery, 300);
   const { activeFilters } = useAlertFilterShallow();
@@ -239,10 +243,10 @@ export default function AlertsListView() {
       pageSize,
       debouncedSearchTerm,
       extractedFilterObject,
-      mainPage ? null : observeId,
+      observeId,
       mainPage,
     ],
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const rawParams = {
         page_number: page,
         page_size: pageSize,
@@ -251,6 +255,7 @@ export default function AlertsListView() {
         ...extractedFilterObject,
       };
       return axios.get(endpoints.project.getMonitorList(), {
+        signal,
         params: rawParams,
         paramsSerializer: (params) => {
           const searchParams = new URLSearchParams();
@@ -668,3 +673,8 @@ export default function AlertsListView() {
     </>
   );
 }
+
+AlertsListView.propTypes = {
+  isMainPage: PropTypes.bool,
+  projectId: PropTypes.string,
+};

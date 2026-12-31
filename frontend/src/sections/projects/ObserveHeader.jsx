@@ -200,7 +200,13 @@ const ObserveHeader = ({
     };
 
     if (autoRefresh) {
-      intervalId = setInterval(() => {
+      const dispatchAutoRefresh = () => {
+        if (
+          typeof document !== "undefined" &&
+          document.visibilityState === "hidden"
+        ) {
+          return;
+        }
         // Keep the current rows painted while their same-query replacement is
         // fetched. Calling the parent refresh callback directly skips each
         // grid's preserve-rows path and makes the whole table flash black.
@@ -213,11 +219,26 @@ const ObserveHeader = ({
             detail: { observeId },
           }),
         );
-      }, 10000);
+      };
+      intervalId = setInterval(dispatchAutoRefresh, 10000);
+      const handleVisibilityChange = () => {
+        if (document.visibilityState === "visible") {
+          if (intervalId) {
+            clearInterval(intervalId);
+          }
+          dispatchAutoRefresh();
+          intervalId = setInterval(dispatchAutoRefresh, 10000);
+        }
+      };
+      document.addEventListener("visibilitychange", handleVisibilityChange);
       return () => {
         if (intervalId) {
           clearInterval(intervalId);
         }
+        document.removeEventListener(
+          "visibilitychange",
+          handleVisibilityChange,
+        );
       };
     }
 

@@ -843,6 +843,16 @@ func (m *Manager) OAuth() *OAuthManager { return m.oauth }
 // Quota returns the underlying QuotaTracker.
 func (m *Manager) Quota() *QuotaTracker { return m.quota }
 
+// AccountServes reports whether the connected account id is of provider and
+// lists model.
+func (m *Manager) AccountServes(id, provider, model string) bool {
+	if id == "" {
+		return false
+	}
+	acct, ok := m.store.Get(id)
+	return ok && strings.EqualFold(acct.Provider, provider) && accountSupportsModel(acct, model)
+}
+
 // CanAccess enforces strict Personal vs. Workspace Pool RBAC isolation.
 func CanAccess(caller Caller, acct *Account) bool {
 	if !caller.Valid() || acct == nil {

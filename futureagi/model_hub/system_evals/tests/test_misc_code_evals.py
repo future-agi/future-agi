@@ -53,7 +53,7 @@ def test_misc_code_evals_load_with_unique_ids_and_metadata() -> None:
         entry = by_name[name]
         assert entry["eval_id"] == eval_id
         assert entry["display_name"] == display_name
-        assert entry["visible_ui"] is False
+        assert entry["visible_ui"] is True
         assert entry["config"]["eval_type_id"] == "CustomCodeEval"
         fields = _yaml_to_template_fields(entry)
         assert fields["eval_id"] == eval_id

@@ -15,7 +15,7 @@ import { useTheme } from "@mui/material/styles";
 import { useDashboardQuery } from "src/hooks/useDashboards";
 import {
   escapeHtml,
-  formatUtcBucketTimestamp,
+  formatBucketTimestamp,
   formatValueWithConfig,
   fromAxisConfigPayload,
   getAutoDecimals,
@@ -30,6 +30,7 @@ import {
   getChartMarkerSizes,
   isAbsentChartPoint,
   isDistributionQuery,
+  isSubDayGranularity,
   buildHorizontalBarRows,
   getSeriesScalar,
   getSuggestedUnitConfig,
@@ -973,10 +974,11 @@ export default function WidgetChart({
     // One row per bucket becomes thousands of rows at minute granularity, so
     // empty buckets are dropped and the remainder capped (TH-7757).
     const bucketPlan = getTableBucketPlan(series);
-    const dateFmt = getBucketDateFormat(
-      result?.granularity || queryConfig?.granularity,
-      { variant: "compact" },
-    );
+    const tableGranularity = result?.granularity || queryConfig?.granularity;
+    const dateFmt = getBucketDateFormat(tableGranularity, {
+      variant: "compact",
+      series,
+    });
 
     return (
       <Box
@@ -1117,7 +1119,12 @@ export default function WidgetChart({
                       whiteSpace: "nowrap",
                     }}
                   >
-                    {formatUtcBucketTimestamp(pt.x, dateFmt)}
+                    {formatBucketTimestamp(
+                      pt.x,
+                      dateFmt,
+                      tableGranularity,
+                      series,
+                    )}
                   </td>
                   {series.map((s, si) => {
                     const val = s.data[ri]?.y;
@@ -1412,6 +1419,12 @@ export default function WidgetChart({
     );
   }
 
+  const chartGranularity = result?.granularity || queryConfig?.granularity;
+  const useLocalTime = isSubDayGranularity(chartGranularity, chartSeries);
+  const tooltipDateFmt = getBucketDateFormat(chartGranularity, {
+    series: chartSeries,
+  });
+
   const options = {
     chart: {
       type: apexType,
@@ -1537,7 +1550,7 @@ export default function WidgetChart({
       labels: {
         show: axisConfig?.xAxis?.visible !== false,
         style: { colors: theme.palette.text.secondary, fontSize: "11px" },
-        datetimeUTC: true,
+        datetimeUTC: !useLocalTime,
         ...(!isHorizontal && {
           datetimeFormatter: {
             year: "MMMM",
@@ -1679,9 +1692,11 @@ export default function WidgetChart({
           style: { fontSize: "11px" },
           x: {
             formatter: (val) =>
-              formatUtcBucketTimestamp(
+              formatBucketTimestamp(
                 val,
-                getBucketDateFormat(result?.granularity),
+                tooltipDateFmt,
+                chartGranularity,
+                chartSeries,
               ),
           },
           y: {
@@ -1716,9 +1731,11 @@ export default function WidgetChart({
               dataPointIndex > 0 ? s[seriesIndex]?.[dataPointIndex - 1] : null;
             const ts = w.globals.seriesX[seriesIndex]?.[dataPointIndex];
             const dateStr = ts
-              ? formatUtcBucketTimestamp(
+              ? formatBucketTimestamp(
                   ts,
-                  getBucketDateFormat(result?.granularity),
+                  tooltipDateFmt,
+                  chartGranularity,
+                  chartSeries,
                 )
               : "";
             const seriesUnit = chartSeries[seriesIndex]?.unit;

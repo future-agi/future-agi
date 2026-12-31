@@ -405,6 +405,7 @@ class GatewayClient:
         temperature=None,
         max_tokens=None,
         top_p=None,
+        reasoning_effort=None,
         stream=False,
     ):
         messages = []
@@ -420,6 +421,8 @@ class GatewayClient:
             body["max_tokens"] = max_tokens
         if top_p is not None:
             body["top_p"] = top_p
+        if reasoning_effort is not None:
+            body["reasoning_effort"] = reasoning_effort
         if tools:
             body["tools"] = tools
         if tool_choice is not None:
@@ -444,6 +447,7 @@ class GatewayClient:
         temperature=None,
         max_tokens=None,
         top_p=None,
+        reasoning_effort=None,
     ):
         """Send a real chat completion request through the gateway.
 
@@ -462,6 +466,7 @@ class GatewayClient:
             temperature=temperature,
             max_tokens=max_tokens,
             top_p=top_p,
+            reasoning_effort=reasoning_effort,
             stream=False,
         )
         try:
@@ -490,6 +495,7 @@ class GatewayClient:
         temperature=None,
         max_tokens=None,
         top_p=None,
+        reasoning_effort=None,
     ):
         """Open a streaming chat completion response through the gateway."""
         url = f"{self.base_url}/v1/chat/completions"
@@ -504,6 +510,7 @@ class GatewayClient:
             temperature=temperature,
             max_tokens=max_tokens,
             top_p=top_p,
+            reasoning_effort=reasoning_effort,
             stream=True,
         )
         try:

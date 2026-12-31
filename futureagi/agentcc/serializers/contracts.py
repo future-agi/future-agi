@@ -3,6 +3,9 @@ from decimal import Decimal, InvalidOperation
 
 from rest_framework import serializers
 
+from agentic_eval.core.utils.reasoning_capabilities import (
+    REASONING_EFFORT_LEVELS,
+)
 from tfc.utils.api_serializers import (
     ApiErrorResponseSerializer,
     EmptyRequestSerializer,
@@ -792,6 +795,11 @@ class GatewayPlaygroundTestRequestSerializer(serializers.Serializer):
     temperature = serializers.FloatField(required=False, min_value=0.0, max_value=2.0)
     max_tokens = serializers.IntegerField(required=False, min_value=1)
     top_p = serializers.FloatField(required=False, min_value=0.0, max_value=1.0)
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
     tools = serializers.ListField(
         child=serializers.DictField(child=JsonValueField()),
         required=False,

@@ -2,7 +2,6 @@ import PropTypes from "prop-types";
 import { ApiHostUpdateStatusListResponse } from "src/generated/api-contracts/api.zod";
 import {
   afterEach,
-  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -34,11 +33,6 @@ import {
   restoreResponse,
   statusFixture,
 } from "./fixtures";
-import { loadOpenApiContract } from "src/api/contracts/openapi-contract-lazy";
-
-// normalizeHostUpdateStatus() reads the contract synchronously; in the app,
-// fetchHostUpdateStatus() loads it first.
-beforeAll(() => loadOpenApiContract());
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),

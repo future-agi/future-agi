@@ -2070,6 +2070,10 @@ export function useLiveTrialEvidence(
         callExecutionId,
         { signal },
       );
+      // A cancelled fetch must not read again with its aborted signal, or record
+      // an attempt for evidence that never reaches the cache. Whatever cancelled
+      // it starts a new fetch when one is needed.
+      signal.throwIfAborted();
       const currentEpoch = getTrialRetryEpoch(
         queryClient,
         executionId,
@@ -2091,6 +2095,7 @@ export function useLiveTrialEvidence(
           callExecutionId,
           { signal },
         );
+        signal.throwIfAborted();
         setTrialEvidenceEpoch(
           queryClient,
           executionId,

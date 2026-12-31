@@ -31,10 +31,11 @@ def job_for(kind):
     )
 
 
-def log_for(job, organization):
+def log_for(job, organization, workspace=None):
     return APICallLog.objects.create(
         log_id=terminal._job_uuid(job),
         organization=organization,
+        workspace=workspace,
         status="processing",
         cost=0,
         config='{"input_tokens": 17}',
@@ -64,8 +65,13 @@ def call(ordinal, **overrides):
 def test_stopped_meters_prior_and_interrupted_ordinal_once(
     kind, final_actual, organization, monkeypatch
 ):
+    from accounts.models.workspace import Workspace
+
+    ws = Workspace.no_workspace_objects.create(
+        name=f"DirectPromptWS-{uuid4().hex[:8]}", organization=organization
+    )
     job = job_for(kind)
-    row = log_for(job, organization)
+    row = log_for(job, organization, workspace=ws)
     job.calls = [
         call(1, actual_cost="0.30"),
         call(
@@ -86,6 +92,7 @@ def test_stopped_meters_prior_and_interrupted_ordinal_once(
     assert event.event_id == str(
         uuid5(terminal._EVENT_NAMESPACE, f"{kind}:{row.log_id}")
     )
+    assert event.properties["workspace_id"] == str(ws.id)
     assert config["usage_event"] == event.model_dump(mode="json")
     assert Decimal(event.properties["raw_cost_usd"]) == Decimal("0.30") + Decimal(
         final_actual or "0.030"

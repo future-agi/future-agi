@@ -16,6 +16,7 @@ except ImportError:
 
 import structlog
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -47,7 +48,7 @@ from django.utils import timezone
 from drf_yasg import openapi
 from rest_framework import status as drf_status
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
@@ -65,6 +66,7 @@ from tfc.utils.base_viewset import (
     withholds_workspace_rows,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import HeavyListPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EndUser,
@@ -1379,6 +1381,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = TraceSessionSerializer
+    pagination_class = HeavyListPagination
 
     def _empty_session_list_response(self, project=None, *, export=False):
         if export:
@@ -5070,6 +5073,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
                 session = self.get_object()
                 session_id = str(session.id)
                 session_name = session.name or ""
+            except (DjangoValidationError, ValueError):
+                return self._gm.not_found("Session not found.")
             except Http404:
                 session_fields = _resolve_ch_session_fields(request, trace_session_id)
                 if not session_fields:
@@ -5305,6 +5310,8 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
             )
         except ValidationError:
             return self._gm.bad_request("Session evaluation log request is invalid")
+        except (Http404, APIException):
+            raise
         except Exception as exc:
             if is_clickhouse_api_read_unavailable_error(exc):
                 logger.warning(

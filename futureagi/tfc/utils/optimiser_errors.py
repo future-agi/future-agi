@@ -62,6 +62,24 @@ _STATUS_CODE_REASONS: dict[int, str] = {
     504: "provider request timed out",
 }
 
+# The packages of the `prompt-opt` extra in pyproject.toml.
+_PROMPT_OPT_PACKAGES = frozenset({"gepa", "optuna"})
+
+
+def missing_prompt_opt_error(package: str) -> ImportError:
+    """The error of an optimization method whose optional package is absent."""
+    return ImportError(
+        f"This optimization method needs the optional `{package}` package, which "
+        "is not installed. Install the `prompt-opt` extra (see 'Optional feature "
+        "extras' in INSTALLATION.md), or choose another optimization method.",
+        name=package,
+    )
+
+
+def is_missing_prompt_opt(exc: ImportError) -> bool:
+    """Whether an import failed on a package of the `prompt-opt` extra."""
+    return (exc.name or "").partition(".")[0] in _PROMPT_OPT_PACKAGES
+
 
 def _iter_exception_chain(exc: BaseException) -> Iterator[BaseException]:
     seen: set[int] = set()

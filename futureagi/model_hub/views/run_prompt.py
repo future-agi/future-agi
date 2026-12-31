@@ -3200,7 +3200,8 @@ class RunPrompts:
                     run_prompt_config=self.run_prompt_model.run_prompt_config,
                     workspace_id=(
                         self.run_prompt_model.dataset.workspace.id
-                        if self.run_prompt_model.dataset
+                        if self.run_prompt_model
+                        and self.run_prompt_model.dataset
                         and self.run_prompt_model.dataset.workspace
                         else None
                     ),
@@ -3338,6 +3339,14 @@ class RunPrompts:
             )
             usage_event_id = str(event_key or uuid.uuid4())
 
+            # Read here: the callback runs after the commit and should not query.
+            usage_workspace_id = getattr(self.run_prompt_model, "workspace_id", None)
+            if not usage_workspace_id:
+                try:
+                    usage_workspace_id = self.run_prompt_model.dataset.workspace_id
+                except Exception:  # noqa: BLE001 - a saved row must not fail on this
+                    usage_workspace_id = None
+
             def emit_usage():
                 try:
                     try:
@@ -3354,6 +3363,7 @@ class RunPrompts:
                             properties={
                                 "source": "dataset_run_prompt",
                                 "source_id": str(self.run_prompt_id),
+                                "workspace_id": str(usage_workspace_id or ""),
                             },
                         )
                     )
@@ -4547,6 +4557,10 @@ class LiteLLMModelListView(APIView):
         # Pre-compute provider checks
         json_provider_set = set(PROVIDERS_WITH_JSON)
 
+        from agentic_eval.core.utils.reasoning_capabilities import (
+            get_model_reasoning_capabilities,
+        )
+
         for model in available_models:
             if model is None:
                 continue
@@ -4564,6 +4578,11 @@ class LiteLLMModelListView(APIView):
             # Simplified key_type determination
             key_type = model.get("mode") if model.get("mode") else "text"
 
+            supports_reasoning, reasoning_levels = get_model_reasoning_capabilities(
+                model["model_name"],
+                provider=provider,
+                mode=model.get("mode"),
+            )
             # Use dict comprehension for model data
             model_data = {
                 "model_name": model["model_name"],
@@ -4577,6 +4596,8 @@ class LiteLLMModelListView(APIView):
                 "latency": model.get("latency"),
                 "pricing": _display_pricing(model),
                 "type": key_type,
+                "supports_reasoning": supports_reasoning,
+                "reasoning_levels": reasoning_levels,
             }
             response_data.append(model_data)
 

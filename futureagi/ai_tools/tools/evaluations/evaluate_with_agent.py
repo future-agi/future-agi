@@ -326,6 +326,9 @@ def _charge_ai_credits(
                 properties={
                     "source": "evaluate_with_agent",
                     "source_id": params.source_id,
+                    "workspace_id": str(
+                        getattr(getattr(context, "workspace", None), "id", None) or ""
+                    ),
                     "input_scope": params.input_scope,
                     "model_used": ",".join(models),
                     "input_tokens": prompt_tokens,

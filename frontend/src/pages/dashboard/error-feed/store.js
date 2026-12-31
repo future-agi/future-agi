@@ -224,8 +224,9 @@ export const useErrorFeedApiParams = () => {
   ]);
 };
 
-// Whether the user has narrowed the list, so an empty list means nothing
-// matches rather than no errors. Any time range but the default counts.
+// Whether the user has narrowed the list with an attribute, so an empty list
+// means nothing matches rather than no errors. The time range is a display
+// window and does not count as an attribute filter.
 export const selectHasAttributeFilters = (state) =>
   Boolean(
     state.searchQuery ||
@@ -234,6 +235,5 @@ export const selectHasAttributeFilters = (state) =>
       state.selectedSeverity ||
       state.selectedErrorType ||
       state.selectedFixLayer ||
-      state.selectedSource ||
-      state.timeRange !== DEFAULT_TIME_RANGE,
+      state.selectedSource,
   );

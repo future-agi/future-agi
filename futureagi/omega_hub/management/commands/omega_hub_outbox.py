@@ -14,7 +14,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from omega_hub.models import EmailOutbox, EmailOutboxStatus
-from omega_hub.services import audit
+from omega_hub.services import audit, notify
 from omega_hub.services.outbox import dispatch
 
 
@@ -48,8 +48,26 @@ class Command(BaseCommand):
             return
         if row_id:
             rows = rows.filter(pk=row_id)
-        ids = [str(pk) for pk in rows.values_list("pk", flat=True)]
+        ids = []
+        skipped = 0
+        ops_recipients: list[str] | None = None
+        for row in rows:
+            if not row.recipients:
+                if row.template != notify.UNROUTED_ALERT_TEMPLATE:
+                    skipped += 1
+                    continue
+                if ops_recipients is None:
+                    ops_recipients = notify.ops_recipients()
+                if not ops_recipients:
+                    skipped += 1
+                    continue
+                row.recipients = ops_recipients
+                row.save(update_fields=["recipients", "updated_at"])
+            ids.append(str(row.pk))
         if row_id and not ids:
+            if skipped:
+                self.stdout.write("skipped 1 dead-letter row(s) with no recipients")
+                return
             raise CommandError(f"dead-letter row {row_id} was not found")
         EmailOutbox.objects.filter(pk__in=ids).update(
             status=EmailOutboxStatus.PENDING,
@@ -68,3 +86,7 @@ class Command(BaseCommand):
         for current_id in ids:
             dispatch(current_id)
         self.stdout.write(f"replayed {len(ids)} dead-letter row(s)")
+        if skipped:
+            self.stdout.write(
+                f"skipped {skipped} dead-letter row(s) with no recipients"
+            )

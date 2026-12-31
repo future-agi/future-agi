@@ -97,6 +97,7 @@ from agentcc.services.log_mode_offer import (
 from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
+from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
 from agentcc.services.mcp_console_save import prepared_mcp
 from agentcc.services.mcp_credentials import (
@@ -673,7 +674,9 @@ class AgentccOrgConfigViewSet(
                     # Not taken from the request: a new version keeps the
                     # active one's, credentials included, as every other
                     # config write does.
-                    managed_models=active.managed_models if active else {},
+                    managed_models=(
+                        active.managed_models if active else initial_managed_models(org)
+                    ),
                     tools=active.tools if active else {},
                     identity=active.identity if active else {},
                     is_active=True,

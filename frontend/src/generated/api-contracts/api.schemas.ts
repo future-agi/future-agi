@@ -5157,6 +5157,95 @@ export interface OAuthClientRotateRequestApi {
   client_secret: string;
 }
 
+/**
+ * Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.
+ */
+export type ConnectorWebhookEventApiSecretMode =
+  (typeof ConnectorWebhookEventApiSecretMode)[keyof typeof ConnectorWebhookEventApiSecretMode];
+
+export const ConnectorWebhookEventApiSecretMode = {
+  generated: "generated",
+  vendor: "vendor",
+} as const;
+
+export interface ConnectorWebhookHealthApi {
+  /** How many agent triggers use this event. */
+  triggers: number;
+  last_received_at: string;
+  last_fired_at: string;
+  /** @minLength 1 */
+  last_status: string;
+}
+
+export interface ConnectorWebhookEventApi {
+  /** @minLength 1 */
+  event: string;
+  description: string;
+  /**
+   * Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.
+   * @minLength 1
+   */
+  webhook_url: string;
+  /** Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued. */
+  secret_mode: ConnectorWebhookEventApiSecretMode;
+  has_vendor_secret: boolean;
+  vendor_secret_set_at: string;
+  /** Whether this vendor issues the secret itself. */
+  vendor_issued: boolean;
+  health: ConnectorWebhookHealthApi;
+}
+
+export interface ConnectorWebhookSetupApi {
+  /** @minLength 1 */
+  server_id: string;
+  /** Whether these are the webhooks of your own account. */
+  personal: boolean;
+  can_manage: boolean;
+  events: ConnectorWebhookEventApi[];
+}
+
+export interface ConnectorWebhookSetupResponseApi {
+  status: boolean;
+  result: ConnectorWebhookSetupApi;
+}
+
+export interface ConnectorWebhookEventRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  event: string;
+}
+
+export interface ConnectorWebhookSecretApi {
+  /** @minLength 1 */
+  event: string;
+  /**
+   * Enter it at the vendor.
+   * @minLength 1
+   */
+  secret: string;
+}
+
+export interface ConnectorWebhookSecretResponseApi {
+  status: boolean;
+  result: ConnectorWebhookSecretApi;
+}
+
+export interface ConnectorWebhookVendorSecretRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  event: string;
+  /**
+   * The signing secret as the vendor shows it. Stored encrypted and never returned.
+   * @minLength 1
+   * @maxLength 512
+   */
+  secret: string;
+}
+
 export type ConnectorVirtualBundleSummaryApiApproval = {
   [key: string]: string;
 };
@@ -6364,6 +6453,19 @@ export interface GatewayMCPToolTestResponseApi {
   result: GatewayMCPToolTestResultApi;
 }
 
+export type GatewayPlaygroundTestRequestApiReasoningEffort =
+  (typeof GatewayPlaygroundTestRequestApiReasoningEffort)[keyof typeof GatewayPlaygroundTestRequestApiReasoningEffort];
+
+export const GatewayPlaygroundTestRequestApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export type GatewayPlaygroundTestRequestApiToolsItem = {
   [key: string]: { [key: string]: unknown };
 };
@@ -6392,6 +6494,7 @@ export interface GatewayPlaygroundTestRequestApi {
    * @maximum 1
    */
   top_p?: number;
+  reasoning_effort?: GatewayPlaygroundTestRequestApiReasoningEffort;
   tools?: GatewayPlaygroundTestRequestApiToolsItem[];
   /** Any valid JSON value. */
   tool_choice?: GatewayPlaygroundTestRequestApiToolChoice;
@@ -16619,6 +16722,8 @@ export interface ModelListEntryApi {
   latency?: ModelListEntryApiLatency;
   /** Any valid JSON value. */
   pricing?: ModelListEntryApiPricing;
+  supports_reasoning?: boolean;
+  reasoning_levels?: string[];
 }
 
 export interface ModelListResponseApi {
@@ -24868,6 +24973,23 @@ export const EvalTemplateCreateV2RequestApiTemplateFormat = {
   jinja: "jinja",
 } as const;
 
+export type EvalTemplateCreateV2RequestApiModelParams = {
+  [key: string]: unknown;
+};
+
+export type EvalTemplateCreateV2RequestApiReasoningEffort =
+  (typeof EvalTemplateCreateV2RequestApiReasoningEffort)[keyof typeof EvalTemplateCreateV2RequestApiReasoningEffort];
+
+export const EvalTemplateCreateV2RequestApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export interface EvalTemplateCreateV2RequestApi {
   jev_mapping?: EvalTemplateCreateV2RequestApiJevMapping;
   multi_choice?: boolean;
@@ -24902,6 +25024,8 @@ export interface EvalTemplateCreateV2RequestApi {
   summary?: EvalTemplateCreateV2RequestApiSummary;
   error_localizer_enabled?: boolean;
   template_format?: EvalTemplateCreateV2RequestApiTemplateFormat;
+  model_params?: EvalTemplateCreateV2RequestApiModelParams;
+  reasoning_effort?: EvalTemplateCreateV2RequestApiReasoningEffort;
 }
 
 export interface EvalTemplateCreateResponseResultApi {
@@ -25960,6 +26084,19 @@ export interface DagRunResponseApi {
   result: DagRunApi;
 }
 
+export type EvalTemplateDetailResponseResultApiReasoningEffort =
+  (typeof EvalTemplateDetailResponseResultApiReasoningEffort)[keyof typeof EvalTemplateDetailResponseResultApiReasoningEffort];
+
+export const EvalTemplateDetailResponseResultApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export type EvalTemplateDetailResponseResultApiJevMapping = {
   [key: string]: unknown;
 };
@@ -25975,6 +26112,10 @@ export type EvalTemplateDetailResponseResultApiChoices =
   | unknown[]
   | { [key: string]: unknown }
   | null;
+
+export type EvalTemplateDetailResponseResultApiModelParams = {
+  [key: string]: unknown;
+};
 
 export type EvalTemplateDetailResponseResultApiConfig = {
   [key: string]: unknown;
@@ -26015,6 +26156,8 @@ export interface EvalTemplateDetailResponseResultApi {
   error_localizer_enabled: boolean;
   /** @minLength 1 */
   template_format: string;
+  model_params?: EvalTemplateDetailResponseResultApiModelParams;
+  reasoning_effort?: EvalTemplateDetailResponseResultApiReasoningEffort;
   aggregation_enabled: boolean;
   /** @minLength 1 */
   aggregation_function: string;
@@ -26485,6 +26628,23 @@ export const EvalTemplateUpdateV2RequestApiTemplateFormat = {
   jinja: "jinja",
 } as const;
 
+export type EvalTemplateUpdateV2RequestApiModelParams = {
+  [key: string]: unknown;
+};
+
+export type EvalTemplateUpdateV2RequestApiReasoningEffort =
+  (typeof EvalTemplateUpdateV2RequestApiReasoningEffort)[keyof typeof EvalTemplateUpdateV2RequestApiReasoningEffort];
+
+export const EvalTemplateUpdateV2RequestApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export interface EvalTemplateUpdateV2RequestApi {
   jev_mapping?: EvalTemplateUpdateV2RequestApiJevMapping;
   input_data_types?: EvalTemplateUpdateV2RequestApiInputDataTypes;
@@ -26521,6 +26681,8 @@ export interface EvalTemplateUpdateV2RequestApi {
   publish?: boolean;
   is_draft?: boolean;
   template_format?: EvalTemplateUpdateV2RequestApiTemplateFormat;
+  model_params?: EvalTemplateUpdateV2RequestApiModelParams;
+  reasoning_effort?: EvalTemplateUpdateV2RequestApiReasoningEffort;
 }
 
 export interface EvalTemplateUpdateResponseResultApi {
@@ -50199,6 +50361,10 @@ export interface RunCostByActionApi {
   /** @minimum 0 */
   rate_credits: number | null;
   /** @minimum 0 */
+  memory_gib_hours?: number | null;
+  /** @minimum 0 */
+  memory_rate_credits?: number | null;
+  /** @minimum 0 */
   credits: number;
 }
 
@@ -65606,6 +65772,26 @@ export const SimulationRunPolicyApiLimitedRunsItem = {
   text: "text",
 } as const;
 
+export type BuildEstimateApiReason =
+  (typeof BuildEstimateApiReason)[keyof typeof BuildEstimateApiReason];
+
+export const BuildEstimateApiReason = {
+  no_history: "no_history",
+  billing_off: "billing_off",
+  unavailable: "unavailable",
+} as const;
+
+export interface BuildEstimateApi {
+  available: boolean;
+  reason: BuildEstimateApiReason;
+  /** @minimum 0 */
+  low: number;
+  /** @minimum 0 */
+  high: number;
+  /** @minimum 0 */
+  basis_builds: number;
+}
+
 export interface SimulationRunPolicyApi {
   max_run_credits: number | null;
   updated_at: string | null;
@@ -65613,6 +65799,7 @@ export interface SimulationRunPolicyApi {
   billing_active: boolean;
   /** The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit. */
   limited_runs: SimulationRunPolicyApiLimitedRunsItem[];
+  build_estimate?: BuildEstimateApi;
 }
 
 export interface SimulationRunPolicyWriteApi {
@@ -100502,6 +100689,14 @@ export type AgentccConnectorsOauthClientsListParams = {
    * @maximum 200
    */
   limit?: number;
+};
+
+export type AgentccConnectorsServersWebhooksVendorSecretDeleteParams = {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  event: string;
 };
 
 export type AgentccCustomPropertiesListParams = {

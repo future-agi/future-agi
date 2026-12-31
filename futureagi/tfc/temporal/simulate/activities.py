@@ -2129,6 +2129,9 @@ def _create_dataset_scenario_sync(
                         properties={
                             "source": "simulate_dataset_scenario_creation",
                             "source_id": str(scenario_id),
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(_token_usage),
@@ -2353,6 +2356,9 @@ def _create_script_scenario_sync(
                         properties={
                             "source": "simulate_dataset_scenario",
                             "source_id": scenario_id,
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_cost),
                             **_cost_flag,
                             **token_usage_properties(_token_usage),
@@ -2916,6 +2922,9 @@ def _create_graph_scenario_sync(
                         properties={
                             "source": "simulate_script_scenario",
                             "source_id": scenario_id,
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_cost),
                             **_cost_flag,
                             **token_usage_properties(enhanced_agent.llm.token_usage),
@@ -3333,6 +3342,9 @@ def _setup_graph_scenario_sync(
                         properties={
                             "source": "simulate_graph_scenario_setup",
                             "source_id": str(scenario_id),
+                            "workspace_id": str(
+                                getattr(scenario, "workspace_id", None) or ""
+                            ),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(
@@ -3460,7 +3472,11 @@ def _extract_intents_sync(
         # Usage pre-check
         from simulate.models.scenario_graph import ScenarioGraph
 
-        _ei_org_id = str(ScenarioGraph.objects.get(id=graph_id).organization.id)
+        _ei_graph = ScenarioGraph.objects.get(id=graph_id)
+        _ei_org_id = str(_ei_graph.organization.id)
+        _ei_workspace_id = getattr(
+            getattr(_ei_graph, "scenario", None), "workspace_id", None
+        )
         usage_check = check_synthetic_data_usage("_extract_intents_sync", _ei_org_id)
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
@@ -3632,6 +3648,7 @@ def _extract_intents_sync(
                                     properties={
                                         "source": "simulate_extract_intents",
                                         "source_id": str(graph_id),
+                                        "workspace_id": str(_ei_workspace_id or ""),
                                         "raw_cost_usd": str(_total_cost),
                                         **_cost_flag,
                                         **token_usage_properties(llm.token_usage),
@@ -3746,7 +3763,11 @@ def _process_branches_sync(
         # Usage pre-check
         from simulate.models.scenario_graph import ScenarioGraph
 
-        _pb_org_id = str(ScenarioGraph.objects.get(id=graph_id).organization.id)
+        _pb_graph = ScenarioGraph.objects.get(id=graph_id)
+        _pb_org_id = str(_pb_graph.organization.id)
+        _pb_workspace_id = getattr(
+            getattr(_pb_graph, "scenario", None), "workspace_id", None
+        )
         usage_check = check_synthetic_data_usage("_process_branches_sync", _pb_org_id)
         if not usage_check.allowed:
             raise ApplicationError(usage_check.reason, non_retryable=True)
@@ -3799,6 +3820,7 @@ def _process_branches_sync(
                         properties={
                             "source": "simulate_process_branches",
                             "source_id": str(graph_id),
+                            "workspace_id": str(_pb_workspace_id or ""),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(agent.llm.token_usage),
@@ -3968,6 +3990,15 @@ def _generate_cases_for_intent_sync(
                 else None
             )
         )
+        _gc_workspace_id = (
+            agent_context.get("workspace_id")
+            if agent_context
+            else (
+                agent_definition_data.get("workspace_id")
+                if isinstance(agent_definition_data, dict)
+                else None
+            )
+        )
         usage_check = check_synthetic_data_usage(
             "_generate_cases_for_intent_sync", _gc_org_id
         )
@@ -4076,6 +4107,7 @@ def _generate_cases_for_intent_sync(
                             properties={
                                 "source": "simulate_generate_cases_intent",
                                 "source_id": str(intent_id),
+                                "workspace_id": str(_gc_workspace_id or ""),
                                 "raw_cost_usd": str(_cost),
                                 **_cost_flag,
                                 **token_usage_properties(agent.llm.token_usage),
@@ -4999,6 +5031,9 @@ def _process_single_branch_sync(
                         properties={
                             "source": "simulate_process_single_branch",
                             "source_id": str(graph_id),
+                            "workspace_id": str(
+                                (agent_context or {}).get("workspace_id") or ""
+                            ),
                             "raw_cost_usd": str(_total_cost),
                             **_cost_flag,
                             **token_usage_properties(

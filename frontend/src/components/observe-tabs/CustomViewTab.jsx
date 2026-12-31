@@ -36,6 +36,9 @@ const CustomViewTab = ({
   }, [isRenaming, view.name]);
 
   const handleRenameKeyDown = (e) => {
+    // Keep typing keys (Space, Enter, Escape, arrows) inside the rename field
+    // so parent tab handlers and DnD sensors do not intercept them.
+    e.stopPropagation();
     if (e.key === "Enter") {
       e.preventDefault();
       if (renameValue.trim()) {
@@ -132,6 +135,7 @@ const CustomViewTab = ({
             onKeyDown={handleRenameKeyDown}
             onBlur={handleRenameBlur}
             onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
             variant="standard"
             size="small"
             sx={{

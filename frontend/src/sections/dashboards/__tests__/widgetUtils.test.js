@@ -4,13 +4,16 @@
 /* eslint-env node */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   buildDistributionQueryConfig,
   buildHorizontalBarRows,
   describeUnscoredEvaluations,
   formatDistributionBucketLabel,
+  formatBucketTimestamp,
+  formatLocalBucketTimestamp,
   formatUtcBucketTimestamp,
+  isSubDayGranularity,
   fromAxisConfigPayload,
   getAggColumnLabel,
   getBucketDateFormat,
@@ -2660,5 +2663,82 @@ describe("getBucketDateFormat", () => {
     expect(getBucketDateFormat("day", { variant: "compact" })).toBe("MMM d");
     expect(getBucketDateFormat(undefined)).toBe("MMM dd, yyyy");
     expect(getBucketDateFormat("HOUR")).toBe("MMM d, yyyy HH:mm");
+  });
+});
+
+describe("isSubDayGranularity and local sub-day bucket formatting", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("classifies explicit sub-day, coarse, and inferred granularities", () => {
+    expect(isSubDayGranularity("minute")).toBe(true);
+    expect(isSubDayGranularity("hour")).toBe(true);
+    expect(isSubDayGranularity("HOUR")).toBe(true);
+    expect(isSubDayGranularity("5m")).toBe(true);
+    expect(isSubDayGranularity("15m")).toBe(true);
+    expect(isSubDayGranularity("30m")).toBe(true);
+
+    expect(isSubDayGranularity("day")).toBe(false);
+    expect(isSubDayGranularity("week")).toBe(false);
+    expect(isSubDayGranularity("month")).toBe(false);
+
+    const hourlySeries = [
+      {
+        data: [
+          { x: Date.parse("2026-12-23T09:00:00Z"), y: 1 },
+          { x: Date.parse("2026-12-23T10:00:00Z"), y: 2 },
+        ],
+      },
+    ];
+    const dailySeries = [
+      {
+        data: [
+          { x: Date.parse("2026-12-14T00:00:00Z"), y: 1 },
+          { x: Date.parse("2026-12-15T00:00:00Z"), y: 2 },
+        ],
+      },
+    ];
+    expect(isSubDayGranularity("auto", hourlySeries)).toBe(true);
+    expect(isSubDayGranularity(undefined, hourlySeries)).toBe(true);
+    expect(isSubDayGranularity("auto", dailySeries)).toBe(false);
+    expect(isSubDayGranularity("day", hourlySeries)).toBe(false);
+    expect(getBucketDateFormat("auto", { series: hourlySeries })).toBe(
+      "MMM d, yyyy HH:mm",
+    );
+  });
+
+  it("formats sub-day buckets in browser local time (Asia/Kolkata)", () => {
+    vi.stubEnv("TZ", "Asia/Kolkata");
+    const ts = Date.parse("2026-12-23T09:15:00Z");
+
+    expect(formatLocalBucketTimestamp(ts, "MMM d, yyyy HH:mm")).toBe(
+      "Dec 23, 2026 14:45",
+    );
+    expect(formatLocalBucketTimestamp(ts, "MMM d, HH:mm")).toBe(
+      "Dec 23, 14:45",
+    );
+    expect(formatLocalBucketTimestamp(ts, "HH:mm")).toBe("14:45");
+    expect(formatBucketTimestamp(ts, "MMM d, yyyy HH:mm", "hour")).toBe(
+      "Dec 23, 2026 14:45",
+    );
+    expect(formatBucketTimestamp(ts, "HH:mm", "minute")).toBe("14:45");
+    expect(formatBucketTimestamp(ts, "yyyy-MM-dd HH:mm", "hour")).toBe(
+      "2026-12-23 14:45",
+    );
+  });
+
+  it("preserves UTC calendar dates for day buckets in negative offsets", () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    const utcMidnight = Date.parse("2026-12-15T00:00:00Z");
+    const utcHour = Date.parse("2026-12-23T09:00:00Z");
+
+    expect(formatBucketTimestamp(utcMidnight, "MMM dd, yyyy", "day")).toBe(
+      "Dec 15, 2026",
+    );
+    expect(formatBucketTimestamp(utcMidnight, "MMM d", "day")).toBe("Dec 15");
+    expect(formatBucketTimestamp(utcHour, "MMM d, yyyy HH:mm", "hour")).toBe(
+      "Dec 23, 2026 01:00",
+    );
   });
 });

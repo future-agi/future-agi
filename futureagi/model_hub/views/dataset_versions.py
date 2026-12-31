@@ -8,12 +8,13 @@ from django.db import transaction
 from django.db.models import Count, IntegerField, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from rest_framework.exceptions import ValidationError as RequestValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.user import User
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.dataset_versions import (
     DatasetVersion,
     DatasetVersionItem,
@@ -117,6 +118,14 @@ class DatasetVersionListView(APIView):
 
     permission_classes = [IsAuthenticated]
     parser_classes = (BoundedSnapshotJSONParser,)
+
+    def get_permissions(self):
+        # Support sessions may read versions, not save or restore them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def refuse_before_acl(self, request):
         """Checked by the dataset route guard before its ACL reads anything."""
@@ -301,6 +310,14 @@ class DatasetVersionDetailView(APIView):
     """Read one version and a bounded page of its provenance-bearing items."""
 
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        # Support sessions may read versions, not edit or tag them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def refuse_before_acl(self, request):
         """Checked by the dataset route guard before its ACL reads anything."""

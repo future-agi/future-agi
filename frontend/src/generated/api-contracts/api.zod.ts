@@ -9043,6 +9043,216 @@ export const AgentccConnectorsOauthClientsRotateCreateResponse = zod.object({
   }),
 });
 
+export const AgentccConnectorsServersWebhooksListParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const AgentccConnectorsServersWebhooksListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    server_id: zod.string().min(1),
+    personal: zod
+      .boolean()
+      .describe("Whether these are the webhooks of your own account."),
+    can_manage: zod.boolean(),
+    events: zod.array(
+      zod.object({
+        event: zod.string().min(1),
+        description: zod.string(),
+        webhook_url: zod
+          .string()
+          .min(1)
+          .describe(
+            "Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.",
+          ),
+        secret_mode: zod
+          .enum(["generated", "vendor"])
+          .describe(
+            "Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.",
+          ),
+        has_vendor_secret: zod.boolean(),
+        vendor_secret_set_at: zod.iso.datetime({ offset: true }),
+        vendor_issued: zod
+          .boolean()
+          .describe("Whether this vendor issues the secret itself."),
+        health: zod.object({
+          triggers: zod
+            .number()
+            .describe("How many agent triggers use this event."),
+          last_received_at: zod.iso.datetime({ offset: true }),
+          last_fired_at: zod.iso.datetime({ offset: true }),
+          last_status: zod.string().min(1),
+        }),
+      }),
+    ),
+  }),
+});
+
+export const AgentccConnectorsServersWebhooksRevealCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccConnectorsServersWebhooksRevealCreateBodyEventMax = 128;
+
+export const AgentccConnectorsServersWebhooksRevealCreateBody = zod.object({
+  event: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsServersWebhooksRevealCreateBodyEventMax),
+});
+
+export const AgentccConnectorsServersWebhooksRevealCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    event: zod.string().min(1),
+    secret: zod.string().min(1).describe("Enter it at the vendor."),
+  }),
+});
+
+export const AgentccConnectorsServersWebhooksRotateCreateParams = zod.object({
+  server_id: zod.string(),
+});
+
+export const agentccConnectorsServersWebhooksRotateCreateBodyEventMax = 128;
+
+export const AgentccConnectorsServersWebhooksRotateCreateBody = zod.object({
+  event: zod
+    .string()
+    .min(1)
+    .max(agentccConnectorsServersWebhooksRotateCreateBodyEventMax),
+});
+
+export const AgentccConnectorsServersWebhooksRotateCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    event: zod.string().min(1),
+    secret: zod.string().min(1).describe("Enter it at the vendor."),
+  }),
+});
+
+export const AgentccConnectorsServersWebhooksVendorSecretUpdateParams =
+  zod.object({
+    server_id: zod.string(),
+  });
+
+export const agentccConnectorsServersWebhooksVendorSecretUpdateBodyEventMax = 128;
+
+export const agentccConnectorsServersWebhooksVendorSecretUpdateBodySecretMax = 512;
+
+export const AgentccConnectorsServersWebhooksVendorSecretUpdateBody =
+  zod.object({
+    event: zod
+      .string()
+      .min(1)
+      .max(agentccConnectorsServersWebhooksVendorSecretUpdateBodyEventMax),
+    secret: zod
+      .string()
+      .min(1)
+      .max(agentccConnectorsServersWebhooksVendorSecretUpdateBodySecretMax)
+      .describe(
+        "The signing secret as the vendor shows it. Stored encrypted and never returned.",
+      ),
+  });
+
+export const AgentccConnectorsServersWebhooksVendorSecretUpdateResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      server_id: zod.string().min(1),
+      personal: zod
+        .boolean()
+        .describe("Whether these are the webhooks of your own account."),
+      can_manage: zod.boolean(),
+      events: zod.array(
+        zod.object({
+          event: zod.string().min(1),
+          description: zod.string(),
+          webhook_url: zod
+            .string()
+            .min(1)
+            .describe(
+              "Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.",
+            ),
+          secret_mode: zod
+            .enum(["generated", "vendor"])
+            .describe(
+              "Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.",
+            ),
+          has_vendor_secret: zod.boolean(),
+          vendor_secret_set_at: zod.iso.datetime({ offset: true }),
+          vendor_issued: zod
+            .boolean()
+            .describe("Whether this vendor issues the secret itself."),
+          health: zod.object({
+            triggers: zod
+              .number()
+              .describe("How many agent triggers use this event."),
+            last_received_at: zod.iso.datetime({ offset: true }),
+            last_fired_at: zod.iso.datetime({ offset: true }),
+            last_status: zod.string().min(1),
+          }),
+        }),
+      ),
+    }),
+  });
+
+export const AgentccConnectorsServersWebhooksVendorSecretDeleteParams =
+  zod.object({
+    server_id: zod.string(),
+  });
+
+export const agentccConnectorsServersWebhooksVendorSecretDeleteQueryEventMax = 128;
+
+export const AgentccConnectorsServersWebhooksVendorSecretDeleteQueryParams =
+  zod.object({
+    event: zod
+      .string()
+      .min(1)
+      .max(agentccConnectorsServersWebhooksVendorSecretDeleteQueryEventMax),
+  });
+
+export const AgentccConnectorsServersWebhooksVendorSecretDeleteResponse =
+  zod.object({
+    status: zod.boolean(),
+    result: zod.object({
+      server_id: zod.string().min(1),
+      personal: zod
+        .boolean()
+        .describe("Whether these are the webhooks of your own account."),
+      can_manage: zod.boolean(),
+      events: zod.array(
+        zod.object({
+          event: zod.string().min(1),
+          description: zod.string(),
+          webhook_url: zod
+            .string()
+            .min(1)
+            .describe(
+              "Register this address with the vendor. Null when the deployment has not configured the public address this vendor signs.",
+            ),
+          secret_mode: zod
+            .enum(["generated", "vendor"])
+            .describe(
+              "Which secret deliveries are verified with: the one Future AGI generated, or the one the vendor issued.",
+            ),
+          has_vendor_secret: zod.boolean(),
+          vendor_secret_set_at: zod.iso.datetime({ offset: true }),
+          vendor_issued: zod
+            .boolean()
+            .describe("Whether this vendor issues the secret itself."),
+          health: zod.object({
+            triggers: zod
+              .number()
+              .describe("How many agent triggers use this event."),
+            last_received_at: zod.iso.datetime({ offset: true }),
+            last_fired_at: zod.iso.datetime({ offset: true }),
+            last_status: zod.string().min(1),
+          }),
+        }),
+      ),
+    }),
+  });
+
 /**
  * GET/POST ``/agentcc/connectors/virtual-bundles/`` — list or persist
 multi-connector Virtual MCP bundles at ``/mcp/v/<slug>``.
@@ -11263,6 +11473,9 @@ export const AgentccGatewaysTestPlaygroundStreamBody = zod.object({
     .min(agentccGatewaysTestPlaygroundStreamBodyTopPMin)
     .max(agentccGatewaysTestPlaygroundStreamBodyTopPMax)
     .optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
   tools: zod
     .array(
       zod.record(
@@ -11303,6 +11516,9 @@ export const AgentccGatewaysTestPlaygroundBody = zod.object({
     .number()
     .min(agentccGatewaysTestPlaygroundBodyTopPMin)
     .max(agentccGatewaysTestPlaygroundBodyTopPMax)
+    .optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
     .optional(),
   tools: zod
     .array(
@@ -31503,6 +31719,8 @@ export const ModelHubApiModelsListListResponse = zod.object({
       rate_limits: jsonValueSchema.optional().describe("Any valid JSON value."),
       latency: jsonValueSchema.optional().describe("Any valid JSON value."),
       pricing: jsonValueSchema.optional().describe("Any valid JSON value."),
+      supports_reasoning: zod.boolean().optional(),
+      reasoning_levels: zod.array(zod.string().min(1)).optional(),
     }),
   ),
 });
@@ -44293,6 +44511,10 @@ export const ModelHubEvalTemplatesCreateV2CreateBody = zod.object({
   template_format: zod
     .enum(["mustache", "jinja"])
     .default(modelHubEvalTemplatesCreateV2CreateBodyTemplateFormatDefault),
+  model_params: zod.looseObject({}).optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
 });
 
 export const ModelHubEvalTemplatesCreateV2CreateResponse = zod.object({
@@ -45670,6 +45892,10 @@ export const ModelHubEvalTemplatesDetailListResponse = zod.object({
     check_internet: zod.boolean(),
     error_localizer_enabled: zod.boolean(),
     template_format: zod.string().min(1),
+    model_params: zod.looseObject({}).optional(),
+    reasoning_effort: zod
+      .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+      .optional(),
     aggregation_enabled: zod.boolean(),
     aggregation_function: zod.string().min(1),
     composite_child_axis: zod.string().optional(),
@@ -46497,6 +46723,10 @@ export const ModelHubEvalTemplatesUpdateUpdateBody = zod.object({
     .boolean()
     .default(modelHubEvalTemplatesUpdateUpdateBodyIsDraftDefault),
   template_format: zod.enum(["mustache", "jinja"]).optional(),
+  model_params: zod.looseObject({}).optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
 });
 
 export const ModelHubEvalTemplatesUpdateUpdateResponse = zod.object({
@@ -134080,6 +134310,10 @@ export const simulateApiHarnessJobsListResponseCostOneOneByActionItemQuantityMin
 
 export const simulateApiHarnessJobsListResponseCostOneOneByActionItemRateCreditsMin = 0;
 
+export const simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryGibHoursMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryRateCreditsMin = 0;
+
 export const simulateApiHarnessJobsListResponseCostOneOneByActionItemCreditsMin = 0;
 
 export const simulateApiHarnessJobsListResponseCostOneOneNotInTotalItemCountMin = 0;
@@ -134586,6 +134820,18 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
                   simulateApiHarnessJobsListResponseCostOneOneByActionItemRateCreditsMin,
                 )
                 .nullable(),
+              memory_gib_hours: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryGibHoursMin,
+                )
+                .nullish(),
+              memory_rate_credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryRateCreditsMin,
+                )
+                .nullish(),
               credits: zod
                 .number()
                 .min(
@@ -136406,6 +136652,10 @@ export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemQuantityMin
 
 export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemRateCreditsMin = 0;
 
+export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryGibHoursMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryRateCreditsMin = 0;
+
 export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemCreditsMin = 0;
 
 export const simulateApiHarnessJobsReadResponseCostOneOneNotInTotalItemCountMin = 0;
@@ -136912,6 +137162,18 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
                   simulateApiHarnessJobsReadResponseCostOneOneByActionItemRateCreditsMin,
                 )
                 .nullable(),
+              memory_gib_hours: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryGibHoursMin,
+                )
+                .nullish(),
+              memory_rate_credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryRateCreditsMin,
+                )
+                .nullish(),
               credits: zod
                 .number()
                 .min(
@@ -137066,6 +137328,10 @@ export const simulateApiHarnessJobsCancelResponseCostOneOneFinalCreditsMin = 0;
 export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemQuantityMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemRateCreditsMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryGibHoursMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryRateCreditsMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemCreditsMin = 0;
 
@@ -137573,6 +137839,18 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
                   simulateApiHarnessJobsCancelResponseCostOneOneByActionItemRateCreditsMin,
                 )
                 .nullable(),
+              memory_gib_hours: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryGibHoursMin,
+                )
+                .nullish(),
+              memory_rate_credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryRateCreditsMin,
+                )
+                .nullish(),
               credits: zod
                 .number()
                 .min(
@@ -146885,6 +147163,12 @@ export const SimulateApiRunGroupsRetrieveResponse = zod.object({
 export const simulateApiRunPolicyListResponseMaxRunCreditsOneMin = 0.01;
 export const simulateApiRunPolicyListResponseMaxRunCreditsOneMax = 2147483647;
 
+export const simulateApiRunPolicyListResponseBuildEstimateLowMin = 0;
+
+export const simulateApiRunPolicyListResponseBuildEstimateHighMin = 0;
+
+export const simulateApiRunPolicyListResponseBuildEstimateBasisBuildsMin = 0;
+
 export const SimulateApiRunPolicyListResponse = zod.object({
   max_run_credits: zod.union([
     zod
@@ -146901,6 +147185,21 @@ export const SimulateApiRunPolicyListResponse = zod.object({
     .describe(
       "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
     ),
+  build_estimate: zod
+    .object({
+      available: zod.boolean(),
+      reason: zod.enum(["no_history", "billing_off", "unavailable"]),
+      low: zod
+        .number()
+        .min(simulateApiRunPolicyListResponseBuildEstimateLowMin),
+      high: zod
+        .number()
+        .min(simulateApiRunPolicyListResponseBuildEstimateHighMin),
+      basis_builds: zod
+        .number()
+        .min(simulateApiRunPolicyListResponseBuildEstimateBasisBuildsMin),
+    })
+    .optional(),
 });
 
 /**
@@ -146925,6 +147224,12 @@ export const SimulateApiRunPolicyUpdateBody = zod.object({
 export const simulateApiRunPolicyUpdateResponseMaxRunCreditsOneMin = 0.01;
 export const simulateApiRunPolicyUpdateResponseMaxRunCreditsOneMax = 2147483647;
 
+export const simulateApiRunPolicyUpdateResponseBuildEstimateLowMin = 0;
+
+export const simulateApiRunPolicyUpdateResponseBuildEstimateHighMin = 0;
+
+export const simulateApiRunPolicyUpdateResponseBuildEstimateBasisBuildsMin = 0;
+
 export const SimulateApiRunPolicyUpdateResponse = zod.object({
   max_run_credits: zod.union([
     zod
@@ -146941,6 +147246,21 @@ export const SimulateApiRunPolicyUpdateResponse = zod.object({
     .describe(
       "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
     ),
+  build_estimate: zod
+    .object({
+      available: zod.boolean(),
+      reason: zod.enum(["no_history", "billing_off", "unavailable"]),
+      low: zod
+        .number()
+        .min(simulateApiRunPolicyUpdateResponseBuildEstimateLowMin),
+      high: zod
+        .number()
+        .min(simulateApiRunPolicyUpdateResponseBuildEstimateHighMin),
+      basis_builds: zod
+        .number()
+        .min(simulateApiRunPolicyUpdateResponseBuildEstimateBasisBuildsMin),
+    })
+    .optional(),
 });
 
 /**

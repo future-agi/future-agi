@@ -50,6 +50,7 @@ import {
   normalizeLogStorageMode,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { formatUtcDate } from "./contractDates";
 import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 import RetentionChangeDialog from "./RetentionChangeDialog";
 
@@ -85,6 +86,10 @@ function logModeLabel(mode, modeOptions) {
       : opt.label;
 }
 
+/** " on Jan 6, 2027", or "" where the reply has no date. */
+const effectiveOnText = ({ effective_on: day }) =>
+  day ? ` on ${formatUtcDate(day) ?? day}` : "";
+
 /** The status of a row. ``canChange``: its dialog can end the storage. */
 function formatRowStatus(
   row,
@@ -97,10 +102,7 @@ function formatRowStatus(
   const rate = row.extension_usd_per_gb_month ?? row.rate_usd_per_gb_mo ?? null;
 
   if (row.pending_change?.days != null) {
-    const effectiveOn = row.pending_change.effective_on
-      ? ` on ${row.pending_change.effective_on}`
-      : "";
-    return `Shortening to ${row.pending_change.days}d${effectiveOn}`;
+    return `Shortening to ${row.pending_change.days}d${effectiveOnText(row.pending_change)}`;
   }
 
   if (row.data_type === "gateway_logs") {
@@ -587,11 +589,7 @@ export default function DataRetentionSection({
               color="warning.main"
               sx={TABULAR}
             >
-              {`${row.label}: shortening to ${row.pending_change.days} days${
-                row.pending_change.effective_on
-                  ? ` on ${row.pending_change.effective_on}`
-                  : ""
-              }. Older data will be deleted.`}
+              {`${row.label}: shortening to ${row.pending_change.days} days${effectiveOnText(row.pending_change)}. Older data will be deleted.`}
             </Typography>
           ))}
           {loadFailed && (

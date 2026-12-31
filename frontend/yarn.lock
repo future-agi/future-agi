@@ -3558,63 +3558,63 @@ acorn@^8.8.1:
   resolved "https://registry.yarnpkg.com/acorn/-/acorn-8.15.0.tgz#a360898bc415edaac46c8241f6383975b930b816"
   integrity sha512-NZyJarBfL7nWwIq+FDL6Zp/yHEhePMNnnJ0y3qfieCrmNvYct8uvtiV41UvlSe6apAfk0fY1FbWx+NwfmpvtTg==
 
-ag-charts-community@13.0.0:
-  version "13.0.0"
-  resolved "https://registry.yarnpkg.com/ag-charts-community/-/ag-charts-community-13.0.0.tgz#13e0fdc8cb466c13c7d13f5040d9c16c17032afb"
-  integrity sha512-zIBokGrkvpySdksjCFVC/gOrtQSFeJ8j8n1WT7XV4UW1qvEeBIlme6Ng0srWS0HaACwNg9hn9WDEhnBDldbRTg==
+ag-charts-community@13.1.0:
+  version "13.1.0"
+  resolved "https://registry.yarnpkg.com/ag-charts-community/-/ag-charts-community-13.1.0.tgz#106012a8c294e97f7145c9917b62c55e4063a0d1"
+  integrity sha512-w+uFTjxlAoTq1+8tgUORtB/zr9jm38ibXzbbWnkBP9Dep9yahi5a1jZL7yExAX35uq3g9QtjTh0Oj/QPDBQ9Ew==
   dependencies:
-    ag-charts-core "13.0.0"
-    ag-charts-locale "13.0.0"
-    ag-charts-types "13.0.0"
+    ag-charts-core "13.1.0"
+    ag-charts-locale "13.1.0"
+    ag-charts-types "13.1.0"
 
-ag-charts-core@13.0.0:
-  version "13.0.0"
-  resolved "https://registry.yarnpkg.com/ag-charts-core/-/ag-charts-core-13.0.0.tgz#0ca7d609a16973bcdda9de8b2fd05d1a3967e449"
-  integrity sha512-OFN6aDhKDKzez8sSN1NEO/j/rNa0C5G/9EH5FkNFdVh4T96Ul19xpyZupZZl4kTvENN+ayGwRU6Ui8zau71Rog==
+ag-charts-core@13.1.0:
+  version "13.1.0"
+  resolved "https://registry.yarnpkg.com/ag-charts-core/-/ag-charts-core-13.1.0.tgz#ae67aee43d7bcc70c2cb0ea922a9f0cfc64d00f5"
+  integrity sha512-mLHJZ8oU5CPeLRURescdISCtMsiiA/m4d1iBr6aQBEgiTVogRMGpFpsYNtQiYtoW2sRh+62I9sN8fhC3JQjX/g==
   dependencies:
-    ag-charts-types "13.0.0"
+    ag-charts-types "13.1.0"
 
-ag-charts-enterprise@13.0.0:
-  version "13.0.0"
-  resolved "https://registry.yarnpkg.com/ag-charts-enterprise/-/ag-charts-enterprise-13.0.0.tgz#1cb69a65aa545c5db683b801fa16398851c9ae97"
-  integrity sha512-xIpXHD6jQ/7quDdogINV7yhVdcH2Pkwxe/xIzgOlffJcIEnPuKftlSMmZ3ybuDUnbgZqAwdH22IoGqqQTVpM5w==
+ag-charts-enterprise@13.1.0:
+  version "13.1.0"
+  resolved "https://registry.yarnpkg.com/ag-charts-enterprise/-/ag-charts-enterprise-13.1.0.tgz#212a89ff29309bf749c56e4bce7f2d7438957c4e"
+  integrity sha512-WyKIqvkOdtdvEJxq76hjTacXTCpIR2lq1JDMYc5MtoHYtiVt1KHApsxS0nbutp/CxGKRgdOqJtxUF+3r33pgPw==
   dependencies:
-    ag-charts-community "13.0.0"
-    ag-charts-core "13.0.0"
+    ag-charts-community "13.1.0"
+    ag-charts-core "13.1.0"
 
-ag-charts-locale@13.0.0:
-  version "13.0.0"
-  resolved "https://registry.yarnpkg.com/ag-charts-locale/-/ag-charts-locale-13.0.0.tgz#5176fbc344e4f831c22fcd1ed27ed6b6b5b91f55"
-  integrity sha512-QUJsinNJIQgtaOiz+DvnCPynux3UwYrk9TIdXl0x3dH9OjSWPrF38cshDD7CZ8qJVR4YJloRyJ1aWGYOUBipUQ==
+ag-charts-locale@13.1.0:
+  version "13.1.0"
+  resolved "https://registry.yarnpkg.com/ag-charts-locale/-/ag-charts-locale-13.1.0.tgz#941d1cab60072a76c72cfa6ce88c1ce69519aac9"
+  integrity sha512-mPgJnVsOI4Cf17CAlRh8BvLz19e165sdQJeUXNaB7M+DPB+pxODOcfx4oqZlR4Wc8Zu++TGb/2ueHa/aeV2qeQ==
 
-ag-charts-types@13.0.0:
-  version "13.0.0"
-  resolved "https://registry.yarnpkg.com/ag-charts-types/-/ag-charts-types-13.0.0.tgz#c746ecc3f811aee57085641fcd028828aaf6067e"
-  integrity sha512-mqOmKS0q4s2tt/C+CBG2Z+HWrSKYvRUCAlQzcKXKfARE3v/KdnBuxfjafa2c8ivElTTywdVdOe0q52Cow2Oggw==
+ag-charts-types@13.1.0:
+  version "13.1.0"
+  resolved "https://registry.yarnpkg.com/ag-charts-types/-/ag-charts-types-13.1.0.tgz#37e01f30fe70dc2613b10a4ccd21ec661b032639"
+  integrity sha512-DytRM3CXli+Y013SC1Mr8lQBrhVTACK+11ilDHOhwUM0sRpmGuR51XFGcBKOliW1Vas1AycP31Cm3Pp0jx3hqw==
 
-ag-grid-community@35.0.0:
-  version "35.0.0"
-  resolved "https://registry.yarnpkg.com/ag-grid-community/-/ag-grid-community-35.0.0.tgz#8744a25630da7ce09027310a4449752380df2aa9"
-  integrity sha512-Cz3MA98zZygPwvCi8OKIhP0nea+YXdx8r5MwIXqVqnQwb/BEL05nGxwovIpelL6spv3jNlHQrTVgt4lw9J+nyg==
+ag-grid-community@35.1.0:
+  version "35.1.0"
+  resolved "https://registry.yarnpkg.com/ag-grid-community/-/ag-grid-community-35.1.0.tgz#45979c30d9d20d7bc7ccd6c01f7a95883c61109f"
+  integrity sha512-yWFQfRNjv3KUBkHHzFdDOYGjPcDMU0B8Up4qG651diFlGRUGEGVs94SK73niWvk1FDZdpV9oWrwq3f30/qAoVg==
   dependencies:
-    ag-charts-types "13.0.0"
+    ag-charts-types "13.1.0"
 
-ag-grid-enterprise@35.0.0:
-  version "35.0.0"
-  resolved "https://registry.yarnpkg.com/ag-grid-enterprise/-/ag-grid-enterprise-35.0.0.tgz#d88eb702e2583e79e3f4f1797a294a6d1d45a806"
-  integrity sha512-mCL2PIzTFU60uF+RrQBdLHmgOamwIgmxsJJdDs86xdROBykyyAclUMdMMhIl5ywHRI27VpN9GbaME9mNCU6jEQ==
+ag-grid-enterprise@35.1.0:
+  version "35.1.0"
+  resolved "https://registry.yarnpkg.com/ag-grid-enterprise/-/ag-grid-enterprise-35.1.0.tgz#1ce5036be13e3c44dc7762e659dac7d74e8a298f"
+  integrity sha512-Zhod3fpgWa9KE0JNFkkkb8/3Qv66UR9KF3wFyCz++wQUtQm5wdExul4UA8wm1ukvBmD6QyBLQ5Cs9zDnIEb0uQ==
   dependencies:
-    ag-grid-community "35.0.0"
+    ag-grid-community "35.1.0"
   optionalDependencies:
-    ag-charts-community "13.0.0"
-    ag-charts-enterprise "13.0.0"
+    ag-charts-community "13.1.0"
+    ag-charts-enterprise "13.1.0"
 
-ag-grid-react@35.0.0:
-  version "35.0.0"
-  resolved "https://registry.yarnpkg.com/ag-grid-react/-/ag-grid-react-35.0.0.tgz#6ed5faca227c3d1f42ea0a3ac89fd14db6e8a337"
-  integrity sha512-ZmAjDnLONYja3IazKnMsqWZ8ZsJNTOTVQQX2tXNEkDHTMlVqIkDrcVU2f/o8awJhLCZhOMh7bE1YmYG/yHZLOg==
+ag-grid-react@35.1.0:
+  version "35.1.0"
+  resolved "https://registry.yarnpkg.com/ag-grid-react/-/ag-grid-react-35.1.0.tgz#c970283342625177c127a23cff03bf5465b55912"
+  integrity sha512-n8pJh4RTpos8stzz91nEhTCZZdLy9bjQYAGxIxJ8ocVagnEsAk9T5Vz/VEKUhOGz36il68n7TVbVWSuUA3a+mg==
   dependencies:
-    ag-grid-community "35.0.0"
+    ag-grid-community "35.1.0"
     prop-types "^15.8.1"
 
 agent-base@6:

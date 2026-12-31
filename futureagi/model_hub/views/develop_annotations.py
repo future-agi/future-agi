@@ -19,10 +19,12 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, MethodNotAllowed, NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import is_support_session
 from accounts.models import User
+from accounts.permissions import RefusesSupportSession
 from accounts.utils import get_request_organization
 from agentic_eval.core.embeddings.embedding_manager import (
     EmbeddingManager,
@@ -171,6 +173,14 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
     permission_classes = [IsAuthenticated]
     pagination_class = _AnnotationListPagination
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read labels, not change them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def _get_validated_query_params(self):
         if hasattr(self, "_validated_query_params"):
@@ -531,10 +541,41 @@ def _is_uuid(value):
     return True
 
 
+def _keep_progress_unsaved(annotation: Any) -> None:
+    """Let the serializer work out ``annotation``'s progress without saving it.
+
+    ``AnnotationsSerializer`` saves the progress it works out, even on a read.
+    With ``save`` replaced on this one object, the answer is the same and the
+    stored row does not change.
+    """
+    annotation.save = lambda *args, **kwargs: None
+
+
 class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read annotations, not write them for the person.
+        # The preview is a POST that only reads.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if (
+            request is not None
+            and request.method not in SAFE_METHODS
+            and getattr(self, "action", None) != "preview_annotations"
+        ):
+            permissions.append(RefusesSupportSession())
+        return permissions
+
+    def get_serializer(self, instance=None, *args, **kwargs):
+        # A support session's list and retrieve must not write either.
+        if instance is not None and is_support_session(self.request):
+            annotations = instance if kwargs.get("many") else [instance]
+            for annotation in annotations:
+                _keep_progress_unsaved(annotation)
+        return super().get_serializer(instance, *args, **kwargs)
 
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
@@ -700,6 +741,10 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                         properties={
                             "source": "annotation",
                             "source_id": str(annotation.id),
+                            "workspace_id": str(
+                                getattr(getattr(request, "workspace", None), "id", None)
+                                or ""
+                            ),
                         },
                     )
                 )
@@ -1524,6 +1569,11 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 deleted=False,
             )
 
+            # A support session only looks: nothing below may save a row for it.
+            support_session = is_support_session(request)
+            if support_session:
+                _keep_progress_unsaved(annotation)
+
             row_order = request.validated_query_data["row_order"]
 
             row = Row.objects.get(dataset=annotation.dataset, order=row_order)
@@ -1581,7 +1631,9 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                 "last_row_order": last_row.order if last_row else None,
                 "current_row_number": row_id_to_number.get(str(row.id)),
                 "total_rows": total_rows.count(),
-                "label_requirements": annotation.summary.get("label_requirements", {}),
+                "label_requirements": (annotation.summary or {}).get(
+                    "label_requirements", {}
+                ),
             }
 
             # Process labels and corresponding cells
@@ -1595,10 +1647,15 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                     column = Column.objects.get(
                         id=column_id, dataset=annotation.dataset
                     )
-                    cell, created = Cell.objects.get_or_create(
-                        dataset=annotation.dataset, column=column, row=row
-                    )
-                    cell_value = cell.value
+                    if support_session:
+                        cell = Cell.objects.filter(
+                            dataset=annotation.dataset, column=column, row=row
+                        ).first()
+                    else:
+                        cell, created = Cell.objects.get_or_create(
+                            dataset=annotation.dataset, column=column, row=row
+                        )
+                    cell_value = cell.value if cell else None
                     if cell_value:
                         if label.type == AnnotationTypeChoices.CATEGORICAL.value:
                             try:
@@ -2449,7 +2506,8 @@ class AnnotationSummaryView(APIView):
 
                         text_metrics = metric_df[metric_df["label_id"] == r["label_id"]]
                         # The cached corpus is dataset-wide; a scoped read
-                        # computes its own and leaves the cache alone.
+                        # computes its own and leaves the cache alone. A
+                        # support session may read the cache, not fill it.
                         scoped = row_ids is not None
                         corpus = (
                             None
@@ -2462,7 +2520,8 @@ class AnnotationSummaryView(APIView):
                                     dataset_id,
                                     label,
                                     text_metrics,
-                                    persist=not scoped,
+                                    persist=not scoped
+                                    and not is_support_session(request),
                                 )
                             )
                         else:

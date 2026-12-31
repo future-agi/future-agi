@@ -656,7 +656,7 @@ def _disagreements(examples, scores):
     ]
 
 
-def _count_judge_runs(runs, template, model, organization):
+def _count_judge_runs(runs, template, model, organization, workspace):
     """Count each judge call of an answered request like any other evaluation run.
 
     ``runs`` holds an evaluator with what it had used before and after the call.
@@ -700,6 +700,7 @@ def _count_judge_runs(runs, template, model, organization):
                     properties={
                         "source": "eval_improve",
                         "source_id": str(template.id),
+                        "workspace_id": str(getattr(workspace, "id", None) or ""),
                         "raw_cost_usd": str(cost),
                         **({"pricing_source": "unknown"} if after["unpriced"] else {}),
                         **token_usage_properties(
@@ -855,7 +856,9 @@ def improve_judge(organization, workspace, template_id, data, *, datasets=None):
                 agreement=_agreement(examples, scores, draft_ids),
                 disagreements=_disagreements(examples, scores),
             )
-        _count_judge_runs(runs, template, current["judge_model"], organization)
+        _count_judge_runs(
+            runs, template, current["judge_model"], organization, workspace
+        )
         return {**result, "candidates": candidates}
     after_scores = _score(
         template,
@@ -868,7 +871,7 @@ def improve_judge(organization, workspace, template_id, data, *, datasets=None):
         deadline,
         runs=runs,
     )
-    _count_judge_runs(runs, template, current["judge_model"], organization)
+    _count_judge_runs(runs, template, current["judge_model"], organization, workspace)
     labels = _row_labels(examples)
     verdicts = [
         {

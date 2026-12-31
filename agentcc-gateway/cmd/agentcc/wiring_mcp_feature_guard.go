@@ -25,7 +25,7 @@ func k2CallHidden(cc *mcp.CallContext) bool {
 	// Preserve the existing legacy visibility guard for non-REST entries;
 	// this list only hides entries and is never an admission authority.
 	switch app {
-	case "gmail", "google-calendar", "google-bigquery", "microsoft-outlook", "microsoft-teams", "arcade":
+	case "gmail", "google-calendar", "google-analytics", "google-bigquery", "microsoft-outlook", "microsoft-teams", "arcade":
 		return true
 	}
 	return strings.HasPrefix(provider, "arcade@")

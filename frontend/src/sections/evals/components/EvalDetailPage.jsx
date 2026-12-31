@@ -100,7 +100,12 @@ import AgreementTab from "../alignment/AgreementTab";
 import BulkDeleteDialog from "./BulkDeleteDialog";
 import { EVAL_TAGS } from "../constant";
 import CustomTagInput from "./CustomTagInput";
-import { withPendingTag } from "./tagUtils";
+import {
+  categoryOf,
+  hasCategory,
+  toggleCategory,
+  withPendingTag,
+} from "./tagUtils";
 import JevOutputConfig from "./JevOutputConfig";
 import {
   buildJevMapping,
@@ -2170,27 +2175,14 @@ const EvalDetailPage = () => {
                       Tags
                     </Typography>
                     <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-                      {/* Selected tags (from backend) + unselected curated tags.
+                      {/* Tags outside every category + the categories.
                       All chips share the same UI (icon + outlined/filled).
                       Selected = filled + primary. Unselected = outlined + default. */}
                       {(() => {
-                        const curatedValues = new Set(
-                          EVAL_TAGS.map((t) => t.value),
-                        );
-
                         // Icon mapping for backend semantic tags. Unknown tags
                         // get a generic bookmark/tag icon.
                         const BACKEND_TAG_ICONS = {
-                          SAFETY: "solar:shield-warning-linear",
-                          RAG: "solar:database-linear",
-                          HALLUCINATION: "solar:danger-circle-linear",
-                          CONVERSATION: "solar:chat-round-line-linear",
-                          CHAT: "solar:bot-linear",
-                          AUDIO: "solar:volume-loud-linear",
-                          TEXT: "solar:notes-linear",
-                          IMAGE: "solar:gallery-linear",
                           VIDEO: "solar:videocamera-linear",
-                          PDF: "mdi:file-pdf-box",
                           FUNCTION: "solar:programming-linear",
                           LLMS: "solar:brain-linear",
                           FUTURE_EVALS: "solar:stars-minimalistic-linear",
@@ -2202,10 +2194,7 @@ const EvalDetailPage = () => {
                             .replace(/_/g, " ")
                             .replace(/\b\w/g, (m) => m.toUpperCase());
 
-                        // Extra (backend-only) tags not in the curated list
-                        const extraTags = tags.filter(
-                          (t) => !curatedValues.has(t),
-                        );
+                        const extraTags = tags.filter((t) => !categoryOf(t));
 
                         const renderChip = ({
                           key,
@@ -2250,20 +2239,17 @@ const EvalDetailPage = () => {
                                 },
                               }),
                             )}
-                            {/* Curated tags (selected or not) */}
+                            {/* A category is selected by any tag it covers;
+                                those tags are saved as they are. */}
                             {EVAL_TAGS.map((tag) => {
-                              const selected = tags.includes(tag.value);
+                              const selected = hasCategory(tags, tag);
                               return renderChip({
                                 key: tag.value,
                                 icon: tag.icon,
                                 label: tag.label,
                                 selected,
                                 onClick: () => {
-                                  setTags((prev) =>
-                                    selected
-                                      ? prev.filter((t) => t !== tag.value)
-                                      : [...prev, tag.value],
-                                  );
+                                  setTags((prev) => toggleCategory(prev, tag));
                                   markDirty();
                                 },
                               });

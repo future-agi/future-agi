@@ -199,6 +199,9 @@ class BranchDeviationAnalyzer:
                         f"simulate:branch_analysis:{call_id}:{input_fingerprint}",
                     )
                 )
+            run_test = getattr(
+                getattr(call_execution, "test_execution", None), "run_test", None
+            )
             emit(
                 UsageEvent(
                     **event_id_kwargs,
@@ -208,6 +211,9 @@ class BranchDeviationAnalyzer:
                     properties={
                         "source": "simulate_branch_analysis",
                         "source_id": call_id,
+                        "workspace_id": str(
+                            getattr(run_test, "workspace_id", None) or ""
+                        ),
                         "raw_cost_usd": str(actual_cost),
                         **cost_flag,
                         **llm_usage_properties(self._sda),

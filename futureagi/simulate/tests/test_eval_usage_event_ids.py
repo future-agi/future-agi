@@ -290,7 +290,7 @@ async def test_a_rerun_a_person_starts_is_charged_again(
 @pytest.mark.asyncio
 @pytest.mark.django_db(transaction=True)
 async def test_a_first_run_charges_each_evaluation_once(
-    call_execution, eval_configs, charges, organization
+    call_execution, eval_configs, charges, organization, run_test
 ):
     events = await _evaluate(call_execution, charges, workflow_run_id="run-1")
 
@@ -307,6 +307,7 @@ async def test_a_first_run_charges_each_evaluation_once(
         assert event.properties == {
             "source": "simulate",
             "source_id": template_id,
+            "workspace_id": str(run_test.workspace_id),
             "raw_cost_usd": str(cost),
             "call_execution_id": str(call_execution.id),
             "test_execution_id": str(call_execution.test_execution_id),
@@ -420,6 +421,7 @@ async def test_a_tool_call_evaluation_is_keyed_to_its_tool_call(
         assert event.properties == {
             "source": "simulate_tool_evaluation",
             "source_id": str(test_execution.id),
+            "workspace_id": str(run_test.workspace_id),
             "raw_cost_usd": str(_TOOL_CALL_COST),
         }
     assert len(charges.log_rows) - logged == 2

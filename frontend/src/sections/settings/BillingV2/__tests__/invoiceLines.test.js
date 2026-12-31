@@ -73,6 +73,12 @@ describe("the rate of a charged line", () => {
     ).toEqual(["$1.00 per GB", "$0.75 per GB"]);
   });
 
+  it("is the price, not an average, for a single unit", () => {
+    expect(
+      invoiceRateTexts({ unit: "item", quantity: 1, amount: -20.07 }),
+    ).toEqual(["$20.07 per item"]);
+  });
+
   it("does not show a rounded price as the price", () => {
     const line = usage("mcp_byo_calls", "call", 100_000, 24, {
       unit_price: "0.0002",

@@ -19,6 +19,13 @@ vi.mock("src/auth/hooks", () => ({
 }));
 vi.mock("src/components/svg-color", () => ({ default: () => null }));
 vi.mock("src/components/iconify", () => ({ default: () => null }));
+vi.mock("src/components/image", () => ({ default: () => null }));
+vi.mock("src/utils/Mixpanel", () => ({ trackEvent: vi.fn(), Events: {} }));
+// Monaco needs a browser worker; the custom model form is otherwise real.
+vi.mock("@monaco-editor/react", () => {
+  const Editor = () => null;
+  return { Editor, default: Editor, loader: { config: vi.fn() } };
+});
 // Like the real card, the key field cancels its own edit on Escape.
 vi.mock("src/sections/develop-detail/Common/ConfigureKeys/KeyCard", () => ({
   default: ({ data, onDeleteClick }) => (
@@ -40,6 +47,8 @@ vi.mock("../CustomModalKeyCard", () => ({ default: () => null }));
 
 import SideDrawer from "src/components/side-drawer";
 import KeysDrawer from "../KeysDrawer";
+
+const FORM_TEXT = "Add your own custom model to Future AGI";
 
 const pressEscape = (element) =>
   fireEvent.keyDown(element, { key: "Escape", code: "Escape" });
@@ -137,6 +146,59 @@ describe("KeysDrawer and Escape", () => {
 
     pressEscape(document.body);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the custom model form itself, and Escape closes only the form first", async () => {
+    const onClose = vi.fn();
+    render(<KeysDrawer open onClose={onClose} />);
+    expect(screen.queryByText(FORM_TEXT)).not.toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create custom model" }),
+    );
+    const form = await screen.findByText(FORM_TEXT);
+
+    pressEscape(document.body);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(form).toBeInTheDocument();
+
+    pressEscape(form);
+    await waitFor(() =>
+      expect(screen.queryByText(FORM_TEXT)).not.toBeInTheDocument(),
+    );
+    expect(onClose).not.toHaveBeenCalled();
+
+    pressEscape(document.body);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not bring the form back when the drawer opens again", async () => {
+    const onClose = vi.fn();
+    const { rerender } = render(<KeysDrawer open onClose={onClose} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create custom model" }),
+    );
+    await screen.findByText(FORM_TEXT);
+
+    rerender(<KeysDrawer open={false} onClose={onClose} />);
+    rerender(<KeysDrawer open onClose={onClose} />);
+
+    expect(screen.getByText("Configure API keys")).toBeInTheDocument();
+    expect(screen.queryByText(FORM_TEXT)).not.toBeInTheDocument();
+  });
+
+  it("leaves the form to a caller that passes onAddCustomModel", () => {
+    const onAddCustomModel = vi.fn();
+    render(
+      <KeysDrawer open onClose={vi.fn()} onAddCustomModel={onAddCustomModel} />,
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Create custom model" }),
+    );
+
+    expect(onAddCustomModel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(FORM_TEXT)).not.toBeInTheDocument();
   });
 
   it("stays open while another drawer covers it", () => {

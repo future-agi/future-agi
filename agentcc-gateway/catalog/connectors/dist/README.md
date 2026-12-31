@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.31.1, sha256 `2190e653f37dc11c7d74c6b178a6570ec2078a42ffad67f5452e308c4713b688`, built from commit `2435f59a410227396c51e6b0c51f24c86f8311f8`.
+This generation is bundle version 2026.12.31.4, sha256 `8646f57a4e4c0d898e455d973d2adfa59f126fa6afcf2adf0de75e6c709e10e2`, built from commit `9473b107d3a591dc29da75f8e97a395de9baa404`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `gamma` | `gamma/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `gitguardian` | `gitguardian/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `google-analytics` | `google-analytics/mcp@1.1.0` | preregistered | not stated | `oauth_public_client_not_proven` |
-| `google-bigquery` | `google-bigquery/mcp@1.0.2` | preregistered | no | `oauth_public_client_not_proven` |
+| `google-bigquery` | `google-bigquery/mcp@1.1.0` | preregistered | no | `oauth_public_client_not_proven` |
 | `gorgias` | `gorgias/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `gusto` | `gusto/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `heygen` | `heygen/mcp@1.1.0` | dcr | not stated | `oauth_client_self_registration_only` |
@@ -247,7 +247,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/azure-cache-redis` | `azure-cache-redis/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-container-apps` | `azure-container-apps/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-cosmos-db` | `azure-cosmos-db/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/azure-devops` | `azure-devops/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/azure-devops` | `azure-devops/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-front-door` | `azure-front-door/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-functions` | `azure-functions/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/azure-sql-db` | `azure-sql-db/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -604,9 +604,9 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/gcp-bigtable` | `gcp-bigtable/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-cloud-sql` | `gcp-cloud-sql/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-firestore` | `gcp-firestore/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/gcp-gcs` | `gcp-gcs/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/gcp-gcs` | `gcp-gcs/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-memorystore` | `gcp-memorystore/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/gcp-pubsub` | `gcp-pubsub/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/gcp-pubsub` | `gcp-pubsub/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gcp-spanner` | `gcp-spanner/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/geckoboard` | `geckoboard/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gem-recruiting` | `gem-recruiting/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -628,25 +628,25 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/golioth` | `golioth/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodhire` | `goodhire/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goodtime-hire` | `goodtime-hire/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-admin` | `google-admin/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-admin` | `google-admin/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-ads` | `google-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-calendar` | `google-calendar/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-chat` | `google-chat/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-chat` | `google-chat/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-classroom` | `google-classroom/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-cloud-run` | `google-cloud-run/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-compute-engine` | `google-compute-engine/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-contacts` | `google-contacts/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-contacts` | `google-contacts/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-docs` | `google-docs/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-drive` | `google-drive/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-forms` | `google-forms/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-forms` | `google-forms/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-gemini` | `google-gemini/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-gke` | `google-gke/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-maps` | `google-maps/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-meet` | `google-meet/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-meet` | `google-meet/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-secops` | `google-secops/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-sheets` | `google-sheets/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/google-slides` | `google-slides/futureagi-rest@1.1.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/google-tasks` | `google-tasks/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/google-tasks` | `google-tasks/futureagi-rest@1.2.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/gooten` | `gooten/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/goto-connect` | `goto-connect/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/grafana-k6` | `grafana-k6/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
@@ -864,15 +864,15 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `com.futureagi/mezmo` | `mezmo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/microsoft-ads` | `microsoft-ads/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/microsoft-defender` | `microsoft-defender/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-excel` | `microsoft-excel/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-onedrive` | `microsoft-onedrive/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-onenote` | `microsoft-onenote/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-outlook` | `microsoft-outlook/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-planner` | `microsoft-planner/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-excel` | `microsoft-excel/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-onedrive` | `microsoft-onedrive/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-onenote` | `microsoft-onenote/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-outlook` | `microsoft-outlook/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-planner` | `microsoft-planner/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/microsoft-sentinel` | `microsoft-sentinel/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-sharepoint` | `microsoft-sharepoint/futureagi-rest@1.0.2` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-teams` | `microsoft-teams/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
-| `com.futureagi/microsoft-todo` | `microsoft-todo/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-sharepoint` | `microsoft-sharepoint/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-teams` | `microsoft-teams/futureagi-rest@1.1.0` | `runtime_serves_no_protected_resource_metadata` |
+| `com.futureagi/microsoft-todo` | `microsoft-todo/futureagi-rest@2.0.0` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/middesk` | `middesk/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/mighty-networks` | `mighty-networks/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |
 | `com.futureagi/mimecast` | `mimecast/futureagi-rest@1.0.1` | `runtime_serves_no_protected_resource_metadata` |

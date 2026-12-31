@@ -7,8 +7,8 @@ deploy shape's bootstrap prints them). They name what a deploy shape must set fo
 - W005: OMEGA_HUB_MAINTAINER_ORG_ID is unset. Nobody is a maintainer (permissions.is_maintainer), so
   nothing can be reviewed and maintainer pages have no maintainer to reach.
 - W006 (database): no operations page can reach anyone: no active maintainer and no
-  OMEGA_HUB_OPS_ALERT_EMAILS. The checker-stall and security-SLA pages end as
-  `omega_hub_ops_alert_unrouted` log lines.
+  OMEGA_HUB_OPS_ALERT_EMAILS. The checker-stall and security-SLA pages are retained in
+  the durable outbox and logged as `omega_hub_ops_alert_unrouted` until a route is set.
 - W007: OMEGA_HUB_METRICS_TOKEN is unset, so /omega-hub/internal/ops/metrics answers 503 and the
   Hub's gauges cannot be scraped.
 - W008: the support calendar (OMEGA_HUB_SUPPORT_*) does not parse; the SLA clock runs on 09:00-17:00

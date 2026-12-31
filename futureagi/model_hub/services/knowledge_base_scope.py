@@ -7,16 +7,31 @@ default workspace can also use the organization's knowledge bases saved
 without a workspace.
 """
 
+from __future__ import annotations
+
 import json
+from typing import TypeVar
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import (
+    Case,
+    Exists,
+    IntegerField,
+    Model,
+    OuterRef,
+    Q,
+    QuerySet,
+    Value,
+    When,
+)
 
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import StatusType
 from model_hub.models.develop_dataset import Files, KnowledgeBaseFile
 from model_hub.utils.workspace_scope import workspace_filter
+
+_ModelT = TypeVar("_ModelT", bound=Model)
 
 
 class KnowledgeBaseUnavailable(ValueError):
@@ -132,6 +147,39 @@ def knowledge_base_has_indexed_content(kb: KnowledgeBaseFile) -> bool:
         StatusType.COMPLETED.value,
         StatusType.PARTIAL_COMPLETED.value,
     )
+
+
+def filter_and_rank_knowledge_base_search(
+    queryset: QuerySet[_ModelT],
+    search: object,
+    *,
+    secondary_order: tuple[str, ...] = ("-created_at",),
+) -> QuerySet[_ModelT]:
+    """Filter a knowledge-base queryset by name search with exact matches first.
+
+    Rank order when ``search`` is non-empty:
+    0. Exact case-sensitive name match (``name__exact``)
+    1. Exact case-insensitive name match (``name__iexact``)
+    2. Remaining substring matches (``name__icontains``)
+
+    Secondary ordering defaults to ``("-created_at",)`` matching ``BaseModel``.
+    """
+    if not search:
+        return queryset
+    term = str(search)
+    ranked: QuerySet[_ModelT] = (
+        queryset.filter(name__icontains=term)
+        .annotate(
+            _kb_name_match_rank=Case(
+                When(name__exact=term, then=Value(0)),
+                When(name__iexact=term, then=Value(1)),
+                default=Value(2),
+                output_field=IntegerField(),
+            )
+        )
+        .order_by("_kb_name_match_rank", *secondary_order)
+    )
+    return ranked
 
 
 def with_indexed_content(knowledge_bases):

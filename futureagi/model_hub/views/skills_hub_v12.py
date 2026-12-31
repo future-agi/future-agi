@@ -1,7 +1,9 @@
 """Explicit human administration and isolated-purpose consumer routes."""
 
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers import skills_hub_integration as integration
 from model_hub.serializers import skills_hub_v12 as s
 from model_hub.services.skills_hub.v12 import consumers, releases, safety
@@ -189,6 +191,12 @@ class VersionInspectionFileView(SkillsView):
 
 
 class VersionSafetyView(SkillsView):
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     @contract(s.ContextSafetyOut)
     def get(self, request, version_id):
         return self.output(

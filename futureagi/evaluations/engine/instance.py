@@ -64,6 +64,8 @@ _RUNTIME_ALLOWED_KEYS = {
         "choice_scores",
         "reverse_output",
         "multi_choice",
+        "model_params",
+        "reasoning_effort",
     },
     "CustomPromptEvaluator": {
         "check_internet",
@@ -75,9 +77,10 @@ _RUNTIME_ALLOWED_KEYS = {
         "reverse_output",
         "knowledge_base_id",
         "knowledge_bases",
-        # Judge generation params (temperature / max_tokens); validated and
-        # applied by CustomPromptEvaluator, ignored for built-in judges.
+        # Judge generation params (temperature / max_tokens / reasoning_effort);
+        # validated and applied by CustomPromptEvaluator, ignored for built-in judges.
         "model_params",
+        "reasoning_effort",
     },
 }
 
@@ -816,6 +819,26 @@ def _resolve_eval_tenant_ids(
     return resolved_org_id, resolved_ws_id
 
 
+def _copy_template_model_params(
+    config: dict[str, Any], template_config: dict[str, Any]
+) -> None:
+    """Copy template-level model_params / reasoning_effort into eval config."""
+    raw_params = template_config.get("model_params")
+    merged: dict[str, Any] = dict(raw_params) if isinstance(raw_params, dict) else {}
+    if (
+        template_config.get("reasoning_effort") is not None
+        and "reasoning_effort" not in merged
+    ):
+        merged["reasoning_effort"] = template_config["reasoning_effort"]
+    if not merged:
+        return
+    existing = config.get("model_params")
+    if isinstance(existing, dict):
+        config["model_params"] = {**merged, **existing}
+    elif "model_params" not in config or existing is None:
+        config["model_params"] = merged
+
+
 def prepare_eval_config(
     eval_template,
     config,
@@ -888,6 +911,7 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
+        _copy_template_model_params(config, eval_template.config)
         # Tools run in the scope of the run that was authorized, not of the
         # template owner: system templates have no organization or workspace.
         # The template's own scope is only a fallback when the caller passes
@@ -1009,6 +1033,7 @@ def prepare_eval_config(
         )
         config["choice_scores"] = eval_template.choice_scores
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
+        _copy_template_model_params(config, eval_template.config)
 
     # FutureAGI evals (DeterministicEvaluator, RankingEvaluator)
     if is_futureagi:
@@ -1422,7 +1447,24 @@ def create_eval_instance(
         _overrides = (runtime_config or {}).get("run_config") or {}
         for key, value in _overrides.items():
             if key in _allowed and value is not None:
-                config[key] = value
+                if (
+                    key == "model_params"
+                    and isinstance(value, dict)
+                    and isinstance(config.get("model_params"), dict)
+                ):
+                    config["model_params"] = {**config["model_params"], **value}
+                else:
+                    config[key] = value
+        if (
+            "reasoning_effort" in _overrides
+            and "reasoning_effort" in _allowed
+            and _overrides["reasoning_effort"] is None
+        ):
+            config["reasoning_effort"] = None
+            if isinstance(config.get("model_params"), dict):
+                updated_model_params = dict(config["model_params"])
+                updated_model_params.pop("reasoning_effort", None)
+                config["model_params"] = updated_model_params
 
     # Handle function eval params normalization — but NOT CustomCodeEval
     # which already got its config ({"code": ...}) from prepare_eval_config.

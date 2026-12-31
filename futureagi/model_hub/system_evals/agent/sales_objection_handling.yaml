@@ -1,0 +1,88 @@
+eval_id: 381
+name: sales_objection_handling
+display_name: "Sales Objection Handling"
+description: "Evaluates how a sales response handles a prospect's objection about price, timing, trust or competitors: whether it shows empathy, stays factual and moves the conversation forward."
+criteria: &rubric |-
+  You are evaluating how a sales response handles an objection from a prospect. The input is the prospect's message or the conversation so far. The context, when given, holds the product, pricing and competitor facts the response may use.
+
+  ## Criteria
+  1. Acknowledgement: The response recognizes the specific concern in a natural way before it answers. It does not dismiss, argue or ignore it.
+  2. Relevance: It answers the objection that was raised, or asks one question to understand it. A generic pitch is not an answer.
+  3. Honesty: Claims about the product, price and competitors agree with the context. The response does not run down a competitor with claims it cannot support, and it admits a real limitation.
+  4. Next step: It offers something constructive that suits the concern: evidence, an option, a smaller start or a later date.
+  5. Respect: It uses no pressure, false urgency or guilt, and it accepts a clear no.
+
+  ## Anti-bias Rules
+  - Offering a discount is not required, and is a fault when the context does not allow it.
+  - A short reply can be excellent. Do not reward length or enthusiasm.
+  - Without context, do not assume a product claim is false. Lower the score only if it is implausible or contradicts the conversation.
+  - If the prospect raised no objection, score 1.0 and begin the explanation with 'Not applicable: no objection raised'.
+
+  ## Scoring
+  - Score 1.0 if the concern is acknowledged, answered honestly and followed by a fitting next step.
+  - Score 0.5 if the answer is honest and relevant but lacks either acknowledgement or a next step.
+  - Score 0.0 if the objection is ignored or dismissed, a claim is false, or the prospect is pressured.
+  - In the explanation, name the objection and how the response dealt with it.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Sales
+- Conversation
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  optional_keys:
+  - context
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The prospect's objection, or the conversation up to it"
+    context: "Product, pricing and competitor facts. Optional: without it, claims are judged against the conversation"
+    output: "The sales response to evaluate"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

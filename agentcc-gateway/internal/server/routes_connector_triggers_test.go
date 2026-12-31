@@ -55,6 +55,7 @@ func (s *triggerRouteStore) CompareSwap(_ context.Context, org string, old, next
 }
 
 type triggerRouteControl struct {
+	ConnectorWebhookSetup
 	active    bool
 	endpoints int
 	err       error

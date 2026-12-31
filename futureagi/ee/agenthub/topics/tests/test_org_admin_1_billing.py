@@ -518,6 +518,7 @@ def test_insights_charge_is_unchanged_without_properties(cloud, organization, em
     assert set(event.properties) == {
         "source",
         "source_id",
+        "workspace_id",
         "raw_cost_usd",
         "fast_model",
         "thinking_model",
@@ -540,6 +541,37 @@ def test_extra_properties_never_override_the_built_in_ones(
     [event] = emitted
     assert event.properties["source"] == "topics"
     assert event.properties["project_id"] == "p1"
+
+
+def test_simulation_project_topics_charge_names_its_workspace(
+    cloud, organization, workspace, emitted
+):
+    from model_hub.models.ai_model import AIModel
+    from simulate.models import AgentDefinition
+    from tracer.models.project import Project
+
+    agent = AgentDefinition.objects.create(
+        agent_name="Sim Topics Agent",
+        organization=organization,
+        workspace=workspace,
+        inbound=True,
+    )
+    sim_project = Project.with_simulation.create(
+        name="Sim Topics Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+        simulation_agent=agent,
+    )
+    assert not Project.objects.filter(pk=sim_project.pk).exists()
+    _config(sim_project)
+    amount = billing.charge_units(
+        organization, sim_project, 10, _spend(), "drain:sim-1"
+    )
+    assert amount > 0
+    [event] = emitted
+    assert event.properties["workspace_id"] == str(workspace.id)
 
 
 def test_failed_emit_stays_against_cap_and_retries_once(

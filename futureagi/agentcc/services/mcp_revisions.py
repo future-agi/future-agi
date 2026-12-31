@@ -44,6 +44,7 @@ from agentcc.services import config_push, org_config_writer
 from agentcc.services.gateway_admin import mcp_revisions as gateway_revisions
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.guardrail_sync import lock_active_org_config, org_config_versions
+from agentcc.services.managed_models_default import initial_managed_models
 
 
 class ConfigWarning(TypedDict):
@@ -118,6 +119,8 @@ def _write_config_version_locked(
         for field in _ORG_CONFIG_COPY_FIELDS:
             val = getattr(active, field)
             kwargs[field] = copy.deepcopy(val) if isinstance(val, (dict, list)) else val
+    else:
+        kwargs["managed_models"] = initial_managed_models(org)
     config = AgentccOrgConfig(
         organization=org,
         version=next_version,

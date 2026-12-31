@@ -1,0 +1,74 @@
+eval_id: 370
+name: mathematical_reasoning_accuracy
+display_name: "Mathematical Reasoning Accuracy"
+description: "Checks the arithmetic, algebra, units and formulas in a response, in the intermediate steps as well as in the final numerical answer."
+criteria: &rubric |-
+  You are checking the mathematics in a response. Solve the problem yourself from the input first, then compare your work with the response step by step.
+
+  ## Criteria
+  1. Set-up: The response uses the numbers given in the input and a formula or method that fits the problem.
+  2. Arithmetic and algebra: Recompute every operation. Check signs, order of operations, fractions, percentages, exponents and any rearranged equation.
+  3. Units: Units are carried through correctly and conversions use the right factor. The final answer is in the unit that was asked for.
+  4. Final answer: The final value equals the correct one, within the precision the problem asks for.
+
+  ## Anti-bias Rules
+  - Any valid method is acceptable. Do not fail a response for using a different one from yours.
+  - Equivalent forms are equal: 0.5, 1/2 and 50%.
+  - Accept rounding that is reasonable for the problem. Rounding early enough to change the final answer is an error.
+  - A correct final answer reached through a wrong intermediate step is still a fail: the steps are part of what is checked.
+  - If the input contains no mathematical problem and the response makes no calculation, return PASS and begin the explanation with 'Not applicable: no calculation'.
+
+  ## Scoring
+  - Return PASS if the set-up, every calculation, the units and the final answer are correct.
+  - Return FAIL if any calculation, formula, unit or the final answer is wrong, or the problem is left without an answer.
+  - In the explanation, give the first wrong step together with the correct value.
+
+  ## Input
+  <input>{{input}}</input>
+  <output>{{output}}</output>
+eval_tags:
+- Reasoning
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+choices:
+- Passed
+- Failed
+output_type_normalized: pass_fail
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - output
+  output: Pass/Fail
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The mathematical problem, with the numbers it gives"
+    output: "The response with its working and final answer"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

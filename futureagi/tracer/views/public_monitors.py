@@ -21,6 +21,7 @@ from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
+from accounts.permissions import RefusesSupportSession
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tracer.serializers.public_monitors import (
@@ -143,7 +144,11 @@ class _PublicMonitorMuteBase(_PublicQueryView):
     Shares the public query budget; muting is one single-row update."""
 
     resource = "monitors"
-    permission_classes = [IsAuthenticated, PublicApiWriteScope]
+    permission_classes = [
+        IsAuthenticated,
+        RefusesSupportSession,
+        PublicApiWriteScope,
+    ]
     throttle_classes = [PublicQueryThrottle]
     muted: bool = True
 

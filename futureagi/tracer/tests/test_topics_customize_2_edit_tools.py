@@ -92,7 +92,7 @@ class Split:
         self.asked.append(str(topic.id))
         return self.parts
 
-    def charge(self, organization, spend, source, source_id):
+    def charge(self, organization, spend, source, source_id, *, workspace_id=None):
         self.charged.append((source, str(source_id)))
 
     def facts(self, project, *, unit=None, window=None, unit_ids=None):

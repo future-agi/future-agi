@@ -148,7 +148,7 @@ describe("ChoosePromptTemplateDrawer", () => {
       Promise.resolve({
         data: {
           result: url.includes("get-all-categories")
-            ? ["RAG & QA", "support", "Support", null]
+            ? ["analytics", "RAG & QA", "support", "Support", null]
             : {
                 total_count: 1,
                 data: [
@@ -181,6 +181,16 @@ describe("ChoosePromptTemplateDrawer", () => {
       expect(mocks.axiosGet).toHaveBeenCalledWith(
         "/model-hub/prompt-base-templates/",
         { params: { page_size: 30, page_number: 0, category: "Support" } },
+      ),
+    );
+
+    // An older lower-case category gets a capital; the filter keeps its name.
+    expect(screen.queryByText("analytics")).toBeNull();
+    fireEvent.click(screen.getByText("Analytics"));
+    await waitFor(() =>
+      expect(mocks.axiosGet).toHaveBeenCalledWith(
+        "/model-hub/prompt-base-templates/",
+        { params: { page_size: 30, page_number: 0, category: "analytics" } },
       ),
     );
   });

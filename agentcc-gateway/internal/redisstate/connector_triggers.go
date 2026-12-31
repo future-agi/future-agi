@@ -37,6 +37,10 @@ func (s *ConnectorTriggerStore) endpointKey(endpointID string) string {
 	digest := sha256.Sum256([]byte(endpointID))
 	return "ctr:" + base64.RawURLEncoding.EncodeToString([]byte(s.prefix)) + ":ep:{" + hex.EncodeToString(digest[:]) + "}"
 }
+func (s *ConnectorTriggerStore) webhookSecretsKey(org string) string {
+	digest := sha256.Sum256([]byte(org))
+	return "ctr:" + base64.RawURLEncoding.EncodeToString([]byte(s.prefix)) + ":{" + hex.EncodeToString(digest[:]) + "}:secrets"
+}
 func (s *ConnectorTriggerStore) do(ctx context.Context, org string, fn func(context.Context, redis.UniversalClient) error) error {
 	if s == nil || s.client == nil || org == "" || len(org) > 256 || len(s.prefix) > 1024 {
 		return errors.New("trigger Redis unavailable")
@@ -147,8 +151,8 @@ for _, key in ipairs(KEYS) do redis.call('UNLINK', key) end
 return 1
 `)
 
-// RemoveOrg removes all that is kept for org: the records of its endpoints,
-// its snapshot together with the bodies of its events, and its entry in the org
+// RemoveOrg removes all that is kept for org: the records of its endpoints and
+// their webhook secrets, its snapshot together with the bodies of its events, and its entry in the org
 // index. The snapshot names the others, so it goes after the endpoints, and
 // only if nothing was added to it meanwhile: a call that failed can be repeated.
 func (s *ConnectorTriggerStore) RemoveOrg(ctx context.Context, org string, ids func(snapshot []byte) (jobs, endpoints []string, err error)) error {
@@ -164,12 +168,19 @@ func (s *ConnectorTriggerStore) RemoveOrg(ctx context.Context, org string, ids f
 		if err != nil {
 			return err
 		}
+		secrets, err := s.ListWebhookSecrets(ctx, org)
+		if err != nil {
+			return err
+		}
+		for id := range secrets {
+			endpoints = append(endpoints, id)
+		}
 		for _, id := range endpoints {
 			if err := s.DeleteEndpoint(ctx, id); err != nil {
 				return err
 			}
 		}
-		keys := []string{s.key(org)}
+		keys := []string{s.key(org), s.webhookSecretsKey(org)}
 		for _, id := range jobs {
 			keys = append(keys, s.bodyKey(org, id))
 		}
@@ -246,4 +257,54 @@ func (s *ConnectorTriggerStore) DeleteEndpoint(ctx context.Context, endpointID s
 	return s.do(ctx, endpointID, func(ctx context.Context, r redis.UniversalClient) error {
 		return r.Del(ctx, s.endpointKey(endpointID)).Err()
 	})
+}
+
+const maxWebhookSecretBytes = 8 << 10
+
+var webhookSecretCAS = redis.NewScript(`
+if (redis.call('HGET', KEYS[1], ARGV[1]) or '') ~= ARGV[2] then return 0 end
+redis.call('HSET', KEYS[1], ARGV[1], ARGV[3])
+return 1
+`)
+
+// GetWebhookSecret returns the record of the secret of endpointID, or (nil,
+// nil) if there is none.
+func (s *ConnectorTriggerStore) GetWebhookSecret(ctx context.Context, org, endpointID string) ([]byte, error) {
+	var raw []byte
+	err := s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		value, err := r.HGet(ctx, s.webhookSecretsKey(org), endpointID).Bytes()
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		raw = value
+		return err
+	})
+	return raw, err
+}
+
+// SwapWebhookSecret writes next if the record is still old (nil: none).
+func (s *ConnectorTriggerStore) SwapWebhookSecret(ctx context.Context, org, endpointID string, old, next []byte) (bool, error) {
+	if endpointID == "" || len(endpointID) > 256 || len(next) == 0 || len(next) > maxWebhookSecretBytes {
+		return false, errors.New("webhook secret record invalid")
+	}
+	var changed bool
+	err := s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		n, err := webhookSecretCAS.Run(ctx, r, []string{s.webhookSecretsKey(org)}, endpointID, string(old), string(next)).Int()
+		changed = err == nil && n == 1
+		return err
+	})
+	return changed, err
+}
+
+// ListWebhookSecrets returns the org's records by endpoint ID.
+func (s *ConnectorTriggerStore) ListWebhookSecrets(ctx context.Context, org string) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	err := s.do(ctx, org, func(ctx context.Context, r redis.UniversalClient) error {
+		rows, err := r.HGetAll(ctx, s.webhookSecretsKey(org)).Result()
+		for id, value := range rows {
+			out[id] = []byte(value)
+		}
+		return err
+	})
+	return out, err
 }

@@ -242,6 +242,7 @@ def owe_units(
 def _settle(entry_id, organization_id, **charge) -> float:
     """Sends what one ledger entry owes, unless it was sent already, and notes
     it as sent. Returns the credits charged."""
+    from tracer.models.project import Project
     from tracer.models.topics import TopicCreditEntry
 
     # Release the row lock before Redis I/O. A failed acknowledgement leaves
@@ -253,12 +254,20 @@ def _settle(entry_id, organization_id, **charge) -> float:
         project_id = str(owed.project_id)
         units = owed.units
 
+    # with_simulation: the other managers leave some projects out.
+    workspace_id = (
+        Project.with_simulation.filter(pk=project_id)
+        .values_list("workspace_id", flat=True)
+        .first()
+    )
+
     amount = insights_billing.charge(
         organization_id,
         source=SOURCE,
         event_id=str(entry_id),
         properties={"project_id": project_id, "units": units},
         acknowledged=True,
+        workspace_id=workspace_id,
         **charge,
     )
     if amount <= 0:

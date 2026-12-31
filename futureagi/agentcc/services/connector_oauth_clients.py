@@ -64,17 +64,42 @@ PREREGISTERED_PLATFORM_APPS = frozenset(
         "google-drive",
         "google-sheets",
         "google-slides",
+        "gcp-gcs",
+        "gcp-pubsub",
+        "google-admin",
+        "google-analytics",
+        "google-bigquery",
+        "google-chat",
+        "google-contacts",
+        "google-forms",
+        "google-meet",
+        "google-tasks",
+        "azure-devops",
+        "microsoft-excel",
+        "microsoft-onedrive",
+        "microsoft-onenote",
+        "microsoft-outlook",
+        "microsoft-planner",
+        "microsoft-sharepoint",
+        "microsoft-teams",
+        "microsoft-todo",
     }
 )
 
 GOOGLE_WORKSPACE_APPS = frozenset(
     {
+        "gcp-gcs",
+        "gcp-pubsub",
         "gmail",
+        "google-admin",
         "google-analytics",
         "google-bigquery",
         "google-calendar",
+        "google-chat",
+        "google-contacts",
         "google-docs",
         "google-drive",
+        "google-forms",
         "google-meet",
         "google-sheets",
         "google-slides",
@@ -84,13 +109,17 @@ GOOGLE_WORKSPACE_APPS = frozenset(
 
 MICROSOFT_365_APPS = frozenset(
     {
+        "azure-devops",
         "microsoft-entra",
         "microsoft-entra-id",
         "microsoft-excel",
         "microsoft-onedrive",
+        "microsoft-onenote",
         "microsoft-outlook",
+        "microsoft-planner",
         "microsoft-sharepoint",
         "microsoft-teams",
+        "microsoft-todo",
     }
 )
 

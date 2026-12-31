@@ -1191,6 +1191,16 @@ export function hasTriggers(app) {
   );
 }
 
+// Whether the app sends events to an address that somebody has to register with
+// it. Events the gateway fetches itself (Gmail) need no setup.
+export function declaresWebhooks(provider) {
+  const events = provider?.triggers?.events;
+  return (
+    Array.isArray(events) &&
+    events.some((event) => event?.delivery === "webhook")
+  );
+}
+
 const POPULAR_RANK_MAP = new Map(
   POPULAR_CONNECTOR_SLUGS.map((slug, idx) => [slug, idx]),
 );

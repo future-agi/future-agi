@@ -556,6 +556,15 @@ def _mark_text_call_usage_receipt_emitted(
     return bool(updated)
 
 
+def _usage_workspace_id(call_execution) -> str:
+    """The workspace a call's usage is filed under, or "". Never raises: a text call's
+    tokens are already claimed when its event is built, so an error would lose them."""
+    try:
+        return str(call_execution.test_execution.run_test.workspace_id or "")
+    except Exception:  # noqa: BLE001 - see above
+        return ""
+
+
 def replay_pending_text_call_usage_receipts(
     call_execution,
     *,
@@ -626,6 +635,7 @@ def replay_pending_text_call_usage_receipts(
                 properties={
                     "source": "simulate",
                     "source_id": str(call_execution.id),
+                    "workspace_id": _usage_workspace_id(call_execution),
                     "unit": "tokens",
                     "turns": receipt_turns,
                     "total_tokens": amount,
@@ -700,6 +710,7 @@ def emit_text_call_usage(
             properties={
                 "source": "simulate",
                 "source_id": str(call_execution.id),
+                "workspace_id": _usage_workspace_id(call_execution),
                 "unit": "tokens",
                 "turns": turns,
                 "total_tokens": delta,
@@ -5217,6 +5228,7 @@ class TestExecutor:
                             properties={
                                 "source": "simulate",
                                 "source_id": str(call_execution.id),
+                                "workspace_id": _usage_workspace_id(call_execution),
                                 "duration_seconds": call_execution.duration_seconds,
                                 "billable_seconds": float(billable_secs),
                                 "provider": call_execution.service_provider_call_id

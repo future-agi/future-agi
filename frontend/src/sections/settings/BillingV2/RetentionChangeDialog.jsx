@@ -48,6 +48,7 @@ import {
   offeredLogStorageOptions,
   resolveGatewayLogStorageOptions,
 } from "./retentionConstants";
+import { formatUtcDate } from "./contractDates";
 import { useRetentionReadAgain, wasRefused } from "./useRetentionReadAgain";
 
 const TABULAR = { fontVariantNumeric: "tabular-nums" };
@@ -332,13 +333,21 @@ export default function RetentionChangeDialog({
           : {}),
       });
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
       readAgain();
       readGatewayAgain();
-      const message =
-        logModeChanged && !daysChanged
-          ? `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`
-          : `${row?.label || "Retention"} updated to ${selectedDays} days`;
+      const saved = res?.data?.result?.changes?.retention;
+      // A shorter window starts after the grace period, so it is not "updated".
+      const isScheduled = saved?.action
+        ? saved.action === "shortening_scheduled"
+        : daysChanged && isShortening;
+      let message = `${row?.label || "Retention"} updated to ${selectedDays} days`;
+      if (logModeChanged && !daysChanged) {
+        message = `Gateway log storage updated to ${selectedLogOption?.label || selectedLogMode}`;
+      } else if (isScheduled) {
+        const startsOn = formatUtcDate(saved?.effective_on) ?? deletionDate;
+        message = `${row?.label || "Retention"} will change to ${selectedDays} days on ${startsOn}`;
+      }
       enqueueSnackbar(message, { variant: "success" });
       onSaved?.();
       onClose();

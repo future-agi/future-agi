@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 
-import { render } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
@@ -168,5 +168,36 @@ describe("H15-C25-002 workspace directory sorting", () => {
     expect(mocks.gridProps.otherGridOption.selectionColumnDef.sortable).toBe(
       false,
     );
+  });
+
+  it("shows error state with retry on load failure", async () => {
+    mocks.get
+      .mockRejectedValueOnce({ response: { status: 500 } })
+      .mockResolvedValueOnce({ data: { results: [], count: 0 } });
+    renderPage();
+    const api = { setGridOption: vi.fn(), showLoadingOverlay: vi.fn() };
+    mocks.gridProps.onGridReady({ api });
+    const [, datasource] = api.setGridOption.mock.calls.find(
+      ([option]) => option === "serverSideDatasource",
+    );
+    const fail = vi.fn();
+
+    await act(async () => {
+      await datasource.getRows({
+        request: { startRow: 0, sortModel: [] },
+        api,
+        success: vi.fn(),
+        fail,
+      });
+    });
+
+    expect(fail).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /couldn't load workspaces/i,
+    );
+    expect(api.showLoadingOverlay).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 });

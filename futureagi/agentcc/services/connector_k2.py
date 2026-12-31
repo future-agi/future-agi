@@ -314,6 +314,12 @@ PILOT_GROUPS = {
     "google-analytics": "google",
     "google_tasks": "google",
     "google-tasks": "google",
+    "google-admin": "google",
+    "google-chat": "google",
+    "google-contacts": "google",
+    "google-forms": "google",
+    "gcp-gcs": "google",
+    "gcp-pubsub": "google",
     "microsoft_teams": "microsoft",
     "microsoft-teams": "microsoft",
     "microsoft_outlook": "microsoft",
@@ -328,6 +334,10 @@ PILOT_GROUPS = {
     "microsoft-entra": "microsoft",
     "microsoft_entra_id": "microsoft",
     "microsoft-entra-id": "microsoft",
+    "microsoft-onenote": "microsoft",
+    "microsoft-planner": "microsoft",
+    "microsoft-todo": "microsoft",
+    "azure-devops": "microsoft",
 }
 VENDOR_NAMES = {"google": "Google", "microsoft": "Microsoft"}
 PROVIDER_ID = "futureagi-rest"
@@ -390,10 +400,8 @@ def _client_sources(record):
 
 def admits_platform(entry) -> bool:
     """Whether a pilot server's provider record admits FutureAGI's platform
-    client. Google and declared pilots require ``platform`` in
-    ``clientSources``; Microsoft pilots require the Microsoft connect gate +
-    lifted platform client policy and must not declare an org-only
-    ``clientSources`` list."""
+    client: its ``clientSources`` names ``platform``, and for a Microsoft pilot
+    the Microsoft connect gate is open too."""
     if not pilot_provider(entry):
         return False
     record = connector_catalog.provider_record(entry)
