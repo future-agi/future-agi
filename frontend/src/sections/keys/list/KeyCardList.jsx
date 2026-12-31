@@ -52,7 +52,9 @@ export default function KeyCardList({ rows, onChanged }) {
               color="text.secondary"
               sx={{ display: "block", mt: 0.5 }}
             >
-              {`${accessText(row)} · ${workspaceText(row)}`}
+              {row.workspace === undefined
+                ? accessText(row)
+                : `${accessText(row)} · ${workspaceText(row)}`}
             </Typography>
             <Typography
               variant="s1"

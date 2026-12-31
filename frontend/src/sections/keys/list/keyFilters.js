@@ -26,8 +26,9 @@ export const isFiltered = (filters) =>
   Object.keys(NO_FILTERS).some((name) => Boolean(filters[name]?.trim()));
 
 /**
- * The list request. `created_by`, `status` and `workspace` are not served by
- * the key list API yet; the rest are its current parameters.
+ * The list request. `created_by`, `status` and `workspace` are sent only once
+ * the list offers them in `metadata.filter_options`, which is what shows their
+ * filters.
  */
 export const keyListParams = ({ filters, page, pageSize, sorting }) => ({
   search: filters.search.trim() || null,

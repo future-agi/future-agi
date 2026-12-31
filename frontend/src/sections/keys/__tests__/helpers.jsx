@@ -1,18 +1,18 @@
 import PropTypes from "prop-types";
 import axios from "src/utils/axios";
 import { fireEvent, render, screen } from "src/utils/test-utils";
-import KeysPage from "../KeysPage";
-import { createStubAdapter } from "../prototype/stubApi";
+import DevKeysView from "../view/dev-keys-view";
+import { createKeysApi } from "./keysApi";
 
-/** The page on the prototype's own API stub; returns the requests it made. */
-export async function renderPage({ state, props } = {}) {
-  const stub = createStubAdapter({ state, delay: 0 });
+/** The page on an in-memory key API; returns the requests it made. */
+export async function renderPage({ state, today = false } = {}) {
+  const stub = createKeysApi({ state, today });
   const requests = [];
   axios.defaults.adapter = (config) => {
     requests.push(config);
     return stub(config);
   };
-  render(<KeysPage {...props} />);
+  render(<DevKeysView />);
   if (!state)
     await screen.findByText("Checkout production", {}, { timeout: 10000 });
   return requests;

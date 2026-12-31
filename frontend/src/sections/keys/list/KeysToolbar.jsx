@@ -3,7 +3,7 @@ import { Box, Button, MenuItem, TextField } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import ListToolbar from "src/components/list-toolbar";
-import { isFiltered, KEY_STATUSES, NO_FILTERS } from "./keyFilters";
+import { isFiltered, NO_FILTERS } from "./keyFilters";
 
 function FilterSelect({
   label,
@@ -13,6 +13,7 @@ function FilterSelect({
   options,
   onChange,
 }) {
+  if (!options) return null;
   return (
     <TextField
       select
@@ -48,7 +49,8 @@ FilterSelect.propTypes = {
   /** Shown in the closed box, in place of `allLabel`, where space is short. */
   compactLabel: PropTypes.string,
   value: PropTypes.string.isRequired,
-  options: PropTypes.array.isRequired,
+  /** Left out when the list cannot be filtered this way: nothing shows. */
+  options: PropTypes.array,
   onChange: PropTypes.func.isRequired,
 };
 
@@ -56,6 +58,7 @@ export default function KeysToolbar({
   filters,
   onChange,
   creators,
+  statuses,
   workspaces,
   onCreate,
   compact = false,
@@ -100,7 +103,7 @@ export default function KeysToolbar({
           allLabel="All statuses"
           compactLabel={compact ? "Status" : undefined}
           value={filters.status}
-          options={KEY_STATUSES}
+          options={statuses}
           onChange={(status) => onChange({ status })}
         />
         <FilterSelect
@@ -143,8 +146,9 @@ const optionsType = PropTypes.arrayOf(
 KeysToolbar.propTypes = {
   filters: PropTypes.object.isRequired,
   onChange: PropTypes.func.isRequired,
-  creators: optionsType.isRequired,
-  workspaces: optionsType.isRequired,
+  creators: optionsType,
+  statuses: optionsType,
+  workspaces: optionsType,
   onCreate: PropTypes.func.isRequired,
   /** Shorter filter names, for a phone. */
   compact: PropTypes.bool,

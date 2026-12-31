@@ -1,6 +1,6 @@
 import { AxiosError } from "axios";
 import { endpoints } from "src/utils/axios";
-import { keyStatus, ORGANIZATION_KEYS } from "../keyFilters";
+import { KEY_STATUSES, keyStatus, ORGANIZATION_KEYS } from "../list/keyFilters";
 import {
   SAMPLE_PEOPLE,
   SAMPLE_WORKSPACES,
@@ -8,20 +8,11 @@ import {
   sampleKeys,
 } from "./sampleKeys";
 
-/** What `?state=` can ask for. */
-export const STATES = [
-  "loading",
-  "empty",
-  "no-results",
-  "error",
-  "create-error",
-  "copy-error",
-];
-
 const option = ({ id, name }) => ({ value: id, label: name });
 
 const FILTER_OPTIONS = {
   created_by: SAMPLE_PEOPLE.map(option),
+  status: KEY_STATUSES.map(({ value, label }) => ({ value, label })),
   workspace: [
     ...SAMPLE_WORKSPACES.map(option),
     { value: ORGANIZATION_KEYS, label: "Organization" },
@@ -45,16 +36,15 @@ const compareBy =
 
 const mask = (value) => `${value.slice(0, 4)}**********${value.slice(-4)}`;
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /**
- * The key endpoints, in memory, as an axios adapter: no request leaves the
- * page. Filters the real list API lacks are answered here as it would need to.
+ * The key endpoints, in memory, as an axios adapter. `state` is one of
+ * loading, empty, error and create-error. `today` answers as the API does now:
+ * no filter options, and no workspace on a key.
  */
-export function createStubAdapter({ state = null, delay = 250 } = {}) {
+export function createKeysApi({ state = null, today = false } = {}) {
   let keys = state === "empty" ? [] : sampleKeys();
   let made = 0;
-  // Fails once, so Retry can be seen to work; reloading brings it back.
+  // Fails once, so trying again works.
   let failList = state === "error";
   let failCreate = state === "create-error";
 
@@ -69,12 +59,13 @@ export function createStubAdapter({ state = null, delay = 250 } = {}) {
         total_pages: Math.ceil(found.length / size),
         page_number: page,
         page_size: size,
-        filter_options: FILTER_OPTIONS,
+        ...(!today && { filter_options: FILTER_OPTIONS }),
       },
       table: found
         .slice(page * size, (page + 1) * size)
-        .map(({ creator, ...key }) => ({
+        .map(({ creator, workspace, ...key }) => ({
           ...key,
+          ...(!today && { workspace }),
           created_by: creator?.name ?? null,
           is_expired: keyStatus(key) === "expired",
         })),
@@ -147,7 +138,6 @@ export function createStubAdapter({ state = null, delay = 250 } = {}) {
         ? JSON.parse(config.data)
         : config.data ?? {};
 
-    await wait(delay);
     switch (config.url) {
       case endpoints.keys.getKeys:
         if (state === "loading") return new Promise(() => {});
