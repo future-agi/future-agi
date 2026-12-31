@@ -29,7 +29,7 @@ import { GatewayGrid, GatewayPageFrame } from "../components/frame";
 import { formatMs } from "../logs/logStatus";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
-import { EMPTY } from "../utils/formatters";
+import { EMPTY, formatCount, formatPercent } from "../utils/formatters";
 import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import RequestLoggingOffBanner from "../components/RequestLoggingOffBanner";
@@ -46,7 +46,6 @@ const P95_LATENCY_FIELD = "p95_latency_ms";
 // off, so the page shows the error rate and latency instead.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const pct = (v) => (v == null ? EMPTY : `${Number(v).toFixed(1)}%`);
 const analyticsTab = (tab, range) =>
   `${paths.dashboard.gateway.analytics}/${tab}?${serializeAnalyticsQuery({ ...range, preset: "" })}`;
 
@@ -55,13 +54,13 @@ const METRICS = [
     key: "total_requests",
     label: "Requests",
     tab: "usage",
-    format: (v) => (v == null ? EMPTY : Number(v).toLocaleString()),
+    format: formatCount,
   },
   {
     key: "error_rate",
     label: "Error rate",
     tab: "errors",
-    format: pct,
+    format: formatPercent,
     measured: true,
   },
   {
@@ -169,7 +168,7 @@ const PROVIDER_COLUMNS = [
     minWidth: 188,
     flex: 0.8,
     valueGetter: measured("error_rate"),
-    valueFormatter: ({ value }) => pct(value),
+    valueFormatter: ({ value }) => formatPercent(value),
   },
 ];
 

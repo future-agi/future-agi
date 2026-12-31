@@ -40,6 +40,7 @@ from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
+from evaluations.engine.instance import resolve_pass_threshold
 from model_hub.constants import (
     EVAL_PLAYGROUND_CURL_CODE,
     EVAL_PLAYGROUND_JS_CODE,
@@ -148,6 +149,7 @@ from model_hub.services.composite_versions import (
     _truncate_utf16,
     _validate_child_matches_axis,
 )
+from model_hub.services.eval_criteria_prompt import sync_prompt_from_criteria
 from model_hub.services.eval_log_source_navigation import (
     MAX_SOURCE_PROJECTS,
     SourceNavigation,
@@ -199,6 +201,7 @@ from model_hub.utils.remote_address import (
     reads_full_addresses,
     shortened_config,
 )
+from model_hub.utils.scoring import determine_pass_fail
 from model_hub.utils.unsaved_eval_definition import (
     UNSAVED_DEFINITION_KEY,
     UnsavedDefinitionError,
@@ -4022,6 +4025,12 @@ _EXPORT_OUTPUT_TYPES = {
 _IMPORT_NAME_ATTEMPTS = 50
 
 
+def _is_choices_output(output_type, config) -> bool:
+    """Whether an evaluator answers with choices. Older rows name it in config only."""
+    output = str((config or {}).get("output") or "")
+    return (output_type or _EXPORT_OUTPUT_TYPES.get(output)) == "deterministic"
+
+
 def _export_messages(messages):
     if not isinstance(messages, list):
         return []
@@ -5000,7 +5009,21 @@ class EvalTemplateUpdateView(APIView):
                 # The request may leave the model out, so the stored one decides
                 # who checks the labels: a decision model does it itself, below.
                 if not is_decision_model(effective_model):
-                    label_error = choice_label_error(req.choice_scores)
+                    # A Choices evaluator never loses its choices: neither by
+                    # an empty choice_scores nor by turning into one without any.
+                    needs_choices = _is_choices_output(
+                        template.output_type_normalized, jev_config
+                    ) and (
+                        "choice_scores" in request.validated_data
+                        or not _is_choices_output(
+                            _original_field_values.get("output_type_normalized"),
+                            _original_field_values.get("config"),
+                        )
+                    )
+                    label_error = choice_label_error(
+                        template.choice_scores if needs_choices else req.choice_scores,
+                        required=needs_choices,
+                    )
                     if label_error:
                         return self._gm.bad_request(label_error)
                 jev_error = validate_jev_template_save(
@@ -5271,6 +5294,15 @@ class EvalTemplateVersionCreateView(APIView):
                     req.model or template.model or effective_config.get("model") or ""
                 )
                 effective_config["model"] = effective_model
+                if req.criteria:
+                    # The judge runs the config's prompt, the editor shows the
+                    # criteria: new criteria must reach both. A caller that
+                    # names its own rule_prompt keeps that one for the judge.
+                    sync_prompt_from_criteria(
+                        effective_config,
+                        supplied_snapshot.get("rule_prompt") or req.criteria,
+                        previous_criteria=template.criteria,
+                    )
                 jev_error = validate_jev_template_save(
                     effective_config,
                     model=effective_model,
@@ -5754,6 +5786,7 @@ class CompositeEvalCreateView(APIView):
             CompositeCreateRequest,
             CompositeCreateResponse,
         )
+        from model_hub.utils.composite_weight_checks import check_child_weights
         from model_hub.utils.eval_list import (
             derive_eval_type,
             infer_composite_eval_type,
@@ -5850,6 +5883,11 @@ class CompositeEvalCreateView(APIView):
                         req.child_template_ids, req.child_pinned_versions
                     )
                     or {}
+                )
+                # The raw map: the request model has turned booleans into numbers.
+                check_child_weights(
+                    request.validated_data.get("child_weights"),
+                    dict.fromkeys(req.child_template_ids, 1.0),
                 )
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
@@ -6094,6 +6132,7 @@ class CompositeEvalDetailView(APIView):
             CompositeDetailResponse,
             CompositeUpdateRequest,
         )
+        from model_hub.utils.composite_weight_checks import check_child_weights
         from model_hub.utils.eval_list import (
             derive_eval_type,
             infer_composite_eval_type,
@@ -6287,6 +6326,12 @@ class CompositeEvalDetailView(APIView):
                     )
                     parent_update_fields.append("eval_type")
                     try:
+                        # The raw map: the request model has turned booleans
+                        # into numbers.
+                        check_child_weights(
+                            request.validated_data.get("child_weights"),
+                            dict.fromkeys(req.child_template_ids, 1.0),
+                        )
                         resolved_pins = _resolve_child_pinned_versions(
                             req.child_template_ids, req.child_pinned_versions
                         )
@@ -6357,6 +6402,13 @@ class CompositeEvalDetailView(APIView):
                         .order_by("order")
                     )
                     try:
+                        check_child_weights(
+                            request.validated_data.get("child_weights"),
+                            {
+                                str(link.child_id): link.weight
+                                for link in existing_links
+                            },
+                        )
                         pinned_versions = _resolve_child_pinned_versions(
                             [str(link.child_id) for link in existing_links],
                             req.child_pinned_versions,
@@ -7392,6 +7444,22 @@ def _finite_usage_metric(value):
     return normalized if math.isfinite(normalized) else None
 
 
+def _eval_usage_pass_threshold(template) -> float | None:
+    """The threshold that turns this evaluator's scores into pass or fail.
+
+    None when its runs carry their own verdict: Pass/Fail and choice
+    evaluators, and composites (``aggregate_pass``).
+    """
+    if template.template_type == COMPOSITE:
+        return None
+    output_type = template.output_type_normalized or _EXPORT_OUTPUT_TYPES.get(
+        str((template.config or {}).get("output") or "")
+    )
+    if output_type != EvalTemplate.OutputTypeNormalized.PERCENTAGE:
+        return None
+    return resolve_pass_threshold(template)
+
+
 def _pending_eval_usage_payload(template_id, page, page_size):
     """Return the normal usage shape without publishing false zero totals."""
 
@@ -7589,6 +7657,9 @@ class EvalUsageStatsView(APIView):
     in the successful runs in the selected period.
     """
 
+    # A score evaluator returns no verdict of its own: its scores are judged
+    # by its current pass threshold.
+
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
@@ -7683,6 +7754,7 @@ class EvalUsageStatsView(APIView):
                 configured_project_ids = _eval_usage_configured_project_ids(
                     organization, workspace, template_id
                 )
+            pass_threshold = _eval_usage_pass_threshold(template)
             cache_identity = {
                 "organization_id": str(organization.id),
                 "workspace_id": str(workspace.id) if workspace else None,
@@ -7703,6 +7775,10 @@ class EvalUsageStatsView(APIView):
                 # and chart a bucket at the end; a new identity never serves
                 # them.
                 "range_end": EVAL_USAGE_RANGE_END,
+                # The pass and fail counts of a score evaluator depend on its
+                # threshold: a snapshot computed under another one, or before
+                # scores were judged, is never served.
+                "pass_threshold": pass_threshold,
                 # Which logs are listed depends on the projects the caller may
                 # read and, for older logs, on the projects running this eval:
                 # a snapshot computed for another scope is never served.
@@ -7772,6 +7848,7 @@ class EvalUsageStatsView(APIView):
                     bucket_minutes=bucket_minutes,
                     page=page,
                     page_size=page_size,
+                    pass_threshold=pass_threshold,
                 )
                 total_runs = usage_read.total_runs
                 runs_period = usage_read.runs_period
@@ -7870,7 +7947,9 @@ class EvalUsageStatsView(APIView):
                         if isinstance(output, dict):
                             is_composite = config.get("composite") is True
                             score = output.get("output")
+                            scored = None
                             if isinstance(score, int | float):
+                                scored = score
                                 buckets_scores[bucket_key].append(float(score))
                                 # Composite logs carry aggregate_pass
                                 if is_composite:
@@ -7891,12 +7970,24 @@ class EvalUsageStatsView(APIView):
                                     buckets_pass[bucket_key] += 1
                                 elif label in ("Failed", "Fail"):
                                     buckets_fail[bucket_key] += 1
+                                else:
+                                    scored = numeric
                             elif score in ("Passed", "Pass"):
                                 buckets_pass[bucket_key] += 1
                                 buckets_scores[bucket_key].append(1.0)
                             elif score in ("Failed", "Fail"):
                                 buckets_fail[bucket_key] += 1
                                 buckets_scores[bucket_key].append(0.0)
+
+                            if (
+                                pass_threshold is not None
+                                and isinstance(scored, int | float)
+                                and not isinstance(scored, bool)
+                            ):
+                                if determine_pass_fail(scored, pass_threshold):
+                                    buckets_pass[bucket_key] += 1
+                                else:
+                                    buckets_fail[bucket_key] += 1
 
                 # Zero-fill: generate all buckets in the range, rounded with
                 # the SAME function as the per-log keys so they line up.
@@ -8208,9 +8299,10 @@ class EvalUsageStatsView(APIView):
 
             # Usage is successful runs only.  Pass/fail is a verdict metric,
             # however, and must be derived from the successful outputs rather
-            # than defaulting to 100 whenever a run exists.  Numeric and
-            # unrecognised outputs are intentionally excluded from the
-            # denominator, matching the chart's pass/fail counters.
+            # than defaulting to 100 whenever a run exists.  The chart's
+            # pass/fail counters judge a score evaluator's numbers by its pass
+            # threshold; any other output without a verdict is in neither
+            # counter, so it is not in the denominator.
             pass_count = sum(int(point.get("pass_count") or 0) for point in chart_data)
             fail_count = sum(int(point.get("fail_count") or 0) for point in chart_data)
             verdict_count = pass_count + fail_count

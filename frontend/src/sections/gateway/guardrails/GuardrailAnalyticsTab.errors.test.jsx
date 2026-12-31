@@ -87,7 +87,7 @@ describe("Guardrails analytics: one set of numbers", () => {
 
   it("counts matched requests from the same series as the chart when the overview has none", async () => {
     renderPage(<GuardrailAnalyticsTab gatewayId="gw-1" />);
-    await screen.findByTestId("chart");
+    await screen.findByText("No matches in this window.");
     await screen.findByTestId("row-pii-detection");
     const strip = screen.getByRole("group", { name: "Last 7 days" });
     expect(cell(strip, "Matched").textContent).toMatch(/^Matched0/);

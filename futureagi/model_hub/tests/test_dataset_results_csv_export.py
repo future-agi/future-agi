@@ -73,7 +73,6 @@ def _seed_dataset(organization, workspace, user, rows_spec=None):
         for inp, exp, meta, ext_id in rows_spec
     ]
     DatasetVersionItem.no_workspace_objects.bulk_create(examples)
-    examples.sort(key=lambda item: str(item.example_id))
     return dataset, version, examples
 
 

@@ -173,7 +173,8 @@ export function normalizeKeyLimits(payload) {
 }
 
 // A key's live rate limits, budgets and resets, by the key's own ID (not its
-// gateway ID). { supported: false } from a server or gateway without the read.
+// gateway ID). { supported: false } from a server or gateway without the read,
+// { registered: false } for a key the gateway does not have yet.
 export function useApiKeyLimits(gatewayId, keyId, { enabled = true } = {}) {
   return useQuery({
     queryKey: [QUERY_KEY, "limits", gatewayId, keyId],
@@ -185,6 +186,8 @@ export function useApiKeyLimits(gatewayId, keyId, { enabled = true } = {}) {
         return normalizeKeyLimits(data?.result ?? data);
       } catch (error) {
         const status = error?.statusCode ?? error?.response?.status;
+        const code = error?.code ?? error?.response?.data?.code;
+        if (code === "gateway_key_id_missing") return { registered: false };
         if (status === 404 || status === 501) return { supported: false };
         throw error;
       }

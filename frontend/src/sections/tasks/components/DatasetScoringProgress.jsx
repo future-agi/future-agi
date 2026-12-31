@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import PropTypes from "prop-types";
 import {
+  Alert,
   Box,
   Button,
   Chip,
@@ -15,6 +16,7 @@ import axios from "src/utils/axios";
 import { enqueueSnackbar } from "src/components/snackbar";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import {
+  describeDatasetRunOutcome,
   evalTaskDatasetProgressUrl,
   evalTaskRunDatasetUrl,
   normalizeDatasetProgress,
@@ -43,6 +45,11 @@ const DatasetScoringProgress = ({
     normalizeDatasetProgress(initialProgress),
   );
   const [isRunning, setIsRunning] = useState(false);
+  const [runNotice, setRunNotice] = useState(null);
+
+  useEffect(() => {
+    setRunNotice(null);
+  }, [taskId]);
 
   useEffect(() => {
     if (initialProgress) {
@@ -70,6 +77,7 @@ const DatasetScoringProgress = ({
   const handleRunDataset = async (forceRescore = false) => {
     if (!taskId || isRunning) return;
     setIsRunning(true);
+    setRunNotice(null);
     try {
       const resp = await axios.post(evalTaskRunDatasetUrl(taskId), {
         force_rescore: forceRescore,
@@ -78,12 +86,9 @@ const DatasetScoringProgress = ({
       if (payload && typeof payload === "object") {
         setProgress(normalizeDatasetProgress(payload));
       }
-      enqueueSnackbar(
-        forceRescore
-          ? "Dataset re-scoring completed"
-          : "Dataset scoring run completed",
-        { variant: "success" },
-      );
+      const outcome = describeDatasetRunOutcome(payload, { forceRescore });
+      enqueueSnackbar(outcome.message, { variant: outcome.variant });
+      setRunNotice(outcome.variant === "success" ? null : outcome);
       onProgressUpdated?.();
     } catch (error) {
       enqueueSnackbar(
@@ -210,6 +215,16 @@ const DatasetScoringProgress = ({
           )}
         </Stack>
       </Stack>
+
+      {runNotice && (
+        <Alert
+          severity={runNotice.variant}
+          data-testid="dataset-scoring-run-notice"
+          sx={{ mt: 1, py: 0.25 }}
+        >
+          {runNotice.message}
+        </Alert>
+      )}
     </Box>
   );
 };

@@ -953,6 +953,9 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
       "Included on Developer: 14 days",
     );
+    expect(screen.getByTestId("data-retention-section")).not.toHaveTextContent(
+      /earlier plan/,
+    );
   });
 
   it("says a window the smaller plan does not offer cannot be kept", async () => {
@@ -1049,10 +1052,10 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(added).toHaveTextContent("Extended · $0.20/GB-mo");
     expect(added).not.toHaveTextContent("Included");
     expect(screen.getByTestId("retention-row-traces")).toHaveTextContent(
-      "180 daysIncluded",
+      "180 daysIncluded in your contract",
     );
     expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
-      "Included on Business: 180 days",
+      "Included in your contract: 180 days",
     );
   });
 
@@ -1082,7 +1085,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     );
     await screen.findByTestId("retention-row-gateway_logs");
     expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
-      "Included on Developer: 30 days",
+      "Included on Developer: 14 days · You keep 30 days from your earlier plan",
     );
     unmount();
 
@@ -1109,6 +1112,9 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     await screen.findByTestId("retention-row-gateway_logs");
     expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
       "Included on Developer: 14 days",
+    );
+    expect(screen.getByTestId("data-retention-section")).not.toHaveTextContent(
+      /earlier plan/,
     );
   });
 

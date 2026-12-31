@@ -518,6 +518,19 @@ class ProviderStatusItemSerializer(serializers.Serializer):
             "accepted or replaced, or when no key is saved."
         ),
     )
+    gateway_connected = serializers.BooleanField(
+        required=False,
+        help_text=(
+            "Whether a key for this provider is connected in AI Gateway. Runs "
+            "use it when no key is saved here; has_key and id describe only "
+            "the key saved here."
+        ),
+    )
+    key_source = serializers.ChoiceField(
+        choices=["settings", "gateway", "both", "none"],
+        required=False,
+        help_text="Where a key for this provider is saved.",
+    )
 
 
 class ProviderStatusResultSerializer(serializers.Serializer):

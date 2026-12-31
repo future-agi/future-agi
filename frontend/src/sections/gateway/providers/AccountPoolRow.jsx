@@ -16,9 +16,11 @@ import { extractQuotaWindows, formatAbsoluteReset } from "../utils/resetWindow";
 import { accountModelsLine, isFindingModels } from "./accountRefresh";
 import { limitResetFacts } from "./limitReset";
 import LimitResetLine from "./LimitResetLine";
+import { useLiveText } from "../utils/useLiveText";
 import QuotaWindowBar from "./QuotaWindowBar";
 import {
   accountCapFacts,
+  accountCountdowns,
   formatCooldown,
   upstreamRateFacts,
 } from "./quotaFacts";
@@ -110,6 +112,7 @@ const NUM_SX = { display: "block", fontVariantNumeric: "tabular-nums" };
 // windows, else the provider's per-minute limits, else the caps set here. The
 // caps are listed under the first two as well, since they hold beside them.
 function QuotaAndCacheCell({ account }) {
+  useLiveText(() => accountCountdowns(account));
   const quota = account.quota || {};
   const hitPct = Math.max(
     0,

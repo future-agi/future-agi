@@ -10,11 +10,13 @@ import Typography from "@mui/material/Typography";
 import Iconify from "src/components/iconify";
 import { GatewayStatusChip } from "../components/frame";
 import { extractQuotaWindows, formatAbsoluteReset } from "../utils/resetWindow";
+import { useLiveText } from "../utils/useLiveText";
 import { providerLabelFor } from "./hooks/useConnectedAccountModels";
 import LimitResetLine from "./LimitResetLine";
 import QuotaWindowBar from "./QuotaWindowBar";
 import {
   accountCapFacts,
+  accountCountdowns,
   formatCooldown,
   upstreamRateFacts,
 } from "./quotaFacts";
@@ -25,6 +27,7 @@ function planLabel(account) {
 }
 
 function AccountLimits({ account }) {
+  useLiveText(() => accountCountdowns(account));
   const quota = account.quota || {};
   const windows = extractQuotaWindows(quota);
   const facts = [...upstreamRateFacts(quota), ...accountCapFacts(account)];
