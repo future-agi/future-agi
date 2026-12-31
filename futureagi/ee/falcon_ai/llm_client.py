@@ -13,6 +13,7 @@ import structlog
 from agentic_eval.core.utils.reasoning_capabilities import (
     bedrock_claude_effort_for_model,
     claude_effort_for_model,
+    is_gpt_5_6_model,
     is_openai_reasoning_model,
     parse_reasoning_effort,
     resolve_reasoning_effort_for_model,
@@ -438,8 +439,14 @@ class FalconLLMClient:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
-        if self.reasoning_effort:
-            payload["reasoning_effort"] = self.reasoning_effort
+        managed_effort = resolve_reasoning_effort_for_model(
+            self.model,
+            self.reasoning_effort,
+            provider=self.provider,
+            for_gateway=True,
+        )
+        if managed_effort:
+            payload["reasoning_effort"] = managed_effort
         if tools:
             # Flatten $defs/$ref — Vertex/Gemini (a managed gateway target)
             # rejects JSON-Schema refs, mirroring _stream_openai. Without this
@@ -954,6 +961,10 @@ class FalconLLMClient:
         effective_effort = resolve_reasoning_effort_for_model(
             self.model, self.reasoning_effort, provider=self.provider
         )
+        # Azure/OpenAI Chat Completions rejects reasoning_effort != "none" when
+        # function tools are sent to gpt-5.6*; omit non-"none" effort in that case.
+        if tools and is_gpt_5_6_model(self.model) and effective_effort != "none":
+            effective_effort = None
         if effective_effort:
             payload["reasoning_effort"] = effective_effort
             if is_openai_reasoning_model(self.model):

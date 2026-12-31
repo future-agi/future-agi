@@ -11,6 +11,7 @@ from agentic_eval.core.utils.reasoning_capabilities import (
     bedrock_claude_effort_for_model,
     claude_effort_for_model,
     get_model_reasoning_capabilities,
+    resolve_reasoning_effort_for_model,
     validate_judge_model_params,
     validate_reasoning_effort,
 )
@@ -137,11 +138,47 @@ class TestModelReasoningCapabilities:
             ("o4-mini", "openai", True, ["low", "medium", "high"]),
             ("gpt-5", "openai", True, ["minimal", "low", "medium", "high"]),
             ("gpt-5-mini", "openai", True, ["minimal", "low", "medium", "high"]),
+            ("gpt-5-pro", "openai", True, ["high"]),
+            ("gpt-5-pro-2025-10-06", "openai", True, ["high"]),
             ("gpt-5.1", "openai", True, ["none", "low", "medium", "high"]),
             ("gpt-5.2", "openai", True, ["none", "low", "medium", "high", "xhigh"]),
+            ("gpt-5.2-pro", "openai", True, ["medium", "high", "xhigh"]),
+            ("gpt-5.2-pro-2025-12-11", "openai", True, ["medium", "high", "xhigh"]),
             ("gpt-5.4", "openai", True, ["none", "low", "medium", "high", "xhigh"]),
+            ("gpt-5.4-pro", "openai", True, ["medium", "high", "xhigh"]),
+            ("gpt-5.5-pro", "openai", True, ["medium", "high", "xhigh"]),
+            (
+                "gpt-5.6",
+                "openai",
+                True,
+                ["none", "low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-5.6-sol",
+                "openai",
+                True,
+                ["none", "low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-5.6-sol-pro",
+                "openai",
+                True,
+                ["medium", "high", "xhigh", "max"],
+            ),
             (
                 "gpt-6-astra",
+                "openai",
+                True,
+                ["low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-6.1-sol",
+                "openai",
+                True,
+                ["low", "medium", "high", "xhigh", "max"],
+            ),
+            (
+                "gpt-6-sol",
                 "openai",
                 True,
                 ["none", "low", "medium", "high", "xhigh", "max"],
@@ -177,11 +214,26 @@ class TestModelReasoningCapabilities:
             ("mistral/codestral-latest", "mistral", False, []),
             ("mistral/mistral-large-2407", "mistral", False, []),
             ("groq/openai/gpt-oss-120b", "groq", True, ["low", "medium", "high"]),
-            ("groq/qwen/qwen3-32b", "groq", True, ["none", "low", "medium", "high"]),
+            ("groq/qwen/qwen3-32b", "groq", True, ["none", "medium"]),
+            ("groq/qwen/qwen3.6-27b", "groq", True, ["none", "medium"]),
+            (
+                "groq/qwen/qwen3.8-27b",
+                "groq",
+                True,
+                ["none", "low", "medium", "high"],
+            ),
+            ("groq/qwen/qwen3-coder", "groq", False, []),
+            ("openrouter/qwen/qwen3-coder-480b-a35b-instruct", "openrouter", False, []),
+            ("qwen.qwen3-coder-480b-a35b-v1:0", "bedrock", False, []),
             ("groq/llama-3.3-70b-versatile", "groq", False, []),
             ("deepseek/deepseek-r1", "deepseek", False, []),
             ("xai/grok-3-mini", "xai", True, ["low", "high"]),
-            ("xai/grok-4.7", "xai", True, ["low", "medium", "high"]),
+            ("xai/grok-4.3", "xai", True, ["low", "medium", "high"]),
+            ("xai/grok-4.3-latest", "xai", True, ["low", "medium", "high"]),
+            ("xai/grok-4.5", "xai", True, ["low", "medium", "high"]),
+            ("xai/grok-4.6", "xai", True, ["low", "medium", "high"]),
+            ("xai/grok-4.7", "xai", True, ["low", "medium", "high", "xhigh"]),
+            ("xai/grok-4.20-non-reasoning", "xai", False, []),
             ("xai/grok-3", "xai", False, []),
             # Turing / Protect / Decision / Non-chat
             ("turing_large", "turing", False, []),
@@ -223,6 +275,58 @@ class TestModelReasoningCapabilities:
             == "max"
         )
 
+    def test_groq_qwen3_and_openai_pro_resolution(self):
+        # Direct Groq calls map non-"none" levels on qwen3-32b / qwen3.6-27b to "default"
+        assert (
+            resolve_reasoning_effort_for_model(
+                "groq/qwen/qwen3-32b", "high", provider="groq"
+            )
+            == "default"
+        )
+        assert (
+            resolve_reasoning_effort_for_model(
+                "qwen/qwen3.6-27b", "low", provider="groq"
+            )
+            == "default"
+        )
+        assert (
+            resolve_reasoning_effort_for_model(
+                "groq/qwen/qwen3-32b", "none", provider="groq"
+            )
+            == "none"
+        )
+        # Gateway calls keep canonical level so groq_thinking.go normalizes + sets reasoning_format
+        assert (
+            resolve_reasoning_effort_for_model(
+                "groq/qwen/qwen3-32b", "high", provider="groq", for_gateway=True
+            )
+            == "high"
+        )
+        # qwen3.8-27b keeps full levels on direct Groq calls
+        assert (
+            resolve_reasoning_effort_for_model(
+                "groq/qwen/qwen3.8-27b", "high", provider="groq"
+            )
+            == "high"
+        )
+        # Non-reasoning qwen3-coder* resolves to None
+        assert (
+            resolve_reasoning_effort_for_model(
+                "openrouter/qwen/qwen3-coder-480b-a35b-instruct", "high"
+            )
+            is None
+        )
+        # OpenAI strict level validation
+        assert resolve_reasoning_effort_for_model("gpt-6-astra", "none") is None
+        assert resolve_reasoning_effort_for_model("gpt-6.1-sol", "none") is None
+        assert resolve_reasoning_effort_for_model("gpt-6-astra", "max") == "max"
+        assert resolve_reasoning_effort_for_model("gpt-5.6", "max") == "max"
+        assert resolve_reasoning_effort_for_model("gpt-5-pro", "low") is None
+        assert resolve_reasoning_effort_for_model("gpt-5-pro", "high") == "high"
+        assert resolve_reasoning_effort_for_model("gpt-5.2-pro", "low") is None
+        assert resolve_reasoning_effort_for_model("gpt-5.2-pro", "medium") == "medium"
+        assert resolve_reasoning_effort_for_model("xai/grok-4.7", "xhigh") == "xhigh"
+
 
 class TestGetLLMParameters:
     def test_claude_opus_4_6_includes_max_level(self):
@@ -241,6 +345,49 @@ class TestGetLLMParameters:
     def test_non_reasoning_and_turing_omit_reasoning_section(self):
         assert "reasoning" not in get_llm_parameters("gpt-4o", provider="openai")
         assert "reasoning" not in get_llm_parameters("turing_large", provider="turing")
+        assert "reasoning" not in get_llm_parameters("protect", provider="protect")
+        assert "reasoning" not in get_llm_parameters("o1-mini", provider="openai")
+        assert "reasoning" not in get_llm_parameters("o1-preview", provider="openai")
+        assert "reasoning" not in get_llm_parameters("qwen3-coder", provider="groq")
+
+    @pytest.mark.parametrize(
+        "model",
+        [
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-5-20250929",
+            "claude-haiku-4-5",
+            "claude-opus-4-1",
+        ],
+    )
+    def test_litellm_supports_reasoning_fallback_preserves_legacy_claude_controls(
+        self, model
+    ):
+        params = get_llm_parameters(model, provider="anthropic")
+        assert "reasoning" in params
+        dropdown = params["reasoning"]["dropdowns"][0]
+        assert dropdown["label"] == "reasoning_effort"
+        assert dropdown["default"] == "medium"
+
+    @pytest.mark.parametrize(
+        "model,provider",
+        [
+            ("turing_large", "turing"),
+            ("protect", "protect"),
+            ("o1-mini", "openai"),
+            ("o1-preview", "openai"),
+            ("gpt-4o", "openai"),
+            ("whisper-1", "openai"),
+            ("openrouter/qwen/qwen3-coder", "openrouter"),
+        ],
+    )
+    def test_explicit_non_reasoning_exclusions_never_fall_back_to_litellm(
+        self, model, provider
+    ):
+        with patch(
+            "agentic_eval.core_evals.run_prompt.other_services.manager.litellm.supports_reasoning",
+            return_value=True,
+        ):
+            assert "reasoning" not in get_llm_parameters(model, provider=provider)
 
 
 class TestEvalRequestSchemasValidation:

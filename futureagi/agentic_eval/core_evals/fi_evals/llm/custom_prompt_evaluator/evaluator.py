@@ -228,19 +228,22 @@ class CustomPromptEvaluator(BaseEvaluator, LLM):
         self.knowledge_base_id = kwargs.get("knowledge_base_id", None)
         self.template_format = kwargs.get("template_format", "mustache")
         self._is_turing = ModelConfigs.is_turing(model) if model else False
+        self._is_protect = ModelConfigs.is_protect(model) if model else False
         # A binding's judge model params (run_config.model_params). Future
         # AGI's built-in judges run with their own fixed settings, so the
         # override applies to provider models only.
         raw_model_params = kwargs.get("model_params")
+        merged_raw_params: Any = raw_model_params
         if kwargs.get("reasoning_effort") is not None:
-            merged_raw_params = (
+            merged_dict = (
                 dict(raw_model_params) if isinstance(raw_model_params, dict) else {}
             )
-            merged_raw_params["reasoning_effort"] = kwargs["reasoning_effort"]
-        else:
-            merged_raw_params = raw_model_params
+            merged_dict["reasoning_effort"] = kwargs["reasoning_effort"]
+            merged_raw_params = merged_dict
         generation_params = (
-            {} if self._is_turing else judge_model_params(merged_raw_params)
+            {}
+            if (self._is_turing or self._is_protect)
+            else judge_model_params(merged_raw_params)
         )
 
         super().__init__(

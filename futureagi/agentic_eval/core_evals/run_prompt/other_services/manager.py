@@ -32,6 +32,7 @@ from model_hub.utils.custom_model_credentials import (
 )
 import structlog
 from functools import wraps
+import litellm
 
 logger = structlog.get_logger(__name__)
 
@@ -183,6 +184,7 @@ def get_llm_parameters(model_name: str, provider: str | None = None):
     try:
         from agentic_eval.core.utils.reasoning_capabilities import (
             get_model_reasoning_capabilities,
+            is_explicitly_non_reasoning_model,
         )
 
         supports_reasoning, reasoning_levels = get_model_reasoning_capabilities(
@@ -190,6 +192,19 @@ def get_llm_parameters(model_name: str, provider: str | None = None):
             provider=provider,
             mode="chat",
         )
+        if not (supports_reasoning and reasoning_levels):
+            if not is_explicitly_non_reasoning_model(
+                model_name, provider=provider, mode="chat"
+            ) and litellm.supports_reasoning(model_name):
+                supports_reasoning = True
+                reasoning_levels = [
+                    "none",
+                    "minimal",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                ]
         if supports_reasoning and reasoning_levels:
             default_level = (
                 "medium"

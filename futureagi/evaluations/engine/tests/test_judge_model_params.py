@@ -380,6 +380,96 @@ class TestEvaluatorReasoningEffortForwarding:
         )
         assert evaluator.reasoning_effort is None
 
+    @pytest.mark.parametrize("model", ["protect", "protect_flash"])
+    def test_protect_judge_ignores_model_params_and_reasoning_effort(self, model):
+        evaluator = _evaluator(
+            model=model,
+            api_key=None,
+            model_params={
+                "temperature": 0.7,
+                "max_tokens": 256,
+                "reasoning_effort": "high",
+            },
+            reasoning_effort="max",
+        )
+        assert evaluator._is_protect is True
+        assert evaluator.reasoning_effort is None
+        assert evaluator.temperature != 0.7
+        assert evaluator.max_tokens != 256
+
+    def test_gateway_call_strips_reasoning_effort_for_gpt_4o(self):
+        evaluator = _evaluator(
+            model="gpt-4o",
+            api_key=None,
+            model_params={"reasoning_effort": "high"},
+        )
+        kwargs = _gateway_call(evaluator)
+        assert "reasoning_effort" not in kwargs
+
+    def test_managed_route_strips_reasoning_effort_for_gpt_4o(self):
+        evaluator = _evaluator(
+            model="gpt-4o",
+            api_key=None,
+            reasoning_effort="high",
+        )
+        captured: dict = {}
+
+        def _fake_managed(payload):
+            captured.update(payload)
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+        with (
+            patch.object(evaluator, "_managed_route_active", return_value=True),
+            patch.object(
+                evaluator, "_managed_route_completion", side_effect=_fake_managed
+            ),
+            patch.object(evaluator, "_managed_route_content", return_value="ok"),
+        ):
+            evaluator.call_llm(prompt=PROMPT, provider="openai")
+
+        assert captured["model"] == "gpt-4o"
+        assert "reasoning_effort" not in captured
+
+    def test_prepare_completion_payload_uses_override_model_not_self_model_name(self):
+        evaluator = _evaluator(
+            model="claude-opus-4-6",
+            reasoning_effort="max",
+        )
+        payload = evaluator._prepare_completion_payload(
+            messages=PROMPT,
+            response_format=None,
+            model="gpt-4o",
+        )
+        assert payload["model"] == "gpt-4o"
+        assert "reasoning_effort" not in payload
+
+    def test_direct_litellm_groq_qwen3_32b_maps_effort_to_default_using_call_provider(
+        self,
+    ):
+        with patch.object(LLM, "_init_client"):
+            evaluator = CustomPromptEvaluator(
+                rule_prompt="Is {{input}} polite?",
+                model="qwen/qwen3-32b",
+                api_key="gsk-test",
+                provider=None,
+                model_params={"reasoning_effort": "high"},
+            )
+        with (
+            _quiet_accounting(evaluator),
+            patch("agentic_eval.core.llm.llm.check_litellm_payload_credentials"),
+            patch(
+                "agentic_eval.core.llm.llm.guarded_litellm_client",
+                side_effect=_no_client_kwargs,
+            ),
+            patch(
+                "agentic_eval.core.llm.llm.litellm.completion",
+                return_value=_response(),
+            ) as completion,
+        ):
+            evaluator.call_llm(prompt=PROMPT, provider="groq")
+        kwargs = completion.call_args.kwargs
+        assert kwargs["reasoning_effort"] == "default"
+
     @pytest.mark.parametrize(
         "model,effort",
         [
@@ -625,6 +715,158 @@ class TestAgentEvaluatorAndFalconReasoningEffort:
         assert "reasoning_effort" not in captured["json"]
         assert captured["json"]["max_tokens"] == 1024
         assert captured["json"]["temperature"] == 0.3
+
+    @pytest.mark.asyncio
+    async def test_falcon_managed_stream_strips_reasoning_effort_for_gpt_4o(self):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        captured: dict = {}
+
+        async def _fake_stream(payload):
+            captured.update(payload)
+            yield {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}
+
+        client = FalconLLMClient(
+            provider="openai", model="gpt-4o", reasoning_effort="high"
+        )
+        with patch(
+            "ee.licensing.managed_ai.stream_chat_completion", side_effect=_fake_stream
+        ):
+            _ = [c async for c in client._stream_managed(PROMPT)]
+        assert captured["model"] == "gpt-4o"
+        assert "reasoning_effort" not in captured
+
+    @pytest.mark.asyncio
+    async def test_falcon_openai_stream_gpt_5_6_max_without_tools_and_omitted_with_tools(
+        self,
+    ):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        captured_calls: list[dict] = []
+
+        class _FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            async def aiter_lines(self):
+                yield "data: [DONE]"
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return _FakeResp()
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeAsyncClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, json=None, headers=None):
+                captured_calls.append(json)
+                return _FakeStreamCtx()
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Lookup",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ]
+        client = FalconLLMClient(
+            provider="openai",
+            model="gpt-5.6-sol",
+            max_tokens=2048,
+            temperature=0.2,
+            reasoning_effort="max",
+            api_key="sk-test",
+            require_explicit_credentials=True,
+        )
+        with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
+            _ = [c async for c in client._stream_openai(PROMPT)]
+            _ = [c async for c in client._stream_openai(PROMPT, tools=tools)]
+
+        # Without tools: gpt-5.6 supports "max"
+        assert captured_calls[0]["reasoning_effort"] == "max"
+        assert captured_calls[0]["max_completion_tokens"] == 2048
+        assert "temperature" not in captured_calls[0]
+        # With function tools: non-"none" reasoning_effort omitted for gpt-5.6*
+        assert "reasoning_effort" not in captured_calls[1]
+        assert captured_calls[1]["tools"] == tools
+
+        # Explicit "none" is preserved with tools on gpt-5.6*
+        client_none = FalconLLMClient(
+            provider="openai",
+            model="gpt-5.6",
+            max_tokens=1024,
+            temperature=0.2,
+            reasoning_effort="none",
+            api_key="sk-test",
+            require_explicit_credentials=True,
+        )
+        with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
+            _ = [c async for c in client_none._stream_openai(PROMPT, tools=tools)]
+        assert captured_calls[2]["reasoning_effort"] == "none"
+
+    @pytest.mark.asyncio
+    async def test_falcon_openai_stream_groq_qwen3_32b_maps_effort_to_default(self):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        captured: dict = {}
+
+        class _FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            async def aiter_lines(self):
+                yield "data: [DONE]"
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return _FakeResp()
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeAsyncClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, json=None, headers=None):
+                captured["json"] = json
+                return _FakeStreamCtx()
+
+        client = FalconLLMClient(
+            provider="groq",
+            model="qwen/qwen3-32b",
+            max_tokens=1024,
+            temperature=0.2,
+            reasoning_effort="high",
+            api_key="gsk-test",
+            require_explicit_credentials=True,
+        )
+        with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
+            _ = [c async for c in client._stream_openai(PROMPT)]
+        assert captured["json"]["reasoning_effort"] == "default"
 
 
 @pytest.mark.django_db

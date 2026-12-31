@@ -2669,7 +2669,7 @@ class LLM:
             reasoning_effort
             if reasoning_effort is not None
             else resolve_reasoning_effort_for_model(
-                self.model_name,
+                _model,
                 getattr(self, "reasoning_effort", None),
                 provider=getattr(self, "provider", None),
             )
@@ -3581,8 +3581,14 @@ class LLM:
                     "temperature": self.temperature,
                     "max_tokens": self.max_tokens,
                 }
-                if getattr(self, "reasoning_effort", None):
-                    gateway_kwargs["reasoning_effort"] = self.reasoning_effort
+                gateway_reasoning_effort = resolve_reasoning_effort_for_model(
+                    self.model_name,
+                    getattr(self, "reasoning_effort", None),
+                    provider=provider or getattr(self, "provider", None),
+                    for_gateway=True,
+                )
+                if gateway_reasoning_effort:
+                    gateway_kwargs["reasoning_effort"] = gateway_reasoning_effort
                 if response_format:
                     gateway_kwargs["response_format"] = response_format
                 response = gateway.chat.completions.create(**gateway_kwargs)
@@ -3670,8 +3676,14 @@ class LLM:
                 "temperature": self.temperature,
                 "max_tokens": self.max_tokens,
             }
-            if getattr(self, "reasoning_effort", None):
-                managed_payload["reasoning_effort"] = self.reasoning_effort
+            managed_reasoning_effort = resolve_reasoning_effort_for_model(
+                self.model_name,
+                getattr(self, "reasoning_effort", None),
+                provider=provider or getattr(self, "provider", None),
+                for_gateway=True,
+            )
+            if managed_reasoning_effort:
+                managed_payload["reasoning_effort"] = managed_reasoning_effort
             if response_format:
                 managed_payload["response_format"] = response_format
             content = self._managed_route_content(
@@ -3720,7 +3732,7 @@ class LLM:
             reasoning_effort = resolve_reasoning_effort_for_model(
                 self.model_name,
                 getattr(self, "reasoning_effort", None),
-                provider=getattr(self, "provider", None),
+                provider=provider or getattr(self, "provider", None),
             )
             if reasoning_effort:
                 payload["reasoning_effort"] = reasoning_effort

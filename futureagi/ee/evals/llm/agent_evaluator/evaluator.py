@@ -1234,13 +1234,13 @@ class AgentEvaluator:
                 judge_model_params,
             )
 
+            merged_raw_params: dict[str, Any] | None = model_params
             if reasoning_effort is not None:
-                merged_raw_params = (
+                merged_dict: dict[str, Any] = (
                     dict(model_params) if isinstance(model_params, dict) else {}
                 )
-                merged_raw_params["reasoning_effort"] = reasoning_effort
-            else:
-                merged_raw_params = model_params
+                merged_dict["reasoning_effort"] = reasoning_effort
+                merged_raw_params = merged_dict
             self._model_params = judge_model_params(merged_raw_params)
         self.reasoning_effort: str | None = self._model_params.get("reasoning_effort")
 

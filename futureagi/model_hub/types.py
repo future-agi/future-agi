@@ -160,7 +160,7 @@ class EvalCreateRequest(BaseModel):
 
     @field_validator("reasoning_effort", mode="before")
     @classmethod
-    def _validate_reasoning_effort(cls, value: Any) -> str | None:
+    def _validate_reasoning_effort(cls, value: Any) -> ReasoningEffortLevel | None:
         return validate_reasoning_effort(value)
 
     @field_validator("model_params", mode="before")
@@ -268,7 +268,7 @@ class EvalUpdateRequest(BaseModel):
 
     @field_validator("reasoning_effort", mode="before")
     @classmethod
-    def _validate_reasoning_effort(cls, value: Any) -> str | None:
+    def _validate_reasoning_effort(cls, value: Any) -> ReasoningEffortLevel | None:
         return validate_reasoning_effort(value)
 
     @field_validator("model_params", mode="before")

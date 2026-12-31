@@ -32,6 +32,7 @@ from agentic_eval.core.embeddings.serving_client import (
     SERVING_UNAVAILABLE_MESSAGE,
     serving_available,
 )
+from agentic_eval.core.utils.reasoning_capabilities import ReasoningEffortLevel
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     CodeEvalUserScriptError,
@@ -4460,7 +4461,7 @@ def _merge_template_model_params(
 
 def _extract_detail_model_params(
     config: dict | None,
-) -> tuple[dict | None, str | None]:
+) -> tuple[dict | None, ReasoningEffortLevel | None]:
     """Extract template-level model_params and reasoning_effort for detail API."""
     from agentic_eval.core.utils.reasoning_capabilities import (
         parse_reasoning_effort,

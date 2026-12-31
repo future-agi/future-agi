@@ -36,6 +36,15 @@ REASONING_EFFORT_LEVELS: tuple[str, ...] = (
     "max",
 )
 REASONING_EFFORT_SET: frozenset[str] = frozenset(REASONING_EFFORT_LEVELS)
+_CANONICAL_REASONING_EFFORTS: dict[str, ReasoningEffortLevel] = {
+    "none": "none",
+    "minimal": "minimal",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
 
 JUDGE_MODEL_PARAM_KEYS: tuple[str, ...] = (
     "temperature",
@@ -94,7 +103,9 @@ _NON_CHAT_MODALITY_RE = re.compile(
 _OPENAI_O_SERIES_RE = re.compile(r"^(o1|o3|o4)(-(mini|pro))?(-\d{4}-\d{2}-\d{2})?$")
 _OPENAI_GPT5_RE = re.compile(r"^gpt-5(?:\.(\d+))?(?:-(.+))?$")
 _OPENAI_GPT6_RE = re.compile(r"^gpt-6(?:\.(\d+))?(?:-(.+))?$")
-_GROK_REASONING_RE = re.compile(r"^grok-4\.([7-9]|\d{2,})(?:[-.]|$)")
+_PRO_SUFFIX_RE = re.compile(r"(?:^|-)pro(?:-|$)")
+_GROK_4_STD_RE = re.compile(r"^grok-4\.[3-6](?:[-.]|$)")
+_GROK_4_XHIGH_RE = re.compile(r"^grok-4\.[7-9](?:[-.]|$)")
 
 _NON_CHAT_MODES = frozenset(
     {
@@ -112,7 +123,7 @@ _NON_CHAT_MODES = frozenset(
 )
 
 
-def parse_reasoning_effort(value: Any) -> str | None:
+def parse_reasoning_effort(value: Any) -> ReasoningEffortLevel | None:
     """Return a canonical lowercase reasoning_effort level, or None if invalid/unset.
 
     Non-raising parser intended for stored runtime configs (e.g. judge bindings)
@@ -120,13 +131,10 @@ def parse_reasoning_effort(value: Any) -> str | None:
     """
     if not isinstance(value, str):
         return None
-    cleaned = value.strip().lower()
-    if cleaned in REASONING_EFFORT_SET:
-        return cleaned
-    return None
+    return _CANONICAL_REASONING_EFFORTS.get(value.strip().lower())
 
 
-def validate_reasoning_effort(value: Any) -> str | None:
+def validate_reasoning_effort(value: Any) -> ReasoningEffortLevel | None:
     """Strictly validate an API reasoning_effort value.
 
     Accepts ``None`` (Auto / model default) or one of the canonical levels
@@ -139,13 +147,13 @@ def validate_reasoning_effort(value: Any) -> str | None:
             "reasoning_effort must be a string or null; allowed values: "
             + ", ".join(REASONING_EFFORT_LEVELS)
         )
-    cleaned = value.strip().lower()
-    if cleaned not in REASONING_EFFORT_SET:
+    canonical = _CANONICAL_REASONING_EFFORTS.get(value.strip().lower())
+    if canonical is None:
         raise ValueError(
             f"Invalid reasoning_effort {value!r}; allowed values: "
             + ", ".join(REASONING_EFFORT_LEVELS)
         )
-    return cleaned
+    return canonical
 
 
 def validate_judge_model_params(raw: Any) -> dict[str, Any] | None:
@@ -224,6 +232,7 @@ def _strip_model_prefixes(model_name: str) -> str:
         "meta.",
         "amazon.",
         "cohere.",
+        "qwen.",
     ):
         if lower.startswith(vendor_prefix):
             lower = lower[len(vendor_prefix) :]
@@ -358,6 +367,40 @@ def is_openai_reasoning_model(model_name: str | None) -> bool:
     return False
 
 
+def _is_pro_suffix(suffix: str) -> bool:
+    return bool(_PRO_SUFFIX_RE.search(suffix))
+
+
+def is_gpt_5_6_model(model_name: str | None) -> bool:
+    """Return True for OpenAI GPT-5.6 family models (gpt-5.6, gpt-5.6-sol, etc.)."""
+    if not isinstance(model_name, str) or not model_name.strip():
+        return False
+    base = _strip_model_prefixes(model_name)
+    return base == "gpt-5.6" or base.startswith("gpt-5.6-")
+
+
+def _is_non_reasoning_qwen3(base_model: str) -> bool:
+    """Return True for non-reasoning Qwen3 variants (e.g. qwen3-coder*, qwen3-*-instruct*)."""
+    if "qwen3" not in base_model:
+        return False
+    if "qwen3-coder" in base_model:
+        return True
+    return "-instruct" in base_model and "-thinking" not in base_model
+
+
+def _is_groq_provider(raw_lower: str, provider_lower: str) -> bool:
+    return provider_lower == "groq" or raw_lower.startswith("groq/")
+
+
+def _is_groq_qwen3_binary(raw_lower: str, base_model: str, provider_lower: str) -> bool:
+    """Return True for Groq Qwen3 models accepting only ``none``|``default`` (non-qwen3.8-27b)."""
+    if not _is_groq_provider(raw_lower, provider_lower):
+        return False
+    if "qwen3" not in base_model or _is_non_reasoning_qwen3(base_model):
+        return False
+    return not (base_model == "qwen3.8-27b" or base_model.startswith("qwen3.8-27b-"))
+
+
 def _openai_reasoning_levels(base_model: str) -> list[str] | None:
     """Return OpenAI effort levels, ``[]`` for known non-reasoning OpenAI, or None."""
     if (
@@ -372,8 +415,16 @@ def _openai_reasoning_levels(base_model: str) -> list[str] | None:
 
     m6 = _OPENAI_GPT6_RE.match(base_model)
     if m6:
+        minor_str = m6.group(1)
         suffix = m6.group(2) or ""
-        if suffix == "pro" or suffix.endswith("-pro"):
+        is_no_none_variant = (
+            _is_pro_suffix(suffix)
+            or (
+                minor_str is None and (suffix == "astra" or suffix.startswith("astra-"))
+            )
+            or (minor_str == "1" and (suffix == "sol" or suffix.startswith("sol-")))
+        )
+        if is_no_none_variant:
             return ["low", "medium", "high", "xhigh", "max"]
         return ["none", "low", "medium", "high", "xhigh", "max"]
 
@@ -381,21 +432,30 @@ def _openai_reasoning_levels(base_model: str) -> list[str] | None:
     if m5:
         minor_str = m5.group(1)
         suffix = m5.group(2) or ""
+        is_pro = _is_pro_suffix(suffix)
         if minor_str is None:
+            if is_pro:
+                # gpt-5-pro supports only "high"
+                return ["high"]
             # GPT-5 (5.0 family): supports minimal..high
             return ["minimal", "low", "medium", "high"]
         minor = int(minor_str)
         if minor == 1:
+            if is_pro:
+                return ["medium", "high"]
             if "codex-max" in suffix:
                 return ["minimal", "low", "medium", "high", "xhigh"]
             if "codex" in suffix or "chat" in suffix:
                 return ["minimal", "low", "medium", "high"]
             return ["none", "low", "medium", "high"]
-        # GPT-5.2+: supports xhigh; -pro cannot disable reasoning; codex/chat keep minimal
-        if suffix == "pro" or suffix.endswith("-pro"):
-            if minor == 2:
-                return ["minimal", "low", "medium", "high", "xhigh"]
-            return ["low", "medium", "high", "xhigh"]
+        if minor >= 6:
+            # GPT-5.6+: includes "max"; -pro drops "none"/"low"
+            if is_pro:
+                return ["medium", "high", "xhigh", "max"]
+            return ["none", "low", "medium", "high", "xhigh", "max"]
+        # GPT-5.2..5.5: -pro drops "none"/"minimal"/"low" (only medium/high/xhigh)
+        if is_pro:
+            return ["medium", "high", "xhigh"]
         if minor in (2, 3) and ("codex" in suffix or "chat" in suffix):
             return ["none", "minimal", "low", "medium", "high", "xhigh"]
         return ["none", "low", "medium", "high", "xhigh"]
@@ -424,27 +484,26 @@ def _litellm_model_cost_levels(model_name: str, base_model: str) -> list[str]:
         if info.get("supports_max_reasoning_effort") is True:
             levels.append("max")
         return levels
-    except Exception:
+    except (ImportError, AttributeError, TypeError, KeyError):
         return []
 
 
-def get_model_reasoning_capabilities(
+def is_explicitly_non_reasoning_model(
     model_name: str | None,
+    *,
     provider: str | None = None,
     mode: str | None = None,
-) -> tuple[bool, list[str]]:
-    """Return ``(supports_reasoning, reasoning_levels)`` for a model.
+) -> bool:
+    """Return True for models explicitly known not to accept reasoning_effort.
 
-    Always returns ``(False, [])`` for FutureAGI Turing/Protect/Jev/Decision
-    models, non-chat modalities (TTS/STT/image/embeddings), and non-reasoning
-    models. Mirrors ``agentcc-gateway`` provider rules for Claude, Gemini,
-    OpenAI, Mistral, Groq, and xAI.
+    Used by both ``get_model_reasoning_capabilities`` and ``get_llm_parameters``
+    to prevent built-in judges, non-chat modalities, and explicit non-reasoning
+    models from surfacing a reasoning picker via generic fallbacks.
     """
     if not isinstance(model_name, str) or not model_name.strip():
-        return False, []
-
+        return True
     if mode and mode.strip().lower() in _NON_CHAT_MODES:
-        return False, []
+        return True
 
     raw = model_name.strip()
     lower = raw.lower()
@@ -459,11 +518,60 @@ def get_model_reasoning_capabilities(
         or lower.startswith(("turing_", "protect", "jev-", "decision/"))
         or base.startswith(("turing_", "protect", "jev-"))
     ):
-        return False, []
+        return True
 
     # Non-chat modalities never expose reasoning_effort.
     if _NON_CHAT_MODALITY_RE.search(lower) or _NON_CHAT_MODALITY_RE.search(base):
+        return True
+
+    # OpenAI models that reject reasoning_effort.
+    if (
+        base == "o1-preview"
+        or base.startswith("o1-preview-")
+        or base == "o1-mini"
+        or base.startswith("o1-mini-")
+        or base.startswith(("gpt-4", "gpt-3.5", "gpt-3", "chatgpt-"))
+    ):
+        return True
+
+    # Non-reasoning Qwen3 variants (e.g. qwen3-coder*).
+    if _is_non_reasoning_qwen3(base):
+        return True
+
+    # Non-reasoning Grok variants.
+    if "grok" in base and "non-reasoning" in base:
+        return True
+
+    # Non-reasoning Mistral models.
+    if _MISTRAL_WITHOUT_REASONING.search(base):
+        return True
+
+    return False
+
+
+def get_model_reasoning_capabilities(
+    model_name: str | None,
+    provider: str | None = None,
+    mode: str | None = None,
+) -> tuple[bool, list[str]]:
+    """Return ``(supports_reasoning, reasoning_levels)`` for a model.
+
+    Always returns ``(False, [])`` for FutureAGI Turing/Protect/Jev/Decision
+    models, non-chat modalities (TTS/STT/image/embeddings), and non-reasoning
+    models. Mirrors ``agentcc-gateway`` provider rules for Claude, Gemini,
+    OpenAI, Mistral, Groq, and xAI.
+    """
+    if (
+        not isinstance(model_name, str)
+        or not model_name.strip()
+        or is_explicitly_non_reasoning_model(model_name, provider=provider, mode=mode)
+    ):
         return False, []
+
+    raw = model_name.strip()
+    lower = raw.lower()
+    provider_lower = (provider or "").strip().lower()
+    base = _strip_model_prefixes(raw)
 
     # 1. Claude (Anthropic / Bedrock / Vertex / OpenRouter)
     if "claude" in base:
@@ -488,6 +596,11 @@ def get_model_reasoning_capabilities(
     if "gpt-oss" in base:
         return True, ["low", "medium", "high"]
     if "qwen3" in base:
+        if _is_groq_qwen3_binary(lower, base, provider_lower):
+            # Groq Qwen3 (qwen3-32b / qwen3.6-27b) accepts only off/on ("none"/"default");
+            # expose canonical levels so API validators stay strict while direct Groq
+            # calls map non-"none" levels to "default" (mirroring groq_thinking.go).
+            return True, ["none", "medium"]
         return True, ["none", "low", "medium", "high"]
 
     # 6. Mistral / Magistral
@@ -507,8 +620,6 @@ def get_model_reasoning_capabilities(
             "mixtral",
         )
     ):
-        if _MISTRAL_WITHOUT_REASONING.search(base):
-            return False, []
         if _MISTRAL_WITH_REASONING.match(base):
             return True, ["none", "low", "medium", "high"]
         return False, []
@@ -517,7 +628,9 @@ def get_model_reasoning_capabilities(
     if provider_lower == "xai" or base.startswith("grok"):
         if base.startswith("grok-3-mini"):
             return True, ["low", "high"]
-        if _GROK_REASONING_RE.match(base):
+        if _GROK_4_XHIGH_RE.match(base):
+            return True, ["low", "medium", "high", "xhigh"]
+        if _GROK_4_STD_RE.match(base):
             return True, ["low", "medium", "high"]
         return False, []
 
@@ -531,19 +644,44 @@ def resolve_reasoning_effort_for_model(
     reasoning_effort: str | None,
     *,
     provider: str | None = None,
+    for_gateway: bool = False,
 ) -> str | None:
-    """Resolve ``reasoning_effort`` safely for direct (non-gateway) provider calls.
+    """Resolve ``reasoning_effort`` safely for direct or gateway provider calls.
 
     Returns ``None`` when the model does not support ``reasoning_effort`` (e.g.
-    ``gpt-4o``, ``o1-mini``, ``o1-preview``, ``turing_*``) or when the requested
-    effort level is outside the model's supported level set (e.g. ``max`` on
-    ``o3`` or ``gpt-5``), preventing upstream HTTP 400 errors after a model
-    switch. For Claude models, mirrors ``claude_effort_for_model`` by mapping
-    ``minimal`` to ``low``.
+    ``gpt-4o``, ``o1-mini``, ``o1-preview``, ``turing_*``, ``protect``,
+    ``qwen3-coder``) or when the requested effort level is outside the model's
+    supported level set (e.g. ``max`` on ``o3``, ``none`` on ``gpt-6-astra``,
+    ``low`` on ``gpt-5-pro``), preventing upstream HTTP 400 errors after a model
+    switch.
+
+    Provider normalizations:
+    - Claude: mirrors ``claude_effort_for_model`` by mapping ``minimal`` to ``low``.
+    - Groq Qwen3 (non-``qwen3.8-27b``): mirrors ``groq_thinking.go`` — on direct
+      Groq calls (``for_gateway=False``) maps any non-``none`` level to
+      ``"default"``; on gateway calls (``for_gateway=True``) forwards the
+      canonical level so ``agentcc-gateway`` normalizes it with
+      ``reasoning_format="parsed"``.
     """
     level = parse_reasoning_effort(reasoning_effort)
-    if not level:
+    if (
+        not level
+        or not isinstance(model_name, str)
+        or not model_name.strip()
+        or is_explicitly_non_reasoning_model(model_name, provider=provider, mode="chat")
+    ):
         return None
+
+    raw = model_name.strip()
+    lower = raw.lower()
+    provider_lower = (provider or "").strip().lower()
+    base = _strip_model_prefixes(raw)
+
+    if _is_groq_qwen3_binary(lower, base, provider_lower):
+        if level == "none":
+            return "none"
+        return level if for_gateway else "default"
+
     supports_reasoning, levels = get_model_reasoning_capabilities(
         model_name, provider=provider, mode="chat"
     )
