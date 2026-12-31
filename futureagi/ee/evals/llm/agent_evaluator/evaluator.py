@@ -839,6 +839,8 @@ def _custom_provider_url(provider: str, api_base: str) -> str:
         return f"{base}/openai"
     # The base already holds its version segment.
     return f"{base}/chat/completions"
+
+
 _SERVER_KEY_NAMES = {
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
