@@ -69,7 +69,6 @@ tools:
           type: string
           description: QuickBooks Realm/Company ID
       additionalProperties: false
-      required:
       x-origin: https://quickbooks.api.intuit.com
     response:
       maxBytes: 65536
@@ -211,7 +210,6 @@ tools:
           type: string
           description: YYYY-MM-DD
       additionalProperties: false
-      required:
       x-origin: https://quickbooks.api.intuit.com
     response:
       maxBytes: 65536
