@@ -572,11 +572,11 @@ describe("a run past the confirm size", () => {
         name: "Read all 20,000 sessions?",
       }),
     ).toBeInTheDocument();
-    expect(within(drawer).getByText(/about 1,000 credits/)).toBeInTheDocument();
+    expect(within(drawer).getByText(/about \$10\.00/)).toBeInTheDocument();
     // The design's words for the sample offered instead.
     expect(
       within(drawer).getByText(
-        /A random sample of 1,000 gives the same shares within a few points for about 50 credits\.$/,
+        /A random sample of 1,000 gives the same shares within a few points for about \$0\.50\.$/,
       ),
     ).toBeInTheDocument();
     // No inline confirm beside the drawer.
@@ -627,7 +627,7 @@ describe("a run past the confirm size", () => {
     const drawer = await screen.findByTestId("ask-confirm-drawer");
     expect(
       within(drawer).getByText(
-        /A random sample of 500 gives the same shares within a few points for about 25 credits\.$/,
+        /A random sample of 500 gives the same shares within a few points for about \$0\.25\.$/,
       ),
     ).toBeInTheDocument();
     fireEvent.click(
@@ -694,12 +694,12 @@ describe("a run the server counts past the confirm size at its start", () => {
     ).toBeInTheDocument();
     expect(
       within(drawer).getByText(
-        "Reads every one of the 6,000 sessions. That is about 300 credits.",
+        "Reads every one of the 6,000 sessions. That is about $3.00.",
       ),
     ).toBeInTheDocument();
     expect(
       within(drawer).getByText(
-        /A random sample of 1,000 gives the same shares within a few points for about 50 credits\.$/,
+        /A random sample of 1,000 gives the same shares within a few points for about \$0\.50\.$/,
       ),
     ).toBeInTheDocument();
     // Not the inline confirm Observe shows.
@@ -785,7 +785,7 @@ describe("a run the server counts past the confirm size at its start", () => {
     const onAsk = renderComposer({ hub: false, serverHolds: true });
     await askForEveryRow(false);
     expect(
-      await screen.findByText(/This reads 6,000 sessions: about 300 credits\./),
+      await screen.findByText(/This reads 6,000 sessions: about \$3\.00\./),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("ask-confirm-drawer")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
