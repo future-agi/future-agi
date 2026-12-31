@@ -134080,6 +134080,10 @@ export const simulateApiHarnessJobsListResponseCostOneOneByActionItemQuantityMin
 
 export const simulateApiHarnessJobsListResponseCostOneOneByActionItemRateCreditsMin = 0;
 
+export const simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryGibHoursMin = 0;
+
+export const simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryRateCreditsMin = 0;
+
 export const simulateApiHarnessJobsListResponseCostOneOneByActionItemCreditsMin = 0;
 
 export const simulateApiHarnessJobsListResponseCostOneOneNotInTotalItemCountMin = 0;
@@ -134586,6 +134590,18 @@ export const SimulateApiHarnessJobsListResponseItem = zod.object({
                   simulateApiHarnessJobsListResponseCostOneOneByActionItemRateCreditsMin,
                 )
                 .nullable(),
+              memory_gib_hours: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryGibHoursMin,
+                )
+                .nullish(),
+              memory_rate_credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsListResponseCostOneOneByActionItemMemoryRateCreditsMin,
+                )
+                .nullish(),
               credits: zod
                 .number()
                 .min(
@@ -136406,6 +136422,10 @@ export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemQuantityMin
 
 export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemRateCreditsMin = 0;
 
+export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryGibHoursMin = 0;
+
+export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryRateCreditsMin = 0;
+
 export const simulateApiHarnessJobsReadResponseCostOneOneByActionItemCreditsMin = 0;
 
 export const simulateApiHarnessJobsReadResponseCostOneOneNotInTotalItemCountMin = 0;
@@ -136912,6 +136932,18 @@ export const SimulateApiHarnessJobsReadResponse = zod.object({
                   simulateApiHarnessJobsReadResponseCostOneOneByActionItemRateCreditsMin,
                 )
                 .nullable(),
+              memory_gib_hours: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryGibHoursMin,
+                )
+                .nullish(),
+              memory_rate_credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsReadResponseCostOneOneByActionItemMemoryRateCreditsMin,
+                )
+                .nullish(),
               credits: zod
                 .number()
                 .min(
@@ -137066,6 +137098,10 @@ export const simulateApiHarnessJobsCancelResponseCostOneOneFinalCreditsMin = 0;
 export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemQuantityMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemRateCreditsMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryGibHoursMin = 0;
+
+export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryRateCreditsMin = 0;
 
 export const simulateApiHarnessJobsCancelResponseCostOneOneByActionItemCreditsMin = 0;
 
@@ -137573,6 +137609,18 @@ export const SimulateApiHarnessJobsCancelResponse = zod.object({
                   simulateApiHarnessJobsCancelResponseCostOneOneByActionItemRateCreditsMin,
                 )
                 .nullable(),
+              memory_gib_hours: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryGibHoursMin,
+                )
+                .nullish(),
+              memory_rate_credits: zod
+                .number()
+                .min(
+                  simulateApiHarnessJobsCancelResponseCostOneOneByActionItemMemoryRateCreditsMin,
+                )
+                .nullish(),
               credits: zod
                 .number()
                 .min(
@@ -146885,6 +146933,12 @@ export const SimulateApiRunGroupsRetrieveResponse = zod.object({
 export const simulateApiRunPolicyListResponseMaxRunCreditsOneMin = 0.01;
 export const simulateApiRunPolicyListResponseMaxRunCreditsOneMax = 2147483647;
 
+export const simulateApiRunPolicyListResponseBuildEstimateLowMin = 0;
+
+export const simulateApiRunPolicyListResponseBuildEstimateHighMin = 0;
+
+export const simulateApiRunPolicyListResponseBuildEstimateBasisBuildsMin = 0;
+
 export const SimulateApiRunPolicyListResponse = zod.object({
   max_run_credits: zod.union([
     zod
@@ -146901,6 +146955,21 @@ export const SimulateApiRunPolicyListResponse = zod.object({
     .describe(
       "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
     ),
+  build_estimate: zod
+    .object({
+      available: zod.boolean(),
+      reason: zod.enum(["no_history", "billing_off", "unavailable"]),
+      low: zod
+        .number()
+        .min(simulateApiRunPolicyListResponseBuildEstimateLowMin),
+      high: zod
+        .number()
+        .min(simulateApiRunPolicyListResponseBuildEstimateHighMin),
+      basis_builds: zod
+        .number()
+        .min(simulateApiRunPolicyListResponseBuildEstimateBasisBuildsMin),
+    })
+    .optional(),
 });
 
 /**
@@ -146925,6 +146994,12 @@ export const SimulateApiRunPolicyUpdateBody = zod.object({
 export const simulateApiRunPolicyUpdateResponseMaxRunCreditsOneMin = 0.01;
 export const simulateApiRunPolicyUpdateResponseMaxRunCreditsOneMax = 2147483647;
 
+export const simulateApiRunPolicyUpdateResponseBuildEstimateLowMin = 0;
+
+export const simulateApiRunPolicyUpdateResponseBuildEstimateHighMin = 0;
+
+export const simulateApiRunPolicyUpdateResponseBuildEstimateBasisBuildsMin = 0;
+
 export const SimulateApiRunPolicyUpdateResponse = zod.object({
   max_run_credits: zod.union([
     zod
@@ -146941,6 +147016,21 @@ export const SimulateApiRunPolicyUpdateResponse = zod.object({
     .describe(
       "The kinds of runs that the limit holds for: environment runs, and voice or text simulations outside an environment. A kind that is missing can start without a limit.",
     ),
+  build_estimate: zod
+    .object({
+      available: zod.boolean(),
+      reason: zod.enum(["no_history", "billing_off", "unavailable"]),
+      low: zod
+        .number()
+        .min(simulateApiRunPolicyUpdateResponseBuildEstimateLowMin),
+      high: zod
+        .number()
+        .min(simulateApiRunPolicyUpdateResponseBuildEstimateHighMin),
+      basis_builds: zod
+        .number()
+        .min(simulateApiRunPolicyUpdateResponseBuildEstimateBasisBuildsMin),
+    })
+    .optional(),
 });
 
 /**
