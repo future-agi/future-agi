@@ -221,12 +221,15 @@ func (s *pauseStore) ProcessPipelineHook(redis.ProcessPipelineHook) redis.Proces
 }
 
 // slowPauseRedis is a real connection to a Redis that is quick for the checks of requests
-// and answers a question for a tool call only after a second and a half. asked is how many
-// connections such a question came on.
-func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
+// and holds every question for a tool call until release is called. asked is how many
+// connections such a question came on, and held is how many are currently blocked.
+func slowPauseRedis(t *testing.T) (address string, asked, held *atomic.Int32, release func()) {
 	t.Helper()
 	backend := startTestRedis(t, nil)
-	asked = new(atomic.Int32)
+	asked, held = new(atomic.Int32), new(atomic.Int32)
+	gate := make(chan struct{})
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +254,9 @@ func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
 					counted = true
 					asked.Add(1)
 				}
-				time.Sleep(1500 * time.Millisecond)
+				held.Add(1)
+				<-gate
+				held.Add(-1)
 			}
 			if _, err := server.Write(buf[:n]); err != nil {
 				return
@@ -267,7 +272,7 @@ func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
 			go forward(client)
 		}
 	}()
-	return listener.Addr().String(), asked
+	return listener.Addr().String(), asked, held, release
 }
 
 // The questions for calls to own tools do not use the connections of the check that each
@@ -275,7 +280,7 @@ func slowPauseRedis(t *testing.T) (address string, asked *atomic.Int32) {
 func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.MCP.Enabled = true
-	address, asked := slowPauseRedis(t)
+	address, asked, held, release := slowPauseRedis(t)
 	cfg.Redis.QuotaURL = quotaURL(address, 0)
 	quota, err := newQuotaPlugin(cfg, nil)
 	if err != nil {
@@ -287,6 +292,7 @@ func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T)
 	}
 	var tools sync.WaitGroup
 	defer tools.Wait()
+	defer release()
 	call := func(i int) {
 		tools.Go(func() {
 			if refusal := deps.SpendPause(&mcp.CallContext{Principal: mcp.Principal{OrgID: fmt.Sprint("org-", i)}}); refusal != nil {
@@ -297,21 +303,25 @@ func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T)
 	// One question can take the whole line. The other calls come while the first question
 	// is held, so that they need a second one.
 	call(0)
-	waitFor(t, "the first question", 5*time.Second, func() bool { return asked.Load() >= 1 })
+	waitFor(t, "the first question", 5*time.Second, func() bool { return held.Load() >= 1 })
 	for i := range 40*runtime.GOMAXPROCS(0) - 1 { // go-redis opens 10 connections for each CPU
 		call(i + 1)
 	}
-	waitFor(t, "the second question", 5*time.Second, func() bool { return asked.Load() >= spendPauseAsks })
+	waitFor(t, "the second question", 5*time.Second, func() bool { return held.Load() >= spendPauseAsks })
+	// Model checks must succeed while every spend-pause connection stays blocked on the gate.
 	for i := range 5 {
-		began := time.Now()
 		result := quota.ProcessRequest(t.Context(), &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}})
-		if took := time.Since(began); result.Error != nil || took > time.Second/2 {
-			t.Errorf("model call %d: %v after %v", i, result.Error, took)
+		if result.Error != nil {
+			t.Errorf("model call %d: %v", i, result.Error)
 		}
+	}
+	if n := held.Load(); n != spendPauseAsks {
+		t.Errorf("held questions = %d, want %d", n, spendPauseAsks)
 	}
 	if n := asked.Load(); n != spendPauseAsks {
 		t.Errorf("the questions came on %d connections, want %d", n, spendPauseAsks)
 	}
+	release()
 }
 
 func TestMCPSpendPauseRefusesUnpaidInvoiceWithPaymentMessage(t *testing.T) {
