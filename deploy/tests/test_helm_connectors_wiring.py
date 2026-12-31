@@ -1,4 +1,4 @@
-"""Helm tests for the conditional Connectors and MCP one-click wiring."""
+"""Helm tests for conditional Connectors and MCP one-click wiring."""
 
 from __future__ import annotations
 
@@ -14,10 +14,10 @@ CHART = ROOT / "deploy" / "helm" / "futureagi"
 PEPPER = "render-only-test-pepper-never-applied-00"
 
 
-def _render(*args: str) -> list[dict]:
+def _helm(*args: str) -> subprocess.CompletedProcess[str]:
     if not shutil.which("helm"):
         pytest.skip("helm binary not installed")
-    proc = subprocess.run(
+    return subprocess.run(
         [
             "helm",
             "template",
@@ -31,17 +31,22 @@ def _render(*args: str) -> list[dict]:
             f"secrets.apiSecretPepper={PEPPER}",
             *args,
         ],
-        check=True,
         capture_output=True,
         text=True,
         timeout=60,
     )
+
+
+def _render(*args: str) -> list[dict]:
+    proc = _helm(*args)
+    assert proc.returncode == 0, proc.stderr
     return [doc for doc in yaml.safe_load_all(proc.stdout) if doc]
 
 
 def _deployment(docs: list[dict], name: str) -> dict:
     return next(
-        doc for doc in docs
+        doc
+        for doc in docs
         if doc.get("kind") == "Deployment" and doc["metadata"]["name"] == name
     )
 
@@ -61,15 +66,31 @@ def test_connectors_disabled_is_absent_and_keeps_runtime_security_defaults():
     assert "AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL" not in rendered
     assert "AGENTCC_CONNECTORS_RUNTIME_URL" not in rendered
     assert "AGENTCC_MCP_K2_RUNTIME_URL" not in rendered
+    assert "AGENTCC_MCP_STATE_KEYS" not in rendered
 
 
-def test_connectors_enabled_wires_gateway_backend_and_runtime():
-    docs = _render("--set", "agentccConnectors.enabled=true")
+def test_connectors_enabled_wires_gateway_mcp_and_backend_runtime():
+    docs = _render(
+        "--set",
+        "agentccConnectors.enabled=true",
+        "--set",
+        "agentccConnectors.mcpFeatures.appRegistrationEnabled=true",
+        "--set",
+        "agentccConnectors.mcpFeatures.dcrOneClickEnabled=true",
+    )
     gateway = _deployment(docs, "futureagi-agentcc-gateway")
     backend = _deployment(docs, "futureagi-backend")
+    runtime = _deployment(docs, "futureagi-agentcc-connectors")
     genv = _env(gateway["spec"]["template"]["spec"]["containers"][0])
     benv = _env(backend["spec"]["template"]["spec"]["containers"][0])
 
+    assert genv["AGENTCC_MCP_STATE_KEYS"]["valueFrom"]["secretKeyRef"] == {
+        "name": "futureagi-secrets",
+        "key": "AGENTCC_MCP_STATE_KEYS",
+    }
+    assert genv["AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED"]["value"] == "true"
+    assert genv["AGENTCC_MCP_CLIENT_OAUTH_ENABLED"]["value"] == "true"
+    assert genv["AGENTCC_MCP_K2_APPS_ENABLED"]["value"] == "true"
     assert genv["AGENTCC_CONNECTORS_RUNTIME_ADDR"]["value"] == (
         "futureagi-agentcc-connectors.futureagi.svc:8090"
     )
@@ -93,9 +114,25 @@ def test_connectors_enabled_wires_gateway_backend_and_runtime():
     assert benv["AGENTCC_MCP_DCR_ONE_CLICK_ENABLED"]["value"] == "true"
     assert benv["AGENTCC_MANAGED_VENDOR_ENABLED"]["value"] == "false"
     assert benv["AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS"]["value"] == "false"
+    assert runtime["spec"]["template"]["spec"]["containers"][0]["startupProbe"][
+        "failureThreshold"
+    ] == 24
 
 
-def test_connector_extra_env_and_oauth_secret_override_wiring():
+def test_dcr_is_gated_by_app_registration():
+    docs = _render(
+        "--set",
+        "agentccConnectors.enabled=true",
+        "--set",
+        "agentccConnectors.mcpFeatures.dcrOneClickEnabled=true",
+    )
+    backend = _deployment(docs, "futureagi-backend")
+    benv = _env(backend["spec"]["template"]["spec"]["containers"][0])
+    assert benv["AGENTCC_MCP_APP_REGISTRATION_ENABLED"]["value"] == "false"
+    assert benv["AGENTCC_MCP_DCR_ONE_CLICK_ENABLED"]["value"] == "false"
+
+
+def test_connector_extra_env_and_oauth_secret_use_private_init_copy():
     docs = _render(
         "--set",
         "agentccConnectors.enabled=true",
@@ -126,13 +163,48 @@ def test_connector_extra_env_and_oauth_secret_override_wiring():
         "/run/futureagi-connectors/oauth-clients.json"
     )
     pod = backend["spec"]["template"]["spec"]
+    init = next(c for c in pod["initContainers"] if c["name"] == "connector-oauth-clients")
+    assert init["command"] == ["/bin/sh", "-ec"]
+    assert "cp -L" in init["args"][0]
+    assert "chmod 0600" in init["args"][0]
+    assert {"name": "connector-oauth-source", "mountPath": "/var/run/futureagi-connector-oauth-source", "readOnly": True} in init["volumeMounts"]
+    assert {"name": "connector-oauth-clients", "mountPath": "/run/futureagi-connectors"} in init["volumeMounts"]
     assert {
         "name": "connector-oauth-clients",
         "mountPath": "/run/futureagi-connectors",
         "readOnly": True,
     } in pod["containers"][0]["volumeMounts"]
-    volume = next(
-        item for item in pod["volumes"] if item["name"] == "connector-oauth-clients"
-    )
-    assert volume["secret"]["secretName"] == "connector-oauth"
-    assert volume["secret"]["items"] == [{"key": "clients.json", "path": "oauth-clients.json"}]
+    source = next(item for item in pod["volumes"] if item["name"] == "connector-oauth-source")
+    assert source["secret"]["secretName"] == "connector-oauth"
+    assert source["secret"]["items"] == [{"key": "clients.json", "path": "oauth-clients.json"}]
+    output = next(item for item in pod["volumes"] if item["name"] == "connector-oauth-clients")
+    assert output["emptyDir"] == {"medium": "Memory", "sizeLimit": "1Mi"}
+
+
+def test_oauth_secret_is_ignored_when_connectors_are_disabled():
+    docs = _render("--set-string", "agentccConnectors.oauthClients.existingSecret=connector-oauth")
+    backend = _deployment(docs, "futureagi-backend")
+    pod = backend["spec"]["template"]["spec"]
+    assert "initContainers" in pod
+    assert not any(c["name"] == "connector-oauth-clients" for c in pod["initContainers"])
+    assert not any("connector-oauth" in str(v) for v in pod.get("volumes", []))
+    assert "AGENTCC_CONNECTOR_CLIENTS_FILE" not in yaml.safe_dump_all(docs)
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (
+            ("--set", "agentccConnectors.enabled=true", "--set-string", "agentccConnectors.runtime.url=http://bad.example"),
+            "runtime.url must use https://",
+        ),
+        (
+            ("--set", "agentccConnectors.enabled=true", "--set", "agentccConnectors.allowInsecureRuntimeURL=false"),
+            "allowInsecureRuntimeURL must be true",
+        ),
+    ],
+)
+def test_invalid_runtime_configuration_fails_closed(args: tuple[str, ...], message: str):
+    proc = _helm(*args)
+    assert proc.returncode != 0
+    assert message in proc.stderr

@@ -1698,7 +1698,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.email.existingSecretKey` | `"MAILGUN_API_KEY"` | Key of the Mailgun API key in `existingSecret`. |
 | `config.extraEnv` | `{}` | Extra environment variables for the backend, workers and bootstrap job, as `NAME: value`. Every supported key: https://docs.futureagi.com/docs/self-hosting/configuration/reference (rows marked H). |
 | `config.extraEnvFrom` | `[]` | Extra `envFrom` sources for the backend, workers and bootstrap job, e.g. `[{secretRef: {name: my-env}}]`. |
-| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
+| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless agentccWebhookSecret is set) and GATEWAY_POOL_MASTER_KEY (unless gatewayPoolMasterKey is set). When agentccConnectors.enabled is true it must also contain AGENTCC_MCP_STATE_KEYS (at least 32 bytes). Empty: generated. Required with Argo CD, which cannot lookup the generated Secret. |
 | `secrets.llm.existingSecret` | `""` | Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below. |
 | `secrets.llm.openaiApiKey` | `""` | [OPENAI_API_KEY] server-wide key for built-in evals and the gateway. Workspaces can also add their own in the UI. |
 | `secrets.llm.anthropicApiKey` | `""` | [ANTHROPIC_API_KEY] |
@@ -2048,15 +2048,14 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccConnectors.replicas` | `2` | Replicas of the stateless connector runtime. |
 | `agentccConnectors.preStopSleepSeconds` | `10` | Seconds each runtime pod sleeps before stopping. |
 | `agentccConnectors.terminationGracePeriodSeconds` | `40` | Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain. |
-| `agentccConnectors.allowInsecureRuntimeURL` | `true` | Explicitly allow the chart's private HTTP runtime URL. Set false only when runtime.url points at an HTTPS endpoint. |
-| `agentccConnectors.runtime.scheme` | `"http"` | Runtime URL scheme. The bundled runtime listens on HTTP; use https only with an HTTPS front end. |
-| `agentccConnectors.runtime.url` | `""` | Optional complete runtime base URL. Empty uses the in-cluster agentcc-connectors Service. |
-| `agentccConnectors.oauthClients.existingSecret` | `""` | Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. |
+| `agentccConnectors.allowInsecureRuntimeURL` | `true` | Allow the default private HTTP ClusterIP runtime URL. Set false only when runtime.url points at an HTTPS endpoint. |
+| `agentccConnectors.runtime.url` | `""` | An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service. |
+| `agentccConnectors.oauthClients.existingSecret` | `""` | Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend copies it into a private in-memory file; restart the backend after rotating this Secret. |
 | `agentccConnectors.oauthClients.key` | `"oauth-clients.json"` | Key in oauthClients.existingSecret containing the JSON document. |
-| `agentccConnectors.mcpFeatures.appRegistrationEnabled` | `true` | [AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. |
-| `agentccConnectors.mcpFeatures.dcrOneClickEnabled` | `true` | [AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. |
-| `agentccConnectors.mcpFeatures.managedVendorEnabled` | `false` | [AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials. Off by default outside this explicit connector profile. |
-| `agentccConnectors.mcpFeatures.managedVendorBridgeStandardKeys` | `false` | [AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Bridge standard provider keys into managed vendor connectors. |
+| `agentccConnectors.mcpFeatures.appRegistrationEnabled` | `false` | [AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. Off by default. |
+| `agentccConnectors.mcpFeatures.dcrOneClickEnabled` | `false` | [AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. Effective only when appRegistrationEnabled is true. |
+| `agentccConnectors.mcpFeatures.managedVendorEnabled` | `false` | [AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials. Either this or managedVendorBridgeStandardKeys enables managed vendor resolution. |
+| `agentccConnectors.mcpFeatures.managedVendorBridgeStandardKeys` | `false` | [AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Also fall back to standard provider key variables (for example PERPLEXITY_API_KEY) for managed connectors. It is independently opt-in. |
 | `agentccConnectors.resources` | see values.yaml | Resources of each connector runtime pod. |
 | `agentccConnectors.podAnnotations` | `{}` | Pod annotations. |
 | `agentccConnectors.podLabels` | `{}` | Extra pod labels. |
