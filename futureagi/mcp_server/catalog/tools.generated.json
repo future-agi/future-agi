@@ -26793,6 +26793,11 @@
             "minLength": 1,
             "description": "Exact skill name, for example refund-policy. Find it with list_skills."
           },
+          "include_content": {
+            "type": "boolean",
+            "default": false,
+            "description": "Has no effect here. File texts come from read_skill_file."
+          },
           "file_offset": {
             "type": "integer",
             "default": 0,
@@ -26827,6 +26832,7 @@
             "label",
             "version",
             "name",
+            "include_content",
             "file_offset",
             "file_limit"
           ],
@@ -26877,6 +26883,13 @@
             "default": 0,
             "minimum": 0,
             "description": "Characters to skip. 0 for the first part, then next_offset of the last answer."
+          },
+          "max_bytes": {
+            "type": "integer",
+            "default": 32768,
+            "minimum": 1,
+            "maximum": 49152,
+            "description": "Leave it out. A part holds at most 24,000 bytes here, whatever is sent."
           }
         },
         "additionalProperties": false,
@@ -26902,7 +26915,8 @@
           ],
           "query": [
             "path",
-            "offset"
+            "offset",
+            "max_bytes"
           ],
           "body": []
         }
@@ -26939,6 +26953,11 @@
             "type": "integer",
             "minimum": 0,
             "description": "release_revision from list_skills, or 0 for a new skill. Required to move a protected label."
+          },
+          "evidence_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID of a finished test run of exactly these files in the app. No tool returns it; leave it out unless the user gives it."
           },
           "files": {
             "type": "array",
@@ -27048,6 +27067,7 @@
           "body": [
             "expected_digest",
             "expected_release_revision",
+            "evidence_run_id",
             "files",
             "note",
             "labels",
@@ -27114,6 +27134,11 @@
             "minLength": 1,
             "description": "digest of the target version from list_skill_versions. The move stops if it is another one."
           },
+          "evidence_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID of a finished test run of the target version in the app. No tool returns it; leave it out unless the user gives it."
+          },
           "version": {
             "type": "integer",
             "minimum": 1,
@@ -27124,6 +27149,11 @@
             "default": "",
             "maxLength": 500,
             "description": "Reason for the move, up to 500 characters."
+          },
+          "require_note_without_evidence": {
+            "type": "boolean",
+            "default": false,
+            "description": "true refuses the move when there is no note and no test run of the version."
           }
         },
         "additionalProperties": false,
@@ -27152,8 +27182,10 @@
             "expected_release_revision",
             "expected_version",
             "expected_digest",
+            "evidence_run_id",
             "version",
-            "note"
+            "note",
+            "require_note_without_evidence"
           ]
         }
       },
@@ -28130,8 +28162,7 @@
         },
         "additionalProperties": false,
         "required": [
-          "skill_id",
-          "tags"
+          "skill_id"
         ]
       },
       "annotations": {

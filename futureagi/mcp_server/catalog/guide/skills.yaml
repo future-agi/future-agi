@@ -36,13 +36,13 @@ get_skill:
     per answer; while next_file_offset is not null, call again with file_offset set
     to it and the returned version.
   keywords: [manifest, folder contents, reference, scripts, skill md, edit file, production]
-  drop: [include_content]
   params:
     name: Exact skill name, for example refund-policy. Find it with list_skills.
     label: Label to open, for example production. latest gives the newest version. Not together with version.
     version: Version number, for example 7. Not together with label.
     file_offset: Files to skip. next_file_offset of the last answer, with the same name and its version.
     file_limit: Files per answer, 1 to 25. Default 25.
+    include_content: Has no effect here. File texts come from read_skill_file.
 
 read_skill_file:
   title: Read a skill file
@@ -53,12 +53,12 @@ read_skill_file:
     long file comes in parts of 24,000 bytes: while eof is false, call again with
     offset set to next_offset and join the texts.
   keywords: [load skill, open, markdown, follow a skill, contents]
-  drop: [max_bytes]
   params:
     skill_id: "UUID: id in list_skills, or skill_id in get_skill."
     number: Version number, for example 7. Not the UUID of the version.
     path: File path inside the skill, for example SKILL.md or references/limits.md.
     offset: Characters to skip. 0 for the first part, then next_offset of the last answer.
+    max_bytes: Leave it out. A part holds at most 24,000 bytes here, whatever is sent.
 
 publish_skill:
   title: Publish a skill version
@@ -70,7 +70,7 @@ publish_skill:
     without writing. Agents that load a label keep the old version until the label moves
     here. A published version cannot be edited.
   keywords: [upload, save, push, release, share, update a skill]
-  drop: [evidence_run_id, files.sha256]
+  drop: [files.sha256]
   params:
     files: 'Every file of the skill, as text: [{"path":"SKILL.md","content":"---\nname: refund-policy\ndescription: Use when a customer asks for a refund. Gives limits and steps.\n---\n# Steps"},{"path":"references/limits.md","content":"..."}].'
     files.path: Path inside the skill. SKILL.md is required, in the top folder.
@@ -84,6 +84,7 @@ publish_skill:
     expected_head_digest: digest of that version from list_skill_versions, or null for a new skill. Send it with expected_head_version.
     expected_release_revision: release_revision from list_skills, or 0 for a new skill. Required to move a protected label.
     expected_digest: candidate_digest from a dry run. Publishing stops if the files are not the ones that were checked.
+    evidence_run_id: ID of a finished test run of exactly these files in the app. No tool returns it; leave it out unless the user gives it.
 
 set_skill_label:
   title: Move a skill label
@@ -96,7 +97,6 @@ set_skill_label:
     default) needs a workspace admin. To take a label away use
     replace_skill_version_labels.
   keywords: [promote, roll back, go live, deploy, switch version]
-  drop: [evidence_run_id, require_note_without_evidence]
   params:
     skill_id: "UUID: id in list_skills."
     label: Label name, for example production. Lowercase letters, digits and hyphens. latest cannot be set.
@@ -105,6 +105,8 @@ set_skill_label:
     expected_release_revision: release_revision from list_skills. Required for a protected label. An old value is refused with release_conflict.
     expected_digest: digest of the target version from list_skill_versions. The move stops if it is another one.
     note: Reason for the move, up to 500 characters.
+    evidence_run_id: ID of a finished test run of the target version in the app. No tool returns it; leave it out unless the user gives it.
+    require_note_without_evidence: true refuses the move when there is no note and no test run of the version.
 
 replace_skill_version_labels:
   title: Set the labels of a version
@@ -131,7 +133,6 @@ update_skill_tags:
     not in the new list is removed, so read the current tags with list_skills first.
     Tags are what people filter list_skills by.
   keywords: [categorize, organize, topic, retag]
-  require: [tags]
   params:
     skill_id: "UUID: id in list_skills."
     tags: 'The full new list, for example ["support","billing"]. Lowercase letters, digits, dot, underscore and hyphen; up to 40 characters each. [] removes all.'
