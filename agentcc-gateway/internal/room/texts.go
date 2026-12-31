@@ -214,7 +214,8 @@ func (r *Texts) fits(w *textStep, begun map[string]bool, due []*textStep) bool {
 
 // ordinary reports whether the step leaves enough for two texts to be picked, and as much
 // for others as its caller then holds in such steps. Two, because one that was picked can
-// keep its memory for long after it has arrived.
+// keep its memory for long after it has arrived. When two are picked, it still leaves
+// enough for one.
 func (r *Texts) ordinary(w *textStep) bool {
 	own, keep := r.held[w.text.caller]+w.n, 2*r.usual
 	for _, p := range r.picked {
@@ -225,7 +226,7 @@ func (r *Texts) ordinary(w *textStep) bool {
 			own -= p.held
 		}
 	}
-	return own <= r.free()-w.n-max(keep, 0)
+	return own <= r.free()-w.n-max(keep, r.usual)
 }
 
 // canPick reports whether all that t can still need is free. A caller that holds other
