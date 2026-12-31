@@ -158,6 +158,12 @@ def _tag_spellings(tags: Iterable[str]) -> list[str]:
     return sorted(found)
 
 
+def has_any_tag(tags: Iterable[str] | None, wanted: Iterable[str]) -> bool:
+    """``with_any_tag`` for tags already read from the database."""
+    carried = {tag.lower() for tag in tags or [] if tag}
+    return not carried.isdisjoint(_tag_spellings(wanted))
+
+
 def count_eval_categories(tag_lists: Iterable[list[str] | None]) -> dict[str, int]:
     """How many evaluators each category has, given every evaluator's tags.
 

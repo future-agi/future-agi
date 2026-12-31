@@ -90,18 +90,25 @@ AGENT_KIND_CHAT = "chat"
 
 # A template is relevant to a kind of agent when it carries one of these
 # tags, matched case-insensitively on trimmed strings, the way the product's
-# own eval list matches them. `Agents` is in both sets on purpose. The keys are
-# the categories the evaluator pages save (EVAL_CATEGORY_TAGS in
-# model_hub/utils/eval_list.py); CONVERSATION is spelled like its tag.
+# own eval list matches them. `Agents` is in both sets on purpose. The keys in
+# capitals are the categories the evaluator pages save (EVAL_CATEGORY_TAGS in
+# model_hub/utils/eval_list.py).
 _RELEVANT_TAGS_VOICE = (
     "Conversation",
     "Voice",
     "Audio",
     "Agents",
+    "CONVERSATION",
     "VOICE_AUDIO",
     "AGENTS_TOOLS",
 )
-_RELEVANT_TAGS_CHAT = ("Conversation", "Chatbot behaviors", "Agents", "AGENTS_TOOLS")
+_RELEVANT_TAGS_CHAT = (
+    "Conversation",
+    "Chatbot behaviors",
+    "Agents",
+    "CONVERSATION",
+    "AGENTS_TOOLS",
+)
 _RELEVANT_TAGS = {
     AGENT_KIND_VOICE: frozenset(tag.lower() for tag in _RELEVANT_TAGS_VOICE),
     AGENT_KIND_CHAT: frozenset(tag.lower() for tag in _RELEVANT_TAGS_CHAT),

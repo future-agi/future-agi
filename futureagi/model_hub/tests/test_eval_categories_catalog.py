@@ -19,10 +19,12 @@ from model_hub.management.commands.seed_system_evals import (
 )
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.tests.recorded_experiments import make_dataset
 from model_hub.utils.eval_list import (
     EVAL_CATEGORY_TAGS,
     _tag_spellings,
     count_eval_categories,
+    has_any_tag,
     with_any_tag,
 )
 from simulate.services import harness_evals
@@ -192,6 +194,39 @@ def test_with_any_tag_finds_every_spelling_of_a_category(make_eval, organization
     everything = {"built_in", "created", "security", "adversarial", "picked"}
     assert names("SECURITY_RED_TEAMING") == everything
     assert names("SECURITY_RED_TEAMING", "SAFETY") == {*everything, "other"}
+    assert names("RED_TEAMING") == {"built_in", "created"}
+
+
+def test_has_any_tag_reads_tags_as_the_query_does():
+    assert has_any_tag(["Red Teaming"], ["SECURITY_RED_TEAMING"])
+    assert has_any_tag(["red_teaming", "refunds"], ["RED_TEAMING"])
+    assert not has_any_tag(["Security"], ["RED_TEAMING"])
+    assert not has_any_tag(None, ["RED_TEAMING"])
+
+
+@pytest.mark.django_db
+def test_the_evaluation_drawer_filters_by_category(
+    make_eval, auth_client, organization, workspace, user
+):
+    """The drawer's Use Cases buttons send `use_cases` to get_evals_list."""
+    dataset = make_dataset(organization, workspace, user, rows=())
+    for name, tag in (
+        ("built_in", "Red Teaming"),
+        ("created", "red_teaming"),
+        ("security", "Security"),
+        ("other", "Safety"),
+    ):
+        make_eval(name, [tag])
+
+    def names(*use_cases: str) -> set[str]:
+        response = auth_client.get(
+            f"/model-hub/develops/{dataset.id}/get_evals_list/",
+            {"eval_categories": "user_built", "use_cases": use_cases},
+        )
+        assert response.status_code == 200, response.content
+        return {item["name"] for item in response.json()["result"]["evals"]}
+
+    assert names("SECURITY_RED_TEAMING") == {"built_in", "created", "security"}
     assert names("RED_TEAMING") == {"built_in", "created"}
 
 

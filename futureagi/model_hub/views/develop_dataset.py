@@ -8851,6 +8851,8 @@ class GetEvalsListView(APIView):
                     "eval_recommendations", ["Deterministic Evals"]
                 )
             if use_cases:
+                from model_hub.utils.eval_list import has_any_tag
+
                 all_items = []
                 for use_case in use_cases:
                     all_items.extend(USE_CASE_MAPPING.get(use_case, []))
@@ -8860,10 +8862,7 @@ class GetEvalsListView(APIView):
                 for eval_item in all_evals:
                     if eval_item.get("name") in eval_filters:
                         filtered_evals.append(eval_item)
-                    elif any(
-                        use_case in eval_item.get("eval_template_tags", [])
-                        for use_case in use_cases
-                    ):
+                    elif has_any_tag(eval_item.get("eval_template_tags"), use_cases):
                         filtered_evals.append(eval_item)
                 all_evals = filtered_evals
 
