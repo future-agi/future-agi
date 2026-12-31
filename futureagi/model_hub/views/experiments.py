@@ -1,4 +1,5 @@
 # views.py
+import ast
 import contextlib
 import copy
 import hashlib
@@ -1208,6 +1209,27 @@ class _ExperimentDetailSerializer(ExperimentDetailV2Serializer):
                 for key in ("model_config", "model_params", "configuration"):
                     prompt[key] = _without_literal_credentials(prompt.get(key))
         return prompts
+
+    def get_inline_prompt_configs(self, obj):
+        prompts = super().get_inline_prompt_configs(obj)
+        if self._for_agent():
+            for prompt in prompts:
+                for key in ("model_params", "configuration"):
+                    if prompt.get(key):
+                        prompt[key] = _without_literal_credentials(prompt[key])
+        return prompts
+
+    def get_user_eval_metrics(self, obj):
+        evaluators = super().get_user_eval_metrics(obj)
+        if self._for_agent():
+            for evaluator in evaluators:
+                settings = evaluator["config"]
+                if isinstance(settings, dict) and settings.get("config"):
+                    evaluator["config"] = {
+                        **settings,
+                        "config": _without_literal_credentials(settings["config"]),
+                    }
+        return evaluators
 
     def get_http_configs(self, obj):
         sources = super().get_http_configs(obj)
@@ -2907,6 +2929,7 @@ class ExperimentStatsView(APIView):
             # Initialize response structure
             column_config = []
             table_data = []
+            averages: defaultdict[str, dict[str, Any]] = defaultdict(dict)
 
             # Get IDs of deleted eval templates to exclude their columns
             # Only hide evaluations when template is deleted (delete_column=True was used)
@@ -3020,6 +3043,10 @@ class ExperimentStatsView(APIView):
                         avg_score = calculate_column_average(column.id)
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
+                            averages[row_data["dataset_id"]][name] = {
+                                **avg_score,
+                                "column": column,
+                            }
                         else:
                             row_data[name] = (
                                 float(avg_score) if avg_score is not None else 0
@@ -3205,6 +3232,10 @@ class ExperimentStatsView(APIView):
                         avg_score = calculate_column_average(column.id)
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
+                            averages[row_data["dataset_id"]][name] = {
+                                **avg_score,
+                                "column": column,
+                            }
                         else:
                             row_data[name] = (
                                 float(avg_score) if avg_score is not None else 0
@@ -3278,6 +3309,11 @@ class ExperimentStatsView(APIView):
                     if not isWinnerChosen:
                         isWinnerChosen = True if row["rank"] else False
 
+            if getattr(request, "mcp_response", False):
+                _explain_averages(
+                    table_data, column_config, averages, experiment.dataset
+                )
+
             return self._gm.success_response(
                 {
                     "column_config": column_config,
@@ -3311,8 +3347,9 @@ def _explain_averages(table_data, column_config, averages, snapshot_dataset):
 
     A failed or unfinished row is in no average, so a variant that failed on the
     hard rows can look best. A Choices evaluator without numbers averages to its
-    share of finished rows, always 100: that is no score. This table names a
-    variant's ID ``dataset_id``, which no dataset tool accepts.
+    share of finished rows, always 100: that is no score. Its cells, and those of a
+    composite evaluator, can still hold one, and then that is the average. This
+    table names a variant's ID ``dataset_id``, which no dataset tool accepts.
     """
     rows = Row.objects.filter(dataset=snapshot_dataset, deleted=False).count()
     words = {
@@ -3323,6 +3360,20 @@ def _explain_averages(table_data, column_config, averages, snapshot_dataset):
     for variant in table_data:
         variant_id = variant.pop("dataset_id")
         scored = averages.get(variant_id, {})
+        for name, average in list(scored.items()):
+            if average.get("average") is not None and (
+                name not in words or average.get("is_numeric_eval")
+            ):
+                continue
+            scores = _saved_scores(average["column"], plain=name not in words)
+            if scores:
+                variant[name] = round(100 * sum(scores) / len(scores), 2)
+                scored[name] = {"valid_rows": len(scores)}
+                continue
+            variant[name] = None
+            if average.get("total_rows") and not average.get("valid_rows"):
+                # Finished rows without a score: 0 would read as "no result yet".
+                del scored[name]
         variant.update(
             variant_id=variant_id,
             rows=rows,
@@ -3330,9 +3381,30 @@ def _explain_averages(table_data, column_config, averages, snapshot_dataset):
                 name: average.get("valid_rows", 0) for name, average in scored.items()
             },
         )
-        for name in words & set(scored):
-            if not scored[name].get("is_numeric_eval"):
-                variant[name] = None
+
+
+def _saved_scores(column, *, plain):
+    """The scores from 0 to 1 that an evaluator saved in its finished cells.
+
+    A label with a score is stored as the text of {"score": 0.75, "choice": "good"}.
+    ``plain``: a cell that is only a number is a score too. For a Choices evaluator
+    it is a label.
+    """
+    scores = []
+    for value in column.cell_set.filter(
+        deleted=False, row__deleted=False, status=CellStatus.PASS.value
+    ).values_list("value", flat=True):
+        try:
+            value = ast.literal_eval(value)
+        except (ValueError, SyntaxError, TypeError):
+            continue
+        if isinstance(value, dict):
+            value = value.get("score")
+        elif not plain:
+            continue
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            scores.append(value)
+    return scores
 
 
 class ExperimentStatsV2View(APIView):
@@ -3490,7 +3562,10 @@ class ExperimentStatsV2View(APIView):
 
                     try:
                         avg_score = calculate_column_average(column.id)
-                        averages[row_data["dataset_id"]][name] = avg_score
+                        averages[row_data["dataset_id"]][name] = {
+                            **avg_score,
+                            "column": column,
+                        }
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
                         else:
@@ -3670,7 +3745,10 @@ class ExperimentStatsV2View(APIView):
 
                     try:
                         avg_score = calculate_column_average(column.id)
-                        averages[row_data["dataset_id"]][name] = avg_score
+                        averages[row_data["dataset_id"]][name] = {
+                            **avg_score,
+                            "column": column,
+                        }
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
                         else:

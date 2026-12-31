@@ -130,11 +130,12 @@ get_experiment_results:
   title: Compare experiment results
   description: >
     Compare the variants of one experiment, to see which prompt or model did best. table_data has one
-    entry per variant: the average score of every evaluator from 0 to 100, tokens, and
-    average_response_time in milliseconds. reverse_output true in column_config means that lower is
-    better. Only scored_rows are in an average, and 0 with no scored rows means no result yet. It has
-    no cost figure, and rank stays empty until somebody ranks the variants in the app. For single
-    rows use get_dataset.
+    entry per variant: the average score of every evaluator, tokens, and average_response_time in
+    milliseconds. Scores are 0 to 100, but choices that are numbers, such as 1 to 5, can keep their
+    own scale. reverse_output true in column_config means that lower is better. Only scored_rows are
+    in an average; 0 of them means no result yet, and an evaluator missing there has no average: read
+    its rows with get_dataset. There is no cost, and rank is empty until somebody ranks the
+    variants in the app.
   keywords: [winner, which model won, a/b result, best prompt, leaderboard, average score, comparison]
   params:
     experiment_id: 'ID from list_experiments.'

@@ -80,6 +80,7 @@ def _evaluator(organization, workspace, **config):
         owner="user",
         organization=organization,
         workspace=workspace,
+        choices=config.get("choices"),
         config={
             "eval_type_id": "IsJson",
             "required_keys": ["text"],
@@ -442,6 +443,51 @@ def test_a_recipe_without_credentials_is_shown_as_stored():
 # Averages
 
 
+def test_an_agent_reads_no_literal_credential_of_an_older_experiment(
+    call, dataset, evaluator, prompt, auth_client
+):
+    """Its prompts are only inline. The settings of an evaluator can hold a header."""
+    experiment_id = _saved(auth_client, dataset, evaluator, _variants(prompt)[0])
+    experiment = ExperimentsTable.objects.get(id=experiment_id)
+    metric = experiment.user_eval_template_ids.get()
+    mapping = metric.config.get("mapping")
+    metric.config = {
+        **metric.config,
+        "config": {
+            "url": "https://check.example/run",
+            "headers": {"Authorization": "Bearer plain-1"},
+        },
+    }
+    metric.save(update_fields=["config"])
+    shown = call("get_experiment", experiment_id=experiment_id)
+    assert "plain-1" not in json.dumps(shown, default=str)
+    settings = shown["user_eval_metrics"][0]["config"]
+    assert settings["config"]["url"] == "https://check.example/run"
+    assert settings["mapping"] == mapping
+
+    older = ExperimentsTable.objects.create(
+        name="older",
+        dataset=dataset,
+        user=experiment.user,
+        prompt_config=[
+            {
+                "name": "short",
+                "messages": [{"role": "user", "content": "Hi"}],
+                "model": ["gpt-4o"],
+                "configuration": {},
+                "model_params": {"gpt-4o": {"api_key": "plain-1", "temperature": 0.2}},
+            }
+        ],
+    )
+    shown = call("get_experiment", experiment_id=str(older.id))
+    assert "plain-1" not in json.dumps(shown, default=str)
+    assert "0.2" in json.dumps(shown["inline_prompt_configs"])
+    # The app and REST callers send these settings back, so they get them whole.
+    for experiment_id in (experiment.id, older.id):
+        app = auth_client.get(f"/model-hub/experiments/v2/{experiment_id}/").json()
+        assert "plain-1" in json.dumps(app["result"])
+
+
 def _score(experiment, variant_name, values, metric_index=0):
     """Give the variant's evaluator column one cell per row; None is a failed one."""
     variant = ExperimentDatasetTable.objects.get(
@@ -515,6 +561,103 @@ def test_an_evaluator_that_answers_in_words_has_no_average_for_an_agent(
     )
     assert row["Correctness"] is None
     assert row["scored_rows"] == {"Correctness": 3}
+
+
+def _first_variant(call, dataset, prompt, evaluator, values):
+    created = call("create_experiment", **_body(dataset, evaluator, _variants(prompt)))
+    experiment = ExperimentsTable.objects.get(id=created["experiment_id"])
+    _score(experiment, "v3-gpt-4o", values)
+    return experiment
+
+
+def _v3(table):
+    return next(row for row in table if row["experiment_dataset_name"] == "v3-gpt-4o")
+
+
+LABELS = {"1": 0, "2": 0.25, "3": 0.5, "4": 0.75, "5": 1}
+WORDS = {"good": 1, "partly": 0.5, "bad": 0}
+SCALE = {"output": "choices", "choices": list(LABELS)}
+
+
+@pytest.mark.parametrize(
+    ("config", "values", "average", "scored"),
+    [
+        # A label with a score: the runner saves both.
+        (
+            {**SCALE, "choice_scores": LABELS},
+            ["{'score': 0.75, 'choice': '4'}"] * 4,
+            75.0,
+            {"Correctness": 4},
+        ),
+        (
+            {"output": "choices", "choices": list(WORDS), "choice_scores": WORDS},
+            [
+                "{'score': 1.0, 'choice': 'good'}",
+                "{'score': 0.0, 'choice': 'bad'}",
+                "{'score': 0.5, 'choice': 'partly'}",
+                None,
+            ],
+            50.0,
+            {"Correctness": 3},
+        ),
+        # A composite evaluator names no output; a row without a score has a text.
+        ({"output": None}, ["0.8000", "0.6000", "No child ran.", None], 70.0, 2),
+        ({"output": None}, ["No child ran."] * 4, None, {}),
+        # Numbers without scores keep their own scale, as the tool text says.
+        (SCALE, ["['4']", "['5']", "['4']", "['5']"], 4.5, {"Correctness": 4}),
+        # A number that is only a label is no score.
+        (SCALE, ["4", "5", "4", "5"], None, {}),
+    ],
+    ids=["numbers", "words", "composite", "no-score", "own-scale", "plain-label"],
+)
+def test_an_agent_gets_the_average_of_the_saved_scores(
+    call,
+    dataset,
+    prompt,
+    user,
+    organization,
+    workspace,
+    config,
+    values,
+    average,
+    scored,
+):
+    evaluator = _evaluator(organization, workspace, **config)
+    experiment = _first_variant(call, dataset, prompt, evaluator, values)
+    row = _v3(
+        _stats(experiment, user, organization, workspace, agent=True)["table_data"]
+    )
+    assert row["Correctness"] == average
+    if isinstance(scored, int):
+        scored = {"Correctness": scored}
+    assert row["scored_rows"] == scored
+
+
+def test_an_experiment_from_before_snapshots_is_explained_too(
+    call, dataset, prompt, user, organization, workspace
+):
+    evaluator = _evaluator(
+        organization, workspace, output="choices", choices=["Billing", "Refund"]
+    )
+    experiment = _first_variant(
+        call, dataset, prompt, evaluator, ["Billing", "Refund", "Billing", None]
+    )
+    experiment.experiments_datasets.set(
+        ExperimentDatasetTable.objects.filter(experiment=experiment)
+    )
+    ExperimentsTable.objects.filter(id=experiment.id).update(snapshot_dataset=None)
+
+    row = _v3(
+        _stats(experiment, user, organization, workspace, agent=True)["table_data"]
+    )
+    assert row["Correctness"] is None
+    assert row["scored_rows"] == {"Correctness": 3}
+    assert row["variant_id"] and "dataset_id" not in row
+
+    for_app = _v3(
+        _stats(experiment, user, organization, workspace, agent=False)["table_data"]
+    )
+    assert for_app["Correctness"] == 100 and "scored_rows" not in for_app
 
 
 # Lists and pages
