@@ -1,16 +1,20 @@
-// The Console's key was refused because Future AGI last checked the person's
-// password or passkey too long ago, or never in this session. They are still
-// signed in, so this is not a sign-out: they confirm it's them, here, and the
-// Console goes on.
+// The Console's key was refused because the person last signed in, or was last
+// checked, too long ago, or never in this session. They are still signed in, so
+// this is not a sign-out: they confirm it's them and the Console goes on.
 //
 // Not every session can do that, and the page says which one this is:
 // - "prompt": the re-confirm dialog, with the methods the account has;
-// - "add-method": the account has no password or passkey to confirm with;
+// - "social": a Google, GitHub or Microsoft session. One click signs in with the
+//   same provider again and comes back here. The prompt is the second choice,
+//   when the account has a method for it: it can hold a password its owner
+//   never chose, so having one does not make the prompt the way to go;
+// - "add-method": the account has no password or passkey to confirm with, and
+//   the session does not say which provider it came from. It signs in again;
 // - "organization": a single sign-on or organization-bound session. The
 //   exchange never accepts one, so only another sign-in opens the Console;
 // - "support": a session support started for the user.
-// The step-up status names the first, second and last, and refuses a single
-// sign-on session by code. A session that passed the step-up and is refused
+// The step-up status names all but "organization", and refuses a single sign-on
+// session by code. A session that passed the step-up and is refused
 // all the same is an organization's too.
 //
 // Deployments, Sandboxes and Agents ask the same way, in their own words
@@ -19,6 +23,10 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
+import {
+  SOCIAL_PROVIDER_NAMES,
+  signInAgainWith,
+} from "src/auth/provider-sign-in";
 import { signOutToSignIn } from "src/auth/sign-out";
 import { paths } from "src/routes/paths";
 import ReauthDialog from "src/sections/omega/embed/ReauthDialog";
@@ -32,6 +40,7 @@ import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 
 export const REAUTH_WAY = Object.freeze({
   PROMPT: "prompt",
+  SOCIAL: "social",
   ADD_METHOD: "add-method",
   ORGANIZATION: "organization",
   SUPPORT: "support",
@@ -52,6 +61,10 @@ async function readWay() {
     const methods = await readStepUpMethods();
     const password = methods.password === true;
     const passkey = methods.passkey === true && passkeySupported();
+    if (Object.hasOwn(SOCIAL_PROVIDER_NAMES, methods.provider ?? "")) {
+      const { provider } = methods;
+      return { way: REAUTH_WAY.SOCIAL, provider, password, passkey };
+    }
     return password || passkey
       ? { way: REAUTH_WAY.PROMPT, password, passkey }
       : { way: REAUTH_WAY.ADD_METHOD };
@@ -77,8 +90,8 @@ const ANY_METHOD = () => ({
  *   open; it renews the same sign-in, so this prompt stays away
  * @param {(options: {count: number}) => Promise<object>} [options.mintAssertion]
  * @param {() => void} options.onConfirmed  keys can be minted again
- * @param {object} [options.copy]  the words for each way; one with
- *   `signInAgain` also offers a new sign-in, as `secondaryAction`
+ * @param {object} [options.copy]  the words for each way; `action` and `other`
+ *   name its buttons; without `other` there is no second one
  * @param {{title: string, failed: string}} [options.prompt]  the dialog's words
  * @param {string} [options.testId]
  * @returns {{ way: string | null, copy: object, action: object,
@@ -108,6 +121,8 @@ export function useConsoleReauth({
   // The person opened the prompt before the status was here; it does not come
   // a second time by itself.
   const askedFor = useRef(false);
+  // A second click does not start a second sign-in at the provider.
+  const leaving = useRef(false);
   const latest = useRef({});
   latest.current = {
     promptsItself: open && !stepUpOpen,
@@ -128,7 +143,7 @@ export function useConsoleReauth({
       if (over || promptIsUseless.current) return;
       setKnown(next);
       // A prompt opened before this was known cannot help this session.
-      if (next.way !== REAUTH_WAY.PROMPT) close();
+      if (!next.password && !next.passkey) close();
     };
     readWay().then((next) => {
       learn(next);
@@ -201,33 +216,45 @@ export function useConsoleReauth({
   };
 
   // Signs out first: the sign-in page sends a signed-in person straight back.
-  const signIn = () =>
-    signOutToSignIn(logout, navigate, {
-      returnTo: `${location.pathname}${location.search}${location.hash}`,
-    });
-
-  const { way, password, passkey } = known ?? ANY_METHOD();
-  const copy = copyOf[way];
-  const act = {
-    [REAUTH_WAY.PROMPT]: () => {
-      askedFor.current = true;
-      setPrompt({ phase: "choose" });
-    },
-    [REAUTH_WAY.ADD_METHOD]: () =>
-      window.open(
-        paths.dashboard.settings.root,
-        "_blank",
-        "noopener,noreferrer",
-      ),
+  const returnTo = `${location.pathname}${location.search}${location.hash}`;
+  const signIn = () => signOutToSignIn(logout, navigate, { returnTo });
+  const openPrompt = () => {
+    askedFor.current = true;
+    setPrompt({ phase: "choose" });
   };
+  const openSettings = () =>
+    window.open(paths.dashboard.settings.root, "_blank", "noopener,noreferrer");
+
+  const { way, provider, password, passkey } = known ?? ANY_METHOD();
+  const copy = copyOf[way];
+  const signInAgain = () => {
+    if (!provider) return signIn();
+    if (leaving.current) return undefined;
+    leaving.current = true;
+    return signInAgainWith(provider, { logout, navigate, returnTo });
+  };
+  const signInLabel = provider
+    ? `Sign in again with ${SOCIAL_PROVIDER_NAMES[provider]}`
+    : "Sign in again";
+
+  const buttons = {
+    [REAUTH_WAY.PROMPT]: [openPrompt, signInAgain],
+    [REAUTH_WAY.SOCIAL]: [
+      signInAgain,
+      password || passkey ? openPrompt : undefined,
+    ],
+    [REAUTH_WAY.ADD_METHOD]: [signInAgain, openSettings],
+  };
+  const [first = signIn, second] = buttons[way] ?? [];
 
   return {
     way: known?.way ?? null,
     copy,
-    action: { label: copy.action, onClick: act[way] ?? signIn, testId },
-    secondaryAction: copy.signInAgain
-      ? { label: copy.signInAgain, onClick: signIn }
-      : null,
+    action: { label: copy.action ?? signInLabel, onClick: first, testId },
+    secondaryAction:
+      second && copy.other
+        ? { label: copy.other, onClick: second, testId: `${testId}-other` }
+        : null,
     signIn,
     dialog:
       needed && prompt ? (
@@ -243,6 +270,8 @@ export function useConsoleReauth({
           onPasskey={() =>
             confirm((stepUp, context) => stepUp.passkey(context))
           }
+          signInLabel={signInLabel}
+          onSignIn={signInAgain}
           onCancel={close}
         />
       ) : null,

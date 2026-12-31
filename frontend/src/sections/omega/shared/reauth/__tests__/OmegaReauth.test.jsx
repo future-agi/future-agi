@@ -344,7 +344,8 @@ describe("while the person types the password", () => {
 
 describe("a session that cannot confirm here", () => {
   const WAYS = [
-    ["add-method", methods({}), ["Open profile settings", "Sign in again"]],
+    ["add-method", methods({}), ["Sign in again", "Open profile settings"]],
+    ["social", methods({}, "google"), ["Sign in again with Google"]],
     [
       "organization",
       refusal(403, "saml_scoped_session"),
@@ -367,6 +368,24 @@ describe("a session that cannot confirm here", () => {
     fireEvent.click(within(info).getByRole("button", { name: "Cancel" }));
     await closed();
     expect(strip()).toHaveTextContent(REAUTH_COPY[way].notice);
+  });
+
+  it("puts the prompt in place of what it said when a social session confirms another way", async () => {
+    await open();
+    server.fresh = false;
+    server.status = methods({ password: true }, "github");
+    await press("Save");
+    const info = await screen.findByTestId("omega-reauth-info");
+    expect(
+      within(info).getByRole("button", { name: "Sign in again with GitHub" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(info).getByRole("button", { name: "Confirm another way" }),
+    );
+    await typePassword();
+    await closed();
+    expect(strip()).toBeNull();
+    expect(logout).not.toHaveBeenCalled();
   });
 
   it("signs out before the sign-in page opens, which leads back to the same place", async () => {

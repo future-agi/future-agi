@@ -23,7 +23,7 @@ export default function ReauthButtons({
             ? { variant: "contained", color: "primary" }
             : { variant, color: "inherit" })}
           onClick={way.onClick}
-          data-testid={index === 0 ? `${testId}-action` : `${testId}-sign-in`}
+          data-testid={index === 0 ? `${testId}-action` : `${testId}-other`}
           sx={{ flexShrink: 0 }}
         >
           {way.label}

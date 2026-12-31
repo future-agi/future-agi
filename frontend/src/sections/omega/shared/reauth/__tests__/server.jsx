@@ -30,9 +30,10 @@ export const TOO_OLD = refusal(
   "omega_reauthentication_required",
   "Sign in again to use Omega.",
 );
-export const methods = (value) => ({
+export const methods = (value, provider = null) => ({
   status: 200,
   data: {
+    sign_in_provider: provider,
     stepped_up: false,
     stepped_up_until: null,
     window_seconds: 600,

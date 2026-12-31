@@ -1623,6 +1623,18 @@ export interface StepUpSSOStartResponseApi {
   expires_in: number;
 }
 
+/**
+ * The social provider this session was signed in with; null for any other sign-in.
+ */
+export type StepUpStatusResponseApiSignInProvider =
+  (typeof StepUpStatusResponseApiSignInProvider)[keyof typeof StepUpStatusResponseApiSignInProvider];
+
+export const StepUpStatusResponseApiSignInProvider = {
+  google: "google",
+  github: "github",
+  microsoft: "microsoft",
+} as const;
+
 export interface StepUpMethodsApi {
   password: boolean;
   passkey: boolean;
@@ -1634,6 +1646,8 @@ export interface StepUpStatusResponseApi {
   stepped_up_until: string;
   window_seconds: number;
   methods: StepUpMethodsApi;
+  /** The social provider this session was signed in with; null for any other sign-in. */
+  sign_in_provider?: StepUpStatusResponseApiSignInProvider;
 }
 
 export interface AccountOrganizationDetailApi {

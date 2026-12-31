@@ -142,7 +142,8 @@ export default function ConsoleFrame({
   }, [key.mintFailure, src, admin]);
   // Reconnect brings no key back while the person has to act first.
   let nextStep = null;
-  if (needsReauth) nextStep = reauth.action;
+  if (needsReauth)
+    nextStep = { ...reauth.action, secondary: reauth.secondaryAction };
   else if (key.mintFailure === MINT_STATE.SIGNED_OUT)
     nextStep = { label: SIGN_IN_LABEL, onClick: reauth.signIn };
   // An expired sign-in to this site goes first, since only a reload gets past
@@ -294,7 +295,11 @@ export default function ConsoleFrame({
         </Alert>
       ) : null}
       {needsReauth && connected && !signInExpired ? (
-        <ConsoleReauthNotice text={reauth.copy.notice} action={reauth.action} />
+        <ConsoleReauthNotice
+          text={reauth.copy.notice}
+          action={reauth.action}
+          secondaryAction={reauth.secondaryAction}
+        />
       ) : null}
       <EmbeddedSurface
         key={opening}

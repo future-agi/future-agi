@@ -147,8 +147,10 @@ export default function ReauthDialog({
   note,
   password: takesPassword = true,
   passkey,
+  signInLabel,
   onPassword,
   onPasskey,
+  onSignIn,
   onCancel,
 }) {
   const [password, setPassword] = useState("");
@@ -204,6 +206,23 @@ export default function ReauthDialog({
                   Use a passkey
                 </Button>
               )}
+              {onSignIn && (
+                <Stack spacing={0.5}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={working}
+                    onClick={() => onSignIn()}
+                  >
+                    {signInLabel}
+                  </Button>
+                  <Typography variant="s2" color="text.secondary">
+                    Signing in again leaves this page and brings you back to it.
+                    Copy what you typed first.
+                  </Typography>
+                </Stack>
+              )}
             </>
           )}
         </Stack>
@@ -241,7 +260,10 @@ ReauthDialog.propTypes = {
   /** Offer the password field; off for an account that has none. */
   password: PropTypes.bool,
   passkey: PropTypes.bool,
+  signInLabel: PropTypes.string,
   onPassword: PropTypes.func.isRequired,
   onPasskey: PropTypes.func.isRequired,
+  /** Offer a new sign-in too, named by `signInLabel`; none without it. */
+  onSignIn: PropTypes.func,
   onCancel: PropTypes.func.isRequired,
 };

@@ -59,6 +59,7 @@ const PASSKEY_OPTIONS = "/accounts/step-up/passkey/options/";
 const PASSKEY = "/accounts/step-up/passkey/";
 const STATUS = "/accounts/step-up/status/";
 const REFRESH = "/accounts/token/refresh/";
+const PROVIDER_LOGIN = "/saml2_auth/login/";
 const ROUTE = "/dashboard/console/memory?tab=facts";
 
 const refusal = (status, code, message = "Refused") => ({
@@ -70,9 +71,10 @@ const TOO_OLD = refusal(
   "omega_reauthentication_required",
   "Sign in again to use Omega.",
 );
-const methods = (value) => ({
+const methods = (value, provider = null) => ({
   status: 200,
   data: {
+    sign_in_provider: provider,
     stepped_up: false,
     stepped_up_until: null,
     window_seconds: 600,
@@ -98,6 +100,7 @@ const answer = (path) => {
   if (path === PASSKEY_OPTIONS)
     return { status: 200, data: { challenge: "abc", session_id: "s1" } };
   if (path === PASSWORD || path === PASSKEY) return server.stepUp();
+  if (path === PROVIDER_LOGIN) return server.providerLogin;
   return { status: 404, data: {} };
 };
 const callsTo = (path) => calls.filter((call) => call.path === path);
@@ -219,7 +222,12 @@ beforeEach(() => {
   adapter = axiosInstance.defaults.adapter;
   axiosInstance.defaults.adapter = async (config) => {
     const path = new URL(config.url, "http://api.invalid").pathname;
-    calls.push({ path, body: config.data ? JSON.parse(config.data) : null });
+    calls.push({
+      path,
+      body: config.data ? JSON.parse(config.data) : null,
+      query: new URL(config.url, "http://api.invalid").searchParams,
+      withCredentials: config.withCredentials,
+    });
     const response = {
       headers: {},
       statusText: "",
@@ -544,7 +552,12 @@ describe("a session that the prompt cannot help", () => {
       refusal(403, "support_session"),
       "A support session can't open Omega Console",
     ],
-    ["no method", methods({}), "Add a passkey to open Omega Console"],
+    ["no method", methods({}), "Sign in again to open Omega Console"],
+    [
+      "social, no method",
+      methods({}, "google"),
+      "Sign in again to open Omega Console",
+    ],
   ])(
     "closes a prompt opened before the server named the session (%s)",
     async (_name, late, title) => {
@@ -649,7 +662,7 @@ describe("a session that the prompt cannot help", () => {
     expect(pageState()).toBe("connected");
   });
 
-  it("sends an account without a password or passkey to its settings", async () => {
+  it("offers an account without a password or passkey a new sign-in, and its settings", async () => {
     server.status = methods({});
     const open = vi.spyOn(window, "open").mockImplementation(() => null);
     renderPage();
@@ -657,7 +670,7 @@ describe("a session that the prompt cannot help", () => {
     await hello();
 
     expect(
-      await screen.findByText("Add a passkey to open Omega Console"),
+      await screen.findByText("Sign in again to open Omega Console"),
     ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Open profile settings" }),
@@ -667,5 +680,136 @@ describe("a session that the prompt cannot help", () => {
       "_blank",
       "noopener,noreferrer",
     );
+    expect(logout).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(location.pathname).toBe("/auth/jwt/login");
+    expect(new URLSearchParams(location.search).get("returnTo")).toBe(ROUTE);
+  });
+});
+
+describe("a session that began with Google, GitHub or Microsoft", () => {
+  const TITLE = "Sign in again to open Omega Console";
+  const PROVIDER_URL = "https://provider.invalid/authorize?state=s";
+  const realLocation = window.location;
+  let left;
+  beforeEach(() => {
+    left = [];
+    server.providerLogin = {
+      status: 200,
+      data: { status: true, result: { url: PROVIDER_URL } },
+    };
+    const { origin, protocol, host, hostname, href, pathname } = realLocation;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: {
+        ...{ origin, protocol, host, hostname, href, pathname },
+        ...{ search: "", hash: "" },
+        assign: (to) => left.push(to),
+      },
+    });
+  });
+  afterEach(() => {
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: realLocation,
+    });
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  const showPanel = async () => {
+    renderPage();
+    listen();
+    await hello();
+    expect(await screen.findByText(TITLE)).toBeInTheDocument();
+  };
+
+  it.each([
+    ["google", "Google"],
+    ["github", "GitHub"],
+    ["microsoft", "Microsoft"],
+  ])(
+    "takes one click to sign in with %s again and come back here",
+    async (provider, name) => {
+      server.status = methods({}, provider);
+      await showPanel();
+      expect(document.body).not.toHaveTextContent(/password|passkey/i);
+      const button = screen.getByRole("button", {
+        name: `Sign in again with ${name}`,
+      });
+      fireEvent.click(button);
+      fireEvent.click(button);
+
+      await waitFor(() => expect(left).toEqual([PROVIDER_URL]));
+      const [started, ...more] = callsTo(PROVIDER_LOGIN);
+      expect(more).toHaveLength(0);
+      expect(started.query.get("provider")).toBe(provider);
+      expect(started.withCredentials).toBe(true);
+      expect(logout).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem("redirectUrl")).toBe(ROUTE);
+    },
+  );
+
+  it("opens the sign-in page, which leads back here, when the provider cannot be reached", async () => {
+    server.status = methods({}, "google");
+    server.providerLogin = refusal(503, "service_unavailable");
+    await showPanel();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in again with Google" }),
+    );
+    await waitFor(() => expect(location.pathname).toBe("/auth/jwt/login"));
+    expect(new URLSearchParams(location.search).get("returnTo")).toBe(ROUTE);
+    expect(logout).toHaveBeenCalledTimes(1);
+    expect(left).toEqual([]);
+  });
+
+  it("goes first with the provider when the account has a password too, and still takes the password", async () => {
+    server.status = methods({ password: true }, "google");
+    await showPanel();
+    expect(
+      screen.getByRole("button", { name: "Sign in again with Google" }),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm another way" }),
+    );
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "Sign in again with Google",
+    );
+    await typePassword("right");
+    await waitFor(() => expect(pageState()).toBe("connecting"));
+    expect(logout).not.toHaveBeenCalled();
+  });
+
+  it("opens no prompt over an open Console, and warns before it leaves the page", async () => {
+    server.fresh = true;
+    server.status = methods({ password: true }, "google");
+    await openConsole();
+    server.fresh = false;
+    await hello();
+
+    const button = await screen.findByRole("button", {
+      name: "Sign in again with Google",
+    });
+    expect(screen.getByTestId("omega-console-reauth-notice")).toHaveTextContent(
+      "copy what you typed first",
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(pageState()).toBe("connected");
+    fireEvent.click(button);
+    await waitFor(() => expect(left).toEqual([PROVIDER_URL]));
+  });
+
+  it("keeps a single sign-on session on its own way", async () => {
+    server.status = refusal(403, "saml_scoped_session");
+    renderPage();
+    listen();
+    await hello();
+    expect(
+      await screen.findByText(
+        "Your organization's sign-in can't open Omega Console",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Sign in again/ })).toBeNull();
   });
 });

@@ -182076,6 +182076,17 @@
                 },
                 "methods": {
                     "$ref": "#/definitions/StepUpMethods"
+                },
+                "sign_in_provider": {
+                    "title": "Sign in provider",
+                    "description": "The social provider this session was signed in with; null for any other sign-in.",
+                    "type": "string",
+                    "enum": [
+                        "google",
+                        "github",
+                        "microsoft"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
