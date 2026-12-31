@@ -2,7 +2,7 @@
 schema: "connector-manifest/v1#provider"
 app: plane
 id: api-key
-version: 1.0.1
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -51,3 +51,54 @@ sources:
     url: https://developers.plane.so/dev-tools/mcp-server
     fetchedAt: 2026-11-09
 x-omega: { oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Plane-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "workitem.created"
+      description: "A work item is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Plane-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/event_id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+    - event: "workitem.comment.updated"
+      description: "A comment on a work item is updated."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Plane-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/event_id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.plane.so/dev-tools/intro-webhooks", fetchedAt: 2026-12-31 }

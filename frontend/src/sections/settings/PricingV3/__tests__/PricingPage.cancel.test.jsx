@@ -182,7 +182,7 @@ describe("leaving a paid plan", () => {
     );
     await waitFor(() =>
       expect(enqueueSnackbar).toHaveBeenCalledWith(
-        "Your plan stays active until 2027-11-01 and does not renew. You then move to Developer.",
+        "Your plan stays active until Nov 1, 2027 and does not renew. You then move to Developer.",
         { variant: "info" },
       ),
     );
@@ -284,7 +284,7 @@ describe("leaving a paid plan", () => {
     expect(enqueueSnackbar.mock.calls).toEqual([
       ["Nothing is scheduled to be cancelled.", { variant: "error" }],
     ]);
-    expect(screen.getByText(/Renews 2027-11-01/)).toBeInTheDocument();
+    expect(screen.getByText(/Renews Nov 1, 2027/)).toBeInTheDocument();
   });
 
   it("reads the plan again when the answer to a cancellation gets lost", async () => {
@@ -339,7 +339,7 @@ describe("leaving a paid plan", () => {
 
   it("shows the renewal, and no end, while the plan is not cancelled", async () => {
     await renderPlans(v2Reply("team"));
-    expect(screen.getByText(/Renews 2027-11-01/)).toBeInTheDocument();
+    expect(screen.getByText(/Renews Nov 1, 2027/)).toBeInTheDocument();
     expect(
       screen.queryByTestId("pending-cancel-notice"),
     ).not.toBeInTheDocument();

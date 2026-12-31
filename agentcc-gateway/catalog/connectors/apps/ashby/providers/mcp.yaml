@@ -19,7 +19,7 @@
 schema: "connector-manifest/v1#provider"
 app: ashby
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -82,3 +82,77 @@ sources:
     url: https://docs.ashbyhq.com/ashby-mcp-server-beta
     fetchedAt: 2026-11-12
 x-omega: { ee: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Ashby-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "applicationSubmit"
+      description: "Triggered when a candidate submits an application."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Ashby-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/webhookActionId"
+        eventTypePointer: "/action"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.ashbyhq.com/reference/applicationsubmitwebhook", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.ashbyhq.com/reference/applicationsubmitwebhook", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+    - event: "candidateStageChange"
+      description: "Triggered when a candidate changes stages in an application."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Ashby-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/webhookActionId"
+        eventTypePointer: "/action"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.ashbyhq.com/reference/candidatestagechangewebhook", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.ashbyhq.com/reference/candidatestagechangewebhook", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+    - event: "candidateHire"
+      description: "Triggered when a candidate is hired."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Ashby-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/webhookActionId"
+        eventTypePointer: "/action"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.ashbyhq.com/reference/candidatehirewebhook", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.ashbyhq.com/reference/candidatehirewebhook", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.ashbyhq.com/docs/authenticating-webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.ashbyhq.com/docs/common-payload-data", fetchedAt: 2026-12-31 }
