@@ -6,6 +6,7 @@ import pytest
 from django.db import DatabaseError
 from django.utils import timezone
 
+from ee.usage.deployment import DeploymentMode
 from ee.usage.models.usage import APICallLog, APICallType, RateLimit
 from ee.usage.utils.usage_entries import (
     check_if_api_call_is_rate_limited,
@@ -28,8 +29,9 @@ CALL_TYPES = [
 
 
 @pytest.fixture(params=CALL_TYPES)
-def call_type(request, organization):
+def call_type(request, organization, monkeypatch):
     """A call type the organization may use once in a minute."""
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
     subscription = create_organization_subscription_if_not_exists(organization)
     for name in CALL_TYPES:
         one, _ = APICallType.objects.get_or_create(name=name)
