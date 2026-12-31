@@ -381,7 +381,8 @@ fi
 
 # Docker starts code-executor only under the AppArmor profile its security_opt
 # names (default fa-code-executor), and only ./bin/install loads that profile:
-# stop before anything restarts while this Linux host visibly has not loaded it.
+# stop before anything restarts while this Linux host visibly has not loaded it,
+# or has fa-code-executor loaded in another mode than enforce.
 # Only the profile name leaves the resolved configuration.
 executor_profile=$("${COMPOSE[@]}" config --format json 2>/dev/null | python3 -I -c '
 import json, re, sys
@@ -402,6 +403,16 @@ if [[ -n "$executor_profile" && "$executor_profile" != unconfined && "$(uname -s
     fi
     err "code-executor runs under the AppArmor profile ${executor_profile}, which this host has not loaded, so Docker cannot start it and code evals would not run. Load it first (${executor_load}), or set CODE_EXECUTOR_APPARMOR_PROFILE in $ENV_FILE to fa-code-executor-relaxed (once loaded) or unconfined; see INSTALLATION.md › Code evals and the sandbox. Nothing was started."
     exit 1
+  fi
+  if [[ "$executor_profile" == fa-code-executor ]]; then
+    # Prints "NAME MODE". The name is passed in: it comes from the resolved
+    # configuration, not from this shell. A mode that cannot be read passes.
+    executor_unenforced=$(CODE_EXECUTOR_APPARMOR_PROFILE="$executor_profile" sandbox_unenforced_profile)
+    if [[ -n "$executor_unenforced" && "${executor_unenforced#* }" != unreadable ]]; then
+      printf -v executor_load 'cd %q && sudo bash bin/lib/sandbox-profile.sh --no-recreate' "$REPO_ROOT"
+      err "code-executor runs under the AppArmor profile ${executor_profile}, which this host has loaded in ${executor_unenforced#* } mode, not enforce. Reload it first (${executor_load}), or set CODE_EXECUTOR_APPARMOR_PROFILE in $ENV_FILE to fa-code-executor-relaxed (once loaded); see INSTALLATION.md › Code evals and the sandbox. Nothing was started."
+      exit 1
+    fi
   fi
 fi
 

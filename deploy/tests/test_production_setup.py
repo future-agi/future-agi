@@ -966,6 +966,48 @@ else:
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len([c for c in self.calls() if "up" in c]), 1)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "AppArmor is Linux-only")
+    def test_executor_apparmor_profile_outside_enforce_mode_stops_before_pull(self):
+        (self.root / "bin/lib").mkdir(parents=True)
+        shutil.copyfile(ROOT / "bin/lib/sandbox-host.sh", self.root / "bin/lib/sandbox-host.sh")
+        policy = self.root / "apparmor-policy"
+        entry = policy / "fa-code-executor.1"
+        entry.mkdir(parents=True)
+        (entry / "name").write_text("fa-code-executor\n")
+        (entry / "mode").write_text("unconfined\n")
+        config = json.dumps({"services": {"code-executor": {
+            "security_opt": ["no-new-privileges:true", "apparmor:fa-code-executor"]}}})
+        self.write_config()
+        result = self.run_setup("--non-interactive", "--confirm-initialized",
+                                SETUP_TEST_CONFIG_JSON=config, SANDBOX_APPARMOR_POLICY=str(policy))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("AppArmor profile fa-code-executor, which this host has loaded in unconfined mode",
+                      result.stderr)
+        self.assertIn(f"cd {shlex.quote(str(self.root))} && sudo bash bin/lib/sandbox-profile.sh --no-recreate",
+                      result.stderr)
+        self.assert_no_lifecycle()
+
+        (entry / "mode").write_text("enforce\n")
+        result = self.run_setup("--non-interactive", "--confirm-initialized",
+                                SETUP_TEST_CONFIG_JSON=config, SANDBOX_APPARMOR_POLICY=str(policy))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([c for c in self.calls() if "up" in c]), 1)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "AppArmor is Linux-only")
+    def test_unreadable_executor_apparmor_mode_does_not_stop_setup(self):
+        (self.root / "bin/lib").mkdir(parents=True)
+        shutil.copyfile(ROOT / "bin/lib/sandbox-host.sh", self.root / "bin/lib/sandbox-host.sh")
+        # Not a directory: the helper answers "fa-code-executor unreadable".
+        policy = self.root / "apparmor-policy"
+        policy.write_text("")
+        config = json.dumps({"services": {"code-executor": {
+            "security_opt": ["apparmor:fa-code-executor"]}}})
+        self.write_config()
+        result = self.run_setup("--non-interactive", "--confirm-initialized",
+                                SETUP_TEST_CONFIG_JSON=config, SANDBOX_APPARMOR_POLICY=str(policy))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len([c for c in self.calls() if "up" in c]), 1)
+
     def test_local_or_latest_collector_image_is_rejected_before_pull(self):
         self.write_config()
         for tag in ("local", "latest"):

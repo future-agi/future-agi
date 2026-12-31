@@ -910,7 +910,9 @@ On a Linux host with AppArmor, `code-executor` now runs unprivileged under the
 host has loaded that profile. Load it once from the checkout of the release,
 before you apply: `sudo bash bin/lib/sandbox-profile.sh --no-recreate` (it
 leaves the running `code-executor` to the update). `./bin/update --production`
-and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
+and `deploy/setup.sh` refuse to restart while it is not loaded, or while
+`fa-code-executor` is loaded in another mode than `enforce` (the same command
+reloads it). To opt out, set
 `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
 `unconfined` in `deploy/.env.production`.
 
