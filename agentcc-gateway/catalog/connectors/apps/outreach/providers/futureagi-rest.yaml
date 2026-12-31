@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: outreach
 id: futureagi-rest
-version: 1.1.1
+version: 1.1.2
 kind: rest
 hostKind: vendor_saas
 publisher: futureagi
@@ -78,6 +78,7 @@ tools:
           maximum: 100
       additionalProperties: false
       x-origin: https://api.outreach.io
+      x-contentType: application/vnd.api+json
     response:
       maxBytes: 65536
   - name: create_prospect
@@ -107,6 +108,7 @@ tools:
       required:
       - data
       x-origin: https://api.outreach.io
+      x-contentType: application/vnd.api+json
     response:
       maxBytes: 65536
   - name: list_sequences

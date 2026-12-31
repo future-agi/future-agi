@@ -225,6 +225,11 @@ func (s *Server) callTool(ctx context.Context, w http.ResponseWriter, app *App, 
 		writeError(w, http.StatusOK, msg.ID, codeInvalidParams, "tools/call needs params.name and an arguments object", nil)
 		return callLog{outcome: "invalid_params"}
 	}
+	if app.ID == "quickbooks" && args["realmId"] == nil && cred != nil {
+		if realm := cred.header.Get("X-Agentcc-QuickBooks-RealmId"); realm != "" {
+			args["realmId"] = json.RawMessage(strconv.Quote(realm))
+		}
+	}
 	t := app.toolFor(p.Name, cred)
 	if t == nil {
 		writeError(w, http.StatusOK, msg.ID, codeInvalidParams, "unknown tool: "+truncate(p.Name, 128), nil)

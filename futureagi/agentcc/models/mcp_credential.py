@@ -169,7 +169,7 @@ class AgentccMCPCredential(EncryptedAtRestModel):
     scopes = models.JSONField(default=list, blank=True)
     # Non-secret provider metadata returned alongside OAuth authorization.
     # QuickBooks uses this to retain the company realmId from its callback.
-    oauth_metadata = models.JSONField(default=dict, blank=True)
+    oauth_metadata = models.JSONField(default=dict, db_default={}, blank=True)
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.ACTIVE
     )

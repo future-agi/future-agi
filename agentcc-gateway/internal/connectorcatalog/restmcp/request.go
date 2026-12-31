@@ -181,6 +181,9 @@ func (t *Tool) buildRequest(args map[string]json.RawMessage) (*request, error) {
 		}
 		req.body, req.ctype = b, contentTypeJSON
 	}
+	if req.body != nil && t.schema.contentType != "" {
+		req.ctype = t.schema.contentType
+	}
 	return req, nil
 }
 

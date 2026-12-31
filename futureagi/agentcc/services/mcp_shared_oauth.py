@@ -204,6 +204,11 @@ def _token_fields(state, tokens):
         "oauth_resource": state.resource,
         "oauth_org_only": state.org_only,
         "scopes": list(tokens.scopes or state.scopes),
+        "oauth_metadata": (
+            dict(getattr(state, "_callback_metadata", {}) or {})
+            if "intuit.com" in state.issuer.lower()
+            else {}
+        ),
         "origin": state.origin,
     }
 

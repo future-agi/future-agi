@@ -11,7 +11,6 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from agentcc import mcp_features
 from agentcc.services import connector_k2, connector_oauth_readiness
 from agentcc.services.connector_catalog_filter import (
-    OAUTH_NOT_BUILT,
     OAUTH_NOT_BUILT_REASON,
     _credential_plan,
     classify_oauth_readiness,

@@ -577,7 +577,10 @@ def is_rest_oauth_unsupported(
         from agentcc.services import connector_k2
 
         app_id = str(provider.get("app") or "").strip().lower()
-        if connector_k2.DECLARED_PILOTS.get(app_id) == provider.get("id"):
+        if (
+            connector_k2.DECLARED_PILOTS.get(app_id) == provider.get("id")
+            and provider.get("id") == connector_k2.PROVIDER_ID
+        ):
             return False
         if _is_ready_k2_rest_oauth(provider, clients=clients):
             return False

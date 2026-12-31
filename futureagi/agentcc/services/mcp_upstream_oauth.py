@@ -2349,7 +2349,9 @@ def _complete_consumed(row, params, cookies, name, part):
     code = params.get("code")
     if not isinstance(code, str) or not code:
         return done(False, "invalid_response")
-    row.callback_metadata = oauth_callback_metadata(params)
+    row._callback_metadata = (
+        oauth_callback_metadata(params) if "intuit.com" in row.issuer.lower() else {}
+    )
     org, user = row.organization, row.user
     if hosted:
         return _complete_end_user(row, code, done)
@@ -2614,7 +2616,11 @@ def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
-        "oauth_metadata": dict(getattr(row, "callback_metadata", {}) or {}),
+        "oauth_metadata": (
+            dict(getattr(row, "_callback_metadata", {}) or {})
+            if "intuit.com" in row.issuer.lower()
+            else {}
+        ),
         "origin": row.origin,
     }
     with transaction.atomic():

@@ -96,9 +96,6 @@ class AgentccMCPConnectState(EncryptedAtRestModel):
     redirect_uri = models.CharField(max_length=URL_MAX_LENGTH)
     origin = models.CharField(max_length=URL_MAX_LENGTH)
     scopes = models.JSONField(default=list, blank=True)
-    # Callback parameters that are safe provider metadata, retained until the
-    # grant is stored (for example QuickBooks realmId).
-    callback_metadata = models.JSONField(default=dict, blank=True)
     iss_required = models.BooleanField(default=False)
     mode = models.CharField(max_length=8, choices=Mode.choices, default=Mode.USER)
     expires_at = models.DateTimeField()
