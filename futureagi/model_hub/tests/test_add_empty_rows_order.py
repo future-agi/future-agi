@@ -150,11 +150,21 @@ def test_add_empty_rows_handles_empty_dataset_and_zero_order(
     ) == [0, 1, 2]
 
 
+def _add_answer_column(dataset):
+    column = Column.objects.create(
+        dataset=dataset,
+        name="answer",
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    Dataset.objects.filter(pk=dataset.pk).update(column_order=[str(column.pk)])
+    return column
+
+
 def _assert_waits_for_an_open_append(
-    auth_client, dataset, endpoint, payload, while_open=lambda: None
+    auth_client, dataset, url, payload, while_open=lambda: None
 ):
     Row.objects.create(dataset=dataset, order=0)
-    url = f"/model-hub/develops/{dataset.pk}/{endpoint}/"
 
     def add_two_rows():
         close_old_connections()
@@ -186,9 +196,13 @@ def _assert_waits_for_an_open_append(
 @pytest.mark.parametrize(
     ("endpoint", "payload"),
     [
-        ("add_empty_rows", {"num_rows": 2}),
+        ("develops/{}/add_empty_rows", {"num_rows": 2}),
         (
-            "add_rows",
+            "datasets/{}/duplicate-rows",
+            {"selected_all_rows": True, "num_copies": 2},
+        ),
+        (
+            "develops/{}/add_rows",
             {
                 "rows": [
                     {"cells": [{"column_name": "prompt", "value": "first"}]},
@@ -202,7 +216,9 @@ def test_appends_wait_for_another_append_to_the_same_dataset(
     auth_client, user, workspace, monkeypatch, endpoint, payload
 ):
     dataset = _create_dataset(user, workspace, monkeypatch, name="Concurrent appends")
-    _assert_waits_for_an_open_append(auth_client, dataset, endpoint, payload)
+    _assert_waits_for_an_open_append(
+        auth_client, dataset, f"/model-hub/{endpoint.format(dataset.pk)}/", payload
+    )
 
 
 @pytest.mark.django_db(transaction=True)
@@ -222,7 +238,7 @@ def test_copy_from_a_dataset_waits_for_another_append(
     _assert_waits_for_an_open_append(
         auth_client,
         target,
-        "add_rows_from_existing_dataset",
+        f"/model-hub/develops/{target.pk}/add_rows_from_existing_dataset/",
         {
             "source_dataset_id": str(source.pk),
             "column_mapping": {str(source_column.pk): str(target_column.pk)},
@@ -234,6 +250,35 @@ def test_copy_from_a_dataset_waits_for_another_append(
         .order_by("row__order")
         .values_list("value", flat=True)
     ) == ["copied 0", "copied 1"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_merge_waits_and_uses_a_column_added_while_it_waited(
+    auth_client, user, workspace, monkeypatch
+):
+    source = _create_dataset(user, workspace, monkeypatch, name="Merge source")
+    target = _create_dataset(user, workspace, monkeypatch, name="Merge target")
+    source_answer = _add_answer_column(source)
+    for order in range(2):
+        row = Row.objects.create(dataset=source, order=order)
+        Cell.objects.create(
+            dataset=source, column=source_answer, row=row, value="merged"
+        )
+
+    _assert_waits_for_an_open_append(
+        auth_client,
+        target,
+        f"/model-hub/datasets/{source.pk}/merge/",
+        {"target_dataset_id": str(target.pk), "selected_all_rows": True},
+        while_open=lambda: _add_answer_column(target),
+    )
+
+    target_answer = Column.objects.get(dataset=target, name="answer")
+    assert list(
+        Cell.objects.filter(column=target_answer)
+        .order_by("row__order")
+        .values_list("row__order", "value")
+    ) == [(2, "merged"), (3, "merged")]
 
 
 @pytest.mark.django_db(transaction=True)
@@ -257,26 +302,17 @@ def test_hugging_face_import_waits_and_starts_after_its_rows_are_saved(
 
     monkeypatch.setattr("tfc.temporal.drop_in.start_activity", start_activity)
 
-    def another_import_adds_the_answer_column():
-        column = Column.objects.create(
-            dataset=dataset,
-            name="answer",
-            data_type=DataTypeChoices.TEXT.value,
-            source=SourceChoices.OTHERS.value,
-        )
-        Dataset.objects.filter(pk=dataset.pk).update(column_order=[str(column.pk)])
-
     _assert_waits_for_an_open_append(
         auth_client,
         dataset,
-        "add_rows_from_huggingface",
+        f"/model-hub/develops/{dataset.pk}/add_rows_from_huggingface/",
         {
             "num_rows": 2,
             "huggingface_dataset_name": "future-agi/example",
             "huggingface_dataset_config": "default",
             "huggingface_dataset_split": "train",
         },
-        while_open=another_import_adds_the_answer_column,
+        while_open=lambda: _add_answer_column(dataset),
     )
 
     [(in_transaction, queued_columns, queued_rows)] = started

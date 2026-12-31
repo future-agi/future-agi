@@ -263,6 +263,7 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_projection,
 )
 from model_hub.services.dataset_agents import DatasetAgentsError, change_agents
+from model_hub.services.dataset_append_lock import lock_dataset_for_append
 from model_hub.services.dataset_collab_translate import role as column_role
 from model_hub.services.dataset_grid_rows import (
     REFRESHED_STATUSES,
@@ -15112,15 +15113,6 @@ class DuplicateRowsView(APIView):
             if not dataset:
                 return self._gm.not_found("Dataset not found")
 
-            # Get max order to append new rows at the end
-            last_order = (
-                Row.all_objects.filter(dataset=dataset)
-                .order_by("-order")
-                .values_list("order", flat=True)
-                .first()
-            )
-            max_order = -1 if last_order is None else last_order
-
             new_rows = []
             new_cells = []
 
@@ -15164,6 +15156,7 @@ class DuplicateRowsView(APIView):
                     return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
+            selected_rows = list(source_rows)
             source_cells = Cell.objects.filter(
                 row__in=source_rows, deleted=False
             ).select_related("column")
@@ -15175,44 +15168,63 @@ class DuplicateRowsView(APIView):
                     cells_by_row[cell.row_id] = []
                 cells_by_row[cell.row_id].append(cell)
 
-            # Create multiple copies
-            current_order = max_order + 1
-            for source_row in source_rows:
-                # Create specified number of copies for each source row
-                for _copy_num in range(num_copies):
-                    # Create new row
-                    new_row = Row(id=uuid.uuid4(), dataset=dataset, order=current_order)
-                    new_rows.append(new_row)
-                    current_order += 1
+            with transaction.atomic():
+                dataset = lock_dataset_for_append(
+                    _request_dataset_queryset(request), dataset_id
+                )
+                if not dataset:
+                    return self._gm.not_found("Dataset not found")
 
-                    # Create new cells for this row
-                    if source_row.id in cells_by_row:
-                        for source_cell in cells_by_row[source_row.id]:
-                            new_cells.append(
-                                Cell(
-                                    id=uuid.uuid4(),
-                                    dataset=dataset,
-                                    column=source_cell.column,
-                                    row=new_row,
-                                    value=source_cell.value,
-                                    value_infos=(
-                                        source_cell.value_infos
-                                        if source_cell.value_infos
-                                        else json.dumps({})
-                                    ),
-                                    status=source_cell.status,
+                # Get max order to append new rows at the end
+                last_order = (
+                    Row.all_objects.filter(dataset=dataset)
+                    .order_by("-order")
+                    .values_list("order", flat=True)
+                    .first()
+                )
+                max_order = -1 if last_order is None else last_order
+
+                # Create multiple copies
+                current_order = max_order + 1
+                for source_row in selected_rows:
+                    # Create specified number of copies for each source row
+                    for _copy_num in range(num_copies):
+                        # Create new row
+                        new_row = Row(
+                            id=uuid.uuid4(), dataset=dataset, order=current_order
+                        )
+                        new_rows.append(new_row)
+                        current_order += 1
+
+                        # Create new cells for this row
+                        if source_row.id in cells_by_row:
+                            for source_cell in cells_by_row[source_row.id]:
+                                new_cells.append(
+                                    Cell(
+                                        id=uuid.uuid4(),
+                                        dataset=dataset,
+                                        column=source_cell.column,
+                                        row=new_row,
+                                        value=source_cell.value,
+                                        value_infos=(
+                                            source_cell.value_infos
+                                            if source_cell.value_infos
+                                            else json.dumps({})
+                                        ),
+                                        status=source_cell.status,
+                                    )
                                 )
-                            )
 
-            # Bulk create all new rows and cells
-            Row.objects.bulk_create(new_rows)
-            Cell.objects.bulk_create(new_cells)
+                # Bulk create all new rows and cells
+                Row.objects.bulk_create(new_rows)
+                Cell.objects.bulk_create(new_cells)
+
             mark_dataset_updated(dataset.pk)
 
             return self._gm.success_response(
                 {
                     "message": "Rows duplicated successfully",
-                    "source_rows": len(source_rows),
+                    "source_rows": len(selected_rows),
                     "copies_per_row": num_copies,
                     "total_new_rows": len(new_rows),
                     "new_row_ids": [str(row.id) for row in new_rows],
@@ -15509,7 +15521,8 @@ class MergeDatasetView(APIView):
             if schema_refusal is not None:
                 return schema_refusal
 
-            new_rows_count = source_rows.count()
+            source_row_ids = list(source_rows.values_list("id", flat=True))
+            new_rows_count = len(source_row_ids)
             existing_rows_count = Row.objects.filter(
                 dataset=target_dataset, deleted=False
             ).count()
@@ -15531,159 +15544,166 @@ class MergeDatasetView(APIView):
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
 
-            # Get max order of target dataset to append rows at the end
-            last_row = (
-                Row.all_objects.filter(dataset=target_dataset)
-                .order_by("-order")
-                .first()
-            )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            with transaction.atomic():
+                target_dataset = lock_dataset_for_append(
+                    _request_dataset_queryset(request), target_dataset_id
+                )
+                if not target_dataset:
+                    return self._gm.not_found("Target dataset not found")
 
-            # Get columns in the order specified by source_dataset's column_order
-            source_column_order = source_dataset.column_order or []
-            source_columns = []
-            for col_id in source_column_order:
-                col = Column.objects.filter(
-                    id=col_id, dataset=source_dataset, deleted=False
-                ).first()
-                if col:
-                    source_columns.append(col)
+                # Get max order of target dataset to append rows at the end
+                last_row = (
+                    Row.all_objects.filter(dataset=target_dataset)
+                    .order_by("-order")
+                    .first()
+                )
+                if last_row:
+                    max_order = last_row.order
+                else:
+                    max_order = -1
 
-            # Add any columns that might not be in column_order
-            remaining_cols = (
-                Column.objects.filter(dataset=source_dataset, deleted=False)
-                .exclude(id__in=source_column_order)
-                .exclude(
+                # Get columns in the order specified by source_dataset's column_order
+                source_column_order = source_dataset.column_order or []
+                source_columns = []
+                for col_id in source_column_order:
+                    col = Column.objects.filter(
+                        id=col_id, dataset=source_dataset, deleted=False
+                    ).first()
+                    if col:
+                        source_columns.append(col)
+
+                # Add any columns that might not be in column_order
+                remaining_cols = (
+                    Column.objects.filter(dataset=source_dataset, deleted=False)
+                    .exclude(id__in=source_column_order)
+                    .exclude(
+                        source__in=[
+                            SourceChoices.EXPERIMENT.value,
+                            SourceChoices.EXPERIMENT_EVALUATION.value,
+                            SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
+                        ]
+                    )
+                )
+                source_columns.extend(remaining_cols)
+
+                target_columns = Column.objects.filter(
+                    dataset=target_dataset, deleted=False
+                ).exclude(
                     source__in=[
                         SourceChoices.EXPERIMENT.value,
                         SourceChoices.EXPERIMENT_EVALUATION.value,
                         SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
                     ]
                 )
-            )
-            source_columns.extend(remaining_cols)
 
-            target_columns = Column.objects.filter(
-                dataset=target_dataset, deleted=False
-            ).exclude(
-                source__in=[
-                    SourceChoices.EXPERIMENT.value,
-                    SourceChoices.EXPERIMENT_EVALUATION.value,
-                    SourceChoices.EXPERIMENT_EVALUATION_TAGS.value,
-                ]
-            )
+                column_mapping = {}  # Maps source column IDs to target column IDs
+                new_columns = []
 
-            column_mapping = {}  # Maps source column IDs to target column IDs
-            new_columns = []
-
-            # First, map existing columns while maintaining order
-            for source_col in source_columns:
-                matching_col = next(
-                    (
-                        col
-                        for col in target_columns
-                        if col.name == source_col.name
-                        and col.data_type == source_col.data_type
-                    ),
-                    None,
-                )
-
-                if matching_col:
-                    column_mapping[str(source_col.id)] = str(matching_col.id)
-                else:
-                    # Create new column for unmatched source columns
-                    new_col_id = uuid.uuid4()
-                    new_columns.append(
-                        Column(
-                            id=new_col_id,
-                            name=source_col.name,
-                            data_type=DataTypeChoices.TEXT.value,
-                            source=SourceChoices.OTHERS.value,
-                            dataset=target_dataset,
-                        )
-                    )
-                    column_mapping[str(source_col.id)] = str(new_col_id)
-
-            # Bulk create new columns
-            if new_columns:
-                Column.objects.bulk_create(new_columns)
-
-                # Update target dataset's column order and config
-                column_order = target_dataset.column_order or []
-                column_config = target_dataset.column_config or {}
-
-                # Add new columns in the same order as source dataset
+                # First, map existing columns while maintaining order
                 for source_col in source_columns:
-                    if str(source_col.id) in column_mapping:
-                        new_col_id = column_mapping[str(source_col.id)]
-                        # Only add to column_order if it's a new column
-                        if new_col_id not in column_order:
-                            column_order.append(new_col_id)
-                            column_config[new_col_id] = {
-                                "is_visible": True,
-                                "is_frozen": None,
-                            }
-
-                target_dataset.column_order = column_order
-                target_dataset.column_config = column_config
-                target_dataset.save()
-
-            # Copy rows and cells in batches
-            batch_size = 1000
-            current_order = max_order + 1
-
-            for i in range(0, new_rows_count, batch_size):
-                batch_rows = source_rows[i : i + batch_size]
-                new_rows = []
-                new_cells = []
-                row_id_mapping = {}
-
-                # Create new rows
-                for row in batch_rows:
-                    new_row_id = uuid.uuid4()
-                    row_id_mapping[row.id] = new_row_id
-                    new_rows.append(
-                        Row(
-                            id=new_row_id,
-                            dataset=target_dataset,
-                            order=current_order,
-                        )
+                    matching_col = next(
+                        (
+                            col
+                            for col in target_columns
+                            if col.name == source_col.name
+                            and col.data_type == source_col.data_type
+                        ),
+                        None,
                     )
-                    current_order += 1
 
-                # Bulk create rows
-                Row.objects.bulk_create(new_rows)
-
-                # Get cells for current batch of rows
-                batch_cells = Cell.objects.filter(
-                    row__in=batch_rows, deleted=False
-                ).select_related("column")
-
-                # Create new cells
-                for cell in batch_cells:
-                    if str(cell.column.id) in column_mapping:
-                        new_cells.append(
-                            Cell(
-                                id=uuid.uuid4(),
+                    if matching_col:
+                        column_mapping[str(source_col.id)] = str(matching_col.id)
+                    else:
+                        # Create new column for unmatched source columns
+                        new_col_id = uuid.uuid4()
+                        new_columns.append(
+                            Column(
+                                id=new_col_id,
+                                name=source_col.name,
+                                data_type=DataTypeChoices.TEXT.value,
+                                source=SourceChoices.OTHERS.value,
                                 dataset=target_dataset,
-                                column_id=column_mapping[str(cell.column.id)],
-                                row_id=row_id_mapping[cell.row_id],
-                                value=cell.value,
-                                value_infos=(
-                                    cell.value_infos
-                                    if cell.value_infos
-                                    else json.dumps({})
-                                ),
-                                status=cell.status,
                             )
                         )
+                        column_mapping[str(source_col.id)] = str(new_col_id)
 
-                # Bulk create cells
-                if new_cells:
-                    Cell.objects.bulk_create(new_cells)
+                # Bulk create new columns
+                if new_columns:
+                    Column.objects.bulk_create(new_columns)
+
+                    # Update target dataset's column order and config
+                    column_order = target_dataset.column_order or []
+                    column_config = target_dataset.column_config or {}
+
+                    # Add new columns in the same order as source dataset
+                    for source_col in source_columns:
+                        if str(source_col.id) in column_mapping:
+                            new_col_id = column_mapping[str(source_col.id)]
+                            # Only add to column_order if it's a new column
+                            if new_col_id not in column_order:
+                                column_order.append(new_col_id)
+                                column_config[new_col_id] = {
+                                    "is_visible": True,
+                                    "is_frozen": None,
+                                }
+
+                    target_dataset.column_order = column_order
+                    target_dataset.column_config = column_config
+                    target_dataset.save()
+
+                # Copy rows and cells in batches
+                batch_size = 1000
+                current_order = max_order + 1
+
+                for i in range(0, new_rows_count, batch_size):
+                    batch_row_ids = source_row_ids[i : i + batch_size]
+                    new_rows = []
+                    new_cells = []
+                    row_id_mapping = {}
+
+                    # Create new rows
+                    for source_row_id in batch_row_ids:
+                        new_row_id = uuid.uuid4()
+                        row_id_mapping[source_row_id] = new_row_id
+                        new_rows.append(
+                            Row(
+                                id=new_row_id,
+                                dataset=target_dataset,
+                                order=current_order,
+                            )
+                        )
+                        current_order += 1
+
+                    # Bulk create rows
+                    Row.objects.bulk_create(new_rows)
+
+                    # Get cells for current batch of rows
+                    batch_cells = Cell.objects.filter(
+                        row_id__in=batch_row_ids, deleted=False
+                    ).select_related("column")
+
+                    # Create new cells
+                    for cell in batch_cells:
+                        if str(cell.column.id) in column_mapping:
+                            new_cells.append(
+                                Cell(
+                                    id=uuid.uuid4(),
+                                    dataset=target_dataset,
+                                    column_id=column_mapping[str(cell.column.id)],
+                                    row_id=row_id_mapping[cell.row_id],
+                                    value=cell.value,
+                                    value_infos=(
+                                        cell.value_infos
+                                        if cell.value_infos
+                                        else json.dumps({})
+                                    ),
+                                    status=cell.status,
+                                )
+                            )
+
+                    # Bulk create cells
+                    if new_cells:
+                        Cell.objects.bulk_create(new_cells)
 
             mark_dataset_updated(target_dataset.pk)
             return self._gm.success_response(

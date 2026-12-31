@@ -17,6 +17,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportMessageResponseSerializer,
 )
+from model_hub.services.dataset_append_lock import lock_dataset_for_append
 from model_hub.services.dataset_job_writes import save_from_job
 from model_hub.services.dataset_schema import unchecked_rows_refusal
 from model_hub.services.dataset_updated_time import mark_dataset_updated
@@ -210,11 +211,8 @@ class AddRowsFromHuggingFaceView(APIView):
             # data.reset_index()
 
             with transaction.atomic():
-                dataset = (
-                    _request_dataset_queryset(request)
-                    .select_for_update(of=("self",), no_key=True)
-                    .filter(id=dataset_id)
-                    .first()
+                dataset = lock_dataset_for_append(
+                    _request_dataset_queryset(request), dataset_id
                 )
                 if not dataset:
                     return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
@@ -300,7 +298,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     for index in range(int(new_rows_count))
                 ]
                 Row.objects.bulk_create(new_rows, batch_size=1000)
-            rows = {index: str(row.id) for index, row in enumerate(new_rows)}
+            new_row_ids = {index: str(row.id) for index, row in enumerate(new_rows)}
             mark_dataset_updated(dataset.pk)
 
             # Start processing using Temporal
@@ -318,7 +316,7 @@ class AddRowsFromHuggingFaceView(APIView):
                     str(organization.id),
                     new_rows_count,
                     column_order,
-                    rows,
+                    new_row_ids,
                     *([revision] if revision else []),
                 ),
                 queue="tasks_l",

@@ -272,17 +272,67 @@ def test_add_rows_from_existing_imports_first_num_rows_by_order(
 
 
 @pytest.mark.django_db
-def test_add_rows_from_existing_that_fails_part_way_adds_no_rows(
+def test_merge_copies_only_the_rows_the_source_had_when_it_started(
     auth_client, dataset_factory, monkeypatch
+):
+    source_dataset, source_input, _source_output = dataset_factory("Growing source")
+    target_dataset, target_input, _target_output = dataset_factory("Growing target")
+    add_row(source_dataset, {source_input: "first"}, order=0)
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request",
+        None,
+    )
+    bulk_create = RowActivityQuerySet.bulk_create
+
+    def add_a_source_row_first(self, *args, **kwargs):
+        if self.model is Row:
+            add_row(source_dataset, {source_input: "later"}, order=1)
+        return bulk_create(self, *args, **kwargs)
+
+    monkeypatch.setattr(RowActivityQuerySet, "bulk_create", add_a_source_row_first)
+
+    response = auth_client.post(
+        f"/model-hub/datasets/{source_dataset.id}/merge/",
+        {"target_dataset_id": str(target_dataset.id), "selected_all_rows": True},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert list(
+        Cell.objects.filter(column=target_input).values_list("value", flat=True)
+    ) == ["first"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["copy", "merge", "duplicate"])
+def test_an_append_that_fails_part_way_adds_no_rows(
+    auth_client, dataset_factory, monkeypatch, action
 ):
     source_dataset, source_input, _source_output = dataset_factory("Failed copy source")
     target_dataset, target_input, _target_output = dataset_factory("Failed copy target")
     add_row(source_dataset, {source_input: "source"}, order=0)
-    monkeypatch.setattr(
-        "model_hub.views.datasets.add_rows.existing_dataset."
-        "log_and_deduct_cost_for_resource_request",
-        None,
-    )
+    add_row(target_dataset, {target_input: "kept"}, order=0)
+    for module in ("datasets.add_rows.existing_dataset", "develop_dataset"):
+        monkeypatch.setattr(
+            f"model_hub.views.{module}.log_and_deduct_cost_for_resource_request", None
+        )
+    path, payload = {
+        "copy": (
+            f"develops/{target_dataset.id}/add_rows_from_existing_dataset",
+            {
+                "source_dataset_id": str(source_dataset.id),
+                "column_mapping": {str(source_input.id): str(target_input.id)},
+            },
+        ),
+        "merge": (
+            f"datasets/{source_dataset.id}/merge",
+            {"target_dataset_id": str(target_dataset.id), "selected_all_rows": True},
+        ),
+        "duplicate": (
+            f"datasets/{target_dataset.id}/duplicate-rows",
+            {"selected_all_rows": True},
+        ),
+    }[action]
     bulk_create = RowActivityQuerySet.bulk_create
 
     def fail_on_cells(self, *args, **kwargs):
@@ -292,17 +342,10 @@ def test_add_rows_from_existing_that_fails_part_way_adds_no_rows(
 
     monkeypatch.setattr(RowActivityQuerySet, "bulk_create", fail_on_cells)
 
-    response = auth_client.post(
-        f"/model-hub/develops/{target_dataset.id}/add_rows_from_existing_dataset/",
-        {
-            "source_dataset_id": str(source_dataset.id),
-            "column_mapping": {str(source_input.id): str(target_input.id)},
-        },
-        format="json",
-    )
+    response = auth_client.post(f"/model-hub/{path}/", payload, format="json")
 
     assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-    assert not Row.objects.filter(dataset=target_dataset).exists()
+    assert Row.objects.filter(dataset=target_dataset).count() == 1
 
 
 @pytest.mark.django_db

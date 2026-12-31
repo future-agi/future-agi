@@ -17,6 +17,7 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportedResponseSerializer,
 )
+from model_hub.services.dataset_append_lock import lock_dataset_for_append
 from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_schema import copied_rows_refusal
 from model_hub.services.dataset_updated_time import mark_dataset_updated
@@ -231,11 +232,8 @@ class AddRowsFromExistingView(APIView):
             ).exclude(id__in=column_mapping.values())
 
             with transaction.atomic():
-                target_dataset = (
-                    _request_dataset_queryset(request)
-                    .select_for_update(of=("self",), no_key=True)
-                    .filter(id=dataset_id)
-                    .first()
+                target_dataset = lock_dataset_for_append(
+                    _request_dataset_queryset(request), dataset_id
                 )
                 if not target_dataset:
                     return self._gm.not_found("Target dataset not found")

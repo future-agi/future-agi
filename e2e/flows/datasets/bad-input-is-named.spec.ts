@@ -3,11 +3,14 @@ import { columnId, deleteDataset, readDataset, seedDataset } from '../../lib/dat
 import { flowAnnotation } from '../../lib/flow-meta';
 
 // model_hub/urls.py; DatasetListQuerySerializer, DatasetAddEmptyRowsRequestSerializer,
-// DatasetAddRowsRequestSerializer and DatasetAddRowsFromExistingRequestSerializer.
+// DatasetAddRowsRequestSerializer, DatasetAddRowsFromExistingRequestSerializer,
+// MergeDatasetRequestSerializer and DuplicateRowsRequestSerializer.
 const LIST = '/model-hub/develops/get-datasets/';
 const addEmptyRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_empty_rows/`;
 const addRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_rows/`;
 const copyRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_rows_from_existing_dataset/`;
+const mergePath = (sourceId: string) => `/model-hub/datasets/${sourceId}/merge/`;
+const duplicateRowsPath = (datasetId: string) => `/model-hub/datasets/${datasetId}/duplicate-rows/`;
 // EditColumnName.jsx saves with PUT; UploadFileModal.jsx imports with POST.
 const renamePath = (datasetId: string, column: string) =>
   `/model-hub/develops/${datasetId}/update_column_name/${column}/`;
@@ -26,7 +29,7 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
     id: 'DATA-E2E-213', area: 'datasets',
     userGoal: 'Learn what is wrong with a column name or a CSV file before anything is saved, and trust the row numbers when several people add rows at once',
     steps: [
-      'API seed a dataset with three rows, then add empty rows, filled rows and rows copied from another dataset at the same time',
+      'API seed a dataset with three rows, then add empty and filled rows, copy and merge rows from another dataset and duplicate a row, all at the same time',
       'sign in, click Dataset in the sidebar and open the dataset',
       'rename a column to spaces only, then to a real name',
       'go back to the list, click New dataset and choose Upload a file',
@@ -74,11 +77,14 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
       const filledRows = Array.from({ length: ROWS_PER_REQUEST }, (_, index) =>
         ({ cells: [{ column_name: 'question', value: `added ${index} ${suffix}` }] }));
       const copy = { source_dataset_id: sourceId, column_mapping: { [sourceQuestionId]: questionId } };
+      const [seeded] = await probe.pg<{ id: string }>(
+        'SELECT id FROM model_hub_row WHERE dataset_id = $1 AND "order" = 0', [datasetId]);
       const appends = [
         { path: addEmptyRowsPath(datasetId), data: { num_rows: ROWS_PER_REQUEST } },
         { path: addRowsPath(datasetId), data: { rows: filledRows } },
         { path: copyRowsPath(datasetId), data: copy },
-        { path: copyRowsPath(datasetId), data: copy },
+        { path: mergePath(sourceId), data: { target_dataset_id: datasetId, selected_all_rows: true } },
+        { path: duplicateRowsPath(datasetId), data: { row_ids: [seeded.id], num_copies: ROWS_PER_REQUEST } },
       ];
       const answers = await Promise.all(appends.map(({ path, data }) => actor.api.request('post', path, { data })));
       expect(answers.map((answer) => answer.status)).toEqual(appends.map(() => 200));
