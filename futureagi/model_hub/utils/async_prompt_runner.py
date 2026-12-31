@@ -175,7 +175,7 @@ async def run_template_async(
 
         responses = _prepare_result_slots(execution.output, max_len)
         value_infos = _prepare_result_slots(execution.metadata, max_len)
-        if run_index is None:
+        if run_index is None and max_len:
             # A run of all rows leaves no answer of an earlier, longer run behind.
             del responses[max_len:], value_infos[max_len:]
 

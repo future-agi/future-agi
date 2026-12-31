@@ -140,6 +140,13 @@ def test_a_new_run_replaces_all_answers_of_a_longer_run(
     assert len(run.metadata) == rows
 
 
+def test_a_run_without_rows_keeps_the_saved_answers(socket_run):
+    run = socket_run({"topic": []}, saved=["old a", "old b"])
+
+    assert run.texts == []
+    assert run.output == ["old a", "old b"]
+
+
 def test_a_run_of_one_row_keeps_the_other_answers(socket_run):
     run = socket_run({"topic": ["a", "b"]}, run_index=0, saved=["old a", "old b"])
 
