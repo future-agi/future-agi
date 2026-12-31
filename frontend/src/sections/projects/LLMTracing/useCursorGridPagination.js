@@ -402,6 +402,7 @@ export default function useCursorGridPagination(gridRef, gridElementRef) {
       }
       resetPagination({ moveGrid: false });
       setPageSize(nextPageSize);
+      dispatchObservePageChanged(1, { pageSize: nextPageSize });
     },
     [pageSize, resetPagination],
   );

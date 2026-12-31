@@ -11,7 +11,9 @@ import {
 import { rulesOf } from "src/utils/__tests__/styleRules";
 import React from "react";
 import { Route, Routes } from "react-router-dom";
+import userEvent from "@testing-library/user-event";
 import ObserveTabBar from "../ObserveTabBar";
+import CustomViewTab from "../CustomViewTab";
 import { typingInto } from "../shortcutGuards";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
@@ -36,6 +38,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
 }));
 
 const mockCreateSavedView = vi.fn();
+const mockUpdateSavedView = vi.fn();
 let mockSavedViewsList = [];
 // Features the deployment's license or plan denies.
 const capabilities = vi.hoisted(() => ({ denied: new Set() }));
@@ -50,7 +53,7 @@ vi.mock("src/api/project/saved-views", () => ({
   resolveExpectedRevision: vi.fn(),
   useGetSavedViews: () => ({ data: { custom_views: mockSavedViewsList } }),
   useCreateSavedView: () => ({ mutate: mockCreateSavedView }),
-  useUpdateSavedView: () => ({ mutate: vi.fn() }),
+  useUpdateSavedView: () => ({ mutate: mockUpdateSavedView }),
   useDeleteSavedView: () => ({ mutate: vi.fn() }),
   useReorderSavedViews: () => ({ mutate: vi.fn() }),
   // Mirror of the real helper (the factory replaces the whole module).
@@ -993,5 +996,98 @@ describe("ObserveTabBar — saveAsNewRequested handling", () => {
     expect(await screen.findByText("Save a view")).toBeInTheDocument();
     expect(await screen.findByRole("textbox")).toBeInTheDocument();
     expect(useTabStore.getState().saveAsNewRequested).toBe(false);
+  });
+});
+
+describe("ObserveTabBar — inline rename with keyboard DnD sensor", () => {
+  beforeEach(() => {
+    mockUpdateSavedView.mockReset();
+    capabilities.denied = new Set();
+    workspace.currentWorkspaceRole = "workspace_member";
+    mockSavedViewsList = [
+      {
+        id: "v1",
+        name: "Refunds",
+        tab_type: "traces",
+        can_edit: true,
+        can_delete: true,
+        is_owner: true,
+        visibility: "personal",
+        revision: 4,
+      },
+    ];
+    useTabStore.setState({ editingTabId: null });
+  });
+
+  afterEach(() => {
+    useTabStore.setState({ editingTabId: null });
+    cleanup();
+  });
+
+  it("keeps spaces when renaming a saved view inline inside the sortable tab bar", async () => {
+    const user = userEvent.setup();
+    renderWithCtx({ activeTab: "view-v1" });
+
+    const tab = screen.getByRole("tab", { name: /Refunds/ });
+    expect(tab.closest('[aria-roledescription="sortable"]')).not.toBeNull();
+
+    act(() => {
+      useTabStore.getState().startRenaming("v1");
+    });
+
+    const input = await screen.findByRole("textbox");
+    expect(input.closest('[aria-roledescription="sortable"]')).toBeNull();
+
+    await user.clear(input);
+    await user.type(input, "All open refund cases");
+    expect(input).toHaveValue("All open refund cases");
+
+    await user.keyboard("{Enter}");
+
+    expect(mockUpdateSavedView).toHaveBeenCalledWith(
+      {
+        id: "v1",
+        name: "All open refund cases",
+        expected_revision: 4,
+      },
+      expect.any(Object),
+    );
+    expect(useTabStore.getState().editingTabId).toBeNull();
+  });
+
+  it("stops rename keydown events from bubbling to draggable ancestors and cancels on Escape", async () => {
+    const user = userEvent.setup();
+    const onParentKeyDown = vi.fn();
+    const onRenameSubmit = vi.fn();
+    const onRenameCancel = vi.fn();
+
+    render(
+      <div
+        role="tablist"
+        aria-label="Saved views"
+        tabIndex={-1}
+        onKeyDown={onParentKeyDown}
+      >
+        <CustomViewTab
+          view={mockSavedViewsList[0]}
+          isActive
+          isRenaming
+          onClick={vi.fn()}
+          onRenameSubmit={onRenameSubmit}
+          onRenameCancel={onRenameCancel}
+        />
+      </div>,
+    );
+
+    const input = screen.getByRole("textbox");
+    await user.clear(input);
+    await user.type(input, "one two");
+    expect(input).toHaveValue("one two");
+    expect(onParentKeyDown).not.toHaveBeenCalled();
+
+    await user.keyboard("{Escape}");
+    expect(onRenameCancel).toHaveBeenCalledTimes(1);
+    expect(onRenameSubmit).not.toHaveBeenCalled();
+    expect(onParentKeyDown).not.toHaveBeenCalled();
   });
 });
