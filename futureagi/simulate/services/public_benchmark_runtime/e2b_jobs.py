@@ -42,7 +42,11 @@ from simulate.services.harness_releases import (
     release_manifest_digest,
     upload_release_archive,
 )
-from simulate.services.hosted_harness import HostedHarnessError, publication_refused
+from simulate.services.hosted_harness import (
+    HostedHarnessError,
+    canonical_json_bytes,
+    publication_refused,
+)
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 
 logger = structlog.get_logger(__name__)
@@ -933,6 +937,9 @@ def _validate_parity_result(
     source_digest = result.get("source_digest") or raw_report.get("source_digest")
     if isinstance(source_digest, str) and source_digest.strip():
         report["source_digest"] = source_digest.strip()
+    checked_runtime = meta.get("runtime_config")
+    if isinstance(checked_runtime, Mapping):
+        report["checked_runtime_config"] = dict(checked_runtime)
 
     loaded_split_counts: dict[str, int] | None = None
     raw_splits = result.get("loaded_split_counts")
@@ -1052,7 +1059,9 @@ def record_benchmark_job(
         import_id = meta.get("import_id")
         locked_import = (
             HarnessBenchmarkImport.no_workspace_objects.select_for_update(of=("self",))
-            .select_related("organization", "workspace", "supersedes_environment")
+            .select_related(
+                "organization", "workspace", "supersedes_environment", "parity_job"
+            )
             .filter(
                 id=import_id,
                 organization_id=locked_job.organization_id,
@@ -1173,9 +1182,12 @@ def record_benchmark_job(
                         "Benchmark import lock job was superseded.",
                         status_code=409,
                     )
-                if locked_import.upstream_revision != str(
-                    meta["upstream_revision"]
-                ) or int(locked_import.repeats) != int(meta["repeats"]):
+                if (
+                    locked_import.upstream_revision != str(meta["upstream_revision"])
+                    or int(locked_import.repeats) != int(meta["repeats"])
+                    or canonical_json_bytes(dict(locked_import.runtime_config or {}))
+                    != canonical_json_bytes(dict(meta.get("runtime_config") or {}))
+                ):
                     raise HostedHarnessError(
                         "benchmark_import_modified",
                         "Benchmark import changed while locking; please retry.",

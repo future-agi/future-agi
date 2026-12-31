@@ -1374,6 +1374,18 @@ class HarnessJobCreateSerializer(serializers.Serializer):
                     "source": "provider sources require a connected Vapi/Retell/LiveKit agent or phone number"
                 }
             )
+        elif source["kind"] == "remote" and agent["connector"] in {
+            "http",
+            "chat_endpoint",
+        }:
+            raise serializers.ValidationError(
+                {
+                    "source": (
+                        "chat endpoint targets do not use remote sources; omit source "
+                        "or use source.kind='provider' and set agent.config.url"
+                    )
+                }
+            )
         # Voice scenarios are intentionally sequential by default and may each consume the
         # full conversation plus teardown/retry allowance.  A fixed one-hour ceiling made
         # otherwise healthy large runs expire partway through (typically around scenario

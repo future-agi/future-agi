@@ -573,3 +573,53 @@ def test_private_github_without_installation_says_how_to_connect():
         "This repository is private. Install the Future AGI GitHub App on it and "
         "enter its installation ID."
     ]
+
+
+@pytest.mark.parametrize(
+    "serializer_cls", [HarnessJobCreateSerializer, HarnessPreflightSerializer]
+)
+@pytest.mark.parametrize("connector", ["http", "chat_endpoint"])
+@pytest.mark.parametrize("mode", [None, "connect_only"])
+def test_chat_endpoint_refuses_remote_source(serializer_cls, connector, mode):
+    data = _create_data(parallelism=1)
+    data["source"] = {
+        "kind": "remote",
+        "endpoint": "https://chat.example.com/v1/chat",
+    }
+    agent = {
+        "connector": connector,
+        "config": {"url": "https://chat.example.com/v1/chat"},
+        "secret_refs": {},
+    }
+    if mode is not None:
+        agent["mode"] = mode
+    data["agent"] = agent
+
+    serializer = serializer_cls(data=data)
+    assert not serializer.is_valid()
+    assert "source" in serializer.errors
+
+
+@pytest.mark.parametrize(
+    "serializer_cls", [HarnessJobCreateSerializer, HarnessPreflightSerializer]
+)
+@pytest.mark.parametrize("connector", ["http", "chat_endpoint"])
+@pytest.mark.parametrize("source", [None, {"kind": "provider"}])
+def test_chat_endpoint_accepts_omitted_or_provider_source(
+    serializer_cls, connector, source
+):
+    data = _create_data(parallelism=1)
+    if source is None:
+        data.pop("source", None)
+    else:
+        data["source"] = source
+    data["agent"] = {
+        "connector": connector,
+        "mode": "connect_only",
+        "config": {"url": "https://chat.example.com/v1/chat"},
+        "secret_refs": {},
+    }
+
+    serializer = serializer_cls(data=data)
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["source"]["kind"] == "provider"

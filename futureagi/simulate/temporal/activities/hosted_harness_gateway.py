@@ -455,6 +455,12 @@ async def record_hosted_harness_launch_failure(
             ).update(error_message=job.failure["message"])
         # No launch of the job goes on from here, so a claim it still holds is released.
         release_certify_claim_best_effort(job)
+        if metadata.get("benchmark_job"):
+            from simulate.services.public_benchmark_runtime.e2b_jobs import (
+                reconcile_benchmark_job_failure,
+            )
+
+            reconcile_benchmark_job_failure(job)
         project_terminal_job_onto_run(job, job.terminal_at)
         return HostedHarnessLaunchRecoveryOutput(state=job.state)
 
