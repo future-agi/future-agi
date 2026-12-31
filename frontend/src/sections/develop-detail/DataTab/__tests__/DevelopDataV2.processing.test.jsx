@@ -975,4 +975,57 @@ describe("DevelopDataV2 saved-evals warm-up", () => {
     await advance(30000);
     expect(gridRowIds()).toEqual(ROW_IDS);
   });
+
+  it("destroys the prior datasource explicitly before replacing it and on unmount", async () => {
+    const client = createClient();
+    const view = renderGrid(client, { versioned: false });
+    await advance(500);
+
+    const api = gridState.api;
+    const firstSource = api.getGridOption("serverSideDatasource");
+    expect(firstSource).toBeTruthy();
+
+    const events = [];
+    const origDestroy = firstSource.destroy.bind(firstSource);
+    firstSource.destroy = vi.fn(() => {
+      events.push("destroy-first");
+      origDestroy();
+    });
+    const origSetGridOption = api.setGridOption.bind(api);
+    const setOptionSpy = vi
+      .spyOn(api, "setGridOption")
+      .mockImplementation((key, value) => {
+        if (key === "serverSideDatasource") {
+          events.push("set-datasource");
+          return undefined;
+        }
+        return origSetGridOption(key, value);
+      });
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <DevelopDataV2 datasetId="dataset-2" versioned={false} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await advance(250);
+
+    expect(events[0]).toBe("destroy-first");
+    expect(events).toContain("set-datasource");
+
+    const secondCall = setOptionSpy.mock.calls.find(
+      ([key]) => key === "serverSideDatasource",
+    );
+    const secondSource = secondCall?.[1];
+    expect(secondSource).toBeTruthy();
+    expect(secondSource).not.toBe(firstSource);
+
+    const secondDestroySpy = vi.spyOn(secondSource, "destroy");
+    view.unmount();
+    expect(secondDestroySpy).toHaveBeenCalledTimes(1);
+    expect(() => secondSource.destroy()).not.toThrow();
+
+    setOptionSpy.mockRestore();
+  });
 });
