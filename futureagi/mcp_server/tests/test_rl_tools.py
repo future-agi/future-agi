@@ -82,6 +82,13 @@ def test_rl_run_tool_schemas(registry):
 
     episodes = registry.get("list_rl_run_episodes")
     assert episodes.request["parameters"]["path"] == ["run_id"]
+    assert "include_tool_calls" not in episodes.input_schema["properties"]
+    assert "include_tool_calls" not in episodes.request["parameters"]["query"]
+    assert set(episodes.request["parameters"]["query"]) == {
+        "finished",
+        "limit",
+        "offset",
+    }
 
 
 @pytest.mark.django_db

@@ -20876,10 +20876,6 @@
             "type": "integer",
             "default": 0,
             "minimum": 0
-          },
-          "include_tool_calls": {
-            "type": "boolean",
-            "default": false
           }
         },
         "additionalProperties": false,
@@ -20903,8 +20899,7 @@
           "query": [
             "finished",
             "limit",
-            "offset",
-            "include_tool_calls"
+            "offset"
           ],
           "body": []
         }

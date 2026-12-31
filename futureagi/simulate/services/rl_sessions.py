@@ -1133,6 +1133,23 @@ def _was_unlocked(request, env_name: str) -> bool:
     return unlocked.exists()
 
 
+def resolve_playable_for_lock(lock: HarnessLockedVersion) -> Playable:
+    """Resolve one known active lock directly without looking up its environment by name."""
+    if (why := rl_built.cua_rl_refusal(lock.environment)) is not None:
+        raise why
+    playable = Playable.of(lock)
+    if playable.built:
+        if (why := rl_built.refusal(lock)) is not None:
+            raise why
+    if not playable.servable:
+        raise _refuse(
+            "environment_not_found",
+            f"Locked environment {lock.environment_id} is not published for training.",
+            404,
+        )
+    return playable
+
+
 def _own_playable(
     request, env_name: str | None, *, lock_id: str | None = None
 ) -> Playable:
@@ -1153,6 +1170,13 @@ def _own_playable(
             lock = published.filter(id=lock_id).first() or published.first()
         else:
             lock = published.first()
+            env_id = getattr(lock, "environment_id", None)
+            if (
+                env_name
+                and env_id is not None
+                and published.exclude(environment_id=env_id).exists() is True
+            ):
+                raise environment_ambiguous(env_name)
     if lock is not None:
         if (why := rl_built.cua_rl_refusal(lock.environment)) is not None:
             raise why
@@ -1227,18 +1251,24 @@ def check_create(
         for field in ("env_name", "task_spec", "split", "index")
         if field in body
     }
-    if playable.built and task_spec is None and "index" in vetted:
-        # A built sandbox leaves out scenarios it cannot run, so its index counts fewer tasks
-        # than the lock's train list until a first sandbox has told which. Pass the handle,
-        # which means one task.
-        train, index = playable.train_tasks(), vetted.pop("index")
-        if type(index) is not int or not 0 <= index < len(train):
-            raise _refuse("invalid_index", "Invalid index", 400)
-        vetted = {
-            **{field: vetted[field] for field in vetted if field != "split"},
-            "task_spec": train[index],
-        }
-    # `index` picks within the train split checked above; the sandbox validates its type.
+    if task_spec is None and "index" in vetted:
+        index = vetted["index"]
+        if playable.built:
+            # A built sandbox leaves out scenarios it cannot run, so its index counts fewer tasks
+            # than the lock's train list until a first sandbox has told which. Pass the handle,
+            # which means one task.
+            train = playable.train_tasks()
+            if type(index) is not int or not 0 <= index < len(train):
+                raise _refuse("invalid_index", "Invalid index", 400)
+            vetted.pop("index")
+            vetted = {
+                **{field: vetted[field] for field in vetted if field != "split"},
+                "task_spec": train[index],
+            }
+        else:
+            train_count = playable.split_counts().get(TaskSplit.TRAIN, 0)
+            if type(index) is not int or not 0 <= index < train_count:
+                raise _refuse("invalid_index", "Invalid index", 400)
     return vetted
 
 

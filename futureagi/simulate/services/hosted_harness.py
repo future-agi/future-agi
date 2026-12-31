@@ -30,6 +30,8 @@ from django.db.models import (
 from django.db.models.functions import Greatest
 from django.utils import timezone
 
+from accounts.key_cache import publish_key_revocation
+from accounts.models.user import OrgApiKey
 from simulate.constants.hosted_harness import DELETE_CANCEL_REASON, EGRESS_BLOCKED
 from simulate.held_back_metadata import FULL_SCOPE_READ_AT
 from simulate.models import (
@@ -5358,6 +5360,34 @@ RL_POLICY_NOT_ROUTED_REASON = "policy_not_routed"
 RL_TRAINER_UNREACHABLE_REASON = "trainer_policy_unreachable"
 
 
+def _retire_environment_trainer_keys(job: HostedHarnessJob) -> None:
+    """Revoke and hide ``rl_trainer`` keys bound strictly to ``job``."""
+    bound_keys = list(
+        OrgApiKey.no_workspace_objects.select_for_update()
+        .filter(
+            organization_id=job.organization_id,
+            type="rl_trainer",
+            simulation_environment_id=job.id,
+            deleted=False,
+        )
+        .order_by("id")
+    )
+    if not bound_keys:
+        return
+    now = timezone.now()
+    OrgApiKey.no_workspace_objects.filter(id__in=[key.id for key in bound_keys]).update(
+        enabled=False,
+        deleted=True,
+        deleted_at=now,
+        retired_at=now,
+        retired_reason="environment_deleted",
+    )
+    for key in bound_keys:
+        transaction.on_commit(
+            partial(publish_key_revocation, key.api_key, key.secret_key)
+        )
+
+
 def delete_environment(
     job: HostedHarnessJob, *, reason: str = DELETE_CANCEL_REASON
 ) -> None:
@@ -5389,6 +5419,7 @@ def delete_environment(
         )
 
         require_no_locked_version(locked)
+        _retire_environment_trainer_keys(locked)
         from simulate.services.harness_versioning.nudges import (
             close_environment_nudges,
         )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from rest_framework import serializers
 
 from simulate.services.harness_starting_records import CHOICES_MAX, SUMMARY_VALUES
+from tfc.utils.serializer_fields import JsonValueField
 
 
 class HarnessSeededRowChoiceSerializer(serializers.Serializer):
@@ -48,7 +49,7 @@ class HarnessStartingRecordSerializer(serializers.Serializer):
         help_text=f"The row in one line: its key, then up to {SUMMARY_VALUES} of its other values; null when missing.",
     )
     fields = serializers.DictField(  # type: ignore[assignment]  # the API field is named fields, as Serializer's own
-        child=serializers.JSONField(allow_null=True),
+        child=JsonValueField(allow_null=True),
         allow_null=True,
         help_text="The row as the world is seeded with it.",
     )

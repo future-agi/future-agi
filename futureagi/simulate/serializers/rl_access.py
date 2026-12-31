@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from rest_framework import serializers
 
+from tfc.utils.serializer_fields import JsonValueField
+
 
 class RlAccessTrainerKeySerializer(serializers.Serializer):
     id = serializers.UUIDField()
@@ -62,7 +64,9 @@ class RlAccessResponseSerializer(serializers.Serializer):
     environment_id = serializers.UUIDField()
     locked = serializers.BooleanField()
     lock = RlAccessLockSerializer(allow_null=True)
-    surface = serializers.DictField(required=False, allow_null=True)
+    surface = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False, allow_null=True
+    )
     trainer_key = RlAccessTrainerKeySerializer(allow_null=True)
     rl_available = serializers.BooleanField(
         help_text="Whether trainer sessions can run (voice, CUA, unlocked, and built-lock bundle refusals). Hosted runs are not gated by this."

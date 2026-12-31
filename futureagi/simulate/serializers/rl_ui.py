@@ -8,6 +8,7 @@ from simulate.serializers.rl_evaluations import (
 )
 from simulate.serializers.rl_runs import RlHarnessSerializer
 from simulate.services.rl_ui_runs import RUN_ORDERINGS
+from tfc.utils.serializer_fields import JsonValueField
 
 
 class RlUiRunsQuerySerializer(serializers.Serializer):
@@ -635,9 +636,11 @@ class RlUiAttemptReplayItemSerializer(serializers.Serializer):
     role = serializers.CharField()
     text = serializers.CharField(required=False, allow_blank=True)
     tool = serializers.CharField(required=False, allow_blank=True)
-    arguments = serializers.DictField(required=False)
+    arguments = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
     ok = serializers.BooleanField(required=False)
-    output = serializers.JSONField(required=False, allow_null=True)
+    output = JsonValueField(required=False, allow_null=True)
 
 
 class RlUiAttemptDetailSerializer(serializers.Serializer):

@@ -8,10 +8,10 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
-from functools import cache
 from typing import Any
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import (
     CharField,
     Exists,
@@ -498,8 +498,13 @@ def _eta_seconds(ev: RlEvaluation, view: dict[str, Any]) -> int | None:
     return max(0, int(round(remaining * avg_sec / max(parallelism, 1))))
 
 
-def held_out_view(ev: RlEvaluation, *, run_ref: str | None = None) -> dict[str, Any]:
-    view = rl_evaluations.evaluation_view(ev)
+def held_out_view(
+    ev: RlEvaluation,
+    *,
+    run_ref: str | None = None,
+    view: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    view = view if view is not None else rl_evaluations.evaluation_view(ev)
     resolved_ref = run_ref
     if resolved_ref is None:
         if ev.training_run_id is not None:
@@ -986,9 +991,14 @@ def _entries_from(
 def _run_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A page's rows. Held-out results are read here, not in _entries_from, because a
     summary reads the evaluation's trials: only a page's rows pay for it. Each evaluation
-    is summarised once, and the reward versions of the page's held-out trials are read
-    together, the same ones Compare names."""
-    view_of = cache(rl_evaluations.evaluation_view)
+    is summarised once in batch, and the reward versions of the page's held-out trials are
+    read together, the same ones Compare names."""
+    page_evals = [ev for e in entries for ev in e["evals"]]
+    views = rl_evaluations.evaluation_views(page_evals)
+
+    def view_of(ev: RlEvaluation) -> dict[str, Any]:
+        return views[ev.id]
+
     completed = [_completed_held_out(e["evals"], view_of=view_of) for e in entries]
     held_out_versions = _held_out_versions([c[2] if c else None for c in completed])
     return [
@@ -1336,15 +1346,15 @@ def list_workspace_runs(
     null too); unused ready releases are omitted. ``query`` filters the rows (see
     _row_matches); ``environments`` lists every environment whatever the filters or page.
 
-    Cost: a fixed number of queries however many environments the workspace has, plus the
-    held-out summary of each shown run that has one (two queries for a finished policy-only
-    result: its trials and its exposure count) and, once for the page, the reward versions
-    of its held-out trials (see _held_out_versions). A shown run whose latest result is not
-    finished and rated also pays the summary of each older finished one, newest first, until
-    a rated one is found: that one's trials name the versions. The runs of every ever-locked
-    environment are read together, one query per kind, then grouped, sorted and paged in
-    memory; a never-locked one has no run, since a run needs a lock. Only the page's runs
-    become rows, so only they summarise a held-out result, unless sorted by held_out."""
+    Cost: a fixed number of queries however many environments or finished held-out
+    results the workspace has: held-out summaries are batched per page via
+    ``rl_evaluations.evaluation_views`` (trials, exposure counts, and in-flight counts
+    when any policy-only evaluation is running), plus one batched read for the reward
+    versions of the page's held-out trials (see _held_out_versions). The runs of every
+    ever-locked environment are read together, one query per kind, then grouped, sorted
+    and paged in memory; a never-locked one has no run, since a run needs a lock. Only
+    the page's runs become rows, so only they summarise a held-out result, unless sorted
+    by held_out."""
     rows, matching = _workspace_rows(request, query)
     ordering = (query or {}).get("ordering")
     paged = paginate_items(
@@ -1397,11 +1407,44 @@ def delete_workspace_runs(
             status_code=409,
         )
     now = timezone.now()
-    deleted = (
-        RlTrainingRun.no_workspace_objects.filter(id__in=[run.id for run in deletable])
-        .exclude(state=RlTrainingRun.State.RUNNING)
-        .update(deleted=True, deleted_at=now, updated_at=now)
-    )
+    candidate_ids = sorted(run.id for run in deletable)
+    with transaction.atomic():
+        if candidate_ids:
+            # Lock rows in deterministic id order first, then re-read unfinished
+            # evaluations in a second query so READ COMMITTED sees any evaluation
+            # committed while waiting on the row lock.
+            locked_runs = list(
+                RlTrainingRun.no_workspace_objects.select_for_update()
+                .filter(id__in=candidate_ids, deleted=False)
+                .order_by("id")
+            )
+            locked_ids = [run.id for run in locked_runs]
+            busy_ids = set(
+                RlEvaluation.no_workspace_objects.filter(
+                    training_run_id__in=locked_ids,
+                    state__in=rl_evaluations.UNFINISHED_STATES,
+                ).values_list("training_run_id", flat=True)
+            )
+            deletable_ids = [
+                run.id
+                for run in locked_runs
+                if run.state != RlTrainingRun.State.RUNNING and run.id not in busy_ids
+            ]
+            if select_all and len(deletable_ids) != expected_count:
+                raise HostedHarnessError(
+                    "runs_changed",
+                    "The runs on this list changed, so none were deleted. Check the list and try again.",
+                    status_code=409,
+                )
+            deleted = (
+                RlTrainingRun.no_workspace_objects.filter(id__in=deletable_ids).update(
+                    deleted=True, deleted_at=now, updated_at=now
+                )
+                if deletable_ids
+                else 0
+            )
+        else:
+            deleted = 0
     asked = len(chosen) if select_all else len(named)
     return {"deleted": deleted, "skipped": asked - deleted}
 
@@ -1491,6 +1534,7 @@ def _find_entry(entries: list[dict[str, Any]], run_ref: str) -> dict[str, Any]:
 def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
     entries = _build_run_entries(target, all_locks=True)
     e = _find_entry(entries, run_ref)
+    eval_views = rl_evaluations.evaluation_views(e["evals"])
     return {
         "run_ref": e["run_ref"],
         "kind": e["kind"],
@@ -1519,7 +1563,7 @@ def get_run(request, target: UiTarget, run_ref: str) -> dict[str, Any]:
                 "per_harness": view.get("per_harness"),
             }
             for ev in e["evals"]
-            for view in (rl_evaluations.evaluation_view(ev),)
+            for view in (eval_views[ev.id],)
         ],
     }
 
@@ -1554,11 +1598,14 @@ def list_held_out(
         else:
             qs = qs.none()
     count, page, page_size, page_evals = paginate_queryset(qs, page, page_size)
+    views = rl_evaluations.evaluation_views(page_evals)
     return {
         "count": count,
         "page": page,
         "page_size": page_size,
-        "results": [held_out_view(ev, run_ref=run_ref) for ev in page_evals],
+        "results": [
+            held_out_view(ev, run_ref=run_ref, view=views[ev.id]) for ev in page_evals
+        ],
     }
 
 
@@ -1698,6 +1745,8 @@ def start_held_out(request, target: UiTarget, body: dict[str, Any]) -> dict[str,
         source_run=source_run_obj,
         auto_started=False,
         env_name=target.env_name,
+        lock=target.lock,
+        suite_release=target.suite_release,
         request=request,
     )
     return held_out_view(ev, run_ref=run_ref)
@@ -1778,10 +1827,11 @@ def compare_runs(
             )
         entries = _build_run_entries(target, lock=lock)
     else:
-        entries = _build_run_entries(target)
+        inputs = _fetch_run_inputs(target, None, False)
+        all_entries = _entries_from(target, inputs, None)
         # Runs first played on different locks share no lock to compare on.
         first_locks = {
-            e["lock"]["id"] for e in entries if e["run_ref"] in refs and e["lock"]
+            e["lock"]["id"] for e in all_entries if e["run_ref"] in refs and e["lock"]
         }
         if len(first_locks) > 1:
             raise _refuse(
@@ -1791,6 +1841,18 @@ def compare_runs(
             )
         if target.environment is not None and target.lock is None:
             raise _not_locked()
+        if target.lock is not None:
+            active_lock_id = target.lock.id
+            active_inputs = replace(
+                inputs,
+                sessions=[
+                    s for s in inputs.sessions if s.locked_version_id == active_lock_id
+                ],
+                jobs=[j for j in inputs.jobs if j.locked_version_id == active_lock_id],
+            )
+            entries = _entries_from(target, active_inputs, None)
+        else:
+            entries = all_entries
 
     compared: list[dict[str, Any]] = []
     if checkpoints_param:

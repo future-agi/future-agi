@@ -50489,11 +50489,11 @@ export interface HarnessBenchmarkNonDeterministicPinningApi {
 }
 
 export type HarnessBenchmarkCatalogEntryApiDefaultRuntimeConfig = {
-  [key: string]: string;
+  [key: string]: { [key: string]: unknown };
 };
 
 export type HarnessBenchmarkCatalogEntryApiUpstreamRuntimeConfig = {
-  [key: string]: string;
+  [key: string]: { [key: string]: unknown };
 };
 
 export interface HarnessBenchmarkCatalogEntryApi {
@@ -51181,9 +51181,13 @@ export interface HarnessEnvironmentAgentRefApi {
   name: string;
 }
 
-export type HarnessEnvironmentApiBenchmarkRelease = { [key: string]: string };
+export type HarnessEnvironmentApiBenchmarkRelease = {
+  [key: string]: { [key: string]: unknown };
+};
 
-export type HarnessEnvironmentApiUpstreamUpdate = { [key: string]: string };
+export type HarnessEnvironmentApiUpstreamUpdate = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface HarnessEnvironmentApi {
   id: string;
@@ -51654,11 +51658,11 @@ export interface HarnessEnvironmentConnectApi {
 }
 
 export type HarnessEnvironmentOverviewApiBenchmarkRelease = {
-  [key: string]: string;
+  [key: string]: { [key: string]: unknown };
 };
 
 export type HarnessEnvironmentOverviewApiUpstreamUpdate = {
-  [key: string]: string;
+  [key: string]: { [key: string]: unknown };
 };
 
 export interface HarnessEnvironmentOverviewApi {
@@ -57080,9 +57084,13 @@ export interface HarnessLockedVersionApi {
   label: string;
 }
 
-export type HarnessVersionsApiBenchmarkRelease = { [key: string]: string };
+export type HarnessVersionsApiBenchmarkRelease = {
+  [key: string]: { [key: string]: unknown };
+};
 
-export type HarnessVersionsApiUpstreamUpdate = { [key: string]: string };
+export type HarnessVersionsApiUpstreamUpdate = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface HarnessVersionsApi {
   agent: HarnessVersionApi[];
@@ -60400,21 +60408,29 @@ export interface HarnessHostedAgentResponseApi {
   agent_version_id: string;
 }
 
-export type HarnessImageWorldResponseApiTablesItem = { [key: string]: string };
+export type HarnessImageWorldResponseApiTablesItem = {
+  [key: string]: { [key: string]: unknown };
+};
 
-export type HarnessImageWorldResponseApiToolsItem = { [key: string]: string };
+export type HarnessImageWorldResponseApiToolsItem = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export type HarnessImageWorldResponseApiPersonalDataItem = {
-  [key: string]: string;
+  [key: string]: { [key: string]: unknown };
 };
 
 export type HarnessImageWorldResponseApiRelationshipsItem = {
-  [key: string]: string;
+  [key: string]: { [key: string]: unknown };
 };
 
-export type HarnessImageWorldResponseApiStagesItem = { [key: string]: string };
+export type HarnessImageWorldResponseApiStagesItem = {
+  [key: string]: { [key: string]: unknown };
+};
 
-export type HarnessImageWorldResponseApiNotReadItem = { [key: string]: string };
+export type HarnessImageWorldResponseApiNotReadItem = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export type HarnessImageWorldResponseApiArtifactSources = {
   [key: string]: unknown;
@@ -62063,7 +62079,9 @@ export interface HarnessReleaseSourceApi {
   title: string;
 }
 
-export type HarnessReleaseApiBenchmarkRelease = { [key: string]: string };
+export type HarnessReleaseApiBenchmarkRelease = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export interface HarnessReleaseApi {
   id: string;
@@ -64283,7 +64301,9 @@ export interface PersonaFieldOptionsApi {
   readonly regional_mix_choices?: string;
 }
 
-export type RlAccessResponseApiSurface = { [key: string]: string } | null;
+export type RlAccessResponseApiSurface = {
+  [key: string]: { [key: string]: unknown };
+} | null;
 
 export interface RlAccessLockApi {
   id: string;
@@ -64452,7 +64472,9 @@ export interface RlUiAttemptRuleApi {
   sentence: string | null;
 }
 
-export type RlUiAttemptReplayItemApiArguments = { [key: string]: string };
+export type RlUiAttemptReplayItemApiArguments = {
+  [key: string]: { [key: string]: unknown };
+};
 
 export type RlUiAttemptReplayItemApiOutput = { [key: string]: unknown } | null;
 

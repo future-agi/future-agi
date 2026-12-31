@@ -244,7 +244,21 @@ class TaskRangeView(_OrsView):
         rl_sessions.require_train_split(body.get("split"))
         train = playable.train_tasks()
         start = body.get("start", 0)
-        stop = body.get("stop", len(train))
+        # OpenReward SDK sends ``stop`` while ALK's ORS server accepts ``end``; honor either.
+        has_stop = "stop" in body
+        has_end = "end" in body
+        if has_stop and has_end and body["stop"] != body["end"]:
+            raise HostedHarnessError(
+                "invalid_range",
+                "stop and end must match when both are provided",
+                status_code=400,
+            )
+        if has_stop:
+            stop = body["stop"]
+        elif has_end:
+            stop = body["end"]
+        else:
+            stop = len(train)
         if (
             type(start) is not int
             or start < 0
@@ -252,7 +266,7 @@ class TaskRangeView(_OrsView):
         ):
             raise HostedHarnessError(
                 "invalid_range",
-                "start and stop must be non-negative integers",
+                "start and stop/end must be non-negative integers",
                 status_code=400,
             )
         effective_stop = len(train) if stop is None else min(stop, len(train))
