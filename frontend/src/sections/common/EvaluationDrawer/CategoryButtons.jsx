@@ -23,11 +23,8 @@ const CategoryButtons = ({ tags, onToggle, disabled }) => (
             color: isSelected ? "primary.main" : "text.primary",
             backgroundColor: isSelected ? "action.hover" : "transparent",
             border: "1px solid",
-            fontSize: "11px",
-            fontWeight: 500,
             px: 1,
             borderColor: isSelected ? "primary.lighter" : "divider",
-            borderRadius: "4px",
             "&:hover": {
               backgroundColor: isSelected ? "action.selected" : "action.hover",
             },

@@ -17,12 +17,13 @@ from model_hub.management.commands.seed_system_evals import (
     load_yaml_evals,
     seed_evals,
 )
-from model_hub.models.choices import OwnerChoices
-from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.choices import OwnerChoices, StatusType
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.tests.recorded_experiments import make_dataset
 from model_hub.utils.eval_list import (
     EVAL_CATEGORY_TAGS,
     _tag_spellings,
+    build_user_eval_list_items,
     count_eval_categories,
     has_any_tag,
     with_any_tag,
@@ -363,6 +364,49 @@ def test_a_new_judge_is_complete(catalog, eval_id):
     else:
         assert config["output"] == "score"
         assert fields["output_type_normalized"] == "percentage"
+
+
+@pytest.mark.django_db
+def test_attached_hidden_builtin_eval_is_listed_on_dataset(
+    make_eval, auth_client, organization, workspace, user
+):
+    """Hidden built-ins (e.g. equals) stay out of pickers, but once attached to
+    a dataset they must appear in get_evals_list?eval_type=user so SDK/CLI runs
+    can identify them."""
+    dataset = make_dataset(organization, workspace, user, rows=())
+    hidden_builtin = make_eval(
+        "equals",
+        ["Output Validation"],
+        owner=OwnerChoices.SYSTEM.value,
+        eval_type="code",
+        visible_ui=False,
+    )
+    attached = UserEvalMetric.objects.create(
+        name="equals",
+        dataset=dataset,
+        organization=organization,
+        workspace=workspace,
+        template=hidden_builtin,
+        config={"mapping": {}},
+        status=StatusType.COMPLETED.value,
+    )
+
+    items = build_user_eval_list_items([attached])
+    assert [str(item["id"]) for item in items] == [str(attached.id)]
+
+    response = auth_client.get(
+        f"/model-hub/develops/{dataset.id}/get_evals_list/",
+        {"eval_type": "user"},
+    )
+    assert response.status_code == 200, response.content
+    assert any(
+        str(item["id"]) == str(attached.id)
+        for item in response.json()["result"]["evals"]
+    )
+
+    picker = auth_client.get(f"/model-hub/develops/{dataset.id}/get_evals_list/")
+    assert picker.status_code == 200, picker.content
+    assert all(item["name"] != "equals" for item in picker.json()["result"]["evals"])
 
 
 # --- Environments ---------------------------------------------------------------

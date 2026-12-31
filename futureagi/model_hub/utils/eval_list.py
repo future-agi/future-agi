@@ -461,7 +461,6 @@ def build_user_eval_list_items(
     """Build the canonical user-eval item shape used by get_evals_list."""
     from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Column, SourceChoices
-    from model_hub.utils.evals import NOT_UI_EVALS
 
     user_evals = list(user_evals)
     column_qs = Column.objects.filter(
@@ -479,9 +478,7 @@ def build_user_eval_list_items(
     for user_eval in user_evals:
         template = user_eval.template
 
-        if not template or (
-            template.name in NOT_UI_EVALS and template.name != "answer_similarity"
-        ):
+        if not template:
             continue
 
         run_config_raw = (user_eval.config or {}).get("run_config", {}) or {}

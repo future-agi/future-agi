@@ -9104,14 +9104,12 @@ class GetEvalsListView(APIView):
                     deleted=False,
                 )
             user_evals = user_evals.filter(
-                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
                 show_in_sidebar=True,
                 template__deleted=False,
             )
         else:
             # Filter by show_in_sidebar even when user_evals is provided
             user_evals = user_evals.filter(
-                Q(template__visible_ui=True) | Q(template__name="answer_similarity"),
                 show_in_sidebar=True,
             )
 
