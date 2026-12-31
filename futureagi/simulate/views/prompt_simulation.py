@@ -5,6 +5,8 @@ These views provide API endpoints for creating and managing simulations
 that use prompts as the agent source instead of SDK-based agent definitions.
 """
 
+from collections.abc import Mapping
+
 import structlog
 from django.db import transaction
 from django.db.models import Max
@@ -57,6 +59,18 @@ from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
+
+
+def _positive_int_param(params: Mapping[str, str], name: str, default: int) -> int:
+    """Read a paging parameter; the ValueError text is safe to show to the caller."""
+    message = f"{name} must be an integer greater than or equal to 1."
+    try:
+        value = int(params.get(name, default))
+    except ValueError:
+        raise ValueError(message) from None
+    if value < 1:
+        raise ValueError(message)
+    return value
 
 
 class PromptSimulationListCreateView(APIView):
@@ -781,8 +795,11 @@ class PromptSimulationScenariosView(APIView):
 
             # Get query parameters
             search_query = request.query_params.get("search", "").strip()
-            limit = int(request.query_params.get("limit", 20))
-            page = int(request.query_params.get("page", 1))
+            try:
+                limit = _positive_int_param(request.query_params, "limit", 20)
+                page = _positive_int_param(request.query_params, "page", 1)
+            except ValueError as e:
+                return self.gm.bad_request(str(e))
 
             # Get scenarios
             scenarios = limit_to_readable_workspace(
