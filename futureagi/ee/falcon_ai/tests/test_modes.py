@@ -80,6 +80,25 @@ def test_general_mode_mixes_catalog_and_native_tools():
     assert not {"add_columns", "get_cost_breakdown", "list_alert_monitors"} & names
 
 
+def test_general_mode_keeps_every_tool_and_those_of_the_skill():
+    skill = SimpleNamespace(tool_names=["web_search"])
+    names = _names(load_tools_for_mode("general", active_skill=skill))
+
+    for category in ALL_CATEGORIES:
+        assert _names(registry.list_by_category(category)) <= names, category
+    assert "web_search" in names
+
+
+@pytest.mark.parametrize("mode", ["general", "tracing", "evaluations"])
+def test_eval_tasks_alert_rules_and_error_issues_can_be_changed(mode):
+    assert {
+        "create_eval_task",
+        "pause_eval_task",
+        "create_alert_rule",
+        "update_error_cluster",
+    } <= _names(load_tools_for_mode(mode))
+
+
 def test_imagine_mode_is_where_render_widget_is_offered():
     """The other half of keeping render_widget out of general chat: Imagine is
     the one mode that still offers it."""

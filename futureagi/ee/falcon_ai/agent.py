@@ -27,6 +27,8 @@ from ee.falcon_ai.access_change_gate import (
 )
 from ee.falcon_ai.change_confirmation import (
     EDIT_PREFIXES,
+    LABEL_CHANGES,
+    ONE_TARGET_PREFIXES,
     FOLLOW_THROUGH_NOTE,
     ONE_ANSWER_CATEGORIES,
     args_digest,
@@ -227,7 +229,15 @@ def _classify_confirmation_reply(user_message: Any) -> str:
     return "question" if _ACCEPT_CONFIRMATION_RE.search(text) else "other"
 
 
-def _extract_primary_entity_id(result_text: str) -> str | None:
+def _is_whole_read(tool_name: str, args: Any) -> bool:
+    """Whether the model needs the whole answer: a text cut in the middle cannot be
+    edited and saved again."""
+    if tool_name == "read_trace_span":
+        return bool((args or {}).get("exact"))
+    return tool_name in ("get_prompt_template", "get_prompt_run")
+
+
+def _extract_primary_entity_id(result_text: str, field: str = "id") -> str | None:
     if not result_text:
         return None
     if result_text.lstrip().startswith("{"):
@@ -236,7 +246,7 @@ def _extract_primary_entity_id(result_text: str) -> str | None:
         except ValueError:
             payload = None
         if isinstance(payload, dict):
-            top_level = payload.get("id")
+            top_level = payload.get(field)
             if isinstance(top_level, str) and re.fullmatch(_UUID, top_level):
                 return top_level
     match = _JSON_ID_FIELD.search(result_text) or _UUID_IN_BACKTICKS.search(result_text)
@@ -411,8 +421,16 @@ class AgentLoop:
         names = workflow_tool_names(held_names) | self._confirmed_changes
         if own and _is_platform_builtin_skill(skill):
             names |= set(skill.tool_names or [])
-        # The question shows the settings of a held run, not those of a second one.
-        names -= {tool.name for tool in own if _starts_a_run(tool)}
+        # The question shows the settings of a held run, not those of a second one,
+        # and the one prompt or run that a set_ or stop_ change is about.
+        once = {
+            tool.name
+            for tool in own
+            if _starts_a_run(tool) or tool.name.startswith(ONE_TARGET_PREFIXES)
+        }
+        names -= once
+        held_names -= once
+        labels = LABEL_CHANGES if held_names.isdisjoint(LABEL_CHANGES) else frozenset()
         kinds = {tool.category for tool in own} & ONE_ANSWER_CATEGORIES
         return sorted(
             tool.name
@@ -423,6 +441,7 @@ class AgentLoop:
                 or (
                     tool.category in kinds
                     and not _starts_a_run(tool)
+                    and tool.name not in labels
                     and (
                         tool.name in held_names
                         or not tool.name.startswith(EDIT_PREFIXES)
@@ -1863,18 +1882,14 @@ class AgentLoop:
                         pass
 
                 # Clean error messages before sending to LLM, then truncate.
-                # Explicit exact span reads keep the wider exact-read budget.
+                # Exact span reads and whole prompts keep the wider exact-read budget.
                 content_for_llm = result_text
                 if is_error:
                     content_for_llm = self._clean_error_message(result_text)
-                is_exact_span_read = (
-                    not is_error
-                    and exec_info["tool_name"] == "read_trace_span"
-                    and bool((exec_info.get("args") or {}).get("exact"))
-                )
                 result_limit = (
                     self.context_manager.MAX_EXACT_RESULT_CHARS
-                    if is_exact_span_read
+                    if not is_error
+                    and _is_whole_read(exec_info["tool_name"], exec_info.get("args"))
                     else None
                 )
                 truncated_result = self.context_manager.truncate_result(
@@ -2659,6 +2674,18 @@ class AgentLoop:
                 "path_prefix": "/dashboard/develop/",
                 "detail_path": "/dashboard/develop/{id}",
             },
+            "create_dataset_with_columns": {
+                "id_field": "dataset_id",
+                "title": "Dataset created",
+                "action_label": "Go to dataset",
+                "path_prefix": "/dashboard/develop/",
+                "detail_path": "/dashboard/develop/{id}",
+            },
+            "create_annotation_queue": {
+                "title": "Annotation queue created",
+                "action_label": "Go to annotation queues",
+                "path_prefix": "/dashboard/annotations/queues",
+            },
             "create_dataset_column": {
                 "title": "Column added",
                 "action_label": "Go to datasets",
@@ -2684,6 +2711,12 @@ class AgentLoop:
             },
             "create_prompt_template": {
                 "title": "Prompt template created",
+                "action_label": "Go to prompt",
+                "path_prefix": "/dashboard/workbench/",
+                "detail_path": "/dashboard/workbench/create/{id}",
+            },
+            "create_prompt_with_text": {
+                "title": "Prompt created",
                 "action_label": "Go to prompt",
                 "path_prefix": "/dashboard/workbench/",
                 "detail_path": "/dashboard/workbench/create/{id}",
@@ -2746,7 +2779,9 @@ class AgentLoop:
         action_path = card_info["path_prefix"]
         detail_template = card_info.get("detail_path")
         if detail_template:
-            entity_id = _extract_primary_entity_id(result_text)
+            entity_id = _extract_primary_entity_id(
+                result_text, card_info.get("id_field", "id")
+            )
             if entity_id:
                 action_path = detail_template.format(id=entity_id)
 

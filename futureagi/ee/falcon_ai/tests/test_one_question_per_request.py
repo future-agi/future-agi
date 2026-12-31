@@ -423,6 +423,7 @@ NEW_DATASET_CHANGES = {
 }
 # Not set_default_prompt_version: live applications read the default version.
 NEW_PROMPT_CHANGES = {"create_prompt_template", "create_prompt_with_text"}
+NEW_QUEUE_CHANGES = {"create_annotation_queue", "add_annotation_queue_items"}
 
 
 @pytest.mark.parametrize(
@@ -459,6 +460,15 @@ NEW_PROMPT_CHANGES = {"create_prompt_template", "create_prompt_with_text"}
         ),
         ("delete_datasets", set()),
         ("update_agent", set()),
+        # The question names one prompt, or one run.
+        ("set_default_prompt_version", NEW_PROMPT_CHANGES),
+        ("stop_experiment", set()),
+        # A yes to filling a queue stores no label in the user's name.
+        ("add_annotation_queue_items", NEW_QUEUE_CHANGES),
+        (
+            "submit_annotation",
+            NEW_QUEUE_CHANGES | {"submit_annotation", "complete_annotation_item"},
+        ),
     ],
 )
 def test_what_one_answer_covers(held, covered):

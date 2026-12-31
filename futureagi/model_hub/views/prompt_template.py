@@ -237,7 +237,7 @@ logger = structlog.get_logger(__name__)
 _MCP_TRUNCATION_MARKER = "\u2026 [truncated]"
 # Every mark that mcp_server/response_limits.py leaves in a text it shortened.
 _MCP_SHORTENED_TEXT = re.compile(
-    r"\[truncated\]|\[\d+ characters left out\]|\[left out: "
+    r"\[truncated(?: \d+ chars)?\]|\[\d+ characters left out\]|\[left out: "
 )
 
 

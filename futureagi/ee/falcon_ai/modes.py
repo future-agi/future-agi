@@ -43,6 +43,8 @@ ALL_CATEGORIES = [
     "annotations",
     "evaluations",
     "tracing",
+    # Eval tasks, alert rules and error issues, which the catalog groups apart.
+    "observability_eval_writes",
     "error_feed",
     "dashboards",
     "experiments",
@@ -75,7 +77,7 @@ MODES = {
         "description": "Dataset management",
     },
     "evaluations": {
-        "categories": ["context", "evaluations", "web"],
+        "categories": ["context", "evaluations", "observability_eval_writes", "web"],
         # 'add evals' / 'run evals' lands here on any page (keyword match), and
         # the prompt points those asks at dataset eval tools, which the catalog
         # files under `datasets`. Tool calls resolve only from the mode's list.
@@ -88,7 +90,13 @@ MODES = {
         "description": "Evaluation analysis",
     },
     "tracing": {
-        "categories": ["context", "tracing", "error_feed", "dashboards"],
+        "categories": [
+            "context",
+            "tracing",
+            "observability_eval_writes",
+            "error_feed",
+            "dashboards",
+        ],
         "description": "Trace debugging",
     },
     "experiments": {
@@ -360,12 +368,8 @@ def load_tools_for_mode(mode, active_skill=None, focus=None):
                 tools.append(tool)
                 seen.add(name)
 
-    # Cap tool count to avoid exceeding LLM context limits
-    MAX_TOOLS = 300
-    if len(tools) > MAX_TOOLS:
-        logger.warning("tool_count_exceeded", count=len(tools), max=MAX_TOOLS)
-        tools = tools[:MAX_TOOLS]
-
+    # Not capped: a call by name is resolved from this list, and
+    # filter_tools_for_message picks the few the model gets with each message.
     return tools
 
 

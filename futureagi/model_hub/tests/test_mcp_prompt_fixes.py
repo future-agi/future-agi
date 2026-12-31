@@ -410,6 +410,7 @@ def test_the_answer_names_the_shown_and_the_default_version(
         "Be kind. Nev... [truncated]",
         "Be kind.\u2026 [9500 characters left out] \u2026Bye.",
         "[left out: 5120 bytes]",
+        "Be kind.\n\n... [truncated 4312 chars] ...\n\nBye.",
     ],
 )
 def test_an_agent_cannot_save_shortened_text(
