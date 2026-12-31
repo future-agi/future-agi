@@ -15156,7 +15156,7 @@ class DuplicateRowsView(APIView):
                     return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
                 call_log_row.status = APICallStatusChoices.SUCCESS.value
                 call_log_row.save()
-            selected_rows = list(source_rows)
+            selected_rows = list(source_rows.order_by("order", "id"))
             source_cells = Cell.objects.filter(
                 row__in=source_rows, deleted=False
             ).select_related("column")

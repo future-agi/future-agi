@@ -305,6 +305,35 @@ def test_merge_keeps_the_row_order_of_the_source(
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("select_all", [True, False])
+def test_duplicate_rows_keeps_the_row_order(auth_client, dataset_factory, select_all):
+    dataset, input_column, _output_column = dataset_factory("Ordered duplicate")
+    rows = {
+        value: add_row(dataset, {input_column: value}, order=order)
+        for value, order in [("second", 1), ("first", 0), ("third", 2)]
+    }
+    selection = (
+        {"selected_all_rows": True}
+        if select_all
+        else {"row_ids": [str(rows[value].id) for value in ("third", "first")]}
+    )
+
+    response = auth_client.post(
+        f"/model-hub/datasets/{dataset.id}/duplicate-rows/",
+        {"num_copies": 2, **selection},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    copied = ["first", "second", "third"] if select_all else ["first", "third"]
+    assert list(
+        Cell.objects.filter(column=input_column)
+        .order_by("row__order")
+        .values_list("value", flat=True)
+    ) == ["first", "second", "third", *(v for v in copied for _ in range(2))]
+
+
+@pytest.mark.django_db
 def test_merge_copies_only_the_rows_the_source_had_when_it_started(
     auth_client, dataset_factory, monkeypatch
 ):
