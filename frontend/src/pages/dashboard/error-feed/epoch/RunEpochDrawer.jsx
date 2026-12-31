@@ -656,7 +656,7 @@ BlockedAlert.propTypes = {
 function ShipsAsRow({ ship }) {
   const next = ship.blocked ? blockerAction(ship.blocked.code) : null;
   return (
-    <Row k="Ships as">
+    <Row even k="Ships as">
       <Typography sx={{ typography: "s2" }}>{shipHeadline(ship)}</Typography>
       {ship.blocked ? (
         <Typography
@@ -751,9 +751,10 @@ function PlanForm({
           Nothing runs yet. Drafting turns these traces into scenarios you
           review next.
         </StepIntro>
-        <Box sx={sheetSx}>
+        {/* The rows carry all the space, so the first and last match the rest. */}
+        <Box sx={{ ...sheetSx, py: 0 }}>
           {(linkedAgent || plan.project_linked === false) && (
-            <Row k="Agent">
+            <Row even k="Agent">
               {linkedAgent ? (
                 <Stack
                   direction="row"
@@ -802,7 +803,7 @@ function PlanForm({
               )}
             </Row>
           )}
-          <Row k="Runs in">
+          <Row even k="Runs in">
             <Stack direction="row" alignItems="baseline" spacing={1}>
               <Typography sx={{ typography: "s2" }}>
                 {environment.name}
@@ -824,7 +825,7 @@ function PlanForm({
             ) : null}
           </Row>
           {(hasDiagnosis || editingDiagnosis) && (
-            <Row k="Diagnosis">
+            <Row even k="Diagnosis">
               <Stack spacing={0.5} data-testid="epoch-plan-diagnosis">
                 {diagnosis?.description ? (
                   <Typography sx={{ typography: "s2" }}>
@@ -863,18 +864,20 @@ function PlanForm({
               </Stack>
             </Row>
           )}
-          <Row k="Traces">
+          <Row even k="Traces">
             <Typography sx={{ typography: "s2" }}>{traceSummary}</Typography>
           </Row>
           {/* The full width of the sheet, so the messages have room. */}
           {picks.length > 0 ? (
             <Box
               sx={{
-                mb: 1.5,
+                // The Traces row's own space above the list, repeated below it.
+                mb: 1,
                 border: 1,
                 borderColor: "divider",
                 borderRadius: 1,
               }}
+              data-testid="epoch-picks"
             >
               {picks.map((pick, i) => (
                 <PickRow
@@ -889,13 +892,13 @@ function PlanForm({
               ))}
             </Box>
           ) : null}
-          <Row k="Drafting">
+          <Row even k="Drafting">
             <Typography sx={{ typography: "s2" }}>
               One builder turn, billed as authoring credits.
             </Typography>
           </Row>
           {editable ? (
-            <Row k="Budget" data-testid="epoch-plan-budget">
+            <Row even k="Budget" data-testid="epoch-plan-budget">
               <Typography sx={{ typography: "s2" }}>
                 {`You set the epoch's budget and limits after the review, before anything runs. It stops at your budget, ${plan.defaults.budget_credits.toLocaleString("en-US")} credits by default.`}
               </Typography>

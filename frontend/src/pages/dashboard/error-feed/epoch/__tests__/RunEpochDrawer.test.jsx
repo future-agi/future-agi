@@ -704,6 +704,52 @@ describe("RunEpochDrawer: the plan", () => {
   });
 });
 
+describe("RunEpochDrawer: the plan's spacing", () => {
+  // One step of the test theme's spacing.
+  const STEP = "0.25rem";
+
+  it("gives every row the same space above and below, and the trace list too", async () => {
+    plans.none = {
+      ...plans[ENV],
+      project_linked: true,
+      linked_agent: {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        name: "Airline Rebooking Assistant",
+        source_kind: "github",
+        editable: true,
+      },
+      agent_editable: true,
+      diagnosis: { description: "Reuses a stale tool result." },
+    };
+    renderDrawer();
+    const sheet = (await screen.findByText("Agent")).parentElement
+      .parentElement;
+    for (const label of [
+      "Agent",
+      "Runs in",
+      "Diagnosis",
+      "Traces",
+      "Drafting",
+      "Budget",
+      "Ships as",
+    ]) {
+      const row = within(sheet).getByText(label).parentElement;
+      // No minimum height: it would leave a one-line row its spare space below.
+      expect(row, label).toHaveStyle({
+        paddingTop: STEP,
+        paddingBottom: STEP,
+        minHeight: "0",
+        alignItems: "baseline",
+      });
+    }
+    // Nothing added outside the first and last rows.
+    expect(sheet).toHaveStyle({ paddingTop: "0rem", paddingBottom: "0rem" });
+    expect(screen.getByTestId("epoch-picks")).toHaveStyle({
+      marginBottom: STEP,
+    });
+  });
+});
+
 describe("RunEpochDrawer: the review", () => {
   beforeEach(() => {
     jobs = listed(reviewJob);
