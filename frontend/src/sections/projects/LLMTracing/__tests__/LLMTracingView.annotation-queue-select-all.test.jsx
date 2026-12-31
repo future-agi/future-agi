@@ -371,7 +371,25 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("../GraphSection/PrimaryGraph", () => ({ default: () => null }));
 vi.mock("../GraphSection/AgentGraph", () => ({ default: () => null }));
 vi.mock("../GraphSection/AgentPath", () => ({ default: () => null }));
-vi.mock("../SelectAllBanner", () => ({ default: () => null }));
+vi.mock("../SelectAllBanner", async () => {
+  const { default: PropTypes } = await import("prop-types");
+  const MockSelectAllBanner = ({ visible, noun, onSelectAll }) =>
+    visible ? (
+      <button
+        type="button"
+        data-testid="select-all-banner"
+        onClick={onSelectAll}
+      >
+        {`Select all matching ${noun}s`}
+      </button>
+    ) : null;
+  MockSelectAllBanner.propTypes = {
+    visible: PropTypes.bool,
+    noun: PropTypes.string,
+    onSelectAll: PropTypes.func,
+  };
+  return { default: MockSelectAllBanner };
+});
 vi.mock("src/sections/topics/explore/TopicFilterBar", () => ({
   default: () => null,
 }));
@@ -445,8 +463,13 @@ async function applyMixedFilters(user) {
   });
 }
 
-async function applyMixedFiltersAndOpenQueue(user) {
+async function applyMixedFiltersAndOpenQueue(user, selectAllLabel) {
   await applyMixedFilters(user);
+  if (selectAllLabel) {
+    await user.click(
+      await screen.findByRole("button", { name: selectAllLabel }),
+    );
+  }
   await user.click(screen.getByRole("button", { name: /add selected rows/i }));
   await user.click(await screen.findByText("Manager Queue"));
 }
@@ -495,6 +518,12 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
       }),
     );
     await applyMixedFilters(user);
+    expect(harness.addDatasetProps?.selectAll).toBe(false);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Select all matching traces",
+      }),
+    );
 
     await waitFor(() => {
       expect(harness.addDatasetProps).toEqual(
@@ -525,6 +554,11 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
       await user.click(
         await screen.findByRole("button", {
           name: "Header select all traces",
+        }),
+      );
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Select all matching traces",
         }),
       );
 
@@ -558,6 +592,11 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
           name: "Header select all spans",
         }),
       );
+      await user.click(
+        await screen.findByRole("button", {
+          name: "Select all matching spans",
+        }),
+      );
 
       await waitFor(() => {
         expect(harness.addDatasetProps).toEqual(
@@ -581,6 +620,11 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
       }),
     );
     await applyMixedFilters(user);
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Select all matching spans",
+      }),
+    );
 
     await waitFor(() => {
       expect(harness.addDatasetProps).toEqual(
@@ -630,7 +674,7 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         name: "Header select all traces",
       }),
     );
-    await applyMixedFiltersAndOpenQueue(user);
+    await applyMixedFiltersAndOpenQueue(user, "Select all matching traces");
 
     await waitFor(() => {
       expect(harness.addItems).toHaveBeenCalledWith(
@@ -667,7 +711,7 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
         name: "Header select all spans",
       }),
     );
-    await applyMixedFiltersAndOpenQueue(user);
+    await applyMixedFiltersAndOpenQueue(user, "Select all matching spans");
 
     await waitFor(() => {
       expect(harness.addItems).toHaveBeenCalledWith(
@@ -744,6 +788,11 @@ describe("LLMTracingView header select-all annotation queue contract", () => {
       harness.traceStore.set({
         selectAll: true,
         toggledNodes: [crossProjectRowId("project-b", "trace-excluded")],
+      }),
+    );
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Select all matching traces",
       }),
     );
 
