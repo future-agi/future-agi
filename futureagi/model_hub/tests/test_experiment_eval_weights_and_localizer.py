@@ -270,6 +270,11 @@ def test_an_edit_changes_keeps_and_clears_the_weights(
 
     def edit(**fields):
         """Save the evaluation; whether the run it starts scores it again."""
+        # A run that is still in progress queues a wait-then-rerun Temporal
+        # workflow (#17895) rather than starting an immediate rerun.
+        ExperimentsTable.objects.filter(id=experiment.id).update(
+            status=StatusType.COMPLETED.value
+        )
         with patch(
             "tfc.temporal.experiments.start_experiment_v2_workflow",
             return_value="wf-2",
