@@ -91,13 +91,7 @@ class LLMHandler(BaseModelHandler):
         start_time = time.time()
 
         # Build payload using utility
-        payload = PayloadBuilder.build_llm_payload(
-            self.context,
-            self.context.provider or "openai",
-            self.context.api_key,
-            # A custom model is delegated to CustomModelHandler below.
-            custom_goes_to_http=True,
-        )
+        payload = self._build_payload()
 
         # An experiment row keeps what was asked: its evaluations can read it.
         _capture_llm_messages(payload)
@@ -119,18 +113,36 @@ class LLMHandler(BaseModelHandler):
         start_time = time.time()
 
         # Build payload using utility
-        payload = PayloadBuilder.build_llm_payload(
-            self.context,
-            self.context.provider or "openai",
-            self.context.api_key,
-            # A custom model is delegated to CustomModelHandler below.
-            custom_goes_to_http=True,
-        )
+        payload = self._build_payload()
 
         if streaming:
             return await self._streaming_execution_async(payload, start_time)
         else:
             return await self._regular_execution_async(payload, start_time)
+
+    def _build_payload(self) -> dict[str, Any]:
+        """The LiteLLM payload of this call.
+
+        An AI Gateway key saved for a custom base URL keeps that URL as
+        ``api_base``, so the direct call made when the gateway one fails goes
+        to the same host (through the guarded client), never to the vendor's.
+        The gateway call reads neither field.
+        """
+        api_key, api_base = self.context.api_key, None
+        if self.context.uses_gateway_provider_key and self.context.provider != "azure":
+            from model_hub.services.gateway_provider_keys import split_custom_endpoint
+
+            api_key, api_base = split_custom_endpoint(api_key)
+        payload = PayloadBuilder.build_llm_payload(
+            self.context,
+            self.context.provider or "openai",
+            api_key,
+            # A custom model is delegated to CustomModelHandler by the caller.
+            custom_goes_to_http=True,
+        )
+        if api_base:
+            payload["api_base"] = api_base
+        return payload
 
     # -------------------------------------------------------------------------
     # Org-Bound AI Gateway Routing (BYOK: Settings > AI Providers & Gateway BYOK)

@@ -372,6 +372,7 @@ INSTALLED_APPS = [
 from tfc.ee_loader import (  # noqa: E402
     api_schema_public,
     ee_feature_enabled,
+    feature_flag_setting,
     has_ee,
     is_cloud_env,
     topics_explore_setting,
@@ -943,16 +944,14 @@ API_SCHEMA_PUBLIC = api_schema_public()
 CLOUD_DEPLOYMENT_SECRET = os.environ.get("CLOUD_DEPLOYMENT_SECRET", "")
 AVAILABLE_REGIONS = os.environ.get("AVAILABLE_REGIONS", "")
 
-# The Topics explore reads on a self-hosted install: their APIs answer 404
-# unless this is on. A hosted deployment (CLOUD_DEPLOYMENT names a region)
-# ignores this and reads the topicsExplore PostHog flag for the organization
-# instead.
+# The Topics explore reads: on by default everywhere (Cloud and self-hosted),
+# independent of PostHog. Set TOPICS_EXPLORE=off to answer 404.
 TOPICS_EXPLORE = topics_explore_setting()
 
 
-# API and workers must agree on the live-processing kill switch.
+# API and workers must agree on the live-processing kill switch (on by default).
 def _topics_tab(environ):
-    return environ.get("TOPICS_LIVE", "off").strip().lower() in ("on", "true", "1")
+    return feature_flag_setting("TOPICS_LIVE", environ, default=True)
 
 
 TOPICS_LIVE = _topics_tab(os.environ)
@@ -1019,37 +1018,21 @@ TOPICS_READER_CONNECTIONS = _topics_reader_connections(os.environ)
 # read again without parallel workers, pg_memory.parallel_fallback).
 TOPICS_READ_WORK_MEM = os.environ.get("TOPICS_READ_WORK_MEM", "0").strip()
 
-# The Insights hub on a self-hosted install: the reads only the hub makes
-# (recent Instant eval questions across projects) answer 404 unless this is
-# on. The web app has its own switch, VITE_INSIGHTS_HUB; set both. A
-# hosted deployment (CLOUD_DEPLOYMENT names a region) ignores this and reads
-# the insightsHub PostHog flag for the organization instead.
-INSIGHTS_HUB = os.environ.get("INSIGHTS_HUB", "off").strip().lower() in (
-    "on",
-    "true",
-    "1",
-)
+# The Insights hub reads (recent Instant eval questions across projects): on
+# by default everywhere (Cloud and self-hosted), independent of PostHog. Set
+# INSIGHTS_HUB=off to answer 404.
+INSIGHTS_HUB = feature_flag_setting("INSIGHTS_HUB", default=True)
 
-# Ask's split by prompt version on a self-hosted install: when on, a run
-# stores the prompt version of each row it reads, and a run's answers can be
-# split by it. A hosted deployment (CLOUD_DEPLOYMENT names a region) ignores
-# this and reads the askVersionSplit PostHog flag for the organization.
-ASK_VERSION_SPLIT = os.environ.get("ASK_VERSION_SPLIT", "off").strip().lower() in (
-    "on",
-    "true",
-    "1",
-)
+# Ask's split by prompt version: on by default everywhere (Cloud and
+# self-hosted), independent of PostHog. When on, a run stores the prompt
+# version of each row it reads, and a run's answers can be split by it. Set
+# ASK_VERSION_SPLIT=off to disable.
+ASK_VERSION_SPLIT = feature_flag_setting("ASK_VERSION_SPLIT", default=True)
 
-# The change explainer on a self-hosted install: its write APIs (release
-# markers, saved explanations) answer 404 unless this is on. The web app has
-# its own switch, VITE_WHY_EXPLAINER; set both. A hosted deployment
-# (CLOUD_DEPLOYMENT names a region) ignores this and reads the whyExplainer
-# PostHog flag for the organization instead.
-WHY_EXPLAINER = os.environ.get("WHY_EXPLAINER", "off").strip().lower() in (
-    "on",
-    "true",
-    "1",
-)
+# The change explainer write APIs (release markers, saved explanations): on by
+# default everywhere (Cloud and self-hosted), independent of PostHog. Set
+# WHY_EXPLAINER=off to answer 404.
+WHY_EXPLAINER = feature_flag_setting("WHY_EXPLAINER", default=True)
 
 # Addresses (CIDRs, comma-separated) of the reverse proxies in front of the
 # API. When set, the client address is read from X-Forwarded-For only through

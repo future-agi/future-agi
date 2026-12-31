@@ -133,8 +133,6 @@ const hasUnsupportedAction = (check) =>
   check?.action !== undefined &&
   !checkActionsFor(check.name).includes(check.action);
 
-// `readOnly`: the policy can be read, not saved (a Viewer; the Policies tab
-// says why).
 export default function PolicyDialog({
   open,
   onClose,

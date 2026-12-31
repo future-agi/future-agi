@@ -1,6 +1,6 @@
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ChoosePromptTemplateDrawer } from "../ChoosePromptTemplateDrawer";
 
@@ -141,5 +141,57 @@ describe("ChoosePromptTemplateDrawer", () => {
       });
       expect(actionButtons).toHaveLength(1);
     });
+  });
+
+  it("lists a category once, as it is written, and filters by it", async () => {
+    mocks.axiosGet.mockImplementation((url) =>
+      Promise.resolve({
+        data: {
+          result: url.includes("get-all-categories")
+            ? ["analytics", "RAG & QA", "support", "Support", null]
+            : {
+                total_count: 1,
+                data: [
+                  {
+                    id: "sample-1",
+                    name: "Grounded answers",
+                    is_sample: true,
+                    prompt_config_snapshot: {
+                      messages: [{ role: "system", content: "Cite sources." }],
+                    },
+                  },
+                ],
+              },
+        },
+      }),
+    );
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <ChoosePromptTemplateDrawer open onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("RAG & QA")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Support"));
+    await waitFor(() =>
+      expect(mocks.axiosGet).toHaveBeenCalledWith(
+        "/model-hub/prompt-base-templates/",
+        { params: { page_size: 30, page_number: 0, category: "Support" } },
+      ),
+    );
+
+    // An older lower-case category gets a capital; the filter keeps its name.
+    expect(screen.queryByText("analytics")).toBeNull();
+    fireEvent.click(screen.getByText("Analytics"));
+    await waitFor(() =>
+      expect(mocks.axiosGet).toHaveBeenCalledWith(
+        "/model-hub/prompt-base-templates/",
+        { params: { page_size: 30, page_number: 0, category: "analytics" } },
+      ),
+    );
   });
 });

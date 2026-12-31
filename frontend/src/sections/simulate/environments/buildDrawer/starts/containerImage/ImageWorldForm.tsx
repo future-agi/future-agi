@@ -26,6 +26,7 @@ import {
 } from "../containerImageUtils";
 import { StartCard, StartFooter } from "../startBits";
 import ImageSourceFields from "./ImageSourceFields";
+import ImageWorldChecks from "./ImageWorldChecks";
 import ImageWorldReview from "./ImageWorldReview";
 import ImageWorldStatus from "./ImageWorldStatus";
 import OptionalSection from "./OptionalSection";
@@ -333,6 +334,8 @@ export default function ImageWorldForm({
             onPersonalDataAction={changePersonalDataAction}
           />
         )}
+
+        {world && <ImageWorldChecks world={world} />}
 
         {build.isError && (
           <Alert severity="error">{errorMessage(build.error)}</Alert>

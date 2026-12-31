@@ -1,8 +1,28 @@
 package vendors
 
 import (
+	"slices"
+
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 )
+
+// declaredOAuthPilots are the rest providers outside the Google and Microsoft
+// client groups that sign each person in with the OAuth their record declares:
+// app id to provider id. The pair is pinned, so no other record of the app, and
+// no other app, is admitted by declaring the same fields.
+var declaredOAuthPilots = map[string]string{"discord": "oauth"}
+
+// declaredOAuthProvider reports whether p is a declaredOAuthPilots record in
+// the shape the runtime serves: FutureAGI's own rest provider, OAuth 2 with
+// PKCE in the app's own client group, signing in each person.
+func declaredOAuthProvider(p *manifest.Provider) bool {
+	return p != nil && p.ID != "" && declaredOAuthPilots[p.App] == p.ID &&
+		p.Kind == manifest.KindREST && p.Publisher == "futureagi" &&
+		p.Auth.Kind == manifest.AuthOAuth2 && p.Auth.OAuth2 != nil && p.Auth.OAuth2.PKCE &&
+		(p.Auth.OAuth2.ClientGroup == "" || p.Auth.OAuth2.ClientGroup == p.App) &&
+		k2ClientSource(p) != "" && slices.Contains(p.AccountModes, "user") &&
+		p.Tools.Source == manifest.ToolsOperations && len(p.AllTools()) > 0
+}
 
 // k2ClientSource names only declared sources; tokens come from the backend.
 func k2ClientSource(p *manifest.Provider) string {
@@ -39,7 +59,7 @@ func providerClientSource(p *manifest.Provider, source string) bool {
 		if declared != "org" && declared != "platform" {
 			return false
 		}
-		if declared == "platform" && !googlePlatformPilots[p.App] {
+		if declared == "platform" && !googlePlatformPilots[p.App] && declaredOAuthPilots[p.App] != p.ID {
 			return false
 		}
 		if declared == source {

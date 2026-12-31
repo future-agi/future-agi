@@ -136,12 +136,14 @@ Step.propTypes = {
   label: PropTypes.string.isRequired,
 };
 
+const QUIET = { upgradeRefusalHandled: true };
+
 export default function HubTopicsHow({ projectId, onClose }) {
   const headingId = useId();
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const canWrite = useCanStartRuns();
-  const configQuery = useTopicsConfig(projectId);
+  const configQuery = useTopicsConfig(projectId, QUIET);
   const projects = useObserveProjectList();
   const config = configQuery.data;
 

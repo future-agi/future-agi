@@ -720,17 +720,19 @@ export default function BudgetManager({
               {BUDGET_EDIT_REASON}
             </Typography>
           )}
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={handleOpenAdd}
-            disabled={!canEdit}
-            aria-describedby={describedBy}
-            sx={{ flexShrink: 0 }}
-          >
-            Add Budget
-          </Button>
+          {budgets && budgets.length > 0 && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Iconify icon="solar:add-linear" />}
+              onClick={handleOpenAdd}
+              disabled={!canEdit}
+              aria-describedby={describedBy}
+              sx={{ flexShrink: 0 }}
+            >
+              Add Budget
+            </Button>
+          )}
         </Stack>
       </Stack>
 
@@ -745,7 +747,7 @@ export default function BudgetManager({
           <EmptyState
             icon="solar:shield-check-linear"
             title="No budgets yet"
-            description="No budgets set. Add a budget to get notified or pause usage when thresholds are reached."
+            description="Get notified or pause usage when spend thresholds are reached."
             action={
               <Button
                 variant="contained"
@@ -755,7 +757,7 @@ export default function BudgetManager({
                 disabled={!canEdit}
                 aria-describedby={describedBy}
               >
-                Add budget
+                Add Budget
               </Button>
             }
             sx={{ pt: 6, pb: 6 }}

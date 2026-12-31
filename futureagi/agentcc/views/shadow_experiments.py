@@ -84,7 +84,7 @@ class AgentccShadowExperimentViewSet(
         from agentcc.models.shadow_experiment import AgentccShadowExperiment
         from tfc.ee_gating import EEResource, check_ee_can_create
 
-        current_count = AgentccShadowExperiment.objects.filter(
+        current_count = AgentccShadowExperiment.no_workspace_objects.filter(
             organization=org, deleted=False
         ).count()
         check_ee_can_create(

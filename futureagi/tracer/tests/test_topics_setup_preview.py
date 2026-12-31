@@ -609,12 +609,28 @@ def test_both_routes_are_not_found_while_topics_is_off(
 
 
 @pytest.mark.requires_ee
-def test_a_preview_needs_the_model_gate(auth_client, observe_project, started):
+def test_a_preview_needs_the_model_gate_only_when_reading_with_a_model(
+    auth_client, observe_project, started
+):
     enterprise("topics")
+    # Basic preview (no config yet, or basic_only=True) uses local embeddings
+    # only and needs no model gate.
+    basic = start(auth_client, observe_project)
+    assert basic.status_code == status.HTTP_200_OK, basic.content
+    assert len(started) == 1
+
+    config = TopicConfig.objects.create(project=observe_project, basic_only=True)
+    cache.clear()
+    still_basic = start(auth_client, observe_project)
+    assert still_basic.status_code == status.HTTP_200_OK, still_basic.content
+    assert len(started) == 2
+
+    config.basic_only = False
+    config.save(update_fields=["basic_only"])
     response = start(auth_client, observe_project)
     assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
     assert response.json()["code"] == "CAPABILITY_DENIED"
-    assert started == []
+    assert len(started) == 2
 
 
 def test_previews_past_the_hourly_bound_are_refused(
@@ -667,7 +683,7 @@ def on_cloud(monkeypatch, **verdict):
 
 
 @pytest.mark.requires_ee
-def test_a_preview_over_the_credit_cap_is_refused(
+def test_a_preview_over_the_credit_cap_is_refused_only_when_reading_with_a_model(
     auth_client, observe_project, started, monkeypatch
 ):
     on_cloud(
@@ -679,11 +695,24 @@ def test_a_preview_over_the_credit_cap_is_refused(
         limit=100,
     )
 
+    # Free Basic preview (no config yet, or basic_only=True) spends no credits.
+    basic = start(auth_client, observe_project)
+    assert basic.status_code == status.HTTP_200_OK, basic.content
+    assert len(started) == 1
+
+    config = TopicConfig.objects.create(project=observe_project, basic_only=True)
+    cache.clear()
+    still_basic = start(auth_client, observe_project)
+    assert still_basic.status_code == status.HTTP_200_OK, still_basic.content
+    assert len(started) == 2
+
+    config.basic_only = False
+    config.save(update_fields=["basic_only"])
     response = start(auth_client, observe_project)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.content
     assert response.json()["code"] == "insights_credits"
-    assert started == []
+    assert len(started) == 2
 
 
 @pytest.mark.requires_ee

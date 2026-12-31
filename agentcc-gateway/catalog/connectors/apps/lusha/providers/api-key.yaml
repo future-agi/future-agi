@@ -5,7 +5,7 @@
 schema: "connector-manifest/v1#provider"
 app: lusha
 id: api-key
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -40,3 +40,54 @@ sources:
     url: https://docs.lusha.com/mcp/setup.md
     fetchedAt: 2026-11-20
 x-omega: { oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Lusha-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "promotion"
+      description: "A subscribed contact received a promotion."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Lusha-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+    - event: "commercialActivityNews"
+      description: "A subscribed company has commercial activity news."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Lusha-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.lusha.com/webhooks/security", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.lusha.com/webhooks/manage-subscriptions", fetchedAt: 2026-12-31 }

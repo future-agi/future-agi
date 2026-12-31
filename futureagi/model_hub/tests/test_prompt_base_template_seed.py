@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -13,6 +15,7 @@ from model_hub.models.prompt_base_template import (
     DEFAULT_SAMPLE_PROMPT_TEMPLATES,
     PromptBaseTemplate,
 )
+from model_hub.views.prompt_base_template import distinct_category_names
 
 
 class _InMemoryTemplateManager:
@@ -46,7 +49,7 @@ class _InMemoryTemplateManager:
 
 
 def test_default_sample_prompt_templates_have_valid_snapshots():
-    assert len(DEFAULT_SAMPLE_PROMPT_TEMPLATES) >= 4
+    assert len(DEFAULT_SAMPLE_PROMPT_TEMPLATES) == 20
     names = [spec["name"] for spec in DEFAULT_SAMPLE_PROMPT_TEMPLATES]
     assert len(names) == len(set(names))
 
@@ -161,3 +164,77 @@ def test_llm_prompt_node_template_description_hides_internal_class_names(interna
     description = LLM_PROMPT_TEMPLATE["description"]
     assert description.strip()
     assert internal_name not in description
+
+
+@pytest.mark.parametrize(
+    "spec", DEFAULT_SAMPLE_PROMPT_TEMPLATES, ids=lambda spec: spec["name"]
+)
+def test_default_template_is_complete(spec):
+    snapshot = spec["prompt_config_snapshot"]
+    system, user = (m["content"][0]["text"] for m in snapshot["messages"])
+    assert [m["role"] for m in snapshot["messages"]] == ["system", "user"]
+    assert "## Output format" in system or "## Final answer" in system
+    assert "## Guardrails" in system or "## Safety" in system
+    # Every opening pair of braces is a well-formed variable of the user message.
+    assert "{{" not in system and "}}" not in system
+    variables = re.findall(r"\{\{[a-z_]+\}\}", user)
+    assert variables
+    assert len(variables) == user.count("{{") == user.count("}}")
+    configuration = snapshot["configuration"]
+    assert isinstance(configuration["temperature"], float)
+    # A provider's JSON mode refuses a request that never says "JSON".
+    if configuration["output_format"] == "json_object":
+        assert "JSON" in system
+
+
+@pytest.mark.django_db
+def test_seeding_updates_an_outdated_sample_and_no_user_template(
+    organization, workspace, user
+):
+    spec = DEFAULT_SAMPLE_PROMPT_TEMPLATES[0]
+    old_snapshot = {"messages": [{"role": "user", "content": "old"}]}
+    PromptBaseTemplate.create_default_sample_templates()
+    samples = PromptBaseTemplate.no_workspace_objects.filter(
+        name=spec["name"], organization__isnull=True, is_sample=True
+    )
+    sample_id = samples.get().pk
+    samples.update(
+        category="writing", prompt_config_snapshot=copy.deepcopy(old_snapshot)
+    )
+    own = PromptBaseTemplate.no_workspace_objects.create(
+        name=spec["name"],
+        organization=organization,
+        workspace=workspace,
+        created_by=user,
+        category="writing",
+        prompt_config_snapshot=copy.deepcopy(old_snapshot),
+    )
+
+    assert PromptBaseTemplate.create_default_sample_templates() == []
+
+    sample = samples.get()
+    assert sample.pk == sample_id
+    assert sample.category == spec["category"]
+    assert sample.prompt_config_snapshot == spec["prompt_config_snapshot"]
+    own.refresh_from_db()
+    assert own.category == "writing"
+    assert own.prompt_config_snapshot == old_snapshot
+
+    with patch.object(PromptBaseTemplate, "save") as save:
+        assert PromptBaseTemplate.create_default_sample_templates() == []
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("categories", "expected"),
+    [
+        (["support", "Support", None, "", "  "], ["Support"]),
+        (["Support", "support", "SUPPORT"], ["Support"]),
+        (["RAG & QA", "rag & qa"], ["RAG & QA"]),
+        (["legacy", "zeta", "Alpha"], ["Alpha", "legacy", "zeta"]),
+        (["my team", "MY TEAM", "My team"], ["My team"]),
+        ([], []),
+    ],
+)
+def test_distinct_category_names(categories, expected):
+    assert distinct_category_names(categories) == expected

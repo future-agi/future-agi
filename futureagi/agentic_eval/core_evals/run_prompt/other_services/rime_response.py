@@ -1,6 +1,6 @@
-import requests
-import time
 import structlog
+
+from ._http import tts_post
 
 logger = structlog.get_logger(__name__)
 
@@ -128,11 +128,14 @@ def rime_speech_response(run_prompt_instance, start_time, api_key):
     payload = {k: v for k, v in payload.items() if v is not None}
 
     logger.info(
-        f"Rime AI TTS request initiated - model: {run_prompt_instance.model}, speaker: {speaker_name}, "
-        f"lang: {payload.get('lang', 'eng')}, input_length: {len(input_text)}"
+        "Rime AI TTS request initiated",
+        model=run_prompt_instance.model,
+        speaker=speaker_name,
+        language=payload.get("lang", "eng"),
+        input_length=len(input_text),
     )
 
-    response = requests.post(url, json=payload, headers=headers)
+    response = tts_post(url, "Rime", json=payload, headers=headers)
     response.raise_for_status()
     audio_content = response.content
 

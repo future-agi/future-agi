@@ -4,6 +4,8 @@ from uuid import UUID
 
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
 
+from model_hub.services.gateway_provider_keys import get_gateway_provider_summaries
+
 from evaluations.decision_models import CONNECTION_LABELS, model_groups
 from evaluations.types import DecisionModelGroup
 
@@ -21,10 +23,22 @@ def get_decision_catalog(
         organization_id
     )
     configured = set()
+    # Keys saved in AI Gateway > Providers, which a run falls back to. Decision
+    # calls only reach the provider's own address, so one saved with a custom
+    # base URL does not count.
+    gateway = {
+        provider
+        for provider, summary in get_gateway_provider_summaries(
+            organization_id, workspace_id
+        ).items()
+        if summary["plain_key"]
+    }
     # Four fixed connections, not one query per model. Only presence is exposed.
     for provider in CONNECTION_LABELS:
         entry = manager._find_api_key_entry(organization_id, workspace_id, provider)
-        if (
+        if entry is None and provider in gateway:
+            configured.add(provider)
+        elif (
             entry is not None
             and isinstance(entry.actual_key, str)
             and entry.actual_key.strip()

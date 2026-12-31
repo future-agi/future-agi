@@ -30,7 +30,10 @@ function ExperimentTracesContent() {
     refetch,
   } = useExperimentDetail(experimentId, { refetchOnMount: "always" });
   const runs = experiment?.runs ?? [];
-  const requested = params.get("run");
+  const baselineParam = params.get("baseline");
+  const requested =
+    params.get("run") ||
+    (baselineParam && baselineParam !== "none" ? baselineParam : null);
   const listed = runs.some((r) => r.run_id === requested);
   // `?run=` names a run the cached list does not have (started while this
   // tab was open): read the experiment again, once per requested id.

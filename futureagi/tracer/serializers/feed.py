@@ -28,6 +28,16 @@ SORT_BY_CHOICES = (
 )
 SORT_DIR_CHOICES = ("asc", "desc")
 MAX_PROJECT_FILTER_IDS = 200
+MAX_FEED_TIME_RANGE_DAYS = 36500
+
+
+class FeedTimeRangeDaysValidationMixin:
+    def validate_time_range_days(self, value: int) -> int:
+        if value > MAX_FEED_TIME_RANGE_DAYS:
+            raise serializers.ValidationError(
+                f"Time range cannot exceed {MAX_FEED_TIME_RANGE_DAYS} days."
+            )
+        return value
 
 
 class CommaSeparatedUUIDField(serializers.CharField):
@@ -65,7 +75,7 @@ class CommaSeparatedUUIDField(serializers.CharField):
 # ---------------------------------------------------------------------------
 
 
-class FeedListQuerySerializer(serializers.Serializer):
+class FeedListQuerySerializer(FeedTimeRangeDaysValidationMixin, serializers.Serializer):
     """Query params for GET /tracer/feed/issues/."""
 
     project_id = CommaSeparatedUUIDField(
@@ -92,7 +102,9 @@ class FeedListQuerySerializer(serializers.Serializer):
     offset = serializers.IntegerField(required=False, default=0, min_value=0)
 
 
-class FeedStatsQuerySerializer(serializers.Serializer):
+class FeedStatsQuerySerializer(
+    FeedTimeRangeDaysValidationMixin, serializers.Serializer
+):
     """Query params for GET /tracer/feed/issues/stats/."""
 
     project_id = CommaSeparatedUUIDField(

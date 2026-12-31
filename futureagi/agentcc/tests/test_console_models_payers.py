@@ -123,13 +123,100 @@ def test_the_vercel_catalog_leaves_out_what_a_chat_cannot_run(listing):
         providers={"vercel-ai-gateway": []},
         gateway=[
             _entry("openai/gpt-6.2-sol", mode="responses"),
-            _entry("openai/text-embedding-4", mode="embedding"),
-            _entry("google/imagen-5", mode="image_generation"),
+            _entry("anthropic/claude-opus-5-6", mode="chat"),
+            # The mode goes before the name.
+            _entry("acme/chat-with-video", mode="language"),
+            *(
+                _entry(f"acme/plain-name-{mode}", mode=mode)
+                for mode in (
+                    "audio",
+                    "audio_speech",
+                    "audio_transcription",
+                    "embedding",
+                    "evaluation",
+                    "extraction",
+                    "image",
+                    "image_generation",
+                    "moderation",
+                    "rerank",
+                    "video",
+                )
+            ),
             _entry("openai/gpt-6.2-sol-batch", mode="chat"),
         ],
     )
 
-    assert set(rows) == {"openai/gpt-6.2-sol"}
+    assert set(rows) == {
+        "openai/gpt-6.2-sol",
+        "anthropic/claude-opus-5-6",
+        "acme/chat-with-video",
+    }
+
+
+def test_without_a_mode_the_name_says_what_a_chat_cannot_run(listing):
+    chats = [
+        "openai/gpt-6.2-sol",
+        "anthropic/claude-sonnet-5.5",
+        "google/gemini-4-neon",
+        "perplexity/sonar-pro",
+        "alibaba/qwen4-max",
+        "minimax/minimax-m3",
+        "anthropic/claude-opus-5-6",
+        "google/gemini-2.5-flash-image",
+        "google/gemini-3.1-flash-image",
+        "openai/gpt-4o-audio-preview",
+        "openai/gpt-4o-mini-search-preview",
+        "openai/gpt-4o-search-preview",
+        "openai/gpt-5-search-api",
+        "scaledown/scaledown-summarize-1",
+    ]
+    others = [
+        "alibaba/wan-v2.6-t2v",
+        "baseten/bison-1",
+        "bfl/flux-2-pro",
+        "bytedance/seedance-2.5",
+        "bytedance/seedream-5.0-pro",
+        "cohere/embed-v5.0-pro",
+        "cohere/rerank-v5-pro",
+        "convaiinnovations/laya",
+        "deepgram/nova-3",
+        "elevenlabs/eleven-v4",
+        "google/gemini-3.8-flash-tts",
+        "google/gemini-decision-2",
+        "google/veo-3.1-generate-001",
+        "langchain/raven-1",
+        "liquid/d1.2",
+        "liquid/d1.3-ultra",
+        "meta/llama-guard-4-12b",
+        "minimax/minimax-h3",
+        "minimax/minimax-h3-image",
+        "minimax/minimax-h3-max",
+        "minimax/minimax-max",
+        "modaic/mo",
+        "nace-ai/drex-max-v2.5",
+        "openai/gpt-image-2",
+        "openai/gpt-live-1",
+        "openai/gpt-realtime-2",
+        "openai/text-embedding-3-large",
+        "openai/whisper-1",
+        "scaledown/extract-1",
+        "scaledown/scaledown-classify-1",
+        "subquadratic/subq-snap-1.3",
+        "typesafe-ai/jev",
+        "typesafe-ai/jev-1.16.0",
+        "voyage/voyage-4",
+    ]
+
+    rows = listing(
+        providers={"vercel-ai-gateway": []},
+        gateway=[
+            *(_entry(model, mode="") for model in chats + others),
+            # What the gateway does say goes before the name.
+            _entry("acme/live-chat", mode="chat"),
+        ],
+    )
+
+    assert set(rows) == {*chats, "acme/live-chat"}
 
 
 def test_a_provider_that_names_the_model_keeps_it(listing):

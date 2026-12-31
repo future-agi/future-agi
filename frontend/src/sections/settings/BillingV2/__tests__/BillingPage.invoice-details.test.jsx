@@ -111,6 +111,36 @@ describe("an opened invoice", () => {
     expect(lines.textContent).not.toMatch(/vcpu_hour|—/);
   });
 
+  it.each([
+    ["the list", (figures) => Object.assign(invoice, figures)],
+    [
+      "the invoice itself",
+      (figures) => Object.assign(replies.detail.invoice, figures),
+    ],
+    [
+      "the breakdown, in text",
+      (figures) =>
+        Object.assign(
+          replies.breakdown,
+          Object.fromEntries(
+            Object.entries(figures).map(([key, value]) => [key, String(value)]),
+          ),
+        ),
+    ],
+  ])("says what paid it, from %s", async (_, put) => {
+    put({ amount_paid_usd: 28.89, balance_applied_usd: 0.11 });
+    show();
+    await open();
+
+    const lines = await screen.findByTestId("invoice-lines-inv-1");
+    const row = (label) => within(lines).getByText(label).closest("tr");
+    expect(row("From your balance")).toHaveTextContent("-$0.11");
+    expect(row("Paid by card")).toHaveTextContent("$28.89");
+    expect(screen.getByTestId("invoice-total-inv-1")).toHaveTextContent(
+      "$29.00",
+    );
+  });
+
   it("does not ask the payment provider when the reply adds up", async () => {
     invoice.total = 325;
     replies.detail.invoice = {
@@ -183,6 +213,32 @@ describe("the status of an invoice", () => {
 });
 
 describe("the current period", () => {
+  it.each([
+    [
+      false,
+      { date: "2027-01-01", amount_usd: 312 },
+      "Your first yearly payment of $312.00 is due Jan 1, 2027",
+    ],
+    [false, null, null],
+    [null, null, null],
+  ])(
+    "yearly_fee_paid %s with %o is not called paid",
+    async (paid, payment, text) => {
+      Object.assign(overview, {
+        billing_interval: "annual",
+        plan_minimum_usd: 1.68,
+        yearly_fee_paid: paid,
+        first_yearly_payment: payment,
+      });
+      show();
+      await screen.findByText("Current Period");
+
+      expect(screen.queryByText(/already paid/i)).not.toBeInTheDocument();
+      const line = screen.queryByTestId("billing-yearly-plan");
+      expect(line?.textContent ?? null).toBe(text);
+    },
+  );
+
   it("does not ask a yearly customer for a month that is paid", async () => {
     overview = {
       plan: "team",

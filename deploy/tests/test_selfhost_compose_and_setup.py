@@ -52,6 +52,7 @@ class SelfHostComposeAndSetupTests(unittest.TestCase):
             "VITE_AG_GRID_LICENSE_KEY",
             "VITE_OMEGA_CONSOLE",
             "VITE_OMEGA_CONSOLE_URL",
+            "VITE_OMEGA_CONSOLE_SKILLS",
         ):
             with self.subTest(var=var):
                 self.assertIn(var, entrypoint)

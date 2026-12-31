@@ -202,6 +202,39 @@ export function mergeQueryFilters(
   return list.length ? JSON.stringify(list) : "";
 }
 
+/**
+ * True when the server refused `include_facets` itself: a backend older than
+ * this page answers 400 `include_facets: Unknown field.`. Reads the answer's
+ * body only, never the request (which always names the parameter).
+ */
+export const refusesIncludeFacets = (error) => {
+  const status = error?.statusCode ?? error?.response?.status;
+  if (status !== 400) return false;
+  const { result, message, detail, details } = error?.response?.data ?? error;
+  return /include_facets\W{0,8}unknown field/i.test(
+    JSON.stringify([result, message, detail, details]),
+  );
+};
+
+// Such a backend always sends the value lists, so leaving the parameter out
+// costs a heavier answer and nothing else. Remembered until the page reloads,
+// so each later read is one request.
+let includeFacetsRefused = false;
+
+async function readDatasetQuery(url, params) {
+  const { include_facets: includeFacets, ...older } = params;
+  if (includeFacets === undefined) return axios.get(url, { params });
+  if (!includeFacetsRefused) {
+    try {
+      return await axios.get(url, { params });
+    } catch (error) {
+      if (!refusesIncludeFacets(error)) throw error;
+      includeFacetsRefused = true;
+    }
+  }
+  return axios.get(url, { params: older });
+}
+
 /** The list query's options for this build (pure; real or prototype). */
 export function datasetListQueryConfig(
   args = {},
@@ -261,9 +294,7 @@ export function datasetListQueryConfig(
       ? ["datasets", "list", "query", params]
       : ["datasets", "query", params],
     queryFn: async () => {
-      const { data } = await axios.get(w9QueryUrl, {
-        params,
-      });
+      const { data } = await readDatasetQuery(w9QueryUrl, params);
       return datasetQueryResult(data?.result);
     },
     keepPreviousData: true,

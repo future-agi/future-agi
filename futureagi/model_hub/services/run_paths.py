@@ -505,7 +505,7 @@ def _row_labels(run):
             dataset_version_id=run.dataset_version_id,
             example_id__in=planned,
             deleted=False,
-        ).only("example_id", "external_id", "metadata", "legacy_row"),
+        ).only("example_id", "external_id", "metadata", "legacy_row", "created_at"),
         ("metadata",),
     )
     if len(examples) != len(planned):

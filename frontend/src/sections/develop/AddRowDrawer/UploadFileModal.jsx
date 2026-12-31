@@ -52,7 +52,7 @@ import { LoadingButton } from "@mui/lab";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import UploadCard from "../AddDatasetDrawer/UploadCard";
 import { isSurfaceShown } from "src/launch/launchSwitch";
-import { gridWritesClassic } from "../realBackendCaps";
+import { gridWritesClassic, isRealBackend } from "../realBackendCaps";
 import ClassicRowUploadModal from "./ClassicRowUploadModal";
 import {
   ACCEPTED,
@@ -772,9 +772,12 @@ const StagedUploadFileModal = ({
 
 function UploadFileModal(props) {
   // Follows the grid's write mode, as Paste and Add a blank row do: the staged
-  // window posts a file source that the served imports route refuses.
+  // window posts a file source that the served imports route refuses. That
+  // route takes no `source.kind: "file"` on the real backend at all (it answers
+  // 400), so a real upload always posts the file to add_rows_from_file/.
   // The classic branch does not mount the staged component's query hooks.
   const staged =
+    !isRealBackend?.() &&
     !usesClassicDatasetWrites(gridWritesClassic(), endpoints) &&
     isSurfaceShown("dataset.imports.sources") &&
     isSurfaceShown("dataset.versions");

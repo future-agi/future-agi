@@ -76,28 +76,57 @@ func memoryIsFree(t *testing.T, m *answer.Memory) {
 
 // The tool has answered in time. For how long its answer then waits is no fault of it.
 func TestAToolAnswerMayWaitForMemoryLongerThanItsLimit(t *testing.T) {
-	const limit, wait = 2 * time.Second, 2500 * time.Millisecond
-	for _, route := range waitingToolRoutes() {
+	routes := waitingToolRoutes()
+	// Measure an uncontended read on this machine so limit and wait stay above
+	// reading time under -race or CPU load while wait still exceeds limit.
+	baseSrv := startLimited(t, routes[0], &toolUpstream{text: waitingAnswer}, limitCalls(time.Minute, time.Minute))
+	baseMem := answer.NewMemory(1)
+	baseReq, baseRR, baseStart := routes[0].request(t, baseSrv, t.Context()), httptest.NewRecorder(), time.Now()
+	answersTakeMemory(baseMem)(handlerOf(baseSrv, baseReq)).ServeHTTP(baseRR, baseReq)
+	baseTook := time.Since(baseStart)
+	checkToolAnswer(t, baseRR, waitingAnswer)
+	memoryIsFree(t, baseMem)
+
+	limit := max(2*time.Second, 2*baseTook)
+	wait := limit + max(500*time.Millisecond, 2*baseTook)
+	longest := max(time.Minute, 3*wait)
+
+	for _, route := range routes {
 		for name, fill := range map[string]func(*testing.T, *answer.Memory) func(){"text": fillTexts, "work": fillWork} {
 			if name == "text" && route.name != "tools/call" {
 				continue // each case takes the whole wait
 			}
 			t.Run(route.name+", "+name, func(t *testing.T) {
-				srv := startLimited(t, route, &toolUpstream{text: waitingAnswer}, limitCalls(limit, time.Minute))
+				srv := startLimited(t, route, &toolUpstream{text: waitingAnswer}, limitCalls(limit, longest))
 				var records toolRecords
 				records.watch(srv)
 				memory := answer.NewMemory(1)
 				r, rr, start := route.request(t, srv, t.Context()), httptest.NewRecorder(), time.Now()
 				free := fill(t, memory)
-				time.AfterFunc(wait, free)
-				answersTakeMemory(memory)(handlerOf(srv, r)).ServeHTTP(rr, r)
-				if took := time.Since(start); took < wait {
+				timer := time.AfterFunc(wait, free)
+				defer func() {
+					timer.Stop()
+					free()
+				}()
+				var waited time.Duration
+				next := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					handlerOf(srv, req).ServeHTTP(w, req)
+					waited = answer.Waited(req.Context(), start)
+				})
+				answersTakeMemory(memory)(next).ServeHTTP(rr, r)
+				took := time.Since(start)
+				if took < wait {
 					t.Errorf("the answer took no part of the memory: it came after %v", took)
 				}
 				checkToolAnswer(t, rr, waitingAnswer)
 				memoryIsFree(t, memory)
-				if rec := records.last.Load(); !route.unbilled && (rec == nil || rec.Outcome != mcp.OutcomeSuccess || rec.UpstreamLatencyMs > limit.Milliseconds() || records.usage.Load() != 1) {
-					t.Errorf("record %+v, %d usage events", rec, records.usage.Load())
+				if !route.unbilled {
+					rec := records.last.Load()
+					if rec == nil || rec.Outcome != mcp.OutcomeSuccess || records.usage.Load() != 1 {
+						t.Errorf("record %+v, %d usage events", rec, records.usage.Load())
+					} else if waited <= 0 || rec.LatencyMs-rec.UpstreamLatencyMs < waited.Milliseconds() {
+						t.Errorf("record %+v counted memory wait %v as upstream latency (took %v)", rec, waited, took)
+					}
 				}
 			})
 		}

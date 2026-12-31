@@ -45,10 +45,12 @@ interface FixtureState {
 }
 interface PlansReply { plan_v2: string; security_pack_enabled: boolean; addon_fees_usd: number; has_payment_method: boolean }
 
-// The fixture renews every plan on the 1st of next month (UTC), as its plan/preview answers.
+// The fixture renews every plan on the 1st of next month (UTC), as its plan/preview answers. The page
+// writes that day as "Jan 1, 2027" (billingDay in PricingV3/planChange.js).
 function nextRenewal(): string {
   const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1))
+    .toLocaleDateString('en-US', { timeZone: 'UTC', dateStyle: 'medium' });
 }
 
 // frontend/src/layouts/dashboard/WorkspaceSwitcher/WorkspaceSwitcher.jsx: the sidebar's workspace
@@ -207,7 +209,11 @@ test('SET-E2E-010: a Cloud customer upgrades to Team through checkout, adds the 
     await expect(rows.filter({ hasText: 'Sign-up credit' })).toHaveText(`Sign-up credit${SIGNUP_CREDIT}.00`);
     await expect(rows.filter({ hasText: 'Total' })).toHaveText(`Total${PERIOD_TOTAL}.00`);
     // The fixture bills no metered usage, so the split itself is covered by WorkspaceCostSection.test.jsx.
-    await expect(main.getByRole('heading', { name: 'Cost by workspace' })).toBeVisible({ timeout: UI_READY });
+    // Cost by workspace starts collapsed on Billing; expand it to verify its empty-state message.
+    const workspaceCostToggle = main.getByRole('button', { name: /Cost by workspace/i });
+    await expect(workspaceCostToggle).toBeVisible({ timeout: UI_READY });
+    await expect(workspaceCostToggle).toHaveAttribute('aria-expanded', 'false');
+    await workspaceCostToggle.click();
     await expect(main.getByText('No workspace spend yet')).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText(`visa •••• ${TEST_CARD.last4}`)).toBeVisible({ timeout: UI_READY });
     await expect(main.getByText('Default', { exact: true })).toBeVisible();

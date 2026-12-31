@@ -9,7 +9,10 @@ from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 
 from accounts.permissions import RefusesSupportSession
 from common.utils.page_limits import clamp_page_size
-from model_hub.models.prompt_base_template import PromptBaseTemplate
+from model_hub.models.prompt_base_template import (
+    DEFAULT_SAMPLE_PROMPT_TEMPLATES,
+    PromptBaseTemplate,
+)
 from model_hub.serializers.prompt_base_template import PromptBaseTemplateSerializer
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.base_viewset import (
@@ -18,6 +21,28 @@ from tfc.utils.base_viewset import (
     reads_no_workspace_rows,
 )
 from tfc.utils.general_methods import GeneralMethods
+
+_SEEDED_CATEGORIES = frozenset(
+    spec["category"] for spec in DEFAULT_SAMPLE_PROMPT_TEMPLATES
+)
+
+
+def distinct_category_names(categories):
+    """One spelling per category, whatever the case, sorted; blanks left out.
+
+    The spelling of a starter template wins, then one that is not all in lower
+    or all in upper case.
+    """
+    chosen: dict[str, tuple[bool, bool, bool, str]] = {}
+    for raw in categories:
+        name = (raw or "").strip()
+        if not name:
+            continue
+        rank = (name not in _SEEDED_CATEGORIES, name.islower(), name.isupper(), name)
+        key = name.casefold()
+        if key not in chosen or rank < chosen[key]:
+            chosen[key] = rank
+    return sorted((rank[-1] for rank in chosen.values()), key=str.casefold)
 
 
 class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
@@ -130,7 +155,7 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             base_templates = self.get_queryset()
             if category:
-                base_templates = base_templates.filter(category=category)
+                base_templates = base_templates.filter(category__iexact=category)
 
             if name:
                 base_templates = base_templates.filter(name__icontains=name)
@@ -255,9 +280,12 @@ class PromptBaseTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         """Get all categories for the user's organization"""
         try:
             categories = (
-                self.get_queryset().values_list("category", flat=True).distinct()
+                self.get_queryset()
+                .order_by()
+                .values_list("category", flat=True)
+                .distinct()
             )
 
-            return self._gm.success_response(list(set(categories)))
+            return self._gm.success_response(distinct_category_names(categories))
         except Exception as e:
             return self._gm.bad_request(f"Failed to get all categories: {str(e)}")

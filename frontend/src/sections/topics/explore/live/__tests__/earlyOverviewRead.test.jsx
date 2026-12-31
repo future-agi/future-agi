@@ -77,7 +77,9 @@ describe("the Topics landing's early reads", () => {
     await waitFor(() =>
       expect(kinds()).toEqual(["measures", "overview", "changes"]),
     );
-    expect(h.config).toHaveBeenCalledWith("p1", expect.anything());
+    expect(h.config).toHaveBeenCalledWith("p1", expect.anything(), {
+      upgradeRefusalHandled: true,
+    });
     const scope = {
       project_id: "p1",
       lens: "want",

@@ -45,6 +45,18 @@ const ROLES = [
   { value: "metadata", label: "Metadata" },
 ];
 
+/** Why the columns block Create, or "" when all of them are usable. */
+const getColumnsError = (columns, cols) => {
+  if (!cols.length) return "Add at least one column";
+  if (cols.length !== columns.length)
+    return "Give every column a unique, non-empty name";
+  return "";
+};
+
+/** The typed row count, or NaN while the browser cannot read it, such as "-". */
+const readRows = ({ value, validity }) =>
+  validity.badInput ? NaN : Math.min(100, Number(value) || 0);
+
 /**
  * Start with a blank grid (DL#6, DL#7, DL#30): name (validated live
  * against the loaded datasets), columns pre-seeded `input` +
@@ -77,13 +89,12 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
     [name, existing],
   );
   const cols = cleanColumns(columns);
-  const valid =
-    check.ok &&
-    cols.length > 0 &&
-    cols.length === columns.length &&
-    Number.isInteger(rows) &&
-    rows >= 0 &&
-    rows <= 100;
+  const columnsError = getColumnsError(columns, cols);
+  const rowsError =
+    Number.isInteger(rows) && rows >= 0 && rows <= 100
+      ? ""
+      : "Enter a whole number from 0 to 100.";
+  const valid = check.ok && !columnsError && !rowsError;
 
   const { mutate: create, isPending } = useMutation({
     mutationFn: (body) =>
@@ -259,22 +270,26 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
             setColumns={setColumns}
             roles={ROLES}
           />
-          <Stack direction="row" alignItems="center" gap={1.5}>
+          <Stack direction="row" alignItems="baseline" gap={1.5}>
             <Typography typography="s2" fontWeight={600}>
               Blank rows
             </Typography>
             <TextField
               size="small"
               type="number"
-              value={rows}
-              onChange={(e) =>
-                setRows(Math.max(0, Math.min(100, Number(e.target.value) || 0)))
-              }
+              value={Number.isNaN(rows) ? "" : rows}
+              onChange={(e) => setRows(readRows(e.target))}
+              onInput={(e) => setRows(readRows(e.target))}
               inputProps={{
                 min: 0,
                 max: 100,
                 "aria-label": "Blank rows",
                 style: { textAlign: "right" },
+              }}
+              error={Boolean(rowsError)}
+              helperText={rowsError}
+              FormHelperTextProps={{
+                sx: { whiteSpace: { xs: "normal", sm: "nowrap" } },
               }}
               sx={{ width: 96 }}
             />
@@ -314,7 +329,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid, initialName }) => {
             title={
               !name.trim()
                 ? "Name the dataset to continue"
-                : check.error ?? (cols.length ? "" : "Add at least one column")
+                : check.error ?? (columnsError || rowsError)
             }
           >
             <span>

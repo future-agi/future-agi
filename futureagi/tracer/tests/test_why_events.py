@@ -1103,9 +1103,9 @@ def test_every_lane_reads_the_same_whole_hours(observe_project, user, workspace)
         reads.append((params["start"], params["end"]))
         if "prompt_version_id IS NOT NULL" in query:
             return [prow(EARLIER, 4, str(v1.id)), prow(H0, 4, str(v1.id))]
-        if "prompt_version_id" in query:
-            return []
-        return [mrow(EARLIER, "gpt-4o", "openai", 4), mrow(H0, "claude-x", "", 4)]
+        if "model, provider" in query:
+            return [mrow(EARLIER, "gpt-4o", "openai", 4), mrow(H0, "claude-x", "", 4)]
+        return []
 
     found = events.collect(observe_project, start, end, run=run)["events"]
     assert set(reads) == {(H0 - lanes.LOOKBACK, H2 + timedelta(hours=1))}
@@ -1125,7 +1125,9 @@ def test_events_of_every_lane_come_in_time_order(observe_project):
             return []
         if "prompt_version_id" in query:
             return [prow(H0, 4), prow(H2, 4, name="Billing", version="3")]
-        return [mrow(H0, "gpt-4o", "openai", 4), mrow(H1, "claude-x", "", 4)]
+        if "model, provider" in query:
+            return [mrow(H0, "gpt-4o", "openai", 4), mrow(H1, "claude-x", "", 4)]
+        return []
 
     found = events.collect(observe_project, *window(), run=run)["events"]
     # The prompt lane is collected first, but its event is the later one.

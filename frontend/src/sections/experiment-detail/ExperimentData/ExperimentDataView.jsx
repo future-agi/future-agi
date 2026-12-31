@@ -380,9 +380,16 @@ function ExperimentDataView() {
         mode="experiment"
         experimentId={experimentId}
         initialRuns={runs}
-        onBaselineChange={(id) =>
-          url.patch({ baseline: id === defaultBaseline ? null : id })
-        }
+        onBaselineChange={(id) => {
+          const inDefaultGroup =
+            !history?.groups?.length || history.runs === history.groups[0];
+          url.patch({
+            baseline: id === defaultBaseline ? null : id,
+            ...(!inDefaultGroup && runs[0]?.run_id
+              ? { history: runs[0].run_id }
+              : {}),
+          });
+        }}
         onAddEvaluations={openEvaluations}
         onEvalMovementRunsChange={noteEligibleRuns}
         onExperimentEdited={refresh}
