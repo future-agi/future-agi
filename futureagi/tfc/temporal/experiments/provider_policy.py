@@ -114,7 +114,11 @@ def guarded_completion(payload):
             is_gateway_policy_refusal,
         )
 
-        plain_key = extract_plain_provider_key(raw_api_key)
+        # A key for a custom base URL stays on that URL: sent in the header, the
+        # gateway would use it at the vendor's own address.
+        plain_key = (
+            None if payload.get("api_base") else extract_plain_provider_key(raw_api_key)
+        )
         client_pair = get_org_gateway_client(org_id, async_client=False)
         if client_pair is not None and plain_key is not None:
             gw_client, _ = client_pair

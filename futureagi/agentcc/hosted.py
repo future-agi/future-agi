@@ -32,6 +32,10 @@ def validate_billing_redis_database(env):
     Custom deployments must pass the gateway's effective AGENTCC_REDIS_DB to
     the backend/worker too. If it is absent the remote gateway DB is not locally
     decidable; do not assume that every installation uses the example's DB 4.
+    When AGENTCC_BILLING_REDIS_URL is configured (the dedicated billing Redis
+    required by managed_settlement.billing_redis_url), validate its database
+    index against AGENTCC_REDIS_DB instead of forcing Django's shared REDIS_URL
+    onto the gateway's DB.
     """
     if "AGENTCC_REDIS_DB" not in env:
         return
@@ -42,15 +46,24 @@ def validate_billing_redis_database(env):
         if expected < 0:
             raise ValueError
         # Use redis-py's precedence: a ?db= query overrides a URL path. Check
-        # the effective setting actually read by the settlement drain as well
-        # as the environment that the operator supplied.
-        for url in (env.get("REDIS_URL", ""), getattr(settings, "REDIS_URL", "")):
+        # the effective billing URL actually read by the settlement drain and
+        # revocation authority (AGENTCC_BILLING_REDIS_URL when set, else
+        # REDIS_URL fallback) in both env and Django settings.
+        env_billing = (env.get("AGENTCC_BILLING_REDIS_URL") or "").strip()
+        settings_billing = (
+            getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or ""
+        ).strip()
+        if env_billing or settings_billing:
+            urls = tuple(u for u in (env_billing, settings_billing) if u)
+        else:
+            urls = (env.get("REDIS_URL", ""), getattr(settings, "REDIS_URL", ""))
+        for url in urls:
             parsed = parse_url(url)
             if parsed.get("db", 0) != expected:
                 raise ValueError
     except (ValueError, TypeError, AttributeError):
         raise ImproperlyConfigured(
-            "Hosted settlement drain requires REDIS_URL database to match AGENTCC_REDIS_DB"
+            "Hosted settlement drain requires AGENTCC_BILLING_REDIS_URL (or REDIS_URL fallback) database to match AGENTCC_REDIS_DB"
         ) from None
 
 

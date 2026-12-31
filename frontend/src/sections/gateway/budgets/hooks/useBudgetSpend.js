@@ -22,8 +22,19 @@ export function useBudgetSpend(periods) {
           params: { period },
         });
         const result = data?.result || {};
+        const org = Object.values(result.orgs || {})[0] || EMPTY;
         return {
-          ...(Object.values(result.orgs || {})[0] || EMPTY),
+          ...org,
+          // Only a server that reports the gateway's live figures has these,
+          // on the organization or beside it.
+          resets_at:
+            org.resets_at ??
+            org.reset_at ??
+            result.resets_at ??
+            result.reset_at ??
+            null,
+          in_flight_hold_usd:
+            org.in_flight_hold_usd ?? result.in_flight_hold_usd ?? null,
           organization_spend: result.organization_spend,
           tag_spend: result.tag_spend || {},
           tag_spend_since: result.tag_spend_since || {},

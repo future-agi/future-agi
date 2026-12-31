@@ -61,6 +61,7 @@ export const PROVIDER_LOGOS = Object.freeze({
   hume: "/assets/provider-logos/hume-small.png",
   cartesia: "/assets/provider-logos/cartesia-small.png",
   lmnt: "/assets/provider-logos/lmnt-small.png",
+  xai: "/assets/icons/apps/vendor-xai.svg",
 });
 
 export function localProviderLogo(value) {

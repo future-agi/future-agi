@@ -1623,6 +1623,18 @@ export interface StepUpSSOStartResponseApi {
   expires_in: number;
 }
 
+/**
+ * The social provider this session was signed in with; null for any other sign-in.
+ */
+export type StepUpStatusResponseApiSignInProvider =
+  (typeof StepUpStatusResponseApiSignInProvider)[keyof typeof StepUpStatusResponseApiSignInProvider];
+
+export const StepUpStatusResponseApiSignInProvider = {
+  google: "google",
+  github: "github",
+  microsoft: "microsoft",
+} as const;
+
 export interface StepUpMethodsApi {
   password: boolean;
   passkey: boolean;
@@ -1634,6 +1646,8 @@ export interface StepUpStatusResponseApi {
   stepped_up_until: string;
   window_seconds: number;
   methods: StepUpMethodsApi;
+  /** The social provider this session was signed in with; null for any other sign-in. */
+  sign_in_provider?: StepUpStatusResponseApiSignInProvider;
 }
 
 export interface AccountOrganizationDetailApi {
@@ -3199,6 +3213,7 @@ export interface AccountPoolItemApi {
   discovered_models?: string[];
   models_verified?: boolean;
   models_status?: string;
+  models_sync?: string;
   oauth_provider?: string;
   owner_name?: string;
   owner_email?: string;
@@ -3592,6 +3607,86 @@ export interface AccountPoolUpdateRequestApi {
   /** @minimum 0 */
   monthly_usd_cap?: number;
   strategy?: string;
+}
+
+export interface AccountPoolLimitResetCreditApi {
+  type?: string;
+  status?: string;
+  /** @minLength 1 */
+  granted_at?: string;
+  /** @minLength 1 */
+  expires_at?: string;
+  title?: string;
+}
+
+export interface AccountPoolLimitResetStatusApi {
+  supported?: boolean;
+  state?: string;
+  can_reset?: boolean;
+  available_count?: number;
+  /** @minLength 1 */
+  next_expires_at?: string;
+  /** @minLength 1 */
+  next_available_at?: string;
+  credits?: AccountPoolLimitResetCreditApi[];
+  /** @minLength 1 */
+  synced_at?: string;
+}
+
+export interface AccountPoolLimitResetConsumeRequestApi {
+  redeem_request_id: string;
+}
+
+export interface AccountPoolLimitResetResultApi {
+  /** @minLength 1 */
+  outcome?: string;
+  redeem_request_id?: string;
+  windows_reset?: number;
+  available_count?: number;
+  reason?: string;
+  limit_reset?: AccountPoolLimitResetStatusApi;
+  /** @minLength 1 */
+  code?: string;
+  /** @minLength 1 */
+  detail?: string;
+}
+
+export type AccountPoolRefreshedAccountApiQuota = {
+  [key: string]: { [key: string]: unknown };
+};
+
+export interface AccountPoolRefreshedAccountApi {
+  /** @minLength 1 */
+  id?: string;
+  status?: string;
+  models?: string[];
+  discovered_models?: string[];
+  models_verified?: boolean;
+  models_sync?: string;
+  /** @minLength 1 */
+  last_models_sync_at?: string;
+  last_models_sync_error?: string;
+  quota?: AccountPoolRefreshedAccountApiQuota;
+}
+
+export interface AccountPoolRefreshModelsApi {
+  status?: string;
+  count?: number;
+  added?: string[];
+  removed?: string[];
+  error?: string;
+}
+
+export interface AccountPoolRefreshUsageApi {
+  status?: string;
+  error?: string;
+}
+
+export interface AccountPoolRefreshResponseApi {
+  account?: AccountPoolRefreshedAccountApi;
+  credentials?: string;
+  models?: AccountPoolRefreshModelsApi;
+  usage?: AccountPoolRefreshUsageApi;
 }
 
 export type AccountPoolUsageSnapshotApiQuota = {
@@ -22764,6 +22859,19 @@ export interface RunPromptColumnPreviewResponseApi {
   result: RunPromptColumnPreviewResultApi;
 }
 
+/**
+ * Where a key for this provider is saved.
+ */
+export type ProviderStatusItemApiKeySource =
+  (typeof ProviderStatusItemApiKeySource)[keyof typeof ProviderStatusItemApiKeySource];
+
+export const ProviderStatusItemApiKeySource = {
+  settings: "settings",
+  gateway: "gateway",
+  both: "both",
+  none: "none",
+} as const;
+
 export interface ProviderStatusItemApi {
   /** @minLength 1 */
   provider: string;
@@ -22777,6 +22885,10 @@ export interface ProviderStatusItemApi {
   id?: string;
   /** When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved. */
   auth_failed_at?: string;
+  /** Whether a key for this provider is connected in AI Gateway. Runs use it when no key is saved here; has_key and id describe only the key saved here. */
+  gateway_connected?: boolean;
+  /** Where a key for this provider is saved. */
+  key_source?: ProviderStatusItemApiKeySource;
 }
 
 export interface ProviderStatusResultApi {

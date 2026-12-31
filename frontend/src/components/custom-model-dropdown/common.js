@@ -1,11 +1,17 @@
 import { localProviderLogo } from "src/utils/localProviderLogo";
 import { getModelEligibility } from "src/sections/develop-detail/Common/modelAccess";
 
-export const LOGO_WITH_BLACK_BACKGROUND = ["openai", "cerebras", "ollama"];
+export const LOGO_WITH_BLACK_BACKGROUND = [
+  "openai",
+  "cerebras",
+  "ollama",
+  "xai",
+];
 
 // Raw img callers use the resolved local asset for dark-mode inversion.
 export const isBlackBackgroundLogo = (logoUrl) =>
   logoUrl === "/icons/settings/openai.png" ||
+  logoUrl === "/assets/icons/apps/vendor-xai.svg" ||
   (typeof logoUrl === "string" &&
     logoUrl.includes("provider-logos") &&
     LOGO_WITH_BLACK_BACKGROUND.some((provider) =>

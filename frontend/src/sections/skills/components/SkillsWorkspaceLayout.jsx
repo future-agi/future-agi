@@ -4,6 +4,7 @@ import { Box, GlobalStyles, IconButton, ListItemIcon, Menu, MenuItem, Stack, Tab
 import { alpha } from '@mui/material/styles';
 import CustomTooltip from 'src/components/tooltip';
 import { FalconIcon, useOpenFalconAI } from 'src/sections/falcon-ai/components/FalconAIFab';
+import { FALCON_KEY_CAP } from 'src/sections/falcon-ai/shortcut';
 import { useContextAuthoring } from '../contexts/ContextLibraryView';
 import { CustomTabs } from 'src/components/tabs/tabs';
 import ContentSkeleton from 'src/components/content-skeleton';
@@ -23,10 +24,10 @@ import './skillIcons';
 // The assistant as a quiet 32px icon (medium: 20px icon + 6px padding) in the
 // navigation row, at every width,
 // instead of a button floating over content (UX iteration 4, SH1). Same icon
-// and action as the floating button elsewhere; Cmd+K still opens it.
+// and action as the floating button elsewhere; Cmd/Ctrl+I still opens it.
 function AssistantButton() {
   const open = useOpenFalconAI();
-  return <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
+  return <CustomTooltip title={`Falcon AI (${FALCON_KEY_CAP})`} show placement="bottom" arrow>
     <IconButton size="medium" aria-label="Ask Falcon AI" onClick={open} sx={{ flexShrink: 0, color: 'text.secondary' }}><FalconIcon sx={{ fontSize: 18 }} /></IconButton>
   </CustomTooltip>;
 }

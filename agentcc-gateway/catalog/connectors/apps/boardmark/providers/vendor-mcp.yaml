@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: boardmark
 id: vendor-mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -39,3 +39,77 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# BoardMark-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "issue.created"
+      description: "An issue is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "BoardMark-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+    - event: "issue.status_changed"
+      description: "An issue's status changes."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "BoardMark-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+    - event: "comment.added"
+      description: "A comment is added."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "BoardMark-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.boardmark.ai/llms-full.txt", fetchedAt: 2026-12-31 }

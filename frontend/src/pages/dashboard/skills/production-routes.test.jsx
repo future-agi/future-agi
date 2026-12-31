@@ -526,7 +526,7 @@ it("keeps the full rollouts label on phones and keeps tabs scrollable", async ()
   }
 });
 // The assistant on Skills routes (UX iteration 4, SH1): at every width it sits in the navigation row
-// and nothing floats over content; Cmd+K keeps working. Other pages keep the floating button.
+// and nothing floats over content; Cmd+I keeps working. Other pages keep the floating button.
 function Where() {
   return <output aria-label="Current path">{useLocation().pathname}</output>;
 }
@@ -544,7 +544,7 @@ const mountWithAssistant = (path) =>
       </HelmetProvider>
     </QueryClientProvider>,
   );
-it("puts the assistant in the Skills navigation row instead of a floating button, and does not hijack Cmd+K when unlicensed", async () => {
+it("puts the assistant in the Skills navigation row instead of a floating button, and keeps the page on Ctrl+I", async () => {
   mountWithAssistant("/dashboard/skills/contexts");
   await screen.findByRole("button", { name: "policy-context" });
   const nav = screen.getByRole("navigation", { name: "Skills navigation" });
@@ -568,8 +568,8 @@ it("puts the assistant in the Skills navigation row instead of a floating button
   identity.falconAi = true;
   mountWithAssistant("/dashboard/skills/contexts");
   await screen.findByRole("button", { name: "policy-context" });
-  // When Falcon AI is unlicensed, Ctrl/Cmd+K stays free for the command palette instead of opening an upsell.
-  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  // Ctrl/Cmd+I opens the assistant beside the page; it never leaves for the full page.
+  fireEvent.keyDown(window, { key: "i", ctrlKey: true });
   expect(
     screen.getByRole("status", { name: "Current path" }),
   ).toHaveTextContent("/dashboard/skills/contexts");
@@ -596,7 +596,7 @@ it("shows no floating assistant on Skills routes on phones either, only the navi
       ).getByRole("button", { name: "Ask Falcon AI" }),
     ).toBeVisible();
     expect(document.querySelector(".MuiFab-root")).toBeNull();
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "i", ctrlKey: true });
     expect(
       screen.getByRole("status", { name: "Current path" }),
     ).toHaveTextContent("/dashboard/skills/contexts");

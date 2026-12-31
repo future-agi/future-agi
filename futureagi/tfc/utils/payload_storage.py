@@ -19,6 +19,8 @@ Usage:
 
 import json
 import os
+import threading
+import time
 import uuid
 from typing import Any
 
@@ -29,6 +31,7 @@ from redis.exceptions import RedisError
 logger = structlog.get_logger(__name__)
 
 PAYLOAD_DEFAULT_TTL = 3600  # 1 hour
+PAYLOAD_RECONNECT_COOLDOWN = 5.0
 
 
 class PayloadStorage:
@@ -57,8 +60,11 @@ class PayloadStorage:
         )
         self._redis_client: redis.Redis | None = None
         self._redis_available = False
+        self._connection_lock = threading.Lock()
+        self._last_connection_failure: float | None = None
 
-        self._connect_redis()
+        with self._connection_lock:
+            self._connect_redis()
 
     def _connect_redis(self) -> None:
         """Establish connection to Redis."""
@@ -74,6 +80,7 @@ class PayloadStorage:
             # Test connection
             self._redis_client.ping()
             self._redis_available = True
+            self._last_connection_failure = None
             logger.info("payload storage connected to redis")
         except RedisError as e:
             logger.error(
@@ -82,6 +89,7 @@ class PayloadStorage:
             )
             self._redis_available = False
             self._redis_client = None
+            self._last_connection_failure = time.monotonic()
         except Exception as e:
             logger.exception(
                 "payload storage unexpected error",
@@ -90,6 +98,27 @@ class PayloadStorage:
             )
             self._redis_available = False
             self._redis_client = None
+            self._last_connection_failure = time.monotonic()
+
+    def _ensure_connected(self) -> None:
+        """Retry a failed Redis connection after the reconnect cooldown."""
+        if self._redis_available and self._redis_client:
+            return
+
+        with self._connection_lock:
+            if self._redis_available and self._redis_client:
+                return
+
+            if self._last_connection_failure is None:
+                return
+
+            if (
+                time.monotonic() - self._last_connection_failure
+                < PAYLOAD_RECONNECT_COOLDOWN
+            ):
+                return
+
+            self._connect_redis()
 
     def store(self, data: str | bytes, ttl: int = PAYLOAD_DEFAULT_TTL) -> str:
         """
@@ -105,6 +134,7 @@ class PayloadStorage:
         Raises:
             RuntimeError: If Redis is not available.
         """
+        self._ensure_connected()
         if not self._redis_available or not self._redis_client:
             raise RuntimeError(
                 "Redis is not available for payload storage. "
@@ -118,9 +148,9 @@ class PayloadStorage:
             self._redis_client.setex(key, ttl, raw)
             return key
         except RedisError as e:
-            # WARNING, without the traceback: this frame holds the raw payload, and Sentry
-            # attaches frame variables to every error event. The caller decides what the
-            # failure means.
+            # WARNING, without the traceback: this frame holds the raw payload, and
+            # Sentry attaches frame variables to every error event. The caller decides
+            # what the failure means.
             logger.warning(
                 "failed to store payload in redis",
                 key=key,
@@ -172,6 +202,7 @@ class PayloadStorage:
         Raises:
             RuntimeError: If Redis is not available.
         """
+        self._ensure_connected()
         if not self._redis_available or not self._redis_client:
             raise RuntimeError(
                 "Redis is not available for payload storage. Cannot retrieve payloads."

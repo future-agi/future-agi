@@ -45,7 +45,7 @@ const sheetTiles = (options) => {
   );
 };
 
-const AddRowDrawer = ({ open, onClose }) => {
+const AddRowDrawer = ({ open, onClose, readOnly = false }) => {
   const huggingFaceCapability = useFeatureAllowed(
     CAPABILITY.HUGGING_FACE_IMPORT,
   );
@@ -63,6 +63,7 @@ const AddRowDrawer = ({ open, onClose }) => {
   const { addOp, revert } = useChangeSet(dataset);
   const { openRow } = useRowViewUrl();
   const addBlankRow = () => {
+    if (readOnly) return;
     const tempId = `new-${Date.now().toString(36)}`;
     addOp({ op: "add_row", temp_id: tempId, cells: {}, split_ids: [] });
     onClose();
@@ -197,6 +198,7 @@ const AddRowDrawer = ({ open, onClose }) => {
                     key={option.id}
                     {...rowImportOption(option, huggingFaceCapability)}
                     onClick={() => {
+                      if (readOnly) return;
                       if (option.id === "uploadFile")
                         setUploadFileModalOpen(true);
                       if (option.id === "paste") setPasteOpen(true);
@@ -278,6 +280,7 @@ const AddRowDrawer = ({ open, onClose }) => {
 AddRowDrawer.propTypes = {
   open: PropTypes.bool,
   onClose: PropTypes.func,
+  readOnly: PropTypes.bool,
 };
 
 export default AddRowDrawer;

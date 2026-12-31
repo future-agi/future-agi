@@ -234,7 +234,9 @@ describe("Dedicated Managed by Future AGI MCP Page", () => {
     // Endpoint card
     const endpointCard = screen.getByTestId("managed-mcp-endpoint-card");
     expect(endpointCard).toHaveTextContent("Your Gmail MCP endpoint");
-    expect(endpointCard).toHaveTextContent("Only Gmail's tools are served here.");
+    expect(endpointCard).toHaveTextContent(
+      "Only Gmail's tools are served here.",
+    );
     expect(
       within(endpointCard).getByTestId("managed-mcp-endpoint-url"),
     ).toHaveTextContent("https://gw.example.test/mcp/v/gmail");
@@ -246,7 +248,7 @@ describe("Dedicated Managed by Future AGI MCP Page", () => {
       "https://gw.example.test/mcp/v/gmail",
     );
 
-    // All 8 client install tabs target /mcp/v/gmail via clientInstalls()
+    // Every client install tab targets /mcp/v/gmail via clientInstalls()
     for (const tabId of [
       "claude",
       "claude-code",
@@ -255,7 +257,8 @@ describe("Dedicated Managed by Future AGI MCP Page", () => {
       "cursor",
       "vscode",
       "windsurf",
-      "json-cli",
+      "omega",
+      "json",
     ]) {
       const tab = screen.getByTestId(`managed-install-tab-${tabId}`);
       await user.click(tab);
@@ -263,6 +266,11 @@ describe("Dedicated Managed by Future AGI MCP Page", () => {
         "https://gw.example.test/mcp/v/gmail",
       );
     }
+
+    // The JSON tab, last above, copies as JSON alone.
+    expect(
+      JSON.parse(screen.getByTestId("managed-install-snippet").textContent),
+    ).toHaveProperty("mcpServers.gmail.url");
 
     // Cursor exposes its deep-link install button
     await user.click(screen.getByTestId("managed-install-tab-cursor"));
@@ -439,7 +447,9 @@ describe("Dedicated Managed by Future AGI MCP Page", () => {
     const user = userEvent.setup();
     renderManaged("gmail");
 
-    await user.click(await screen.findByTestId("managed-account-reconnect-btn"));
+    await user.click(
+      await screen.findByTestId("managed-account-reconnect-btn"),
+    );
     expect(
       await screen.findByTestId("oauth-redirect-overlay"),
     ).toHaveTextContent("Taking you to Gmail to approve access.");

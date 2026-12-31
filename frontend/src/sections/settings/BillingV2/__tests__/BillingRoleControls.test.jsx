@@ -114,17 +114,15 @@ describe("Usage budgets controls by organization role", () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 
-  it("keeps the empty state's Add budget visible and disabled for a member", async () => {
+  it("shows a single empty-state Add Budget button, disabled for a member", async () => {
     org.level = 1;
     renderWithQuery(<BudgetManager />);
     await screen.findByText("No budgets yet");
 
     const adds = screen.getAllByRole("button", { name: /add budget/i });
-    expect(adds).toHaveLength(2);
-    for (const add of adds) {
-      expect(add).toBeDisabled();
-      expect(add).toHaveAccessibleDescription(BUDGET_REASON);
-    }
+    expect(adds).toHaveLength(1);
+    expect(adds[0]).toBeDisabled();
+    expect(adds[0]).toHaveAccessibleDescription(BUDGET_REASON);
   });
 
   it("changes nothing for an organization Owner or Admin", async () => {

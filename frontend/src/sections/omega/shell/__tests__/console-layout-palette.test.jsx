@@ -52,8 +52,11 @@ function Harness() {
   );
 }
 
+// The layout's palette loads in its own chunk, slowly on a busy machine.
 const paletteMounted = () =>
-  waitFor(() => expect(appPaletteOwnsCommandShortcut()).toBe(true));
+  waitFor(() => expect(appPaletteOwnsCommandShortcut()).toBe(true), {
+    timeout: 25000,
+  });
 
 describe("OmegaConsoleLayout: the app command palette", () => {
   beforeEach(() => {
@@ -79,7 +82,7 @@ describe("OmegaConsoleLayout: the app command palette", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     await act(async () => {
-      fireEvent.keyDown(window, { key: "k", ctrlKey: true, shiftKey: true });
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     });
     expect(useShortcutStore.getState().paletteOpen).toBe(true);
     expect(

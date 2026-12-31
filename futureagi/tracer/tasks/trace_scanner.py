@@ -26,6 +26,8 @@ from tracer.queries.trace_scanner import (
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.query_settings import ch_query_settings
 from tracer.utils.trace_scanner import (
+    ScannerAdmission,
+    check_scanner_admission,
     cluster_issues,
     embed_trace_inputs,
     match_success_traces,
@@ -84,7 +86,15 @@ def scan_traces_task(trace_ids: list[str], project_id: str, from_sweep: bool = F
     terminal so it can't pin the sweep watermark. Inline batches leave it off —
     an unreplicated trace may just be lagging, and the sweep catches it later.
     """
-    if get_scan_config(project_id) is None:
+    config = get_scan_config(project_id)
+    if config is None:
+        return
+    org_id = getattr(config, "org_id", None)
+    if (
+        org_id is not None
+        and check_scanner_admission(org_id, project_id=project_id)
+        is not ScannerAdmission.ALLOWED
+    ):
         return
     time.sleep(SCAN_DELAY_SECONDS)
 
@@ -218,7 +228,10 @@ def sweep_scannable_traces():
     retried next tick, not lost. Pre-sampling here (same stable verdict as
     ``scan_and_write``) is what lets the cursor lag behind only sampled-in work
     without a marker per skipped trace, and avoids dispatching no-op tasks for a
-    low-sampling project. A trace stuck unscanned past ``_SWEEP_MAX_LAG_SECONDS``
+    low-sampling project. An org that is refused (pause, quota, plan) has its
+    watermark moved past the window, so lifting the refusal does not scan the
+    backlog; an org whose admission could not be checked keeps its watermark and
+    is tried again next tick. A trace stuck unscanned past ``_SWEEP_MAX_LAG_SECONDS``
     (sustained outage, or a candidate root that resolves no span data) is
     FAILED-marked so it can't pin the cursor or grow the scan window unbounded —
     bounded recovery, never silent loss. ``no_workspace_objects``: this is a
@@ -236,13 +249,21 @@ def sweep_scannable_traces():
         # behind projects are served before the tick's time limit — otherwise a
         # large fleet would always starve the same tail of projects.
         .order_by(F("last_swept_at").asc(nulls_first=True))
-        .values("project_id", "sampling_rate", "last_swept_at")
+        .values(
+            "project_id",
+            "project__organization_id",
+            "sampling_rate",
+            "last_swept_at",
+        )
     )
     if not configs:
         return
 
     dispatched = 0
     abandoned = 0
+    skipped_refused = 0
+    skipped_unchecked = 0
+    org_admissions: dict[str, ScannerAdmission] = {}
     with scan_ch_guardrails(), get_reader() as reader:
         now_ch = reader.ch_now()
         upper = now_ch - timedelta(seconds=_SWEEP_GRACE_SECONDS)
@@ -252,6 +273,30 @@ def sweep_scannable_traces():
         for cfg in configs:
             project_id = str(cfg["project_id"])
             try:
+                org_id = cfg.get("project__organization_id")
+                if org_id is not None:
+                    org_id_str = str(org_id)
+                    admission = org_admissions.get(org_id_str)
+                    if admission is None:
+                        admission = check_scanner_admission(
+                            org_id_str, project_id=project_id
+                        )
+                        org_admissions[org_id_str] = admission
+                    if admission is ScannerAdmission.ERROR:
+                        # Not a refusal: the watermark stays, so the traces of
+                        # this window are still due when the check answers.
+                        skipped_unchecked += 1
+                        continue
+                    if admission is ScannerAdmission.DENIED:
+                        skipped_refused += 1
+                        # Advance the watermark past this window so lifting a
+                        # pause or cap later does not retroactively scan the
+                        # entire backlog accumulated while refused.
+                        TraceScanConfig.no_workspace_objects.filter(
+                            project_id=cfg["project_id"]
+                        ).update(last_swept_at=upper)
+                        continue
+
                 lower = cfg["last_swept_at"] or cold_floor
                 rate = cfg["sampling_rate"]
                 candidates = reader.root_trace_candidates(project_id, lower, upper)
@@ -302,4 +347,6 @@ def sweep_scannable_traces():
         projects=len(configs),
         tasks_dispatched=dispatched,
         abandoned=abandoned,
+        skipped_refused=skipped_refused,
+        skipped_unchecked=skipped_unchecked,
     )

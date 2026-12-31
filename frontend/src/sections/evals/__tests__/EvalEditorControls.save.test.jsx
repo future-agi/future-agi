@@ -81,6 +81,7 @@ vi.mock("../hooks/useCompositeEval", () => ({
 }));
 vi.mock("../hooks/useCompositeChildrenKeys", () => ({
   useCompositeChildrenSchemas: () => ({}),
+  useCompositeChildrenUnionKeys: () => [],
 }));
 vi.mock("src/components/resizablePanels/ResizablePanels", () => ({
   default: ({ leftPanel, rightPanel }) => (

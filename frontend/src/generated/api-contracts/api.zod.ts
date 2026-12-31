@@ -2013,6 +2013,12 @@ export const AccountsStepUpStatusListResponse = zod.object({
     passkey: zod.boolean(),
     sso: zod.boolean(),
   }),
+  sign_in_provider: zod
+    .enum(["google", "github", "microsoft"])
+    .optional()
+    .describe(
+      "The social provider this session was signed in with; null for any other sign-in.",
+    ),
 });
 
 export const AccountsTeamUsersListResponse = zod.object({
@@ -4677,6 +4683,7 @@ export const AgentccAccountPoolsListResponse = zod.object({
               agentccAccountPoolsListResponseAccountsItemModelsVerifiedDefault,
             ),
           models_status: zod.string().optional(),
+          models_sync: zod.string().optional(),
           oauth_provider: zod.string().optional(),
           owner_name: zod.string().optional(),
           owner_email: zod.string().optional(),
@@ -4787,6 +4794,7 @@ export const AgentccAccountPoolsCreateResponse = zod.object({
         .boolean()
         .default(agentccAccountPoolsCreateResponseAccountModelsVerifiedDefault),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -4969,6 +4977,7 @@ export const AgentccAccountPoolsHealthListResponse = zod.object({
               agentccAccountPoolsHealthListResponseAccountsItemModelsVerifiedDefault,
             ),
           models_status: zod.string().optional(),
+          models_sync: zod.string().optional(),
           oauth_provider: zod.string().optional(),
           owner_name: zod.string().optional(),
           owner_email: zod.string().optional(),
@@ -5252,6 +5261,7 @@ export const AgentccAccountPoolsOauthCallbackListResponse = zod.object({
           agentccAccountPoolsOauthCallbackListResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5482,6 +5492,7 @@ export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
           agentccAccountPoolsOauthExchangeCreateResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5812,6 +5823,7 @@ export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
           agentccAccountPoolsPartialUpdateResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5891,6 +5903,7 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
         .boolean()
         .default(agentccAccountPoolsDeleteResponseAccountModelsVerifiedDefault),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -5916,6 +5929,82 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsDeleteResponseAccountDefault),
+});
+
+/**
+ * GET /agentcc/account-pools/<account_id>/limit-reset[/]
+ */
+export const AgentccAccountPoolsLimitResetListParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsLimitResetListResponse = zod.object({
+  supported: zod.boolean().optional(),
+  state: zod.string().optional(),
+  can_reset: zod.boolean().optional(),
+  available_count: zod.number().optional(),
+  next_expires_at: zod.string().min(1).optional(),
+  next_available_at: zod.string().min(1).optional(),
+  credits: zod
+    .array(
+      zod.object({
+        type: zod.string().optional(),
+        status: zod.string().optional(),
+        granted_at: zod.string().min(1).optional(),
+        expires_at: zod.string().min(1).optional(),
+        title: zod.string().optional(),
+      }),
+    )
+    .optional(),
+  synced_at: zod.string().min(1).optional(),
+});
+
+/**
+ * Spends one of the account's limit resets, which cannot be undone. The gateway
+decides who may (the owner of a personal account, an organization Owner or
+Admin for a shared one). Repeating a ``redeem_request_id`` never spends a
+second reset, so every answer that leaves it open whether one was spent is
+``unconfirmed`` with the ID to repeat.
+ * @summary POST /agentcc/account-pools/<account_id>/limit-reset/consume[/]
+ */
+export const AgentccAccountPoolsLimitResetConsumeCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsLimitResetConsumeCreateBody = zod.object({
+  redeem_request_id: zod.guid(),
+});
+
+export const AgentccAccountPoolsLimitResetConsumeCreateResponse = zod.object({
+  outcome: zod.string().min(1).optional(),
+  redeem_request_id: zod.guid().optional(),
+  windows_reset: zod.number().optional(),
+  available_count: zod.number().optional(),
+  reason: zod.string().optional(),
+  limit_reset: zod
+    .object({
+      supported: zod.boolean().optional(),
+      state: zod.string().optional(),
+      can_reset: zod.boolean().optional(),
+      available_count: zod.number().optional(),
+      next_expires_at: zod.string().min(1).optional(),
+      next_available_at: zod.string().min(1).optional(),
+      credits: zod
+        .array(
+          zod.object({
+            type: zod.string().optional(),
+            status: zod.string().optional(),
+            granted_at: zod.string().min(1).optional(),
+            expires_at: zod.string().min(1).optional(),
+            title: zod.string().optional(),
+          }),
+        )
+        .optional(),
+      synced_at: zod.string().min(1).optional(),
+    })
+    .optional(),
+  code: zod.string().min(1).optional(),
+  detail: zod.string().min(1).optional(),
 });
 
 export const AgentccAccountPoolsOauthRefreshCreateParams = zod.object({
@@ -5977,6 +6066,7 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
           agentccAccountPoolsOauthRefreshCreateResponseAccountModelsVerifiedDefault,
         ),
       models_status: zod.string().optional(),
+      models_sync: zod.string().optional(),
       oauth_provider: zod.string().optional(),
       owner_name: zod.string().optional(),
       owner_email: zod.string().optional(),
@@ -6002,6 +6092,54 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthRefreshCreateResponseAccountDefault),
+});
+
+/**
+ * Renew one account's sign-in when it is about to expire, then read its models
+and limits. The answer has a result for each part.
+ * @summary POST /agentcc/account-pools/<account_id>/refresh[/]
+ */
+export const AgentccAccountPoolsRefreshCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsRefreshCreateBody = zod.object({});
+
+export const AgentccAccountPoolsRefreshCreateResponse = zod.object({
+  account: zod
+    .object({
+      id: zod.string().min(1).optional(),
+      status: zod.string().optional(),
+      models: zod.array(zod.string().min(1)).optional(),
+      discovered_models: zod.array(zod.string().min(1)).optional(),
+      models_verified: zod.boolean().optional(),
+      models_sync: zod.string().optional(),
+      last_models_sync_at: zod.string().min(1).optional(),
+      last_models_sync_error: zod.string().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+    })
+    .optional(),
+  credentials: zod.string().optional(),
+  models: zod
+    .object({
+      status: zod.string().optional(),
+      count: zod.number().optional(),
+      added: zod.array(zod.string().min(1)).optional(),
+      removed: zod.array(zod.string().min(1)).optional(),
+      error: zod.string().optional(),
+    })
+    .optional(),
+  usage: zod
+    .object({
+      status: zod.string().optional(),
+      error: zod.string().optional(),
+    })
+    .optional(),
 });
 
 /**
@@ -41227,6 +41365,16 @@ export const ModelHubDevelopsProviderStatusListResponse = zod.object({
           .describe(
             "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
           ),
+        gateway_connected: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether a key for this provider is connected in AI Gateway. Runs use it when no key is saved here; has_key and id describe only the key saved here.",
+          ),
+        key_source: zod
+          .enum(["settings", "gateway", "both", "none"])
+          .optional()
+          .describe("Where a key for this provider is saved."),
       }),
     ),
   }),
@@ -47840,7 +47988,7 @@ export const ExternalExperimentRunEvaluateResponse = zod.object({
 });
 
 /**
- * List recorded items of one visible run in plan order (example_id, then trial_number), with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
+ * List recorded items of one visible run in the dataset's row order, then by trial_number, with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
  */
 export const ExperimentRunItemsListParams = zod.object({
   run_id: zod.string(),
@@ -48203,7 +48351,7 @@ export const ExternalExperimentRunResultsIngestResponse = zod.object({
 });
 
 /**
- * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (dataset row order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.
  */
 export const ExperimentRunTracesListParams = zod.object({
   run_id: zod.string(),

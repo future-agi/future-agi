@@ -157,6 +157,33 @@ describe("the total of the period", () => {
     expect(screen.queryByTestId("usage-plan-and-addon-fees-row")).toBeNull();
   });
 
+  it.each([
+    [
+      false,
+      { date: "2027-01-01", amount_usd: 312 },
+      "Your first yearly payment of $312.00 is due Jan 1, 2027",
+    ],
+    [false, null, null],
+    [null, null, null],
+  ])(
+    "yearly_fee_paid %s with %o is not called paid",
+    async (paid, payment, text) => {
+      month = {
+        ...TEAM,
+        billing_interval: "annual",
+        plan_minimum_usd: 26,
+        yearly_fee_paid: paid,
+        first_yearly_payment: payment,
+      };
+      show();
+      await screen.findByTestId("statement-total-due");
+
+      expect(document.body.textContent).not.toMatch(/already paid/i);
+      const line = screen.queryByTestId("usage-yearly-plan");
+      expect(line?.textContent ?? null).toBe(text);
+    },
+  );
+
   it("does not ask a yearly customer for a month that is paid", async () => {
     month = {
       ...TEAM,
@@ -203,7 +230,7 @@ describe("a range of months", () => {
       await screen.findByText("Usage charges, Oct – Dec 2026"),
     ).toBeInTheDocument();
     expect(await screen.findAllByText("$2,400.00")).not.toHaveLength(0);
-    expect(screen.getByText("1 Oct – 31 Dec 2026")).toBeInTheDocument();
+    expect(screen.getByText("Oct 1 – Dec 31, 2026")).toBeInTheDocument();
     expect(screen.getByTestId("usage-range-note")).toHaveTextContent(
       "Before credits. Plan, add-ons and credits are billed month by month: see your invoices",
     );

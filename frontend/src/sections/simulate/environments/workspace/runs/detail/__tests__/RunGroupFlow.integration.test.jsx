@@ -190,9 +190,6 @@ vi.mock("../fixmyagent/LaunchOptimizationDrawer", () => ({
 vi.mock("../fixmyagent/CodingAgentBriefDrawer", () => ({
   default: () => null,
 }));
-vi.mock("../fixmyagent/FixWithCodingAgentButton", () => ({
-  default: () => null,
-}));
 vi.mock("../../../improvements/LaunchFixDialog", () => ({
   default: () => null,
 }));

@@ -81,6 +81,20 @@ export function environmentChoices(pages, saved = "") {
   return [...seen].sort((a, b) => a.localeCompare(b));
 }
 
+/** Whether the project's Topics config is locked to voice calls (simulator). */
+export function isVoiceUnitConfig(config) {
+  return (
+    config?.unit === "calls" ||
+    (config?.unit === "traces" && config?.unit_label?.many === "calls")
+  );
+}
+
+/** Unit choices a project may read: voice projects only read calls. */
+export function unitChoicesFor(config) {
+  if (isVoiceUnitConfig(config)) return [config.unit];
+  return ["sessions", "traces"];
+}
+
 /** "Sessions", or the project's own word for the unit it reads ("Runs"). */
 export function readLabel(unit, config) {
   const many = config?.unit_label?.many;

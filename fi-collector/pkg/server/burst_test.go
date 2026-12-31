@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
@@ -34,99 +35,110 @@ import (
 // then has room for about three attempts. (Before, it waited up to 10 s, the
 // whole budget, so the exporter gave up without ever retrying.)
 func TestPoolDefaultMaxWaitAnswersBusyWithinTwoSeconds(t *testing.T) {
-	p := newMemPool("work", 100)
-	if p.maxWait != defaultLeaseMaxWait || defaultLeaseMaxWait != 2*time.Second || p.wait != leaseWait {
-		t.Fatalf("defaults: max wait %v (const %v), no-progress wait %v; want 2s, 2s, %v", p.maxWait, defaultLeaseMaxWait, p.wait, leaseWait)
-	}
-	held := holdLeases(t, p, 1, 100)[0]
-	defer held.release()
-	p.busy = func() bool { return true } // a drain is storing rows the whole time
-	start := time.Now()
-	_, err := p.acquire(context.Background(), 10)
-	waited := time.Since(start)
-	if !errors.Is(err, errPoolBusy) {
-		t.Fatalf("acquire: %v, want errPoolBusy", err)
-	}
-	if waited < defaultLeaseMaxWait || waited > defaultLeaseMaxWait+time.Second {
-		t.Errorf("busy after %v, want about the %v maximum wait", waited, defaultLeaseMaxWait)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := newMemPool("work", 100)
+		if p.maxWait != defaultLeaseMaxWait || defaultLeaseMaxWait != 2*time.Second || p.wait != leaseWait {
+			t.Fatalf("defaults: max wait %v (const %v), no-progress wait %v; want 2s, 2s, %v", p.maxWait, defaultLeaseMaxWait, p.wait, leaseWait)
+		}
+		held := holdLeases(t, p, 1, 100)[0]
+		defer held.release()
+		p.busy = func() bool { return true } // a drain is storing rows the whole time
+		start := time.Now()
+		_, err := p.acquire(context.Background(), 10)
+		waited := time.Since(start)
+		if !errors.Is(err, errPoolBusy) {
+			t.Fatalf("acquire: %v, want errPoolBusy", err)
+		}
+		if waited != defaultLeaseMaxWait {
+			t.Errorf("busy after %v, want the %v maximum wait", waited, defaultLeaseMaxWait)
+		}
+	})
 }
 
 // A longer maximum wait (FI_INGEST_MAX_WAIT) still keeps a waiter in line
 // through a drain that takes longer than the no-progress wait, as the 10 s
 // default did.
 func TestPoolLongerMaxWaitWaitsThroughASlowDrain(t *testing.T) {
-	p := newMemPool("work", 100)
-	p.setMaxWait(6 * time.Second)
-	if p.wait != leaseWait {
-		t.Fatalf("no-progress wait %v, want %v", p.wait, leaseWait)
-	}
-	held := holdLeases(t, p, 1, 100)[0]
-	p.busy = func() bool { return true }
-	timer := time.AfterFunc(3*time.Second, held.release)
-	defer timer.Stop()
-	defer held.release()
-	start := time.Now()
-	l, err := p.acquire(context.Background(), 100)
-	if err != nil {
-		t.Fatalf("acquire: %v after %v, want the lease when the 3 s drain ends", err, time.Since(start))
-	}
-	l.release()
-	// A maximum wait under the no-progress wait caps it too.
-	short := newMemPool("work", 100)
-	short.setMaxWait(500 * time.Millisecond)
-	if short.wait != 500*time.Millisecond {
-		t.Errorf("no-progress wait %v, want capped at the 500ms maximum", short.wait)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := newMemPool("work", 100)
+		p.setMaxWait(6 * time.Second)
+		if p.wait != leaseWait {
+			t.Fatalf("no-progress wait %v, want %v", p.wait, leaseWait)
+		}
+		held := holdLeases(t, p, 1, 100)[0]
+		defer held.release()
+		p.busy = func() bool { return true }
+		timer := time.AfterFunc(3*time.Second, held.release)
+		defer timer.Stop()
+		start := time.Now()
+		l, err := p.acquire(context.Background(), 100)
+		if err != nil {
+			t.Fatalf("acquire: %v after %v, want the lease when the 3 s drain ends", err, time.Since(start))
+		}
+		if waited := time.Since(start); waited != 3*time.Second {
+			t.Errorf("got the lease after %v, want 3s when the drain ends", waited)
+		}
+		l.release()
+		// A maximum wait under the no-progress wait caps it too.
+		short := newMemPool("work", 100)
+		short.setMaxWait(500 * time.Millisecond)
+		if short.wait != 500*time.Millisecond {
+			t.Errorf("no-progress wait %v, want capped at the 500ms maximum", short.wait)
+		}
+	})
 }
 
 // One request waits at most its budget across both pools: time spent waiting
 // for the wire pool is taken from what it may wait for the work pool, and a
 // request whose budget is spent is busy at once.
 func TestLeaseBudgetIsSharedByBothPools(t *testing.T) {
-	const budget = 600 * time.Millisecond
-	wire, work := newMemPool("wire", 100), newMemPool("work", 100)
-	wire.setMaxWait(budget)
-	work.setMaxWait(budget)
-	work.busy = func() bool { return true }
-	heldWire := holdLeases(t, wire, 1, 100)[0]
-	heldWork := holdLeases(t, work, 1, 100)[0]
-	defer heldWork.release()
-	time.AfterFunc(400*time.Millisecond, heldWire.release)
+	synctest.Test(t, func(t *testing.T) {
+		const budget = 600 * time.Millisecond
+		wire, work := newMemPool("wire", 100), newMemPool("work", 100)
+		wire.setMaxWait(budget)
+		work.setMaxWait(budget)
+		work.busy = func() bool { return true }
+		heldWire := holdLeases(t, wire, 1, 100)[0]
+		heldWork := holdLeases(t, work, 1, 100)[0]
+		defer heldWire.release()
+		defer heldWork.release()
+		timer := time.AfterFunc(400*time.Millisecond, heldWire.release)
+		defer timer.Stop()
 
-	ctx := withLeaseBudget(context.Background(), budget)
-	start := time.Now()
-	wl, err := wire.acquire(ctx, 10)
-	if err != nil {
-		t.Fatalf("wire: %v", err)
-	}
-	defer wl.release()
-	_, err = work.acquire(ctx, 10)
-	waited := time.Since(start)
-	if !errors.Is(err, errPoolBusy) {
-		t.Fatalf("work: %v, want errPoolBusy", err)
-	}
-	if waited < budget-50*time.Millisecond || waited > budget+400*time.Millisecond {
-		t.Errorf("busy after %v in all, want about the %v budget (not %v per pool)", waited, budget, budget)
-	}
-	before := work.timeouts.Load()
-	start = time.Now()
-	if _, err := work.acquire(ctx, 10); !errors.Is(err, errPoolBusy) {
-		t.Fatalf("spent budget: %v, want errPoolBusy", err)
-	}
-	if d := time.Since(start); d > 50*time.Millisecond {
-		t.Errorf("a request with no budget left waited %v, want an answer at once", d)
-	}
-	if work.timeouts.Load() != before+1 || work.waiting.Load() != 0 {
-		t.Errorf("timeouts %d waiting %d, want %d and 0", work.timeouts.Load(), work.waiting.Load(), before+1)
-	}
-	// With room, a spent budget does not matter: nothing waits.
-	heldWork.release()
-	l, err := work.acquire(ctx, 10)
-	if err != nil {
-		t.Fatalf("free pool with a spent budget: %v", err)
-	}
-	l.release()
+		ctx := withLeaseBudget(context.Background(), budget)
+		start := time.Now()
+		wl, err := wire.acquire(ctx, 10)
+		if err != nil {
+			t.Fatalf("wire: %v", err)
+		}
+		defer wl.release()
+		_, err = work.acquire(ctx, 10)
+		waited := time.Since(start)
+		if !errors.Is(err, errPoolBusy) {
+			t.Fatalf("work: %v, want errPoolBusy", err)
+		}
+		if waited != budget {
+			t.Errorf("busy after %v in all, want the %v budget (not %v per pool)", waited, budget, budget)
+		}
+		before := work.timeouts.Load()
+		start = time.Now()
+		if _, err := work.acquire(ctx, 10); !errors.Is(err, errPoolBusy) {
+			t.Fatalf("spent budget: %v, want errPoolBusy", err)
+		}
+		if d := time.Since(start); d != 0 {
+			t.Errorf("a request with no budget left waited %v, want an answer at once", d)
+		}
+		if work.timeouts.Load() != before+1 || work.waiting.Load() != 0 {
+			t.Errorf("timeouts %d waiting %d, want %d and 0", work.timeouts.Load(), work.waiting.Load(), before+1)
+		}
+		// With room, a spent budget does not matter: nothing waits.
+		heldWork.release()
+		l, err := work.acquire(ctx, 10)
+		if err != nil {
+			t.Fatalf("free pool with a spent budget: %v", err)
+		}
+		l.release()
+	})
 }
 
 // Over OTLP/HTTP: a request that waits for the wire pool and then the work

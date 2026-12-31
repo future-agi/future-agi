@@ -5,7 +5,7 @@
 schema: "connector-manifest/v1#provider"
 app: dbt-cloud
 id: api-key
-version: 1.0.1
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -68,3 +68,77 @@ sources:
     url: https://docs.getdbt.com/docs/dbt-ai/setup-remote-mcp
     fetchedAt: 2026-11-09
 x-omega: { oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Authorization: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "job.run.started"
+      description: "A dbt job run starts."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Authorization"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/eventId"
+        eventTypePointer: "/eventType"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+    - event: "job.run.completed"
+      description: "A dbt job run completes."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Authorization"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/eventId"
+        eventTypePointer: "/eventType"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+    - event: "job.run.errored"
+      description: "A dbt job run errors."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Authorization"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/eventId"
+        eventTypePointer: "/eventType"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.getdbt.com/docs/deploy/webhooks", fetchedAt: 2026-12-31 }

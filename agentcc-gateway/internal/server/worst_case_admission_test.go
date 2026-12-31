@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +24,37 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/routing/reqopts"
 )
 
+var holdExportWait func() (string, []byte, error)
+
+func startHoldExportPrefetch() func() {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); os.Getenv("HOLD_CATALOGUE") != "" || raceEnabled || testing.Short() || (f != nil && f.Value.String() != "") {
+		return func() {}
+	}
+	for _, name := range []string{"test.run", "test.skip"} {
+		if f := flag.Lookup(name); f != nil && f.Value.String() != "" && (name == "test.run" || !strings.Contains(f.Value.String(), "/")) {
+			if re, err := regexp.Compile(strings.SplitN(f.Value.String(), "/", 2)[0]); (err == nil && re.MatchString("TestWorstCaseAdmissionParity")) != (name == "test.run") {
+				return func() {}
+			}
+		}
+	}
+	dir, err := os.MkdirTemp("", "hold-export-*")
+	if err != nil {
+		return func() {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done, path, out := make(chan struct{}), filepath.Join(dir, "catalogue.json"), []byte(nil)
+	cmd := exec.CommandContext(ctx, "go", "test", "-count=1", "../plugins/credits", "-run", "^TestWorstCaseCatalogueExport$")
+	cmd.Env = append(os.Environ(), "HOLD_EXPORT="+path, "GIT_NO_LAZY_FETCH=1")
+	cmd.WaitDelay = 5 * time.Second
+	go func() {
+		defer close(done)
+		out, err = cmd.CombinedOutput()
+	}()
+	holdExportWait = func() (string, []byte, error) { <-done; return path, out, err }
+	return func() { cancel(); <-done; _ = os.RemoveAll(dir) }
+}
+
 // Replays EVERY exported row, including every model's maximizer, through the
 // real managed field gate, eligibility, production applyVerdict (each endpoint
 // OBJECT, never a catalogue lookup by ID), and the real credit reservation.
@@ -34,6 +67,15 @@ func TestWorstCaseAdmissionParity(t *testing.T) {
 		if raceEnabled || testing.Short() {
 			t.Skip("set HOLD_CATALOGUE to the same-variant Go export")
 		}
+		if holdExportWait != nil {
+			p, out, err := holdExportWait()
+			if err != nil {
+				t.Fatalf("generating hold export: %v\n%s", err, out)
+			}
+			path = p
+		}
+	}
+	if path == "" {
 		path = filepath.Join(t.TempDir(), "catalogue.json")
 		cmd := exec.Command("go", "test", "-count=1", "../plugins/credits", "-run", "^TestWorstCaseCatalogueExport$")
 		cmd.Env = append(os.Environ(), "HOLD_EXPORT="+path, "GIT_NO_LAZY_FETCH=1")

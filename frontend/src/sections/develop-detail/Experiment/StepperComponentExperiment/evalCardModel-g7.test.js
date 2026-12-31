@@ -24,6 +24,19 @@ describe("cardChipsOf", () => {
     expect(c.passAt).toBeNull();
     expect(c.judge).toBe("gpt-4o");
   });
+  it("an eval that calls no judge names none, whatever model is stored", () => {
+    const stored = { model: "turing_large", outputType: "pass_fail" };
+    expect(cardChipsOf({ ...stored, evalType: "code" }).judge).toBeNull();
+    expect(cardChipsOf({ ...stored, eval_type: "code" }).judge).toBeNull();
+    // A card that does not know its type reads it from its template.
+    expect(cardChipsOf(stored, { eval_type: "code" }).judge).toBeNull();
+    expect(cardChipsOf(stored, { eval_type: "llm" }).judge).toBe(
+      "turing_large",
+    );
+    expect(cardChipsOf({ ...stored, evalType: "llm" }).judge).toBe(
+      "turing_large",
+    );
+  });
   it("a card added from the picker reads its template's type, bar and version", () => {
     const c = cardChipsOf(
       { model: "turing_large" },

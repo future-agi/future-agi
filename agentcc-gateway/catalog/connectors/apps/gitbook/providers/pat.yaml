@@ -7,7 +7,7 @@
 schema: "connector-manifest/v1#provider"
 app: gitbook
 id: pat
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -46,3 +46,54 @@ sources:
   - fact: auth.credentialParts
     url: https://gitbook.com/docs/docs-as-code/gitbook-mcp.md
     fetchedAt: 2026-11-21
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-GitBook-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "space_content_updated"
+      description: "Triggered when content in a space is modified."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-GitBook-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/eventId"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+    - event: "page_feedback"
+      description: "Triggered when users provide feedback on pages."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-GitBook-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/eventId"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://gitbook.com/docs/developers/integrations/guides/webhook.md", fetchedAt: 2026-12-31 }

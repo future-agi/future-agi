@@ -244,6 +244,11 @@ NOTE     The application keys (including AGENTCC_WEBHOOK_SECRET and GATEWAY_POOL
          of the eight is missing. (secrets.agentccWebhookSecret and secrets.gatewayPoolMasterKey,
          when set, provide those keys instead.)
 {{- end }}
+{{- if and $v.secrets.existingSecret (eq (include "futureagi.agentccConnectors.enabled" .) "true") }}
+
+NOTE     agentccConnectors.enabled requires AGENTCC_MCP_STATE_KEYS in Secret {{ $v.secrets.existingSecret }}
+         (at least 32 bytes of raw text). The gateway will not start without it.
+{{- end }}
 {{- $gwExtraEnv := $v.agentccGateway.extraEnv | default dict -}}
 {{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $gwExtraEnv)) -}}
 {{- if and $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not $gwCloud) (not (hasKey $gwExtraEnv "GATEWAY_POOL_MASTER_KEY")) }}

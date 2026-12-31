@@ -33,7 +33,13 @@ export function useExperimentRunHistory(runs = [], { forMatrix = false } = {}) {
     });
     return result;
   }, [runs]);
-  const requested = params.get("history") ?? params.get("run");
+  const requested = [
+    params.get("history"),
+    params.get("baseline"),
+    params.get("run"),
+  ]
+    .filter((id) => Boolean(id) && id !== "none")
+    .find(Boolean);
   // A Matrix default needs a peer. If there isn't one, prefer a readable
   // run so the empty view can explain which runs don't line up.
   const matrixDefault = forMatrix

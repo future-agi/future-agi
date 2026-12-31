@@ -267,11 +267,11 @@ describe("Single-quote interval sync, credit-grant scope/expiry, and RL pricing 
     // Monthly baseline: cards and comparison header agree on $29 / $150
     expect(teamCard).toHaveTextContent("$29.00");
     expect(teamCard).toHaveTextContent(
-      "Default spend cap $87.00/mo, editable. Based on 3× the $29.00/mo monthly minimum.",
+      "3 workspaces, 100 concurrent sandboxes, 30-day retention. The $29.00/mo minimum counts 100% toward eligible usage. Default spend cap $87.00/mo, editable.",
     );
     expect(businessCard).toHaveTextContent("$150.00");
     expect(businessCard).toHaveTextContent(
-      "Default spend cap $450.00/mo, editable. Based on 3× the $150.00/mo monthly minimum.",
+      "10 workspaces, 1,000 concurrent sandboxes, 90-day retention. The $150.00/mo minimum counts 100% toward eligible usage. Default spend cap $450.00/mo, editable.",
     );
     expect(
       screen.getByRole("columnheader", { name: "Team ($29.00/mo)" }),
@@ -288,12 +288,12 @@ describe("Single-quote interval sync, credit-grant scope/expiry, and RL pricing 
     expect(teamCard).toHaveTextContent("$26.00");
     expect(teamCard).toHaveTextContent("Billed yearly: $312.00/yr");
     expect(teamCard).toHaveTextContent(
-      "The $26.00/mo annual minimum ($312.00/yr) applies 100% to eligible usage. Default spend cap $87.00/mo, editable. Based on 3× the $29.00/mo monthly minimum.",
+      "3 workspaces, 100 concurrent sandboxes, 30-day retention. The $26.00/mo annual minimum ($312.00/yr) counts 100% toward eligible usage. Default spend cap $87.00/mo, editable.",
     );
     expect(businessCard).toHaveTextContent("$135.00");
     expect(businessCard).toHaveTextContent("Billed yearly: $1620.00/yr");
     expect(businessCard).toHaveTextContent(
-      "The $135.00/mo annual minimum ($1620.00/yr) applies 100% to eligible usage. Default spend cap $450.00/mo, editable. Based on 3× the $150.00/mo monthly minimum.",
+      "10 workspaces, 1,000 concurrent sandboxes, 90-day retention. The $135.00/mo annual minimum ($1620.00/yr) counts 100% toward eligible usage. Default spend cap $450.00/mo, editable.",
     );
 
     expect(

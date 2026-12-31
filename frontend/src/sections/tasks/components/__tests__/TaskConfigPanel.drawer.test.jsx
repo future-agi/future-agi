@@ -510,7 +510,7 @@ describe("historical task composite mappings", () => {
     return drawer;
   }
 
-  it("keeps declared-key precedence and ignores code signatures without the task opt-in", () => {
+  it("keeps declared-key precedence and reads a user's code signature without the task opt-in", () => {
     const client = new QueryClient({
       defaultOptions: { queries: { staleTime: Infinity } },
     });
@@ -535,7 +535,7 @@ describe("historical task composite mappings", () => {
         <QueryClientProvider client={client}>{content}</QueryClientProvider>
       ),
     });
-    expect(result.current).toEqual(["top", "snake", "camel"]);
+    expect(result.current).toEqual(["vote", "top", "snake", "camel"]);
   });
 
   it("saves both weighted child inputs and restores them from task detail on edit", async () => {

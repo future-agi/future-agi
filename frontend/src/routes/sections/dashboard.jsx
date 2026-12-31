@@ -1879,6 +1879,7 @@ export const dashboardRoutes = (
       element: <SkillsWorkspaceLayout />,
       children: [
         { index: true, element: <SkillsLibraryPage /> },
+        { path: "new", element: <SkillsLibraryPage /> },
         { path: "contexts", element: <ContextLibraryPage /> },
         { path: "contexts/rollouts", element: <ContextCampaignPage /> },
         {

@@ -48,6 +48,7 @@ from accounts.tests.omega_test_support import (
     remove_rollout,
 )
 from saml2_auth.models import SAMLMetadataModel
+from saml2_auth.views import _issue_oauth_access_token
 from tfc.constants.levels import Level
 
 pytestmark = pytest.mark.django_db
@@ -321,6 +322,44 @@ class TestBrowserSession:
         )
         assert response.status_code == 401
         assert code_of(response) == "omega_reauthentication_required"
+
+    @pytest.mark.parametrize(
+        ("origin", "provider"),
+        [
+            (OAUTH_GOOGLE_ORIGIN, "google"),
+            (OAUTH_GITHUB_ORIGIN, "github"),
+            (OAUTH_MICROSOFT_ORIGIN, "microsoft"),
+        ],
+    )
+    def test_an_old_oauth_sign_in_is_renewed_by_the_same_provider_only_for_the_exchange(
+        self, client, user, workspace, signer, rollout, origin, provider
+    ):
+        # The web app reads the provider here and sends the person back to it.
+        user.set_unusable_password()
+        user.save(update_fields=["password"])
+        token, row = browser_token(user, checked_at=None, auth_origin=origin)
+        AuthToken.no_workspace_objects.filter(pk=row.pk).update(
+            created_at=timezone.now() - timedelta(hours=12, minutes=1)
+        )
+        old = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        refused = exchange(client, user.organization, workspace, **old)
+        assert refused.status_code == 401
+        assert code_of(refused) == "omega_reauthentication_required"
+        how = client.get(STEP_UP_STATUS_URL, **old)
+        assert how.status_code == 200, how.content
+        assert how.json()["sign_in_provider"] == provider
+        assert how.json()["methods"]["password"] is False
+
+        # What the provider's callback issues once the sign-in is complete.
+        renewed = _issue_oauth_access_token(user, auth_origin=origin)
+        new = {"HTTP_AUTHORIZATION": f"Bearer {renewed}"}
+        accepted = exchange(client, user.organization, workspace, **new)
+        assert accepted.status_code == 200, accepted.content
+        assert "auth_time" not in claims_of(accepted.json()["accessToken"])
+        assert client.get(STEP_UP_STATUS_URL, **new).json()["stepped_up"] is False
+        # The old session stays too old.
+        still = exchange(client, user.organization, workspace, **old)
+        assert code_of(still) == "omega_reauthentication_required"
 
     def test_max_age_is_configurable(
         self, client, user, workspace, signer, rollout, monkeypatch

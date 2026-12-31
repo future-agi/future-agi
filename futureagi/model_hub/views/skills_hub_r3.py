@@ -1,7 +1,9 @@
 """Serializer-driven workspace spending, archive and checkpoint recovery routes."""
 
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers import skills_hub_integration as s
 from model_hub.serializers.skills_hub_r3 import (
     ArchivedSkillPage,
@@ -73,6 +75,12 @@ class ArchivedSkillRestoreView(SkillsView):
 
 class SpendPolicyView(SkillsView):
     private_resource = True
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @contract(s.SpendSummary)
     def get(self, request):

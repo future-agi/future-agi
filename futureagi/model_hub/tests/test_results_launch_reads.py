@@ -47,7 +47,6 @@ def seed(organization, workspace, user, count=3):
         for i in range(count)
     ]
     DatasetVersionItem.no_workspace_objects.bulk_create(examples)
-    examples.sort(key=lambda x: str(x.example_id))
     return dataset, version, examples
 
 

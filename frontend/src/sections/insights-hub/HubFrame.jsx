@@ -31,7 +31,11 @@ import Iconify from "src/components/iconify";
 import CustomPopover, { usePopover } from "src/components/custom-popover";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { useObserveProjectList } from "src/api/errorFeed/error-feed";
-import { CAPABILITY, useFeatureDenied } from "src/hooks/useCapabilities";
+import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+} from "src/hooks/useCapabilities";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import InsightsReplayScope from "src/components/insights-replay-scope";
@@ -39,6 +43,7 @@ import {
   FalconIcon,
   useOpenFalconAI,
 } from "src/sections/falcon-ai/components/FalconAIFab";
+import { FALCON_KEY_CAP } from "src/sections/falcon-ai/shortcut";
 import HubAutoRefresh from "./HubAutoRefresh";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import HubFitCost from "./HubFitCost";
@@ -450,13 +455,23 @@ HubFitColumns.propTypes = {
   noHandOffs: PropTypes.bool,
 };
 
-function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
+function HubFit({
+  projectId,
+  activeTab,
+  tabs,
+  denied,
+  insightsAllowed,
+  onPick,
+  buttonRef,
+}) {
   const popover = usePopover();
   const titleId = useId();
   const dialogId = useId();
   const open = Boolean(popover.open);
-  // On a project's Topics tab the popover also says how Topics counts.
-  const withHow = activeTab === HUB_TABS.TOPICS && Boolean(projectId);
+  // On a project's Topics tab the popover also says how Topics counts,
+  // only when the organization can read Insights / Topics endpoints.
+  const withHow =
+    activeTab === HUB_TABS.TOPICS && Boolean(projectId) && insightsAllowed;
   const pick = (tab) => {
     popover.onClose();
     onPick(tab);
@@ -540,7 +555,9 @@ function HubFit({ projectId, activeTab, tabs, denied, onPick, buttonRef }) {
             denied={denied}
             onPick={pick}
           />
-          {projectId && <HubFitCost projectId={projectId} tabs={tabs} />}
+          {projectId && insightsAllowed && (
+            <HubFitCost projectId={projectId} tabs={tabs} />
+          )}
           {withHow && (
             <HubTopicsHow projectId={projectId} onClose={popover.onClose} />
           )}
@@ -555,6 +572,7 @@ HubFit.propTypes = {
   activeTab: PropTypes.oneOf(Object.values(HUB_TABS)).isRequired,
   tabs: PropTypes.arrayOf(PropTypes.oneOf(Object.values(HUB_TABS))).isRequired,
   denied: PropTypes.objectOf(PropTypes.bool).isRequired,
+  insightsAllowed: PropTypes.bool.isRequired,
   onPick: PropTypes.func.isRequired,
   buttonRef: PropTypes.oneOfType([PropTypes.func, PropTypes.object]),
 };
@@ -718,7 +736,7 @@ ProjectPicker.propTypes = {
 
 // The assistant's button in the tab row, on phones only: from sm up the
 // floating assistant button (FalconAIFab) shows instead, and it is hidden
-// below sm. Cmd+K opens the assistant everywhere.
+// below sm. Cmd/Ctrl+I opens the assistant everywhere.
 function AssistantButton() {
   const openAssistant = useOpenFalconAI();
   return (
@@ -726,7 +744,12 @@ function AssistantButton() {
       data-testid="hub-assistant-xs"
       sx={{ display: { xs: "inline-flex", sm: "none" }, flexShrink: 0 }}
     >
-      <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
+      <CustomTooltip
+        title={`Falcon AI (${FALCON_KEY_CAP})`}
+        show
+        placement="bottom"
+        arrow
+      >
         <IconButton
           aria-label="Ask Falcon AI"
           onClick={openAssistant}
@@ -935,6 +958,12 @@ export default function HubFrame({
   const topicsOn = useTopicsTabEnabled();
   const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  const insightsCapability = useFeatureAllowed(CAPABILITY.INSIGHTS);
+  const insightsAllowed = Boolean(
+    insightsCapability.allowed &&
+      !insightsCapability.isLoading &&
+      !insightsDenied,
+  );
   const denied = {
     [CAPABILITY.INSTANT_EVAL]: instantEvalDenied,
     [CAPABILITY.INSIGHTS]: insightsDenied,
@@ -1078,6 +1107,7 @@ export default function HubFrame({
                     activeTab={activeTab}
                     tabs={tabs}
                     denied={denied}
+                    insightsAllowed={insightsAllowed}
                     onPick={handleTab}
                     buttonRef={fitButtonRef}
                   />

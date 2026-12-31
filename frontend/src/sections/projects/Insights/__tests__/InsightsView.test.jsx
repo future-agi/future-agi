@@ -606,7 +606,7 @@ describe("InsightsView", () => {
       ).not.toBeInTheDocument();
       unavailable = false;
       fireEvent.click(retry);
-      await screen.findAllByText(/about 5 credits/);
+      await screen.findAllByText(/about \$0\.05/);
       await waitFor(() => expect(run).toBeEnabled());
       expect(postsTo("/tracer/insights/runs/")).toHaveLength(0);
     },
@@ -639,10 +639,10 @@ describe("InsightsView", () => {
       }),
     );
     expect(
-      await screen.findByText(/Draft: about 2 credits per action/),
+      await screen.findByText(/Draft: about \$0\.02 per action/),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Preview: about 3 credits per action/),
+      screen.getByText(/Preview: about \$0\.03 per action/),
     ).toBeInTheDocument();
     await waitFor(() => expect(draft).toBeEnabled());
     expect(preview).toBeDisabled();
@@ -700,7 +700,7 @@ describe("InsightsView", () => {
     price({ data: { status: true, result: { credits_estimate: 4 } } });
     expect(
       await screen.findByText(
-        /Each question, including suggestions and retries: about 4 credits/,
+        /Each question, including suggestions and retries: about \$0\.04/,
       ),
     ).toBeInTheDocument();
     await waitFor(() => expect(suggestion).toBeEnabled());
@@ -794,7 +794,7 @@ describe("InsightsView", () => {
     await waitFor(() => expect(prices).toHaveLength(2));
     prices[1]({ data: { status: true, result: { credits_estimate: 5 } } });
     await screen.findByText(
-      /Each question, including suggestions and retries: about 5 credits/,
+      /Each question, including suggestions and retries: about \$0\.05/,
     );
     await waitFor(() => expect(retry).toBeEnabled());
     fireEvent.click(retry);
@@ -3220,7 +3220,7 @@ describe("InsightsView", () => {
       expect(
         (
           await screen.findAllByText(
-            /Analysing all 108 sessions · about \d+ minutes · about 3\.6 credits/,
+            /Analysing all 108 sessions · about \d+ minutes · about \$0\.04/,
           )
         ).length,
       ).toBeGreaterThan(0);
@@ -3270,8 +3270,8 @@ describe("InsightsView", () => {
       const [line] = await screen.findAllByText(
         /Analysing all 108 sessions · about \d+ minutes/,
       );
-      expect(line.textContent).not.toMatch(/about 0 credits/);
-      expect(screen.queryByText(/about 0 credits/)).toBeNull();
+      expect(line.textContent).not.toMatch(/about \$0\.00/);
+      expect(screen.queryByText(/about \$0\.00/)).toBeNull();
       expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
     });
 
@@ -3302,7 +3302,7 @@ describe("InsightsView", () => {
         }),
       );
       await waitFor(() => expect(estimates().at(-1)[1].sample_size).toBe(40));
-      await screen.findAllByText(/about 1\.2 credits/, {}, { timeout: 4000 });
+      await screen.findAllByText(/about \$0\.01/, {}, { timeout: 4000 });
       expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled();
     });
 
@@ -3345,7 +3345,7 @@ describe("InsightsView", () => {
         return estimate(300);
       });
       renderAt("?new=1&lens=failures");
-      await screen.findAllByText(/about 3\.6 credits/);
+      await screen.findAllByText(/about \$0\.04/);
       expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled();
       fireEvent.mouseDown(
         screen.getByRole("combobox", { name: "Sample size" }),
@@ -3358,7 +3358,7 @@ describe("InsightsView", () => {
       // The previous cost is still on screen: Run waits for the new one.
       expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
       release();
-      await screen.findAllByText(/about 12 credits/, {}, { timeout: 4000 });
+      await screen.findAllByText(/about \$0\.12/, {}, { timeout: 4000 });
       expect(screen.getByRole("button", { name: "Run report" })).toBeEnabled();
     });
 
@@ -3421,7 +3421,7 @@ describe("InsightsView", () => {
             : Promise.reject(refused(statusCode)),
         );
         renderAt("?new=1&lens=failures");
-        await screen.findAllByText(/about 3\.6 credits/);
+        await screen.findAllByText(/about \$0\.04/);
         const button = await screen.findByRole("button", { name });
         await waitFor(() => expect(button).toBeEnabled());
         fireEvent.click(button);
@@ -3548,7 +3548,7 @@ describe("InsightsView", () => {
         expect(run).toBeDisabled();
       } else {
         expect(
-          (await screen.findAllByText(/about 3\.6 credits/)).length,
+          (await screen.findAllByText(/about \$0\.04/)).length,
         ).toBeGreaterThan(0);
         expect(run).toBeEnabled();
       }
@@ -3605,7 +3605,7 @@ describe("InsightsView", () => {
         expect(run).toBeDisabled();
       } else {
         expect(
-          await within(dialog).findByText(/about 3\.6 credits/),
+          await within(dialog).findByText(/about \$0\.04/),
         ).toBeInTheDocument();
         expect(run).toBeEnabled();
       }

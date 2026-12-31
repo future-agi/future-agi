@@ -9,9 +9,10 @@ Instant eval run over the sample and answers 201 with the re-score as the
 explanation's detail reads it (``rescore``).
 
 Only an explanation whose verdict is its own eval's change can be re-scored:
-the change names the versions. It needs the Insights entitlement and the
-explainer switch, as every Why view does, and a signed-in session. It writes
-and spends credits, so Viewers get the workspace write check's 403.
+the change names the versions. It needs the Insights and Instant eval
+entitlements and the explainer switch, as Why re-score starts an Instant eval
+run, and a signed-in session. It writes and spends credits, so Viewers get the
+workspace write check's 403.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from tracer.views.why import (
     ERROR_RESPONSES,
     SESSION_ONLY,
     _project,
+    _require_instant_eval,
     _scoped_explanations,
     _take,
     why_gated,
@@ -275,6 +277,7 @@ class WhyRescoreView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView
         )
         if explanation is None or _project(request, explanation.project_id) is None:
             return self._gm.not_found("Explanation not found")
+        _require_instant_eval(explanation.project)
         result = explanation.result or {}
         if result.get("family") != explain.MEASUREMENT:
             return self._refused(

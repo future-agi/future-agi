@@ -138,6 +138,7 @@ import {
   buildBindingSavePayload,
   buildBindingVersionConfig,
   reconcileBindingSave,
+  savedCompositeWeightsOf,
   storedBindingPayload,
 } from "./bindingSavePayload";
 import useJuryDatasetInputs, {
@@ -802,6 +803,9 @@ const EvalPickerConfigFull = ({
   const childInputs = useCompositeChildrenInputs(compositeDetail?.children, {
     taskComposite,
   });
+  // Until every child is read, "all variables mapped" covers only some of them.
+  const childInputsPending =
+    isComposite && !taskComposite && Boolean(childInputs.isLoading);
   const childInputsFailed =
     taskComposite && (compositeQuery.isError || childInputs.isError);
   const refreshingInputs =
@@ -858,12 +862,10 @@ const EvalPickerConfigFull = ({
         initial[c.child_id] = c.weight != null ? c.weight : 1.0;
       }
     });
-    const saved = evalData?.composite_weight_overrides || {};
-    if (saved && typeof saved === "object") {
-      Object.entries(saved).forEach(([childId, w]) => {
-        if (w != null) initial[childId] = w;
-      });
-    }
+    const saved = savedCompositeWeightsOf(evalData) || {};
+    Object.entries(saved).forEach(([childId, w]) => {
+      if (w != null) initial[childId] = w;
+    });
     setCompositeChildWeights(initial);
     setCompositeReady(true);
     compositePopulatedRef.current = true;
@@ -990,6 +992,17 @@ const EvalPickerConfigFull = ({
       (compositeDetail?.children || []).forEach((child) => {
         (child?.required_keys || []).forEach((k) => union.add(k));
       });
+      // A task maps its children through its own schema (visibleSchema).
+      if (!taskComposite) {
+        childInputs.keys.forEach((k) => union.add(k));
+        // The panel drops a saved key its variables leave out, so keep them
+        // all until every child's definition is read.
+        if (childInputs.isLoading) {
+          Object.keys(normalizedEvalData?.mapping || {}).forEach((k) =>
+            union.add(k),
+          );
+        }
+      }
       return [...union];
     }
     const requiredKeys =
@@ -1057,6 +1070,9 @@ const EvalPickerConfigFull = ({
     isComposite,
     isSystemEval,
     compositeDetail,
+    taskComposite,
+    childInputs.keys,
+    childInputs.isLoading,
     templateFormat,
     ownCodeSplit,
     mappedParams,
@@ -1140,11 +1156,11 @@ const EvalPickerConfigFull = ({
   const baseSourceModeVariables = useMemo(
     () =>
       getSourceModeVariables({
-        isComposite,
+        isComposite: taskComposite,
         variables,
         compositeUnionKeys,
       }),
-    [isComposite, variables, compositeUnionKeys],
+    [taskComposite, variables, compositeUnionKeys],
   );
   // hook(F68): map steps/checks through the ordinary dataset column picker.
   const juryInputs = useJuryDatasetInputs(
@@ -1160,9 +1176,9 @@ const EvalPickerConfigFull = ({
     baseSourceModeVariables,
     juryInputs,
   );
-  // shared-edit(F68): the dataset mapping keeps the complete composite union
-  // (compositeDetail), so a child definition still loading never prunes a
-  // saved mapping; the jury's inputs are added only when it shows.
+  // shared-edit(F68): `variables` keeps a composite's saved keys while a child
+  // definition is still loading, so none is pruned; the jury's inputs are
+  // added only when it shows.
   const datasetModeVariables = withJuryInputs(variables, juryInputs);
   // The jury's steps and checks inputs belong to the task binding's schema
   // as well, so their paths are validated and saved with the child inputs.
@@ -3970,6 +3986,11 @@ const EvalPickerConfigFull = ({
                   : "Your Mustache template has no variables. Add a {{variable}} placeholder (e.g. {{input}}) so test input can be passed in.";
             }
 
+            if (!testDisabled && childInputsPending) {
+              testDisabled = true;
+              testDisabledReason = "Loading child evaluation inputs.";
+            }
+
             if (!testDisabled && !sourceReady && !hasDataInjection) {
               testDisabled = true;
               testDisabledReason =
@@ -4080,6 +4101,11 @@ const EvalPickerConfigFull = ({
             addDisabled = true;
             addDisabledReason =
               "This evaluation has no inputs to map, so it can't run in an environment.";
+          }
+
+          if (!addDisabled && source !== "composite" && childInputsPending) {
+            addDisabled = true;
+            addDisabledReason = "Loading child evaluation inputs.";
           }
 
           if (

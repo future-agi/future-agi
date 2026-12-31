@@ -294,7 +294,7 @@ def test_action_estimate_explains_a_credit_refusal(
     assert data["credit_limited"] is True
     assert data["credit_check_unavailable"] is False
     assert data["credits_left"] == 1
-    assert "needs about 2 credits" in data["credit_message"]
+    assert "needs about $0.02" in data["credit_message"]
     assert data["credit_max_sample"] is None
 
 

@@ -66,7 +66,7 @@ The Hub works only where all of this is wired. Each missing value is a `manage.p
 | The checker process (`services/omega-hub-checker`, `node src/main.mjs`) with `OMEGA_HUB_URL`, `OMEGA_HUB_CHECKER_TOKEN`, `OMEGA_HUB_CHECKER_ID`, `OMEGA_HUB_RUNNER_IMAGE` (the release's runner) and a Docker daemon it may start runner containers on (runsc in production) | claims each upload and runs it sandboxed | uploads queue and the stall page fires after 10 minutes                                                                                          |
 | `OMEGA_HUB_CHECKER_TOKEN` on the app, the same secret the checker sends                                                                                                                                                                                                      | the checker endpoints                    | W004; uploads answer 503 `OMEGA_HUB_CHECKER_NOT_CONFIGURED` and nothing is stored; the operations check pages `omega_hub_checker_not_configured` |
 | `OMEGA_HUB_MAINTAINER_ORG_ID`, plus `omega_hub_maintainer grant` for each maintainer (an Admin or Owner of that organisation)                                                                                                                                                | review, and the maintainers' pages       | W005; nothing can be reviewed                                                                                                                    |
-| `OMEGA_HUB_OPS_ALERT_EMAILS` (optional, comma-separated on-call addresses)                                                                                                                                                                                                   | every operations page also goes there    | W006 when there is also no active maintainer: pages end as `omega_hub_ops_alert_unrouted` logs                                                   |
+| `OMEGA_HUB_OPS_ALERT_EMAILS` (optional, comma-separated on-call addresses)                                                                                                                                                                                                   | every operations page also goes there    | W006 when there is also no active maintainer: pages are retained and logged as `omega_hub_ops_alert_unrouted` until a route exists                |
 | `OMEGA_HUB_METRICS_TOKEN` (a scrape-only secret) and the checker's `OMEGA_HUB_CHECKER_HEALTH_PORT`                                                                                                                                                                           | the scraper and the liveness probe       | W007; the metrics endpoint answers 503                                                                                                           |
 | A Temporal worker on the `tasks_s` queue, and `register_temporal_schedules` in bootstrap                                                                                                                                                                                     | the four schedules below                 | no reaping, paging, outbox drain or retention                                                                                                    |
 | `OMEGA_HUB_STORAGE=object`, `OMEGA_HUB_BUCKET` and object credentials holding `ops/iam/app-policy.json`                                                                                                                                                                      | uploads and bundles                      | 503s, and the storage page                                                                                                                       |
@@ -122,8 +122,10 @@ activity emails the Hub maintainers (through the outbox, at most once an hour pe
 
 Pages go to the active maintainers and to `OMEGA_HUB_OPS_ALERT_EMAILS`
 (`omega_hub_ops_alert_recipients`). An expired RUNNING lease is reaped by the same activity even
-with no checker alive. A page with nobody to receive it is logged as `omega_hub_ops_alert_unrouted`
-on every check, and is not counted as paged.
+with no checker alive. A page with nobody to receive it is retained as a dead-letter outbox row and
+logged as `omega_hub_ops_alert_unrouted` with an hourly cooldown. No row is added while a page for
+the same alert is still queued or was sent within the last hour. The next operations check pages
+current alerts first, refreshing any still-firing payloads, then replays remaining cleared retained rows.
 
 The security clock starts again when a maintainer asks the publisher about the report; the report
 stays open until a maintainer picks an outcome.
@@ -191,9 +193,10 @@ python manage.py omega_hub_outbox --all-dead     # replay every dead row
 ```
 
 (with the operator prefix above). A replay sends the row's frozen subject and body and writes one
-`outbox.replayed` audit event. Do not send a manual decision email unless the row is confirmed
-dead. Sent and dead rows are deleted after 90 days; an account erasure removes the person's
-address from the outbox (`outbox.forget_address`).
+`outbox.replayed` audit event. Unrouted operations rows remain dead until a current operations route
+is configured, and the command skips them while no route exists. Do not send a manual decision email
+unless the row is confirmed dead. Sent and dead rows are deleted after 90 days; an account erasure
+removes the person's address from the outbox (`outbox.forget_address`).
 
 ## Storage: provisioning, permissions and restore
 

@@ -5,7 +5,7 @@
 schema: "connector-manifest/v1#provider"
 app: ramp
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -68,3 +68,77 @@ sources:
     url: https://mcp.ramp.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-19
 x-omega: { ee: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Ramp-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "transactions.cleared"
+      description: "A transaction clears: a purchase, refund or reversal."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Ramp-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+    - event: "bills.ready_to_sync"
+      description: "A bill is ready to sync."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Ramp-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+    - event: "purchase_orders.created"
+      description: "A purchase order is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Ramp-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.ramp.com/developer-api/v1/guides/webhooks", fetchedAt: 2026-12-31 }

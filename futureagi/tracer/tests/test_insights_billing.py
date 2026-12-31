@@ -428,10 +428,12 @@ class TestCreditCap:
         assert detail["credits_estimate"] == needed
         assert detail["credits_left"] == pytest.approx(needed / 2)
         assert detail["message"] == (
-            f"This report needs about {views._credit_count(needed)}; your budget "
+            f"This report needs {views._credit_words(needed)}; your budget "
             f"limit allows {views._credit_amount(needed / 2)} more this month. "
             "Raise or remove it in billing to run this."
         )
+        assert "$" in detail["message"]
+        assert "credit" not in detail["message"].split(";")[0]
         assert not InsightRun.objects.exists()
         assert started == []
 
@@ -515,7 +517,10 @@ def test_a_question_is_checked_then_charged_and_added_to_the_run(
     refuse(left=0.0)
     refused = auth_client.post(ask, {"question": "and?"}, format="json")
     assert refused.status_code == status.HTTP_403_FORBIDDEN
-    assert refused.json()["result"]["message"].startswith("This question needs about")
+    msg = refused.json()["result"]["message"]
+    assert msg.startswith("This question needs ")
+    assert "$" in msg
+    assert "credit" not in msg.split(";")[0]
 
 
 @pytest.mark.django_db
@@ -592,7 +597,8 @@ def test_the_estimate_carries_the_credit_fields(monkeypatch, refuse):
     assert out["credit_limited"] is True
     assert out["credits_left"] == 0.0
     assert out["credit_max_sample"] is None
-    assert "This report needs about" in out["credit_message"]
+    assert out["credit_message"].startswith("This report needs ")
+    assert "$" in out["credit_message"]
 
 
 def test_preview_cost_uses_the_requested_sample_size(monkeypatch):
@@ -716,7 +722,9 @@ def test_a_reached_pause_budget_refuses_every_step_and_its_estimate(
     detail = refused.data["result"]
     assert detail["error_code"] == "BUDGET_LIMIT"
     assert detail["credits_left"] == 0.0
-    assert detail["message"].startswith(f"{views._STEPS[step]} needs about")
+    assert detail["message"].startswith(f"{views._STEPS[step]} needs ")
+    assert "$" in detail["message"]
+    assert "credit" not in detail["message"].split(";")[0]
     assert detail["message"].endswith(
         "your budget limit allows no more this month. "
         "Raise or remove it in billing to run this."
@@ -755,6 +763,32 @@ def test_off_cloud_a_report_over_any_cap_starts(
     assert response.status_code == 200, response.content
     assert len(started) == 1
     assert checked == []
+
+
+def test_refusal_display_uses_usd_on_observe_and_preserves_dollar_credits_on_calls():
+    assert views._usd_amount(-1) == "$0.00"
+    assert views._usd_amount(0) == "$0.00"
+    assert views._usd_amount(0.5) == "<$0.01"
+    assert views._usd_amount(0.9999999) == "<$0.01"
+    assert views._usd_amount(1.2) == "$0.01"
+    assert views._usd_amount(1.4999999) == "$0.01"
+    assert views._usd_amount(1.4999999999999998) == "$0.01"
+    assert views._usd_amount(1.5) == "$0.02"
+    assert views._usd_amount(255.5) == "$2.56"
+    assert views._usd_amount(2**52 + 1) == "$45,035,996,273,704.97"
+    assert views._usd_amount(130.0) == "$1.30"
+    assert views._usd_amount(6000.0) == "$60.00"
+    assert views._usd_amount(float("nan")) == "–"
+    assert views._usd_amount(float("inf")) == "–"
+    assert views._usd_amount(float("-inf")) == "–"
+    assert views._usd_amount(1e308) == f"$1{',000' * 102}.00"
+    assert views._credit_words(0.5) == "under $0.01"
+    assert views._credit_words(130.0) == "about $1.30"
+    assert views._credit_amount(0.5) == "under $0.01"
+    assert views._credit_amount(20.0) == "$0.20"
+    # Simulate run reports (`unit="calls"`) keep $1-credit wording.
+    assert views._credit_words(130.0, "calls") == "about 1.3 credits"
+    assert views._credit_amount(20.0, "calls") == "0.2"
 
 
 def _agent_replies(monkeypatch, agent, status_code, content):

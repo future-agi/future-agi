@@ -35,7 +35,7 @@ type callLog struct {
 
 // dispatch answers one JSON-RPC request and logs it.
 func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, app *App, msg *message, era protocol.Era,
-	cred *credential, start time.Time) {
+	cred *credential, start time.Time, shared bool) {
 	lg := callLog{outcome: outcomeOK}
 	status := http.StatusOK
 	switch msg.Method {
@@ -51,7 +51,7 @@ func (s *Server) dispatch(w http.ResponseWriter, r *http.Request, app *App, msg 
 		}
 		s.discover(w, era, msg)
 	case methodToolsList:
-		lg.outcome = s.listTools(w, app, era, msg, cred)
+		lg.outcome = s.listTools(w, app, era, msg, cred, shared)
 	case methodToolsCall:
 		lg = s.callTool(r.Context(), w, app, era, msg, cred)
 	default:
@@ -137,7 +137,10 @@ func (s *Server) discover(w http.ResponseWriter, era protocol.Era, msg *message)
 // listTools serves one page of the app's tools. The cursor is the offset of
 // the next page bound to this tool list, so a cursor from another app or an
 // older build is refused rather than read as a position in this one.
-func (s *Server) listTools(w http.ResponseWriter, app *App, era protocol.Era, msg *message, cred *credential) string {
+//
+// shared says the path answers more than one tool list, by credential, so the
+// answer is cached for this caller only.
+func (s *Server) listTools(w http.ResponseWriter, app *App, era protocol.Era, msg *message, cred *credential, shared bool) string {
 	listed, hash := app.listedFor(cred)
 	var p struct {
 		Cursor string `json:"cursor"`
@@ -166,7 +169,7 @@ func (s *Server) listTools(w http.ResponseWriter, app *App, era protocol.Era, ms
 		return "internal_error"
 	}
 	scope := protocol.CacheScopePublic
-	if app.managedByName != nil {
+	if shared {
 		scope = protocol.CacheScopePrivate
 	}
 	s.writeResultScoped(w, era, msg, result, scope)

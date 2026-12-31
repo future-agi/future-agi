@@ -9,7 +9,10 @@ import { typography } from "src/theme/typography";
 import LiveSettings from "../LiveSettings";
 import {
   capToUsdInput,
+  creditsAsUnitUsd,
   creditsAsUsd,
+  creditsAsUsdWords,
+  estimateAsUsd,
   isUsdInput,
   usdInputToCap,
 } from "../creditUnit";
@@ -84,12 +87,49 @@ describe("The unit of Topics' costs", () => {
     [100, "$1.00"],
     [123_456_700, "$1,234,567.00"],
     [0, "$0.00"],
+    [-1, "$0.00"],
+    [-0.01, "$0.00"],
     // Something was spent, so it never reads as nothing.
     [0.4, "<$0.01"],
+    [0.9999999, "<$0.01"],
+    [1.4999999, "$0.01"],
+    [1.4999999999999998, "$0.01"],
+    [1.5, "$0.02"],
+    [255.5, "$2.56"],
+    [2 ** 52 + 1, "$45,035,996,273,704.97"],
     [null, "–"],
     [undefined, "–"],
   ])("says %s credits of the server's as %s", (credits, words) => {
     expect(creditsAsUsd(credits)).toBe(words);
+  });
+
+  it.each([
+    [0.1, "$0.001"],
+    [0.06, "$0.0006"],
+    [0.5, "$0.005"],
+    [1, "$0.01"],
+    [150, "$1.50"],
+    [0, "$0.00"],
+    [null, "–"],
+  ])("formats %s per-unit server credits as %s", (credits, words) => {
+    expect(creditsAsUnitUsd(credits)).toBe(words);
+  });
+
+  it.each([
+    [0.4, "under $0.01"],
+    [60, "about $0.60"],
+    [1474, "about $14.74"],
+    [0, "about $0.00"],
+  ])("phrases %s credits in prose as %s", (credits, words) => {
+    expect(creditsAsUsdWords(credits)).toBe(words);
+  });
+
+  it("rounds estimateAsUsd up to a started cent without float drift", () => {
+    expect(estimateAsUsd(0.07 * 100)).toBe("~$0.07");
+    expect(estimateAsUsd(12.1)).toBe("~$0.13");
+    expect(estimateAsUsd(0.1)).toBe("~$0.01");
+    expect(estimateAsUsd(-1)).toBe("~$0.00");
+    expect(estimateAsUsd(undefined)).toBe("–");
   });
 
   it.each([

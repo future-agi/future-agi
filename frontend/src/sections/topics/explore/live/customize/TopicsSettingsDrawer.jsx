@@ -52,6 +52,7 @@ import {
   alertChanges,
   describedBody,
   environmentChoices,
+  isVoiceUnitConfig,
   lensesBody,
   lensesChanged,
   needsWebhook,
@@ -59,6 +60,7 @@ import {
   readLabel,
   savedText,
   switchable,
+  unitChoicesFor,
   weekCredits,
   weekUnits,
 } from "./settingsModel";
@@ -145,7 +147,7 @@ export default function TopicsSettingsDrawer({
   const savedRate = config.coverage_rate ?? 1;
   const savedMode =
     config.basic_only == null
-      ? (config.reading_mode ?? "basic")
+      ? config.reading_mode ?? "basic"
       : config.basic_only
         ? "basic"
         : "model";
@@ -332,8 +334,8 @@ export default function TopicsSettingsDrawer({
     label: m.label,
     value: credits(m.id) ?? 0,
   }));
-  const unitChoices =
-    config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
+  const isVoice = isVoiceUnitConfig(config);
+  const unitChoices = unitChoicesFor(config);
   let weekText = "–";
   if (basic) weekText = creditsAsUsd(0);
   else if (billed && Number.isFinite(week)) weekText = creditsAsUsd(week);
@@ -524,7 +526,11 @@ export default function TopicsSettingsDrawer({
         <Section id="read" title="What to read">
           <Row
             label="Read"
-            help={`Locked while Topics is on: turn it off to read ${config.unit === "traces" ? "sessions" : "traces"} instead.`}
+            help={
+              isVoice
+                ? "Voice projects always read calls."
+                : `Locked while Topics is on: turn it off to read ${config.unit === "traces" ? "sessions" : "traces"} instead.`
+            }
           >
             <ToggleButtonGroup
               size="small"

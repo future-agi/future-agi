@@ -22,7 +22,6 @@ from django.db.models import NOT_PROVIDED
 from django.test.utils import CaptureQueriesContext
 from rest_framework import status
 from rest_framework.test import APIClient
-from structlog.testing import capture_logs
 
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
@@ -997,6 +996,7 @@ def test_rows_stored_before_the_switch_give_no_prompt_version_split(
     auth_client, observe_project, answered_run, settings
 ):
     task, _ = answered_run
+    InstantEvalRow.objects.filter(task_id=task.id).update(prompt_version=None)
     stored = InstantEvalRow.objects.filter(task_id=task.id)
     assert set(stored.values_list("prompt_version", flat=True)) == {None}
     _switch_on(settings)
@@ -1243,8 +1243,8 @@ def test_a_member_seated_in_another_workspace_reads_no_summary_or_split(
 
 
 # ─── The switch ──────────────────────────────────────────────────────────────
-OFF = ("self_hosted_off", "hosted_not_in_group", "hosted_posthog_off", "hosted_raises")
-ON = ("self_hosted_on", "hosted_in_group")
+OFF = ("self_hosted_off", "hosted_off")
+ON = ("self_hosted_on", "hosted_on", "hosted_posthog_off", "hosted_raises")
 ORG = str(uuid.UUID(int=4242))
 
 
@@ -1253,20 +1253,12 @@ def _deploy(mode, settings, monkeypatch):
     asked: list = []
     hosted = mode.startswith("hosted")
     settings.CLOUD_DEPLOYMENT = "DEV" if hosted else ""
-    # A hosted deployment ignores the setting, so it is on where it must not
-    # matter.
-    settings.ASK_VERSION_SPLIT = mode != "self_hosted_off"
-    if mode in ("hosted_in_group", "hosted_not_in_group"):
-
-        def flag(name, distinct_id, groups=None):
-            asked.append((name, groups))
-            return mode == "hosted_in_group" and groups == {"organization": ORG}
-
-        monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    elif mode == "self_hosted_off":
-        # The flag is on, so off shows a self-hosted install never asks.
+    settings.ASK_VERSION_SPLIT = mode not in OFF
+    if mode in ("self_hosted_off", "hosted_off", "self_hosted_on", "hosted_on"):
         monkeypatch.setattr(
-            posthog_tracker, "is_feature_enabled", lambda *_, **__: True
+            posthog_tracker,
+            "is_feature_enabled",
+            lambda *args, **kwargs: asked.append(args) or (mode in OFF),
         )
     elif mode == "hosted_posthog_off":
         monkeypatch.setattr(posthog_tracker, "client", None)
@@ -1283,47 +1275,22 @@ def _deploy(mode, settings, monkeypatch):
 
 
 @pytest.mark.parametrize("mode", OFF)
-def test_the_switch_fails_closed(mode, settings, monkeypatch):
+def test_the_switch_turns_off_when_setting_is_off(mode, settings, monkeypatch):
     asked = _deploy(mode, settings, monkeypatch)
     assert version_split.enabled_for_id(ORG) is False
-    if mode == "hosted_not_in_group":
-        assert asked == [("askVersionSplit", {"organization": ORG})]
+    assert asked == []
 
 
 @pytest.mark.parametrize("mode", ON)
-def test_the_switch_is_on_for_the_organization(mode, settings, monkeypatch):
-    _deploy(mode, settings, monkeypatch)
+def test_the_switch_is_on_for_the_organization_without_posthog(
+    mode, settings, monkeypatch
+):
+    asked = _deploy(mode, settings, monkeypatch)
     assert version_split.enabled_for_id(ORG) is True
+    assert asked == []
 
 
 def test_the_switch_is_off_without_an_organization(settings):
     _switch_on(settings)
     assert version_split.enabled_for(None) is False
     assert version_split.enabled_for_id(None) is False
-
-
-def test_a_failing_flag_lookup_reads_as_off(settings, monkeypatch):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-
-    def broken(*args, **kwargs):
-        raise RuntimeError("flag service unreachable")
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", broken)
-    assert version_split.enabled_for_id(ORG) is False
-
-
-def test_a_failing_flag_lookup_is_logged_with_its_traceback(settings, monkeypatch):
-    settings.CLOUD_DEPLOYMENT = "DEV"
-
-    def broken(*args, **kwargs):
-        raise RuntimeError("flag service unreachable")
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", broken)
-    with capture_logs() as logged:
-        assert version_split.enabled_for_id(ORG) is False
-    [failed] = [
-        row for row in logged if row["event"] == "ask_version_split_flag_unavailable"
-    ]
-    assert failed["log_level"] == "error"
-    assert failed["exc_info"]
-    assert failed["organization_id"] == ORG

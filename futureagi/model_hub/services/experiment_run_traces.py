@@ -32,6 +32,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.example_order import run_items_in_dataset_order
 from model_hub.services.results_ops import _tokens
 from model_hub.services.run_metadata_public import RUN_WRITE_METADATA_KEY
 
@@ -563,7 +564,7 @@ def list_run_traces(
     offset: int = 0,
     read_traces: ReadTraces | None = None,
 ) -> RunTracePage:
-    """A page of the run's items that recorded a trace (plan order), read
+    """A page of the run's items that recorded a trace (dataset row order), read
     from the span store in one bounded read for the page; each listed only
     when its root span carries this run's id. ``read_traces`` (tests) maps
     the page's (trace id, recorded root span id) pairs to what is stored."""
@@ -574,10 +575,13 @@ def list_run_traces(
         ExperimentRunItem.no_workspace_objects.filter(run_id=run.id, deleted=False)
         .exclude(trace_id__isnull=True)
         .exclude(trace_id="")
-        .order_by("example_id", "trial_number", "id")
     )
     total = items.count()
-    page = list(items[offset : offset + limit])
+    page = list(
+        run_items_in_dataset_order(items, run.dataset_version_id)[
+            offset : offset + limit
+        ]
+    )
     if read_traces is not None:
         reader = read_traces
     elif project_ids:
