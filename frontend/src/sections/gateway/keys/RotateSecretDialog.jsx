@@ -99,10 +99,9 @@ export default function RotateSecretDialog({ open, keyData, onClose }) {
     );
   };
 
-  const handleCopy = () => {
+  const handleCopy = async () => {
     if (!result?.secret) return;
-    copyText(result.secret, "New secret copied");
-    setCopied(true);
+    setCopied(await copyText(result.secret, "New secret copied"));
   };
 
   return (

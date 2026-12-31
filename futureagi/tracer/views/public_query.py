@@ -44,6 +44,7 @@ from accounts.omega_rate_window import (
     parse_rate,
     window_key,
 )
+from accounts.permissions import refuse_support_session
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
@@ -205,15 +206,17 @@ class PublicQueryThrottle(AtomicRateThrottle):
 
 
 class PublicApiWriteScope(BasePermission):
-    """Refuse API keys whose ``scope`` is not ``full`` (e.g. ``observe:read``).
+    """Refuse API keys whose ``scope`` is not ``full`` (e.g. ``observe:read``)
+    and sessions support started for the user (``support_session``).
 
     Reads ``OrgApiKey.scope``. A base without that attribute has only full
-    keys, and a JWT caller has no key, so both pass.
+    keys, and the person's own sign-in has no key, so both pass.
     """
 
     message = "This API key does not have write access."
 
     def has_permission(self, request, view):
+        refuse_support_session(request)
         api_key = getattr(request, "org_api_key", None)
         scope = getattr(api_key, "scope", None)
         if scope is None:

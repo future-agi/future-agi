@@ -348,7 +348,8 @@ def test_legacy_dataset_sort_stays_database_native_before_pagination():
 
     assert 'row_id=OuterRef("pk")' in sort_source
     assert "Subquery(value_subquery)" in sort_source
-    assert "Subquery(cell_id_subquery)" in sort_source
+    # Sorting orders the rows; it never drops one.
+    assert "rows.filter(" not in sort_source
     assert "list(cells.values_list" not in sort_source
     assert "Case(" not in sort_source
 

@@ -548,6 +548,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 		scanner := bufio.NewScanner(resp.Body)
 		scanner.Buffer(make([]byte, 0, common.StreamBuffer), maxChatCompletionStreamTokenBytes)
 		var sawFinishReason, sawOutput bool
+		var end common.StreamEnd
 
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -580,6 +581,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 				)
 				continue
 			}
+			end.SeesCompletion(&chunk)
 			for _, c := range chunk.Choices {
 				if c.FinishReason != nil && *c.FinishReason != "" {
 					sawFinishReason = true
@@ -597,7 +599,7 @@ func (p *Provider) StreamTextCompletion(ctx context.Context, req *models.Complet
 		}
 
 		if err := scanner.Err(); err != nil {
-			if ctx.Err() == nil {
+			if end.ReadFailed(ctx, err) {
 				if errors.Is(err, bufio.ErrTooLong) {
 					errs <- models.ErrUpstreamProvider(0, fmt.Sprintf("stream read: %v", err))
 				} else {

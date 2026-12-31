@@ -65,6 +65,10 @@ DISALLOWED_CREDENTIAL_FIELDS = (
 CUSTOM_ENDPOINT_NOT_SUPPORTED = (
     "Custom endpoint models can only be called through their own endpoint."
 )
+CUSTOM_BASE_URL_NOT_SUPPORTED = (
+    "This provider's key is saved with a custom base URL, which this feature "
+    "can't use. Add a key for the provider's own address in Settings > AI Providers."
+)
 BEDROCK_API_KEY_REQUIRED = (
     "Bedrock API keys need a non-blank key and region, or use AWS access keys."
 )

@@ -18,6 +18,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.utils.workspace_scope import request_organization
 from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
@@ -447,7 +448,7 @@ def soft_delete_agent_definition_and_versions(agent):
     agent.save(update_fields=["deleted", "deleted_at", "updated_at"])
 
 
-class AgentDefinitionView(APIView):
+class AgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to list agent definitions for an organization with pagination and search,
     and to bulk-delete agent definitions.
@@ -607,7 +608,9 @@ class AgentDefinitionView(APIView):
             )
 
 
-class CreateAgentDefinitionView(CallersCreditUnitMixin, APIView):
+class CreateAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to create a new agent definition.
     """
@@ -1111,7 +1114,10 @@ class AgentRunsView(APIView):
 
 
 class AgentDefinitionOperationsViewSet(
-    CallersCreditUnitMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+    RefusesSupportWritesMixin,
+    CallersCreditUnitMixin,
+    BaseModelViewSetMixinWithUserOrg,
+    ModelViewSet,
 ):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -1367,7 +1373,9 @@ class AgentDefinitionOperationsViewSet(
             return _provider_fetch_error_response(self._gm, e)
 
 
-class EditAgentDefinitionView(CallersCreditUnitMixin, APIView):
+class EditAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to edit an existing agent definition.
     """
@@ -1553,7 +1561,7 @@ class EditAgentDefinitionView(CallersCreditUnitMixin, APIView):
             )
 
 
-class DeleteAgentDefinitionView(APIView):
+class DeleteAgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to delete an agent definition (soft delete).
     """

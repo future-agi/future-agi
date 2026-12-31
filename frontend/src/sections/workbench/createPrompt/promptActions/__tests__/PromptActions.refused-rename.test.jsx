@@ -118,6 +118,27 @@ describe("Prompt header: a refused rename", () => {
     },
   );
 
+  it.each(["{Enter}", "{Tab}"])(
+    "leaves edit mode with the accepted name shown after %s",
+    async (submit) => {
+      const user = userEvent.setup();
+      renderHeader();
+      await typeName(user, `Taken name${submit}`);
+      await waitFor(() => expect(requests.length).toBeGreaterThan(0));
+      await act(async () => {
+        requests.forEach(({ reject }) => reject({ statusCode: 400 }));
+      });
+
+      expect(await screen.findByText("Support reply")).toBeInTheDocument();
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(screen.queryByDisplayValue("Taken name")).toBeNull();
+
+      // Renaming again starts from the accepted name, not the refused one.
+      await user.click(screen.getByRole("button", { name: "Rename prompt" }));
+      expect(screen.getByRole("textbox")).toHaveValue("Support reply");
+    },
+  );
+
   it("goes back to the last accepted name, not to the first one", async () => {
     const user = userEvent.setup();
     renderHeader();

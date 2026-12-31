@@ -5,9 +5,7 @@ import Typography from "@mui/material/Typography";
 import StackedRowCards from "../components/StackedRowCards";
 import { formatMs } from "../logs/logStatus";
 import { perRequest } from "../utils/analyticsHelpers";
-import { EMPTY } from "../utils/formatters";
-
-const pct = (v) => (v == null ? EMPTY : `${Number(v).toFixed(1)}%`);
+import { EMPTY, formatPercent } from "../utils/formatters";
 
 /**
  * Monitoring providers below 640px (shell contract section 5): one stacked
@@ -39,7 +37,7 @@ export default function ProviderCards({ rows }) {
             color="text.primary"
             sx={{ whiteSpace: "nowrap" }}
           >
-            {`${pct(rate)} errors`}
+            {`${formatPercent(rate)} errors`}
           </Typography>
         );
       }}

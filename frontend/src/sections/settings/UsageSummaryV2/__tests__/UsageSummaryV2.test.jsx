@@ -165,7 +165,7 @@ describe("UsageSummaryV2", () => {
       });
       renderWithQuery(<UsageSummaryV2 />);
 
-      expect(await screen.findByText("Days remaining")).toBeInTheDocument();
+      expect(await screen.findByText("Active products")).toBeInTheDocument();
       expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/31 Oct 2025/)).not.toBeInTheDocument();
     },

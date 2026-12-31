@@ -41227,6 +41227,16 @@ export const ModelHubDevelopsProviderStatusListResponse = zod.object({
           .describe(
             "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
           ),
+        gateway_connected: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether a key for this provider is connected in AI Gateway. Runs use it when no key is saved here; has_key and id describe only the key saved here.",
+          ),
+        key_source: zod
+          .enum(["settings", "gateway", "both", "none"])
+          .optional()
+          .describe("Where a key for this provider is saved."),
       }),
     ),
   }),
@@ -47840,7 +47850,7 @@ export const ExternalExperimentRunEvaluateResponse = zod.object({
 });
 
 /**
- * List recorded items of one visible run in plan order (example_id, then trial_number), with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
+ * List recorded items of one visible run in the dataset's row order, then by trial_number, with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
  */
 export const ExperimentRunItemsListParams = zod.object({
   run_id: zod.string(),
@@ -48203,7 +48213,7 @@ export const ExternalExperimentRunResultsIngestResponse = zod.object({
 });
 
 /**
- * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (dataset row order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.
  */
 export const ExperimentRunTracesListParams = zod.object({
   run_id: zod.string(),

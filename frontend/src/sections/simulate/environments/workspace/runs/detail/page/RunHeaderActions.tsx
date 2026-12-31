@@ -34,7 +34,8 @@ interface RunHeaderActionsProps {
   onStartRun?: StartRun;
   // Opens the run's evals; adding one, on an environment without a backend.
   onRunEvals: () => void;
-  exportMenu: ReactNode;
+  // The less used actions, after the main ones.
+  moreMenu: ReactNode;
   fix: RunFix;
 }
 
@@ -52,7 +53,7 @@ export default function RunHeaderActions({
   runStarting,
   onStartRun,
   onRunEvals,
-  exportMenu,
+  moreMenu,
   fix,
 }: RunHeaderActionsProps) {
   const navigate = useNavigate();
@@ -97,7 +98,6 @@ export default function RunHeaderActions({
           {backed ? "Run evals" : "Add evals"}
         </Button>
       </ViewerLock>
-      {exportMenu}
       {!liveViewAllowed &&
         resumeState?.resumable &&
         (fixRun ||
@@ -176,6 +176,7 @@ export default function RunHeaderActions({
           </ViewerLock>
         )}
       <RunFixActions fix={fix} identity={identity} live={live} />
+      {moreMenu}
     </>
   );
 }

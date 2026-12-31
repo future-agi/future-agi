@@ -3,6 +3,8 @@ import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
 
+import { enqueueSnackbar } from "notistack";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import RotateSecretDialog from "../RotateSecretDialog";
 import SecretRotationSection from "../SecretRotationSection";
 import {
@@ -406,5 +408,40 @@ describe("SecretRotationSection", () => {
     expect(
       screen.queryByRole("button", { name: "End grace period now" }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("RotateSecretDialog's new secret", () => {
+  const showSecret = async () => {
+    state.rotate.mockImplementation((_vars, { onSuccess }) =>
+      onSuccess({ secret: "sk-agentcc-shown-once", key: KEY, warning: null }),
+    );
+    const user = userEvent.setup();
+    render(<RotateSecretDialog open keyData={KEY} onClose={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Rotate secret" }));
+    return user;
+  };
+
+  it("is kept out of session replays", async () => {
+    await showSecret();
+    expect(screen.getByTestId("rotated-secret")).toHaveClass(
+      AUTH_REPLAY_MASK_CLASS,
+    );
+  });
+
+  it("does not read Copied when the clipboard refused it", async () => {
+    const user = await showSecret();
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(
+      new Error("denied"),
+    );
+    await user.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Could not copy to clipboard",
+        { variant: "error" },
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
   });
 });
