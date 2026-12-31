@@ -8,6 +8,7 @@ free caps. Only eval calls change: other call types keep their tier's limits.
 
 import pytest
 
+from ee.usage.deployment import DeploymentMode
 from ee.usage.models.usage import (
     APICallLog,
     APICallType,
@@ -47,8 +48,9 @@ def _paid_tier():
 
 
 @pytest.fixture
-def limits(organization):
+def limits(organization, monkeypatch):
     """Free-tier rows allow one call a minute; the paid rows allow three."""
+    monkeypatch.setattr(DeploymentMode, "is_cloud", staticmethod(lambda: True))
     subscription = create_organization_subscription_if_not_exists(organization)
     tiers = (
         (subscription.subscription_tier, FREE_MINUTE_LIMIT),

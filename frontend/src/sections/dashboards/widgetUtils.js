@@ -1485,28 +1485,73 @@ const BUCKET_DATE_FORMATS = {
   },
 };
 
-export function getBucketDateFormat(granularity, { variant = "tooltip" } = {}) {
-  const formats = BUCKET_DATE_FORMATS[variant] ?? BUCKET_DATE_FORMATS.tooltip;
-  const g = String(granularity || "day").toLowerCase();
-  return formats[g] ?? formats.default;
+const MS_PER_DAY = 86400000;
+const SUB_DAY_GRANULARITIES = new Set(["second", "minute", "hour"]);
+const SUB_DAY_STEP_RE =
+  /^\d+\s*(?:s(?:ecs?|econds?)?|m(?:ins?|inutes?)?|h(?:rs?|ours?)?)$/;
+const COARSE_GRANULARITIES = new Set([
+  "day",
+  "week",
+  "month",
+  "quarter",
+  "year",
+]);
+
+function inferSubDayFromSeries(series) {
+  if (!Array.isArray(series) || series.length === 0) return false;
+  let minStep = Infinity;
+  for (const item of series) {
+    const points = Array.isArray(item?.data) ? item.data : [];
+    let prev = null;
+    for (const pt of points) {
+      const raw = pt?.x ?? pt?.timestamp;
+      const ms = typeof raw === "number" ? raw : Date.parse(String(raw ?? ""));
+      if (!Number.isFinite(ms)) continue;
+      if (prev !== null) {
+        const diff = Math.abs(ms - prev);
+        if (diff > 0 && diff < minStep) minStep = diff;
+      }
+      prev = ms;
+    }
+  }
+  return minStep < MS_PER_DAY;
 }
 
 /**
- * Format a UTC time-bucket timestamp (epoch ms, ISO string, or Date) using UTC
- * calendar components so chart tooltips, tables, and exports match the
- * backend's UTC bucket boundaries in every browser timezone.
+ * Return true for sub-day bucket granularities (minute, hour, etc.) that
+ * represent wall-clock instants and should display in the browser's local
+ * timezone, and false for UTC day-or-coarser buckets (day, week, month).
  */
-export function formatUtcBucketTimestamp(value, pattern) {
+export function isSubDayGranularity(granularity, series = null) {
+  const g = String(granularity ?? "").trim().toLowerCase();
+  if (SUB_DAY_GRANULARITIES.has(g) || SUB_DAY_STEP_RE.test(g)) return true;
+  if (COARSE_GRANULARITIES.has(g)) return false;
+  if (!g || g === "auto") return inferSubDayFromSeries(series);
+  return false;
+}
+
+export function getBucketDateFormat(
+  granularity,
+  { variant = "tooltip", series = null } = {},
+) {
+  const formats = BUCKET_DATE_FORMATS[variant] ?? BUCKET_DATE_FORMATS.tooltip;
+  const g = String(granularity || "").trim().toLowerCase();
+  if (formats[g]) return formats[g];
+  if (isSubDayGranularity(g, series)) return formats.hour;
+  return formats.default;
+}
+
+function formatBucketCalendarTimestamp(value, pattern, { utc = true } = {}) {
   if (value == null || value === "") return "";
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return "";
 
-  const year = date.getUTCFullYear();
-  const monthIdx = date.getUTCMonth();
+  const year = utc ? date.getUTCFullYear() : date.getFullYear();
+  const monthIdx = utc ? date.getUTCMonth() : date.getMonth();
   const monthName = UTC_MONTH_NAMES[monthIdx];
-  const day = date.getUTCDate();
-  const hours = padTwo(date.getUTCHours());
-  const minutes = padTwo(date.getUTCMinutes());
+  const day = utc ? date.getUTCDate() : date.getDate();
+  const hours = padTwo(utc ? date.getUTCHours() : date.getHours());
+  const minutes = padTwo(utc ? date.getUTCMinutes() : date.getMinutes());
 
   switch (pattern) {
     case "HH:mm":
@@ -1528,17 +1573,51 @@ export function formatUtcBucketTimestamp(value, pattern) {
     case "yyyy-MM-dd HH:mm":
       return `${year}-${padTwo(monthIdx + 1)}-${padTwo(day)} ${hours}:${minutes}`;
     case "'W'w MMM d": {
-      const jan1 = Date.UTC(year, 0, 1);
-      const jan1Day = new Date(jan1).getUTCDay();
-      const dayOfYear = Math.floor(
-        (Date.UTC(year, monthIdx, day) - jan1) / 86400000,
-      );
+      const jan1 = utc ? Date.UTC(year, 0, 1) : new Date(year, 0, 1).getTime();
+      const jan1Day = utc
+        ? new Date(jan1).getUTCDay()
+        : new Date(jan1).getDay();
+      const currentDay = utc
+        ? Date.UTC(year, monthIdx, day)
+        : new Date(year, monthIdx, day).getTime();
+      const dayOfYear = Math.round((currentDay - jan1) / MS_PER_DAY);
       const week = Math.floor((dayOfYear + jan1Day) / 7) + 1;
       return `W${week} ${monthName} ${day}`;
     }
     default:
       return `${monthName} ${day}`;
   }
+}
+
+/**
+ * Format a UTC time-bucket timestamp (epoch ms, ISO string, or Date) using UTC
+ * calendar components so day-or-coarser chart tooltips, tables, and exports
+ * match the backend's UTC bucket boundaries in every browser timezone.
+ */
+export function formatUtcBucketTimestamp(value, pattern) {
+  return formatBucketCalendarTimestamp(value, pattern, { utc: true });
+}
+
+/**
+ * Format a sub-day time-bucket timestamp in the browser's local timezone.
+ */
+export function formatLocalBucketTimestamp(value, pattern) {
+  return formatBucketCalendarTimestamp(value, pattern, { utc: false });
+}
+
+/**
+ * Format a time-bucket timestamp using local time for sub-day buckets
+ * (minute/hour) and UTC for day-or-coarser buckets (day/week/month).
+ */
+export function formatBucketTimestamp(
+  value,
+  pattern,
+  granularity,
+  series = null,
+) {
+  return isSubDayGranularity(granularity, series)
+    ? formatLocalBucketTimestamp(value, pattern)
+    : formatUtcBucketTimestamp(value, pattern);
 }
 
 export function getTableDateFormat(granularity) {

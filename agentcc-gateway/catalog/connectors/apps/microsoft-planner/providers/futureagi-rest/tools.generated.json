@@ -1,24 +1,23 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://learn.microsoft.com/en-us/graph/api/resources/planner-overview",
-    "sha256": "adb288a28a2d0df3ef7b97b509d3d2719998c66b48848a936dd1a0a4cff69f08"
+    "url": "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/8c562525694550601a232cb54014e48c6c7f6da0/openapi/v1.0/openapi.yaml",
+    "sha256": "533f6d86985584327109ba2c52c0e51454ce1ba2153c11f4d841e898b88c5b1b"
   },
   "tools": [
     {
       "name": "list_my_tasks",
-      "title": "List my Microsoft Planner tasks",
-      "description": "List Planner tasks assigned to the signed-in Microsoft 365 user.",
+      "title": "List my tasks",
+      "description": "List the Planner tasks assigned to the signed-in user.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "Tasks.ReadWrite",
-        "Group.Read.All"
+        "Tasks.ReadWrite"
       ],
       "operation": {
         "method": "GET",
@@ -26,28 +25,55 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "top": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              50
+            ],
+            "description": "Show only the first n items",
+            "x-wireName": "$top"
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip the first n items",
+            "x-wireName": "$skip"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Filter items by property values",
+            "x-wireName": "$filter"
+          },
+          "orderby": {
+            "type": "string",
+            "description": "Order items by property values. Comma-separated values.",
+            "x-wireName": "$orderby"
+          },
+          "select": {
+            "type": "string",
+            "description": "Select properties to be returned. Comma-separated values.",
+            "x-wireName": "$select"
+          }
+        },
         "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "get_plan",
-      "title": "Get Microsoft Planner plan",
-      "description": "Retrieve title and owner metadata of a Planner plan.",
+      "title": "Read a plan",
+      "description": "Read the title and owner of one Planner plan.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "Tasks.ReadWrite",
-        "Group.Read.All"
+        "Tasks.ReadWrite"
       ],
       "operation": {
         "method": "GET",
@@ -58,33 +84,29 @@
         "properties": {
           "planId": {
             "type": "string",
-            "description": "Planner plan ID"
+            "description": "The plan id, for example the planId of a task."
           }
         },
-        "additionalProperties": false,
         "required": [
           "planId"
         ],
+        "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_plan_tasks",
-      "title": "List Microsoft Planner plan tasks",
-      "description": "List all tasks inside a Microsoft Planner plan.",
+      "title": "List plan tasks",
+      "description": "List the tasks of one Planner plan.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "Tasks.ReadWrite",
-        "Group.Read.All"
+        "Tasks.ReadWrite"
       ],
       "operation": {
         "method": "GET",
@@ -95,33 +117,59 @@
         "properties": {
           "planId": {
             "type": "string",
-            "description": "Planner plan ID"
+            "description": "The plan id, for example the planId of a task."
+          },
+          "top": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              50
+            ],
+            "description": "Show only the first n items",
+            "x-wireName": "$top"
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip the first n items",
+            "x-wireName": "$skip"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Filter items by property values",
+            "x-wireName": "$filter"
+          },
+          "orderby": {
+            "type": "string",
+            "description": "Order items by property values. Comma-separated values.",
+            "x-wireName": "$orderby"
+          },
+          "select": {
+            "type": "string",
+            "description": "Select properties to be returned. Comma-separated values.",
+            "x-wireName": "$select"
           }
         },
-        "additionalProperties": false,
         "required": [
           "planId"
         ],
+        "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "create_task",
-      "title": "Create Microsoft Planner task",
-      "description": "Create a new task inside a Microsoft Planner plan and bucket.",
+      "title": "Create a task",
+      "description": "Create a task in a Planner plan, for example {\"planId\": \"...\", \"bucketId\": \"...\", \"title\": \"Draft the report\", \"dueDateTime\": \"2026-10-30T10:00:00Z\"}.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "ask",
       "scopes": [
-        "Tasks.ReadWrite",
-        "Group.Read.All"
+        "Tasks.ReadWrite"
       ],
       "operation": {
         "method": "POST",
@@ -130,79 +178,41 @@
       "inputSchema": {
         "type": "object",
         "properties": {
-          "planId": {
-            "type": "string",
-            "description": "Plan ID"
-          },
-          "bucketId": {
-            "type": "string",
-            "description": "Bucket ID"
-          },
-          "title": {
-            "type": "string",
-            "description": "Task title"
-          },
-          "dueDateTime": {
-            "type": "string",
-            "description": "ISO-8601 due date"
+          "body": {
+            "type": "object",
+            "properties": {
+              "planId": {
+                "type": "string",
+                "description": "Plan ID to which the task belongs."
+              },
+              "bucketId": {
+                "type": "string",
+                "description": "Bucket ID to which the task belongs. The bucket needs to be in the plan that the task is in. It's 28 characters long and case-sensitive. Format validation is done on the service."
+              },
+              "title": {
+                "type": "string",
+                "description": "Title of the task."
+              },
+              "dueDateTime": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Date and time at which the task is due. The Timestamp type represents date and time information using ISO 8601 format and is always in UTC time. For example, midnight UTC on Jan 1, 2014 is 2014-01-01T00:00:00Z",
+                "pattern": "^[0-9]{4,}-(0[1-9]|1[012])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]([.][0-9]{1,12})?(Z|[+-][0-9][0-9]:[0-9][0-9])$"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "title"
+            ],
+            "description": "The task to create."
           }
         },
-        "additionalProperties": false,
         "required": [
-          "planId",
-          "title"
+          "body"
         ],
-        "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
-      }
-    },
-    {
-      "name": "update_task",
-      "title": "Update Microsoft Planner task",
-      "description": "Update percentComplete, title, or dueDateTime on a Planner task.",
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": true,
-        "openWorldHint": true
-      },
-      "posture": "ask",
-      "scopes": [
-        "Tasks.ReadWrite",
-        "Group.Read.All"
-      ],
-      "operation": {
-        "method": "PATCH",
-        "path": "/v1.0/planner/tasks/{taskId}"
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "taskId": {
-            "type": "string",
-            "description": "Planner task ID"
-          },
-          "percentComplete": {
-            "type": "integer",
-            "description": "Completion 0-100",
-            "minimum": 0,
-            "maximum": 100
-          },
-          "title": {
-            "type": "string",
-            "description": "Updated title"
-          }
-        },
         "additionalProperties": false,
-        "required": [
-          "taskId"
-        ],
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

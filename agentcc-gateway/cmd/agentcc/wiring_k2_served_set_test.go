@@ -14,6 +14,8 @@ func TestK2ServedSetDisabledGuard(t *testing.T) {
 		"google-docs", "google-drive", "google-meet", "google-sheets", "google-slides",
 		"microsoft-excel", "microsoft-onedrive", "microsoft-sharepoint",
 		"gmail", "google-calendar", "microsoft-outlook", "microsoft-teams", "catalog-next-app",
+		"google-admin", "google-chat", "google-contacts", "google-forms", "google-tasks", "gcp-gcs", "gcp-pubsub",
+		"microsoft-onenote", "microsoft-planner", "microsoft-todo", "azure-devops",
 	} {
 		t.Run(app, func(t *testing.T) {
 			raw, err := json.Marshal(map[string]any{"mcp": map[string]any{"servers": map[string]any{
@@ -46,6 +48,9 @@ func TestK2ServedSetDisabledGuard(t *testing.T) {
 	}
 	if !hidden("discord/oauth@1.0.0") || hidden("x-twitter/oauth@1.0.0") {
 		t.Fatal("the guard must hide the declared OAuth REST provider and leave a vendor MCP one alone")
+	}
+	if !hidden("google-bigquery/mcp@1.0.0") || !hidden("google-analytics/mcp@1.0.0") {
+		t.Fatal("the guard must hide Google's own MCP servers, as the control plane does")
 	}
 	if k2CallHidden(&mcp.CallContext{}) {
 		t.Fatal("an ordinary server was treated as K2")

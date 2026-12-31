@@ -31,9 +31,14 @@ from model_hub.utils.dataset_optimization import (
     update_dataset_optimization_step,
 )
 from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_model
-from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
+from tfc.ee_loader import is_missing_ee
+from tfc.temporal.common.evaluation_denials import (
+    terminal_evaluation_denial,
+    terminal_missing_package,
+)
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.optimiser_errors import is_missing_prompt_opt
 from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 logger = structlog.get_logger(__name__)
@@ -44,6 +49,17 @@ def _safe_close_db():
         close_old_connections()
     except Exception:
         pass
+
+
+def _import_failure(exc: ImportError, ee_package: str) -> ApplicationError:
+    """Say which package is missing: ee itself, or one that ee uses."""
+    if is_missing_prompt_opt(exc):
+        return terminal_missing_package(exc)
+    if is_missing_ee(exc):
+        message = f"Dataset optimization requires {ee_package} (EE)."
+    else:
+        message = f"Dataset optimization could not load the `{exc.name}` package."
+    return ApplicationError(message, type="FeatureUnavailable", non_retryable=True)
 
 
 _COLUMN_UUID_PATTERN = re.compile(
@@ -471,12 +487,8 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             # Import the optimizer agent
             try:
                 from ee.agenthub.fix_your_agent.fix_your_agent import FixYourAgent
-            except ImportError:
-                raise ApplicationError(
-                    "Dataset optimization requires ee.agenthub (EE).",
-                    type="FeatureUnavailable",
-                    non_retryable=True,
-                )
+            except ImportError as exc:
+                raise _import_failure(exc, "ee.agenthub") from exc
 
             # Get organization and workspace for API keys
             organization = dataset.organization
@@ -519,12 +531,8 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
                     extract_template_variables,
                     normalize_prompt_text,
                 )
-            except ImportError:
-                raise ApplicationError(
-                    "Dataset optimization requires ee.agent_opt (EE).",
-                    type="FeatureUnavailable",
-                    non_retryable=True,
-                )
+            except ImportError as exc:
+                raise _import_failure(exc, "ee.agent_opt") from exc
 
             initial_prompt = normalize_prompt_text(initial_prompt)
 
@@ -656,6 +664,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             # Completed trials are checkpointed, but a partial baseline/trial
             # is not. Retrying would repeat provider calls and successful judges.
             raise terminal_evaluation_denial(denial) from denial
+        except ImportError as exc:
+            if not is_missing_prompt_opt(exc):
+                raise
+            raise terminal_missing_package(exc) from exc
 
 
 def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_prompt):

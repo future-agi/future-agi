@@ -34,6 +34,7 @@ class GatewayAdminClient(gateway_client.GatewayClient):
         params: Mapping[str, object] | None = None,
         timeout: float = gateway_client.DEFAULT_TIMEOUT,
         expected_status: int | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> object:
         """Call ``path`` on the gateway admin API and return the decoded JSON body.
 
@@ -46,6 +47,7 @@ class GatewayAdminClient(gateway_client.GatewayClient):
             path,
             params=params,
             json_body=json,
+            extra_headers=headers,
             timeout=timeout,
             expected_status=expected_status,
         )

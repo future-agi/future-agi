@@ -52,6 +52,12 @@ from agentic_eval.core.llm.provider_keys import (
 )
 from agentic_eval.core.utils.functions import download_image_to_base64
 from agentic_eval.core.utils.model_config import ModelConfigs
+from agentic_eval.core.utils.reasoning_capabilities import (
+    is_claude_model,
+    is_openai_reasoning_model,
+    parse_reasoning_effort,
+    resolve_reasoning_effort_for_model,
+)
 from agentic_eval.core_evals.fi_utils.token_count_helper import (
     billable_count,
     cached_prompt_tokens,
@@ -379,6 +385,7 @@ class LLM:
         org_id: str | None = None,
         workspace_id: str | None = None,
         model_route: Any | None = None,
+        reasoning_effort: str | None = None,
         *,
         is_judge: bool = False,
     ):
@@ -409,6 +416,7 @@ class LLM:
         self.model_name = model_name
         self.temperature = temperature
         self.max_tokens = max_tokens
+        self.reasoning_effort: str | None = parse_reasoning_effort(reasoning_effort)
         self.history: list[Message] = []
         self.config = config or {}
         self.optimizer = optimizer
@@ -2776,8 +2784,17 @@ class LLM:
         if drop_params is True:
             payload["drop_params"] = True
 
-        if reasoning_effort:
-            payload["reasoning_effort"] = reasoning_effort
+        effective_reasoning_effort = (
+            reasoning_effort
+            if reasoning_effort is not None
+            else resolve_reasoning_effort_for_model(
+                _model,
+                getattr(self, "reasoning_effort", None),
+                provider=getattr(self, "provider", None),
+            )
+        )
+        if effective_reasoning_effort:
+            payload["reasoning_effort"] = effective_reasoning_effort
 
         # Set provider-specific model and parameters
         if self.provider == "vertex_ai":
@@ -3689,12 +3706,20 @@ class LLM:
                     route="agentcc_gateway",
                     model=self.model_name,
                 )
-                gateway_kwargs = {
+                gateway_kwargs: dict[str, Any] = {
                     "model": self.model_name,
                     "messages": prompt,
                     "temperature": self.temperature,
                     "max_tokens": self.max_tokens,
                 }
+                gateway_reasoning_effort = resolve_reasoning_effort_for_model(
+                    self.model_name,
+                    getattr(self, "reasoning_effort", None),
+                    provider=provider or getattr(self, "provider", None),
+                    for_gateway=True,
+                )
+                if gateway_reasoning_effort:
+                    gateway_kwargs["reasoning_effort"] = gateway_reasoning_effort
                 if response_format:
                     gateway_kwargs["response_format"] = response_format
                 response = gateway.chat.completions.create(**gateway_kwargs)
@@ -3769,6 +3794,7 @@ class LLM:
             message_count=len(prompt) if isinstance(prompt, list) else 1,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
+            reasoning_effort=getattr(self, "reasoning_effort", None),
         )
 
         if self._managed_route_active():
@@ -3781,6 +3807,14 @@ class LLM:
                 "temperature": self.temperature,
                 "max_tokens": self.max_tokens,
             }
+            managed_reasoning_effort = resolve_reasoning_effort_for_model(
+                self.model_name,
+                getattr(self, "reasoning_effort", None),
+                provider=provider or getattr(self, "provider", None),
+                for_gateway=True,
+            )
+            if managed_reasoning_effort:
+                managed_payload["reasoning_effort"] = managed_reasoning_effort
             if response_format:
                 managed_payload["response_format"] = response_format
             content = self._managed_route_content(
@@ -3826,6 +3860,24 @@ class LLM:
                 payload["max_tokens"] = self.max_tokens
             if response_format:
                 payload["response_format"] = response_format
+            reasoning_effort = resolve_reasoning_effort_for_model(
+                self.model_name,
+                getattr(self, "reasoning_effort", None),
+                provider=provider or getattr(self, "provider", None),
+            )
+            if reasoning_effort:
+                payload["reasoning_effort"] = reasoning_effort
+                if is_openai_reasoning_model(self.model_name):
+                    if "max_tokens" in payload:
+                        payload["max_completion_tokens"] = payload.pop("max_tokens")
+                    if reasoning_effort != "none" and payload.get("temperature") != 1.0:
+                        payload.pop("temperature", None)
+                elif (
+                    is_claude_model(self.model_name)
+                    and reasoning_effort != "none"
+                    and payload.get("temperature") != 1.0
+                ):
+                    payload.pop("temperature", None)
 
             # Handle API key scenarios
             own_key = False

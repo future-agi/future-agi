@@ -328,6 +328,7 @@ from model_hub.services.gateway_provider_keys import (
 )
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
 from model_hub.services.knowledge_base_scope import (
+    filter_and_rank_knowledge_base_search,
     shown_knowledge_base_status,
     with_indexed_content,
 )
@@ -19427,7 +19428,7 @@ class GetKnowledgeBaseDetailsView(APIView):
                         return self._gm.success_response({})
 
                 if search:
-                    kbs = kbs.filter(name__icontains=search)
+                    kbs = filter_and_rank_knowledge_base_search(kbs, search)
 
                 serializer = KnowledgeBaseFileSerializer(kbs, many=True)
 
@@ -19548,7 +19549,7 @@ class ListKnowledgeBaseDetailsView(APIView):
                 deleted=False,
             )
             if search:
-                kbs = kbs.filter(name__icontains=search)
+                kbs = filter_and_rank_knowledge_base_search(kbs, search)
 
             if status == "indexed":
                 # Usable for synthetic data: at least one file is indexed.

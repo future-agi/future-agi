@@ -7,7 +7,10 @@ import pytest
 
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
-from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
+from agentcc.serializers.guardrail_policy import (
+    _ORG_CONFIG_EDITOR_CONTEXT,
+    AgentccGuardrailPolicySerializer,
+)
 from agentcc.services.config_push import (
     _build_payload,
     clear_last_bulk_sync,
@@ -244,7 +247,9 @@ def test_deactivate_resubmitted_bad_keyword_checks_and_disable_remain_usable(
 
 @pytest.mark.django_db
 def test_project_dormancy_custom_checks_and_reserved_org_editor_unchanged(organization):
-    key, policy, _ = _stored(organization, scope="project", applied_keys=[])
+    key, policy, _ = _stored(
+        organization, scope="project", applied_keys=[], is_active=False
+    )
     serializer = AgentccGuardrailPolicySerializer(
         policy,
         data={"name": "project-rename"},
@@ -256,7 +261,10 @@ def test_project_dormancy_custom_checks_and_reserved_org_editor_unchanged(organi
         organization=organization, name="__ui_guardrails__", scope="global"
     )
     serializer = AgentccGuardrailPolicySerializer(
-        reserved, data={"checks": [_check({"words": "legacy"})]}, partial=True
+        reserved,
+        data={"checks": [_check({"words": "legacy"})]},
+        partial=True,
+        context={"org_config_editor": _ORG_CONFIG_EDITOR_CONTEXT},
     )
     assert serializer.is_valid(), serializer.errors
     custom = _check({"words": "custom-contract"}, name="deployed-custom-check")

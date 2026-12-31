@@ -16,12 +16,6 @@ var k2BoundaryApps = []string{
 	"gmail", "google-calendar", "microsoft-outlook", "microsoft-teams",
 }
 
-// k2PlatformPilots are the records restarted with a platform client source.
-var k2PlatformPilots = map[string]bool{
-	"gmail": true, "google-calendar": true, "google-docs": true,
-	"google-drive": true, "google-sheets": true, "google-slides": true,
-}
-
 // The plain sentences a connector the gateway does not serve is refused
 // with, the control plane's own: Microsoft's apps, and every other app.
 const (
@@ -67,10 +61,7 @@ func TestK2ServedSetFullWiringBoundary(t *testing.T) {
 					}
 					f := newK2BoundaryFixture(t, runtime.set, app+"/futureagi-rest@"+p.Version, app)
 					answer := f.call(t)
-					// Only the Google pilot records understand a platform client;
-					// on any other record a platform declaration is invalid.
-					admitted := sources.org && (sources.name != "platform-only" || k2PlatformPilots[app])
-					if runtime.set && admitted {
+					if runtime.set && sources.org {
 						assertK2BoundarySuccess(t, f, answer)
 						return
 					}
@@ -79,7 +70,7 @@ func TestK2ServedSetFullWiringBoundary(t *testing.T) {
 						reason = "runtime_unavailable"
 					}
 					label := "org"
-					if sources.name == "platform-only" && k2PlatformPilots[app] {
+					if sources.name == "platform-only" {
 						label = "platform"
 					}
 					assertK2BoundaryRefusal(t, f, answer, reason, label, comingSoon(app))

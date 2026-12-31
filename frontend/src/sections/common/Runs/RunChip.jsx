@@ -19,7 +19,7 @@ import { etaText, getRunStatus, runProgressOf } from "./runStatus";
 import RunSourceBadge from "./RunSourceBadge";
 import PlaybackTag from "./PlaybackTag";
 import { STAND_IN_EVENTS } from "./runLedger";
-import { SimulatedTag } from "src/sections/common/RunSources/TodayStatus";
+import { SimulatedTag } from "src/sections/common/RunSources/SimulatedTag";
 import { copyText, useCopiedFlash } from "src/sections/common/ux/CopyButton";
 
 // R3 G0 (B11): a 6 px verdict dot; the shape differs per tone so colour is

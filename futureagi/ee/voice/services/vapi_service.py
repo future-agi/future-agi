@@ -1,4 +1,5 @@
 import asyncio
+import ipaddress
 import json
 import os
 import re
@@ -10,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlparse
 
 import requests  # type: ignore[import-not-found]
 import structlog
@@ -64,7 +66,10 @@ from simulate.semantics import (
     CallType,
     ToolCallingSupportedProviders,
 )
+from tfc.utils.media_url_redaction import redact_media_url
 from tfc.utils.slack import send_critical_slack_notification
+from tfc.utils.ssrf_guard import SsrfBlocked
+from tfc.utils.ssrf_httpx import refuse_internal_name
 from tfc.utils.storage import download_audio_from_url, upload_audio_to_s3
 from tracer.models.observability_provider import ProviderChoices
 from tracer.utils.attribute_accessor import vapi_customer
@@ -143,6 +148,87 @@ CALL_MATCH_SIMILARITY_MARGIN = 0.03
 
 class VapiCallIdentityError(ValueError):
     """A call read answered with a body that does not identify the requested call."""
+
+
+VAPI_END_CALL_BODY = b'{"type": "end-call"}'
+VAPI_END_CALL_MAX_RESPONSE_BYTES = 64 * 1024
+VAPI_END_CALL_TIMEOUT_SECONDS = 10
+
+
+def _is_vapi_host(hostname: str) -> bool:
+    """True when ``hostname`` is ``vapi.ai`` or a subdomain of it."""
+    host = hostname.rstrip(".").lower()
+    return host == "vapi.ai" or host.endswith(".vapi.ai")
+
+
+def _configured_vapi_host(base_url: str | None) -> str | None:
+    """Return the normalized host of a configured ``VAPI_API_BASE_URL``, if any."""
+    if not base_url or not isinstance(base_url, str):
+        return None
+    try:
+        host = urlparse(base_url).hostname
+    except ValueError:
+        return None
+    return host.rstrip(".").lower() if host else None
+
+
+def _validate_vapi_control_url(control_url: str, *, base_url: str | None = None) -> str:
+    """Validate a VAPI ``controlUrl`` before issuing an end-call POST.
+
+    Requires an ``https://`` URL without credentials, control characters,
+    backslashes, IP literals, or internal/non-VAPI hosts. DNS resolution and
+    IP pinning are still enforced at request time by ``safe_fetch``.
+    """
+    if (
+        not isinstance(control_url, str)
+        or not control_url
+        or control_url != control_url.strip()
+    ):
+        raise SsrfBlocked("VAPI controlUrl must be a non-empty URL.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in control_url) or "\\" in control_url:
+        raise SsrfBlocked("VAPI controlUrl contains invalid characters.")
+    try:
+        parsed = urlparse(control_url)
+        host = parsed.hostname
+        raw_port = parsed.port
+    except ValueError:
+        raise SsrfBlocked("Invalid VAPI controlUrl.") from None
+    if parsed.scheme != "https":
+        raise SsrfBlocked("VAPI controlUrl must use the https scheme.")
+    if parsed.username is not None or parsed.password is not None:
+        raise SsrfBlocked("VAPI controlUrl must not contain credentials.")
+    if not host:
+        raise SsrfBlocked("VAPI controlUrl is missing a host.")
+    if raw_port == 0:
+        raise SsrfBlocked("VAPI controlUrl port is not valid.")
+    normalized_host = host.rstrip(".").lower()
+    try:
+        ipaddress.ip_address(normalized_host.strip("[]"))
+    except ValueError:
+        pass
+    else:
+        raise SsrfBlocked("VAPI controlUrl must use a hostname, not an IP address.")
+    refuse_internal_name(normalized_host)
+    configured_host = _configured_vapi_host(base_url)
+    if not _is_vapi_host(normalized_host) and normalized_host != configured_host:
+        raise SsrfBlocked("VAPI controlUrl host is not allowed.")
+    return control_url
+
+
+def _vapi_path_segment(
+    value: str,
+    name: str,
+    *,
+    error_cls: type[ValueError] = ValueError,
+) -> str:
+    """Validate and percent-encode a single VAPI API URL path segment."""
+    if not isinstance(value, str) or not value or value in (".", ".."):
+        raise error_cls(f"Invalid VAPI {name}.")
+    if any(
+        ch in "/\\?#%" or ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in value
+    ):
+        raise error_cls(f"Invalid VAPI {name}.")
+    return quote(value, safe="")
 
 
 def _is_permanent_status(status: int) -> bool:
@@ -330,7 +416,7 @@ def _extract_vapi_error_code(response_text: Any) -> str | None:
     return None
 
 
-def _response_body_length(response: requests.Response) -> int:
+def _response_body_length(response: Any) -> int:
     """Return the response body size in bytes without logging its contents."""
     content = getattr(response, "content", None)
     if isinstance(content, (bytes, bytearray)):
@@ -887,9 +973,12 @@ class VapiService(VoiceServiceBlueprint):
         a body whose top-level ``id`` is not ``call_id`` is refused.
         """
         try:
+            safe_call_id = _vapi_path_segment(
+                call_id, "call_id", error_cls=VapiCallIdentityError
+            )
             response = self._make_api_request_with_retry(
                 requests.get,
-                f"{self.base_url}/call/{call_id}",
+                f"{self.base_url}/call/{safe_call_id}",
                 headers=self.headers,
                 timeout=30,
                 max_retries=max_attempts,
@@ -1025,12 +1114,14 @@ class VapiService(VoiceServiceBlueprint):
             if status:
                 payload["status"] = status
 
+            safe_call_id = _vapi_path_segment(call_id, "call_id")
             response = self._make_api_request_with_retry(
                 requests.patch,
-                f"{self.base_url}/call/{call_id}",
+                f"{self.base_url}/call/{safe_call_id}",
                 headers=self.headers,
                 json=payload,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1050,18 +1141,29 @@ class VapiService(VoiceServiceBlueprint):
         """
         Cancel/end a call - runs in a separate thread to avoid blocking
         """
+        validated_url = _validate_vapi_control_url(controlUrl, base_url=self.base_url)
+        redacted_url = redact_media_url(validated_url)
 
         def _end_call():
+            from tfc.utils.ssrf_guard import BodyTooLarge, safe_fetch
+            from tfc.utils.storage_client import storage_endpoint_address
+
             try:
                 # Vapi uses POST to websocket control endpoint to end calls
                 # controlUrl already contains the full path with call_id and /control
-                logger.info(f"Attempting to end call via {controlUrl}")
+                logger.info("vapi_end_call_attempt", control_url=redacted_url)
 
-                response = requests.post(
-                    controlUrl,
+                response = safe_fetch(
+                    validated_url,
+                    method="POST",
                     headers={"content-type": "application/json"},
-                    json={"type": "end-call"},
-                    timeout=10,  # Reduced timeout for websocket endpoints
+                    body=VAPI_END_CALL_BODY,
+                    timeout=VAPI_END_CALL_TIMEOUT_SECONDS,
+                    total_timeout=VAPI_END_CALL_TIMEOUT_SECONDS,
+                    max_bytes=VAPI_END_CALL_MAX_RESPONSE_BYTES,
+                    allowed_schemes=("https",),
+                    follow_redirects=False,
+                    refuse_address=storage_endpoint_address,
                 )
 
                 logger.info(
@@ -1079,7 +1181,12 @@ class VapiService(VoiceServiceBlueprint):
                         response_body_length=_response_body_length(response),
                     )
 
-            except requests.exceptions.Timeout:
+            except BodyTooLarge:
+                # BodyTooLarge is raised only after a 2xx response exceeded max_bytes.
+                logger.info("Call ended successfully")
+            except SsrfBlocked:
+                logger.warning("vapi_end_call_blocked", control_url=redacted_url)
+            except (requests.exceptions.Timeout, TimeoutError):
                 logger.warning(
                     "Timeout when ending call - this may be normal for websocket endpoints"
                 )
@@ -1094,7 +1201,7 @@ class VapiService(VoiceServiceBlueprint):
         thread.start()
 
         # Return immediately to avoid blocking the main thread
-        logger.info(f"Call ending initiated in background thread for {controlUrl}")
+        logger.info("vapi_end_call_initiated", control_url=redacted_url)
         return True
 
     def get_call_recording(self, call_id: str) -> dict[str, Any]:
@@ -1205,11 +1312,13 @@ class VapiService(VoiceServiceBlueprint):
         Get details of a specific phone number by ID
         """
         try:
+            safe_phone_id = _vapi_path_segment(phone_number_id, "phone_number_id")
             response = self._make_api_request_with_retry(
                 requests.get,
-                f"{self.base_url}/phone-number/{phone_number_id}",
+                f"{self.base_url}/phone-number/{safe_phone_id}",
                 headers=self.headers,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1286,10 +1395,12 @@ class VapiService(VoiceServiceBlueprint):
         the caller for minutes.
         """
         try:
+            safe_assistant_id = _vapi_path_segment(assistant_id, "assistant_id")
             response = requests.get(
-                f"{self.base_url}/assistant/{assistant_id}",
+                f"{self.base_url}/assistant/{safe_assistant_id}",
                 headers=self.headers,
                 timeout=VAPI_ASSISTANT_FETCH_TIMEOUT,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1308,11 +1419,13 @@ class VapiService(VoiceServiceBlueprint):
         Update assistant configuration
         """
         try:
+            safe_assistant_id = _vapi_path_segment(assistant_id, "assistant_id")
             response = requests.patch(
-                f"{self.base_url}/assistant/{assistant_id}",
+                f"{self.base_url}/assistant/{safe_assistant_id}",
                 headers=self.headers,
                 json=kwargs,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1328,11 +1441,13 @@ class VapiService(VoiceServiceBlueprint):
         """
         Delete an assistant
         """
+        safe_assistant_id = _vapi_path_segment(assistant_id, "assistant_id")
         try:
             response = requests.delete(
-                f"{self.base_url}/assistant/{assistant_id}",
+                f"{self.base_url}/assistant/{safe_assistant_id}",
                 headers=self.headers,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1361,6 +1476,7 @@ class VapiService(VoiceServiceBlueprint):
                 headers=self.headers,
                 params={"limit": 1},
                 timeout=10,
+                allow_redirects=False,
             )
             return response.status_code == 200
         except Exception:
@@ -1466,12 +1582,14 @@ class VapiService(VoiceServiceBlueprint):
             Updated phone number data
         """
         try:
+            safe_phone_id = _vapi_path_segment(phone_number_id, "phone_number_id")
             response = self._make_api_request_with_retry(
                 requests.patch,
-                f"{self.base_url}/phone-number/{phone_number_id}",
+                f"{self.base_url}/phone-number/{safe_phone_id}",
                 headers=self.headers,
                 json={"assistantId": assistant_id},
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1703,11 +1821,13 @@ class VapiService(VoiceServiceBlueprint):
         Get a chat session
         """
         try:
+            safe_session_id = _vapi_path_segment(chat_session_id, "chat_session_id")
             response = self._make_api_request_with_retry(
                 requests.get,
-                f"{self.base_url}/session/{chat_session_id}",
+                f"{self.base_url}/session/{safe_session_id}",
                 headers=self.headers,
                 timeout=30,
+                allow_redirects=False,
             )
 
             if response.status_code == 200:
@@ -1987,9 +2107,7 @@ class VapiService(VoiceServiceBlueprint):
             return audio_url
 
         # Check URL hostname to determine if conversion is needed
-        from urllib.parse import urlparse
-
-        from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+        from tfc.utils.media_url_redaction import redact_media_error
 
         redacted_source = redact_media_url(audio_url)
         try:
@@ -2013,7 +2131,7 @@ class VapiService(VoiceServiceBlueprint):
             return audio_url
 
         # Not a VAPI URL
-        if not hostname.endswith("vapi.ai"):
+        if not _is_vapi_host(hostname):
             logger.info(
                 "vapi_audio_url_not_vapi",
                 url_type=input.url_type,

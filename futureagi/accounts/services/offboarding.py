@@ -214,6 +214,16 @@ def offboard_organization_member(user, organization, *, actor=None, mark_removed
     transaction.on_commit(
         lambda: _close_member_sockets(organization.pk, user.pk), robust=True
     )
+    # And no event of the accounts they connected starts an agent here any more.
+    transaction.on_commit(
+        lambda: _end_member_webhooks(organization.pk, user.pk), robust=True
+    )
+
+
+def _end_member_webhooks(organization_id, user_id):
+    from agentcc.services.connector_webhooks import end_member_webhooks
+
+    end_member_webhooks(organization_id, user_id)
 
 
 def _close_member_sockets(organization_id, user_id):

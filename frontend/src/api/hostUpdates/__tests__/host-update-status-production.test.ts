@@ -2,9 +2,8 @@ import type { InternalAxiosRequestConfig } from "axios";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { responseFixture } from "./fixtures";
 
-// Test builds load the contract when the lazy module is first imported, so
-// these tests stub a production build and import fresh modules. Then the
-// contract is loaded only by fetchHostUpdateStatus itself.
+// Production builds must validate host update status with its dedicated Zod
+// schema without ever downloading the multi-MB generated OpenAPI contract.
 vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
   ...(await importOriginal()),
   resetPostHogUser: vi.fn(),
@@ -58,19 +57,19 @@ async function fetchInProductionBuild(data: unknown) {
     method: "get",
     url: "/api/host-update-status/",
   });
-  expect(lazy.loadedOpenApiContract()).toBeDefined();
+  expect(lazy.loadedOpenApiContract()).toBeUndefined();
   return result;
 }
 
 describe("host update status in production builds", () => {
-  it("loads the contract before checking a valid report", async () => {
+  it("validates a valid report without loading the OpenAPI contract", async () => {
     const result = await fetchInProductionBuild(responseFixture());
 
     expect(result).toMatchObject({ availability: "available" });
     expect(result.snapshot).not.toBeNull();
   });
 
-  it("loads the contract before rejecting a malformed report", async () => {
+  it("rejects a malformed report without loading the OpenAPI contract", async () => {
     const data = responseFixture() as {
       result: { snapshot: Record<string, unknown> };
     };
@@ -81,5 +80,25 @@ describe("host update status in production builds", () => {
       reason_code: "malformed",
       snapshot: null,
     });
+  });
+
+  it("normalizes payloads synchronously without loading the OpenAPI contract", async () => {
+    vi.stubEnv("MODE", "production");
+    vi.stubEnv("VITE_API_CONTRACT_STRICT_RESPONSES", "");
+    vi.resetModules();
+    const lazy = await import("src/api/contracts/openapi-contract-lazy");
+    const { normalizeHostUpdateStatus } = await import(
+      "src/api/hostUpdates/host-update-status"
+    );
+
+    expect(lazy.loadedOpenApiContract()).toBeUndefined();
+    const valid = responseFixture();
+    expect(normalizeHostUpdateStatus(valid)).toEqual(valid.result);
+    expect(normalizeHostUpdateStatus({})).toMatchObject({
+      availability: "unavailable",
+      reason_code: "malformed",
+      snapshot: null,
+    });
+    expect(lazy.loadedOpenApiContract()).toBeUndefined();
   });
 });

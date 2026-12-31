@@ -27,12 +27,15 @@ def purge(
     *,
     revision: int | None = None,
     end_user_id: str | None = None,
+    disconnected: bool = False,
 ) -> bool:
     """Whether the gateway dropped what it cached (with ``revision``: whether
     it revoked the org's pushed grants of ``server_id`` through it). Never
     raises: a gateway that is down, or predates the route, keeps a cached
     token at most until the expiry it was given; the caller keeps the
-    obligation and retries a failed revocation."""
+    obligation and retries a failed revocation. ``disconnected`` says that the
+    person's account itself ended, not only its cached token: the gateway then
+    also stops taking the webhooks that were set up for it."""
     body = {"org_id": org_id, "server_id": server_id}
     if user_id:
         body["user_id"] = user_id
@@ -41,6 +44,8 @@ def purge(
         body["end_user_id"] = end_user_id
     if revision:
         body["revision"] = revision  # type: ignore[assignment]
+    if disconnected:
+        body["disconnected"] = True  # type: ignore[assignment]
     try:
         GatewayAdminClient().request("POST", PURGE_PATH, json=body)
     except (GatewayClientError, httpx.HTTPError, ValueError) as error:

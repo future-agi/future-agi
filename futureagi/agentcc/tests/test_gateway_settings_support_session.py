@@ -252,13 +252,32 @@ def test_support_session_is_refused_every_request_but_a_read(
     gateway_push.assert_not_called()
 
 
-@pytest.mark.parametrize("method,path,body", _params(CHANGES))
+REFUSED_BLOCKLIST_WRITES = {
+    "blocklist-create",
+    "blocklist-update",
+    "blocklist-partial-update",
+    "add-words",
+    "remove-words",
+}
+
+
+@pytest.mark.parametrize(
+    "name,method,path,body",
+    [pytest.param(name, *sent, id=name) for name, sent in CHANGES.items()],
+)
 def test_signed_in_member_changes_settings(
-    organization, workspace, caller, method, path, body
+    organization, workspace, caller, name, method, path, body
 ):
     rows = _saved_rows(organization)
 
     response = _send(sign_in(caller, workspace=workspace), method, path, body)
+
+    if name in REFUSED_BLOCKLIST_WRITES:
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert "config.words" in response.text
+        assert "config.patterns" in response.text
+        assert _saved_rows(organization) == rows
+        return
 
     assert response.status_code == status.HTTP_200_OK, response.content
     assert _saved_rows(organization) != rows
@@ -313,7 +332,9 @@ def test_api_key_of_a_member_creates_a_blocklist(organization, workspace, caller
 
     response = client.post(BLOCKLISTS, BLOCKLIST_BODY, format="json")
 
-    assert response.status_code == status.HTTP_200_OK, response.content
-    assert AgentccBlocklist.no_workspace_objects.filter(
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert "config.words" in response.text
+    assert "config.patterns" in response.text
+    assert not AgentccBlocklist.no_workspace_objects.filter(
         organization=organization, name=BLOCKLIST_BODY["name"]
     ).exists()

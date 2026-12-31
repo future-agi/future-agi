@@ -149,6 +149,7 @@ def finish(org, rows, user_id, *, config_synced=True, end_user_id=None):
                         rows[0].server_id,
                         str(user_id) if user_id else None,
                         **({"end_user_id": end_user_id} if end_user_id else {}),
+                        disconnected=bool(user_id or end_user_id),
                     )
                 )
                 and config_synced

@@ -1,23 +1,23 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://learn.microsoft.com/en-us/graph/api/resources/onenote-api-overview",
-    "sha256": "ff00eb6f832f947dc7c5ab53a08ca846e51767cc4bfbb208293d91e5eb3d2c4c"
+    "url": "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/8c562525694550601a232cb54014e48c6c7f6da0/openapi/v1.0/openapi.yaml",
+    "sha256": "533f6d86985584327109ba2c52c0e51454ce1ba2153c11f4d841e898b88c5b1b"
   },
   "tools": [
     {
       "name": "list_notebooks",
-      "title": "List Microsoft OneNote notebooks",
-      "description": "List OneNote notebooks owned by the authenticated user.",
+      "title": "List notebooks",
+      "description": "List the signed-in user's OneNote notebooks. The response's @odata.nextLink holds the next page; use skip to reach it.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "Notes.ReadWrite"
+        "Notes.Read"
       ],
       "operation": {
         "method": "GET",
@@ -25,27 +25,55 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "top": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              50
+            ],
+            "description": "Show only the first n items",
+            "x-wireName": "$top"
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip the first n items",
+            "x-wireName": "$skip"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Filter items by property values",
+            "x-wireName": "$filter"
+          },
+          "orderby": {
+            "type": "string",
+            "description": "Order items by property values. Comma-separated values.",
+            "x-wireName": "$orderby"
+          },
+          "select": {
+            "type": "string",
+            "description": "Select properties to be returned. Comma-separated values.",
+            "x-wireName": "$select"
+          }
+        },
         "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_sections",
-      "title": "List OneNote sections",
-      "description": "List OneNote sections across notebooks.",
+      "title": "List sections",
+      "description": "List the sections across the user's OneNote notebooks.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "Notes.ReadWrite"
+        "Notes.Read"
       ],
       "operation": {
         "method": "GET",
@@ -53,27 +81,55 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "top": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              50
+            ],
+            "description": "Show only the first n items",
+            "x-wireName": "$top"
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip the first n items",
+            "x-wireName": "$skip"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Filter items by property values",
+            "x-wireName": "$filter"
+          },
+          "orderby": {
+            "type": "string",
+            "description": "Order items by property values. Comma-separated values.",
+            "x-wireName": "$orderby"
+          },
+          "select": {
+            "type": "string",
+            "description": "Select properties to be returned. Comma-separated values.",
+            "x-wireName": "$select"
+          }
+        },
         "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_pages",
-      "title": "List OneNote pages",
-      "description": "List OneNote pages with titles and timestamps.",
+      "title": "List pages",
+      "description": "List the user's OneNote pages with their titles and times. filter takes OData, for example contains(tolower(title),'plan').",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "Notes.ReadWrite"
+        "Notes.Read"
       ],
       "operation": {
         "method": "GET",
@@ -81,27 +137,55 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "top": {
+            "type": "integer",
+            "minimum": 0,
+            "examples": [
+              50
+            ],
+            "description": "Show only the first n items",
+            "x-wireName": "$top"
+          },
+          "skip": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Skip the first n items",
+            "x-wireName": "$skip"
+          },
+          "filter": {
+            "type": "string",
+            "description": "Filter items by property values",
+            "x-wireName": "$filter"
+          },
+          "orderby": {
+            "type": "string",
+            "description": "Order items by property values. Comma-separated values.",
+            "x-wireName": "$orderby"
+          },
+          "select": {
+            "type": "string",
+            "description": "Select properties to be returned. Comma-separated values.",
+            "x-wireName": "$select"
+          }
+        },
         "additionalProperties": false,
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "get_page_content",
-      "title": "Get OneNote page HTML",
-      "description": "Retrieve the HTML content of a OneNote page.",
+      "title": "Read a page",
+      "description": "Read the HTML content of one OneNote page by its id from list_pages.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "Notes.ReadWrite"
+        "Notes.Read"
       ],
       "operation": {
         "method": "GET",
@@ -112,58 +196,14 @@
         "properties": {
           "pageId": {
             "type": "string",
-            "description": "OneNote page ID"
+            "description": "The page id, from list_pages."
           }
         },
-        "additionalProperties": false,
         "required": [
           "pageId"
         ],
-        "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
-      }
-    },
-    {
-      "name": "create_page",
-      "title": "Create OneNote page",
-      "description": "Create a new OneNote page inside a section.",
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": false,
-        "idempotentHint": false,
-        "openWorldHint": true
-      },
-      "posture": "ask",
-      "scopes": [
-        "Notes.ReadWrite"
-      ],
-      "operation": {
-        "method": "POST",
-        "path": "/v1.0/me/onenote/sections/{sectionId}/pages"
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "sectionId": {
-            "type": "string",
-            "description": "Section ID"
-          },
-          "html": {
-            "type": "string",
-            "description": "HTML content of the new page"
-          }
-        },
         "additionalProperties": false,
-        "required": [
-          "sectionId",
-          "html"
-        ],
         "x-origin": "https://graph.microsoft.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]
