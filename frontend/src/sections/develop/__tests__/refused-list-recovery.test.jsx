@@ -10,6 +10,7 @@ import {
   renderWithRouter,
   screen,
   waitFor,
+  within,
 } from "src/utils/test-utils";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import { setRealBackendForTests } from "../realBackendCaps";
@@ -53,7 +54,7 @@ vi.mock("src/sections/develop-detail/BaseColumnsDrawer", () => ({
 vi.mock("src/components/data-table", async (importOriginal) => ({
   ...(await importOriginal()),
   DataTable: ({ data, emptyContent }) => (
-    <div>
+    <div data-testid="list-empty">
       {data.length
         ? data.map((row) => <div key={row.id}>{row.name}</div>)
         : emptyContent}
@@ -67,7 +68,8 @@ const QUERY = "/model-hub/datasets/query/";
 const SENTENCE = "This list can't be read that way.";
 const listReads = () =>
   h.get.mock.calls.filter(([url]) => url === QUERY).map(([, c]) => c.params);
-const button = (name) => screen.queryByRole("button", { name });
+const button = (name) =>
+  within(screen.getByTestId("list-empty")).queryByRole("button", { name });
 
 let client;
 const mount = (query = "") =>

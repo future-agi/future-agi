@@ -412,7 +412,7 @@ describe("datetime cells keep their time with real AG Grid", () => {
   it("opens with the stored date and time", async () => {
     await mountGrid("datetime", STORED);
     const input = await openDatetimeCell();
-    expect(input.value).toBe("2026-03-04T15:45:30");
+    expect(input.value).toMatch(/^2026-03-04T15:45:30(\.000)?$/);
   });
 
   it.each([

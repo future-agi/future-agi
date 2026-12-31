@@ -355,6 +355,7 @@ function DatasetExportContent({
       version?.id ?? "latest",
       JSON.stringify([appliedFilters, currentFilter?.search ?? ""]),
     ],
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, and serialized filter/search state
     queryFn: () =>
       countDatasetRows({
         datasetId,
@@ -381,6 +382,7 @@ function DatasetExportContent({
         ? JSON.stringify([appliedFilters, currentFilter.search ?? ""])
         : "",
     ],
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- key tracks dataset, version id, rowsChoice, and serialized filter/search state
     queryFn: () =>
       fetchDatasetRows({
         datasetId,
