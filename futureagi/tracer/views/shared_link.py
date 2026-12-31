@@ -22,7 +22,17 @@ from rest_framework.viewsets import ModelViewSet
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.utils import get_request_organization
-from model_hub.services import dataset_public_links, dataset_share
+from model_hub.serializers.dataset_share import (
+    DatasetPublicLinkInputSerializer,
+    DatasetPublicPageQuerySerializer,
+)
+from model_hub.services import dataset_public_link, dataset_public_links
+from model_hub.services.bounded_dataset_read import (
+    BoundedDatasetPageDepthExceeded,
+    BoundedDatasetReadLimitExceeded,
+)
+from model_hub.services.dataset_share import respond_to_refusal
+from model_hub.services.dataset_table_snapshot import DatasetTableExactLimitExceeded
 from tfc.constants.roles import RolePermissions
 from tfc.middleware.workspace_context import (
     get_current_organization,
@@ -69,11 +79,6 @@ from tracer.serializers.shared_link import (
     SharedLinkUpdateSerializer,
 )
 from tracer.serializers.trace import TraceDetailResponseSerializer
-from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 
 logger = structlog.get_logger(__name__)
 _gm = GeneralMethods()
@@ -85,7 +90,54 @@ SUPPORTED_SHARED_RESOURCE_TYPES = {
     ResourceType.PROJECT.value,
     ResourceType.CALL_EXECUTION.value,
     ResourceType.ERROR_FEED_ISSUE.value,
+    ResourceType.DATASET.value,
 }
+
+# The most spans a shared trace is served with. A link is opened with no
+# sign-in, so what one request may load is bounded; a longer trace is served
+# with its earliest spans and says so (``spans_truncated``).
+SHARED_TRACE_MAX_SPANS = 5000
+
+
+class SharedTraceUnreadable(Exception):
+    """A shared trace that exists but is not served: it was not read in time.
+    Never answered as a trace that is gone."""
+
+    def __init__(self, status_code, message, code):
+        self.status_code = status_code
+        self.message = message
+        self.code = code
+        super().__init__(code)
+
+    @classmethod
+    def try_again(cls):
+        """A read that did not finish: asking again can help."""
+        return cls(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "This trace could not be loaded right now. Please retry.",
+            code="service_unavailable",
+        )
+
+
+def _read_shared_trace_spans(trace_id, project_id, deadline):
+    """``(spans, truncated)`` of a shared trace, read within ``deadline``: its
+    earliest ``SHARED_TRACE_MAX_SPANS`` spans, and whether it holds more.
+    Raises ``SharedTraceUnreadable``."""
+    from tracer.services.clickhouse.read_budget import (
+        is_clickhouse_api_read_unavailable_error,
+    )
+    from tracer.services.clickhouse.v2 import reader_with_server_cap
+
+    try:
+        with reader_with_server_cap(deadline.remaining_ms()) as reader:
+            spans = reader.list_by_trace(
+                trace_id, project_id=project_id, limit=SHARED_TRACE_MAX_SPANS + 1
+            )
+    except Exception as exc:  # noqa: BLE001 - re-raised unless unavailable
+        if not is_clickhouse_api_read_unavailable_error(exc):
+            raise
+        raise SharedTraceUnreadable.try_again() from exc
+    return spans[:SHARED_TRACE_MAX_SPANS], len(spans) > SHARED_TRACE_MAX_SPANS
 
 
 def _user_can_write(user, organization, workspace):
@@ -136,12 +188,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         # ?mine=true lists only the caller's own links.
         if self.request.query_params.get("mine", "").lower() in {"true", "1"}:
             qs = qs.filter(created_by=self.request.user)
-        # A dataset link's token is shown only to workspace admins; other
-        # members read dataset links through the dataset listing below.
-        workspace = getattr(self.request, "workspace", None)
-        if not workspace or not dataset_share.admin(self.request, workspace):
-            qs = qs.exclude(resource_type=ResourceType.DATASET.value)
-        qs = _scope_shared_links_for_caller(qs, self.request)
+        qs = dataset_public_link.visible_links(
+            _scope_shared_links_for_caller(qs, self.request), self.request
+        )
         raw_project_id = self.request.query_params.get("project_id")
         if raw_project_id and resource_type == ResourceType.TRACE.value and resource_id:
             try:
@@ -162,16 +211,20 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         return qs
 
     def list(self, request, *args, **kwargs):
-        if request.query_params.get("resource_type") == ResourceType.DATASET.value:
-            return dataset_public_links.listing(request)
-        qs = self.filter_queryset(self.get_queryset())
-        serializer = self.get_serializer(qs, many=True)
-        return self._gm.success_response(serializer.data)
+        links = list(self.filter_queryset(self.get_queryset()))
+        data = self.get_serializer(links, many=True).data
+        dataset_fields = dataset_public_link.describe(links)
+        return self._gm.success_response(
+            [{**item, **dataset_fields.get(str(item["id"]), {})} for item in data]
+        )
 
     def retrieve(self, request, *args, **kwargs):
-        instance = self.get_object()
-        serializer = SharedLinkDetailSerializer(instance, context={"request": request})
-        return self._gm.success_response(serializer.data)
+        return self._gm.success_response(self._detail(self.get_object(), request))
+
+    @staticmethod
+    def _detail(link, request):
+        data = SharedLinkDetailSerializer(link, context={"request": request}).data
+        return {**data, **dataset_public_link.describe([link]).get(str(link.pk), {})}
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -184,7 +237,19 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
             return SharedLinkDetailSerializer
         return SharedLinkListSerializer
 
-    @dataset_public_links.route_dataset_create
+    def _dataset_link_is_fixed(self, link):
+        """A 400 for a change that would lift a dataset link's limits.
+
+        Its expiry and its audience follow the workspace sharing policy, and one
+        that was turned off stays off.
+        """
+        if link.resource_type != ResourceType.DATASET.value:
+            return None
+        return self._gm.bad_request(
+            "A dataset link can't be changed. Turn it off and create a new one."
+        )
+
+    @respond_to_refusal
     def create(self, request, *args, **kwargs):
         serializer = SharedLinkCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -192,6 +257,14 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 
         if data["resource_type"] not in SUPPORTED_SHARED_RESOURCE_TYPES:
             return self._gm.bad_request("This resource type cannot be shared yet")
+
+        if data["resource_type"] == ResourceType.DATASET.value:
+            dataset_input = DatasetPublicLinkInputSerializer(data=request.data)
+            dataset_input.is_valid(raise_exception=True)
+            link = dataset_public_link.create(request, dataset_input.validated_data)
+            return self._gm.success_response(
+                self._detail(link, request), status=status.HTTP_201_CREATED
+            )
 
         organization = get_request_organization(request)
         workspace = getattr(request, "workspace", None)
@@ -287,12 +360,9 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         )
         return self._deny_change(request, link, require_write=not own_restricted)
 
-    @dataset_share.respond_to_refusal
     def partial_update(self, request, *args, **kwargs):
         link = self.get_object()
-        if link.resource_type == ResourceType.DATASET.value:
-            dataset_share.fail(400, "Create a new dataset link to change its options.")
-        denied = self._deny_change(request, link)
+        denied = self._deny_change(request, link) or self._dataset_link_is_fixed(link)
         if denied is not None:
             return denied
         if link.revoked_at or not link.is_active:
@@ -315,11 +385,12 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         link = self.get_object()
-        if link.resource_type == ResourceType.DATASET.value:
-            return dataset_public_links.revoke(request, link)
         denied = self._deny_change(request, link, require_write=False)
         if denied is not None:
             return denied
+        if link.resource_type == ResourceType.DATASET.value:
+            dataset_public_link.revoke(request, link)
+            return self._gm.success_response({"message": "Link revoked"})
         link.is_active = False
         link.revoked_at = link.revoked_at or timezone.now()
         link.save(update_fields=["is_active", "revoked_at"])
@@ -361,13 +432,12 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         )
 
     @action(detail=True, methods=["post"], url_path="access")
-    @dataset_share.respond_to_refusal
     def add_access(self, request, pk=None):
         """Add email(s) to the ACL of a shared link."""
         link = self.get_object()
-        if link.resource_type == ResourceType.DATASET.value:
-            dataset_share.fail(400, "Dataset links use the workspace sharing policy.")
-        denied = self._deny_acl_change(request, link)
+        denied = self._deny_acl_change(request, link) or self._dataset_link_is_fixed(
+            link
+        )
         if denied is not None:
             return denied
         serializer = AddAccessSerializer(data=request.data)
@@ -386,13 +456,12 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
         methods=["delete"],
         url_path="access/(?P<access_id>[^/.]+)",
     )
-    @dataset_share.respond_to_refusal
     def remove_access(self, request, pk=None, access_id=None):
         """Remove an email from the ACL."""
         link = self.get_object()
-        if link.resource_type == ResourceType.DATASET.value:
-            dataset_share.fail(400, "Dataset links use the workspace sharing policy.")
-        denied = self._deny_acl_change(request, link)
+        denied = self._deny_acl_change(request, link) or self._dataset_link_is_fixed(
+            link
+        )
         if denied is not None:
             return denied
         try:
@@ -477,7 +546,7 @@ def _check_shared_link_access(request, token):
 
     if link.resource_type == ResourceType.DATASET.value:
         # Dataset resolution reads the live workspace policy and owns its
-        # 404/403/410 answers.
+        # 404/403/410 answers; it holds no trace or issue.
         return link, None
 
     if not link.is_accessible:
@@ -487,6 +556,13 @@ def _check_shared_link_access(request, token):
             f"This shared link has been {reason}",
             code="gone",
         )
+
+    # A deleted workspace is kept as an inactive row; its links end with it. A
+    # link with no workspace of its own follows its resource's workspace
+    # (_workspace_scope_q).
+    workspace = link.workspace
+    if workspace is not None and (workspace.deleted or not workspace.is_active):
+        return None, _gm.not_found("The shared resource no longer exists")
 
     # Check access for restricted links
     if link.access_type == AccessType.RESTRICTED:
@@ -512,18 +588,90 @@ def _check_shared_link_access(request, token):
     return link, None
 
 
+def _resolve_shared_dataset(request, link):
+    """One page of a public dataset link.
+
+    A link that is turned off, whose dataset is deleted or whose workspace allows
+    no public links answers as one that never existed; an expired one says so.
+    """
+    dataset, expired = dataset_public_link.shared_dataset(link)
+    if dataset is None:
+        return _gm.not_found("Shared link not found")
+    if expired:
+        return _gm.custom_error_response(
+            status.HTTP_410_GONE, "This shared link has expired", code="gone"
+        )
+    asked = request.validated_query_data
+    if asked.get("search"):
+        wait = dataset_public_link.search_wait(request, link)
+        if wait:
+            refused = _gm.too_many_requests(
+                "This link is being searched too often. Try again in a few seconds."
+            )
+            refused["Retry-After"] = str(wait)
+            return refused
+    try:
+        data = dataset_public_link.read_page(
+            link, dataset, page=asked.get("page", 1), search=asked.get("search", "")
+        )
+    except BoundedDatasetPageDepthExceeded:
+        return _gm.bad_request("This page is past the end of the shared rows.")
+    except (BoundedDatasetReadLimitExceeded, DatasetTableExactLimitExceeded):
+        return _gm.custom_error_response(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            "These rows are too large for a shared link.",
+            code="request_too_large",
+        )
+    except (DatabaseError, TimeoutError):
+        logger.warning("shared_dataset_read_unavailable", link_id=str(link.id))
+        return _gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "This dataset could not be loaded right now. Please retry.",
+            code="service_unavailable",
+        )
+    if "page" not in asked and not asked.get("search"):
+        dataset_public_link.count_open(request, link)
+    response = Response(
+        {
+            "resource_type": link.resource_type,
+            "access_type": link.access_type,
+            "data": data,
+        }
+    )
+    # Turning a link off must not leave its rows in a shared cache.
+    response["Cache-Control"] = "private, no-store"
+    return response
+
+
 @swagger_auto_schema(
     method="get",
+    query_serializer=DatasetPublicPageQuerySerializer,
     responses={
         200: SharedLinkResolveResponseSerializer,
+        400: SharedLinkResolveErrorSerializer,
         401: SharedLinkResolveErrorSerializer,
         403: SharedLinkResolveErrorSerializer,
         404: SharedLinkResolveErrorSerializer,
         410: SharedLinkResolveErrorSerializer,
+        429: SharedLinkResolveErrorSerializer,
     },
+    runtime_request_validation=True,
 )
 @api_view(["GET"])
 @permission_classes([AllowAny])
+@validated_api_request(
+    query_serializer=DatasetPublicPageQuerySerializer,
+    responses={
+        200: SharedLinkResolveResponseSerializer,
+        400: SharedLinkResolveErrorSerializer,
+        401: SharedLinkResolveErrorSerializer,
+        403: SharedLinkResolveErrorSerializer,
+        404: SharedLinkResolveErrorSerializer,
+        410: SharedLinkResolveErrorSerializer,
+        429: SharedLinkResolveErrorSerializer,
+    },
+    document=False,
+)
 def resolve_shared_link(request, token):
     """
     Resolve a share token to the underlying resource data.
@@ -533,18 +681,20 @@ def resolve_shared_link(request, token):
     link, error = _check_shared_link_access(request, token)
     if error is not None:
         return error
-
     if link.resource_type == ResourceType.DATASET.value:
-        # Read-only and never cached: every open re-checks the live policy.
-        response = _in_link_workspace(link, dataset_public_links.resolve, request, link)
-        response["Cache-Control"] = "no-store"
-        response["Pragma"] = "no-cache"
-        return response
+        with restored_workspace_context(no_workspace_access=False):
+            return _resolve_shared_dataset(request, link)
 
     # Resolve the resource. The link decides what it shows, so a signed-in
     # viewer with no workspace reads it as an anonymous viewer does.
-    with restored_workspace_context(no_workspace_access=False):
-        resource_data = _resolve_resource(link)
+    try:
+        with restored_workspace_context(no_workspace_access=False):
+            resource_data = _resolve_resource(link)
+    except SharedTraceUnreadable as exc:
+        logger.warning(
+            "shared_trace_unreadable", link_id=str(link.id), error_code=exc.code
+        )
+        return _gm.custom_error_response(exc.status_code, exc.message, code=exc.code)
     if resource_data is None:
         return _gm.not_found("The shared resource no longer exists")
 
@@ -600,20 +750,7 @@ def resolve_shared_issue_trace(request, token, trace_id):
         detail = _in_link_workspace(
             link, _resolve_shared_issue_trace, request, link, trace_id
         )
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # The trace exists; its content cannot be read right now. The global
-        # handler answers 503 (Retry-After when retrying can help), as for
-        # _resolve_resource, never the 404 "not found".
-        raise
-    except Exception as exc:
-        cause = exc.__cause__
-        if isinstance(exc, TraceDetailReadUnavailable) and isinstance(
-            cause, (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable)
-        ):
-            # The trace detail read raises this from a trajectory read it
-            # could not finish (its items not yet visible, the read state
-            # unknown): answer as for that error, never "not found".
-            raise cause from None
+    except Exception:
         logger.exception(
             "shared_issue_trace_failed", link_id=str(link.id), trace_id=trace_id
         )
@@ -678,9 +815,6 @@ class SharedIssueSidebarView(APIView):
 
         try:
             data = _in_link_workspace(link, _build)
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # A 503 from the global handler, as for the issue's trace.
-            raise
         except Exception:
             logger.exception("shared_issue_sidebar_failed", link_id=str(link.id))
             data = None
@@ -812,13 +946,13 @@ def _resolve_resource(link):
 
     A trace of a known organization is served only once the recording
     evidence of every stored row of it is read, every time; where that read
-    fails or runs out of time it returns None, as for any read that cannot
-    complete, and no trace is served.
+    fails it returns None, as for any read that cannot complete, and no trace
+    is served. A trace whose reads run out of time raises
+    ``SharedTraceUnreadable``.
     """
     try:
         if link.resource_type == "trace":
             from tracer.services.clickhouse.read_budget import ReadDeadline
-            from tracer.services.clickhouse.v2 import get_reader
             from tracer.services.clickhouse.v2.span_reader import CHSpanReader
             from tracer.services.clickhouse.v2.trace_detail_reads import (
                 TRACE_DETAIL_DEADLINE_MS,
@@ -860,8 +994,9 @@ def _resolve_resource(link):
             # Spans read from CH 25.3. The reader returns CHSpan dataclasses;
             # `to_django_dict()` shapes them like ObservationSpanSerializer
             # output so the tree-building below stays unchanged.
-            with get_reader() as reader:
-                ch_spans = reader.list_by_trace(trace_id, project_id=project_id)
+            ch_spans, spans_truncated = _read_shared_trace_spans(
+                trace_id, project_id, read_deadline
+            )
             spans_data = [CHSpanReader.to_django_dict(s) for s in ch_spans]
             from tracer.services.clickhouse.v2.query_builders.trace_detail import (
                 trace_summary_from_span_dicts,
@@ -952,6 +1087,7 @@ def _resolve_resource(link):
                         "total_tokens": rollup.get("total_tokens"),
                         "total_cost": rollup.get("total_cost"),
                     },
+                    **({"spans_truncated": True} if spans_truncated else {}),
                 },
                 project_id,
             )
@@ -985,10 +1121,9 @@ def _resolve_resource(link):
         # Extend for other resource types as needed
         return None
 
-    except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-        # The resource exists; its trace content cannot be read right now.
-        # The global handler answers 503 (with Retry-After when retrying can
-        # help), never the 404 "no longer exists".
+    except SharedTraceUnreadable:
+        # The resource exists; the view answers the status of a trace over its
+        # bounds, never the 404 "no longer exists".
         raise
     except Exception:
         logger.exception("Failed to resolve shared resource", link_id=str(link.id))
@@ -997,6 +1132,7 @@ def _resolve_resource(link):
 
 def _resolve_shared_call_execution(link):
     from simulate.utils.ended_reason import ended_reason_for_shared_link
+    from simulate.utils.recording_visibility import without_urls
     from simulate.views.run_results_v3 import build_call_execution_detail
 
     call = _get_shared_call_execution(
@@ -1017,6 +1153,14 @@ def _resolve_shared_call_execution(link):
     # it falls back to a generic sentence. Strip raw provider payloads and
     # prior rerun snapshots that shared screens do not display.
     data["ended_reason"] = ended_reason_for_shared_link(call)
+    # The outcome of a call its run cut off repeats the stored end reason (with
+    # its URLs cut out where recordings are withheld): hidden there, hidden here.
+    stored = (call.ended_reason or "").strip()
+    if data["ended_reason"] != call.ended_reason and data.get("outcome_reason") in (
+        stored,
+        without_urls(stored),
+    ):
+        data["outcome_reason"] = data["ended_reason"]
     data.pop("provider_call_data", None)
     if "rerun_snapshots" in data:
         data["rerun_snapshots"] = []
@@ -1260,7 +1404,11 @@ def _shared_resource_exists(resource_type, resource_id, organization, workspace)
 
 def _workspace_scope_q(workspace, lookup):
     if not workspace:
-        return models.Q()
+        # A link without a workspace of its own opens what its organization
+        # keeps in an existing workspace, or in none.
+        return models.Q(**{f"{lookup}__isnull": True}) | models.Q(
+            **{f"{lookup}__is_active": True, f"{lookup}__deleted": False}
+        )
     if getattr(workspace, "is_default", False):
         return (
             models.Q(**{lookup: workspace})
@@ -1381,11 +1529,14 @@ def _shared_trace_version_evidence(project_id, trace_id, deadline):
     rows the identity read saw, so a version stored after that read is read
     too. ``strict`` is set where the read serves the trace in strict mode
     (over its bounds), and ``span_evidence`` is then empty. The read runs
-    under what is left of ``deadline``. A read that fails or runs out of
-    time raises ``TraceDetailReadUnavailable``: no verdict is reached, so
-    the trace is not served.
+    under what is left of ``deadline``. A read that fails raises
+    ``TraceDetailReadUnavailable``: no verdict is reached, so the trace is
+    not served. Nor is it where the read runs out of time or memory, which
+    raises ``SharedTraceUnreadable``: the trace is there, and its spans may
+    have used up the time.
     """
     from tracer.services import simulation_recordings
+    from tracer.services.clickhouse.read_budget import is_read_budget_error
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         TraceDetailReadUnavailable,
     )
@@ -1398,6 +1549,9 @@ def _shared_trace_version_evidence(project_id, trace_id, deadline):
             deadline=deadline,
         )
     except simulation_recordings.TraceEvidenceUnavailable as exc:
+        cause = exc.__cause__
+        if isinstance(cause, Exception) and is_read_budget_error(cause):
+            raise SharedTraceUnreadable.try_again() from exc
         raise TraceDetailReadUnavailable("recording_evidence_unavailable") from exc
     if key in evidence.strict:
         return (), True
@@ -1550,10 +1704,6 @@ def _shared_trace_header(trace_id, project_id, roots, trace_row=None):
         "tags": root.get("tags") or [],
         "created_at": str(start_time) if start_time else None,
     }
-    # The header copies the root's input/output: a side that is only the
-    # stored preview stays marked here as it is on the root span.
-    if root_unavailable := root.get("content_unavailable"):
-        header["content_unavailable"] = list(root_unavailable)
     return header
 
 

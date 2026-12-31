@@ -111,7 +111,10 @@ export default function SiemExportDrawer({
 }) {
   // With the deployment's switch off the server has no such address.
   const destinations = useSiemDestinations(open && !switchedOff);
-  const forbidden = destinations.error?.response?.status === 403;
+  // src/utils/axios rejects with statusCode and no `response`.
+  const forbidden =
+    (destinations.error?.statusCode ?? destinations.error?.response?.status) ===
+    403;
   const loaded = open && !switchedOff && !forbidden && destinations.isSuccess;
   const deliveries = useSiemDeliveries(loaded);
   const failures = useSiemDeliveries(loaded, "dead_letter");

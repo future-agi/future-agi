@@ -288,22 +288,20 @@ describe("ErrorFeedAlerts Viewer role gating", () => {
     window.history.replaceState({}, "", "/");
   });
 
-  it("hides Create, Test, Edit, Delete and disables the toggle switch for Viewers", () => {
+  it("disables Create, Test, Edit, Delete and the toggle switch for Viewers", () => {
     alertMocks.canWrite = false;
     renderPage();
 
     expect(
-      screen.queryByRole("button", { name: "Create alert" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Create alert" }),
+    ).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Test" })).toBeDisabled();
     expect(
-      screen.queryByRole("button", { name: "Test" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Edit Checkout spike" }),
+    ).toBeDisabled();
     expect(
-      screen.queryByRole("button", { name: "Edit Checkout spike" }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Delete Checkout spike" }),
-    ).not.toBeInTheDocument();
+      screen.getByRole("button", { name: "Delete Checkout spike" }),
+    ).toBeDisabled();
 
     const toggle = screen.getByRole("checkbox", {
       name: "Toggle Checkout spike",
@@ -313,7 +311,7 @@ describe("ErrorFeedAlerts Viewer role gating", () => {
     expect(alertMocks.saveMutate).not.toHaveBeenCalled();
   });
 
-  it("hides empty-state Create alert and blocks ?create=1 / resume_alert drawer for Viewers", () => {
+  it("disables empty-state Create alert and blocks ?create=1 / resume_alert drawer for Viewers", () => {
     alertMocks.canWrite = false;
     alertMocks.rules = [];
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
@@ -321,9 +319,11 @@ describe("ErrorFeedAlerts Viewer role gating", () => {
 
     renderPage();
 
-    expect(
-      screen.queryByRole("button", { name: "Create alert" }),
-    ).not.toBeInTheDocument();
+    const createButtons = screen.getAllByRole("button", {
+      name: "Create alert",
+    });
+    expect(createButtons).toHaveLength(2);
+    createButtons.forEach((button) => expect(button).toBeDisabled());
     expect(
       screen.queryByText("Create Error Feed alert"),
     ).not.toBeInTheDocument();

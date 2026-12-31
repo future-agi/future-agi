@@ -2,10 +2,13 @@
 # authorization server advertises a registration endpoint, so clients
 # register dynamically (DCR). The person must hold the Owner, Admin, Manager
 # or Partner role. The optional brand query parameter is not modelled.
+# Live DCR probe on 2026-12-29 to https://app.omnisend.com/oauth2/register
+# returned HTTP 400 (client_secret_basic): unknown application: Future AGI Dev
+# Connector Verifier.
 schema: "connector-manifest/v1#provider"
 app: omnisend
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -18,6 +21,11 @@ trusted: false
 accountModes: [agent, user]
 auth:
   kind: mcp_oauth
+  clientApproval:
+    required: true
+    program: "Omnisend MCP DCR approved-application allowlist (observed live)"
+    url: https://api-docs.omnisend.com/reference/mcp-server
+    source: https://api-docs.omnisend.com/reference/mcp-server
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -35,4 +43,7 @@ sources:
   - fact: auth.kind
     url: https://mcp.omnisend.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-20
+  - fact: auth.clientApproval
+    url: https://mcp.omnisend.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-30
 x-omega: { oss: exclude }

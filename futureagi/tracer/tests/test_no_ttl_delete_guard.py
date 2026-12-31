@@ -187,11 +187,6 @@ MUTATION_ALLOWLIST = {
         "organization_id (reviewed in #12384); per-file removal now uses "
         "soft_delete_file_chunks",
     ),
-    "futureagi/tfc/temporal/backfill/minimal_backfill.py": (
-        {_DROP_TABLE: 1},
-        "Vapi recording backfill drops its own per-run scratch mapping table "
-        "(vapi-drop-observability-mapping) after the run; no customer table",
-    ),
     # Not ClickHouse: PostgreSQL DELETE FROM.
     "futureagi/accounts/services/envelope_store.py": (
         {_DELETE_FROM: 1},

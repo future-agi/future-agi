@@ -19,6 +19,9 @@ import {
 import Iconify from "src/components/iconify";
 import { OMEGA_STATE } from "src/sections/omega/shared";
 import { buildObserveLink } from "src/sections/omega/shared/observeLinks";
+import { errorToShow } from "src/sections/omega/shared/omegaStates";
+import OmegaReauth from "src/sections/omega/shared/reauth/OmegaReauth";
+import ReauthNotice from "src/sections/omega/shared/reauth/ReauthNotice";
 import { refusalOf } from "src/sections/omega/shared/refusal";
 import DeploymentErrorState from "src/sections/omega/deployments/components/DeploymentErrorState";
 import DeploymentsFrame from "src/sections/omega/deployments/components/DeploymentsFrame";
@@ -584,7 +587,7 @@ function WaitingApprovalsPanel({ rows }) {
 
 WaitingApprovalsPanel.propTypes = { rows: PropTypes.array.isRequired };
 
-export default function AgentRecordPage() {
+function AgentRecord() {
   const { source, id } = useParams();
   const [activeTab, setActiveTab] = useState("overview");
   const valid = isAgentSource(source);
@@ -604,14 +607,15 @@ export default function AgentRecordPage() {
       </DeploymentsFrame>
     );
   }
-  if (query.isError) {
+  const error = errorToShow(query);
+  if (error) {
     return (
       <DeploymentsFrame
         testId="omega-tab-agent-record"
         title="Agent"
         back={BACK}
       >
-        <Failure error={query.error} onRetry={() => query.refetch()} />
+        <Failure error={error} onRetry={() => query.refetch()} />
       </DeploymentsFrame>
     );
   }
@@ -755,5 +759,15 @@ export default function AgentRecordPage() {
         )}
       </Box>
     </DeploymentsFrame>
+  );
+}
+
+/** This page has no session gate, so it holds the way to confirm itself. */
+export default function AgentRecordPage() {
+  return (
+    <OmegaReauth>
+      <ReauthNotice />
+      <AgentRecord />
+    </OmegaReauth>
   );
 }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import cache
@@ -130,6 +130,10 @@ class UiTarget:
     roster: Mapping[str, str] | rl_sessions._CorpusRosterProtocol
     playable: Any = None
     ready_sessions: Any = None
+    # {lock id: its roster} of locks other than the active one, read once per request.
+    past_rosters: dict[uuid.UUID, Mapping[str, str]] = field(
+        default_factory=dict, compare=False
+    )
 
 
 def _environment_target(
@@ -1227,8 +1231,8 @@ def _row_matches(
     names = [shown["environment_name"], *([entry["name"]] if entry else [])]
     if search and not any(search in name.casefold() for name in names):
         return False
-    for field in ("environment_id", "suite_release_id"):
-        if field in filters and shown[field] != str(filters[field]):
+    for key in ("environment_id", "suite_release_id"):
+        if key in filters and shown[key] != str(filters[key]):
             return False
     if entry is None:
         return filters.keys() <= _ENVIRONMENT_FILTERS

@@ -17,6 +17,9 @@ from model_hub.serializers.contracts import (
 from model_hub.serializers.develop_dataset_contracts import (
     DatasetRowsImportMessageResponseSerializer,
 )
+from model_hub.services.dataset_job_writes import save_from_job
+from model_hub.services.dataset_schema import unchecked_rows_refusal
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.services.huggingface_access import HubAccessTokenNeeded
 from model_hub.services.huggingface_capability import (
     HUGGINGFACE_IMPORT_UNAVAILABLE,
@@ -120,6 +123,11 @@ class AddRowsFromHuggingFaceView(APIView):
             organization = _request_organization(request)
             if organization is None:
                 return self._gm.forbidden_response("Organization context is required.")
+
+            # The rows are read by a background job, after this answer.
+            schema_refusal = unchecked_rows_refusal(dataset)
+            if schema_refusal is not None:
+                return schema_refusal
 
             if revision and not huggingface_import_available():
                 return self._gm.bad_request(HUGGINGFACE_IMPORT_UNAVAILABLE)
@@ -257,9 +265,15 @@ class AddRowsFromHuggingFaceView(APIView):
                         with transaction.atomic():
                             Cell.objects.bulk_create(batch)
 
-                    dataset.column_order = column_order
-                    dataset.column_config = column_config
-                    dataset.save()
+                    saved = save_from_job(
+                        dataset.id,
+                        column_order=column_order,
+                        column_config=column_config,
+                    )
+                    if saved is None:
+                        return self._gm.not_found(
+                            get_error_message("DATASET_NOT_FOUND")
+                        )
 
             # columns = Column.objects.filter(dataset=dataset)
 
@@ -276,6 +290,7 @@ class AddRowsFromHuggingFaceView(APIView):
                 rows[index] = str(
                     Row.objects.create(dataset=dataset, order=max_order + 1 + index).id
                 )
+            mark_dataset_updated(dataset.pk)
 
             # Start processing using Temporal
             # Import the activity to register it

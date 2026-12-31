@@ -776,6 +776,33 @@ class TestStandaloneEvalV1API:
         assert failed["error_type"] == "StandaloneEvaluationError"
         assert not [e for e in logs if e.get("exc_info")]
 
+    def test_inline_media_over_the_upload_limit_is_accepted(
+        self, sdk_client, eval_template, settings
+    ):
+        """Inline base64 media may exceed Django's default 10 MiB body limit."""
+        settings.DATA_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024
+        media = "data:audio/wav;base64," + "A" * (11 * 1024 * 1024)
+
+        with (
+            patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
+            patch(
+                "sdk.views.evaluations._run_protect", return_value={"output": "Passed"}
+            ) as run_protect,
+            patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+        ):
+            response = sdk_client.post(
+                "/sdk/api/v1/eval/",
+                {
+                    "inputs": [{"input": media}],
+                    "config": {str(eval_template.eval_id): {}},
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        run_protect.assert_called_once()
+        assert len(run_protect.call_args.args[0]["input"]) == len(media)
+
 
 @pytest.mark.integration
 @pytest.mark.api

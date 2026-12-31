@@ -3,7 +3,9 @@
 An example id is a random UUID, so sorting by it shuffles the rows. Every read
 that lists or numbers a version's examples uses this one order, so "Row 1" is
 the dataset's first row in all of them, and is the row that the row number 1
-names in an upload (``experiment_run_writes.build_example_lookup``).
+names in an upload (``experiment_run_writes.build_example_lookup``). The results
+views number the rows with ``result_row_order.in_dataset_order``, which also reads
+the order an experiment's snapshot recorded.
 """
 
 from __future__ import annotations

@@ -6,6 +6,9 @@ import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
 
+import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
+import useReauthNote from "src/sections/omega/shared/reauth/useReauthNote";
+
 import { useCanManageDeployments } from "../../code/manageRole";
 import { observeSettingOf } from "../api/deploymentsApi";
 import { useDeployment } from "../api/queries";
@@ -400,8 +403,9 @@ const unexplained = (error) =>
     : null;
 
 /** Why the deploy was not accepted. `names`: the variables and secrets it sent. */
-export function CreateError({ error, names = [] }) {
+export function CreateError({ error, resent = false, names = [] }) {
   const canManage = useCanManageDeployments();
+  const note = useReauthNote(error, "Press Deploy to send it.");
   if (!error) return null;
   const copy = errorCopy(error, { canManage });
   // These words already say what failed; the general heading is only for a
@@ -412,7 +416,9 @@ export function CreateError({ error, names = [] }) {
       ownWords(error) ||
       traceNamesCopy(error, names) ||
       unexplained(error)
-    : null;
+    : note?.text;
+  const mayHaveStarted =
+    error.signInExpired || (resent && isReauthNeeded(error));
   return (
     <Alert
       severity="error"
@@ -427,12 +433,14 @@ export function CreateError({ error, names = [] }) {
           >
             {copy.reloadLabel || "Reload page"}
           </Button>
-        ) : undefined
+        ) : (
+          note?.action
+        )
       }
     >
       {!reason && <strong>{copy.title}. </strong>}
       {reason || copy.description || error.message}
-      {error.signInExpired && (
+      {mayHaveStarted && (
         <Box component="span" sx={{ display: "block", mt: 0.5 }}>
           The deployment may have started all the same: look in the list first.
         </Box>
@@ -448,6 +456,8 @@ export function CreateError({ error, names = [] }) {
 
 CreateError.propTypes = {
   error: PropTypes.object,
+  /** This request was sent before, and no clear answer came. */
+  resent: PropTypes.bool,
   names: PropTypes.arrayOf(PropTypes.string),
 };
 

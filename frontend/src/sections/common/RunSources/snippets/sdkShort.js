@@ -13,7 +13,9 @@ import { FI_BASE_URL } from "./lines";
 
 export const CLI_INSTALL = "npm i -g @future-agi/cli";
 export const PY_SDK_INSTALL = "pip install -U futureagi";
-export const TS_SDK_INSTALL = "npm i @future-agi/sdk";
+// `@latest`: without it, npm keeps a project that already has the SDK on its
+// saved range (^0.4.0 never reaches 0.5).
+export const TS_SDK_INSTALL = "npm i @future-agi/sdk@latest";
 export const SHORT_PY_FILE = "run_experiment.py";
 export const SHORT_TS_FILE = "run_experiment.ts";
 export const RESULTS_FILE = "results.jsonl";

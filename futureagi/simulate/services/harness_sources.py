@@ -70,8 +70,15 @@ def source_capabilities(environment) -> dict[str, Any]:
     from simulate.services.harness_source_writer import missing_snapshot_error
 
     refs = drafts.draft_refs(environment)
+    metadata = (environment.payload or {}).get("metadata") or {}
+    reason = (
+        "This environment runs a ready release from the catalogue, so it can't take "
+        "uploaded sources."
+        if metadata.get("release_composition")
+        else missing_snapshot_error().message
+    )
     blocked = (
-        {"enabled": False, "reason": missing_snapshot_error().message}
+        {"enabled": False, "reason": reason}
         if world_snapshot_missing(environment)
         else {"enabled": True}
     )

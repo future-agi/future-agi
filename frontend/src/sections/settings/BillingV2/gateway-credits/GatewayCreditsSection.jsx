@@ -33,6 +33,7 @@ import CreditStatement from "./CreditStatement";
 import TopUpDialog from "./TopUpDialog";
 import { CREDITS_ANCHOR } from "./links";
 import { lowBalanceStatus } from "./lowBalanceAlert";
+import { moneySign } from "src/sections/common/format/money";
 import { balanceTooltip, formatAmount, formatBalance } from "./format";
 import { useCheckoutReturn } from "./useCheckoutReturn";
 
@@ -228,19 +229,40 @@ export default function GatewayCreditsSection({ variant = "full" }) {
     </>
   );
 
+  const ledgerNegative = moneySign(summary.available_usd) === -1;
+  const availableDisplay = ledgerNegative
+    ? formatBalance("0")
+    : formatBalance(summary.available_usd);
+  const gatewayNegative =
+    summary.gateway != null &&
+    moneySign(summary.gateway.available_usd) === -1;
+  const overdrawnDisplay = gatewayNegative
+    ? formatBalance(summary.gateway.available_usd).replace(/^-/, "")
+    : ledgerNegative
+      ? formatBalance(summary.available_usd).replace(/^-/, "")
+      : null;
+
   // The gateway's figure is the ledger's less what is still settling and
   // what requests in flight hold. Naming the settling amount (the Spent,
   // settling figure, to the digit) makes the caption add up to the headline.
+  // When the balance is negative, available credit is $0.00 and the deficit is
+  // stated explicitly instead of showing a contradictory negative "available".
   // The first clause keeps its own element: the e2e wallet walk
   // (e2e/lib/walk/wallet-read.ts) reads it exactly.
   const availableCaption = summary.gateway ? (
     <>
       <span>
-        {formatBalance(summary.gateway.available_usd)} available now, after{" "}
+        {gatewayNegative
+          ? formatBalance("0")
+          : formatBalance(summary.gateway.available_usd)}{" "}
+        available now
+        {overdrawnDisplay ? ` (${overdrawnDisplay} overdrawn)` : ""}, after{" "}
         {formatAmount(summary.gateway.held_usd)} held by requests in flight
       </span>
       {pending > 0 && <>, and {formatAmount(pending)} settling</>}
     </>
+  ) : overdrawnDisplay ? (
+    <span>{overdrawnDisplay} overdrawn</span>
   ) : undefined;
 
   const addCreditsButton = canBuy ? (
@@ -326,7 +348,7 @@ export default function GatewayCreditsSection({ variant = "full" }) {
         <Figure
           large
           label="Available"
-          value={formatBalance(summary.available_usd)}
+          value={availableDisplay}
           title={balanceTooltip(summary.available_usd)}
           caption={availableCaption}
         />
@@ -415,7 +437,7 @@ export default function GatewayCreditsSection({ variant = "full" }) {
             <Figure
               large
               label="Available"
-              value={formatBalance(summary.available_usd)}
+              value={availableDisplay}
               title={balanceTooltip(summary.available_usd)}
               caption={availableCaption}
             />

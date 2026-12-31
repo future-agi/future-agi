@@ -86,7 +86,14 @@ func TestSecretsRemediation_PlacesOutsideTheMessages(t *testing.T) {
 				if string(is) != want {
 					t.Errorf("request %s\nwant %s", is, want)
 				}
-				if !cr.Pass || cr.Score != 0 || cr.Places == nil {
+				if mode.action == guardrails.ActionBlock && tc.sent != "" {
+					if cr.Pass || cr.Score != 1 || cr.Err != nil || cr.Message != "Secrets detected: aws_access_key (1 found)" {
+						t.Errorf("pass %v, score %v, err %v, message %q, want %q", cr.Pass, cr.Score, cr.Err, cr.Message, "Secrets detected: aws_access_key (1 found)")
+					}
+					if cr.Places == nil {
+						t.Fatalf("places nil: want the place outside the messages recorded")
+					}
+				} else if !cr.Pass || cr.Score != 0 || cr.Places == nil {
 					t.Fatalf("pass %v, score %v, places %v: a place outside the messages must not count for them", cr.Pass, cr.Score, cr.Places)
 				}
 				cr = cr.Places

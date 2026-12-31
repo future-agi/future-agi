@@ -82,6 +82,42 @@ def _has_unclosed_csv_quote(text: str, delimiter: str, quotechar: str = '"') -> 
     return in_quotes
 
 
+def _preserve_json_numeric_precision(
+    frame: pd.DataFrame, records: list[dict[str, Any]]
+) -> pd.DataFrame:
+    """Keep sparse JSON integer columns exact after pandas type inference."""
+    if not records:
+        return frame
+
+    for column in frame.columns:
+        values = [record.get(column) for record in records]
+        present = [value for value in values if value is not None]
+        if not present or not all(
+            isinstance(value, (int, float)) and not isinstance(value, bool)
+            for value in present
+        ):
+            continue
+
+        has_integer = any(
+            isinstance(value, int) and not isinstance(value, bool) for value in present
+        )
+        has_float = any(
+            isinstance(value, float) and not isinstance(value, bool)
+            for value in present
+        )
+        has_missing = len(present) != len(values)
+        if not has_integer or not (has_missing or has_float):
+            continue
+
+        frame[column] = pd.Series(
+            [str(value) if value is not None else float("nan") for value in values],
+            index=frame.index,
+            dtype=object,
+        )
+
+    return frame
+
+
 class FileProcessor:
     # Configuration constants
     SUPPORTED_EXTENSIONS = {".csv", ".xls", ".xlsx", ".json", ".jsonl"}
@@ -403,7 +439,7 @@ class FileProcessor:
                 raise FileProcessingError("The file contains no data")
 
             if lines:
-                records: list[Any] = []
+                records: list[dict[str, Any]] = []
                 for line_no, raw_line in enumerate(raw_text.splitlines(), start=1):
                     stripped = raw_line.strip()
                     if not stripped:
@@ -427,7 +463,7 @@ class FileProcessor:
                     records.append(record)
                 if not records:
                     raise FileProcessingError("The file contains no data")
-                return pd.DataFrame(records)
+                return _preserve_json_numeric_precision(pd.DataFrame(records), records)
 
             data = json.loads(raw_text, parse_constant=_reject_non_finite_json)
             if _contains_nul(data):
@@ -443,7 +479,10 @@ class FileProcessor:
                         "Split the file into smaller imports."
                     )
                 if all(isinstance(item, dict) for item in data):
-                    return pd.DataFrame(data)
+                    records = data
+                    return _preserve_json_numeric_precision(
+                        pd.DataFrame(records), records
+                    )
                 return pd.read_json(
                     StringIO(raw_text), lines=False, dtype=False, convert_dates=False
                 )
@@ -454,12 +493,24 @@ class FileProcessor:
                 # pandas orientation; single-record dicts with mixed types fall
                 # back cleanly to a 1-row DataFrame.
                 try:
-                    return pd.read_json(
+                    frame = pd.read_json(
                         StringIO(raw_text),
                         lines=False,
                         dtype=False,
                         convert_dates=False,
                     )
+                    if all(isinstance(value, list) for value in data.values()):
+                        lengths = {len(value) for value in data.values()}
+                        if len(lengths) == 1:
+                            records = [
+                                {
+                                    column: values[row_index]
+                                    for column, values in data.items()
+                                }
+                                for row_index in range(next(iter(lengths)))
+                            ]
+                            return _preserve_json_numeric_precision(frame, records)
+                    return frame
                 except ValueError as orient_err:
                     if "All arrays must be of the same length" in str(
                         orient_err

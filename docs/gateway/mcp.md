@@ -53,7 +53,7 @@ config-file server.
 
 An organization's servers are served while MCP is on for that
 organization (`mcp.enabled` in its config, which an Owner or Admin turns
-on from the MCP tools page). A server saved with `enabled: false` is not
+on in Connectors & MCP). A server saved with `enabled: false` is not
 connected.
 
 Two organizations can each add a server with the same id, such as

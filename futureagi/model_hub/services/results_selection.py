@@ -29,6 +29,7 @@ from model_hub.services.experiment_run_writes import (
     same_dataset_snapshot,
 )
 from model_hub.services.persisted_run_comparison import _bindings
+from model_hub.services.result_row_order import in_dataset_order
 from model_hub.services.results_catalog import (
     INCOMPLETE_EVIDENCE_CODE,
     ResultsReadError,
@@ -75,6 +76,8 @@ class ResultsSelection:
     # Rows worse, better and changed against the baseline, counted over the
     # filtered rows before a show applies; None without a baseline to compare.
     show_counts: dict | None = None
+    # {example id: the row's 0-based place in its dataset} (in_dataset_order).
+    row_places: dict = field(default_factory=dict)
 
 
 OPS = {
@@ -936,13 +939,25 @@ def _select_population(
             example_id__in=example_ids,
             deleted=False,
         )
-        .only("example_id", "input", "expected", "metadata", "external_id")
+        # results_grid.build_rows and in_dataset_order read every field here; one
+        # left out costs a query per example.
+        .only(
+            "example_id",
+            "input",
+            "expected",
+            "metadata",
+            "external_id",
+            "legacy_row",
+            "created_at",
+        )
         .order_by(*EXAMPLE_ORDER),
         ("input", "expected", "metadata"),
         limit=min(10000, max_items),
     )
     if {str(e.example_id) for e in examples} != example_ids:
         raise ResultsReadError("Example not found in the immutable version", 404)
+    placed = in_dataset_order(reference.dataset_version_id, examples)
+    examples = [example for example, _ in placed]
     raw_query = ExperimentRunItem.no_workspace_objects.filter(
         run_id__in=authorized_ids, deleted=False
     )
@@ -993,6 +1008,7 @@ def _select_population(
         items,
         bindings,
         trial_numbers,
+        row_places={str(example.example_id): place for example, place in placed},
     )
     selection.rows = build_rows(selection)
     project_selection(selection, runs)

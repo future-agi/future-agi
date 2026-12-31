@@ -33,7 +33,7 @@ vi.mock("src/launch/launchSwitch", async (importOriginal) => ({
       ? flags.kinds
       : id === "exp.new.runningSources"
         ? flags.running
-        : true),
+        : id !== "shell.protoOnly"),
 }));
 vi.mock("src/sections/common/RunSources/useRunSourceAvailability", () => ({
   useRunSourceAvailability: (options) => {
@@ -234,8 +234,8 @@ describe("New experiment kinds follow the server's report", () => {
         /endpoint|A2A|MCP|already running/i,
       );
       openKinds();
-      // Prompt, Agent graph, Already running, then the three held ways
-      // (newExperimentButton.everyWay.test.jsx).
+      // Prompt, Agent graph, Already running, Agent harness, then the Voice
+      // agent and Your code (newExperimentButton.everyWay.test.jsx).
       expect(screen.getAllByRole("menuitem")).toHaveLength(6);
       const running = screen.getByTestId("new-experiment-kind-running");
       expect(

@@ -50,6 +50,15 @@ MenuHeader.propTypes = {
   showColumnMenu: PropTypes.func,
 };
 
+function StatefulDetail({ data, belowGrid }) {
+  const [first] = useState(data?.name);
+  return <div>{`${belowGrid ? "under the grid" : "in a row"}: ${first}`}</div>;
+}
+StatefulDetail.propTypes = {
+  data: PropTypes.object,
+  belowGrid: PropTypes.bool,
+};
+
 // Like the app's panels, it follows the grid through grid events.
 function CountPanel({ api, label }) {
   const [count, setCount] = useState(() => api.getDisplayedRowCount());
@@ -254,6 +263,64 @@ describe("AgGridReact without an AG Grid licence key", () => {
     expect(gridMessages(warnSpy)).toEqual([]);
   });
 
+  // The dataset and test run grids title their selection column with a blank
+  // header of their own.
+  it("keeps the select-all checkbox beside a selection header the grid brings", async () => {
+    const ref = createRef();
+    const OwnHeader = () => <span>own header</span>;
+    render(
+      <div style={{ height: 400, width: 600 }}>
+        <AgGridReact
+          ref={ref}
+          rowModelType="serverSide"
+          serverSideDatasource={serverSideDatasource()}
+          getRowId={({ data }) => String(data.id)}
+          rowSelection={{ mode: "multiRow" }}
+          selectionColumnDef={{ pinned: "left", headerComponent: OwnHeader }}
+          columnDefs={[{ field: "name" }]}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(screen.getByText("gamma")).toBeTruthy());
+    const header = document.querySelector(
+      '.ag-header-cell[col-id="ag-Grid-SelectionColumn"]',
+    );
+    expect(header.textContent).toBe("own header");
+    fireEvent.click(header.querySelector('input[type="checkbox"]'));
+    await waitFor(() =>
+      expect(ref.current.api.getServerSideSelectionState()).toEqual({
+        selectAll: true,
+        toggledNodes: [],
+      }),
+    );
+    expect(ref.current.api.getSelectedNodes()).toHaveLength(3);
+    expect(gridMessages(errorSpy)).toEqual([]);
+    expect(gridMessages(warnSpy)).toEqual([]);
+  });
+
+  it("leaves the header without a checkbox when the grid turns it off", async () => {
+    render(
+      <div style={{ height: 400, width: 600 }}>
+        <AgGridReact
+          rowModelType="serverSide"
+          serverSideDatasource={serverSideDatasource()}
+          getRowId={({ data }) => String(data.id)}
+          rowSelection={{ mode: "multiRow", headerCheckbox: false }}
+          selectionColumnDef={{
+            headerComponent: () => <span>own header</span>,
+          }}
+          columnDefs={[{ field: "name" }]}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(screen.getByText("gamma")).toBeTruthy());
+    const header = document.querySelector(
+      '.ag-header-cell[col-id="ag-Grid-SelectionColumn"]',
+    );
+    expect(header.textContent).toBe("own header");
+    expect(header.querySelector("input")).toBeNull();
+  });
+
   it("keeps a column's menu when its definitions are read back and set again", async () => {
     const ref = createRef();
     const renameColumn = vi.fn();
@@ -284,6 +351,45 @@ describe("AgGridReact without an AG Grid licence key", () => {
       await screen.findByRole("menuitem", { name: "Edit Column Name" }),
     );
     expect(renameColumn).toHaveBeenCalledTimes(1);
+    expect(gridMessages(errorSpy)).toEqual([]);
+    expect(gridMessages(warnSpy)).toEqual([]);
+  });
+
+  // Sessions: its own header with a menu button, `filter: false` and no menu
+  // items on any column.
+  it("gives a column without menu items of its own the default menu", async () => {
+    const ref = createRef();
+    render(
+      <div style={{ height: 400, width: 600 }}>
+        <AgGridReact
+          ref={ref}
+          rowData={[{ name: "one", note: "x" }]}
+          defaultColDef={{ filter: false }}
+          columnDefs={[
+            { field: "name", headerComponent: MenuHeader },
+            { field: "note", headerComponent: MenuHeader, sortable: false },
+          ]}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(screen.getByText("one")).toBeTruthy());
+
+    fireEvent.click(screen.getByRole("button", { name: "menu Name" }));
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "Sort Ascending" }),
+    );
+    expect(
+      ref.current.api.getColumnState().find((c) => c.colId === "name").sort,
+    ).toBe("asc");
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    // Enterprise leaves the sort items out where sorting is off.
+    fireEvent.click(screen.getByRole("button", { name: "menu Note" }));
+    expect(
+      await screen.findByRole("menuitem", { name: "Reset Columns" }),
+    ).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Pin Left" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: /^Sort/ })).toBeNull();
     expect(gridMessages(errorSpy)).toEqual([]);
     expect(gridMessages(warnSpy)).toEqual([]);
   });
@@ -339,6 +445,30 @@ describe("AgGridReact without an AG Grid licence key", () => {
     );
     expect(gridMessages(errorSpy)).toEqual([]);
     expect(gridMessages(warnSpy)).toEqual([]);
+  });
+
+  // The role choice in the Members detail keeps its first value.
+  it("starts a fresh detail, told it is under the grid, for each master row", async () => {
+    render(
+      <div style={{ height: 400, width: 600 }}>
+        <AgGridReact
+          rowModelType="serverSide"
+          serverSideDatasource={serverSideDatasource()}
+          getRowId={({ data }) => String(data.id)}
+          masterDetail
+          detailCellRenderer={StatefulDetail}
+          columnDefs={[{ field: "name", cellRenderer: "agGroupCellRenderer" }]}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(screen.getByText("alpha")).toBeTruthy());
+    fireEvent.click(screen.getAllByRole("button", { name: "Show details" })[0]);
+    expect(await screen.findByText("under the grid: alpha")).toBeTruthy();
+
+    // alpha's button now reads "Hide details", so the first one left is beta's.
+    fireEvent.click(screen.getAllByRole("button", { name: "Show details" })[0]);
+    expect(await screen.findByText("under the grid: beta")).toBeTruthy();
+    expect(screen.queryByText("under the grid: alpha")).toBeNull();
   });
 
   it("changes a server-side grid's row height and collapses its detail through the grid API", async () => {

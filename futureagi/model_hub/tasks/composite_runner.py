@@ -288,7 +288,8 @@ class CompositeEvaluationRunner:
             replace_column_id=replace_column_id,
             column_id=active_column_id,
             run_prompt_column=False,
-            # "output" and "prompt_chain" resolve on this run's own column.
+            # An experiment maps "output" (the answer of the variant it scores)
+            # and "prompt_chain": both resolve on this run's own column.
             runner=self,
             eval_template_name=self.template.name,
         )
@@ -666,6 +667,7 @@ class CompositeEvaluationRunner:
             self.jury_run = begin_run(self, rows)
             self.usage_scope = scheduled_activity()
 
+            # Stopped or deleted on the way: no more rows are sent or charged.
             for row in rows:
                 if self._is_stopped():
                     self._finish_stopped_run()
@@ -684,6 +686,7 @@ class CompositeEvaluationRunner:
                 column.status = StatusType.COMPLETED.value
                 column.save(update_fields=["status"])
 
+            # Only a run still going completes: a Stop that came last stays.
             updated = UserEvalMetric.objects.filter(
                 id=self.user_eval_metric_id, status=StatusType.RUNNING.value
             ).update(status=StatusType.COMPLETED.value)

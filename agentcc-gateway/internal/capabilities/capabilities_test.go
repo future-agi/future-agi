@@ -312,7 +312,8 @@ func TestAudienceGates(t *testing.T) {
 		want     string
 	}{
 		{admin, EndpointBatch, StatusSupported},
-		{global, EndpointBatch, StatusUnsupported},    // admin-token route
+		{global, EndpointBatch, StatusSupported},
+		{org, EndpointBatch, StatusSupported},
 		{admin, EndpointScheduled, StatusUnsupported}, // routing.scheduled off
 		{global, EndpointScheduled, StatusSupported},
 		{org, EndpointScheduled, StatusUnsupported}, // refused to org-only keys

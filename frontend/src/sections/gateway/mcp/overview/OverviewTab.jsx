@@ -41,7 +41,12 @@ import {
   serverToolCount,
   toolCountsByServer,
 } from "../servers/catalog";
-import { plural, serverHealth, urlHost } from "../utils";
+import {
+  getMCPServerToolCount,
+  plural,
+  serverHealth,
+  urlHost,
+} from "../utils";
 import { GATEWAY_MONO } from "../../utils/fonts";
 import { PageLink } from "../../components/frame";
 
@@ -171,11 +176,9 @@ export default function OverviewTab({ gatewayId }) {
     meta: { errorHandled: true },
   });
   const toolCounts = useMemo(
-    () => (statusError ? null : toolCountsByServer(tools)),
-    [statusError, tools],
+    () => (statusError || toolsError ? null : toolCountsByServer(tools)),
+    [statusError, toolsError, tools],
   );
-  // A list that was never read (the browser is offline) is no count of 0.
-  const toolsUnknown = statusError || toolsError || !Array.isArray(tools);
   // One page of the last day's calls: a full page is a floor ("100+").
   const since = useMemo(() => new Date(Date.now() - DAY_MS).toISOString(), []);
   const callsQuery = useMCPToolCalls(
@@ -187,17 +190,32 @@ export default function OverviewTab({ gatewayId }) {
     isLoading: callsLoading,
     isError: callsError,
   } = callsQuery;
+  const configUnavailable = configError && !config;
   const mcp = config?.mcp || {};
   const configured =
     mcp.servers && typeof mcp.servers === "object" ? mcp.servers : {};
   const serverIds = Object.keys(configured).sort();
   const health = useMemo(() => serversById(status), [status]);
   const serverCount = countServers(serverIds, configured, health);
+  // The gateway's row of a server each person signs in to has no tool count
+  // (gateway_admin/mcp.py): its tools are not known, which is not 0.
+  const perPerson = (id) => {
+    const row = health.get(id);
+    return Boolean(row?.server_id) && getMCPServerToolCount(row) === null;
+  };
+  const toolCountOf = (id) =>
+    perPerson(id) ? null : serverToolCount(health.get(id), toolCounts, id);
   // The total adds up what the servers' own lines show.
-  const lineCounts = serverIds
-    .map((id) => serverToolCount(health.get(id), toolCounts, id))
-    .filter(Boolean);
+  const lineCounts = serverIds.map(toolCountOf).filter(Boolean);
   const toolTotal = lineCounts.reduce((sum, count) => sum + count, 0);
+  // A server that neither its row nor the tool list counts (the list failed, or
+  // was never read: the browser is offline) leaves the total unknown.
+  const toolsUnread =
+    statusError ||
+    configUnavailable ||
+    serverIds.some((id) => !perPerson(id) && toolCountOf(id) === null);
+  // A total of 0 beside a server each person signs in to says nothing.
+  const toolsPerPerson = toolTotal === 0 && serverIds.some(perPerson);
   const virtualSlugs = virtualServers
     ? Object.keys(mcp.virtual_servers || {}).sort()
     : [];
@@ -207,7 +225,6 @@ export default function OverviewTab({ gatewayId }) {
   const failed = calls.filter((call) => call.outcome !== "success").length;
   const empty =
     Boolean(config) && !configLoading && !configError && serverIds.length === 0;
-  const configUnavailable = configError && !config;
   const serversValue = configUnavailable
     ? "Unavailable"
     : statusError
@@ -297,10 +314,11 @@ export default function OverviewTab({ gatewayId }) {
             kpi({
               label: "Tools",
               value:
-                toolsUnknown || configUnavailable ? COUNT_UNKNOWN : toolTotal,
-              hint:
-                toolsUnknown || configUnavailable
-                  ? "Refresh needed"
+                toolsUnread || toolsPerPerson ? COUNT_UNKNOWN : toolTotal,
+              hint: toolsUnread
+                ? "Refresh needed"
+                : toolsPerPerson
+                  ? "Each person signs in"
                   : `from ${plural(lineCounts.length, "server")}`,
               loading: configLoading || statusLoading || toolsLoading,
             }),
@@ -368,7 +386,7 @@ export default function OverviewTab({ gatewayId }) {
             )}
             {serverIds.map((id) => {
               const row = health.get(id);
-              const toolCount = serverToolCount(row, toolCounts, id);
+              const toolCount = toolCountOf(id);
               const verdict = serverHealth(row, configured[id], {
                 statusRead: !statusError,
               });

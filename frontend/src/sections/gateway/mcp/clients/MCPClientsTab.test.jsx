@@ -129,8 +129,19 @@ describe("MCP client grants", () => {
   });
 
   it("keeps the confirmation open on refusal, without a success message", async () => {
+    const reason =
+      "You must be an active member of the selected organization to manage MCP client connections.";
+    // The server's error body as src/utils/axios rejects with it.
     axios.delete.mockRejectedValue({
-      response: { status: 403, data: { result: "Membership required." } },
+      status: false,
+      type: "permission_error",
+      code: "permission_denied",
+      detail: reason,
+      message: reason,
+      error: reason,
+      result: reason,
+      statusCode: 403,
+      transportCode: "ERR_BAD_REQUEST",
     });
     mount();
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
@@ -139,7 +150,7 @@ describe("MCP client grants", () => {
         name: "Revoke access",
       }),
     );
-    await screen.findByText("Membership required.");
+    await screen.findByText(reason);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByText(/Access revoked/)).not.toBeInTheDocument();
   });

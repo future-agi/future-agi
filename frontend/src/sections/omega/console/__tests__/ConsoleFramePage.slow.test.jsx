@@ -27,6 +27,9 @@ import { MINT_BACKOFF_MS } from "../use-console-key";
 vi.mock("../console-chrome-link", () => ({
   useConsoleChrome: () => ({ frameShown: false, setFrameShown: () => {} }),
 }));
+vi.mock("../useConsoleSignInExpired", () => ({
+  useConsoleSignInExpired: () => ({ expired: false }),
+}));
 vi.mock("src/contexts/OrganizationContext", () => ({
   useOrganization: () => ({ orgLevel: null, currentOrganizationRole: null }),
 }));

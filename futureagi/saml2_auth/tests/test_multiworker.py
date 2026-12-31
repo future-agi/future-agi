@@ -23,10 +23,12 @@ import requests
 from django.conf import settings
 from django.db import close_old_connections, connection, transaction
 
+from accounts.middleware.refresh_cookie import TOKEN_TRANSPORT_HEADER
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from saml2_auth.models import SamlLoginAttempt, SAMLMetadataModel
+from saml2_auth.oauth_state import TOKEN_TRANSPORT_CODE
 from saml2_auth.tests.saml_fixtures import signed_response
 
 pytestmark = [
@@ -34,6 +36,9 @@ pytestmark = [
     pytest.mark.integration,
     pytest.mark.multiworker,
 ]
+
+# What the current sign-in page sends when it starts a sign-in.
+CODE_PAGE_HEADERS = {TOKEN_TRANSPORT_HEADER: TOKEN_TRANSPORT_CODE}
 
 
 @dataclass(frozen=True)
@@ -78,7 +83,10 @@ def _post_to_other_worker(
 
     session = requests.Session()
     initiated = session.get(
-        f"{urls[0]}/saml2_auth/idp-login/", params={"email": email}, timeout=15
+        f"{urls[0]}/saml2_auth/idp-login/",
+        params={"email": email},
+        headers=CODE_PAGE_HEADERS,
+        timeout=15,
     )
     assert initiated.status_code == 200, initiated.text
     relay_key, request_id = _request_id(initiated.json()["result"]["url"])
@@ -222,6 +230,7 @@ def test_concurrent_duplicate_post_single_issuance(saml_tenants, idp_a, idp_keyp
     initiated = session.get(
         f"{urls[0]}/saml2_auth/idp-login/",
         params={"email": saml_tenants.a2.email},
+        headers=CODE_PAGE_HEADERS,
         timeout=15,
     )
     relay_key, request_id = _request_id(initiated.json()["result"]["url"])

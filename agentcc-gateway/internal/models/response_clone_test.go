@@ -108,11 +108,11 @@ var encodedPieces = []string{
 	`"`, `\`, `\q`, `\u`, `\u12`, `\u123`, `\u12g4`, `\u@123`, `\U0041`, "{", "é\\",
 }
 
-func checkCloneText(t *testing.T, content []byte) (asItIs bool) {
+func checkEncodedText(t *testing.T, content []byte) (asItIs bool) {
 	t.Helper()
 	before := bytes.Clone(content)
 	want, wantErr := json.Marshal(json.RawMessage(content))
-	got, err := cloneText(content)
+	got, err := encodedText(content)
 	if (err == nil) != (wantErr == nil) || !bytes.Equal(got, want) {
 		t.Fatalf("the copy of %q is %q, error %v; JSON gives %q, error %v", content, got, err, want, wantErr)
 	}
@@ -122,20 +122,23 @@ func checkCloneText(t *testing.T, content []byte) (asItIs bool) {
 	if asItIs = isEncodedText(content); asItIs != (wantErr == nil && len(before) > 0 && before[0] == '"' && bytes.Equal(want, before)) {
 		t.Fatalf("%q is copied as it is: %v; JSON gives %q, error %v", content, asItIs, want, wantErr)
 	}
+	if asItIs && (&got[0] != &content[0] || cap(got) != len(got)) {
+		t.Fatalf("%q is copied, or has room for %d bytes more", content, cap(got)-len(got))
+	}
 	return asItIs
 }
 
 // A text is copied as it is when JSON would not change it, and only then.
-func TestCloneTextIsTheOneThatJSONGives(t *testing.T) {
+func TestEncodedTextIsTheOneThatJSONGives(t *testing.T) {
 	r := rand.New(rand.NewPCG(5, 6))
 	asItIs := 0
 	for _, content := range cloneContents {
-		checkCloneText(t, []byte(content))
+		checkEncodedText(t, []byte(content))
 	}
 	for _, first := range encodedPieces {
 		for _, second := range encodedPieces {
-			checkCloneText(t, []byte(`"`+first+second+`"`))
-			checkCloneText(t, []byte(`"`+first+second))
+			checkEncodedText(t, []byte(`"`+first+second+`"`))
+			checkEncodedText(t, []byte(`"`+first+second))
 		}
 	}
 	for range 60000 {
@@ -143,7 +146,7 @@ func TestCloneTextIsTheOneThatJSONGives(t *testing.T) {
 		for range r.IntN(6) {
 			text = append(text, encodedPieces[r.IntN(len(encodedPieces))]...)
 		}
-		if checkCloneText(t, append(text, []string{`"`, `"`, `"`, "", `" `, `""`}[r.IntN(6)]...)) {
+		if checkEncodedText(t, append(text, []string{`"`, `"`, `"`, "", `" `, `""`}[r.IntN(6)]...)) {
 			asItIs++
 		}
 	}
@@ -152,13 +155,13 @@ func TestCloneTextIsTheOneThatJSONGives(t *testing.T) {
 	}
 }
 
-func FuzzCloneText(f *testing.F) {
+func FuzzEncodedText(f *testing.F) {
 	for _, piece := range encodedPieces {
 		f.Add([]byte(`"` + piece + `"`))
 	}
 	f.Fuzz(func(t *testing.T, content []byte) {
-		checkCloneText(t, content)
-		checkCloneText(t, append(append([]byte(`"`), content...), '"'))
+		checkEncodedText(t, content)
+		checkEncodedText(t, append(append([]byte(`"`), content...), '"'))
 	})
 }
 
@@ -186,7 +189,8 @@ func TestCloneOfADeepAnswerFailsWhereJSONFails(t *testing.T) {
 }
 
 // Every field of an answer, of a choice and of a message is in the copy as JSON gives it,
-// and in memory of its own, also a field that is new.
+// and in memory of its own, also a field that is new. Only a content that is one text is
+// the same.
 func TestCloneOfAnAnswerCopiesEveryField(t *testing.T) {
 	text := Choice{Message: Message{Role: "assistant", Content: json.RawMessage(`"text"`)}, MessageTexts: []string{"te", "xt"}}
 	answers := map[string]*ChatCompletionResponse{"every field": {}}
@@ -227,7 +231,7 @@ func TestCloneOfAnAnswerCopiesEveryField(t *testing.T) {
 		memory(reflect.ValueOf(resp), original, "answer")
 		memory(reflect.ValueOf(got), copied, "answer")
 		for address, path := range copied {
-			if other, shared := original[address]; shared {
+			if other, shared := original[address]; shared && (path != other || !strings.HasSuffix(path, ".Message.Content")) {
 				t.Errorf("%s: %s of the copy is %s of the answer", name, path, other)
 			}
 		}
@@ -273,8 +277,8 @@ var answerLines = map[string]string{
 	"not ascii": "日本語の答え、naïve café “quoted” — ",
 }
 
-// The text of an answer is written once for a copy, also when it has escapes.
-func TestCloneOfALongAnswerWritesItsTextOnce(t *testing.T) {
+// The text of an answer is not written again for a copy, also when it has escapes.
+func TestCloneOfALongAnswerDoesNotWriteItsText(t *testing.T) {
 	for name, line := range answerLines {
 		resp := answerOf(line, 1<<20)
 		if !isEncodedText(resp.Choices[0].Message.Content) {
@@ -286,8 +290,8 @@ func TestCloneOfALongAnswerWritesItsTextOnce(t *testing.T) {
 			}
 		})
 		t.Logf("%s: %.1f bytes for each byte of the text", name, got)
-		if got > 1.5 {
-			t.Errorf("%s: the copy takes %.1f bytes for each byte of the text, want 1.5 at most", name, got)
+		if got > 0.1 {
+			t.Errorf("%s: the copy takes %.1f bytes for each byte of the text, want none", name, got)
 		}
 	}
 }

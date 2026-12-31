@@ -163,6 +163,7 @@ export const useAlertSheetView = () => {
           windowEnd,
           monitorFilters: details.filters,
           metricType: details.metric_type,
+          metric: details.metric,
         }),
       );
     },

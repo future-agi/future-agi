@@ -557,6 +557,11 @@ const mintError = (code, status, state = "unavailable", extra = {}) =>
 
 it.each([
   ["signed-out", mintError("session_ended", 401, "signed-out"), null],
+  [
+    "reauth-required",
+    mintError("omega_reauthentication_required", 401, "reauth"),
+    null,
+  ],
   ["session-unavailable", mintError("session_exchange_unavailable", 503), null],
   ["network", mintError("session_exchange_unavailable", null), null],
   [
@@ -609,6 +614,33 @@ it.each([
     );
   },
 );
+
+it("BS-RESOLVER-FROZEN discards an earlier real 503 when the next key needs a recent sign-in check", async () => {
+  const { api, fetchImpl } = setup(
+    async () =>
+      json(
+        503,
+        { code: "verification_unavailable", message: UPGRADE_ALIAS },
+        { "retry-after": "0" },
+      ),
+    {
+      mintAssertion: vi
+        .fn()
+        .mockImplementationOnce(mint)
+        .mockRejectedValueOnce(
+          mintError("omega_reauthentication_required", 401, "reauth"),
+        ),
+    },
+  );
+  const error = await rejection(api.list());
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(error.sandboxesFacts).toStrictEqual(
+    facts("list", null, {
+      origin: "session",
+      failure: failure("reauth-required"),
+    }),
+  );
+});
 
 it("BS-RESOLVER-FROZEN discards an earlier real 503 when remint fails with the same status", async () => {
   const mintAssertion = vi

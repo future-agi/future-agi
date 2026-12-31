@@ -47,6 +47,7 @@ from model_hub.serializers.develop_dataset_contracts import (
     DatasetCreationProgressResponseSerializer,
     LocalFileDatasetCreateStartedResponseSerializer,
 )
+from model_hub.services.dataset_job_writes import save_from_job
 from model_hub.services.file_media_dispatch import (
     MEDIA_FAILURE_MESSAGE,
     dispatch_import_media,
@@ -535,10 +536,24 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
         # Update dataset metadata to show processing started; if table publication
         # already completed, only resume pending media dispatch without re-importing.
         with transaction.atomic():
-            dataset = Dataset.no_workspace_objects.select_for_update(of=("self",)).get(
-                id=dataset_id
+            dataset = (
+                Dataset.no_workspace_objects.select_for_update(
+                    of=("self",), no_key=True
+                )
+                .filter(id=dataset_id)
+                .first()
             )
-            dataset_config = dict(dataset.dataset_config or {})
+            if dataset is None:
+                logger.info(
+                    "Dataset was deleted; its file is not imported",
+                    dataset_id=str(dataset_id),
+                )
+                return
+            dataset_config = (
+                dict(dataset.dataset_config)
+                if isinstance(dataset.dataset_config, dict)
+                else {}
+            )
             if dataset_config.get("file_processing_status") == "completed":
                 _resume_import_media_dispatch(dataset)
                 return
@@ -551,7 +566,7 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 }
             )
             dataset.dataset_config = dataset_config
-            dataset.save(update_fields=["dataset_config"])
+            dataset.save(update_fields=["dataset_config", "updated_at"])
 
         # Download file from Minio to temporary location
         temp_file_path = download_file_from_minio(
@@ -582,15 +597,9 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
 
             data.columns = data.columns.str.strip()
 
-            # Convert empty or whitespace-only strings to None (pandas will convert to NaN)
-            # while preserving legitimate leading/trailing whitespace in non-empty cells
-            # so persisted text values match the upload preview parser.
+            # Strip whitespace, as "Add rows" from a file and the Hugging Face import do,
+            # and convert empty strings to None (pandas will convert to NaN)
             def process_value(x):
-                if isinstance(x, str):
-                    return None if x.strip() == "" else x
-                return x
-
-            def strip_value(x):
                 if isinstance(x, str):
                     stripped = x.strip()
                     return None if stripped == "" else stripped
@@ -610,10 +619,7 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             # Prepare columns
             for column_name in data.columns:
                 column_id = uuid.uuid4()
-                stripped_column = data[column_name].map(strip_value)
-                data_type = determine_data_type(stripped_column)
-                if data_type != DataTypeChoices.TEXT.value:
-                    data[column_name] = stripped_column
+                data_type = determine_data_type(data[column_name])
                 status = StatusType.RUNNING.value
                 if data_type in [
                     DataTypeChoices.IMAGE.value,
@@ -649,21 +655,24 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 Column.objects.bulk_create(columns_to_create)
                 Row.objects.bulk_create(rows_to_create)
 
-                # Update dataset configuration
-                dataset.column_order = column_order
-                dataset.column_config = column_config
-                dataset.save()
-
-            # Update progress
-            dataset_config.update(
-                {
-                    "file_processing_status": "creating_cells",
-                    "total_rows": len(data),
-                    "total_columns": len(data.columns),
-                }
-            )
-            dataset.dataset_config = dataset_config
-            dataset.save()
+                # Update dataset configuration and progress
+                saved = save_from_job(
+                    dataset_id,
+                    {
+                        "file_processing_status": "creating_cells",
+                        "total_rows": len(data),
+                        "total_columns": len(data.columns),
+                    },
+                    column_order=column_order,
+                    column_config=column_config,
+                )
+                if saved is None:
+                    logger.info(
+                        "Dataset was deleted; its import stops",
+                        dataset_id=str(dataset_id),
+                    )
+                    transaction.set_rollback(True)
+                    return
 
             # Process cells in bulk
             completed_cols, error_cols = handle_columns_bulk(
@@ -693,10 +702,24 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
             # Commit completed publication and media handoff intent atomically;
             # schedule media dispatch outside the transaction via on_commit.
             with transaction.atomic():
-                dataset = Dataset.no_workspace_objects.select_for_update(
-                    of=("self",)
-                ).get(id=dataset_id)
-                dataset_config = dict(dataset.dataset_config or {})
+                dataset = (
+                    Dataset.no_workspace_objects.select_for_update(
+                        of=("self",), no_key=True
+                    )
+                    .filter(id=dataset_id)
+                    .first()
+                )
+                if dataset is None:
+                    logger.info(
+                        "Dataset was deleted; its import stops",
+                        dataset_id=str(dataset_id),
+                    )
+                    return
+                dataset_config = (
+                    dict(dataset.dataset_config)
+                    if isinstance(dataset.dataset_config, dict)
+                    else {}
+                )
                 dataset_config.update(
                     {
                         "file_processing_status": "completed",
@@ -715,7 +738,7 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
                 if has_media_cells:
                     dataset_config["file_media_dispatch_status"] = "pending"
                 dataset.dataset_config = dataset_config
-                dataset.save(update_fields=["dataset_config"])
+                dataset.save(update_fields=["dataset_config", "updated_at"])
                 _resume_import_media_dispatch(dataset)
 
             logger.info(f"Successfully completed processing for dataset {dataset_id}")
@@ -736,20 +759,29 @@ def process_dataset_from_file(dataset_id, file_url, original_filename):
         # a post-commit media dispatch failure leaves publication intact.
         try:
             with transaction.atomic():
-                dataset = Dataset.no_workspace_objects.select_for_update(
-                    of=("self",)
-                ).get(id=dataset_id)
-                dataset_config = dict(dataset.dataset_config or {})
-                if dataset_config.get("file_processing_status") != "completed":
-                    dataset_config.update(
-                        {
-                            "file_processing_status": "failed",
-                            "file_processing_error": str(e),
-                            "file_processing_failed_at": pd.Timestamp.now().isoformat(),
-                        }
+                dataset = (
+                    Dataset.no_workspace_objects.select_for_update(
+                        of=("self",), no_key=True
                     )
-                    dataset.dataset_config = dataset_config
-                    dataset.save(update_fields=["dataset_config"])
+                    .filter(id=dataset_id)
+                    .first()
+                )
+                if dataset is not None:
+                    dataset_config = (
+                        dict(dataset.dataset_config)
+                        if isinstance(dataset.dataset_config, dict)
+                        else {}
+                    )
+                    if dataset_config.get("file_processing_status") != "completed":
+                        dataset_config.update(
+                            {
+                                "file_processing_status": "failed",
+                                "file_processing_error": str(e),
+                                "file_processing_failed_at": pd.Timestamp.now().isoformat(),
+                            }
+                        )
+                        dataset.dataset_config = dataset_config
+                        dataset.save(update_fields=["dataset_config", "updated_at"])
         except Exception as save_error:
             logger.exception(f"Error updating dataset status: {str(save_error)}")
 

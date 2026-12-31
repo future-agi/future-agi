@@ -13,6 +13,7 @@ import {
   setLaunchOverrideForTest,
   surfaceShownIn,
 } from "src/launch/launchSwitch";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import SummaryEvaluators from "../SummaryEvaluators";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -48,14 +49,16 @@ const state = (claimed) => ({
 });
 const response = (result) => ({ data: { result } });
 
-function mount() {
+function mount(role) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   clients.push(client);
   render(
     <QueryClientProvider client={client}>
-      <SummaryEvaluators experimentId="experiment" runIds={["run"]} />
+      <AuthContext.Provider value={{ authenticated: true, role }}>
+        <SummaryEvaluators experimentId="experiment" runIds={["run"]} />
+      </AuthContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -74,6 +77,62 @@ afterEach(() => {
 });
 
 describe("Summary evaluators", () => {
+  // Both writes ask for workspace write access (_write_access in
+  // model_hub/views/experiment_summary.py); the scores are read by everyone.
+  describe("by role", () => {
+    const REASON =
+      "Viewers can't add or run summary evaluators. Ask a workspace admin for Member access.";
+    beforeEach(() => {
+      http.get.mockImplementation((url) =>
+        Promise.resolve(
+          response(
+            url.endsWith("summary-evaluators/")
+              ? {
+                  bindings: [
+                    { id: "binding", name: "Accuracy", version_number: 2 },
+                  ],
+                }
+              : { scores: [] },
+          ),
+        ),
+      );
+    });
+
+    it.each(["workspace_viewer", "Viewer"])(
+      "keeps adding and running one off for %s",
+      async (role) => {
+        mount(role);
+        expect(
+          await screen.findByRole("button", { name: "Evaluate" }),
+        ).toBeDisabled();
+        expect(
+          screen.getByRole("button", { name: "Add summary evaluator" }),
+        ).toBeDisabled();
+        expect(screen.getAllByLabelText(REASON)).toHaveLength(2);
+        expect(
+          screen.getByRole("button", { name: "Refresh scores" }),
+        ).toBeEnabled();
+      },
+    );
+
+    it.each(["workspace_member", "Member", undefined])(
+      "lets %s add and run one",
+      async (role) => {
+        http.post.mockResolvedValue(response({ status: "pending" }));
+        mount(role);
+        fireEvent.click(
+          await screen.findByRole("button", { name: "Evaluate" }),
+        );
+        await waitFor(() => expect(http.post).toHaveBeenCalledTimes(1));
+        fireEvent.click(
+          screen.getByRole("button", { name: "Add summary evaluator" }),
+        );
+        expect(screen.getByLabelText(/Summary name/)).toBeInTheDocument();
+        expect(screen.queryByLabelText(REASON)).not.toBeInTheDocument();
+      },
+    );
+  });
+
   it.each([false, true])(
     "shows a scope line without a claim with experiment pages=%s",
     async (experimentsBasic) => {

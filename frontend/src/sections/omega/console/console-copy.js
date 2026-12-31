@@ -1,6 +1,11 @@
 // The words the Console frame shows while it is not usable. They are passed to
 // EmbeddedSurface's `copy` prop, so the gate panel itself stays the shared one.
 import { DIAGNOSIS } from "src/sections/omega/embed";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 
 import { DEFAULT_CONSOLE_SRC, consoleAddress } from "./console-config";
 import { MINT_STATE } from "./session-assertion";
@@ -130,6 +135,8 @@ const TOO_SLOW_COPY = {
   body: "Your connection may be slow, or part of the Console didn't arrive. Try again.",
 };
 
+const OPENING_CONSOLE = "Opening Omega Console…";
+
 // The opening panel once it takes long: nothing is wrong yet.
 const SLOW_COPY = {
   note: "This is taking longer than usual.",
@@ -154,11 +161,47 @@ export function consoleGateCopy(
   { src = DEFAULT_CONSOLE_SRC, admin = false } = {},
 ) {
   return {
-    connecting: "Opening Omega Console…",
+    connecting: OPENING_CONSOLE,
     slow: SLOW_COPY,
     needsKey: MINT_FAILURE_COPY[mintFailure] || NEEDS_KEY_COPY,
     refused: REFUSED_COPY,
     diagnosis: diagnosisCopy(consoleAddress(src), admin === true),
+  };
+}
+
+// The words shown on the gate panel while a sign-in proxy session for this
+// site has expired. Built strictly from the shared sign-in constants so every
+// Omega surface uses the same wording.
+export const CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID =
+  "omega-console-sign-in-expired-reload";
+
+const SIGN_IN_EXPIRED_PANEL = Object.freeze({
+  title: SIGN_IN_EXPIRED_TITLE,
+  body: SIGN_IN_EXPIRED_DESCRIPTION,
+});
+
+/**
+ * Gate panel copy while a sign-in proxy session has expired: replaces every
+ * gate message (including browser causes) and button with the shared sign-in
+ * wording and a reload action, keeps the opening spinner label, and omits
+ * `slow` so the waiting note stays in place.
+ *
+ * @param {{ onReload?: () => void }} [options]
+ */
+export function consoleExpiredSignInCopy({ onReload } = {}) {
+  const reloadAction = {
+    label: SIGN_IN_EXPIRED_ACTION,
+    onClick: onReload,
+    testId: CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID,
+  };
+  return {
+    connecting: OPENING_CONSOLE,
+    checking: OPENING_CONSOLE,
+    waitingNote: SIGN_IN_EXPIRED_TITLE,
+    needsKey: SIGN_IN_EXPIRED_PANEL,
+    refused: SIGN_IN_EXPIRED_PANEL,
+    diagnosis: () => SIGN_IN_EXPIRED_PANEL,
+    action: () => reloadAction,
   };
 }
 

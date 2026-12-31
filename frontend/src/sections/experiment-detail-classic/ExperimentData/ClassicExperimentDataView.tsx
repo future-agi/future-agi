@@ -56,10 +56,13 @@ import { ExperimentDataDefaultColDef, getEachColumnDef } from "./tableConfig";
 import CustomExperimentGroupHeader from "./CustomExperimentGroupHeader";
 import ExperimentDetailDrawer from "./ExperimentDetailDrawer";
 import ExperimentStatusBar from "./ExperimentStatusBar";
-import { toExcelLetters, shouldShowDiffModeButton } from "./Common";
+import {
+  runLetterIndexes,
+  shouldShowDiffModeButton,
+  toExcelLetters,
+} from "./Common";
 import { isReasonColumn } from "./experimentRowModel";
 import RenderCellRunningOptions from "./RenderCellRunningOptions";
-import { useRerunColumnInExperimentStoreShallow } from "./states";
 import {
   createExperimentRowsActionBudget,
   readExperimentColumnConfig,
@@ -93,6 +96,8 @@ interface RawColumnConfig {
   isAgent?: boolean;
   isFinal?: boolean;
   source_id?: string;
+  /** The run the column belongs to (the dataset's id on its own columns). */
+  dataset_id?: string;
   average_score?: number | null;
   averageScore?: number | null;
   group?: ColumnGroupInfo;
@@ -451,6 +456,7 @@ function ClassicExperimentDataViewInner() {
         columnMap.push(...singleNonBaseColumns);
       }
 
+      const runIndexes = runLetterIndexes(groupedColumns);
       const columnWithHeadAndIndex = columnMap.map((col) => {
         if (isGroupDef(col) && col.children.length > 0) {
           let letterIndex = 0;
@@ -466,12 +472,16 @@ function ClassicExperimentDataViewInner() {
               isReasonCol ||
               isBaseEvalColumn ||
               (colOrigin === "Evaluation" && col.children.length === 1);
-            const letter = skipLetter ? "" : toExcelLetters(letterIndex++);
+            const runIndex =
+              runIndexes.get(child?.col?.dataset_id) ?? letterIndex;
+            const letter = skipLetter ? "" : toExcelLetters(runIndex);
+            if (!skipLetter) letterIndex += 1;
 
             child.headerComponentParams = {
               ...child.headerComponentParams,
               head: letter,
-              index: letterIndex,
+              // The badge's color goes with its letter (1 = A).
+              index: skipLetter ? 0 : runIndex + 1,
             };
           }
         }
@@ -764,7 +774,7 @@ function ClassicExperimentDataViewInner() {
       if (
         target?.closest(".audio-control-btn") ||
         target?.closest(".wrapper") ||
-        target?.closest(".render-meta")
+        target?.closest(".render-meta-copy")
       ) {
         return;
       }
@@ -902,14 +912,6 @@ function ClassicExperimentDataViewInner() {
       ],
     }),
     [columnAvgs],
-  );
-
-  const selectedSourceId = useRerunColumnInExperimentStoreShallow(
-    (state: { selectedSourceId: string | null }) => state.selectedSourceId,
-  );
-  const setSelectedSourceId = useRerunColumnInExperimentStoreShallow(
-    (state: { setSelectedSourceId: (id: string | null) => void }) =>
-      state.setSelectedSourceId,
   );
 
   return (
@@ -1066,11 +1068,14 @@ function ClassicExperimentDataViewInner() {
       />
       <PdfPreviewDrawer />
       <RenderCellRunningOptions
-        sourceId={selectedSourceId}
-        open={Boolean(selectedSourceId)}
-        gridApiRef={gridApiRef}
-        onClose={() => {
-          setSelectedSourceId(null);
+        columns={columnConfig}
+        detail={experimentData}
+        onStarted={() => {
+          refreshGrid(null, true);
+          // The page's own read: its status, and what else may run now.
+          queryClient.invalidateQueries({
+            queryKey: ["experiment", experimentId],
+          });
         }}
       />
       <EditColumnName

@@ -5,6 +5,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any
 
+from tfc.services.csv_export import is_plain_csv_text
+
 CSV_FORMULA_PREFIXES: tuple[str, ...] = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -30,3 +32,11 @@ def escape_csv_cell(value: Any) -> Any:
     if isinstance(value, str) and value.startswith(CSV_FORMULA_PREFIXES):
         return f"'{value}"
     return value
+
+
+def escape_csv_cell_unless_plain(value: Any) -> Any:
+    """:func:`escape_csv_cell`, with a number, a phone number, an ``@`` name and
+    a ``- `` list item left as they are."""
+    if isinstance(value, str) and is_plain_csv_text(value):
+        return value
+    return escape_csv_cell(value)

@@ -134,7 +134,7 @@ def _reports_per_1k(project) -> float | None:
     sample = insight_views.DEFAULT_SAMPLE
     sizing = insight_views._sizing("sessions", project)
     cost = insights_billing.run_cost(sample, **sizing)
-    credits = insights_billing.credits(cost)
+    credits = insights_billing.credits(cost, project.organization_id)
     return round(credits * 1000 / sample) if credits > 0 else None
 
 
@@ -181,7 +181,8 @@ def pricing(organization, project) -> dict:
             "billed": True,
             "per_1k": {
                 "topics": {
-                    model: billing.price_per_1k(model) for model in READING_MODELS
+                    model: billing.price_per_1k(model, organization.pk)
+                    for model in READING_MODELS
                 },
                 "ask": ask_price,
                 "reports": _reports_per_1k(project),

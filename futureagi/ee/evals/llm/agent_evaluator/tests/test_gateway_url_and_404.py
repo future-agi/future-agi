@@ -93,6 +93,24 @@ def test_falcon_llm_client_normalizes_chat_completions_url(api_url, expected):
     assert client._openai_chat_completions_url() == expected
 
 
+def test_an_operators_own_address_ending_in_openai_takes_v1(monkeypatch):
+    monkeypatch.setenv("FALCON_AI_LLM_URL", "https://proxy.example/openai")
+    monkeypatch.setenv("OPENAI_API_KEY", "server-key")
+    client = FalconLLMClient(provider="openai", model="gpt-4o")
+    assert client._openai_chat_completions_url() == (
+        "https://proxy.example/openai/v1/chat/completions"
+    )
+    # The address used with a saved Gemini key is complete as it is.
+    google = "https://generativelanguage.googleapis.com/v1beta/openai"
+    saved = FalconLLMClient(
+        provider="vertex_ai",
+        api_url=google,
+        api_key="saved-key",
+        require_explicit_credentials=True,
+    )
+    assert saved._openai_chat_completions_url() == f"{google}/chat/completions"
+
+
 @pytest.mark.parametrize(
     ("api_url", "expected"),
     [

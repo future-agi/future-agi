@@ -207,3 +207,25 @@ def test_alert_retry_and_persist_preserve_concurrent_sync_cursor_watermark(
     assert error_connection.sync_cursor[PENDING_ERROR_ALERT_RECIPIENTS_KEY] == [
         second_admin.email
     ]
+
+
+def test_the_connection_page_shows_the_sync_position_without_the_retry_list(
+    error_connection, auth_client
+):
+    position = {"request_logs": {"id": "t1", "created_at": "2026-12-21T00:00:00+00:00"}}
+    stored = {
+        **position,
+        PENDING_ERROR_ALERT_RECIPIENTS_KEY: ["second-admin@futureagi.com"],
+    }
+    IntegrationConnection.no_workspace_objects.filter(id=error_connection.id).update(
+        sync_cursor=stored
+    )
+
+    page = auth_client.get(f"/integrations/connections/{error_connection.id}/")
+
+    assert page.status_code == 200
+    assert page.json()["result"]["sync_cursor"] == position
+    assert "second-admin@futureagi.com" not in page.content.decode()
+    # Reading the page keeps the list for the next retry.
+    error_connection.refresh_from_db()
+    assert error_connection.sync_cursor == stored

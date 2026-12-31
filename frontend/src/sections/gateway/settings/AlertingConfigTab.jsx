@@ -42,6 +42,7 @@ import {
   invalidSecureAlertUrl,
   lacksUrl,
 } from "./valueProblems";
+import { replayBlockProps } from "src/utils/replay-block";
 
 // The API can also return a bare sentinel. Keep it in the draft until the
 // user types a replacement, and never put the sentinel in an editable input.
@@ -252,6 +253,7 @@ const AlertingConfigTab = ({
                       />
                     ) : (
                       <TextField
+                        {...replayBlockProps()}
                         size="small"
                         label="URL"
                         value={ch.url || ""}

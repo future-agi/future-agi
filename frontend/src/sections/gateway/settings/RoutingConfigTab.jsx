@@ -36,7 +36,10 @@ import { useAvailableModels } from "../hooks/useAvailableModels";
 import { storedRoutingOnly } from "./routingNotApplied";
 import { isModelTimeout, lowerTimeoutLimits } from "./modelTimeoutLimits";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
-import { PROVIDER_LOCK_FAILOVER_NOTE } from "../constants/routing";
+import {
+  PROVIDER_LOCK_FAILOVER_NOTE,
+  PROVIDER_RULES_REACH_NOTE,
+} from "../constants/routing";
 import { atFieldSx, fieldRowSx } from "../components/frame/fieldRow";
 import {
   fallbackField,
@@ -247,7 +250,21 @@ const RoutingConfigTab = ({
   const signalWeights = adaptive.signal_weights || adaptive.signalWeights || {};
 
   // Provider lock config
-  const providerLock = config.provider_lock || config.providerLock || {};
+  const storedLock = config.provider_lock || config.providerLock;
+  const dataPolicy = config.data_policy || config.dataPolicy;
+  const providerLock = storedLock || {};
+  const rulesOnAllEndpoints =
+    config.provider_rules_all_endpoints ?? config.providerRulesAllEndpoints;
+
+  // An organization's first provider rule holds on every endpoint. A stored
+  // rule keeps the reach it has.
+  const handleProviderLockSwitch = (enabled) => {
+    const next = { ...config, provider_lock: { ...storedLock, enabled } };
+    if (enabled && !storedLock && !dataPolicy && rulesOnAllEndpoints == null) {
+      next.provider_rules_all_endpoints = true;
+    }
+    onChange(next);
+  };
 
   // ---------- Provider lock list handlers ----------
   const [typed, type] = useTyped(editorTyped, onTypedChange);
@@ -785,19 +802,41 @@ const RoutingConfigTab = ({
               <Switch
                 size="small"
                 checked={providerLock.enabled || false}
-                onChange={(e) =>
-                  handleNestedChange(
-                    "provider_lock",
-                    "enabled",
-                    e.target.checked,
-                  )
-                }
+                onChange={(e) => handleProviderLockSwitch(e.target.checked)}
               />
             }
             label={
               <Typography variant="body2">Enable provider locking</Typography>
             }
           />
+
+          {(providerLock.enabled || dataPolicy) && (
+            <>
+              <FormControlLabel
+                control={
+                  <Switch
+                    size="small"
+                    checked={rulesOnAllEndpoints || false}
+                    onChange={(e) =>
+                      handleChange(
+                        "provider_rules_all_endpoints",
+                        e.target.checked,
+                      )
+                    }
+                  />
+                }
+                label={
+                  <Typography variant="body2">
+                    Also apply to embeddings, images, audio and all other
+                    endpoints
+                  </Typography>
+                }
+              />
+              <Typography variant="caption" color="text.secondary">
+                {PROVIDER_RULES_REACH_NOTE}
+              </Typography>
+            </>
+          )}
 
           {providerLock.enabled && (
             <>

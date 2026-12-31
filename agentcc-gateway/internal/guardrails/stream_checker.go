@@ -546,9 +546,10 @@ func writeBackAnswerView(v *answerView) {
 			continue
 		}
 		if t.transcript {
-			if audio := v.resp.Choices[t.choice].Message.Audio; audio != nil {
-				audio.Transcript = text
-				audio.Data = ""
+			if message := &v.resp.Choices[t.choice].Message; message.Audio != nil {
+				audio := *message.Audio
+				audio.Transcript, audio.Data = text, ""
+				message.Audio = &audio
 			}
 		} else {
 			refusal := text

@@ -1,5 +1,12 @@
 import React from "react";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -106,6 +113,8 @@ async function open(kind, deployment, answers = []) {
     choice,
     toggle: () => userEvent.click(choice()),
     confirm: () => userEvent.click(box.getByTestId(`confirm-${kind}`)),
+    /** The page reads everything again. */
+    read: () => act(() => queryClient.invalidateQueries()),
     /** The deployment changes on the server and the page reads it. */
     change: (next) => {
       current = next;
@@ -709,6 +718,94 @@ describe("Keep answering calls during a switch", () => {
       expect(q.sent[0].body.keepTraffic).toBe(true);
     },
   );
+
+  // Omega wants a recent check that it's this person: the request did not leave.
+  const TOO_OLD = {
+    statusCode: 401,
+    code: "omega_reauthentication_required",
+  };
+  const NEEDS = "Future AGI needs a recent check that it's you";
+  const confirmIn = (alert) =>
+    within(alert).getByRole("button", {
+      name: "Confirm it's you",
+      // The dialog to confirm with has opened over the question.
+      hidden: true,
+    });
+  const MAY_BE =
+    "An earlier request got no answer, so the change may be under way.";
+
+  it.each(["rollback", "redeploy"])(
+    "%s that has to wait for a sign-in check: says that nothing was sent, and sends it once",
+    async (kind) => {
+      const q = await open(kind, offered());
+      await q.toggle();
+      q.exchange.fails = TOO_OLD;
+      await q.confirm();
+      const error = await q.box.findByTestId("action-error");
+      expect(error).toHaveTextContent(NEEDS);
+      expect(error).not.toHaveTextContent(MAY_BE);
+      expect(error).not.toHaveTextContent(/goes on by itself|under way/);
+      expect(confirmIn(error)).toBeInTheDocument();
+      expect(q.sent).toHaveLength(0);
+
+      // Confirmed, here or in another tab: the next key is given out.
+      q.exchange.fails = null;
+      await q.read();
+      fireEvent.click(
+        await within(q.box.getByTestId("action-error")).findByRole("button", {
+          name: "Try again",
+          hidden: true,
+        }),
+      );
+      await waitFor(() => expect(q.sent).toHaveLength(1));
+      expect(q.sent[0].body.keepTraffic).toBe(true);
+    },
+  );
+
+  it.each(["rollback", "redeploy"])(
+    "%s that has to wait for it after a lost answer: never says that nothing changed",
+    async (kind) => {
+      const q = await open(kind, offered(), [TIMED_OUT]);
+      await q.toggle();
+      await q.confirm();
+      await q.box.findByText(/needs more time to start/);
+      q.exchange.fails = TOO_OLD;
+      await q.confirm();
+      await waitFor(() =>
+        expect(q.box.getByTestId("action-error")).toHaveTextContent(NEEDS),
+      );
+      const error = q.box.getByTestId("action-error");
+      expect(error).toHaveTextContent(MAY_BE);
+      expect(error).not.toHaveTextContent(/changed nothing|not sent/);
+      expect(confirmIn(error)).toBeInTheDocument();
+
+      q.exchange.fails = null;
+      await q.read();
+      const after = within(q.box.getByTestId("action-error"));
+      expect(
+        await after.findByRole("button", { name: "Refresh", hidden: true }),
+      ).toBeInTheDocument();
+      expect(
+        after.queryByRole("button", { name: "Try again", hidden: true }),
+      ).toBeNull();
+      expect(q.box.getByTestId("action-error")).toHaveTextContent(MAY_BE);
+      expect(q.sent).toHaveLength(1);
+    },
+  );
+
+  it("a refusal because of another change is an answer: a sign-in check after it warns of nothing", async () => {
+    const q = await open("redeploy", offered(), [BUSY]);
+    await q.confirm();
+    await q.box.findByTestId("action-error");
+    q.change(offered(began("pause", 2)));
+    q.change(offered(began("pause", 2, "live")));
+    await waitFor(() => expect(q.box.queryByTestId("action-error")).toBeNull());
+    q.exchange.fails = TOO_OLD;
+    await q.confirm();
+    const error = await q.box.findByTestId("action-error");
+    expect(error).toHaveTextContent(NEEDS);
+    expect(error).not.toHaveTextContent(MAY_BE);
+  });
 
   it("while the second copy starts, the button says so and the question stays as it was sent", async () => {
     const q = await open("rollback", offered());

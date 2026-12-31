@@ -650,7 +650,12 @@ export function forkChartModel(
     // Held to what the unit can read: a count never below zero.
     const normal = {
       ...saved,
-      ...heldRange(saved.lo, saved.hi, unitOf(result)),
+      ...heldRange(
+        saved.lo,
+        saved.hi,
+        unitOf(result),
+        points.map((p) => p.y),
+      ),
     };
     // The same-weekday range is read for the last point's weekday and hour.
     const weekly = normal.method === "same_weekday_4w";

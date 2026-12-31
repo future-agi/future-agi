@@ -394,7 +394,7 @@ func TestOpenMoveCountsForBothModels(t *testing.T) {
 	onEachCutLedger(t, func(t *testing.T, ledger *cutLedger) {
 		cfg, call := fourLevels()
 		cfg.AdmissionEstimate, cfg.OrgLimit, cfg.HardLimit, cfg.Teams, cfg.Users = true, 0, false, nil, nil
-		cfg.Keys[holdRulesKey] = &tenant.BudgetLevelConfig{PerModel: map[string]float64{"m": 1, "dear": 1}, Action: tenant.BudgetActionBlock}
+		cfg.Keys[holdRulesKey] = &tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"m": 1, "dear": 1}, Action: tenant.BudgetActionBlock}
 		p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
 		p.SetAdmissionEstimator(priceList(map[string]float64{"m": 0.5, "dear": 0.6}))
 		p.SetRedisBudget(ledger)

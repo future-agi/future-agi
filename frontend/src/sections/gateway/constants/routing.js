@@ -14,3 +14,7 @@ export const DEFAULT_ROUTING_STRATEGY = "round_robin";
 // sets a provider lock is sent to that provider alone.
 export const PROVIDER_LOCK_FAILOVER_NOTE =
   "For your organization's keys, failover and circuit breakers don't apply to a request that sets a provider lock.";
+
+// Said under the switch of `routing.provider_rules_all_endpoints`.
+export const PROVIDER_RULES_REACH_NOTE =
+  "Off: the lock and the data policy apply to chat completions and Messages only. On: they apply to every call that reaches a provider, evaluations and prompt runs on your own keys included.";

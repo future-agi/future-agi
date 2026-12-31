@@ -89,6 +89,7 @@
       "allowed_regions": ["us", "eu"],
       "block_preview_in_envs": ["production"]
     },
+    "provider_rules_all_endpoints": true,
     "agents": {
       "default_model": "omega-default",
       "budget_scope_ttl_seconds": 7200,

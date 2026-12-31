@@ -18,6 +18,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.webauthn_credential import WebAuthnCredential
+from accounts.models.workspace import Workspace
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
 from accounts.tests.personal_keys import personal_key_for
 from model_hub.models.api_key import mask_key
@@ -290,6 +291,21 @@ class TestOrgTwoFactorEnforcement:
         response = signed_in_client.post("/accounts/2fa/totp/setup/")
         assert response.status_code == 200
 
+        # So does everything else the Profile page reads: one refusal there
+        # would put the full-page block back over the setup itself.
+        for path in (
+            "/accounts/get-user-profile-details/",
+            "/accounts/user-info/",
+            "/accounts/passkeys/",
+        ):
+            response = signed_in_client.get(path)
+            assert response.status_code == 200, (path, response.content)
+
+        # Work in the organization stays refused until the factor is set up.
+        response = signed_in_client.get("/accounts/organization/members/")
+        assert response.status_code == 403
+        assert response.json()["code"] == "2fa_required"
+
     def test_member_list_shows_2fa_status(self, auth_client, user):
         """User-info includes 2FA status."""
         response = auth_client.get("/accounts/user-info/")
@@ -422,6 +438,8 @@ class TestOrgTwoFactorEnforcement:
         second factor, with that user; never a machine key, a key of a user with a
         second factor, or a key that cannot be used."""
         _enroll_totp(user)
+        # Renamed in the page: only the name people see changed.
+        Workspace.objects.filter(pk=workspace.pk).update(display_name="Research")
         member = _member(organization)
         listed = personal_key_for(
             member, organization, workspace=workspace, name="Synthetic member key"
@@ -488,7 +506,7 @@ class TestOrgTwoFactorEnforcement:
         assert row["name"] == "Synthetic member key"
         assert row["type"] == "user"
         assert row["workspace_id"] == str(workspace.id)
-        assert row["workspace_name"] == workspace.name
+        assert row["workspace_name"] == "Research"
         assert row["user_id"] == str(member.id)
         assert row["user_name"] == member.name
         assert row["user_email"] == member.email

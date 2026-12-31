@@ -16,10 +16,7 @@ vi.mock("react-apexcharts", () => ({
 
 vi.mock("../ChartLegend", () => ({
   default: (props) => (
-    <div
-      data-testid="chart-legend"
-      data-items={JSON.stringify(props.items)}
-    />
+    <div data-testid="chart-legend" data-items={JSON.stringify(props.items)} />
   ),
 }));
 
@@ -72,7 +69,9 @@ describe("WidgetPieCharts tooltip formatting", () => {
     const rawUnit = "<span>ms & s</span>";
     render(
       <WidgetPieCharts
-        groups={[makeGroup([{ name: "gold", value: 5 }], { aggregation: "avg" })]}
+        groups={[
+          makeGroup([{ name: "gold", value: 5 }], { aggregation: "avg" }),
+        ]}
         colorFor={() => "#123456"}
         baseFormatConfig={{ unit: rawUnit }}
         fallbackDecimals={2}

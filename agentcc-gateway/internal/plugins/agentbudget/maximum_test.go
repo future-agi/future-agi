@@ -8,12 +8,88 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
-	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-// A maximum needs a price and a size. What is not known is refused, and the
+// creditsPlugin is testPlugin without the markup, for a call on credits to a model with
+// these facts.
+func creditsPlugin(facts ModelFacts) *Plugin {
+	p := testPlugin(nil, cardTokens, nil)
+	p.deps.Settings.MarkupPercent = 0
+	p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts { return facts })
+	return p
+}
+
+// creditsCall is call on credits.
+func creditsCall(t *testing.T, maxTokens int) *models.RequestContext {
+	t.Helper()
+	rc := call(t, maxTokens)
+	rc.Metadata["billing_mode"] = models.BillingModeManaged
+	return rc
+}
+
+// On an own key a call counts at its estimate, whatever is known about the model and
+// whatever the call asks for: the text is counted as tokens, and a file as the estimate
+// counts it. Only a model without a price is refused.
+func TestAnOwnKeyCallCountsAtItsEstimate(t *testing.T) {
+	const pdf = `[{"type":"text","text":"hi"},{"type":"file","file":{"file_data":"data:application/pdf;base64,AAAA"}}]`
+	for _, tc := range []struct {
+		name, content, tier string
+	}{
+		{"a short text", `"hi"`, ""},
+		{"a long text", `"` + strings.Repeat("The quick brown fox jumps over the lazy dog. ", 40) + `"`, ""},
+		{"a file", pdf, ""},
+		{"another service tier", `"hi"`, "priority"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := testPlugin(nil, cardTokens, nil)
+			p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts { return ModelFacts{ID: "other/m"} })
+			for _, short := range []int64{0, 1} {
+				rc := call(t, 200) // too few to be lowered
+				rc.Request.Messages[0].Content, rc.Request.ServiceTier = json.RawMessage(tc.content), tc.tier
+				worst := billing.EstimateWorstCaseMicros(rc.Request, cardTokens, 0, 4096)
+				usd := billing.MicrosToUSD(worst - short)
+				rc.Agent.MaxCostUSD = &usd
+				if err := admit(p, rc, nil); (err != nil) != (short > 0) {
+					t.Errorf("%d micros below the estimate of %d: %v", short, worst, err)
+				}
+			}
+		})
+	}
+}
+
+// A price that the organization set for a model counts where the list has none, or a
+// higher one. A higher price of its own leaves the listed one, as before.
+func TestAnOwnKeyCallCountsAtTheLowerOfItsPrices(t *testing.T) {
+	for _, tc := range []struct {
+		name, model string
+		own         float64 // for a million output tokens; the list has $10
+		limit       int     // that $0.005 leaves of 1,000
+	}{
+		{"none in the list", "unlisted", 10, 499},
+		{"a lower price", "m", 1, 1000},
+		{"a higher price", "m", 20, 499},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, usd := testPlugin(nil, cardTokens, nil), 0.005
+			p.deps.OwnKeyHop = func(*models.RequestContext, models.AttemptKind, string, string) (admission.Hop, bool) {
+				return admission.Hop{Cards: []models.PriceCard{{Prompt: 1e-6, Completion: tc.own / 1e6}}}, true
+			}
+			rc := call(t, 1000)
+			rc.Model, rc.Request.Model, rc.Agent.MaxCostUSD = tc.model, tc.model, &usd
+			if err := admit(p, rc, nil); err != nil {
+				t.Fatal(err)
+			}
+			if got := *rc.Request.MaxTokens; got != tc.limit {
+				t.Errorf("sent with a limit of %d, want %d", got, tc.limit)
+			}
+		})
+	}
+}
+
+// On credits a maximum needs a price and a size. What is not known is refused, and the
 // refusal says which part it is; a part that is only guessed counts as the whole
 // context of the model.
 func TestAMaximumSaysWhatIsNotKnown(t *testing.T) {
@@ -32,17 +108,15 @@ func TestAMaximumSaysWhatIsNotKnown(t *testing.T) {
 		says    string
 	}{
 		{"no price", "unlisted", official, `"hi"`, 1, CodeCallCapUnenforceable, "unlisted"},
-		{"another address, no maximum output", "m", noOutput, `"hi"`, 1, CodeCallCapUnenforceable, "The maximum output of model"},
-		{"another address, room for the longest answer", "m", other, `"hi"`, 0.17, "", ""},
-		{"another address, less room", "m", other, `"hi"`, 0.16, CodeCallCapExceeded, "the longest answer it can write (16384 tokens)"},
+		{"max_tokens not sure, no maximum output", "m", noOutput, `"hi"`, 1, CodeCallCapUnenforceable, "The maximum output of model"},
+		{"max_tokens not sure, room for the longest answer", "m", other, `"hi"`, 0.17, "", ""},
+		{"max_tokens not sure, less room", "m", other, `"hi"`, 0.16, CodeCallCapExceeded, "the longest answer it can write (16384 tokens)"},
 		{"a file, no context", "m", noContext, file, 1, CodeCallCapUnenforceable, "The context length of model"},
 		{"a file, room for the context", "m", official, file, 0.139, "", ""},
 		{"a file, less room", "m", official, file, 0.129, CodeCallCapExceeded, "worst-case cost"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := testPlugin(nil, cardTokens, nil)
-			p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts { return tc.facts })
-			rc := call(t, 1000)
+			p, rc := creditsPlugin(tc.facts), creditsCall(t, 1000)
 			rc.Model, rc.Request.Model = tc.model, tc.model
 			rc.Request.Messages[0].Content = json.RawMessage(tc.content)
 			rc.Agent.MaxCostUSD = &tc.maximum
@@ -80,12 +154,9 @@ func TestAPinnedCallWithAFieldOfZeroOrBelowHasNoLimit(t *testing.T) {
 		{"no field", nil, nil, longest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := testPlugin(nil, cardTokens, nil)
-			p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts {
-				return ModelFacts{ID: "openai/gpt-4o", Context: 128_000, MaxOutput: 16_384, KeepsLimit: true, RefusesLongPrompts: true}
-			})
+			p := creditsPlugin(ModelFacts{ID: "openai/gpt-4o", Context: 128_000, MaxOutput: 16_384, KeepsLimit: true, RefusesLongPrompts: true})
 			for micros, passes := range map[int64]bool{tc.most - 1: false, tc.most + 1_000: true} {
-				rc := call(t, 0)
+				rc := creditsCall(t, 0)
 				rc.Request.MaxTokens, rc.Request.MaxCompletionTokens = tc.limit, tc.completed
 				rc.Billing.Maximum = &models.CallMaximum{Micros: micros, CreditsMicros: -1, RunHeld: -1, CompareOnly: true}
 				err := p.CapAttempt(rc, models.AttemptPrimary, "p", "m")
@@ -102,17 +173,17 @@ func TestAPinnedCallWithAFieldOfZeroOrBelowHasNoLimit(t *testing.T) {
 
 // What an earlier attempt can still be charged leaves less for the next one.
 func TestAnEarlierAttemptCountsAtItsCharge(t *testing.T) {
-	const maximum = 0.012 // the call can cost 10,590 micros: 590 for "hi" and 10 for a token
+	const maximum = 0.012 // the call counts at 10,008 micros: 8 for "hi" and 10 for a token
 	for _, tc := range []struct {
 		name    string
 		earlier models.Attempt
 		limit   int // of the next attempt, 0 for none
 	}{
-		{"a status", models.Attempt{Pricing: &models.AttemptPricing{MostMicros: 10_590}}, 1000},
+		{"a status", models.Attempt{Pricing: &models.AttemptPricing{MostMicros: 10_008}}, 1000},
 		{"reported usage of 2,000 micros", models.Attempt{Billable: true, Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 100},
-			Pricing: &models.AttemptPricing{MostMicros: 10_590}}, 941},
-		{"no answer", models.Attempt{Unanswered: true, Pricing: &models.AttemptPricing{MostMicros: 10_590}}, 0},
-		{"no answer, and a fee from a list", models.Attempt{Unanswered: true, Pricing: &models.AttemptPricing{MostMicros: 2_410, ListedFees: 2_000}}, 700},
+			Pricing: &models.AttemptPricing{MostMicros: 10_008}}, 999},
+		{"no answer", models.Attempt{Unanswered: true, Pricing: &models.AttemptPricing{MostMicros: 10_008}}, 0},
+		{"no answer, and room for a shorter one", models.Attempt{Unanswered: true, Pricing: &models.AttemptPricing{MostMicros: 4_410}}, 758},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, rc, usd := testPlugin(nil, cardTokens, nil), call(t, 1000), maximum
@@ -241,32 +312,6 @@ func TestStraightLine(t *testing.T) {
 	}
 }
 
-// The listed fee is of one hop: a hop on credits after an own key has none, because
-// its charge has the real fee.
-func TestTheListedFeeIsOfOneHop(t *testing.T) {
-	card := cardTokens
-	card.WebSearch = 0.005
-	p := testPlugin(nil, card, nil)
-	p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts {
-		return ModelFacts{ID: "perplexity/sonar", Context: 100_000, MaxOutput: 1_000, Search: mediabound.SearchOf("perplexity/sonar")}
-	})
-	rc, usd := call(t, 1000), 1.0
-	rc.Agent.MaxCostUSD = &usd
-	if err := admit(p, rc, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got := rc.Billing.Maximum.ListedFees; got != 12_000 {
-		t.Fatalf("a fee of %d on an own key, want 12000", got)
-	}
-	rc.Metadata["billing_mode"] = models.BillingModeManaged
-	if err := p.CapAttempt(rc, models.AttemptModelFallback, "p", "m"); err != nil {
-		t.Fatal(err)
-	}
-	if got := rc.Billing.Maximum.ListedFees; got != 0 {
-		t.Errorf("a fee of %d on credits, want 0", got)
-	}
-}
-
 // An attempt with usage and without a reported cost counts with the fee for reading
 // its PDF, so two attempts stay under the maximum together.
 func TestAnAnsweredAttemptCountsItsReadingFee(t *testing.T) {
@@ -286,17 +331,14 @@ func TestAnAnsweredAttemptCountsItsReadingFee(t *testing.T) {
 		{"a model that takes files", inside, nil, false, 2_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := testPlugin(nil, cardTokens, nil)
-			p.UseModelFacts(func(*models.RequestContext, string, string) ModelFacts {
-				return ModelFacts{ID: "deepseek/deepseek-chat", Context: 128_000, NoFiles: tc.noFiles, KeepsLimit: true, RefusesLongPrompts: true}
-			})
-			rc, usd := call(t, 1000), 3.0
+			p := creditsPlugin(ModelFacts{ID: "deepseek/deepseek-chat", Context: 128_000, NoFiles: tc.noFiles, KeepsLimit: true, RefusesLongPrompts: true})
+			rc, usd := creditsCall(t, 1000), 3.0
 			rc.Request.Messages[0].Content = json.RawMessage(`[{"type":"file","file":{"file_data":"` + tc.file + `"}}]`)
 			rc.Agent.MaxCostUSD = &usd
 			if err := admit(p, rc, nil); err != nil {
 				t.Fatal(err)
 			}
-			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialBYOK, Provider: "p", Model: "m", Billable: true,
+			rc.AddAttempt(models.Attempt{CredentialType: models.CredentialManaged, Provider: "p", Model: "m", Billable: true,
 				Usage: &models.Usage{PromptTokens: 1000, CompletionTokens: 100, Cost: tc.cost}, Pricing: models.NewAttemptPricing(&rc.Billing)})
 			if got := spent(rc); got != tc.spent {
 				t.Errorf("the first attempt counts %d, want %d", got, tc.spent)

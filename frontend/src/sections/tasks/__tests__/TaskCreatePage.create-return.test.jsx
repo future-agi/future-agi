@@ -62,7 +62,12 @@ vi.mock("../components/TaskConfigPanel", () => ({
       <button
         type="button"
         data-testid="fill-name"
-        onClick={() => setValue("name", "Dataset Eval Task")}
+        onClick={() => {
+          setValue("name", "Dataset Eval Task");
+          setValue("evalsDetails", [
+            { id: "77777777-7777-4777-8777-777777777777", name: "Accuracy" },
+          ]);
+        }}
       >
         Fill Name
       </button>
@@ -95,6 +100,7 @@ const openFromDataset = (extra = {}) => {
     source: "dataset",
     datasetId: DATASET_UUID,
     datasetName: "Support Golden Set",
+    project: "proj-live-1",
     ...extra,
   });
 };

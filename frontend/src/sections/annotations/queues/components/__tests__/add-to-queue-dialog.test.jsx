@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueSnackbar } from "notistack";
 import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "src/utils/test-utils";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 import AddToQueueDialog from "../add-to-queue-dialog";
 import {
   useAddQueueItems,
@@ -15,7 +16,7 @@ vi.mock("src/components/iconify", () => ({
 }));
 
 vi.mock("src/sections/annotations/queues/create-queue-drawer", () => ({
-  default: () => null,
+  default: ({ open }) => (open ? <p>Create drawer</p> : null),
 }));
 
 vi.mock("src/api/annotation-queues/annotation-queues", () => ({
@@ -277,5 +278,76 @@ describe("AddToQueueDialog", () => {
     // The real shared API hook shows the refresh/check warning. With that hook
     // mocked here, the consumer must not replace it with a success/empty toast.
     expect(enqueueSnackbar).not.toHaveBeenCalled();
+  });
+
+  describe("by workspace role", () => {
+    const REASON =
+      "Viewers can't create queues or add items to them. Ask a workspace admin for Member access.";
+    const renderAs = (role) => {
+      useAnnotationQueuesList.mockReturnValue({
+        data: {
+          results: [
+            {
+              id: "manager-queue",
+              name: "Manager Queue",
+              status: "active",
+              viewer_role: "manager",
+              viewer_roles: ["manager"],
+            },
+          ],
+        },
+        isLoading: false,
+      });
+      const anchor = document.createElement("button");
+      document.body.appendChild(anchor);
+      render(
+        <AuthContext.Provider value={{ authenticated: true, role }}>
+          <AddToQueueDialog
+            anchorEl={anchor}
+            onClose={vi.fn()}
+            sourceType="trace"
+            sourceIds={["trace-1"]}
+          />
+        </AuthContext.Provider>,
+      );
+    };
+
+    // Managing the queue does not help: the server asks for workspace write
+    // access, both to create a queue and to add items to one.
+    it.each(["workspace_viewer", "Viewer"])(
+      "says why a queue is not made or filled by %s",
+      async (role) => {
+        const user = userEvent.setup();
+        renderAs(role);
+        expect(await screen.findByText(REASON)).toBeInTheDocument();
+        expect(
+          screen.getByRole("menuitem", { name: "Create new queue" }),
+        ).toHaveAttribute("aria-disabled", "true");
+        expect(
+          screen.getByRole("menuitem", { name: "Manager Queue" }),
+        ).toHaveAttribute("aria-disabled", "true");
+        await user.type(
+          screen.getByPlaceholderText("Search queues..."),
+          "{Enter}",
+        );
+        expect(addItems).not.toHaveBeenCalled();
+      },
+    );
+
+    // Undefined: the role has not loaded yet.
+    it.each(["workspace_member", "Member", undefined])(
+      "lets %s create one and add to it",
+      async (role) => {
+        const user = userEvent.setup();
+        renderAs(role);
+        await user.click(await screen.findByText("Manager Queue"));
+        await waitFor(() => expect(addItems).toHaveBeenCalledTimes(1));
+        expect(screen.queryByText(REASON)).not.toBeInTheDocument();
+        await user.click(
+          screen.getByRole("menuitem", { name: "Create new queue" }),
+        );
+        expect(await screen.findByText("Create drawer")).toBeInTheDocument();
+      },
+    );
   });
 });

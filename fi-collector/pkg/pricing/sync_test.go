@@ -366,6 +366,49 @@ func TestSync_UnreachableKeepsStartingTable(t *testing.T) {
 	}
 }
 
+func TestSync_RedirectsAreRefusedAndKeepTable(t *testing.T) {
+	const redirectBodyPrice = 9e-6
+	redirectBody := tableJSON(60, redirectBodyPrice)
+	target := newFakeCatalogue(t, redirectBody)
+
+	for _, code := range []int{http.StatusMovedPermanently, http.StatusFound, http.StatusTemporaryRedirect} {
+		t.Run(fmt.Sprintf("status-%d", code), func(t *testing.T) {
+			base := startingTable(t, 100)
+			p := New(base, nil)
+			source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+"/catalogue.json", code)
+			}))
+			t.Cleanup(source.Close)
+			s := NewSyncer(p, base, source.URL, time.Hour, slog.Default())
+			redirectChecks := atomic.Int32{}
+			checkRedirect := s.client.CheckRedirect
+			s.client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+				redirectChecks.Add(1)
+				return checkRedirect(req, via)
+			}
+
+			beforeHits := target.hits.Load()
+			s.syncOnce(context.Background(), time.Second)
+
+			if got := redirectChecks.Load(); got != 1 {
+				t.Errorf("redirect callback ran %d times, want 1", got)
+			}
+			if got := target.hits.Load(); got != beforeHits {
+				t.Errorf("redirect target received %d requests", got-beforeHits)
+			}
+			if p.table.Load() != base {
+				t.Fatal("redirect response replaced the table in use")
+			}
+			if priced(p, "fetched-7") {
+				t.Fatal("redirect response loaded entries into the live pricing table")
+			}
+			if got := cost(p, "gpt-4o"); got != 0.0025 {
+				t.Errorf("gpt-4o cost = %v, want the starting 0.0025", got)
+			}
+		})
+	}
+}
+
 func TestNewSyncer_EmptyURLTurnsSyncOff(t *testing.T) {
 	f := newFakeCatalogue(t, tableJSON(60, 1e-6))
 	base := startingTable(t, 100)

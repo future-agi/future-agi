@@ -50,10 +50,21 @@ const TestRunsSelection = () => {
         select_all: false,
         rerun_type: "call_and_eval",
       }),
-    onSuccess: () => {
-      enqueueSnackbar("Simulation re-run initiated successfully", {
-        variant: "success",
-      });
+    onSuccess: (response) => {
+      // The server answers 200 even when it did not re-run some runs or calls.
+      const body = response?.data;
+      const notRerun =
+        (body?.overall_failure_count ?? 0) +
+        (body?.results ?? []).filter((run) => run.skipped).length;
+      if (notRerun && body?.message) {
+        enqueueSnackbar(body.message, {
+          variant: body.overall_success_count ? "warning" : "error",
+        });
+      } else {
+        enqueueSnackbar("Simulation re-run initiated successfully", {
+          variant: "success",
+        });
+      }
       clearSelection();
       refreshTestRunGrid?.();
     },

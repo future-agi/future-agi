@@ -89,7 +89,11 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         jobs = wf["jobs"]
         self.assertIn("standalone-release-smoke", jobs)
         job = jobs["standalone-release-smoke"]
-        self.assertEqual(job["needs"], ["guard", "approve", "backend_tests", "standalone"])
+        # The default stack pulls this release's code-executor image too.
+        self.assertEqual(
+            job["needs"],
+            ["guard", "approve", "backend_tests", "standalone", "code-executor"],
+        )
         self.assertIn("needs.standalone.result == 'success'", job["if"])
         self.assertIn("needs.approve.result == 'success'", job["if"])
         self.assertNotIn("always()", job["if"])
@@ -108,6 +112,7 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertIn('"$code" = "200"', run_step)
         self.assertIn("[bootstrap] FAILED", run_step)
         self.assertIn("deadline=", run_step)
+        self._assert_profile_loaded_before_start(run_step)
 
         teardown = job["steps"][-1]
         self.assertEqual(teardown["if"], "always()")
@@ -160,6 +165,13 @@ class ReleaseSmokeWorkflowTests(unittest.TestCase):
         self.assertIn("http://127.0.0.1:8000/health/", run_step)
         self.assertIn('"$code" = "200"', run_step)
         self.assertIn("[bootstrap] FAILED", run_step)
+        self._assert_profile_loaded_before_start(run_step)
+
+    def _assert_profile_loaded_before_start(self, run_step: str) -> None:
+        """Docker starts the code executor under fa-code-executor, so the host
+        must have that AppArmor profile before the stack starts."""
+        profile = run_step.index("sudo bash bin/lib/sandbox-profile.sh --no-recreate")
+        self.assertLess(profile, run_step.index("docker compose up -d"))
 
     def test_bootstrap_failed_log_guard_exits_nonzero(self) -> None:
         script = """

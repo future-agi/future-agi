@@ -257,6 +257,37 @@ def test_alk_result_ingestion_preserves_bound_livekit_workflow_id(organization):
     assert call.provider_call_data["livekit"]["bridge_room_sid"] == "RM_bound"
 
 
+@pytest.mark.django_db
+@pytest.mark.parametrize("keyed_by_provider", [True, False])
+def test_alk_result_ingestion_cannot_mark_a_call_as_an_outbound_phone_call(
+    organization, keyed_by_provider
+):
+    """Only the platform's phone dispatch writes livekit.outbound_sip, which
+    result verification trusts; a result payload cannot introduce it."""
+    call = _make_voice_call_execution(organization, workflow_id="wf-bound-original")
+    livekit = {"outbound_sip": True, "room_name": "call_of_another_run"}
+
+    ingest_alk_sim_result(
+        call_execution=call,
+        organization=organization,
+        payload={
+            "status": "completed",
+            "ended_reason": "call_completed",
+            "duration_seconds": 30,
+            "transcript": [],
+            "provider_call_data": (
+                {"livekit": livekit} if keyed_by_provider else livekit
+            ),
+        },
+    )
+
+    call.refresh_from_db()
+    assert call.provider_call_data["livekit"] == {
+        "room_name": "call_of_another_run",
+        "workflow_id": "wf-bound-original",
+    }
+
+
 @pytest.mark.django_db(transaction=True)
 def test_room_finished_webhook_uses_trusted_room_timing_for_call_ended(organization):
     """_handle_room_finished computes call_ended duration from

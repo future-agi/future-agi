@@ -109,7 +109,12 @@ def test_a_smaller_plan_makes_no_choice_of_it(org, before, after, clamped):  # n
 
 def test_days_that_somebody_chose_hold_also_after_a_mode(org):  # noqa: F811
     with _on("team"):
-        rp.apply_retention_change(org, {"data_type": "gateway_logs", "days": 90})
+        rp.apply_retention_change(
+            org, {"data_type": "gateway_logs", "days": 90, "confirm_days": 90}
+        )
+        OrganizationRetentionPolicy.objects.filter(organization=org).update(
+            retention_days=90, pending_days=None, pending_effective_at=None
+        )
         _choose_a_mode(org)
 
         assert _days(org) == 90
@@ -118,7 +123,12 @@ def test_days_that_somebody_chose_hold_also_after_a_mode(org):  # noqa: F811
 
 def test_a_confirmed_shortening_to_the_included_days_deletes(org):  # noqa: F811
     with _on("team"):
-        rp.apply_retention_change(org, {"data_type": "gateway_logs", "days": 90})
+        rp.apply_retention_change(
+            org, {"data_type": "gateway_logs", "days": 90, "confirm_days": 90}
+        )
+        OrganizationRetentionPolicy.objects.filter(organization=org).update(
+            retention_days=90, pending_days=None, pending_effective_at=None
+        )
         rp.apply_retention_change(
             org, {"data_type": "gateway_logs", "days": 30, "confirm_shortening": True}
         )
@@ -141,12 +151,21 @@ def test_longer_days_go_on_to_keep_logs_when_a_contract_agrees_fewer(
     contract = _contract(org, 365 if came_with_a_mode else 180)
     if came_with_a_mode:
         _choose_a_mode(org)
+        # Simulate a pre-NO_CHOSEN_WINDOW row that recorded the contract's 365 days.
+        OrganizationRetentionPolicy.objects.filter(organization=org).update(
+            retention_days=365, days_saved_at=None
+        )
         _agree(contract, 180)
     else:
-        rp.apply_retention_change(org, {"data_type": "gateway_logs", "days": 365})
-        # Saved before the moment of a save was stored.
+        rp.apply_retention_change(
+            org, {"data_type": "gateway_logs", "days": 365, "confirm_days": 365}
+        )
+        # Saved before the moment of a save was stored (matured 365-day choice).
         OrganizationRetentionPolicy.objects.filter(organization=org).update(
-            days_saved_at=None
+            retention_days=365,
+            pending_days=None,
+            pending_effective_at=None,
+            days_saved_at=None,
         )
     for age in (100, 250, 400):
         AgentccRequestLog.no_workspace_objects.create(

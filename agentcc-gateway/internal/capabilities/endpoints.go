@@ -43,7 +43,6 @@ type gate int
 const (
 	gateNone         gate = iota
 	gateHosted            // the gateway serves it itself, for every provider (files)
-	gateAdmin             // admin-token route (/-/batches): no virtual key reaches it
 	gateGlobal            // runs on the global registry: refused to org-only keys (async)
 	gateScheduled         // gateGlobal, and only when routing.scheduled is enabled
 	gateUnconfigured      // no provider is configured for it in this build (videos, for now)
@@ -96,7 +95,7 @@ var endpointSpecs = []endpointSpec{
 	{id: EndpointOCR, tier: TierProviderDependent, native: IfaceOCR, openAIUpstreams: []string{"mistral"}},
 	{id: EndpointSearch, tier: TierProviderDependent, native: IfaceSearch},
 	{id: EndpointGenAI, tier: TierProviderDependent, native: IfaceGenAI, translated: true, kind: kindGenAI},
-	{id: EndpointBatch, tier: TierProviderDependent, native: IfaceChat, gate: gateAdmin, kind: kindDeferred},
+	{id: EndpointBatch, tier: TierProviderDependent, native: IfaceChat, kind: kindDeferred},
 
 	{id: EndpointAssistants, tier: TierBeta, native: IfaceAssistants, openAIUpstreams: openAIOnly},
 	{id: EndpointThreads, tier: TierBeta, native: IfaceAssistants, openAIUpstreams: openAIOnly, kind: kindStreamOnly},

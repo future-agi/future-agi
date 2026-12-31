@@ -75,20 +75,17 @@ func readingEvidence(body []byte, terminal bool) (*models.Usage, bool) {
 	return u, terminal
 }
 
-// UsageEvidence merges only dimensions actually reported in the retained
-// window. An empty trailing usageMetadata cannot erase an earlier reading.
-// A frame at or after the one that closed generation is terminal; one
-// before it is interim and never proves omitted candidates.
+// UsageEvidence is the readings of the stream, merged: only dimensions actually reported.
+// An empty trailing usageMetadata cannot erase an earlier reading. An event at or after
+// the one that closed generation is terminal; one before it is interim and never proves
+// omitted candidates.
 func (s *StreamUsageScanner) UsageEvidence() *models.Usage {
-	var usage *models.Usage
-	terminal := false
-	for _, line := range sseDataLines(s.tail) {
-		var reading *models.Usage
-		reading, terminal = readingEvidence(line, terminal)
-		usage = models.MergeUsage(usage, reading)
+	if s.usage == nil {
+		return nil
 	}
-	if usage != nil && !s.media {
+	usage := *s.usage
+	if !s.media {
 		usage.Media = &models.MediaEvidence{Stream: true}
 	}
-	return usage
+	return &usage
 }

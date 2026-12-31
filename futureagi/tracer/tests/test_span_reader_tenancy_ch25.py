@@ -1,12 +1,10 @@
 """Live ClickHouse 25.3: one trace id in two tenants never crosses.
 
-A private database gets the complete v2 schema (``040_trajectory_items.sql``
-included). Two projects in different organizations hold the same trace id,
-span id, item scope and item hash, each with its own item content, which is
-how a replay, re-import or shared provider account lands in production. Every
-span read pinned to one project returns that project's span, hydrated from
-that project's items only, and an unscoped read refuses to run. The tracing
-tool reads only the verified trace's project.
+A private database gets the complete v2 schema. Two projects in different
+organizations hold the same trace id and span id, which is how a replay,
+re-import or shared provider account lands in production. Every span read
+pinned to one project returns that project's span only, and an unscoped read
+refuses to run. The tracing tool reads only the verified trace's project.
 """
 
 from __future__ import annotations
@@ -16,7 +14,6 @@ import uuid
 from datetime import UTC, datetime
 
 import pytest
-from django.test import override_settings
 
 from conftest import (
     _ch_test_apply_v2_schema,
@@ -26,36 +23,25 @@ from conftest import (
 from tracer.services.clickhouse.v2.span_reader import (
     CHSpanReader,
     UnscopedSpanReadError,
-    _active_select_sql,
-    _ReadScope,
-    _row_to_chspan,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import ENCODING_ITEMS_V1
-from tracer.tests.trajectory_envelope_fixtures import single_message_envelope
 
 pytestmark = pytest.mark.integration
 
 OWN_ORG = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
 FOREIGN_ORG = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 FOREIGN = "99999999-9999-4999-8999-999999999999"
-SCOPE_ID = "22222222-2222-4222-8222-222222222222"
-ITEM_HASH = "c" * 32
 START = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)
 
 
 class _ScratchClient:
-    """Routes the reader's ``spans`` / ``trajectory_items`` reads to this
-    test's scratch copies of those tables."""
+    """Routes the reader's ``spans`` reads to this test's scratch copy."""
 
-    def __init__(self, client, spans_table, items_table):
+    def __init__(self, client, spans_table):
         self._client = client
         self._spans = spans_table
-        self._items = items_table
 
     def query(self, sql, parameters=None, settings=None):
-        sql = sql.replace("FROM spans ", f"FROM {self._spans} ").replace(
-            "FROM trajectory_items", f"FROM {self._items}"
-        )
+        sql = sql.replace("FROM spans ", f"FROM {self._spans} ")
         return self._client.query(sql, parameters=parameters, settings=settings)
 
     def close(self):
@@ -78,11 +64,10 @@ def ch_tables():
 
 @pytest.fixture
 def tenancy(ch_tables):
-    """``(reader, insert_span)`` over fresh scratch tables."""
+    """``(reader, insert_span)`` over a fresh scratch table."""
     suffix = uuid.uuid4().hex[:8]
-    spans_table, items_table = f"tenancy_spans_{suffix}", f"tenancy_items_{suffix}"
+    spans_table = f"tenancy_spans_{suffix}"
     ch_tables.command(f"CREATE TABLE {spans_table} AS spans")
-    ch_tables.command(f"CREATE TABLE {items_table} AS trajectory_items")
 
     def insert_span(
         project_id,
@@ -91,7 +76,6 @@ def tenancy(ch_tables):
         trace_id,
         span_id,
         preview,
-        stored_message=None,
         session_id=None,
         start=START,
         version=1,
@@ -113,62 +97,43 @@ def tenancy(ch_tables):
         }
         if session_id is not None:
             row["trace_session_id"] = uuid.UUID(session_id)
-        if stored_message is not None:
-            row.update(
-                {
-                    "input_item_hashes": [ITEM_HASH],
-                    "item_scope_id": SCOPE_ID,
-                    "payload_encoding": ENCODING_ITEMS_V1,
-                    "payload_envelope": single_message_envelope(stored_message),
-                }
-            )
         ch_tables.insert(spans_table, [list(row.values())], column_names=list(row))
-        if stored_message is not None:
-            ch_tables.insert(
-                items_table,
-                [[uuid.UUID(project_id), SCOPE_ID, ITEM_HASH, stored_message]],
-                column_names=["project_id", "scope_id", "item_hash", "content"],
-            )
 
     reader = CHSpanReader.__new__(CHSpanReader)
-    reader._client = _ScratchClient(ch_tables, spans_table, items_table)
+    reader._client = _ScratchClient(ch_tables, spans_table)
     try:
         yield reader, insert_span
     finally:
         ch_tables.command(f"DROP TABLE IF EXISTS {spans_table}")
-        ch_tables.command(f"DROP TABLE IF EXISTS {items_table}")
 
 
 def _message(text):
     return json.dumps({"role": "user", "content": text})
 
 
-def _seed_shared_trace(insert_span, own_project, trace_id, *, items_v1):
+def _seed_shared_trace(insert_span, own_project, trace_id):
     insert_span(
         own_project,
         OWN_ORG,
         trace_id=trace_id,
         span_id="shared-span",
-        preview="own preview" if items_v1 else _message("own inline question"),
-        stored_message=_message("own question") if items_v1 else None,
+        preview=_message("own inline question"),
     )
     insert_span(
         FOREIGN,
         FOREIGN_ORG,
         trace_id=trace_id,
         span_id="shared-span",
-        preview="foreign preview" if items_v1 else _message("foreign secret"),
-        stored_message=_message("foreign secret") if items_v1 else None,
+        preview=_message("foreign secret"),
     )
 
 
-@override_settings(FI_TRAJECTORY_STORE_READ_ENABLED=True)
-def test_shared_trace_id_two_projects_hydrates_only_caller_project(tenancy):
+def test_shared_trace_id_two_projects_reads_only_caller_project(tenancy):
     reader, insert_span = tenancy
     own = str(uuid.uuid4())
     trace_id = str(uuid.uuid4())
-    _seed_shared_trace(insert_span, own, trace_id, items_v1=True)
-    own_content = [{"role": "user", "content": "own question"}]
+    _seed_shared_trace(insert_span, own, trace_id)
+    own_content = {"role": "user", "content": "own inline question"}
 
     spans = reader.list_by_trace(trace_id, project_id=own)
     assert [(s.project_id, json.loads(s.input)) for s in spans] == [(own, own_content)]
@@ -196,66 +161,19 @@ def test_shared_trace_id_two_projects_hydrates_only_caller_project(tenancy):
     # The foreign tenant's own read sees only its own content.
     foreign_spans = reader.list_by_trace(trace_id, project_ids=[FOREIGN])
     assert [json.loads(s.input) for s in foreign_spans] == [
-        [{"role": "user", "content": "foreign secret"}]
+        {"role": "user", "content": "foreign secret"}
     ]
 
     with pytest.raises(UnscopedSpanReadError):
         reader.list_by_trace(trace_id)
 
 
-def _both_tenants_rows(reader, sql_tail, trace_id):
-    """Both tenants' rows for ``trace_id``, as a read with no project
-    predicate returns them (the input the hydration guard exists for)."""
-    return reader._client.query(sql_tail, parameters={"trace_id": trace_id})
-
-
-@override_settings(FI_TRAJECTORY_STORE_READ_ENABLED=True)
-def test_hydration_guard_leaves_a_row_outside_the_scope_unfilled(tenancy):
-    """Defence in depth on live ``trajectory_items``: handed both tenants'
-    rows under one tenant's scope, the hydrator fills only that tenant's row;
-    the other keeps its stored preview and none of its items are read."""
-    reader, insert_span = tenancy
-    own = str(uuid.uuid4())
-    trace_id = str(uuid.uuid4())
-    _seed_shared_trace(insert_span, own, trace_id, items_v1=True)
-    own_content = [{"role": "user", "content": "own question"}]
-    scope = _ReadScope.of(project_id=own)
-
-    rows = _both_tenants_rows(
-        reader,
-        f"SELECT {_active_select_sql(True)} FROM spans FINAL "
-        "WHERE trace_id = %(trace_id)s ORDER BY project_id",
-        trace_id,
-    ).result_rows
-    spans = reader._hydrate_chspans([_row_to_chspan(r) for r in rows], scope=scope)
-    by_project = {s.project_id: s.input for s in spans}
-    assert set(by_project) == {own, FOREIGN}
-    assert json.loads(by_project[own]) == own_content
-    assert by_project[FOREIGN] == "foreign preview"
-
-    result = _both_tenants_rows(
-        reader,
-        "SELECT id, toString(project_id) AS project_id, input, "
-        "input_item_hashes, output_item_hashes, tool_def_hashes, "
-        "toString(item_scope_id) AS item_scope_id, payload_encoding, "
-        "payload_envelope FROM spans FINAL WHERE trace_id = %(trace_id)s",
-        trace_id,
-    )
-    dicts = [dict(zip(result.column_names, r, strict=True)) for r in result.result_rows]
-    reader._hydrate_dict_rows(dicts, scope=scope, attr_key="attributes_extra")
-    by_project = {d["project_id"]: d["input"] for d in dicts}
-    assert json.loads(by_project[own]) == own_content
-    assert by_project[FOREIGN] == "foreign preview"
-
-
-@override_settings(FI_TRAJECTORY_STORE_READ_ENABLED=False)
 def test_shared_trace_id_inline_read_returns_only_caller_project(tenancy):
-    """With the trajectory store off (every deployment today), the project
-    predicate alone keeps the other tenant's inline content out."""
+    """The project predicate alone keeps the other tenant's inline content out."""
     reader, insert_span = tenancy
     own = str(uuid.uuid4())
     trace_id = str(uuid.uuid4())
-    _seed_shared_trace(insert_span, own, trace_id, items_v1=False)
+    _seed_shared_trace(insert_span, own, trace_id)
 
     spans = reader.list_by_trace(trace_id, project_id=own)
     assert [(s.project_id, s.input) for s in spans] == [
@@ -267,7 +185,6 @@ def test_shared_trace_id_inline_read_returns_only_caller_project(tenancy):
 
 
 @pytest.mark.django_db
-@override_settings(FI_TRAJECTORY_STORE_READ_ENABLED=True)
 def test_foreign_org_span_with_same_trace_id_not_returned(
     tenancy, project, monkeypatch
 ):
@@ -288,16 +205,14 @@ def test_foreign_org_span_with_same_trace_id_not_returned(
         str(project.organization_id),
         trace_id=trace_id,
         span_id="own-span",
-        preview="own preview",
-        stored_message=_message("own question"),
+        preview=_message("own question"),
     )
     insert_span(
         FOREIGN,
         FOREIGN_ORG,
         trace_id=trace_id,
         span_id="foreign-span",
-        preview="foreign preview",
-        stored_message=_message("foreign secret"),
+        preview=_message("foreign secret"),
     )
 
     @contextmanager

@@ -82,31 +82,6 @@ TRACE_ROLLUP_COLUMNS: tuple[str, ...] = (
     "trace_rollup_tool_count",
     "trace_rollup_failed_tool_count",
 )
-# What the rollup adds while the trajectory store is readable: the input-side
-# pointers of the earliest LLM span with input and the output-side pointers of
-# the latest LLM span with output, so both sides hydrate with the page's root
-# content. Stripped by ``hydrate_trace_content_rows`` before any consumer sees
-# a row. Tuple indices are 1-based positions in the content tuple fetched by
-# ``_trace_rollup_join_sql``.
-_LLM_POINTER_PROJECTIONS: tuple[tuple[str, int, str], ...] = (
-    ("first_llm_content", 3, "first_llm_span_id"),
-    ("first_llm_content", 4, "first_llm_payload_encoding"),
-    ("first_llm_content", 5, "first_llm_payload_envelope"),
-    ("first_llm_content", 6, "first_llm_item_scope_id"),
-    ("first_llm_content", 7, "first_llm_input_item_hashes"),
-    ("first_llm_content", 9, "first_llm_tool_def_hashes"),
-    ("first_llm_content", 10, "first_llm_created_at"),
-    ("last_llm_content", 3, "last_llm_span_id"),
-    ("last_llm_content", 4, "last_llm_payload_encoding"),
-    ("last_llm_content", 5, "last_llm_payload_envelope"),
-    ("last_llm_content", 6, "last_llm_item_scope_id"),
-    ("last_llm_content", 8, "last_llm_output_item_hashes"),
-    ("last_llm_content", 10, "last_llm_created_at"),
-)
-FIRST_LLM_POINTER_COLUMNS: tuple[str, ...] = tuple(
-    column for _, _, column in _LLM_POINTER_PROJECTIONS
-)
-FIRST_LLM_CONTENT_STATE_KEY = "_first_llm_content_state"
 
 
 def requested_attribute_values_sql(
@@ -220,9 +195,6 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
         if not (_blank_content(llm_input) and _blank_content(llm_output)):
             row["input"] = llm_input or ""
             row["output"] = llm_output or ""
-            llm_state = rollup.get(FIRST_LLM_CONTENT_STATE_KEY)
-            if llm_state:
-                row[_CONTENT_STATE_KEY] = llm_state
     for column, key in (
         ("model", "first_llm_model"),
         ("provider", "first_llm_provider"),
@@ -233,96 +205,6 @@ def apply_trace_rollup(row: dict[str, Any], rollup: Mapping[str, Any]) -> None:
     failed_tool_count = int(rollup.get("trace_rollup_failed_tool_count") or 0)
     if tool_count > 0 and failed_tool_count == tool_count:
         row["status"] = "ERROR"
-
-
-_CONTENT_STATE_KEY = "_content_state"
-
-
-def hydrate_trace_content_rows(
-    content_rows: list[dict[str, Any]],
-    query_fn: Any,
-    *,
-    state: Any,
-    surface: str,
-    project_id_fallback: str | None = None,
-) -> list[dict[str, Any]]:
-    """Hydrate a trace-list content replay in place, roots and fallback LLM
-    spans in one batched items read.
-
-    A root's ``input``/``output`` and ``attributes_extra`` are hydrated as
-    ``hydrate_span_dicts`` does. A rollup's ``first_llm_input`` and
-    ``last_llm_output`` (read only for a trace whose root has no content) are
-    hydrated from ``FIRST_LLM_POINTER_COLUMNS`` in the same read; the merged
-    side states go to ``FIRST_LLM_CONTENT_STATE_KEY`` so ``apply_trace_rollup``
-    carries them onto a row that falls back, and the pointer columns are
-    removed. A row without them is left as it was.
-    """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_INLINE,
-        CONTENT_STATE_KEY,
-        ENCODING_ITEMS_V1,
-        hydrate_span_dicts,
-    )
-    from tracer.services.clickhouse.v2.trajectory_refs import _one_side_envelope
-
-    llm_rows: list[dict[str, Any]] = []
-    bindings: list[tuple[dict[str, Any], str, str, dict[str, Any]]] = []
-    for row in content_rows:
-        pointers = {col: row.pop(col, None) for col in FIRST_LLM_POINTER_COLUMNS}
-        project_id = str(row.get("project_id") or project_id_fallback or "")
-        if pointers["first_llm_payload_encoding"] == ENCODING_ITEMS_V1:
-            llm_input_row = {
-                "id": pointers["first_llm_span_id"],
-                "project_id": project_id,
-                "payload_encoding": ENCODING_ITEMS_V1,
-                "payload_envelope": _one_side_envelope(
-                    pointers["first_llm_payload_envelope"], "in"
-                ),
-                "item_scope_id": pointers["first_llm_item_scope_id"],
-                "input_item_hashes": pointers["first_llm_input_item_hashes"],
-                "output_item_hashes": [],
-                "tool_def_hashes": pointers["first_llm_tool_def_hashes"],
-                "created_at": pointers["first_llm_created_at"],
-                "input": row.get("first_llm_input"),
-                "output": "",
-            }
-            llm_rows.append(llm_input_row)
-            bindings.append((row, "input", "first_llm_input", llm_input_row))
-        if pointers["last_llm_payload_encoding"] == ENCODING_ITEMS_V1:
-            llm_output_row = {
-                "id": pointers["last_llm_span_id"],
-                "project_id": project_id,
-                "payload_encoding": ENCODING_ITEMS_V1,
-                "payload_envelope": _one_side_envelope(
-                    pointers["last_llm_payload_envelope"], "out"
-                ),
-                "item_scope_id": pointers["last_llm_item_scope_id"],
-                "input_item_hashes": [],
-                "output_item_hashes": pointers["last_llm_output_item_hashes"],
-                "tool_def_hashes": [],
-                "created_at": pointers["last_llm_created_at"],
-                "input": "",
-                "output": row.get("last_llm_output"),
-            }
-            llm_rows.append(llm_output_row)
-            bindings.append((row, "output", "last_llm_output", llm_output_row))
-    hydrate_span_dicts(
-        [*content_rows, *llm_rows],
-        query_fn,
-        project_id_fallback=project_id_fallback,
-        attr_key="attributes_extra",
-        state=state,
-        surface=surface,
-    )
-    for row, side_field, rollup_field, llm in bindings:
-        row[rollup_field] = llm.get(side_field)
-        if CONTENT_STATE_KEY in llm:
-            states = row.setdefault(
-                FIRST_LLM_CONTENT_STATE_KEY,
-                {"input": CONTENT_INLINE, "output": CONTENT_INLINE},
-            )
-            states[side_field] = llm[CONTENT_STATE_KEY][side_field]
-    return content_rows
 
 
 @dataclass(frozen=True)
@@ -741,19 +623,6 @@ class _TraceRootReplayV2:
             "toStartOfHour(start_time), trace_id, id"
         )
         first_llm_content = "input, output"
-        first_llm_pointers = ""
-        if first_llm_refs:
-            # Each LLM span's pointers ride in the same tuple as its content,
-            # so they always describe the version that was read.
-            first_llm_content = (
-                "input, output, toString(id), payload_encoding, payload_envelope, "
-                "item_scope_id, input_item_hashes, output_item_hashes, "
-                "tool_def_hashes, created_at"
-            )
-            first_llm_pointers = "".join(
-                f",\n                tupleElement({source}, {index}) AS {column}"
-                for source, index, column in _LLM_POINTER_PROJECTIONS
-            )
         # Reference each WITH scalar once in the final SELECT. The analyzer
         # re-resolves a scalar subquery at every reference (its value is cached,
         # its analysis is not), and first_llm_contents nests trace_rollup_rows,
@@ -910,7 +779,7 @@ class _TraceRootReplayV2:
                 tupleElement(first_llm_content, 1) AS first_llm_input,
                 tupleElement(last_llm_content, 2) AS last_llm_output,
                 tupleElement(rollup_row, 14) AS trace_rollup_tool_count,
-                tupleElement(rollup_row, 15) AS trace_rollup_failed_tool_count{first_llm_pointers}
+                tupleElement(rollup_row, 15) AS trace_rollup_failed_tool_count
             FROM (
                 SELECT arrayJoin(trace_rollup_rows) AS rollup_row,
                     first_llm_contents AS page_first_llm_contents
@@ -988,18 +857,8 @@ class _TraceRootReplayV2:
             ("project_version_id", "latest_project_version_id"),
             ("_version", "_root_version"),
         ]
-        with_pointers = False
         if content:
             fields += self._root_replay_content_fields()
-            if include_trajectory:
-                from tracer.services.clickhouse.v2.trajectory_hydration import (
-                    TRAJECTORY_HYDRATION_COLUMNS,
-                    trajectory_read_state,
-                )
-
-                if trajectory_read_state().projects_pointers:
-                    with_pointers = True
-                    fields += [(col, col) for col in TRAJECTORY_HYDRATION_COLUMNS]
         else:
             fields += [
                 ("trace_name", "trace_name"),
@@ -1054,8 +913,6 @@ class _TraceRootReplayV2:
             selected.extend(self._root_replay_content_extra_select())
             if trace_rollup:
                 selected.extend(TRACE_ROLLUP_COLUMNS)
-                if with_pointers:
-                    selected.extend(FIRST_LLM_POINTER_COLUMNS)
                 params[f"{prefix}_rollup_trace_identities"] = tuple(
                     dict.fromkeys(
                         (str(project), str(trace))
@@ -1093,7 +950,7 @@ class _TraceRootReplayV2:
             ) AS replayed_root_versions
         ) AS latest_physical_roots
         {self._root_replay_content_join_sql() if content else ""}
-        {self._trace_rollup_join_sql(prefix, first_llm_refs=with_pointers) if trace_rollup else ""}
+        {self._trace_rollup_join_sql(prefix) if trace_rollup else ""}
         WHERE latest_is_deleted = 0
           {"" if runtime_cohort else "AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')"}
           {project_version}
@@ -1153,14 +1010,11 @@ class _TraceRootReplayV2:
         identities = self.content_root_identities_for_rows(rows)
         if {identity[1] for identity in identities} != set(map(str, trace_ids)):
             raise ValueError("v2 content replay identity escaped requested traces")
-        extra_kwargs: dict[str, Any] = {}
-        if include_trajectory:
-            extra_kwargs["include_trajectory"] = True
+        del include_trajectory
         return self._root_replay_query(
             identities,
             content=True,
             trace_rollup=include_trace_rollup,
-            **extra_kwargs,
         )
 
 
@@ -2567,19 +2421,6 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         )
         if not normalized_trace_ids or not requested_keys:
             return "", {}
-        from tracer.services.clickhouse.v2.trajectory_sql import (
-            builder_project_ids,
-            refuse_promoted_attribute_sql,
-        )
-
-        # A promoted content key left attributes_extra on items_v1 rows (its
-        # value is in trajectory items) and the sentinels are not span data:
-        # refuse those columns while the store is readable.
-        refuse_promoted_attribute_sql(
-            requested_keys,
-            surface="trace_attribute_columns",
-            project_ids=builder_project_ids(self),
-        )
 
         if trace_identities is None:
             if self.project_ids is not None:
@@ -3037,6 +2878,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         *,
         root_row_metrics: bool = False,
         exact: bool = False,
+        exclude_deleted: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Pagination count.
 
@@ -3050,10 +2892,11 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         raw path scales linearly with row count while the rollup stays
         O(hours × projects); the rollup is the only path that survives.
 
-        Slow path (with filters, or ``exact``): fall back to v1's uniq over
-        spans. The rollup can't answer filtered counts because it doesn't know
-        about attribute-level filter predicates, and it never gives back a root
-        deleted after it was counted, so it can't answer an exact count.
+        Slow path (with filters, ``exact`` or ``exclude_deleted``): fall back to
+        v1's uniq over spans. The rollup can't answer filtered counts because it
+        doesn't know about attribute-level filter predicates, and it never gives
+        back a root deleted after it was counted. The raw roots give one back
+        once its parts merge, or at once with ``exclude_deleted``.
         """
         # Fast-path: rollup-backed count is safe whenever the only filters
         # the caller supplied are time bounds (whole hours come from the
@@ -3068,6 +2911,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         )
         if (
             not exact
+            and not exclude_deleted
             and not non_time_filters
             and not excludes_time
             and not self.search
@@ -3103,6 +2947,7 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         return super().build_count_query(
             root_row_metrics=root_row_metrics,
             exact=exact,
+            exclude_deleted=exclude_deleted,
         )
 
 
@@ -3116,10 +2961,7 @@ class TraceListQueryBuilderV2(V2RewriteMixin, _TraceListQueryBuilderV2Core):
 
 
 __all__ = [
-    "FIRST_LLM_CONTENT_STATE_KEY",
-    "FIRST_LLM_POINTER_COLUMNS",
     "TRACE_ROLLUP_COLUMNS",
     "TraceListQueryBuilderV2",
     "apply_trace_rollup",
-    "hydrate_trace_content_rows",
 ]

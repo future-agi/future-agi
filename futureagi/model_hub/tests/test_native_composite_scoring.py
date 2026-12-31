@@ -142,6 +142,7 @@ def runner(links, boundaries):
         native.source_id = str(metric.template_id)
         native.source_configs = {"experiment_id": str(EXPERIMENT_ID)}
         native._resolved_version = SimpleNamespace(id=uuid.uuid4())
+        native._native_version_id = str(native._resolved_version.id)
         native._native_workspace = None
         native._native_guard = native._native_outcome = None
         native._native_preview = native._native_graph = False
@@ -191,11 +192,14 @@ def test_a_composite_scores_on_the_metrics_weights(
 
     outcome = _evaluate(native)
 
+    # The score keeps the text of the reason cell.
+    assert "child-a" in outcome["explanation"]
     assert outcome == {
         "metric_id": str(native.user_eval_metric_id),
         "evaluator_version_id": str(native._resolved_version.id),
         "status": "assessed",
         "value": pytest.approx(score),
+        "explanation": native._create_reason_cell.call_args.args[4],
     }
     # The children read this row's immutable input and its own output.
     assert [call.args[1] for call in judge.call_args_list] == [
@@ -302,7 +306,12 @@ def test_a_prompt_row_records_its_composite_score(runner, links, judge):
 
     assert result == {"status": "COMPLETED"}
     assert record.call_args.kwargs["score_refs"] == [
-        {**pin, "status": "assessed", "value": pytest.approx(0.35)}
+        {
+            **pin,
+            "status": "assessed",
+            "value": pytest.approx(0.35),
+            "explanation": native._create_reason_cell.call_args.args[4],
+        }
     ]
 
 

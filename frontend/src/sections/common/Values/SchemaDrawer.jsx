@@ -24,6 +24,8 @@ import SideDrawer from "src/components/side-drawer";
 import CustomTooltip from "src/components/tooltip";
 import axios from "src/utils/axios";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
+import { useAuthContext } from "src/auth/hooks";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { apiPath } from "src/api/contracts/api-surface";
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import { useGetDatasetDetail } from "src/api/develop/develop-detail";
@@ -62,12 +64,25 @@ const JSON_TYPES = new Set([
 const NUMBER_TYPES = new Set(["float", "integer"]);
 const SKIP_ORIGINS = new Set(["evaluation", "evaluation_reason"]);
 // W3-2: a schema covers the user's data only (the same columns the server
-// checks): generated outputs, evals and human labels are left out.
+// checks, services/dataset_schema.py enforced_schema): generated outputs,
+// evals and human labels are left out.
 const USER_ROLES = new Set(["input", "expected", "metadata"]);
+const GENERATED_ORIGINS = new Set([
+  "run_prompt",
+  "annotation_label",
+  "extracted_json",
+  "classification",
+  "extracted_entities",
+  "api_call",
+  "python_code",
+  "vector_db",
+  "conditional",
+]);
 const isUserColumn = (c) =>
   c?.role
-    ? USER_ROLES.has(String(c.role).toLowerCase())
-    : !SKIP_ORIGINS.has(c?.origin_type);
+    ? USER_ROLES.has(String(c.role).toLowerCase()) || c.role === "id"
+    : !SKIP_ORIGINS.has(c?.origin_type) &&
+      !GENERATED_ORIGINS.has(c?.origin_type);
 const KIND_ORDER = ["string", "number", "boolean", "object", "array", "null"];
 const KIND_COLOR = {
   string: "info.main",
@@ -331,6 +346,16 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
 
   const results = useMemo(() => {
     if (!declared) return [];
+    // A generated column may be named as required, but no row is judged by it.
+    const generated = new Set(
+      (data?.column_config ?? [])
+        .filter((c) => !isUserColumn(c))
+        .map((c) => c.name),
+    );
+    const checked = {
+      ...declared,
+      required: (declared.required ?? []).filter((n) => !generated.has(n)),
+    };
     const cols = columns.map((c) => ({
       name: c.name,
       json: JSON_TYPES.has(c.data_type),
@@ -343,10 +368,10 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
       );
       return {
         rowId: r.row_id,
-        ...validateRow(byName, declared, { columns: cols }),
+        ...validateRow(byName, checked, { columns: cols }),
       };
     });
-  }, [declared, rows, columns]);
+  }, [declared, rows, columns, data]);
   const failing = results.filter((r) => !r.ok);
   const groups = useMemo(() => groupIssues(failing), [failing]);
   const mode = enforceModeOf(schema);
@@ -394,6 +419,13 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
       refreshGrid?.(null, true);
     },
   });
+  // The server saves a schema for everyone who can write to the workspace
+  // (scoped_dataset with write in model_hub/services/dataset_splits.py).
+  const { role } = useAuthContext();
+  const canWrite = role
+    ? Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role])
+    : true;
+  const writeOff = readUnavailable || save.isPending || !canWrite;
 
   useEffect(() => setDraft(null), [format, declared]);
 
@@ -447,6 +479,19 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
               variant: "success",
             },
           ),
+      },
+    );
+  };
+
+  const removeSchema = () => {
+    setConfirm(null);
+    // An empty schema that is off is the server's "none": it drops the
+    // transformations with it (DatasetSchemaView.put).
+    save.mutate(
+      { declared: {}, enforce: "off" },
+      {
+        onSuccess: () =>
+          enqueueSnackbar("Schema removed", { variant: "success" }),
       },
     );
   };
@@ -560,7 +605,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
         <Select
           size="small"
           value={preset}
-          disabled={readUnavailable || save.isPending}
+          disabled={writeOff}
           onChange={(e) => setPreset(e.target.value)}
           aria-label="Start from"
           sx={{
@@ -586,15 +631,23 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
             </MenuItem>
           ))}
         </Select>
-        <Button
+        <CustomTooltip
+          show={!canWrite}
+          title="Viewers can't change a dataset's schema. Ask a workspace admin for Member access."
           size="small"
-          variant="contained"
-          color="primary"
-          disabled={readUnavailable || save.isPending}
-          onClick={declare}
         >
-          Declare
-        </Button>
+          <span>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={writeOff}
+              onClick={declare}
+            >
+              Declare
+            </Button>
+          </span>
+        </CustomTooltip>
       </Stack>
       <Box sx={{ flex: 1, overflow: "auto", px: 2, pb: 2 }}>
         {!data ? (
@@ -719,9 +772,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 <Button
                   size="small"
                   variant="outlined"
-                  disabled={
-                    !parsedDraft.ok || readUnavailable || save.isPending
-                  }
+                  disabled={!parsedDraft.ok || writeOff}
                   onClick={saveDraft}
                 >
                   Save
@@ -732,7 +783,10 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 variant="text"
                 color="inherit"
                 startIcon={
-                  <Iconify icon="solar:download-minimalistic-linear" width={14} />
+                  <Iconify
+                    icon="solar:download-minimalistic-linear"
+                    width={14}
+                  />
                 }
                 onClick={() =>
                   downloadJson(`${name}-schema.json`, {
@@ -759,7 +813,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 fullWidth
                 multiline
                 rows={10}
-                disabled={readUnavailable || save.isPending}
+                disabled={writeOff}
                 value={text}
                 onChange={(event) => setDraft(event.target.value)}
                 inputProps={{
@@ -778,7 +832,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 size="small"
                 value={mode}
                 onChange={(_, v) => v && v !== mode && setEnforce(v)}
-                disabled={readUnavailable || save.isPending}
+                disabled={writeOff}
                 aria-label="Schema enforcement"
                 sx={{ flexWrap: "wrap" }}
               >
@@ -890,6 +944,16 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
                 ))}
               </Box>
             )}
+            <Button
+              size="small"
+              variant="text"
+              color="error"
+              disabled={writeOff}
+              onClick={() => setConfirm({ count: 0, mode: "remove" })}
+              sx={{ typography: "s3", alignSelf: "flex-start" }}
+            >
+              Remove schema
+            </Button>
           </Stack>
         )}
         {isSurfaceShown("dataset.imports.transforms") &&
@@ -900,7 +964,7 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
               rows={rows}
               valueOf={cellValue}
               schema={schema}
-              saving={readUnavailable || save.isPending}
+              saving={writeOff}
               onSave={(transforms) =>
                 save.mutate(
                   { ...(schema ?? { enforce: "off" }), transforms },
@@ -934,7 +998,20 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
         maxWidth="xs"
       >
         <DialogContent>
-          {confirm?.mode === "reject" ? (
+          {confirm?.mode === "remove" ? (
+            <Stack gap={1} data-testid="schema-remove-check">
+              <Typography typography="s1" fontWeight={600}>
+                Remove this schema?
+              </Typography>
+              <Typography typography="s2">
+                {schema?.transforms?.length
+                  ? "The transformations set on it are removed too. "
+                  : ""}
+                Rows already saved stay as they are. New rows are no longer
+                checked.
+              </Typography>
+            </Stack>
+          ) : confirm?.mode === "reject" ? (
             <Stack gap={1} data-testid="schema-reject-check">
               <Typography typography="s1" fontWeight={600}>
                 Reject rows that don&apos;t match?
@@ -981,14 +1058,20 @@ const SchemaDrawerBody = ({ onClose, datasetId }) => {
             disabled={readUnavailable || save.isPending}
             onClick={() => {
               if (readUnavailable || save.isPending) return;
+              if (confirm?.mode === "remove") {
+                removeSchema();
+                return;
+              }
               const next = confirm?.mode === "reject" ? "reject" : "check";
               setConfirm(null);
               save.mutate({ ...schema, enforce: next });
             }}
           >
-            {confirm?.mode === "reject"
-              ? "Reject from now on"
-              : "Enable preview"}
+            {confirm?.mode === "remove"
+              ? "Remove schema"
+              : confirm?.mode === "reject"
+                ? "Reject from now on"
+                : "Enable preview"}
           </Button>
         </DialogActions>
       </ClosableDialog>

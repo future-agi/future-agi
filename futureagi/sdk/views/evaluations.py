@@ -36,6 +36,11 @@ from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
 from model_hub.models.evaluation import StatusChoices as EvaluationStatus
 from model_hub.utils.eval_template_visibility import visible_eval_template_q
+from model_hub.utils.remote_address import (
+    config_for_reader,
+    reads_full_addresses,
+    shortened_config,
+)
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -92,6 +97,7 @@ from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     StatusChoices,
 )
+from tracer.utils.parsers import EvalSafeJSONParser
 
 logger = structlog.get_logger(__name__)
 
@@ -271,7 +277,7 @@ class GetEvalStructureEvalIdView(APIView):
                     "organization": template.organization_id,
                     "owner": template.owner,
                     "eval_tags": template.eval_tags,
-                    "config": template.config,
+                    "config": config_for_reader(template.config, request),
                     "eval_id": template.eval_id,
                     "criteria": template.criteria,
                     "choices": template.choices,
@@ -291,7 +297,7 @@ class StandaloneEvalView(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
-    parser_classes = (JSONParser,)
+    parser_classes = (EvalSafeJSONParser,)
 
     @validated_request(
         request_serializer=SDKStandaloneEvalRequestSerializer,
@@ -599,7 +605,7 @@ class StandaloneEvalView_v2(APIView):
     _gm = GeneralMethods()
     authentication_classes = [APIKeyAuthentication]
     permission_classes = [IsAuthenticated]
-    parser_classes = (JSONParser,)
+    parser_classes = (EvalSafeJSONParser,)
 
     @validated_request(
         query_serializer=SDKStandaloneEvalV2QuerySerializer,
@@ -1205,6 +1211,7 @@ class GetEvalsView(APIView):
                 "owner",
             )
 
+            full = reads_full_addresses(request)
             eval_list = [
                 {
                     "id": str(eval["id"]),
@@ -1212,7 +1219,9 @@ class GetEvalsView(APIView):
                     "description": eval["description"],
                     "eval_id": eval["eval_id"],
                     "eval_tags": eval["eval_tags"],
-                    "config": eval["config"],
+                    "config": (
+                        eval["config"] if full else shortened_config(eval["config"])
+                    ),
                     "criteria": eval["criteria"],
                     "choices": eval["choices"],
                     "multi_choice": eval["multi_choice"],

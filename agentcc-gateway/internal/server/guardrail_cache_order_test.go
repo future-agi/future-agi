@@ -206,7 +206,7 @@ func (c countingCheck) Check(ctx context.Context, in *guardrails.CheckInput) *gu
 // setChecks sets the org's checks (none when checks is nil), with the
 // response cache on.
 func (g *cacheOrderGateway) setChecks(checks map[string]*tenant.GuardrailCheck) {
-	org := &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: true}}}
+	org := &tenant.OrgConfig{Cache: &tenant.CacheConfig{Enabled: true, Semantic: &tenant.SemanticCacheConfig{Enabled: new(true)}}}
 	if checks != nil {
 		org.Guardrails = &tenant.GuardrailConfig{Checks: checks}
 	}

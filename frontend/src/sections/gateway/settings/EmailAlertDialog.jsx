@@ -124,6 +124,18 @@ const PROVIDER_OPTIONS = [
 
 const WHOLE_NUMBER = /^\d+$/;
 const isEmail = (value) => z.email().safeParse(value).success;
+// "Name <address>"; a name with a comma or an @ in it must be quoted. The same
+// rule as agentcc/serializers/email_alert.py: Resend and SMTP take this form,
+// SendGrid takes only the plain address.
+const NAMED_ADDRESS = /^(?:"[^"<>\r\n]*"[ \t]*|[^"<>,@\r\n]*)<([^<>\s]+)>$/;
+const isAddressFor = (provider, value) =>
+  isEmail(
+    provider === "sendgrid" ? value : value.match(NAMED_ADDRESS)?.[1] ?? value,
+  );
+// A recipient that the alert has stays valid while its provider is the same.
+const isRecipientFor = (alert, provider, email) =>
+  isAddressFor(provider, email) ||
+  (alert?.provider === provider && Boolean(alert.recipients?.includes(email)));
 const hasText = (value) => Boolean(value?.trim());
 
 const storedConfigOf = (alert) =>
@@ -194,7 +206,7 @@ const alertSchema = (alert) => {
 
       if (!hasText(values.name)) fail(["name"], "Enter an alert name.");
       const badRecipients = values.recipients.filter(
-        (email) => !isEmail(email),
+        (email) => !isRecipientFor(alert, values.provider, email),
       );
       if (values.recipients.length === 0) {
         fail(["recipients"], "Add at least one recipient.");
@@ -224,7 +236,13 @@ const alertSchema = (alert) => {
           hasText(values.smtpPassword) ||
           (savedPassword &&
             sameSmtpServer(alert, values.smtpHost, values.smtpPort));
-        if (hasUsername && !hasPassword) {
+        // An older alert can hold a username with no password: it sends without a
+        // login, and the server keeps it while the username stays.
+        const keepsUsernameAlone =
+          keeps("smtp", "username") &&
+          !savedPassword &&
+          values.smtpUsername === cfg.username;
+        if (hasUsername && !hasPassword && !keepsUsernameAlone) {
           fail(
             ["smtpPassword"],
             savedPassword
@@ -244,9 +262,14 @@ const alertSchema = (alert) => {
       ) {
         fail(["apiKey"], "Enter the API key.");
       }
-      if (!hasText(values.fromEmail)) {
+      const fromEmail = values.fromEmail.trim();
+      const keepsSender =
+        values.provider !== "sendgrid" &&
+        keeps(values.provider, "from_email") &&
+        fromEmail === cfg.from_email.trim();
+      if (!fromEmail) {
         fail(["fromEmail"], "Enter the from email.");
-      } else if (!isEmail(values.fromEmail.trim())) {
+      } else if (!keepsSender && !isAddressFor(values.provider, fromEmail)) {
         fail(["fromEmail"], "Enter a valid email address.");
       }
 
@@ -509,7 +532,11 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
                       variant="outlined"
                       label={option}
                       size="small"
-                      color={isEmail(option) ? "default" : "error"}
+                      color={
+                        isRecipientFor(alert, provider, option)
+                          ? "default"
+                          : "error"
+                      }
                       {...getTagProps({ index })}
                       key={option}
                     />
@@ -654,6 +681,10 @@ export default function EmailAlertDialog({ open, onClose, alert }) {
           <FormField
             control={control}
             name="provider"
+            // Which addresses are valid depends on the provider.
+            deps={["recipients", "fromEmail"].filter(
+              (field) => isEdit || formState.touchedFields[field],
+            )}
             select
             label="Email provider"
             required

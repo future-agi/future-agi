@@ -1,35 +1,17 @@
-"""Filters and sort keys shared by the live dataset table and its row drawer.
+"""Filter errors and sort keys shared by the live dataset table and its row drawer.
 
 Both reads must walk the same rows in the same order, so neither may skip a
-filter it cannot answer or fail on a cell that does not parse.
+filter it cannot answer or fail on a cell that does not parse. The grid's own
+filters (``system:*`` and nested paths) are applied in ``dataset_grid_rows``.
 """
-
-from uuid import UUID
 
 from django.db.models import Case, F, FloatField, Func, TextField, Value, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Left, NullIf
-from rest_framework.exceptions import ValidationError
 
-from model_hub.models.choices import CellStatus, DataTypeChoices
-from model_hub.services.dataset_failed_filters import (
-    FAILED_FILTERS,
-    apply_failed_filter,
-    apply_nested_filter,
-    nested_filter_path,
-    validate_read_columns,
-)
-from model_hub.services.expression_rows import filter_expression_rows
+from model_hub.models.choices import DataTypeChoices
 
 ROW_ORDER_SORT = "system:order"
-EXPRESSION_FILTER = "system:expression"
-ROW_IDS_FILTER = "system:row_ids"
-CELL_ERROR_FILTER = "system:cell_error"
-LIVE_FILTERS = FAILED_FILTERS | {
-    EXPRESSION_FILTER,
-    ROW_IDS_FILTER,
-    CELL_ERROR_FILTER,
-}
 
 
 class DatasetFilterError(ValueError):
@@ -42,66 +24,6 @@ def filter_error_message(exc):
     while isinstance(detail, (dict, list)) and detail:
         detail = next(iter(detail.values())) if isinstance(detail, dict) else detail[0]
     return str(detail or exc) or "Invalid dataset filter."
-
-
-def _filter_row_ids(rows, config):
-    """Keep exactly the named rows.
-
-    The grid's ``New (N)`` view names rows still waiting to be saved by a
-    temporary id. Those match no saved row, so a view of only unsaved rows is
-    empty here.
-    """
-    values = config.get("filter_value")
-    if not (
-        config.get("filter_type") == "categorical"
-        and config.get("filter_op") == "in"
-        and isinstance(values, list)
-        and values
-        and all(isinstance(value, str) for value in values)
-    ):
-        raise ValidationError({"filters": "Invalid row-ID filter."})
-    saved = []
-    for value in values:
-        try:
-            saved.append(UUID(value))
-        except ValueError:
-            continue
-    return rows.filter(id__in=saved)
-
-
-def apply_live_filter(cells, rows, item, columns_map, *, deadline=None):
-    """Apply a filter that is not a plain column filter.
-
-    Returns the narrowed rows, or ``None`` when ``item`` names a plain column.
-    """
-    key, config = item["column_id"], item["filter_config"]
-    if key == EXPRESSION_FILTER:
-        return filter_expression_rows(
-            cells, rows, config, columns_map, deadline=deadline
-        )
-    if key == ROW_IDS_FILTER:
-        return _filter_row_ids(rows, config)
-    if key in FAILED_FILTERS:
-        validate_read_columns([item], [], columns_map)
-        return apply_failed_filter(cells, rows, item, columns_map)
-    if key == CELL_ERROR_FILTER:
-        if not (
-            config.get("filter_type") == "boolean"
-            and config.get("filter_op") == "equals"
-            and config.get("filter_value") is True
-        ):
-            raise ValidationError({"filters": "Invalid cell-error filter."})
-        return rows.filter(
-            id__in=cells.filter(
-                column_id__in=columns_map,
-                status=CellStatus.ERROR.value,
-                deleted=False,
-            ).values("row_id")
-        )
-    path = nested_filter_path(item, columns_map)
-    if path is not None:
-        return apply_nested_filter(cells, rows, item, path)
-    return None
 
 
 # Bounded so that no accepted text can overflow or underflow a double, either

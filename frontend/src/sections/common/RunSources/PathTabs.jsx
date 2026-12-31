@@ -47,6 +47,7 @@ import { shortWayGapsLine } from "./snippets/sdkShort";
 import { useWizardLayer } from "./pickerUi";
 import { SimulatedTag } from "./TodayStatus";
 import { STAND_IN_EVENTS } from "src/sections/common/Connect/connectCopy";
+import { isPrototypeMode } from "src/utils/prototype";
 import { SANDBOX_HEALTH_URL } from "./snippets/sandbox";
 import {
   agentDiff,
@@ -1068,7 +1069,7 @@ export default function PathTabs({
                 {sandboxCheck?.simulated ? (
                   <SimulatedTag event={STAND_IN_EVENTS.sandbox} />
                 ) : null}
-                {sandboxCheck?.state === "down" ? (
+                {sandboxCheck?.state === "down" && isPrototypeMode() ? (
                   <Stack direction="row" alignItems="center" gap={0.75}>
                     <Button
                       size="small"

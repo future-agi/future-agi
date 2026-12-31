@@ -16,7 +16,7 @@ const DeleteRowAction = ({ selectedCount }) => {
     <DialogContent sx={{ padding: 0, margin: "2px 0 0" }}>
       <StyledBox>
         <HelperText
-          text={`Are you sure you want to delete the selected ${selectedCount} row${selectedCount > 1 ? "s" : ""}?`}
+          text={`Are you sure you want to delete the selected ${selectedCount} row${selectedCount > 1 ? "s" : ""}? This can't be undone.`}
         />
       </StyledBox>
     </DialogContent>

@@ -1,4 +1,4 @@
-"""A built-in evaluator that was never used has no version until its first run."""
+"""A built-in evaluator without a version is recorded by its definition."""
 
 import uuid
 from unittest.mock import patch
@@ -14,6 +14,7 @@ from model_hub.models.evals_metric import (
 from model_hub.models.experiments import ExperimentRun
 from model_hub.services.eval_template_as_of import built_in_first_version
 from model_hub.services.external_run_evaluations import process_stored_run_evaluation
+from model_hub.services.recorded_evaluators import template_definition
 from model_hub.tests.recorded_experiments import (
     EXACT_MATCH,
     make_dataset,
@@ -54,6 +55,17 @@ def the_version(template):
     assert (version.organization_id, version.workspace_id) == (None, None)
     assert version.is_default and version.config_snapshot == template.config
     return version
+
+
+def assert_pins_the_definition(run, template):
+    """The run names the evaluator's definition; no version row is written."""
+    (pin,) = run.evaluator_versions
+    saved = EvalTemplate.no_workspace_objects.get(pk=template.pk)
+    assert pin["template_id"] == str(template.id)
+    assert pin["definition_source"] == "template"
+    assert pin["version_number"] is None
+    assert pin["evaluator_version_id"] == str(template_definition(saved).id)
+    assert not EvalTemplateVersion.all_objects.filter(eval_template=template).exists()
 
 
 def test_the_first_experiment_with_a_built_in_evaluator_is_recorded(
@@ -101,8 +113,7 @@ def test_the_first_experiment_with_a_built_in_evaluator_is_recorded(
     assert result["runs_total"] == 1
     assert result["results_availability"]["reason"] is None
     run = ExperimentRun.no_workspace_objects.get(experiment_id=experiment_id)
-    (pin,) = run.evaluator_versions
-    assert pin["evaluator_version_id"] == str(the_version(built_in).id)
+    assert_pins_the_definition(run, built_in)
 
 
 def test_an_uploaded_run_is_evaluated_by_an_unused_built_in_evaluator(
@@ -169,9 +180,11 @@ def test_an_uploaded_run_is_evaluated_by_an_unused_built_in_evaluator(
     assert response.status_code == 200, response.data
     child_id = response.data["result"]["id"]
     (pin,) = response.data["result"]["evaluator_bindings"]
-    assert pin["evaluator_version_id"] == str(the_version(built_in).id)
     assert process_stored_run_evaluation(child_id)["status"] == "completed"
     child = ExperimentRun.no_workspace_objects.get(id=child_id)
+    assert_pins_the_definition(child, built_in)
+    (recorded,) = child.evaluator_versions
+    assert pin["evaluator_version_id"] == recorded["evaluator_version_id"]
     assert {item.output: item.score_refs[0]["value"] for item in child.items.all()} == {
         "a1": 0.9,
         "wrong": 0.2,

@@ -367,8 +367,8 @@ def test_synthetic_get_to_regenerate_put_round_trip_recovers_failed_generation(
     )
     monkeypatch.setattr(
         synthetic.create_synthetic_dataset,
-        "delay",
-        lambda *args, **kwargs: queued_creates.append(kwargs),
+        "apply_async",
+        lambda *, kwargs, **_options: queued_creates.append(kwargs),
     )
 
     factory = APIRequestFactory()

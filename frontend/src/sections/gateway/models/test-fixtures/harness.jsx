@@ -63,7 +63,7 @@ export function demoResponses(endpoints, overrides = {}) {
     [gw.managedModelsCatalog]: { status: true, result: DEMO_CATALOG },
     [gw.providers("default")]: { status: true, result: DEMO_PROVIDERS },
     [gw.analyticsModels]: { status: true, result: { models: [] } },
-    "/agentcc/account-pools/models": { models: [] },
+    "/agentcc/account-pools/models": { object: "list", models: [], data: [] },
     // The org's request logs: none unless a test gives some.
     [gw.requestLogs]: fakeRequestLogs([]),
     // The Prompts model list (the platform catalog): empty unless a test

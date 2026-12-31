@@ -16,6 +16,7 @@ from tfc.ee_loader import is_cloud_env
 from tfc.routers import force_primary
 from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.path_redaction import redact_token_path
 
 logger = structlog.get_logger(__name__)
 
@@ -96,7 +97,7 @@ def enforce_waitlist_gate(request: Any, organization: Organization | None) -> No
             "access_denied",
             reason="waitlisted",
             organization_id=str(organization.id),
-            path=getattr(request, "path_info", None),
+            path=redact_token_path(getattr(request, "path_info", None) or ""),
         )
         raise Waitlisted()
 

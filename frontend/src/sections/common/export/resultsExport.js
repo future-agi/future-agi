@@ -10,6 +10,9 @@ import {
   RESULTS_PAGE_SIZE,
   runResultsParams,
 } from "src/api/develop/run-results";
+import { withReasons } from "src/api/develop/result-reasons";
+import { failedEvalSentence } from "src/sections/experiment-detail/results/cells/cellCommon";
+import { choiceLabel } from "src/sections/common/Metrics/metricFormat";
 import { pillLabel } from "src/sections/common/Results/filterPills";
 import {
   hidesEmpty,
@@ -200,7 +203,8 @@ export function resultsMeta({ dataset, view, summary, exportedAt, scope }) {
             ? Object.fromEntries(
                 Object.entries(m.versions).map(([id, v]) => [
                   runLabel(runs.find((r) => r.run_id === id)) || id,
-                  v,
+                  // `versions` holds ids; the readable one is its label.
+                  m.version_labels?.[id] ?? v,
                 ]),
               )
             : m.version ?? null,
@@ -239,6 +243,39 @@ const firstTrace = (res) =>
     ? res.trace_ids
     : (res?.trials_detail ?? []).map((t) => t.trace_id).filter(Boolean);
 
+/** A score's reason; a failed evaluation's in the page's words, never the raw server text. */
+const reasonWords = (s) =>
+  s?.reason ??
+  (s?.status === "error"
+    ? failedEvalSentence(s.explanation) ?? "The evaluation failed."
+    : null);
+
+/** The reason of a cell: with several tries, each try's on its own line. */
+function cellReason(res, key) {
+  const tries = (res.trials_detail ?? []).filter((t) => t.scores?.[key]);
+  if (tries.length > 1) {
+    const lines = tries
+      .map((t) => [t.trial, reasonWords(t.scores[key])])
+      .filter(([, words]) => words)
+      .map(([trial, words]) => `Trial ${trial}: ${words}`);
+    if (lines.length) return lines.join("\n");
+  }
+  return res.scores[key].reason ?? reasonWords(tries[0]?.scores[key]);
+}
+
+/**
+ * A score in words, as the file has always had it: `Passed` / `Failed`, or the
+ * chosen label. Null for a number of its own (a score, tries that disagree):
+ * the file then keeps the number. `tries` = the scored tries behind the value.
+ */
+const scoreWords = (m, s, tries) => {
+  if (s?.display) return s.display;
+  if (m?.output_type !== "pass_fail")
+    return choiceLabel(m, s?.value, { tries });
+  if (s?.value === 1) return "Passed";
+  return s?.value === 0 ? "Failed" : null;
+};
+
 /** One run's result as the file shows it (JSON / JSONL). */
 function runRecord(res, run, summary) {
   if (!res) return null;
@@ -248,9 +285,10 @@ function runRecord(res, run, summary) {
     if (!s) return;
     evals[m.name ?? m.key] = {
       value: s.value ?? null,
-      display: s.display ?? null,
-      reason: s.reason ?? null,
-      evaluator_version: s.evaluator_version ?? null,
+      display: scoreWords(m, s, s.n),
+      reason: cellReason(res, m.key),
+      evaluator_version:
+        s.evaluator_version ?? m.version_labels?.[run?.run_id] ?? null,
       ...(Array.isArray(s.trials) && s.trials.length > 1
         ? { trials: s.trials }
         : {}),
@@ -258,7 +296,7 @@ function runRecord(res, run, summary) {
         ? {
             human_override: {
               value: s.override.value ?? null,
-              comment: s.override.comment || null,
+              comment: s.override.explanation || null,
               at: s.override.at ?? null,
             },
           }
@@ -296,10 +334,17 @@ function runRecord(res, run, summary) {
             cost: t.cost ?? null,
             trace_id: t.trace_id ?? null,
             evals: Object.fromEntries(
-              Object.entries(t.scores ?? {}).map(([k, s]) => [
-                evalMetrics(summary).find((m) => m.key === k)?.name ?? k,
-                { value: s?.value ?? null, reason: s?.reason ?? null },
-              ]),
+              Object.entries(t.scores ?? {}).map(([k, s]) => {
+                const metric = evalMetrics(summary).find((m) => m.key === k);
+                return [
+                  metric?.name ?? k,
+                  {
+                    value: s?.value ?? null,
+                    display: scoreWords(metric, s, 1),
+                    reason: reasonWords(s),
+                  },
+                ];
+              }),
             ),
           })),
         }
@@ -337,7 +382,8 @@ export function resultsRecords({ rows, summary, layout = "row" }) {
 
   const records = (rows ?? []).map((r) => ({
     row_id: r.example_id,
-    row: Number.isFinite(r.row_order) ? r.row_order : null,
+    // The read counts rows from 0; the file names them as the page does.
+    row: Number.isFinite(r.row_order) ? r.row_order + 1 : null,
     splits: r.splits ?? [],
     inputs: r.inputs ?? {},
     expected: r.expected?.value ?? {},
@@ -592,7 +638,7 @@ export async function fetchResultsExport(
     });
     done += 1;
     onProgress?.({ stage: "full", done, total: listed.length });
-    return res?.data?.result?.rows?.[0] ?? row;
+    return withReasons(res?.data?.result?.rows?.[0] ?? row);
   });
   return {
     rows: full,

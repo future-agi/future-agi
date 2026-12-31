@@ -78,15 +78,30 @@ def reconcile_http_input_ports(node: Node, config: dict[str, Any]) -> None:
     _auto_create_edges_for_node(node)
 
 
+def _output_port_specs(
+    node: Node, ports_data: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The template's output ports, named by the client and typed as an object.
+
+    The runner always returns an object (status_code, headers, body). The
+    template leaves the type open, so it is set here: the web builder accepts
+    {{node.response.body}} only for a port typed as an object.
+    """
+    return [
+        {**spec, "data_schema": {"type": "object"}}
+        for spec in _merge_template_ports(node, ports_data, PortDirection.OUTPUT)
+    ]
+
+
 def _sync_output_schemas(node: Node) -> None:
-    """Give stored output ports the template's schema; ids and edges stay."""
-    for spec in _merge_template_ports(node, [], PortDirection.OUTPUT):
-        template_schema = spec["data_schema"]
+    """Give stored output ports the runner's schema; ids and edges stay."""
+    for spec in _output_port_specs(node, []):
+        output_schema = spec["data_schema"]
         stored = Port.no_workspace_objects.filter(
             node=node, direction=PortDirection.OUTPUT, key=spec["key"]
         )
-        stored.exclude(data_schema=template_schema).update(
-            data_schema=template_schema, updated_at=timezone.now()
+        stored.exclude(data_schema=output_schema).update(
+            data_schema=output_schema, updated_at=timezone.now()
         )
 
 
@@ -98,7 +113,7 @@ def _update_output_port(
     A port is created only when the node has none. Without an output port in
     ``ports_data`` the stored name is kept.
     """
-    (spec,) = _merge_template_ports(node, ports_data, PortDirection.OUTPUT)
+    (spec,) = _output_port_specs(node, ports_data)
     stored = list(
         Port.no_workspace_objects.filter(
             node=node, direction=PortDirection.OUTPUT
@@ -129,8 +144,9 @@ class HttpRequestHandler(NodePortHandler):
     Checks the config against the template schema (types and bounds on a
     draft, the full schema otherwise) and creates one input port per
     {{variable}} in the config. Output ports are the template's: the client
-    may name them, but their data schema always comes from the template,
-    because the runner returns the same shape for every request.
+    may name them, but they are stored as an object whatever type was sent,
+    because the runner returns the same shape for every request and any other
+    type would mark the answer invalid and skip the next node.
     """
 
     def handle(
@@ -149,7 +165,7 @@ class HttpRequestHandler(NodePortHandler):
 
         _create_ports_from_fe_array(
             node,
-            _merge_template_ports(node, data.get("ports", []), PortDirection.OUTPUT),
+            _output_port_specs(node, data.get("ports", [])),
             organization=organization,
             workspace=workspace,
             skip_validation=skip_validation,

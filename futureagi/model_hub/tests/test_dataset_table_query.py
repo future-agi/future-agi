@@ -1,7 +1,7 @@
 """The dataset grid and its row drawer: one filtered set, in one order."""
 
 import json
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from rest_framework import status
@@ -119,7 +119,7 @@ def test_expression_filter_narrows_the_grid_and_the_drawer(auth_client, seed):
     assert walk(auth_client, seed, [expression]) == [1, 2, 4]
 
 
-def test_new_rows_filter_ignores_ids_that_are_not_saved_yet(auth_client, seed):
+def test_new_rows_filter_shows_only_the_saved_rows_it_names(auth_client, seed):
     seed.column("text", "text", list("abcde"))
     saved = [str(seed.rows[1].id), str(seed.rows[3].id)]
 
@@ -127,9 +127,9 @@ def test_new_rows_filter_ignores_ids_that_are_not_saved_yet(auth_client, seed):
         return [rule("system:row_ids", "categorical", "in", ids)]
 
     assert walk(auth_client, seed, new(saved)) == [1, 3]
-    assert walk(auth_client, seed, new([*saved, "file-lx1-0"])) == [1, 3]
-    # Right after an import every id is temporary: no saved row may show.
-    assert walk(auth_client, seed, new(["file-lx1-0", "new-lx1-1"])) == []
+    # Right after an import no row is saved: the grid then names the nil id
+    # (never a temporary one, which is refused), and no saved row may show.
+    assert walk(auth_client, seed, new([str(UUID(int=0))])) == []
 
 
 def test_new_rows_filter_stays_inside_the_dataset(auth_client, seed, workspace):
@@ -148,7 +148,8 @@ def test_json_path_and_failure_filters_narrow_both_reads(auth_client, seed):
         ["Failed", "Passed", "false", "true", ""],
         source=SourceChoices.EVALUATION.value,
     )
-    Cell.objects.filter(column=meta, row=seed.rows[3]).update(
+    # Only a generated column's cell can fail to run.
+    Cell.objects.filter(column=verdict, row=seed.rows[3]).update(
         status=CellStatus.ERROR.value
     )
 
@@ -169,7 +170,8 @@ def test_json_path_and_failure_filters_narrow_both_reads(auth_client, seed):
         rule("system:expression", "text", "equals", "score >"),
         rule("system:expression", "text", "equals", "no_such_column = 1"),
         rule("system:row_ids", "categorical", "in", []),
-        rule("system:tags", "categorical", "in", ["x"]),
+        rule("system:row_ids", "categorical", "in", ["file-lx1-0"]),
+        rule("system:not_a_filter", "categorical", "in", ["x"]),
         rule(uuid4(), "text", "equals", "x"),
         rule(f"{uuid4()}::a", "text", "equals", "x"),
         rule("SCORE", "number", "equals", "abc"),

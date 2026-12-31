@@ -521,6 +521,8 @@ var routingKeyOwners = map[string]string{
 	"max_total_attempts":       "G16",
 	"retry_budget":             "G16",
 	"rollout":                  "G9",
+
+	"provider_rules_all_endpoints": "existing: TestOrgRulesHoldOnEveryEndpoint, TestOrgRulesHoldOnChatAndMessagesUnlessExtended",
 }
 
 // routingKeysAwaitingRuling are parsed and change nothing, and no lane in

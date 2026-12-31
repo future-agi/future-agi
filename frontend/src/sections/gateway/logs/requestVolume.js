@@ -11,11 +11,11 @@ const DAY = 24 * HOUR;
 const UNIT = { minute: "minute", hour: "hour", day: "day" };
 
 /**
- * The window and bucket size for the logs' time filters, the table's own
- * window: with no start time, from the oldest request that matches the
- * table (`oldest`) to the end; the last 24 hours only while that is not
- * known. Up to now when no end is set. Buckets: by minute up to 6 hours, by
- * hour up to 7 days, else by day (the API's own sizes).
+ * The window and bucket size for the logs' time filters. With no start time,
+ * the 24 hours before the end, unless the caller names the oldest request
+ * (`oldest`); the Logs page does not, as that would count the whole history.
+ * Up to now when no end is set. Buckets: by minute up to 6 hours, by hour up
+ * to 7 days, else by day (the API's own sizes).
  */
 export function volumeWindow(filters = {}, now = new Date(), oldest = null) {
   const after = parseFilterTime(filters.startedAfter);

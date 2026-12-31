@@ -2302,6 +2302,15 @@ def test_sources_are_refused_up_front_without_a_world_snapshot(
         str(environment.environment_version_id),
         {"id": None, "revision": 0},
     )
+    # A ready release never had a snapshot; it is not an old build.
+    environment.payload = {
+        **(environment.payload or {}),
+        "metadata": {"release_composition": {"environment": []}},
+    }
+    caps = harness_sources.source_capabilities(environment)
+    assert caps["upload"]["enabled"] is False
+    assert "ready release" in caps["upload"]["reason"]
+    assert "built before" not in caps["upload"]["reason"]
 
 
 @pytest.mark.django_db
