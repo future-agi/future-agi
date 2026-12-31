@@ -1,8 +1,8 @@
 {
   "schema": "connector-gateway-servers/v1",
   "bundle": {
-    "version": "2026.12.30.2",
-    "sha256": "8f860725331ef666c1fc2a5ba42a4c9fcbc1c51005e8408c86a0d62f551c2c4f"
+    "version": "2026.12.30.3",
+    "sha256": "34e8b418590cac837cd51046bbd42a3ae2629a9f2be5eeb9229581ace8d7491c"
   },
   "servers": [
     {
@@ -13128,7 +13128,7 @@
       }
     },
     {
-      "catalogRef": "cartesia/mcp@1.0.0",
+      "catalogRef": "cartesia/mcp@1.0.1",
       "app": "cartesia",
       "provider": "mcp",
       "default": true,
@@ -13138,7 +13138,7 @@
       "server": {
         "url": "https://mcp.cartesia.ai/mcp",
         "transport": "http",
-        "catalog_ref": "cartesia/mcp@1.0.0"
+        "catalog_ref": "cartesia/mcp@1.0.1"
       }
     },
     {
@@ -23260,7 +23260,7 @@
       }
     },
     {
-      "catalogRef": "docsend/mcp@1.0.0",
+      "catalogRef": "docsend/mcp@1.0.1",
       "app": "docsend",
       "provider": "mcp",
       "default": true,
@@ -23270,7 +23270,7 @@
       "server": {
         "url": "https://docsend.com/mcp",
         "transport": "http",
-        "catalog_ref": "docsend/mcp@1.0.0"
+        "catalog_ref": "docsend/mcp@1.0.1"
       }
     },
     {
@@ -31394,7 +31394,7 @@
       }
     },
     {
-      "catalogRef": "gamma/mcp@1.0.0",
+      "catalogRef": "gamma/mcp@1.0.1",
       "app": "gamma",
       "provider": "mcp",
       "default": true,
@@ -31404,7 +31404,7 @@
       "server": {
         "url": "https://mcp.gamma.app/mcp",
         "transport": "http",
-        "catalog_ref": "gamma/mcp@1.0.0"
+        "catalog_ref": "gamma/mcp@1.0.1"
       }
     },
     {
@@ -32752,7 +32752,7 @@
       }
     },
     {
-      "catalogRef": "gitguardian/mcp@1.0.0",
+      "catalogRef": "gitguardian/mcp@1.0.1",
       "app": "gitguardian",
       "provider": "mcp",
       "default": true,
@@ -32762,7 +32762,7 @@
       "server": {
         "url": "https://mcp.gitguardian.com/mcp",
         "transport": "http",
-        "catalog_ref": "gitguardian/mcp@1.0.0"
+        "catalog_ref": "gitguardian/mcp@1.0.1"
       }
     },
     {
@@ -35902,7 +35902,7 @@
       }
     },
     {
-      "catalogRef": "highlevel/mcp@1.0.0",
+      "catalogRef": "highlevel/mcp@1.0.1",
       "app": "highlevel",
       "provider": "mcp",
       "default": true,
@@ -35912,7 +35912,7 @@
       "server": {
         "url": "https://services.leadconnectorhq.com/mcp/anthropic/v2",
         "transport": "http",
-        "catalog_ref": "highlevel/mcp@1.0.0"
+        "catalog_ref": "highlevel/mcp@1.0.1"
       }
     },
     {
@@ -46468,7 +46468,7 @@
       }
     },
     {
-      "catalogRef": "microsoft-entra-id/admin-mcp@1.0.0",
+      "catalogRef": "microsoft-entra-id/admin-mcp@1.1.0",
       "app": "microsoft-entra-id",
       "provider": "admin-mcp",
       "default": true,
@@ -46478,7 +46478,7 @@
       "server": {
         "url": "https://mcp.svc.cloud.microsoft/admin",
         "transport": "http",
-        "catalog_ref": "microsoft-entra-id/admin-mcp@1.0.0"
+        "catalog_ref": "microsoft-entra-id/admin-mcp@1.1.0"
       }
     },
     {
@@ -50731,7 +50731,7 @@
       }
     },
     {
-      "catalogRef": "omnisend/mcp@1.0.0",
+      "catalogRef": "omnisend/mcp@1.0.1",
       "app": "omnisend",
       "provider": "mcp",
       "default": true,
@@ -50741,7 +50741,7 @@
       "server": {
         "url": "https://mcp.omnisend.com/mcp",
         "transport": "http",
-        "catalog_ref": "omnisend/mcp@1.0.0"
+        "catalog_ref": "omnisend/mcp@1.0.1"
       }
     },
     {
@@ -57353,7 +57353,7 @@
       }
     },
     {
-      "catalogRef": "qdrant/mcp@1.0.0",
+      "catalogRef": "qdrant/mcp@1.0.1",
       "app": "qdrant",
       "provider": "mcp",
       "default": true,
@@ -57363,7 +57363,7 @@
       "server": {
         "url": "https://api.cloud.qdrant.io/mcp",
         "transport": "http",
-        "catalog_ref": "qdrant/mcp@1.0.0"
+        "catalog_ref": "qdrant/mcp@1.0.1"
       }
     },
     {
@@ -60749,7 +60749,7 @@
       }
     },
     {
-      "catalogRef": "rudderstack/mcp@1.0.0",
+      "catalogRef": "rudderstack/mcp@1.0.1",
       "app": "rudderstack",
       "provider": "mcp",
       "default": true,
@@ -60759,7 +60759,7 @@
       "server": {
         "url": "https://mcp.rudderstack.com/mcp",
         "transport": "http",
-        "catalog_ref": "rudderstack/mcp@1.0.0"
+        "catalog_ref": "rudderstack/mcp@1.0.1"
       }
     },
     {
@@ -63875,7 +63875,7 @@
       }
     },
     {
-      "catalogRef": "shippo/mcp@1.0.0",
+      "catalogRef": "shippo/mcp@1.0.1",
       "app": "shippo",
       "provider": "mcp",
       "default": true,
@@ -63885,7 +63885,7 @@
       "server": {
         "url": "https://mcp.shippo.com",
         "transport": "http",
-        "catalog_ref": "shippo/mcp@1.0.0"
+        "catalog_ref": "shippo/mcp@1.0.1"
       }
     },
     {
@@ -66389,7 +66389,7 @@
       }
     },
     {
-      "catalogRef": "square/mcp@1.1.0",
+      "catalogRef": "square/mcp@1.1.1",
       "app": "square",
       "provider": "mcp",
       "default": true,
@@ -66399,7 +66399,7 @@
       "server": {
         "url": "https://mcp.squareup.com/mcp",
         "transport": "http",
-        "catalog_ref": "square/mcp@1.1.0"
+        "catalog_ref": "square/mcp@1.1.1"
       }
     },
     {
@@ -67731,7 +67731,7 @@
       }
     },
     {
-      "catalogRef": "synq-data/mcp-oauth@1.0.0",
+      "catalogRef": "synq-data/mcp-oauth@1.1.0",
       "app": "synq-data",
       "provider": "mcp-oauth",
       "default": false,
@@ -67739,13 +67739,13 @@
       "auth": "mcp_oauth",
       "credentialModes": ["shared", "per_user"],
       "server": {
-        "url": "https://mcp.synq.io/v1",
+        "url": "https://mcp.synq.io/mcp",
         "transport": "http",
-        "catalog_ref": "synq-data/mcp-oauth@1.0.0"
+        "catalog_ref": "synq-data/mcp-oauth@1.1.0"
       }
     },
     {
-      "catalogRef": "synq-data/vendor-mcp@1.0.0",
+      "catalogRef": "synq-data/vendor-mcp@1.1.0",
       "app": "synq-data",
       "provider": "vendor-mcp",
       "default": true,
@@ -67761,9 +67761,9 @@
         }
       ],
       "server": {
-        "url": "https://mcp.synq.io/v1",
+        "url": "https://mcp.synq.io/mcp",
         "transport": "http",
-        "catalog_ref": "synq-data/vendor-mcp@1.0.0"
+        "catalog_ref": "synq-data/vendor-mcp@1.1.0"
       }
     },
     {
@@ -68091,7 +68091,7 @@
       }
     },
     {
-      "catalogRef": "tavus/mcp@1.0.0",
+      "catalogRef": "tavus/mcp@1.0.1",
       "app": "tavus",
       "provider": "mcp",
       "default": true,
@@ -68101,7 +68101,7 @@
       "server": {
         "url": "https://mcp.tavus.io/mcp",
         "transport": "http",
-        "catalog_ref": "tavus/mcp@1.0.0"
+        "catalog_ref": "tavus/mcp@1.0.1"
       }
     },
     {
@@ -72787,7 +72787,7 @@
       }
     },
     {
-      "catalogRef": "whatsapp-business/mcp@1.0.0",
+      "catalogRef": "whatsapp-business/mcp@1.0.1",
       "app": "whatsapp-business",
       "provider": "mcp",
       "default": true,
@@ -72797,7 +72797,7 @@
       "server": {
         "url": "https://mcp.facebook.com/whatsapp_business_tools",
         "transport": "http",
-        "catalog_ref": "whatsapp-business/mcp@1.0.0"
+        "catalog_ref": "whatsapp-business/mcp@1.0.1"
       }
     },
     {
@@ -74363,7 +74363,7 @@
       }
     },
     {
-      "catalogRef": "zoominfo/mcp@1.0.0",
+      "catalogRef": "zoominfo/mcp@1.0.1",
       "app": "zoominfo",
       "provider": "mcp",
       "default": true,
@@ -74373,7 +74373,7 @@
       "server": {
         "url": "https://mcp.zoominfo.com/mcp",
         "transport": "http",
-        "catalog_ref": "zoominfo/mcp@1.0.0"
+        "catalog_ref": "zoominfo/mcp@1.0.1"
       }
     },
     {

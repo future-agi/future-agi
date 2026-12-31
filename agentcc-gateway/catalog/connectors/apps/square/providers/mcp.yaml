@@ -1,7 +1,11 @@
+# Square's hosted MCP server advertises DCR, but live probe on 2026-12-29
+# returned HTTP 400: Invalid redirect URI ... - domain not in allowlist.
+# Square documents a DCR redirect-URI allowlist form at
+# https://forms.gle/tFJLDX4skizJMp9X8 (linked from developer.squareup.com/docs/mcp).
 schema: connector-manifest/v1#provider
 app: square
 id: mcp
-version: 1.1.0
+version: 1.1.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -34,6 +38,11 @@ auth:
     registration:
     - dcr
     - preregistered
+  clientApproval:
+    required: true
+    program: Square MCP DCR redirect-URI domain allowlist
+    url: https://forms.gle/tFJLDX4skizJMp9X8
+    source: https://developer.squareup.com/docs/mcp
 tools:
   source: upstream_mcp
   defaultPosture: ask
@@ -75,5 +84,8 @@ sources:
 - fact: auth.oauth2.registration
   url: https://developer.squareup.com/docs/oauth-api/overview
   fetchedAt: '2026-12-29'
+- fact: auth.clientApproval
+  url: https://developer.squareup.com/docs/mcp
+  fetchedAt: '2026-12-30'
 x-omega:
   ee: exclude
