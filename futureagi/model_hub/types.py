@@ -5,7 +5,13 @@ Type definitions and dataclasses for model_hub
 from dataclasses import dataclass
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from agentic_eval.core.utils.reasoning_capabilities import (
+    ReasoningEffortLevel,
+    validate_judge_model_params,
+    validate_reasoning_effort,
+)
 
 
 @dataclass
@@ -150,6 +156,19 @@ class EvalCreateRequest(BaseModel):
     error_localizer_enabled: bool = False
     # Template format — determines how variables are extracted
     template_format: Literal["mustache", "jinja"] = "mustache"
+    # Judge model generation parameters (temperature, max_tokens, reasoning_effort)
+    model_params: dict[str, Any] | None = None
+    reasoning_effort: ReasoningEffortLevel | None = None
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: Any) -> ReasoningEffortLevel | None:
+        return validate_reasoning_effort(value)
+
+    @field_validator("model_params", mode="before")
+    @classmethod
+    def _validate_model_params(cls, value: Any) -> dict[str, Any] | None:
+        return validate_judge_model_params(value)
 
 
 class EvalCreateResponse(BaseModel):
@@ -195,6 +214,8 @@ class EvalDetailResponse(BaseModel):
     check_internet: bool = False
     error_localizer_enabled: bool = False
     template_format: Literal["mustache", "jinja"] = "mustache"
+    model_params: dict[str, Any] | None = None
+    reasoning_effort: ReasoningEffortLevel | None = None
     # Composite aggregation config (only meaningful when template_type == "composite")
     aggregation_enabled: bool = True
     aggregation_function: str = "weighted_avg"
@@ -243,6 +264,19 @@ class EvalUpdateRequest(BaseModel):
     is_draft: bool = False
     # Template format
     template_format: Literal["mustache", "jinja"] | None = None
+    # Judge model generation parameters (temperature, max_tokens, reasoning_effort)
+    model_params: dict[str, Any] | None = None
+    reasoning_effort: ReasoningEffortLevel | None = None
+
+    @field_validator("reasoning_effort", mode="before")
+    @classmethod
+    def _validate_reasoning_effort(cls, value: Any) -> ReasoningEffortLevel | None:
+        return validate_reasoning_effort(value)
+
+    @field_validator("model_params", mode="before")
+    @classmethod
+    def _validate_model_params(cls, value: Any) -> dict[str, Any] | None:
+        return validate_judge_model_params(value)
 
 
 class EvalUpdateResponse(BaseModel):
