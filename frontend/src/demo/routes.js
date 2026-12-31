@@ -1,5 +1,6 @@
 /* Every sample answer, by area. The first match wins. */
 import { accountRoutes } from "./data/account";
+import { keyRoutes } from "./data/keys";
 import { libraryRoutes } from "./data/library";
 import { observeRoutes } from "./data/observe";
 import { activeWorkRoutes } from "./data/simulate/activeWork";
@@ -20,6 +21,7 @@ import { versionRoutes } from "./data/simulate/versions";
 
 export const ROUTES = [
   ...accountRoutes,
+  ...keyRoutes,
   ...libraryRoutes,
   ...observeRoutes,
   ...activeWorkRoutes,

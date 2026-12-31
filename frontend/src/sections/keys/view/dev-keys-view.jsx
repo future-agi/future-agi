@@ -1,208 +1,241 @@
-import { Box, Avatar, Typography } from "@mui/material";
-import React, { Suspense, useCallback, useMemo, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { format } from "date-fns";
-import PageHeader from "src/components/page-header";
-import ApiKeyBar from "./ApiKeyBar";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Box, Button, Typography, useMediaQuery } from "@mui/material";
+import {
+  keepPreviousData,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import ContentSkeleton from "src/components/content-skeleton";
 // Direct paths: the data-table barrel also re-exports VoiceCallsGrid.
 import DataTable from "src/components/data-table/DataTable";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
+import EmptyState from "src/components/empty-state";
+import ErrorState from "src/components/error-state";
+import PageHeader from "src/components/page-header";
 import { useDebounce } from "src/hooks/use-debounce";
-import axios, { endpoints } from "src/utils/axios";
-import Iconify from "src/components/iconify";
-import Image from "src/components/image";
-import lazyWithRetry from "src/utils/lazyWithRetry";
-import ActionMenu from "./ActionMenu";
-import SecretKeyRenderer from "./SecretKeyRenderer";
-import KeyExpiryStatus, { KeyStatusChip } from "./KeyExpiryStatus";
-import stringAvatar from "src/utils/stringAvatar";
 import { ROW_HEIGHT } from "src/theme/sizes";
+import axios, { endpoints } from "src/utils/axios";
+import { fDate } from "src/utils/format-time";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+import {
+  CellText,
+  ExpiryCell,
+  KeyStatusBadge,
+  MaskedKey,
+  TwoLines,
+} from "../list/KeyCells";
+import KeyCardList from "../list/KeyCardList";
+import KeyRowMenu from "../list/KeyRowMenu";
+import KeysToolbar from "../list/KeysToolbar";
+import { isFiltered, keyListParams, NO_FILTERS } from "../list/keyFilters";
+import { accessText, workspaceText } from "../list/keyText";
 
-// The create dialog (and its date picker) loads the first time it is opened,
-// so it is not part of the Keys page's first load.
-const CreateApiKey = lazyWithRetry(() => import("./CreateApiKey"));
+// Loads the first time it is opened, with its date picker.
+const ConnectDialog = lazyWithRetry(() => import("../connect/ConnectDialog"));
+
+const QUERY_KEY = "dev-keys";
+const NO_ROWS = [];
+
+const fetchKeys = async (params) => {
+  const { data } = await axios.get(endpoints.keys.getKeys, { params });
+  if (!data?.status) throw new Error("The key list could not be read");
+  return data.result;
+};
 
 export default function DevKeysView() {
   const queryClient = useQueryClient();
-  const [searchQuery, setSearchQuery] = useState("");
+  const phone = useMediaQuery("(max-width:639.95px)");
+  const [filters, setFilters] = useState(NO_FILTERS);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(25);
   const [sorting, setSorting] = useState([{ id: "created_at", desc: true }]);
-  const debouncedSearchQuery = useDebounce(searchQuery.trim(), 500);
-  const [openCreateApiKey, setOpenCreateApiKey] = useState(false);
+  const [dialogOpen, setDialogOpen] = useState(false);
   // Stays true after the first open so the dialog keeps its close transition.
-  const [createApiKeyMounted, setCreateApiKeyMounted] = useState(false);
+  const [dialogMounted, setDialogMounted] = useState(false);
 
-  const handleSearchQueryChange = useCallback((value) => {
-    setSearchQuery(value);
+  // Only typing waits; clearing the search applies with the other filters.
+  const debouncedSearch = useDebounce(filters.search, 300);
+  const search = filters.search ? debouncedSearch : "";
+  const params = keyListParams({
+    filters: { ...filters, search },
+    page,
+    pageSize,
+    sorting,
+  });
+
+  const { data, isError, isFetching, isPlaceholderData, refetch } = useQuery({
+    queryKey: [QUERY_KEY, params],
+    queryFn: () => fetchKeys(params),
+    placeholderData: keepPreviousData,
+    // The page shows the failure itself, with Retry.
+    meta: { errorHandled: true },
+  });
+
+  const rows = data?.table ?? NO_ROWS;
+  const total = data?.metadata?.total_rows ?? 0;
+  // The filters this list can serve. One it does not offer is not shown.
+  const options = data?.metadata?.filter_options;
+  const showWorkspace = Boolean(options?.workspace);
+  const filtered = isFiltered(filters);
+  const settled = Boolean(data) && !isPlaceholderData;
+  const noKeysYet = settled && total === 0 && !filtered && !search;
+
+  // Deleting the last key of the last page leaves that page empty.
+  useEffect(() => {
+    if (settled && page > 0 && rows.length === 0)
+      setPage(Math.max(0, Math.ceil(total / pageSize) - 1));
+  }, [settled, page, rows.length, total, pageSize]);
+
+  const handleFilters = useCallback((change) => {
+    setFilters((prev) => ({ ...prev, ...change }));
     setPage(0);
   }, []);
 
-  const handleCreateClick = useCallback(() => {
-    setCreateApiKeyMounted(true);
-    setOpenCreateApiKey(true);
+  const handleSorting = useCallback((next) => {
+    setSorting(next);
+    setPage(0);
   }, []);
 
-  const sortBy = sorting[0]?.id || "created_at";
-  const sortOrder = sorting[0]?.desc ? "desc" : "asc";
+  const handleCreate = () => {
+    setDialogMounted(true);
+    setDialogOpen(true);
+  };
 
-  const { data, isLoading } = useQuery({
-    queryKey: [
-      "dev-keys",
-      page,
-      pageSize,
-      debouncedSearchQuery,
-      sortBy,
-      sortOrder,
-    ],
-    queryFn: () =>
-      axios.get(endpoints.keys.getKeys, {
-        params: {
-          search: debouncedSearchQuery || null,
-          current_page_index: page,
-          page_size: pageSize,
-          sort_field: sortBy,
-          sort_order: sortOrder,
-        },
-      }),
-    select: (d) => d.data,
-    keepPreviousData: true,
-  });
-
-  const rows = useMemo(
-    () => (data?.status ? data?.result?.table : []) ?? [],
-    [data],
+  const refresh = useCallback(
+    () => queryClient.invalidateQueries({ queryKey: [QUERY_KEY] }),
+    [queryClient],
   );
-  const total =
-    data?.result?.metadata?.totalRows ??
-    data?.result?.metadata?.total_rows ??
-    0;
-  const hasData = rows.length > 0 || !!debouncedSearchQuery || isLoading;
-
-  const handleRefresh = useCallback(() => {
-    queryClient.invalidateQueries({ queryKey: ["dev-keys"] });
-  }, [queryClient]);
 
   const columns = useMemo(
-    () => [
-      {
-        id: "key_name",
-        accessorKey: "key_name",
-        header: "Key Name",
-        meta: { flex: 1 },
-        cell: ({ getValue, row }) => (
-          <Box
-            sx={{
-              display: "flex",
-              alignItems: "center",
-              minWidth: 0,
-              width: "100%",
-            }}
-          >
-            <Typography
-              variant="body2"
-              noWrap
-              sx={{ fontSize: 11, minWidth: 0, flex: "0 1 auto" }}
-            >
-              {getValue()}
-            </Typography>
-            <KeyStatusChip row={row.original} />
-          </Box>
-        ),
-      },
-      {
-        id: "api_key",
-        accessorKey: "api_key",
-        header: "API Key",
-        meta: { flex: 1 },
-        enableSorting: false,
-        cell: ({ getValue }) => <SecretKeyRenderer value={getValue()} />,
-      },
-      {
-        id: "secret_key",
-        accessorKey: "secret_key",
-        header: "Secret Key",
-        meta: { flex: 1 },
-        enableSorting: false,
-        // The API Key cell already takes focus for the same tooltip.
-        cell: ({ getValue }) => (
-          <SecretKeyRenderer value={getValue()} focusable={false} />
-        ),
-      },
-      {
-        id: "created_by",
-        accessorKey: "created_by",
-        header: "Created By",
-        meta: { flex: 1 },
-        cell: ({ getValue }) => {
-          const val = getValue();
-          if (!val) return "-";
-          return (
-            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-              <Avatar
-                variant="rounded"
-                {...stringAvatar(val)}
-                sx={{
-                  width: 24,
-                  height: 24,
-                }}
-              />
-              <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
-                {val}
+    () =>
+      [
+        {
+          id: "key_name",
+          accessorKey: "key_name",
+          header: "Key",
+          meta: { flex: 1.6 },
+          minSize: 200,
+          cell: ({ row }) => (
+            <TwoLines title={row.original.key_name} strong>
+              <MaskedKey value={row.original.api_key} />
+            </TwoLines>
+          ),
+        },
+        {
+          id: "scope",
+          accessorKey: "scope",
+          header: "Access",
+          meta: { flex: 1 },
+          minSize: 130,
+          enableSorting: false,
+          cell: ({ row }) => <CellText>{accessText(row.original)}</CellText>,
+        },
+        showWorkspace && {
+          id: "workspace",
+          accessorKey: "workspace",
+          header: "Workspace",
+          meta: { flex: 1 },
+          minSize: 120,
+          enableSorting: false,
+          cell: ({ row }) => <CellText>{workspaceText(row.original)}</CellText>,
+        },
+        {
+          id: "created_at",
+          accessorKey: "created_at",
+          header: "Created",
+          meta: { flex: 1 },
+          minSize: 130,
+          cell: ({ row }) => (
+            <TwoLines title={row.original.created_by ?? "—"}>
+              <Typography
+                variant="s1"
+                noWrap
+                sx={{ display: "block", color: "text.tertiary" }}
+              >
+                {fDate(row.original.created_at)}
               </Typography>
-            </Box>
-          );
+            </TwoLines>
+          ),
         },
-      },
-      {
-        id: "created_at",
-        accessorKey: "created_at",
-        header: "Created at",
-        meta: { flex: 1 },
-        cell: ({ getValue }) => {
-          const val = getValue();
-          if (!val) return "";
-          const date = new Date(val);
-          if (isNaN(date.getTime())) return "";
-          return (
-            <Typography variant="body2" noWrap sx={{ fontSize: 11 }}>
-              {format(date, "MM-dd-yyyy")}
-            </Typography>
-          );
+        {
+          id: "expires_at",
+          accessorKey: "expires_at",
+          header: "Expires",
+          size: 120,
+          cell: ({ row }) => <ExpiryCell row={row.original} />,
         },
-      },
-      {
-        id: "expires_at",
-        accessorKey: "expires_at",
-        header: "Expires",
-        meta: { flex: 1 },
-        cell: ({ row }) => <KeyExpiryStatus row={row.original} />,
-      },
-      {
-        id: "actions",
-        accessorKey: "id",
-        header: "Actions",
-        size: 120,
-        enableSorting: false,
-        cell: ({ row }) => (
-          <ActionMenu data={row.original} onRefresh={handleRefresh} />
-        ),
-      },
-    ],
-    [handleRefresh],
+        {
+          id: "status",
+          accessorKey: "enabled",
+          header: "Status",
+          size: 110,
+          enableSorting: false,
+          cell: ({ row }) => <KeyStatusBadge row={row.original} />,
+        },
+        {
+          id: "actions",
+          accessorKey: "id",
+          header: "",
+          size: 56,
+          enableSorting: false,
+          cell: ({ row }) => (
+            <KeyRowMenu row={row.original} onChanged={refresh} />
+          ),
+        },
+      ].filter(Boolean),
+    [refresh, showWorkspace],
   );
+
+  const noResults = (
+    <EmptyState
+      variant="no-results"
+      icon="solar:magnifer-linear"
+      title="No keys match these filters"
+      onClearFilters={() => handleFilters(NO_FILTERS)}
+    />
+  );
+
+  const renderList = () => {
+    if (isError && !data)
+      return (
+        <ErrorState
+          title="Couldn't load keys"
+          detail="Your keys still work. Try loading the list again."
+          onRetry={refetch}
+          retrying={isFetching}
+        />
+      );
+    if (phone) {
+      if (!data) return <ContentSkeleton variant="rows" />;
+      if (rows.length === 0) return noResults;
+      return <KeyCardList rows={rows} onChanged={refresh} />;
+    }
+    return (
+      <DataTable
+        ariaLabel="Keys"
+        columns={columns}
+        data={rows}
+        isLoading={!data || isPlaceholderData}
+        rowCount={total}
+        sorting={sorting}
+        onSortingChange={handleSorting}
+        getRowId={(row) => row.id}
+        rowHeight={ROW_HEIGHT.twoLine}
+        emptyContent={noResults}
+      />
+    );
+  };
 
   return (
     <Box
       sx={{
-        backgroundColor: "background.paper",
-        height: "100%",
-        padding: 2,
+        height: 1,
+        minHeight: 0,
+        p: 2,
         display: "flex",
         flexDirection: "column",
-        gap: 2,
         overflow: "hidden",
-        minHeight: 0,
+        bgcolor: "background.paper",
       }}
     >
       <PageHeader
@@ -210,89 +243,49 @@ export default function DevKeysView() {
         description="Create and manage API keys to send traces and call Future AGI from your code."
         sx={{ mb: 0 }}
       />
-      <ApiKeyBar
-        searchQuery={searchQuery}
-        setSearchQuery={handleSearchQueryChange}
-        handleCreateClick={handleCreateClick}
-      />
-      {hasData ? (
-        <>
-          <DataTable
-            columns={columns}
-            data={rows}
-            isLoading={isLoading}
-            rowCount={total}
-            sorting={sorting}
-            onSortingChange={setSorting}
-            getRowId={(row) => row.id}
-            rowHeight={ROW_HEIGHT.default}
-            emptyMessage="No keys found"
-          />
-          <DataTablePagination
-            page={page}
-            pageSize={pageSize}
-            total={total}
-            onPageChange={setPage}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              setPage(0);
-            }}
-          />
-        </>
+      {noKeysYet ? (
+        <EmptyState
+          icon="solar:key-square-linear"
+          title="No API keys yet"
+          description="An API key lets your code send traces and call Future AGI."
+          action={
+            <Button variant="contained" color="primary" onClick={handleCreate}>
+              Create API key
+            </Button>
+          }
+        />
       ) : (
-        <Box
-          display="flex"
-          flexDirection="column"
-          justifyContent="center"
-          alignItems="center"
-          gap={2}
-          height="100%"
-        >
-          <Box
-            sx={{
-              width: 56,
-              height: 56,
-              borderRadius: 1.5,
-              border: "1px solid",
-              borderColor: "divider",
-              bgcolor: "background.paper",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "text.secondary",
-            }}
-          >
-            <Iconify icon="solar:key-square-linear" width={25} />
-          </Box>
-          <Box
-            display="flex"
-            flexDirection="column"
-            gap="4px"
-            textAlign="center"
-          >
-            <Typography
-              typography="m3"
-              fontWeight="fontWeightMedium"
-              color="text.primary"
-            >
-              No API keys added yet
-            </Typography>
-            <Typography
-              typography="s1"
-              fontWeight="fontWeightRegular"
-              color="text.secondary"
-            >
-              Click + Create API key to create and manage your API key
-            </Typography>
-          </Box>
-        </Box>
+        <>
+          <KeysToolbar
+            filters={filters}
+            onChange={handleFilters}
+            creators={options?.created_by}
+            statuses={options?.status}
+            workspaces={options?.workspace}
+            onCreate={handleCreate}
+            compact={phone}
+          />
+          {renderList()}
+          {total > 0 && (
+            <DataTablePagination
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              onPageChange={setPage}
+              onPageSizeChange={(size) => {
+                setPageSize(size);
+                setPage(0);
+              }}
+            />
+          )}
+        </>
       )}
-      {createApiKeyMounted && (
+      {dialogMounted && (
         <Suspense fallback={null}>
-          <CreateApiKey
-            open={openCreateApiKey}
-            onClose={() => setOpenCreateApiKey(false)}
-            refreshGrid={() => handleRefresh()}
+          <ConnectDialog
+            open={dialogOpen}
+            onClose={() => setDialogOpen(false)}
+            onCreated={refresh}
           />
         </Suspense>
       )}
