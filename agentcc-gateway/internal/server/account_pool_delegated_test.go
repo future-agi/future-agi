@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -94,11 +96,16 @@ func TestDelegatedCallNeverUsesAnotherPersonsAccount(t *testing.T) {
 	srv := delegatedPoolServer(t, up, &tenant.OrgConfig{})
 	connectDelegated(t, srv, delegated733Org, otherUser, "oa-other-person", accountpool.ScopePersonal, 1)
 	connectDelegated(t, srv, otherOrg, otherUser, "oa-other-org", accountpool.ScopeWorkspacePool, 1)
+	adminTok := srv.currentConfig().Admin.Token
+	if adminTok == "" {
+		t.Fatal("the gateway has no admin token")
+	}
 
 	for name, headers := range map[string][]string{
 		"no header":            nil,
 		"names another person": {"X-Account-Pool-User-Id", otherUser, "X-Workspace-User-Id", otherUser},
 		"names another org":    {"X-Account-Pool-Workspace-Id", otherOrg, "X-Account-Pool-User-Id", otherUser, "X-Account-Pool-Role", "admin"},
+		"with the admin token": {"X-Gateway-Admin-Token", adminTok, "X-Account-Pool-Workspace-Id", otherOrg, "X-Account-Pool-User-Id", otherUser},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := crE2EConsoleRun(srv, crE2EBody(restingModel, false), []string{restingModel}, headers...)
@@ -160,6 +167,107 @@ func TestDelegatedCallPrefersTheOwnProviderKey(t *testing.T) {
 	}
 	if got := w.Header().Get("x-agentcc-billing-mode"); got != "byok" {
 		t.Errorf("x-agentcc-billing-mode = %q, want byok", got)
+	}
+}
+
+// The control plane calls for a person with its internal key, its admin token and the
+// person's ID. Only that call reaches connected accounts, and only that person's: an
+// internal key alone, or a header alone, never does.
+func TestControlPlaneCallForAPersonUsesTheirAccount(t *testing.T) {
+	const internalKey = "sk-agentcc-internal-service-fixture"
+	g := newRestingGateway(t, &tenant.OrgConfig{}, func(cfg *config.Config) {
+		cfg.Auth.Keys = append(cfg.Auth.Keys, config.AuthKeyConfig{Name: "control-plane", Key: internalKey, KeyType: "internal"})
+	})
+	g.connect(t, "alice", accountpool.ScopePersonal, nil)
+	call := func(model string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(restingChat(model)))
+		req.Header.Set("Authorization", "Bearer "+internalKey)
+		req.Header.Set("Content-Type", "application/json")
+		for name, value := range headers {
+			req.Header.Set(name, value)
+		}
+		w := httptest.NewRecorder()
+		g.srv.httpServer.Handler.ServeHTTP(w, req)
+		return w
+	}
+	headers := func(edit func(map[string]string)) map[string]string {
+		h := map[string]string{"X-Gateway-Admin-Token": adminToken, "X-Account-Pool-User-Id": "alice", "X-Account-Pool-Workspace-Id": "org-m"}
+		if edit != nil {
+			edit(h)
+		}
+		return h
+	}
+
+	served := func(name string) {
+		t.Helper()
+		for _, model := range []string{restingModel, "xai/" + restingModel} {
+			before := g.calls.Load()
+			w := call(model, headers(nil))
+			if w.Code != http.StatusOK || g.calls.Load() != before+1 {
+				t.Fatalf("%s, %s: status = %d after %d calls, want 200 from the account: %s", name, model, w.Code, g.calls.Load()-before, w.Body.String())
+			}
+			if got := w.Header().Values("x-agentcc-billing-mode"); len(got) != 1 || got[0] != "byos" {
+				t.Errorf("%s: x-agentcc-billing-mode = %q, want byos", name, got)
+			}
+		}
+	}
+	served("a personal account")
+
+	before := g.calls.Load()
+	for name, edit := range map[string]func(map[string]string){
+		"no admin token":        func(h map[string]string) { delete(h, "X-Gateway-Admin-Token") },
+		"a wrong admin token":   func(h map[string]string) { h["X-Gateway-Admin-Token"] = "wrong" },
+		"no person":             func(h map[string]string) { delete(h, "X-Account-Pool-User-Id") },
+		"a blank person":        func(h map[string]string) { h["X-Account-Pool-User-Id"] = " " },
+		"another person":        func(h map[string]string) { h["X-Account-Pool-User-Id"] = "bob" },
+		"no workspace":          func(h map[string]string) { delete(h, "X-Account-Pool-Workspace-Id") },
+		"another workspace":     func(h map[string]string) { h["X-Account-Pool-Workspace-Id"] = "org-other" },
+		"only the internal key": func(h map[string]string) { clear(h) },
+	} {
+		if w := call(restingModel, headers(edit)); w.Code == http.StatusOK || g.calls.Load() != before {
+			t.Errorf("%s: status = %d after %d calls to the account, want none: %s", name, w.Code, g.calls.Load()-before, w.Body.String())
+		}
+	}
+
+	g.connect(t, "carol", accountpool.ScopeWorkspacePool, nil)
+	h := headers(func(h map[string]string) { h["X-Account-Pool-User-Id"] = "bob" })
+	if w := call(restingModel, h); w.Code != http.StatusOK || w.Header().Get("x-agentcc-billing-mode") != "byos" {
+		t.Errorf("a shared account: status = %d, billing mode %q", w.Code, w.Header().Get("x-agentcc-billing-mode"))
+	}
+
+	// A call that may only be managed stays so, whoever makes it.
+	var ctx context.Context
+	capture := middleware.KeyAuth(g.srv.keyStore, true, nil)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { ctx = r.Context() }))
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	req.Header.Set("Authorization", "Bearer "+internalKey)
+	capture.ServeHTTP(httptest.NewRecorder(), req)
+	if ctx == nil {
+		t.Fatal("the internal key is not admitted")
+	}
+	ctx = context.WithValue(ctx, trustedAccountPoolAdminContextKey{}, true)
+	resolve := func(ctx context.Context, mode string) bool {
+		rc := &models.RequestContext{Metadata: map[string]string{"key_type": "internal"}, RequestHeaders: http.Header{}}
+		for name, value := range headers(nil) {
+			rc.RequestHeaders.Set(name, value)
+		}
+		rc.Billing.ModeRestriction = mode
+		_, _, ok := g.srv.handlers.resolveAccountPoolProvider(ctx, rc, "", restingModel)
+		return ok
+	}
+	if !resolve(ctx, "") {
+		t.Error("the call for a person does not resolve")
+	}
+	if resolve(ctx, models.BillingModeManaged) {
+		t.Error("a managed-only call resolves to a connected account")
+	}
+
+	// A key that is switched off serves nobody.
+	key := g.srv.keyStore.Lookup(internalKey)
+	if key == nil || !g.srv.keyStore.Revoke(key.ID) {
+		t.Fatal("could not revoke the internal key")
+	}
+	if resolve(ctx, "") {
+		t.Error("a revoked internal key still reaches the account")
 	}
 }
 

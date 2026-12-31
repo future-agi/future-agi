@@ -232,15 +232,15 @@ func TestSecurity_SSRFBlockedForOAuthAndBaseURL(t *testing.T) {
 		}
 	}
 
-	// Verify fetchLiveProviderModels refuses loopback/private/metadata URLs and never dials them.
+	// Verify discoverModels refuses loopback/private/metadata URLs and never dials them.
 	for _, bad := range []string{localSrv.URL, "http://127.0.0.1:1", "https://169.254.169.254", "https://10.0.0.1"} {
 		mgr.providerBaseOverrides = map[string]string{"anthropic": bad}
-		if models, _, _ := mgr.fetchLiveProviderModels(context.Background(), &Account{
+		if res, _ := mgr.discoverModels(context.Background(), &Account{
 			ID:       "pool_ssrf",
 			Provider: "anthropic",
 			AuthType: AuthTypeOAuth2,
-		}, "test-fixture-secret"); len(models) != 0 {
-			t.Errorf("fetchLiveProviderModels(%q) returned %v, want nil", bad, models)
+		}, CredentialMaterial{AccessToken: "test-fixture-secret"}); len(res.Models) != 0 {
+			t.Errorf("discoverModels(%q) returned %v, want nil", bad, res.Models)
 		}
 	}
 	mgr.providerBaseOverrides = nil
@@ -307,22 +307,22 @@ func TestSecurity_OAuthRedirect307NotFollowed(t *testing.T) {
 		t.Fatalf("307 redirect on token refresh was followed (%d hits)", targetHits.Load())
 	}
 
-	// 3. fetchLiveProviderModels on 307 must NOT follow redirect.
+	// 3. discoverModels on 307 must NOT follow redirect.
 	mgr, err := NewManager(nil, nil, oauthMgr, nil)
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
 	mgr.providerBaseOverrides = map[string]string{"anthropic": redirectingSrv.URL}
-	models, _, _ := mgr.fetchLiveProviderModels(context.Background(), &Account{
+	res, _ := mgr.discoverModels(context.Background(), &Account{
 		ID:       "acct-redir",
 		Provider: "anthropic",
 		AuthType: AuthTypeOAuth2,
-	}, "test-fixture-secret")
-	if len(models) != 0 {
-		t.Fatalf("fetchLiveProviderModels followed 307 redirect and got models: %v", models)
+	}, CredentialMaterial{AccessToken: "test-fixture-secret"})
+	if len(res.Models) != 0 {
+		t.Fatalf("discoverModels followed 307 redirect and got models: %v", res.Models)
 	}
 	if targetHits.Load() != 0 {
-		t.Fatalf("307 redirect on fetchLiveProviderModels was followed (%d hits)", targetHits.Load())
+		t.Fatalf("307 redirect on discoverModels was followed (%d hits)", targetHits.Load())
 	}
 }
 

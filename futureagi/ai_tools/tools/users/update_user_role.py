@@ -59,11 +59,18 @@ def _apply(org, actor, target_user, **levels) -> tuple[dict, ToolResult | None]:
     move together; a refusal comes back as the tool's error. Returns the
     service's change record with it."""
     from accounts.services import member_role_service
+    from tfc.ee_gating import FeatureUnavailable
     from tfc.utils.error_codes import get_error_message
 
     try:
         changes = member_role_service.update_member_role(
             organization=org, actor=actor, target_user_id=target_user.id, **levels
+        )
+    except FeatureUnavailable as error:
+        return {}, ToolResult.error(
+            str(error.detail),
+            data=error.metadata or None,
+            error_code=error.error_code,
         )
     except member_role_service.MemberRoleUpdateError as error:
         return {}, ToolResult.error(

@@ -76,6 +76,11 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    is_builder_level,
+    is_builder_role_string,
+)
 from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.credentials_since_invite import (
     INVITE_PASSWORD_SET_AT,
@@ -120,7 +125,7 @@ from tfc.constants.email import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-from tfc.ee_gating import is_oss
+from tfc.ee_gating import FeatureUnavailable, is_oss
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
@@ -2046,6 +2051,8 @@ def accept_invitation_mail(request, uidb64, token):
             if saved
             else INVITATION_NOT_ACCEPTED
         )
+    except FeatureUnavailable:
+        raise
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
@@ -2493,6 +2500,19 @@ def update_user(request):
             # The level this change replaces, read under the locks.
             user.refresh_from_db(fields=["organization_role"])
             old_level = locked_org_level(user, current_org, locked.org_memberships)
+
+            # Only a move up from Viewer takes a new builder seat. A turned-off
+            # membership (rows, but level 0) is not changed below, so it takes
+            # none; an account with no row holds its role in the legacy field.
+            has_membership_row = any(
+                row.user_id == user.pk for row in locked.org_memberships
+            )
+            if (
+                is_builder_role_string(data["organization_role"])
+                and not is_builder_level(old_level)
+                and (old_level or not has_membership_row)
+            ):
+                enforce_new_builder_seats(current_org, [user.pk])
 
             # ``user`` is looked up in this organization above, so
             # User.organization_role here describes this organization.

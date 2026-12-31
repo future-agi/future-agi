@@ -77,6 +77,11 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    is_builder_level,
+    is_builder_role_string,
+)
 from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.member_role_service import (
@@ -810,6 +815,14 @@ class WorkspaceInviteAPIView(APIView):
                         return self._gm.bad_request(
                             get_error_message("CANNOT_INVITE_ADDRESS")
                         )
+                if is_builder_role_string(role):
+                    enforce_new_builder_seats(
+                        organization,
+                        [
+                            target.pk if target is not None else None
+                            for _, target in resolved_batch
+                        ],
+                    )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
                         org_mem = locked_org_mems.get(target_user.pk)
@@ -1047,6 +1060,9 @@ class WorkspaceInviteAPIView(APIView):
 
             return self._gm.success_response(response_data)
 
+        except FeatureUnavailable:
+            # Plan / contract limit refusal: surface the 402 with its upgrade CTA.
+            raise
         except Exception as e:
             logger.exception(f"Error in inviting users to workspace: {str(e)}")
             return self._gm.bad_request("Error in inviting users to workspace")
@@ -1569,6 +1585,8 @@ class UserRoleUpdateAPIView(APIView):
                         )
                     raise
 
+        except FeatureUnavailable:
+            raise
         except Exception as e:
             traceback.print_exc()
             logger.exception(f"Error in updating user role: {str(e)}")
@@ -1703,6 +1721,9 @@ class UserRoleUpdateAPIView(APIView):
                     target_user, organization
                 ):
                     return self._gm.bad_request("Cannot demote the last owner")
+
+                if is_builder_level(new_level) or is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
 
                 if target_user.organization_id == organization.pk:
                     target_user.organization_role = new_role
@@ -1898,15 +1919,22 @@ class UserRoleUpdateAPIView(APIView):
                     existing_membership is not None
                     and not existing_membership.deleted
                     and existing_membership.is_active
+                    and existing_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+                    and new_role != OrganizationRoles.WORKSPACE_ADMIN
+                    and not has_org_permission
                 ):
-                    if (
-                        existing_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-                        and new_role != OrganizationRoles.WORKSPACE_ADMIN
-                        and not has_org_permission
-                    ):
-                        return self._gm.forbidden_response(
-                            "Only organization owners/admins can change workspace admin roles"
-                        )
+                    return self._gm.forbidden_response(
+                        "Only organization owners/admins can change workspace admin roles"
+                    )
+
+                if is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
+
+                if (
+                    existing_membership is not None
+                    and not existing_membership.deleted
+                    and existing_membership.is_active
+                ):
                     existing_membership.role = new_role
                     existing_membership.level = workspace_level
                     existing_membership.save()
@@ -3217,6 +3245,17 @@ class ManageTeamView(APIView):
                 seen_emails.add(member_data["email"])
                 eligible_members.append((index, member_data, org_role, workspace_role))
 
+            # Refuse the whole batch before metering, accounts and emails, so
+            # the owner hears about the limit instead of the invited people.
+            enforce_new_builder_seats(
+                organization,
+                [
+                    None
+                    for _, _, _, workspace_role in eligible_members
+                    if is_builder_role_string(workspace_role)
+                ],
+            )
+
             if eligible_members:
                 org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                     organization=organization, is_active=True
@@ -3272,6 +3311,10 @@ class ManageTeamView(APIView):
                     # Keep the member, membership and accept-invite record
                     # together. Email failure must not roll back these records.
                     with transaction.atomic():
+                        # Checked again under the organization lock: another
+                        # request may have taken the seat since the batch check.
+                        if is_builder_role_string(workspace_role):
+                            enforce_new_builder_seats(organization, [None])
                         new_member = User.objects.create(
                             email=member_data["email"],
                             name=member_data["name"],
@@ -3332,6 +3375,14 @@ class ManageTeamView(APIView):
                         )
                     created_members.append(member_response)
 
+                except FeatureUnavailable as refusal:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data["email"],
+                            "error": str(refusal.detail),
+                        }
+                    )
                 except IntegrityError:
                     errors.append(
                         {

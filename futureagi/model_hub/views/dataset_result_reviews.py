@@ -15,6 +15,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueLabel,
@@ -437,7 +438,7 @@ def invite_policy(policy):
     }
 
 
-class QueueReviewInvitesView(APIView):
+class QueueReviewInvitesView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [BoundedJSONParser]
 
@@ -552,7 +553,7 @@ class QueueReviewInvitesView(APIView):
         return response
 
 
-class QueueReviewInviteDetailView(APIView):
+class QueueReviewInviteDetailView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
     parser_classes = [BoundedJSONParser]
 
