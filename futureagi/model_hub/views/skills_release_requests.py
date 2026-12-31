@@ -1,7 +1,9 @@
 """Public adapters preserve service actor checks and immutable packet identities."""
 
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers import skills_release_requests as s
 from model_hub.serializers.skills_context_authoring import Revision
 from model_hub.services.skills_hub.r3 import release_options, review_inbox
@@ -12,6 +14,16 @@ from model_hub.views.skills_hub import SkillsView
 
 class ReviewView(SkillsView):
     private_resource = True
+    # Set only where POST returns a computed answer and stores nothing.
+    stores_nothing = False
+
+    def get_permissions(self):
+        # A release review records the person's own judgement, so a session
+        # support started for them may read it but not submit, decide or run it.
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS and not self.stores_nothing:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def finalize_response(self, request, response, *args, **kwargs):
         # J4: review state is private and changes under races. A browser must
@@ -22,6 +34,8 @@ class ReviewView(SkillsView):
 
 
 class PacketPreviewView(ReviewView):
+    stores_nothing = True
+
     @contract(s.Packet, body=s.Preview)
     def post(self, request):
         return self.output(
@@ -34,6 +48,8 @@ class PacketPreviewView(ReviewView):
 
 
 class ReleaseInspectionView(ReviewView):
+    stores_nothing = True
+
     @contract(s.ReleaseInspection, body=s.InspectionInput)
     def post(self, request):
         from model_hub.services.skills_hub.r3.release_inspection import inspect_release
