@@ -148,6 +148,78 @@ func TestChatStaysOnTheAccountOfItsFirstTurn(t *testing.T) {
 	}
 }
 
+// A first message without text, such as an image alone, names its chat too.
+func TestChatWithoutOpeningTextStaysOnItsAccount(t *testing.T) {
+	const (
+		chat     = "/v1/chat/completions"
+		messages = "/v1/messages"
+		imageURL = `[{"type":"image_url","image_url":{"url":"data:image/png;base64,iVBORw0KGgo="}}]`
+		imageB64 = `[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]`
+		system   = `{"role":"system","content":"You help."},`
+	)
+	for name, tc := range map[string]struct{ path, before, first string }{
+		"empty":                    {chat, "", `""`},
+		"empty after a system one": {chat, system, `""`},
+		"spaces":                   {chat, "", `"   "`},
+		"empty text part":          {chat, "", `[{"type":"text","text":""}]`},
+		"image":                    {chat, "", imageURL},
+		"image after a system one": {chat, system, imageURL},
+		"image, Messages":          {messages, "", imageB64},
+		"text, Messages":           {messages, "", `"hello"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, _, calls := sharedModelGateway(t)
+			key := groupKey(g, "internal")
+			first := tc.before + `{"role":"user","content":` + tc.first + `}`
+			second := first + `,{"role":"assistant","content":"Hello!"},{"role":"user","content":"what can you do"}`
+			third := second + `,{"role":"assistant","content":"Much."},{"role":"user","content":"hello?"}`
+			// Another chat first, so that the two accounts do not start out equal.
+			for _, turn := range []string{`{"role":"user","content":"another chat"}`, first, second, third} {
+				body := `{"model":"` + sharedAccountModel + `","max_tokens":8,"messages":[` + turn + `]}`
+				if w := g.post(key, tc.path, body); w.Code != http.StatusOK {
+					t.Fatalf("status = %d for %s: %s", w.Code, body, w.Body.String())
+				}
+			}
+			got := calls()
+			if len(got) != 4 {
+				t.Fatalf("calls = %v, want 4", got)
+			}
+			if got[2] != got[1] || got[3] != got[1] {
+				t.Errorf("the chat's turns went to %v", got[1:])
+			}
+		})
+	}
+}
+
+func TestAccountPoolPrefixSignalsOfAMessageWithoutText(t *testing.T) {
+	opening := func(content string) string {
+		t.Helper()
+		_, _, got := extractAccountPoolPrefixSignals(&models.ChatCompletionRequest{Messages: []models.Message{
+			{Role: "user", Content: json.RawMessage(content)},
+			{Role: "assistant", Content: json.RawMessage(`"Hello!"`)},
+		}})
+		if len(got) != 1 {
+			t.Fatalf("opening of %s = %q, want the first message only", content, got)
+		}
+		return got[0]
+	}
+	const image = `[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]`
+	for name, tc := range map[string]struct {
+		a, b string
+		same bool
+	}{
+		"no content":           {`""`, `null`, true},
+		"spacing and order":    {image, `[ {"image_url": {"url": "https://example.com/a.png"}, "type": "image_url"} ]`, true},
+		"a moved cache marker": {image, `[{"type":"image_url","image_url":{"url":"https://example.com/a.png"},"cache_control":{"type":"ephemeral"}}]`, true},
+		"another image":        {image, `[{"type":"image_url","image_url":{"url":"https://example.com/b.png"}}]`, false},
+		"an image and nothing": {image, `""`, false},
+	} {
+		if a, b := opening(tc.a), opening(tc.b); (a == b) != tc.same {
+			t.Errorf("%s: %q and %q, want the same = %v", name, a, b, tc.same)
+		}
+	}
+}
+
 // A connected account does not widen what a key may use.
 func TestConnectedAccountDoesNotWidenAccessGroups(t *testing.T) {
 	g, ids, calls := sharedModelGateway(t)

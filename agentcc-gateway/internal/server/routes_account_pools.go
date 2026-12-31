@@ -770,11 +770,6 @@ func accountUpstreamModel(provider, model string) string {
 	return model
 }
 
-// extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
-// prompt, tool names, the first message after it) so ManagedPromptCaching sticky
-// account affinity operates on real production inference traffic (Truth F3).
-// Only the first message is there from a chat's first turn on: with a later one,
-// the second turn would look like another chat and could change accounts.
 // accountPoolReservationKey holds the request's connected-account quota reservation id.
 const accountPoolReservationKey = "account_pool_reservation_id"
 
@@ -859,6 +854,11 @@ func (h *Handlers) releaseAccountPoolReservation(rc *models.RequestContext) {
 	}
 }
 
+// extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
+// prompt, tool names, the first message after it) so ManagedPromptCaching sticky
+// account affinity operates on real production inference traffic (Truth F3).
+// Only the first message is there from a chat's first turn on: with a later one,
+// the second turn would look like another chat and could change accounts.
 func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemPrompt string, tools []string, opening []string) {
 	if req == nil {
 		return "", nil, nil
@@ -867,12 +867,14 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 	for _, m := range req.Messages {
 		role := strings.ToLower(strings.TrimSpace(m.Role))
 		text := poolTestMessageText(m.Content)
-		if text == "" {
-			continue
-		}
 		if role == "system" || role == "developer" {
-			sysParts = append(sysParts, text)
+			if text != "" {
+				sysParts = append(sysParts, text)
+			}
 		} else if len(opening) == 0 {
+			if text == "" {
+				text = textlessContentKey(m.Content)
+			}
 			opening = append(opening, role+":"+text)
 		}
 	}
@@ -885,6 +887,21 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 		}
 	}
 	return strings.Join(sysParts, "\n"), tools, opening
+}
+
+// textlessContentKey is the same on every turn for content without text, such as
+// an image alone, and "" for no content. Cache markers are left out: clients move
+// them to the newest message.
+func textlessContentKey(content json.RawMessage) string {
+	var parts []map[string]json.RawMessage
+	if json.Unmarshal(content, &parts) != nil || len(parts) == 0 {
+		return ""
+	}
+	for _, part := range parts {
+		delete(part, "cache_control")
+	}
+	key, _ := json.Marshal(parts)
+	return string(key)
 }
 
 // isRetryableAccountPoolError reports whether err represents a provider 429/529/503
