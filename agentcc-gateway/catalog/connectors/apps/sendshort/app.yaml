@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: sendshort
+version: 1.0.0
+name: SendShort
+description: Turn long YouTube videos into shorts and music videos, and schedule posts to TikTok and YouTube
+vendor:
+  name: SendShort
+  domains:
+  - sendshort.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.sendshort.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.sendshort.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

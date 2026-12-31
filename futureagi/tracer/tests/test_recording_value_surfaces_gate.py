@@ -19,12 +19,17 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+from clickhouse_driver.errors import ErrorCodes, ServerException
 
+from tracer.services.clickhouse.application_read_policy import (
+    application_read_settings,
+)
 from tracer.services.clickhouse.exact_attribute_detail import (
     read_exact_attribute_detail,
 )
 from tracer.services.clickhouse.filter_value_reads import (
     FilterValueRead,
+    gate_session_filter_options,
     read_end_user_filter_value_cursor_page,
     read_session_message_filter_values,
     read_span_system_filter_value_cursor_page,
@@ -34,11 +39,16 @@ from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
-from tracer.services.clickhouse.value_recording_gate import decide_url_values
+from tracer.services.clickhouse.value_recording_gate import (
+    decide_url_values,
+    link_placeholders,
+)
 from tracer.services.exact_aggregation_cache import exact_payload_is_complete
 from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
     TraceEvidenceLaneDeclined,
     TraceEvidenceUnavailable,
+    strict_mode_value,
 )
 
 PROJECT_ID = "00000000-0000-4000-8000-000000000001"
@@ -309,7 +319,14 @@ def test_exact_attribute_detail_gates_string_urls_by_source_trace(monkeypatch):
     served_values = [item["value"] for item in payload["top_values"]]
     assert RECORDING_URL_WITHHELD not in served_values
     assert GENERIC_URL_WITHHELD not in served_values
-    assert served_values == [RECORDING_URL_KEPT, "plain-label"]
+    assert served_values == [
+        "[link not shown 2]",
+        "[link not shown 1]",
+        RECORDING_URL_KEPT,
+        "plain-label",
+    ]
+    # An entry without its link keeps its numbers.
+    assert [item["count"] for item in payload["top_values"]] == [5, 3, 2, 2]
     assert payload["query_complete"] is True
     assert payload["query_status"] == "complete"
     assert exact_payload_is_complete(payload) is True
@@ -356,7 +373,13 @@ def test_exact_attribute_detail_gates_attributes_extra_json_urls(monkeypatch):
 
     rendered = json.dumps(payload)
     assert RECORDING_URL_WITHHELD not in rendered
-    assert [item["value"] for item in payload["top_values"]] == [[RECORDING_URL_KEPT]]
+    # A map or list is shown as strict mode serves it, with its numbers.
+    [withheld_entry, kept_entry] = payload["top_values"]
+    assert withheld_entry["value"] == strict_mode_value(
+        {"audio": RECORDING_URL_WITHHELD}
+    )
+    assert (withheld_entry["type"], withheld_entry["count"]) == ("map", 3)
+    assert kept_entry["value"] == [RECORDING_URL_KEPT]
     assert payload["query_complete"] is True
     assert any(
         "JSONExtractRaw(attributes_extra, %(sv_key)s)" in sql
@@ -365,10 +388,12 @@ def test_exact_attribute_detail_gates_attributes_extra_json_urls(monkeypatch):
 
 
 @pytest.mark.unit
-def test_exact_attribute_detail_withholds_resource_only_marked_trace(monkeypatch):
-    # Org has no simulation runs, and the value-bearing span has sv_resource_mark=0
-    # while a sibling span of the same trace carries a resource-only mark.
-    _stub_recording_visibility(monkeypatch, has_calls=False)
+@pytest.mark.parametrize("has_calls", [True, False])
+def test_exact_attribute_detail_of_a_resource_only_marked_trace(monkeypatch, has_calls):
+    # The value-bearing span has sv_resource_mark=0 while a sibling span of the
+    # same trace carries a resource-only mark. The mark is looked up where the
+    # organization has simulation runs; without any run there is none to name.
+    _stub_recording_visibility(monkeypatch, has_calls=has_calls)
     store = _standard_store(
         extra_sources={
             RECORDING_URL_WITHHELD: [
@@ -400,18 +425,22 @@ def test_exact_attribute_detail_withholds_resource_only_marked_trace(monkeypatch
         trace_execute=store,
     )
 
-    assert payload["top_values"] == []
-    assert RECORDING_URL_WITHHELD not in json.dumps(payload)
+    [entry] = payload["top_values"]
+    assert entry["value"] == (
+        "[link not shown 1]" if has_calls else RECORDING_URL_WITHHELD
+    )
+    assert entry["count"] == 4
+    assert bool(store.calls) is has_calls
     assert payload["query_complete"] is True
 
 
 @pytest.mark.unit
-def test_exact_attribute_detail_evidence_read_error_drops_urls_and_degrades(
+def test_exact_attribute_detail_evidence_read_error_hides_urls_and_degrades(
     monkeypatch,
 ):
-    # An evidence read that fails (timeout, byte cap, ClickHouse error) drops
-    # the URL values and marks the detail degraded, so the worker does not
-    # publish it as a complete snapshot and the refresh is retried.
+    # An evidence read that fails leaves the links out and marks the detail
+    # degraded, so the worker does not publish it as a complete snapshot and
+    # the refresh is retried.
     _stub_recording_visibility(monkeypatch)
     store = _standard_store(fail_evidence=True)
     rows = [
@@ -442,7 +471,10 @@ def test_exact_attribute_detail_evidence_read_error_drops_urls_and_degrades(
         trace_execute=store,
     )
 
-    assert [item["value"] for item in payload["top_values"]] == ["safe-plain"]
+    assert {item["value"] for item in payload["top_values"]} == {
+        "[link not shown 1]",
+        "safe-plain",
+    }
     assert "://" not in json.dumps(payload["top_values"])
     assert payload["count"] == 4
     assert payload["unique_values"] == 2
@@ -453,12 +485,12 @@ def test_exact_attribute_detail_evidence_read_error_drops_urls_and_degrades(
 
 
 @pytest.mark.unit
-def test_exact_attribute_detail_read_only_lane_drops_urls_and_stays_complete(
+def test_exact_attribute_detail_read_only_lane_hides_urls_and_stays_complete(
     monkeypatch,
 ):
     # A server-enforced read-only lane refuses every evidence read. That is a
-    # standing setting, not a transient error: the URL value is dropped and
-    # the detail stays publishable.
+    # standing setting, not a transient error: the value is shown without its
+    # link and the detail stays publishable.
     from tracer.services.clickhouse.v2 import query_service
 
     def never_read(*_args, **_kwargs):
@@ -497,7 +529,10 @@ def test_exact_attribute_detail_read_only_lane_drops_urls_and_stays_complete(
         organization=SimpleNamespace(id=ORG_ID),
     )
 
-    assert [item["value"] for item in payload["top_values"]] == ["safe-plain"]
+    assert {item["value"] for item in payload["top_values"]} == {
+        "[link not shown 1]",
+        "safe-plain",
+    }
     assert payload["query_complete"] is True
     assert payload["query_status"] == "complete"
     assert "query_error_code" not in payload
@@ -548,9 +583,9 @@ def test_decide_url_values_flags_errored_only_for_failed_lookups():
 
 
 @pytest.mark.unit
-def test_exact_attribute_detail_drops_url_without_source_trace(monkeypatch):
+def test_exact_attribute_detail_hides_url_without_source_trace(monkeypatch):
     # A URL value whose source trace is not found (outside the lookup) is
-    # dropped; the snapshot stays publishable.
+    # shown without its link; the snapshot stays publishable.
     _stub_recording_visibility(monkeypatch)
     store = _standard_store()
     orphan_url = "https://docs.example.test/no-source"
@@ -591,6 +626,7 @@ def test_exact_attribute_detail_drops_url_without_source_trace(monkeypatch):
     )
 
     assert [item["value"] for item in payload["top_values"]] == [
+        "[link not shown 1]",
         RECORDING_URL_KEPT,
         "safe-plain",
     ]
@@ -1036,7 +1072,8 @@ def test_dashboard_filter_values_http_passes_org_gates_sessions_and_returns_503(
     assert captured_kwargs["organization"] is org
     assert response.status_code == 503
 
-    # 2. Hydrated session options with URLs drop withheld session and keep kept one.
+    # 2. Hydrated session options with URLs: the withheld session stays in the
+    # list without its link, the kept one is served as read.
     session_store = _standard_store(
         extra_sources={
             SESSION_WITHHELD_ID: [
@@ -1088,11 +1125,12 @@ def test_dashboard_filter_values_http_passes_org_gates_sessions_and_returns_503(
     assert session_response.status_code == 200
     assert RECORDING_URL_WITHHELD not in json.dumps(session_response.data)
     assert session_response.data["result"]["values"] == [
+        {"value": SESSION_WITHHELD_ID, "label": "Call Session"},
         {
             "value": SESSION_KEPT_ID,
             "label": "Kept Session",
             "description": RECORDING_URL_KEPT,
-        }
+        },
     ]
 
 
@@ -1198,7 +1236,14 @@ def test_dashboard_spans_breakdown_gates_custom_string_attribute_urls(monkeypatc
     series_names = [s["name"] for s in formatted["metrics"][0]["series"]]
     assert RECORDING_URL_WITHHELD not in series_names
     assert GENERIC_URL_WITHHELD not in series_names
-    assert series_names == [RECORDING_URL_KEPT, "plain-bucket"]
+    # A group whose link is not shown keeps its place and its numbers.
+    assert series_names == [
+        "[link not shown 2]",
+        "[link not shown 1]",
+        RECORDING_URL_KEPT,
+        "plain-bucket",
+    ]
+    assert formatted["metrics"][0]["series"][0]["data"][0]["value"] == 5
     assert formatted["metrics"][0]["query_complete"] is True
     assert formatted["metrics"][0]["query_status"] == "complete"
 
@@ -1250,7 +1295,11 @@ def test_dashboard_eval_metric_breakdown_gates_custom_attr_urls_with_widening(
     series_names = [s["name"] for s in formatted["metrics"][0]["series"]]
     assert RECORDING_URL_WITHHELD not in series_names
     assert GENERIC_URL_WITHHELD not in series_names
-    assert series_names == [RECORDING_URL_KEPT]
+    assert series_names == [
+        "[link not shown 2]",
+        "[link not shown 1]",
+        RECORDING_URL_KEPT,
+    ]
     assert formatted["metrics"][0]["query_complete"] is True
     source_calls = [params for _sql, params in store.calls if "sv_values" in params]
     assert any("sv_from" in params for params in source_calls)
@@ -1261,7 +1310,7 @@ def test_dashboard_eval_metric_breakdown_gates_custom_attr_urls_with_widening(
 
 
 @pytest.mark.unit
-def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_drops_ambiguous(
+def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_ambiguous(
     monkeypatch,
 ):
     _stub_recording_visibility(monkeypatch)
@@ -1311,12 +1360,13 @@ def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_drops_amb
         trace_execute=store,
     )
     assert [s["name"] for s in formatted["metrics"][0]["series"]] == [
-        f"gpt-4o / {RECORDING_URL_KEPT}"
+        "gpt-4o / [link not shown 1]",
+        f"gpt-4o / {RECORDING_URL_KEPT}",
     ]
     assert formatted["metrics"][0]["query_complete"] is True
 
-    # An ambiguous " / " separator alongside a URL drops only that row; the
-    # other rows still render and the metric stays complete.
+    # With an ambiguous " / " separator alongside a URL the whole label is
+    # replaced; the row keeps its numbers and the metric stays complete.
     ambiguous_rows = [
         {
             "time_bucket": bucket,
@@ -1336,7 +1386,8 @@ def test_dashboard_multi_breakdown_gates_custom_attribute_segments_and_drops_amb
     )
     assert "://" not in json.dumps(ambiguous["metrics"][0]["series"])
     assert [s["name"] for s in ambiguous["metrics"][0]["series"]] == [
-        "gpt-4o / plain-bucket"
+        "gpt-4o / plain-bucket",
+        "[link not shown 1]",
     ]
     assert ambiguous["metrics"][0]["query_complete"] is True
     assert ambiguous["metrics"][0]["query_status"] == "complete"
@@ -1347,8 +1398,8 @@ def test_dashboard_annotation_label_breakdown_with_url_text_still_renders(
     monkeypatch,
 ):
     # A text-annotation metric grouped by its own label: one annotation text
-    # holds a link. Annotation slots have no span source, so that row is
-    # dropped; the metric keeps its completeness instead of a 400.
+    # holds a link. Annotation slots have no span source, so the text is
+    # replaced; the row keeps its count and the metric its completeness.
     _stub_recording_visibility(monkeypatch)
     store = _standard_store()
     metric = {
@@ -1386,7 +1437,10 @@ def test_dashboard_annotation_label_breakdown_with_url_text_still_renders(
         trace_execute=store,
     )
 
-    assert gated_rows == [plain_row]
+    assert gated_rows == [
+        {**rows[0], "breakdown_value": "[link not shown 1]"},
+        plain_row,
+    ]
     assert gated_info["query_complete"] is True
     assert gated_info["query_status"] == "complete"
     assert "query_error_code" not in gated_info
@@ -1394,10 +1448,10 @@ def test_dashboard_annotation_label_breakdown_with_url_text_still_renders(
 
 
 @pytest.mark.unit
-def test_dashboard_breakdown_read_only_lane_drops_url_rows_only(monkeypatch):
+def test_dashboard_breakdown_read_only_lane_hides_links_only(monkeypatch):
     # A server-enforced read-only ClickHouse lane refuses every evidence read.
-    # The URL-labelled row is dropped; the metric stays complete (no 400),
-    # even in the snapshot worker: the refusal is a standing lane setting.
+    # The row keeps its numbers without its link; the metric stays complete (no
+    # 400), even in the snapshot worker: the refusal is a standing lane setting.
     from tracer.services.clickhouse.v2 import query_service
 
     def never_read(*_args, **_kwargs):
@@ -1446,7 +1500,10 @@ def test_dashboard_breakdown_read_only_lane_drops_url_rows_only(monkeypatch):
         degrade_on_lookup_error=True,
     )
 
-    assert gated_rows == [plain_row]
+    assert gated_rows == [
+        {**rows[0], "breakdown_value": "[link not shown 1]"},
+        plain_row,
+    ]
     assert gated_info["query_complete"] is True
     assert gated_info["query_status"] == "complete"
     assert "query_error_code" not in gated_info
@@ -1470,7 +1527,7 @@ def test_dashboard_breakdown_read_only_lane_drops_url_rows_only(monkeypatch):
         },
     ],
 )
-def test_dashboard_breakdown_evidence_failure_drops_url_rows_only(monkeypatch, metric):
+def test_dashboard_breakdown_evidence_failure_hides_links_only(monkeypatch, metric):
     _stub_recording_visibility(monkeypatch)
     store = _standard_store(fail_evidence=True)
     builder = DashboardQueryBuilderV2(
@@ -1497,7 +1554,10 @@ def test_dashboard_breakdown_evidence_failure_drops_url_rows_only(monkeypatch, m
         trace_execute=store,
     )
     result_metric = formatted["metrics"][0]
-    assert [s["name"] for s in result_metric["series"]] == ["plain-bucket"]
+    assert [s["name"] for s in result_metric["series"]] == [
+        "[link not shown 1]",
+        "plain-bucket",
+    ]
     assert "://" not in json.dumps(result_metric["series"])
     assert result_metric["query_complete"] is True
     assert result_metric["query_status"] == "complete"
@@ -1511,7 +1571,10 @@ def test_dashboard_breakdown_evidence_failure_drops_url_rows_only(monkeypatch, m
         trace_execute=_standard_store(fail_evidence=True),
         degrade_on_lookup_error=True,
     )
-    assert [row["breakdown_value"] for row in worker_rows] == ["plain-bucket"]
+    assert [row["breakdown_value"] for row in worker_rows] == [
+        "[link not shown 1]",
+        "plain-bucket",
+    ]
     assert worker_info["query_complete"] is False
     assert worker_info["query_status"] == "degraded"
     assert worker_info["query_error_code"] == "query_failed"
@@ -1520,8 +1583,8 @@ def test_dashboard_breakdown_evidence_failure_drops_url_rows_only(monkeypatch, m
 
 @pytest.mark.unit
 def test_dashboard_breakdown_no_source_trace_stays_complete_in_worker(monkeypatch):
-    # A URL label with no source trace is dropped, and the metric stays
-    # complete even when the snapshot worker degrades on lookup errors.
+    # A URL label with no source trace is shown without its link, and the metric
+    # stays complete even when the snapshot worker degrades on lookup errors.
     _stub_recording_visibility(monkeypatch)
     store = _standard_store()
     metric = {
@@ -1560,7 +1623,10 @@ def test_dashboard_breakdown_no_source_trace_stays_complete_in_worker(monkeypatc
         degrade_on_lookup_error=True,
     )
 
-    assert gated_rows == [plain_row]
+    assert gated_rows == [
+        {**rows[0], "breakdown_value": "[link not shown 1]"},
+        plain_row,
+    ]
     assert gated_info["query_complete"] is True
     assert gated_info["query_status"] == "complete"
     assert "query_error_code" not in gated_info
@@ -1663,14 +1729,14 @@ def test_dashboard_widget_execute_gates_breakdowns_before_completeness(monkeypat
             s["name"] for s in response.data["result"]["metrics"][0]["series"]
         ]
         assert RECORDING_URL_WITHHELD not in series_names
-        assert series_names == [RECORDING_URL_KEPT]
+        assert series_names == ["[link not shown 1]", RECORDING_URL_KEPT]
         # Only one source lookup ran (no second re-gate inside format_results).
         source_calls = [p for _sql, p in store.calls if "sv_values" in p]
         assert len(source_calls) == 1
 
         # In the snapshot worker an evidence failure fails the refresh instead
-        # of publishing a snapshot with the unverified URL rows missing, so
-        # the failed-state retry applies.
+        # of publishing a snapshot with the unverified links left out, so the
+        # failed-state retry applies.
         monkeypatch.setattr(
             simulation_recordings,
             "evidence_execute",
@@ -1687,3 +1753,793 @@ def test_dashboard_widget_execute_gates_breakdowns_before_completeness(monkeypat
                 },
             )
         assert failed.value.error_code == "query_failed"
+
+        # A lookup stopped at its own read limit would stop there again: the
+        # worker publishes the chart, with every group and its numbers.
+        too_dense = _DenseTraceStore([], max_hours=0)
+        monkeypatch.setattr(simulation_recordings, "evidence_execute", too_dense)
+        response = DashboardWidgetViewSet()._execute_ch_query_config(
+            query_config,
+            workspace,
+            _exact_worker=True,
+            cache_identity_override={
+                "workspace_id": WORKSPACE_ID,
+                "query_config": query_config,
+            },
+        )
+        assert response.status_code == 200
+        [published] = response.data["result"]["metrics"]
+        assert [
+            (series["name"], series["data"][0]["value"])
+            for series in published["series"]
+        ] == [("[link not shown 2]", 5), ("[link not shown 1]", 3)]
+        assert published["query_complete"] is True
+        assert "breakdown_lookup_over_budget" not in published
+        assert "://" not in json.dumps(published)
+
+        # The request hands the same lookup to the worker, which has more time.
+        with (
+            patch("tracer.views.dashboard._read_dashboard_snapshot", return_value=None),
+            patch(
+                "tracer.views.dashboard.exceeds_remaining_deadline",
+                return_value=False,
+            ),
+            patch(
+                "tracer.views.dashboard._read_public_dashboard_query",
+                return_value={"query_status": "pending", "metrics": []},
+            ) as handed_over,
+        ):
+            response = DashboardWidgetViewSet()._execute_ch_query_config(
+                query_config, workspace
+            )
+        assert response.data["result"]["query_status"] == "pending"
+        assert handed_over.call_args.kwargs["refresh"] is True
+
+
+# ---------------------------------------------------------------------------
+# A window one statement cannot read whole
+# ---------------------------------------------------------------------------
+
+WINDOW_END = datetime(2026, 4, 30, 12, 30, tzinfo=UTC)
+WINDOW_START = WINDOW_END - timedelta(days=30)
+
+
+class _DenseTraceStore(_FakeTraceStore):
+    """A project whose spans break the read limit over ``max_hours`` hours.
+
+    ``spans`` are ``(value, trace_id, hours before the window's end)``; a trace
+    whose id starts with ``kept`` keeps its recordings, any other does not.
+    """
+
+    def __init__(
+        self, spans: list[tuple[str, str, float]], *, max_hours: float | None
+    ) -> None:
+        super().__init__(
+            value_sources={},
+            trace_evidence={
+                (PROJECT_ID, trace): [
+                    _evidence_element(
+                        links=[
+                            KEPT_CALL_ID
+                            if trace.startswith("kept")
+                            else WITHHELD_CALL_ID
+                        ]
+                    )
+                ]
+                for _value, trace, _hours in spans
+            },
+        )
+        self.spans = sorted(spans, key=lambda span: span[2])
+        self.max_hours = max_hours
+        self.windows: list[tuple[datetime, datetime]] = []
+        self.timeouts: list[int] = []
+
+    def __call__(self, statement, params, settings, timeout_ms):
+        if "sv_values" not in params:
+            return super().__call__(statement, params, settings, timeout_ms)
+        self.timeouts.append(timeout_ms)
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        start = epoch + timedelta(microseconds=params.get("sv_from", 0))
+        end = epoch + timedelta(microseconds=params.get("sv_to", 4_000_000_000_000_000))
+        if self.max_hours is not None and end - start > timedelta(hours=self.max_hours):
+            raise ServerException("limit for bytes", code=ErrorCodes.TOO_MANY_BYTES)
+        self.windows.append((start, end))
+        rows: list[dict[str, Any]] = []
+        for value in params["sv_values"]:
+            found = [
+                (trace, WINDOW_END - timedelta(hours=hours))
+                for spelled, trace, hours in self.spans
+                if spelled == value
+                and start <= WINDOW_END - timedelta(hours=hours) <= end
+            ]
+            rows.extend(
+                {
+                    "sv_value": value,
+                    "sv_project_id": PROJECT_ID,
+                    "sv_trace_id": trace,
+                    "sv_last": at,
+                    "sv_resource_mark": 0,
+                }
+                for trace, at in list(dict(found).items())[:16]
+            )
+        return rows
+
+
+def _decide_over_the_window(store, values, **options):
+    return decide_url_values(
+        values,
+        project_ids=[PROJECT_ID],
+        value_sql="attrs_string[%(sv_key)s]",
+        held_sql="mapContains(attrs_string, %(sv_key)s)",
+        attribute_key="http.url",
+        window_start=WINDOW_START,
+        window_end=WINDOW_END,
+        organization=SimpleNamespace(id=ORG_ID),
+        deadline=ReadDeadline.start(60_000),
+        trace_execute=store,
+        **options,
+    )
+
+
+@pytest.mark.unit
+def test_window_over_the_read_limit_is_decided_in_slices(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    recent, old, private, gone = (
+        f"https://app.example.test/{name}"
+        for name in ("recent", "old", "private", "gone")
+    )
+    spans = [
+        (recent, "kept-recent", 0.2),
+        (old, "withheld-new", 3),
+        (old, "kept-old", 400),
+        (private, "withheld-a", 0.1),
+        (private, "withheld-b", 90),
+    ]
+    values = [recent, old, private, gone]
+
+    whole = _decide_over_the_window(_DenseTraceStore(spans, max_hours=None), values)
+    store = _DenseTraceStore(spans, max_hours=5)
+    sliced = _decide_over_the_window(store, values, slice_over_budget=True)
+
+    # The same verdicts as one statement over the whole window gives.
+    assert sliced == whole
+    assert sliced.served == {recent, old}
+    assert sliced.withheld == {private}
+    assert sliced.omitted == {gone}
+    assert (sliced.errored, sliced.over_budget) == (False, False)
+    # Newest first, with no hole between two slices, down to the window's start.
+    assert store.windows[0][1] == WINDOW_END
+    assert store.windows[-1][0] == WINDOW_START
+    for newer, older in zip(store.windows, store.windows[1:], strict=False):
+        assert newer[0] == older[1]
+
+    # A picker asks one statement only, as before.
+    picker = _decide_over_the_window(_DenseTraceStore(spans, max_hours=5), values)
+    assert picker.omitted == set(values)
+    assert (picker.errored, picker.over_budget) == (False, True)
+
+
+@pytest.mark.unit
+def test_slices_never_look_past_the_most_recent_traces_of_a_value(monkeypatch):
+    # Sixteen withheld traces decide the value, over however many slices they
+    # are spread: an older trace that keeps its recordings does not serve it.
+    _stub_recording_visibility(monkeypatch)
+    withheld = [
+        (RECORDING_URL_WITHHELD, f"withheld-{index}", 0.5 + index * 3)
+        for index in range(16)
+    ]
+    spans = [*withheld, (RECORDING_URL_WITHHELD, "kept-older", 60)]
+
+    for max_hours in (None, 2, 5):
+        verdicts = _decide_over_the_window(
+            _DenseTraceStore(spans, max_hours=max_hours),
+            [RECORDING_URL_WITHHELD],
+            slice_over_budget=True,
+        )
+        assert verdicts.withheld == {RECORDING_URL_WITHHELD}, max_hours
+        assert not verdicts.served
+
+    # One withheld trace fewer, and the older trace is among the sixteen.
+    verdicts = _decide_over_the_window(
+        _DenseTraceStore(spans[1:], max_hours=5),
+        [RECORDING_URL_WITHHELD],
+        slice_over_budget=True,
+    )
+    assert verdicts.served == {RECORDING_URL_WITHHELD}
+
+
+@pytest.mark.unit
+def test_an_hour_over_the_read_limit_leaves_the_open_values_unchecked(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    verdicts = _decide_over_the_window(
+        _DenseTraceStore([(RECORDING_URL_KEPT, "kept-1", 0.1)], max_hours=0),
+        [RECORDING_URL_KEPT],
+        slice_over_budget=True,
+    )
+    assert verdicts.omitted == {RECORDING_URL_KEPT}
+    assert not verdicts.served
+    assert (verdicts.errored, verdicts.over_budget) == (False, True)
+
+
+@pytest.mark.unit
+def test_a_window_over_the_read_limit_is_asked_whole_once_a_request(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    spans = [(RECORDING_URL_KEPT, "kept-1", 0.1)]
+    memo: dict[Any, Any] = {}
+
+    statements = []
+    for _lookup in range(2):
+        store = _DenseTraceStore(spans, max_hours=5)
+        verdicts = _decide_over_the_window(
+            store, [RECORDING_URL_KEPT], slice_over_budget=True, memo=memo
+        )
+        assert verdicts.served == {RECORDING_URL_KEPT}
+        statements.append(len(store.timeouts))
+
+    # The whole window and its newest hour, then the newest hour alone.
+    assert statements == [2, 1]
+
+
+@pytest.mark.unit
+def test_an_all_time_read_over_the_limit_keeps_what_the_window_decided(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    gone = "https://app.example.test/gone"
+    verdicts = _decide_over_the_window(
+        _DenseTraceStore([(RECORDING_URL_WITHHELD, "withheld-1", 3)], max_hours=5),
+        [RECORDING_URL_WITHHELD, gone],
+        slice_over_budget=True,
+        widen_on_miss=True,
+    )
+    assert verdicts.withheld == {RECORDING_URL_WITHHELD}
+    assert verdicts.omitted == {gone}
+    assert (verdicts.errored, verdicts.over_budget) == (False, True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("error", "over_budget"),
+    [
+        (ServerException("timeout", code=ErrorCodes.TIMEOUT_EXCEEDED), True),
+        (TimeoutError("ClickHouse read deadline exhausted"), True),
+        # A busy server or a lost connection may answer a retry.
+        (
+            ServerException("busy", code=ErrorCodes.TOO_MANY_SIMULTANEOUS_QUERIES),
+            False,
+        ),
+        (ConnectionError("lost"), False),
+    ],
+)
+def test_only_a_limit_of_the_read_itself_is_over_budget(
+    monkeypatch, error, over_budget
+):
+    _stub_recording_visibility(monkeypatch)
+
+    def failing_evidence(statement, params, settings, timeout_ms):
+        if "sv_values" in params:
+            return _standard_store()(statement, params, settings, timeout_ms)
+        raise error
+
+    for execute in (MagicMock(side_effect=error), failing_evidence):
+        verdicts = _decide_over_the_window(
+            execute, [RECORDING_URL_KEPT], slice_over_budget=True
+        )
+        assert verdicts.omitted == {RECORDING_URL_KEPT}
+        assert verdicts.over_budget is over_budget
+        assert verdicts.errored is not over_budget
+
+
+@pytest.mark.unit
+def test_attribute_detail_over_the_read_limit_is_still_published(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    rows = [
+        _detail_row(
+            attribute_type="string",
+            value_json=json.dumps(value),
+            value_count=count,
+            type_count=4,
+            unique_values=2,
+            span_count=4,
+        )
+        for value, count in ((RECORDING_URL_KEPT, 3), ("plain", 1))
+    ]
+    spans = [(RECORDING_URL_KEPT, "kept-1", 1)]
+
+    def detail(max_hours):
+        return read_exact_attribute_detail(
+            project_id=PROJECT_ID,
+            attribute_key="http.url",
+            executor=SimpleNamespace(
+                execute=lambda *_a, **_kw: SimpleNamespace(data=rows)
+            ),
+            window_end=WINDOW_END,
+            organization=SimpleNamespace(id=ORG_ID),
+            trace_execute=_DenseTraceStore(spans, max_hours=max_hours),
+        )
+
+    sliced, unchecked = detail(5), detail(0)
+    assert [item["value"] for item in sliced["top_values"]] == [
+        RECORDING_URL_KEPT,
+        "plain",
+    ]
+    assert [item["value"] for item in unchecked["top_values"]] == [
+        "[link not shown 1]",
+        "plain",
+    ]
+    for payload in (sliced, unchecked):
+        assert payload["count"] == 4
+        assert [item["count"] for item in payload["top_values"]] == [3, 1]
+        assert exact_payload_is_complete(payload) is True
+
+
+# ---------------------------------------------------------------------------
+# Dashboard groups keep their numbers
+# ---------------------------------------------------------------------------
+
+BUCKET = datetime(2026, 4, 1, tzinfo=UTC)
+NEXT_BUCKET = datetime(2026, 4, 2, tzinfo=UTC)
+COUNT_METRIC = {
+    "id": "m",
+    "name": "trace_count",
+    "type": "system_metric",
+    "aggregation": "count",
+}
+URL_ATTRIBUTE = {"type": "custom_attribute", "name": "recording_url"}
+
+
+def _builder(breakdowns, *, metric=None, **config):
+    metric = metric or COUNT_METRIC
+    return DashboardQueryBuilderV2(
+        {**_dashboard_config(metric=metric, breakdowns=breakdowns), **config}
+    )
+
+
+def _gate(builder, results, store, **options):
+    return builder.gate_breakdown_results(
+        results,
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=store,
+        **options,
+    )
+
+
+def _complete_info(builder, metric=None):
+    return {
+        **builder.metric_info(metric or COUNT_METRIC),
+        "query_complete": True,
+        "query_status": "complete",
+        "query_sampled": False,
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("worker", [False, True])
+@pytest.mark.parametrize("read_only", [False, True])
+@pytest.mark.parametrize(
+    ("metric_type", "breakdowns", "label"),
+    [
+        ("system_metric", [URL_ATTRIBUTE], "https://app.example.test/orders"),
+        (
+            "annotation_metric",
+            [{"type": "annotation", "name": "reviewer_note"}],
+            "hallucinated source https://docs.example.test/x",
+        ),
+        (
+            "system_metric",
+            [{"type": "system_metric", "name": "user"}],
+            "https://people.example.test/alice",
+        ),
+        (
+            "system_metric",
+            [{"type": "system_metric", "name": "model"}, URL_ATTRIBUTE],
+            "gpt / 4o / https://app.example.test/orders",
+        ),
+    ],
+)
+def test_link_groups_of_an_organization_without_simulations_are_served_as_read(
+    monkeypatch, metric_type, breakdowns, label, read_only, worker
+):
+    from tracer.services.clickhouse.v2 import query_service
+
+    _stub_recording_visibility(monkeypatch, has_calls=False)
+
+    def never_read(*_args, **_kwargs):
+        raise AssertionError("no evidence read is needed")
+
+    store = never_read
+    if read_only:
+        monkeypatch.setattr(
+            query_service,
+            "get_v2_query_client",
+            lambda: SimpleNamespace(
+                server_enforced_readonly=True, execute_read=never_read
+            ),
+        )
+        store = None
+    builder = _builder(breakdowns)
+    info = {**_complete_info(builder), "type": metric_type}
+    rows = [
+        {"time_bucket": BUCKET, "breakdown_value": label, "value": 3},
+        {"time_bucket": BUCKET, "breakdown_value": "plain", "value": 2},
+    ]
+
+    results = _gate(builder, [(info, rows)], store, degrade_on_lookup_error=worker)
+
+    assert results == [(info, rows)]
+    [published] = builder.format_results(results, gate_breakdowns=False)["metrics"]
+    assert [series["name"] for series in published["series"]] == [label, "plain"]
+
+
+@pytest.mark.unit
+def test_pickers_and_detail_without_simulations_are_served_as_read(monkeypatch):
+    _stub_recording_visibility(monkeypatch, has_calls=False)
+    organization = SimpleNamespace(id=ORG_ID)
+    link = "https://app.example.test/orders"
+
+    def never_read(*_args, **_kwargs):
+        raise AssertionError("no evidence read is needed")
+
+    analytics = SimpleNamespace(
+        execute_ch_query=MagicMock(
+            return_value=SimpleNamespace(data=[{"val": "plain"}, {"val": link}])
+        )
+    )
+    # A saved-only tag has no span source, and is served all the same.
+    for metric_name in ("name", "tag"):
+        read = read_span_system_filter_values(
+            analytics,
+            project_ids=[PROJECT_ID],
+            metric_name=metric_name,
+            organization=organization,
+            trace_execute=never_read,
+        )
+        assert read.values == ("plain", link)
+    users = read_end_user_filter_value_cursor_page(
+        analytics,
+        project_ids=[PROJECT_ID],
+        source_column="user_id",
+        page_size=2,
+        organization=organization,
+        trace_execute=never_read,
+    )
+    assert users.values == ("plain", link)
+    messages = read_session_message_filter_values(
+        analytics,
+        project_id=PROJECT_ID,
+        message_position="first",
+        organization=organization,
+        trace_execute=never_read,
+    )
+    assert messages.values == ("plain", link)
+    # One read for each picker, none for a verdict.
+    assert analytics.execute_ch_query.call_count == 4
+
+    options = [{"value": SESSION_KEPT_ID, "label": link, "description": link}]
+    assert gate_session_filter_options(
+        options,
+        project_ids=[PROJECT_ID],
+        organization=organization,
+        trace_execute=never_read,
+    ) == (options, True)
+
+    rows = [
+        _detail_row(
+            attribute_type=attribute_type,
+            value_json=json.dumps(value),
+            value_count=2,
+            type_count=2,
+            unique_values=1,
+            span_count=4,
+        )
+        for attribute_type, value in (("string", link), ("array", [link]))
+    ]
+    detail = read_exact_attribute_detail(
+        project_id=PROJECT_ID,
+        attribute_key="http.url",
+        executor=SimpleNamespace(execute=lambda *_a, **_kw: SimpleNamespace(data=rows)),
+        organization=organization,
+        trace_execute=never_read,
+    )
+    assert [item["value"] for item in detail["top_values"]] == [link, [link]]
+    assert exact_payload_is_complete(detail) is True
+
+
+@pytest.mark.unit
+def test_an_organization_that_cannot_be_looked_up_keeps_the_check(monkeypatch):
+    from simulate.utils import recording_visibility
+
+    _stub_recording_visibility(monkeypatch)
+    monkeypatch.setattr(
+        recording_visibility,
+        "organization_has_calls",
+        MagicMock(side_effect=RecordingLookupUnavailable("down")),
+    )
+    text = "see https://docs.example.test/x"
+    builder = _builder([{"type": "annotation", "name": "reviewer_note"}])
+    info = {**_complete_info(builder), "type": "annotation_metric"}
+    rows = [{"time_bucket": BUCKET, "breakdown_value": text, "value": 1}]
+
+    [(gated_info, gated_rows)] = _gate(builder, [(info, rows)], _standard_store())
+    assert gated_rows == [{**rows[0], "breakdown_value": "[link not shown 1]"}]
+    assert gated_info["query_complete"] is True
+
+    # The snapshot worker asks again later instead of keeping such an answer.
+    [(gated_info, _rows)] = _gate(
+        builder, [(info, rows)], _standard_store(), degrade_on_lookup_error=True
+    )
+    assert gated_info["query_status"] == "degraded"
+
+    analytics = SimpleNamespace(
+        execute_ch_query=lambda *_a, **_kw: SimpleNamespace(
+            data=[{"val": "plain"}, {"val": GENERIC_URL_WITHHELD}]
+        )
+    )
+    read = read_span_system_filter_values(
+        analytics,
+        project_ids=[PROJECT_ID],
+        metric_name="name",
+        organization=SimpleNamespace(id=ORG_ID),
+        trace_execute=_standard_store(),
+    )
+    assert read.values == ("plain",)
+
+
+@pytest.mark.unit
+def test_a_link_reads_the_same_in_every_metric_and_bucket(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store()
+    metrics = [COUNT_METRIC, {**COUNT_METRIC, "id": "m2"}]
+    # The end of the range is exclusive: two daily buckets need two whole days.
+    builder = _builder(
+        [URL_ATTRIBUTE],
+        metrics=metrics,
+        time_range={
+            "preset": "custom",
+            "custom_start": "2026-04-01T00:00:00Z",
+            "custom_end": "2026-04-03T00:00:00Z",
+        },
+    )
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": label, "value": value}
+        for bucket in (BUCKET, NEXT_BUCKET)
+        for label, value in (
+            (RECORDING_URL_WITHHELD, 5),
+            (GENERIC_URL_WITHHELD, 4),
+            (RECORDING_URL_KEPT, 3),
+        )
+    ]
+    before = json.dumps(rows, default=str)
+
+    results = _gate(
+        builder,
+        [
+            (_complete_info(builder), rows),
+            (_complete_info(builder, metrics[1]), rows[1:]),
+        ],
+        store,
+    )
+
+    published = builder.format_results(results, gate_breakdowns=False)["metrics"]
+    for metric in published:
+        assert {
+            series["name"]: series["data"][1]["value"] for series in metric["series"]
+        } == {"[link not shown 2]": 5, "[link not shown 1]": 4, RECORDING_URL_KEPT: 3}
+        assert metric["series_total"] == 3
+    assert published[0]["series"][0]["data"][0]["value"] == 5
+    assert RECORDING_URL_WITHHELD not in json.dumps(published)
+    assert GENERIC_URL_WITHHELD not in json.dumps(published)
+    # The rows that were read are left as they are, and one lookup served both.
+    assert json.dumps(rows, default=str) == before
+    assert len([p for _sql, p in store.calls if "sv_values" in p]) == 1
+
+
+@pytest.mark.unit
+def test_link_placeholders_never_read_alike():
+    links = [f"https://app.example.test/{index}" for index in range(12)]
+    names = link_placeholders([*links, *links])
+    assert len(set(names.values())) == len(links) == len(names)
+    assert not any(
+        token in name for name in names.values() for token in ("://", " / ", "%", "\\")
+    )
+
+
+@pytest.mark.unit
+def test_group_by_link_labels_are_looked_up_and_keep_their_prefix(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store()
+    builder = _builder(
+        [URL_ATTRIBUTE],
+        group_by={"type": "attribute", "key": "recording_url", "limit": 3},
+    )
+    spaced = "https://app.example.test/a / b"
+    rows = [
+        {"time_bucket": BUCKET, "breakdown_value": label, "value": value}
+        for label, value in (
+            (f"value:{RECORDING_URL_KEPT}", 5),
+            (f"value:{RECORDING_URL_WITHHELD}", 4),
+            (f"value:{spaced}", 3),
+            ("other", 2),
+        )
+    ]
+
+    results = _gate(builder, [(_complete_info(builder), rows)], store)
+
+    [published] = builder.format_results(results, gate_breakdowns=False)["metrics"]
+    assert {
+        series["name"]: series["data"][0]["value"] for series in published["series"]
+    } == {
+        RECORDING_URL_KEPT: 5,
+        "[link not shown 2]": 4,
+        "[link not shown 1]": 3,
+        "other": 2,
+    }
+
+
+@pytest.mark.unit
+def test_skill_agent_labels_with_a_link_still_format(monkeypatch):
+    _stub_recording_visibility(monkeypatch)
+    builder = _builder([{"type": "system_metric", "name": "skill_agent"}])
+    label = json.dumps([PROJECT_ID, "https://svc.example.test", "planner"])
+    rows = [{"time_bucket": BUCKET, "breakdown_value": label, "value": 4}]
+
+    results = _gate(builder, [(_complete_info(builder), rows)], _standard_store())
+
+    [published] = builder.format_results(
+        results, project_name_map={PROJECT_ID: "Shop"}, gate_breakdowns=False
+    )["metrics"]
+    [series] = published["series"]
+    assert series["name"] == "planner / [link not shown 1] / Shop"
+    assert series["data"][0]["value"] == 4
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("worker", [False, True])
+def test_a_stopped_lookup_keeps_the_groups_and_leaves_time_to_finish(
+    monkeypatch, worker
+):
+    _stub_recording_visibility(monkeypatch)
+    store = _DenseTraceStore([], max_hours=0)
+    builder = _builder([URL_ATTRIBUTE])
+    info = _complete_info(builder)
+    rows = [
+        {"time_bucket": BUCKET, "breakdown_value": RECORDING_URL_KEPT, "value": 3},
+        {"time_bucket": BUCKET, "breakdown_value": "plain", "value": 1},
+    ]
+
+    [(gated_info, gated_rows)] = _gate(
+        builder,
+        [(info, rows)],
+        store,
+        deadline=ReadDeadline.start(60_000),
+        degrade_on_lookup_error=worker,
+    )
+
+    assert gated_rows == [
+        {**rows[0], "breakdown_value": "[link not shown 1]"},
+        rows[1],
+    ]
+    assert gated_info == {**info, "breakdown_lookup_over_budget": True}
+    # The first statement over the window leaves half of the lookup's own time
+    # for the slices, and the lookup leaves a fifth of the wall to the widget.
+    assert len(store.timeouts) > 1
+    assert store.timeouts[0] <= (24_000 if worker else 5_000)
+
+
+@pytest.mark.unit
+def test_the_lookups_of_a_widget_share_its_time(monkeypatch):
+    # The first of two link groups does not use up the time of the second.
+    _stub_recording_visibility(monkeypatch)
+    store = _DenseTraceStore([], max_hours=None)
+    builder = _builder(
+        [URL_ATTRIBUTE, {"type": "custom_attribute", "name": "page_url"}]
+    )
+    label = f"{RECORDING_URL_KEPT} / {RECORDING_URL_WITHHELD}"
+    rows = [{"time_bucket": BUCKET, "breakdown_value": label, "value": 3}]
+
+    _gate(
+        builder,
+        [(_complete_info(builder), rows)],
+        store,
+        deadline=ReadDeadline.start(10_000),
+    )
+
+    # Four fifths of the wall: half of it is the first lookup's, and all that
+    # is left the second's. Each statement may take half of its lookup's time.
+    first, second = store.timeouts
+    assert first <= 2_000 < second <= 4_000
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("metric_type", ["system_metric", "eval_metric"])
+def test_dashboard_user_breakdown_checks_user_ids_that_are_urls(
+    monkeypatch, metric_type
+):
+    _stub_recording_visibility(monkeypatch)
+    store = _standard_store(
+        extra_sources={
+            END_USER_WITHHELD_ID: [
+                {"project_id": PROJECT_ID, "trace_id": WITHHELD_TRACE}
+            ],
+            END_USER_KEPT_ID: [{"project_id": PROJECT_ID, "trace_id": KEPT_TRACE}],
+        }
+    )
+    unknown_user = "https://people.example.test/unknown"
+    user_ids = {
+        RECORDING_URL_WITHHELD: END_USER_WITHHELD_ID,
+        RECORDING_URL_KEPT: END_USER_KEPT_ID,
+    }
+    lookup_settings: list[dict[str, Any]] = []
+
+    def fake_ch_query(_sql, params, *, settings, **_kwargs):
+        lookup_settings.append(settings)
+        return SimpleNamespace(
+            data=[
+                {"val": value, "end_user_id": user_ids[value]}
+                for value in params["url_values"]
+                if value in user_ids
+            ]
+        )
+
+    analytics = SimpleNamespace(execute_ch_query=fake_ch_query)
+    metric = {"id": "m", "name": "m", "type": metric_type, "aggregation": "count"}
+    builder = _builder([{"type": "system_metric", "name": "user"}], metric=metric)
+    rows = [
+        {"breakdown_value": label, "value": 1}
+        for label in (
+            "alice",
+            RECORDING_URL_WITHHELD,
+            RECORDING_URL_KEPT,
+            unknown_user,
+        )
+    ]
+    info = _complete_info(builder, metric)
+
+    def gated(**options):
+        [(gated_info, kept)] = _gate(builder, [(info, rows)], store, **options)
+        assert gated_info["query_complete"] is True
+        return [row["breakdown_value"] for row in kept]
+
+    assert gated(analytics=analytics) == [
+        "alice",
+        "[link not shown 2]",
+        RECORDING_URL_KEPT,
+        "[link not shown 1]",
+    ]
+    # The user ids are written into the statement, past the server's 256 KiB
+    # default when a widget holds many long ones.
+    [sent] = lookup_settings
+    assert application_read_settings(sent)["max_query_size"] == 16 * 1024 * 1024
+
+    # With nothing to look the users up in, none of the links is shown.
+    labels = gated()
+    assert labels[0] == "alice"
+    assert "://" not in json.dumps(labels)
+    assert len(set(labels)) == 4
+
+
+@pytest.mark.unit
+def test_dashboard_breakdown_looks_up_only_labels_that_can_be_published(
+    monkeypatch, settings
+):
+    # Two hundred URL groups, at most ten published: the twenty largest are
+    # looked up, and every group counts in the total.
+    settings.DASHBOARD_BREAKDOWN_MAX_SERIES = 10
+    _stub_recording_visibility(monkeypatch)
+    labels = [f"https://app.example.test/{index}" for index in range(200)]
+    kept = [{"project_id": PROJECT_ID, "trace_id": KEPT_TRACE}]
+    store = _standard_store(extra_sources=dict.fromkeys(labels, kept))
+    builder = _builder([URL_ATTRIBUTE])
+    # Two buckets of each group: it is ranked by their sum.
+    rows = [
+        {"time_bucket": bucket, "breakdown_value": label, "value": index * weight}
+        for bucket, weight in ((BUCKET, 1), (NEXT_BUCKET, 3))
+        for index, label in enumerate(labels)
+    ]
+
+    results = _gate(builder, [(_complete_info(builder), rows)], store)
+
+    asked = [p["sv_values"] for _sql, p in store.calls if "sv_values" in p]
+    assert [set(values) for values in asked] == [set(labels[180:])]
+    [published] = builder.format_results(results, gate_breakdowns=False)["metrics"]
+    assert [series["name"] for series in published["series"]] == labels[199:189:-1]
+    assert published["series_total"] == 200
+    assert published["series_truncated"] is True

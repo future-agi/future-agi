@@ -120,7 +120,8 @@ def storage_alert(result: dict) -> dict | None:
 
 def check_and_page(*, now=None) -> dict:
     """Reap abandoned leases and evaluate the database alerts first, so a slow or unreachable
-    object store (bounded by the reconcile timeout) can never delay a checker-stall page."""
+    object store (bounded by the reconcile timeout, retries of a refused connection
+    included) can never delay a checker-stall page."""
     if not conf.profile_enabled():
         return {
             "reaped": 0,

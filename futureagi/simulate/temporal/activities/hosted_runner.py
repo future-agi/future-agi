@@ -467,7 +467,9 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                     # merged into stdout). These were previously dropped, hiding
                     # why a run produced no turns / failed. Truncate for sanity.
                     activity.logger.info(
-                        "alk_child[%s] %s", input.job_id[:8], line[:2000]
+                        "alk_child[%s] %s",
+                        input.job_id[:8],
+                        _without_url_secrets(job, line)[:2000],
                     )
             return_code = await proc.wait()
         except asyncio.CancelledError:
@@ -527,7 +529,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         return_code=return_code,
         report_hash=last.get("report_hash"),
         submission_status=last.get("submission_status"),
-        detail=last.get("detail"),
+        detail=_without_url_secrets(job, last.get("detail")),
     )
 
 
@@ -1594,7 +1596,7 @@ def _resolve_provider_credential(
 
     With ``organization_id`` set (the target path), the row must belong to
     that organization before any secret is decrypted. With ``endpoint_url`` set
-    (the chat target's URL), the row's agent must still have that endpoint.
+    (the chat target's URL), the row must still belong to that endpoint.
     """
     from simulate.models.agent_definition import ProviderCredentials
 
@@ -1709,20 +1711,21 @@ def _require_current_endpoint(credentials: Any, endpoint_url: str) -> None:
 
     The job names the URL its target was built for. If the agent's endpoint
     moved since (another scheme, host or port), the stored key now belongs to
-    the new endpoint and must not reach the old one. Checked before the key is
-    read; the error names neither the key nor a URL.
+    the new endpoint and must not reach the old one. A key on a version pinned to
+    its own endpoint belongs to that one. Checked before the key is read; the
+    error names neither the key nor a URL.
     """
-    from simulate.services.agent_definition import same_endpoint
+    from simulate.services.agent_definition import pinned_endpoint, same_endpoint
 
-    definitions: list[Any] = []
-    if credentials.agent_version is not None:
-        definitions.append(credentials.agent_version.agent_definition)
+    endpoints: list[str | None] = []
+    version = credentials.agent_version
+    if version is not None:
+        endpoints.append(
+            pinned_endpoint(version) or version.agent_definition.websocket_url
+        )
     if credentials.agent_definition is not None:
-        definitions.append(credentials.agent_definition)
-    if not definitions or not all(
-        same_endpoint(endpoint_url, definition.websocket_url)
-        for definition in definitions
-    ):
+        endpoints.append(credentials.agent_definition.websocket_url)
+    if not endpoints or not all(same_endpoint(endpoint_url, one) for one in endpoints):
         raise ApplicationError(
             "the chat target's endpoint changed after this run was built; "
             "start the run again",
@@ -2070,6 +2073,19 @@ def _parse_status_line(line: str) -> dict[str, Any] | None:
     except ValueError:
         return None
     return parsed if isinstance(parsed, dict) and "phase" in parsed else None
+
+
+def _without_url_secrets(job: dict[str, Any], text: Any) -> Any:
+    """``text`` the child reported, without what the target's endpoint URL holds beyond
+    its address. Unchanged when the URL holds nothing else."""
+    from simulate.services.agent_definition import websocket_url_secrets
+    from simulate.services.hosted_harness_diagnostics import redact_log_text
+
+    target = (job.get("spec") or {}).get("target") or {}
+    secrets = websocket_url_secrets((target.get("config") or {}).get("url"))
+    if not secrets or not isinstance(text, str):
+        return text
+    return redact_log_text(text, secrets)
 
 
 async def _terminate(proc: asyncio.subprocess.Process) -> None:

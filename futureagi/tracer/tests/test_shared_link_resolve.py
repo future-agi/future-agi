@@ -456,6 +456,30 @@ def test_shared_dashboard_resolves_widgets_with_unexpected_config_types(
     ]
 
 
+@pytest.mark.django_db
+def test_shared_dashboard_resolves_topics_widget_chart_type(
+    api_client,
+    auth_client,
+    workspace,
+    user,
+):
+    from tracer.services.topics.dashboard_widget import add_view
+
+    added = add_view(workspace=workspace, user=user, view="moved")
+    dashboard = Dashboard.objects.get(id=added["dashboard_id"])
+
+    response = _share_dashboard(auth_client, dashboard)
+    assert response.status_code == status.HTTP_201_CREATED
+    resolved = api_client.get(f"/tracer/shared/{response.json()['result']['token']}/")
+
+    assert resolved.status_code == status.HTTP_200_OK
+    data = resolved.json()["data"]
+    _assert_shared_dashboard_keys(data)
+    assert [(w["name"], w["chart_config"]) for w in data["widgets"]] == [
+        ("What moved this week", {"chart_type": "topics"})
+    ]
+
+
 def _shared_metric(metric):
     from tracer.views.shared_link import _serialize_shared_dashboard_metric
 
@@ -520,6 +544,21 @@ def test_project_shared_link_resolves_observe_project_payload(
     auth_client,
     observe_project,
 ):
+    eval_config_id = str(uuid.uuid4())
+    observe_project.config = [
+        {
+            "id": eval_config_id,
+            "name": "Avg. x",
+            "eval_template_id": str(uuid.uuid4()),
+        }
+    ]
+    observe_project.metadata = {"internal": "secret-metadata"}
+    observe_project.session_config = [
+        {"id": "session_input", "name": "Session Input", "is_visible": True},
+    ]
+    observe_project.tags = ["internal-tag"]
+    observe_project.save()
+
     response = auth_client.post(
         "/tracer/shared-links/",
         data={
@@ -545,6 +584,19 @@ def test_project_shared_link_resolves_observe_project_payload(
         payload["data"]["url_path"]
         == f"/dashboard/observe/{observe_project.id}/llm-tracing"
     )
+    assert set(payload["data"]) == {
+        "id",
+        "name",
+        "trace_type",
+        "model_type",
+        "workspace",
+        "created_at",
+        "updated_at",
+        "url_path",
+    }
+    serialized = json.dumps(payload["data"])
+    assert eval_config_id not in serialized
+    assert str(observe_project.organization_id) not in serialized
 
 
 @pytest.mark.django_db
@@ -557,7 +609,7 @@ def test_shared_link_create_rejects_unsupported_and_cross_workspace_resources(
     unsupported = auth_client.post(
         "/tracer/shared-links/",
         data={
-            "resource_type": "dataset",
+            "resource_type": "eval_run",
             "resource_id": unsupported_id,
             "access_type": "public",
         },
@@ -565,7 +617,7 @@ def test_shared_link_create_rejects_unsupported_and_cross_workspace_resources(
     )
     assert unsupported.status_code == status.HTTP_400_BAD_REQUEST
     assert not SharedLink.no_workspace_objects.filter(
-        resource_type="dataset",
+        resource_type="eval_run",
         resource_id=unsupported_id,
     ).exists()
 
@@ -1190,6 +1242,66 @@ def test_call_shared_link_without_a_workspace_still_resolves(
     assert len(resolved.json()["data"]["transcript"]) == 1
 
 
+# A run that ended as a whole keeps its sentence on the calls it cut off, with no
+# source: the call's end reason and its outcome both say it, signed in.
+@pytest.mark.django_db
+@pytest.mark.parametrize("recordings_kept", [True, False])
+@pytest.mark.parametrize(
+    ("reason", "shown"),
+    [
+        (
+            "The environment blocked the request to crm.acme.example. "
+            "Only approved websites are allowed.",
+            "The call ended.",
+        ),
+        (
+            "Your agent's repository https://git.acme.example/bot at crm.acme.example "
+            "could not be read.",
+            "The call ended.",
+        ),
+        (
+            "The call stopped because of an error. Re-run it.",
+            "The call stopped because of an error. Re-run it.",
+        ),
+    ],
+)
+def test_call_shared_link_hides_the_reason_of_the_run_that_cut_the_call_off(
+    api_client,
+    auth_client,
+    shared_test_execution,
+    shared_scenario,
+    monkeypatch,
+    recordings_kept,
+    reason,
+    shown,
+):
+    from simulate.models.test_execution import CallExecution, TestExecution
+
+    monkeypatch.setattr(
+        "simulate.views.run_results_v3.call_recordings_kept",
+        lambda *_args: recordings_kept,
+    )
+    shared_test_execution.status = TestExecution.ExecutionStatus.FAILED
+    shared_test_execution.error_reason = reason
+    shared_test_execution.save()
+    call = CallExecution.objects.create(
+        test_execution=shared_test_execution,
+        scenario=shared_scenario,
+        simulation_call_type=CallExecution.SimulationCallType.TEXT,
+        status=CallExecution.CallStatus.FAILED,
+        ended_reason=reason,
+    )
+    in_app = auth_client.get(f"/simulate/v3/call-executions/{call.id}/").json()
+    assert ("acme.example" in in_app["outcome_reason"]) == ("acme.example" in reason)
+
+    token = _share_call(auth_client, call).json()["result"]["token"]
+    data = api_client.get(f"/tracer/shared/{token}/").json()["data"]
+
+    assert data["ended_reason"] == shown
+    assert data["outcome_reason"] == shown
+    assert "acme.example" not in json.dumps(data)
+
+
 @pytest.mark.django_db
 def test_removed_invite_can_be_invited_again(
     api_client,
@@ -1279,13 +1391,13 @@ def test_restricted_trace_link_matches_the_viewer_email_case_insensitively(
     ]
 
 
-def _seed_collector_span(project, trace_id):
+def _seed_collector_span(project, trace_id, *, root_id=None, observation_type="agent"):
     """A root span that only ClickHouse holds, as the collector writes it."""
     from types import SimpleNamespace
 
     from tracer.tests._ch_seed import seed_ch_span
 
-    root_id = f"span_{uuid.uuid4().hex[:16]}"
+    root_id = root_id or f"span_{uuid.uuid4().hex[:16]}"
     started = timezone.now() - timedelta(seconds=5)
     seed_ch_span(
         SimpleNamespace(
@@ -1295,7 +1407,7 @@ def _seed_collector_span(project, trace_id):
             project=project,
             parent_span_id=None,
             name="collector root",
-            observation_type="agent",
+            observation_type=observation_type,
             status="OK",
             start_time=started,
             end_time=timezone.now(),
@@ -1385,7 +1497,128 @@ def test_collector_trace_shares_from_clickhouse_without_a_postgres_row(
     assert data["trace"]["project_id"] == str(project.id)
     assert data["trace"]["name"] == "collector root"
     assert data["summary"]["total_spans"] == 1
+    assert data["summary"]["total_duration_ms"] == 5000
+    assert "total_tokens" in data["summary"]
+    assert "total_cost" in data["summary"]
     assert data["observation_spans"][0]["observation_span"]["id"] == root_id
+
+
+def _seed_trace_with_llm_child(
+    project: Project,
+    trace_id: str,
+    span_attributes: dict | None = None,
+    self_parent: bool = False,
+) -> None:
+    """A root span and an LLM child carrying latency, tokens and cost.
+
+    With ``self_parent`` the LLM span is its own parent (a parent-link loop).
+    """
+    from types import SimpleNamespace
+
+    from tracer.tests._ch_seed import seed_ch_spans
+
+    root_id = f"span_{uuid.uuid4().hex[:16]}"
+    llm_id = f"span_{uuid.uuid4().hex[:16]}"
+    started = timezone.now() - timedelta(seconds=5)
+    common = {
+        "trace_id": trace_id,
+        "project_id": project.id,
+        "project": project,
+        "status": "OK",
+        "start_time": started,
+        "end_time": started + timedelta(seconds=2),
+        "created_at": started,
+        "updated_at": started,
+    }
+    seed_ch_spans(
+        [
+            SimpleNamespace(
+                id=root_id,
+                parent_span_id=None,
+                name="agent root",
+                observation_type="agent",
+                latency_ms=2000,
+                **common,
+            ),
+            SimpleNamespace(
+                id=llm_id,
+                parent_span_id=llm_id if self_parent else root_id,
+                name="llm call",
+                observation_type="llm",
+                latency_ms=1500,
+                prompt_tokens=100,
+                completion_tokens=50,
+                total_tokens=150,
+                cost=0.0025,
+                span_attributes=span_attributes or {},
+                **common,
+            ),
+        ]
+    )
+
+
+def _detail_and_shared_summaries(
+    api_client, auth_client, trace_id: str
+) -> tuple[dict, dict]:
+    detail = auth_client.get(f"/tracer/trace/{trace_id}/")
+    assert detail.status_code == status.HTTP_200_OK, detail.content
+    link = _share_trace(auth_client, trace_id)
+    assert link.status_code == status.HTTP_201_CREATED, link.content
+    shared = api_client.get(f"/tracer/shared/{link.json()['result']['token']}/")
+    assert shared.status_code == status.HTTP_200_OK, shared.content
+    return detail.json()["result"]["summary"], shared.json()["data"]["summary"]
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_totals_match_trace_detail(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(project, str(trace.id))
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_spans"] == 2
+    assert shared["total_duration_ms"] == 2000
+    assert shared["total_tokens"] == 150
+    assert shared["total_cost"] == pytest.approx(0.0025)
+    for key in ("total_duration_ms", "total_tokens", "total_cost"):
+        assert shared[key] == in_app[key], key
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_unknown_cost_is_null_as_in_trace_detail(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(
+        project, str(trace.id), span_attributes={"fi.cost.kind": "unknown"}
+    )
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_cost"] is None
+    assert in_app["total_cost"] is None
+    assert shared["total_tokens"] == in_app["total_tokens"] == 150
+
+
+@pytest.mark.django_db
+def test_shared_trace_summary_counts_a_parent_link_loop_as_trace_detail_does(
+    api_client, auth_client, project, trace
+):
+    _seed_trace_with_llm_child(project, str(trace.id), self_parent=True)
+
+    in_app, shared = _detail_and_shared_summaries(
+        api_client, auth_client, str(trace.id)
+    )
+
+    assert shared["total_spans"] == 2
+    assert shared["total_tokens"] == 150
+    assert shared["total_cost"] == pytest.approx(0.0025)
+    for key in ("total_duration_ms", "total_tokens", "total_cost"):
+        assert shared[key] == in_app[key], key
 
 
 @pytest.mark.django_db
@@ -1444,6 +1677,97 @@ def test_shared_collector_trace_is_gone_not_broken_while_clickhouse_is_down(
     assert SharedLink.objects.filter(id=link["id"]).exists()
     recovered = api_client.get(f"/tracer/shared/{link['token']}/")
     assert recovered.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.django_db
+def test_shared_trace_read_is_bounded_and_says_what_it_leaves_out(
+    api_client, auth_client, project, monkeypatch
+):
+    """An anonymous open is one statement with a server time limit and a row
+    limit. A trace past the row limit opens with its first spans and says so;
+    one past the time limit is refused with its own status, never as a trace
+    that no longer exists."""
+    from clickhouse_driver.errors import ErrorCodes, ServerException
+
+    from tracer.services.clickhouse import application_read_policy
+    from tracer.services.clickhouse.v2.span_reader import CHSpanReader
+    from tracer.services.clickhouse.v2.trace_detail_reads import (
+        TRACE_DETAIL_DEADLINE_MS,
+    )
+    from tracer.views import shared_link
+
+    trace_id = str(uuid.uuid4())
+    for _ in range(3):
+        _seed_collector_span(project, trace_id)
+    link = _share_trace(auth_client, trace_id).json()["result"]
+    path = f"/tracer/shared/{link['token']}/"
+    read = CHSpanReader.list_by_trace
+    sent = []
+
+    def recorded(self, *args, **kwargs):
+        settings = application_read_policy.application_read_settings()
+        sent.append((kwargs["limit"], settings["max_execution_time"]))
+        return read(self, *args, **kwargs)
+
+    monkeypatch.setattr(CHSpanReader, "list_by_trace", recorded)
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 3)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    whole = resolved.json()["data"]
+    assert whole["summary"]["total_spans"] == 3
+    assert "spans_truncated" not in whole
+    ((limit, max_execution_time),) = sent
+    assert limit == 4
+    assert 0 < max_execution_time <= TRACE_DETAIL_DEADLINE_MS / 1000
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    first = resolved.json()["data"]
+    assert first["spans_truncated"] is True
+    assert first["summary"]["total_spans"] == 2
+
+    def ids(data):
+        return [entry["observation_span"]["id"] for entry in data["observation_spans"]]
+
+    assert ids(first) == ids(whole)[:2]
+
+    def stopped(self, *args, **kwargs):
+        raise ServerException("too slow", ErrorCodes.TIMEOUT_EXCEEDED)
+
+    monkeypatch.setattr(CHSpanReader, "list_by_trace", stopped)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert resolved.json()["code"] == "service_unavailable"
+
+
+@pytest.mark.django_db
+def test_shared_trace_bound_counts_spans_and_not_their_stored_copies(
+    api_client, auth_client, project, monkeypatch
+):
+    """A span stored under two sort keys is two rows of its trace. The second
+    row neither counts toward the bound nor hides that the trace is over it."""
+    from tracer.views import shared_link
+
+    trace_id = str(uuid.uuid4())
+    twice = _seed_collector_span(project, trace_id)
+    _seed_collector_span(project, trace_id, root_id=twice, observation_type="llm")
+    for _ in range(2):
+        _seed_collector_span(project, trace_id)
+    link = _share_trace(auth_client, trace_id).json()["result"]
+    path = f"/tracer/shared/{link['token']}/"
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 3)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["summary"]["total_spans"] == 3
+    assert "spans_truncated" not in resolved.json()["data"]
+
+    monkeypatch.setattr(shared_link, "SHARED_TRACE_MAX_SPANS", 2)
+    resolved = api_client.get(path)
+    assert resolved.status_code == status.HTTP_200_OK, resolved.content
+    assert resolved.json()["data"]["summary"]["total_spans"] == 2
+    assert resolved.json()["data"]["spans_truncated"] is True
 
 
 @pytest.mark.django_db
@@ -1542,6 +1866,16 @@ def _make_error_issue(project, cluster_id="E-SHARE01", **extra):
     return group
 
 
+def _seed_member_roots(group):
+    """A ClickHouse root span per member trace, so each gets a Traces tab row."""
+    from tracer.models.trace_error_analysis import ErrorClusterTraces
+
+    for trace_id in ErrorClusterTraces.objects.filter(cluster=group).values_list(
+        "trace_id", flat=True
+    ):
+        _seed_collector_span(group.project, str(trace_id))
+
+
 @pytest.fixture
 def error_issue(error_issue_project):
     return _make_error_issue(error_issue_project)
@@ -1562,6 +1896,7 @@ def _share_error_issue(client, cluster_id, access_type="public", emails=None):
 def test_error_issue_shared_link_resolves_issue_payload(
     api_client, auth_client, error_issue, error_feed_licensed
 ):
+    _seed_member_roots(error_issue)
     response = _share_error_issue(auth_client, error_issue.cluster_id)
     assert response.status_code == status.HTTP_201_CREATED, response.json()
     link = response.json()["result"]
@@ -1755,6 +2090,7 @@ def test_error_issue_link_still_resolves_when_a_tab_fails(
 ):
     from unittest.mock import patch
 
+    _seed_member_roots(error_issue)
     token = _share_error_issue(auth_client, "E-SHARE01").json()["result"]["token"]
     with patch(
         "tracer.utils.feed.get_overview_tab", side_effect=RuntimeError("ch down")

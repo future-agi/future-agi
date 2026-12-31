@@ -16,6 +16,8 @@ from __future__ import annotations
 from typing import Any, cast
 
 import structlog
+from django.db import transaction
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -265,42 +267,113 @@ class PublicQueueItemsView(_QueueView):
         )
 
 
-def _fallback_complete_item_state(item_viewset, request, item):
-    """Fallback item completion matching QueueItemViewSet.complete_item on dev."""
-    from model_hub.models.choices import AnnotatorRole, QueueItemStatus
+def _reserved_by_another_user(item, user):
+    """Whether someone else holds the item now; no expiry time never lapses."""
+    if not item.reserved_by_id or item.reserved_by_id == user.pk:
+        return False
+    expires_at = item.reservation_expires_at
+    return expires_at is None or expires_at > timezone.now()
+
+
+def _item_assignment_denial_reason(queue, item, user):
+    """Why the item's current assignment refuses this user, or None."""
     from model_hub.views import annotation_queues as aq_views
 
-    queue = item.queue
-    queue_id = queue.pk
-    if aq_views._targeted_rework_denies_user(
-        item, request.user, allow_reviewer_override=True
+    reason = aq_views._manual_assignment_denial_reason(queue, item, user)
+    if reason:
+        return reason
+    # The shared check accepts any prior score in a manual queue. An item that
+    # now belongs to someone else also needs a manager, or rework that a
+    # reviewer addressed to this user.
+    if (
+        aq_views._queue_item_has_assignments(item)
+        and not aq_views._queue_item_is_assigned_to_user(item, user)
+        and not aq_views._is_queue_manager(queue, user)
+        and not aq_views._open_blocking_rework_threads(item)
+        .filter(target_annotator=user)
+        .exists()
     ):
-        return item_viewset._gm.forbidden_response(
-            "This item was sent back to a different annotator."
+        return "This item is assigned to another annotator."
+    return None
+
+
+def _complete_locked_item(item_viewset, request, item_id):
+    """Lock the item, check the caller's current access and save its new state.
+
+    Call it inside a transaction. Every check runs after the lock, so a
+    reservation taken meanwhile is seen and never cleared.
+    """
+    from model_hub.models.annotation_queues import (
+        QueueItem,
+        is_current_queue_scope_member,
+    )
+    from model_hub.models.choices import (
+        AnnotationQueueStatusChoices,
+        AnnotatorRole,
+        QueueItemStatus,
+    )
+    from model_hub.views import annotation_queues as aq_views
+
+    gm = item_viewset._gm
+    user = request.user
+    item = QueueItem.no_workspace_objects.select_for_update().filter(pk=item_id).first()
+    if item is None or item.queue.deleted:
+        return gm.custom_error_response(
+            status.HTTP_404_NOT_FOUND, "Item not found.", code="not_found"
         )
-    has_role = getattr(aq_views, "_has_queue_role", None)
-    if has_role is not None and not has_role(
-        queue_id,
-        request.user,
+    queue = item.queue
+
+    # A prior score is not authorization: the caller must hold an annotating
+    # role now and still belong to the queue's own workspace, which can differ
+    # from the workspace of the key.
+    has_role = aq_views._has_queue_role(
+        queue.pk,
+        user,
         AnnotatorRole.ANNOTATOR.value,
         AnnotatorRole.MANAGER.value,
+    )
+    if not (has_role and is_current_queue_scope_member(queue, user)):
+        return gm.forbidden_response(
+            "Only queue annotators or managers can complete items."
+        )
+
+    # A completed queue still takes an edit to an item that is completed.
+    is_completed_item_edit = (
+        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+        and item.status == QueueItemStatus.COMPLETED.value
+    )
+    if (
+        queue.status != AnnotationQueueStatusChoices.ACTIVE.value
+        and not is_completed_item_edit
     ):
-        return item_viewset._gm.forbidden_response(
-            "Only queue annotators or managers can annotate items."
+        return gm.bad_request("Items can only be completed when the queue is active.")
+
+    if aq_views._targeted_rework_denies_user(item, user, allow_reviewer_override=True):
+        return gm.forbidden_response(
+            "This item was sent back to a different annotator."
         )
+    assignment_denial_reason = _item_assignment_denial_reason(queue, item, user)
+    if assignment_denial_reason:
+        return gm.forbidden_response(assignment_denial_reason)
+
     item_scores = aq_views._scores_for_queue_item(item)
-    if not item_scores.filter(annotator=request.user).exists():
-        return item_viewset._gm.bad_request(
-            "You must submit annotations before completing."
+    if not item_scores.filter(annotator=user).exists():
+        return gm.bad_request("You must submit annotations before completing.")
+    if _reserved_by_another_user(item, user):
+        return gm.custom_error_response(
+            status.HTTP_409_CONFLICT,
+            "Item is reserved by another annotator.",
+            code="item_reserved",
         )
+
     annotation_count = item_scores.values("annotator").distinct().count()
     has_required_label_coverage = aq_views._item_has_required_label_coverage(item)
     if annotation_count >= queue.annotations_required and has_required_label_coverage:
         if queue.requires_review:
-            if aq_views._has_open_rework_for_user(item, request.user):
+            if aq_views._has_open_rework_for_user(item, user):
                 aq_views._mark_review_threads_addressed(
                     item,
-                    request.user,
+                    user,
                     request.organization,
                     getattr(request, "workspace", None),
                 )
@@ -321,8 +394,17 @@ def _fallback_complete_item_state(item_viewset, request, item):
             "updated_at",
         ]
     )
-    item_viewset._maybe_auto_complete_queue(queue_id)
     return None
+
+
+def _fallback_complete_item_state(item_viewset, request, item):
+    """Complete the item as the app does; the refusal response, or None."""
+    with transaction.atomic():
+        denied = _complete_locked_item(item_viewset, request, item.pk)
+    if denied is None:
+        # After the commit, so two last items completed at once both count.
+        item_viewset._maybe_auto_complete_queue(item.queue_id)
+    return denied
 
 
 class PublicQueueItemCompleteView(_QueueView):

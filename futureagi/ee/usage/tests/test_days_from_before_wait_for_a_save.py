@@ -71,7 +71,7 @@ def _days_shown(org) -> dict[str, int]:
     return {kind: shown[kind] for kind in KINDS}
 
 
-def test_they_delete_nothing_and_are_not_shown(billing, cloud):  # noqa: F811
+def test_they_delete_nothing_and_are_not_shown(billing, cloud):  # noqa: F811 - pytest fixture imported into module scope
     company = _company_with(100)
 
     assert _night()[:2] == (False, False)
@@ -81,8 +81,8 @@ def test_they_delete_nothing_and_are_not_shown(billing, cloud):  # noqa: F811
 
 
 def test_saved_again_they_hold_after_the_days_of_grace(
-    billing,  # noqa: F811
-    cloud,  # noqa: F811
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
     monkeypatch,
 ):
     monkeypatch.setattr(rp, "_retention_deletion_worker_available", lambda: True)
@@ -97,7 +97,8 @@ def test_saved_again_they_hold_after_the_days_of_grace(
         )
     assert _days_shown(org) == dict.fromkeys(KINDS, 365)
     assert _night()[:2] == (False, False)
-    assert _others_left(company) == ([20, 200], [20, 200])
+    # The first chosen window expires nothing until its grace period ends.
+    assert _others_left(company) == ALL
 
     OrganizationRetentionPolicy.objects.filter(organization=org).update(
         pending_effective_at=timezone.now() - timedelta(minutes=1)
@@ -107,7 +108,7 @@ def test_saved_again_they_hold_after_the_days_of_grace(
     assert _others_left(company) == ([20], [20])
 
 
-def test_a_save_in_the_staff_form_counts(billing, cloud):  # noqa: F811
+def test_a_save_in_the_staff_form_counts(billing, cloud):  # noqa: F811 - pytest fixture imported into module scope
     company = _company_with(100)
     form = OrganizationRetentionPolicyAdmin(OrganizationRetentionPolicy, AdminSite())
 
@@ -118,7 +119,7 @@ def test_a_save_in_the_staff_form_counts(billing, cloud):  # noqa: F811
     assert _others_left(company) == ([20], [20])
 
 
-def test_outside_cloud_they_hold_as_before(billing, own_server):  # noqa: F811
+def test_outside_cloud_they_hold_as_before(billing, own_server):  # noqa: F811 - pytest fixture imported into module scope
     """There a job went by them already."""
     company = _company_with(100)
 
@@ -127,7 +128,7 @@ def test_outside_cloud_they_hold_as_before(billing, own_server):  # noqa: F811
     assert _others_left(company) == ([20], [20])
 
 
-def test_a_change_of_the_plan_does_not_put_them_in_force(billing, cloud):  # noqa: F811
+def test_a_change_of_the_plan_does_not_put_them_in_force(billing, cloud):  # noqa: F811 - pytest fixture imported into module scope
     """Without an active contract, clamping cuts rows above the new plan and does
     not put them in force."""
     company = _company("before")
@@ -148,8 +149,8 @@ def _report(*args: str) -> str:
 
 
 def test_ending_an_earlier_subscription_does_not_cut_a_contract_companys_saved_days(
-    billing,  # noqa: F811
-    cloud,  # noqa: F811
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
     monkeypatch,
 ):
     """Reader sequence: a company with a 730-day active contract saves 365 days
@@ -225,8 +226,8 @@ def test_ending_an_earlier_subscription_does_not_cut_a_contract_companys_saved_d
 
 
 def test_plan_change_does_not_cut_contract_days_or_gateway_log_mode(
-    billing,  # noqa: F811
-    cloud,  # noqa: F811
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
 ):
     """A saved 700-day window on a 730-day contract stays 700 when target_plan is
     payg (90d ceiling), and gateway_log_storage_mode stays on when target_plan is
@@ -257,8 +258,8 @@ def test_plan_change_does_not_cut_contract_days_or_gateway_log_mode(
 
 
 def test_clamped_rows_clear_days_saved_at_and_report_warns(
-    billing,  # noqa: F811
-    cloud,  # noqa: F811
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
 ):
     """When clamping actually cuts a row (e.g., downgrade without an active
     contract, or a row exceeding an active non-custom contract ceiling), it clears
@@ -319,8 +320,8 @@ def test_clamped_rows_clear_days_saved_at_and_report_warns(
 
 
 def test_non_enterprise_contract_per_stream_days_are_not_clamped(
-    billing,  # noqa: F811
-    cloud,  # noqa: F811
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
 ):
     """A Business contract with per-stream agreed retention days keeps those days
     across plan clamps, while streams above its ceiling are clamped and lose
@@ -358,8 +359,8 @@ def test_non_enterprise_contract_per_stream_days_are_not_clamped(
 
 @pytest.mark.parametrize("plan_key", ["enterprise", "custom"])
 def test_stale_subfloor_row_on_enterprise_or_custom_contract_warns_and_preserves_data(
-    billing,  # noqa: F811
-    cloud,  # noqa: F811
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
     plan_key,
 ):
     """An active Enterprise or Custom 730d contract carrying a stale clamped or
@@ -414,8 +415,8 @@ def test_stale_subfloor_row_on_enterprise_or_custom_contract_warns_and_preserves
 
 
 def test_enterprise_floor_and_bounds_for_saved_days(
-    billing,  # noqa: F811
-    cloud,  # noqa: F811
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
 ):
     """Enterprise/Custom saved-day validation rejects stale 30d and out-of-range
     >3650d rows, accepts valid >=90d rows (100d, 365d), and honors a lower
@@ -469,3 +470,34 @@ def test_enterprise_floor_and_bounds_for_saved_days(
     assert (
         rp.get_effective_retention_days(str(org.pk), "eval_results", strict=True) == 30
     )
+
+
+def test_clamp_does_not_cut_contracted_retention_when_contract_lookup_fails(
+    billing,  # noqa: F811 - pytest fixture imported into module scope
+    cloud,  # noqa: F811 - pytest fixture imported into module scope
+):
+    company = _company_with(365)
+    org = company[0]
+    saved_at = timezone.now()
+    OrganizationRetentionPolicy.objects.filter(organization=org).update(
+        retention_days=365, days_saved_at=saved_at
+    )
+
+    with (
+        patch.object(
+            OrganizationBillingContract.objects,
+            "filter",
+            side_effect=RuntimeError("db unreachable"),
+        ),
+        patch.object(rp.logger, "exception") as log_exc,
+        pytest.raises(RuntimeError, match="db unreachable"),
+    ):
+        rp.clamp_org_retention_policies_to_plan(org, target_plan="developer")
+
+    log_exc.assert_called_once_with(
+        "retention_contract_lookup_failed", org_id=str(org.pk)
+    )
+    rows = list(OrganizationRetentionPolicy.objects.filter(organization=org))
+    assert rows
+    assert all(row.retention_days == 365 for row in rows)
+    assert all(row.days_saved_at == saved_at for row in rows)

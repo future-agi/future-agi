@@ -233,7 +233,34 @@ class _TraceStore:
             return found
         return [SimpleNamespace(**{**vars(root), **LEAN_COLUMNS}) for root in found]
 
+    def root_ids_by_trace_ids(self, trace_ids, project_ids=None, **_):
+        """The root of each trace in ``project_ids``, as ids only."""
+        return {
+            root.trace_id: (root.id, root.project_id)
+            for root in self.roots
+            if root.trace_id in trace_ids and root.project_id in (project_ids or ())
+        }
+
+    def root_trace_ids_matching(self, trace_ids, needle, *, project_id=None):
+        """The traces whose stored root text holds ``needle`` (any case), as
+        the trace store's prefilter matches it: before any recording rule."""
+        needle = needle.lower()
+        return [
+            root.trace_id
+            for root in self.roots
+            if root.trace_id in trace_ids
+            and root.project_id == str(project_id)
+            and any(
+                needle in str(text).lower()
+                for text in (*root.attrs_string.values(), root.input)
+                if text
+            )
+        ]
+
     def totals_by_trace_ids(self, trace_ids, project_ids=None):
+        return {}
+
+    def distinct_end_users_by_trace_ids(self, trace_ids, project_ids=None):
         return {}
 
     def cost_by_trace_ids(self, trace_ids, project_ids=None):
@@ -684,6 +711,55 @@ def test_issue_traces_tab_serves_a_withheld_trace_with_no_url(
     assert response.status_code == status.HTTP_200_OK, response.json()
     assert RECORDING_URL not in response.content.decode()
     _assert_rows_gated(response.json()["result"]["traces"])
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_issue_traces_tab_search_never_matches_withheld_url_text(
+    auth_client, make_issue, error_feed_licensed, level
+):
+    """The search judges a row by its input with no URL at all, so it never
+    finds a trace by text its row withholds: not by a part of the withheld
+    recording URL, and not by a part of a URL the other row shows either.
+    Text both rows show finds both, each still served as its gate decides."""
+    cluster = make_issue(level)
+    url = f"/tracer/feed/issues/{cluster.cluster_id}/traces/"
+
+    def search(text):
+        response = auth_client.get(url, {"search": text})
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        assert RECORDING_URL not in response.content.decode()
+        return response.json()["result"]
+
+    for withheld_text in ("recordings.example", "docs.example"):
+        result = search(withheld_text)
+        assert result["traces"] == []
+        assert result["total"] == 0
+
+    found = search("CALLER asked")
+    assert found["total"] == 2
+    assert {row["id"] for row in found["traces"]} == {CALL_TRACE, PLAIN_TRACE}
+    _assert_rows_gated(found["traces"])
+
+
+@pytest.mark.parametrize("level", NO_RECORDING_LEVELS)
+def test_issue_traces_tab_search_bounds_and_blank(
+    auth_client, make_issue, error_feed_licensed, level
+):
+    """A search past 200 characters is refused; a blank one is no search."""
+    cluster = make_issue(level)
+    url = f"/tracer/feed/issues/{cluster.cluster_id}/traces/"
+
+    too_long = auth_client.get(url, {"search": "q" * 201})
+    assert too_long.status_code == status.HTTP_400_BAD_REQUEST
+
+    unsearched = auth_client.get(url)
+    blank = auth_client.get(url, {"search": "   "})
+    for response in (unsearched, blank):
+        assert response.status_code == status.HTTP_200_OK, response.json()
+    expected = unsearched.json()["result"]
+    got = blank.json()["result"]
+    assert got["total"] == expected["total"] == 2
+    assert got["traces"] == expected["traces"]
 
 
 @pytest.mark.parametrize(

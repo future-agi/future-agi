@@ -1,6 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { useMemo, useEffect, useReducer, useCallback } from "react";
+import { useMemo, useEffect, useReducer, useCallback, useRef } from "react";
 
 import axios, { endpoints } from "src/utils/axios";
 import axiosPackage from "axios";
@@ -40,6 +40,11 @@ import {
   bootstrapCurrentUser,
   isSessionReplaced,
 } from "src/auth/bootstrap-current-user";
+import {
+  askAgainLater,
+  isTooManyRequests,
+  startupWaitMs,
+} from "src/auth/startup-wait";
 import { recordWsUidCapability } from "src/components/websocket/open-authenticated-socket";
 
 // Helper to decode JWT and extract user ID (without verification)
@@ -89,17 +94,47 @@ export function pinResolvedOrganization(user) {
 const initialState = {
   user: null,
   loading: true,
+  // Set while the start-up read waits after a 429 (src/auth/startup-wait.js):
+  // how long this wait is, in ms. The state is still loading then, never
+  // signed out.
+  startupWait: null,
+};
+
+// The start-up read: `run` counts its calls, so an older one starts no wait;
+// `stop` drops the wait that is on.
+const newStartup = () => ({ run: 0, stop: () => {} });
+const endStartupWait = (startup) => {
+  startup.current.run += 1;
+  startup.current.stop();
 };
 
 const reducer = (state, action) => {
   switch (action.type) {
     case "INITIAL":
-      return { ...state, loading: false, user: action.payload.user };
+      return {
+        ...state,
+        loading: false,
+        startupWait: null,
+        user: action.payload.user,
+      };
+    case "WAIT":
+      return {
+        ...state,
+        loading: true,
+        startupWait: action.payload.waitMs,
+        user: null,
+      };
+    // Signed in or out: the start-up read has nothing left to say.
     case "LOGIN":
     case "REGISTER":
-      return { ...state, user: action.payload.user };
+      return {
+        ...state,
+        loading: false,
+        startupWait: null,
+        user: action.payload.user,
+      };
     case "LOGOUT":
-      return { ...state, user: null };
+      return { ...state, loading: false, startupWait: null, user: null };
     case "UPDATE":
       return { ...state, user: { ...state.user, ...action.payload.user } };
     default:
@@ -137,7 +172,11 @@ export function AuthProvider({ children }) {
     if (state.user) confirmPendingAuthMethod();
   }, [state.user]);
 
+  const startup = useRef(newStartup());
+
   const initialize = useCallback(async () => {
+    endStartupWait(startup);
+    const { run } = startup.current;
     try {
       if (hasPendingSsoHandoff()) {
         await awaitPendingSsoHandoff();
@@ -215,6 +254,15 @@ export function AuthProvider({ children }) {
         return;
       }
 
+      // Too many requests: the person is still signed in. Wait and read again.
+      if (isTooManyRequests(error)) {
+        if (run !== startup.current.run) return;
+        const waitMs = startupWaitMs(error.retryAfterSeconds);
+        startup.current.stop = askAgainLater(waitMs, initialize);
+        dispatch({ type: "WAIT", payload: { waitMs } });
+        return;
+      }
+
       // Only clear session for authentication errors (401, 403) or specific user_not_found error
       // Don't clear session for network errors (no response) or server errors (5xx)
       if (
@@ -239,6 +287,7 @@ export function AuthProvider({ children }) {
 
   useEffect(() => {
     initialize();
+    return () => endStartupWait(startup);
   }, [initialize]);
 
   // Cross-tab user change detection
@@ -248,6 +297,7 @@ export function AuthProvider({ children }) {
       if (event.key === SAML_AUTH_GENERATION_KEY) {
         queryClient.clear();
         SESSION_KEYS_TO_CLEAR.forEach((key) => sessionStorage.removeItem(key));
+        endStartupWait(startup);
         dispatch({ type: "LOGOUT" });
         window.location.replace("/dashboard/develop");
         return;
@@ -268,6 +318,7 @@ export function AuthProvider({ children }) {
             "auth_error",
             "Another user logged in from a different tab. Please log in again.",
           );
+          endStartupWait(startup);
           dispatch({ type: "LOGOUT" });
           window.location.href = "/auth/jwt/login";
         }
@@ -285,6 +336,7 @@ export function AuthProvider({ children }) {
         logger.info("Token cleared in another tab, logging out this tab");
         queryClient.clear();
         sessionStorage.removeItem(SS_KEY_USER_ID);
+        endStartupWait(startup);
         dispatch({ type: "LOGOUT" });
         window.location.href = "/auth/jwt/login";
         return;
@@ -305,6 +357,7 @@ export function AuthProvider({ children }) {
           "auth_error",
           "Another user logged in from a different tab. Please log in again.",
         );
+        endStartupWait(startup);
         dispatch({ type: "LOGOUT" });
         window.location.href = "/auth/jwt/login";
       }
@@ -330,6 +383,7 @@ export function AuthProvider({ children }) {
       },
     );
 
+    endStartupWait(startup);
     const user = userResponse.data;
     recordWsUidCapability(userResponse?.headers);
 
@@ -408,6 +462,7 @@ export function AuthProvider({ children }) {
 
   // LOGOUT
   const logout = useCallback(async () => {
+    endStartupWait(startup);
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
       // A refresh token an older version of the app stored is sent with the
@@ -473,7 +528,7 @@ export function AuthProvider({ children }) {
 
   // ----------------------------------------------------------------------
 
-  const { user, loading } = state;
+  const { user, loading, startupWait } = state;
 
   const checkAuthenticated = user ? "authenticated" : "unauthenticated";
 
@@ -484,6 +539,7 @@ export function AuthProvider({ children }) {
       user: user,
       method: "jwt",
       loading: status === "loading",
+      startupWait,
       authenticated: status === "authenticated",
       unauthenticated: status === "unauthenticated",
       role: user?.default_workspace_role || user?.organization_role,
@@ -502,6 +558,7 @@ export function AuthProvider({ children }) {
     [
       user,
       status,
+      startupWait,
       login,
       register,
       logout,

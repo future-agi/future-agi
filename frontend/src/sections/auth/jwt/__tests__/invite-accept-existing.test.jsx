@@ -49,6 +49,7 @@ vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({
     authenticated: mocks.auth.authenticated,
     loading: mocks.auth.loading,
+    startupWait: mocks.auth.startupWait,
     logout: mocks.logout,
   }),
 }));
@@ -66,10 +67,29 @@ describe("InviteAcceptExistingPage", () => {
     vi.clearAllMocks();
     mocks.auth.authenticated = true;
     mocks.auth.loading = false;
+    mocks.auth.startupWait = null;
     mocks.params.token = "signed-invite-token-123";
     mocks.location.pathname =
       "/auth/jwt/invitation/accept-existing/signed-invite-token-123";
     mocks.logout.mockResolvedValue(undefined);
+  });
+
+  it("says why it waits after too many requests, and goes on by itself", async () => {
+    mocks.auth.authenticated = false;
+    mocks.auth.loading = true;
+    mocks.auth.startupWait = 60_000;
+    mocks.get.mockResolvedValue({ data: { valid: true, org_name: "Acme" } });
+    const { rerender } = renderPage();
+    expect(screen.getByText("Too many requests")).toBeInTheDocument();
+    expect(screen.getByText(/in about a minute/)).toBeInTheDocument();
+    expect(mocks.navigate).not.toHaveBeenCalled();
+
+    mocks.auth.authenticated = true;
+    mocks.auth.loading = false;
+    mocks.auth.startupWait = null;
+    rerender(<InviteAcceptExistingPage />);
+    expect((await screen.findAllByText(/Acme/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Too many requests")).toBeNull();
   });
 
   it("shows loading state while auth context is initializing", () => {

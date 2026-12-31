@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: signal
+version: 1.0.0
+name: Return on Security
+description: 'Cybersecurity market intelligence: funding rounds, M&A, investors, valuations, corporate lineage.'
+vendor:
+  name: Return on Security
+  domains:
+  - returnonsecurity.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://mcp.returnonsecurity.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mcp.returnonsecurity.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

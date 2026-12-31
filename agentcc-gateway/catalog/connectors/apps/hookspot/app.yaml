@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hookspot
+version: 1.0.0
+name: Hookspot
+description: 'Debug webhooks and set up their routing: requests, deliveries, responses, sources and routes.'
+vendor:
+  name: Hookspot
+  domains:
+  - hookspot.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://hookspot.dev/docs/mcp/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hookspot.dev/docs/mcp/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

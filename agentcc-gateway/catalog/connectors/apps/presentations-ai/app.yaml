@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: presentations-ai
+version: 1.0.0
+name: Presentations Ai
+description: Presentations.AI MCP server — create designed slide decks from a topic, text, or document.
+vendor:
+  name: Presentations Ai
+  domains:
+  - presentations.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://presentations.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://presentations.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

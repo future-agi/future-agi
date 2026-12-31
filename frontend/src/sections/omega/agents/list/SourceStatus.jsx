@@ -10,6 +10,10 @@ import { Link as RouterLink } from "react-router-dom";
 
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 import {
+  defaultMessage,
+  isReauthNeeded,
+} from "src/sections/omega/shared/omegaStates";
+import {
   DEPLOYMENTS_OFF_TEXT,
   deploymentsOffHint,
   isDeploymentsOff,
@@ -47,9 +51,13 @@ export const originRefusedSentence = (origin = hostOrigin()) =>
  * What a source needs the user to know, or null when it is fine.
  * { source, text, hint?: node, retry?: true, studio?: true, origin?: string }
  * `canManage`: a workspace owner or admin, who is shown the set-up step when
- * Deployments are off (deployments/lib/engineHint.jsx).
+ * Deployments are off (deployments/lib/engineHint.jsx). `needed`: the strip
+ * above the page has the button to confirm with.
  */
-export function hostedStatus(query, { canManage = false } = {}) {
+export function hostedStatus(
+  query,
+  { canManage = false, needed = false } = {},
+) {
   if (!query.isError) return null;
   const error = query.error;
   if (isDeploymentsOff(error))
@@ -59,7 +67,20 @@ export function hostedStatus(query, { canManage = false } = {}) {
       hint: deploymentsOffHint(error, { canManage }),
       retry: true,
     };
+  if (isReauthNeeded(error))
+    return needed
+      ? {
+          source: "hosted",
+          text: "Hosted agents need a recent sign-in check. Use the button at the top of the page.",
+        }
+      : {
+          source: "hosted",
+          text: defaultMessage(OMEGA_STATE.REAUTH),
+          retry: true,
+        };
   if (error instanceof OmegaError) {
+    if (error.state === OMEGA_STATE.SIGNED_OUT)
+      return { source: "hosted", text: error.message, retry: true };
     if (
       error.state === OMEGA_STATE.NOT_FOUND ||
       (error.state === OMEGA_STATE.UNAVAILABLE &&

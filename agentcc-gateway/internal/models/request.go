@@ -71,6 +71,9 @@ type ChatCompletionRequest struct {
 	// ToolWords keeps how the functions go to Gemini, so that a hold, a note and an
 	// attempt ask it once (gemini_tool_schema.go). nil works, too.
 	ToolWords *ToolWords `json:"-"`
+	// CountDense lets billing.EstimateInputTokens count the messages by
+	// tokenizer.EstimateDenseTokens. It is set on the copy that a strict budget sizes.
+	CountDense bool `json:"-"`
 
 	Model               string          `json:"model"`
 	Messages            []Message       `json:"messages"`
@@ -610,7 +613,8 @@ func logitBiasError(raw json.RawMessage, err error) error {
 	return err
 }
 
-// MarshalJSON implements custom marshaling to include extra fields.
+// MarshalJSON implements custom marshaling to include extra fields. The provider
+// adapters call it directly: json.Marshal would check and copy the result once more.
 func (r ChatCompletionRequest) MarshalJSON() ([]byte, error) {
 	type Alias ChatCompletionRequest
 	data, err := json.Marshal((*Alias)(&r))
@@ -737,6 +741,9 @@ type Tool struct {
 	Raw json.RawMessage `json:"-"`
 	// CacheMark is the mark of a Messages client on this tool (cache_marks.go).
 	CacheMark *CacheMark `json:"-"`
+	// DeclaredName is the name that the client gave a function whose Function.Name was
+	// shortened for the provider, "" for any other. A policy goes by it; nobody is sent it.
+	DeclaredName string `json:"-"`
 }
 
 // UnmarshalJSON keeps the original bytes of a non-function tool.  New server

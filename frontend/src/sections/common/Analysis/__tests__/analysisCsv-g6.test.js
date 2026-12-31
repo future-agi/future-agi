@@ -17,7 +17,8 @@ describe("Summary CSVs (L7c g6)", () => {
       [{ run: { label: "#2B" }, base: { label: "#1A" }, worseIds: ["e1"] }],
       previews,
     );
-    expect(csv.split("\n")[1]).toBe("#2B,#1A,e1,12,Where is my order A-7781?");
+    // The read counts from 0: its row 12 is "Row 13" on every screen.
+    expect(csv.split("\n")[1]).toBe("#2B,#1A,e1,13,Where is my order A-7781?");
   });
   it("adds delta_pts for pass/fail metrics, rounded once", () => {
     const csv = analysisCsv({

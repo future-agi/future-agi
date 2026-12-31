@@ -98,6 +98,12 @@ func New(cfg map[string]interface{}) *ValidationGuardrail {
 func (g *ValidationGuardrail) Name() string            { return "input-validation" }
 func (g *ValidationGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ValidationGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *ValidationGuardrail) ComputesOnly() bool { return true }
+
 // JudgesShape marks the check as one that judges the answer's shape: its
 // length limits and the patterns the whole text must match are structural
 // rules (guardrails.ShapeCheck), so they do not apply to a model's refusal.
@@ -198,10 +204,17 @@ func (g *ValidationGuardrail) Check(ctx context.Context, input *guardrails.Check
 	// a model's refusal, which the shape rules (lengths, require patterns)
 	// do not (guardrails.CheckInput.Refusals).
 	// The texts of a call's options (models.Message.Option) are read for them too, and
-	// for no other rule.
+	// for no other rule, and so is each message of an answer that has several
+	// (models.Choice.MessageTexts).
+	var messages []string
+	if input.Response != nil {
+		for _, c := range input.Response.Choices {
+			messages = append(messages, c.MessageTexts...)
+		}
+	}
 	denyText := combined
-	if len(input.Refusals)+len(options) > 0 {
-		denyText = strings.Join(slices.Concat([]string{combined}, options, input.Refusals), "\n")
+	if len(input.Refusals)+len(options)+len(messages) > 0 {
+		denyText = strings.Join(slices.Concat([]string{combined}, options, input.Refusals, messages), "\n")
 	}
 	for _, re := range g.denyPatterns {
 		if re.MatchString(denyText) {

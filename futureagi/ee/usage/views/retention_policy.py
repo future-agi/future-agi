@@ -10,7 +10,8 @@ Endpoints (mounted under ``usage/``):
 Security invariants:
 - Caller organization is ALWAYS resolved from authenticated ``OrganizationMembership``
   (NEVER from request body, query params, or headers -> zero cross-tenant IDOR).
-- Mutations strictly require ``IsOrgBillingAdmin`` (org level >= ADMIN / Owner).
+- Mutations strictly require ``IsOrgBillingAdmin`` (org level >= ADMIN / Owner)
+  and are refused to a session started by support.
 """
 
 from __future__ import annotations
@@ -19,10 +20,12 @@ from django.apps import apps
 from django.http import JsonResponse
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import serializers
-from rest_framework.permissions import BasePermission, IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import refuse_support_session
+from ee.usage.serializers.contracts import UsageRetentionV2ResponseSerializer
 from ee.usage.services.retention_policy import (
     RetentionPolicyError,
     apply_retention_change,
@@ -93,11 +96,17 @@ class RetentionPolicyUpdateRequestSerializer(serializers.Serializer):
 
 
 class IsOrgBillingAdmin(BasePermission):
-    """Requires caller to be an Organization Admin or Owner (billing admin RBAC)."""
+    """Requires caller to be an Organization Admin or Owner (billing admin RBAC).
+
+    A session started by support signs in as that person, so it is refused every
+    change here; reads stay open to it.
+    """
 
     message = "Organization billing admin (Admin or Owner) access required."
 
     def has_permission(self, request, view):
+        if request.method not in SAFE_METHODS:
+            refuse_support_session(request)
         membership, _org = _resolve_caller_membership_and_org(request)
         return _is_org_billing_admin(membership)
 
@@ -116,6 +125,7 @@ class RetentionPolicyView(APIView):
             return [IsAuthenticated(), IsOrgBillingAdmin()]
         return [IsAuthenticated()]
 
+    @swagger_auto_schema(responses={200: UsageRetentionV2ResponseSerializer})
     def get(self, request, *args, **kwargs):
         if _cloud_retention_active():
             return _dispatch_to_cloud_view("RetentionV2View", request, *args, **kwargs)

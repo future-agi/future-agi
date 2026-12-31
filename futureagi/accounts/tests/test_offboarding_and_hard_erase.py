@@ -22,6 +22,7 @@ from accounts.offboarding import (
     offboard_organization_member,
 )
 from accounts.services.service_grants import issue_person_grant
+from agentcc.models import AgentccAPIKey
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -145,6 +146,28 @@ class TestOffboardingAndHardErase:
         assert m2.deleted is False
         key2.refresh_from_db()
         assert key2.enabled is True
+
+    @pytest.mark.parametrize("erased", [False, True])
+    def test_shared_gateway_keys_end_with_offboarding_and_erasure(self, erased):
+        """An offboarded or hard-erased person's gateway keys are revoked
+        immediately so departed members cannot retain gateway access."""
+        org, ws, owner, member = _make_org_with_owner_and_member(uuid.uuid4().hex[:8])
+        key = AgentccAPIKey.no_workspace_objects.create(
+            organization=org,
+            workspace=ws,
+            user=member,
+            name="Shared Key",
+            gateway_key_id=f"gw-{uuid.uuid4().hex[:8]}",
+            status=AgentccAPIKey.ACTIVE,
+        )
+
+        if erased:
+            hard_erase_member(member)
+        else:
+            offboard_organization_member(member, org, actor=owner, mark_removed=True)
+
+        key.refresh_from_db()
+        assert key.status == AgentccAPIKey.REVOKED
 
     def test_offboard_refuses_last_owner(self):
         org, _, owner, _ = _make_org_with_owner_and_member(uuid.uuid4().hex[:8])

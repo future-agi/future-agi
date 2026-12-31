@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: decrec
+version: 1.0.0
+name: DecRec
+description: 'Decision memory for AI agents: record, revisit, and resolve consequential choices.'
+vendor:
+  name: DecRec
+  domains:
+  - decrec.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://decrec.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://decrec.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -16,6 +16,7 @@ from agentcc.services.budget_validation import (
     budget_keys_validation_error,
     match_budget_keys,
 )
+from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.key_budget_follow import follow_key_budget_on_rotation
 from agentcc.services.org_budget import IN_FORCE, marked_org_budget, settle_org_budget
 from agentcc.tests.mcp_upstream_oauth_helpers import member as make_member
@@ -28,6 +29,7 @@ SPEND_SUMMARY = "/agentcc/spend-summary/"
 
 ORG_WARN = {"limit": 5000, "on_exceed": "warn"}
 HARD_BLOCK = {"limit": 50, "on_exceed": "block"}
+SYNC_FAILED = {"code": org_config_writer.GATEWAY_SYNC_FAILED, "message": "not taken"}
 
 
 def _active_budgets(org):
@@ -84,11 +86,6 @@ def push(monkeypatch):
         lambda cfg, _push=None: [],
     )
     return pushed
-
-
-# ---------------------------------------------------------------------------
-# 1. set-budget for teams/users/keys/tags keeps the marked Hard limit in force
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("non_org_level", ["teams", "users", "keys", "tags"])
@@ -152,11 +149,6 @@ def test_set_budget_non_org_level_leaves_hard_limit_in_force(
     assert marked_org_budget(budgets)[0] == "hard_limit"
     assert push[-1]["org_limit"] == 50
     assert push[-1]["hard_limit"] is True
-
-
-# ---------------------------------------------------------------------------
-# 2. update-config / org-configs / writer reject uncounted hardLimit & bare hard_limit
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -379,11 +371,6 @@ def test_released_client_boolean_hard_limit_and_set_budget_alias_still_work(
         == 200
     )
     assert _active_budgets(org)["hard_limit"]["limit"] == 40
-
-
-# ---------------------------------------------------------------------------
-# 3. A key's budget follows the key
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.django_db
@@ -707,11 +694,7 @@ class TestKeyBudgetFollowsTheKey:
         )
 
         gw = MagicMock()
-        gw.return_value.create_key.return_value = {
-            "id": "gk-2",
-            "key": "sk-rotated-value",
-            "key_prefix": "pk-2",
-        }
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
         with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
             rotate_reply = auth_client.post(
                 API_KEYS,
@@ -723,22 +706,21 @@ class TestKeyBudgetFollowsTheKey:
                 format="json",
             )
         assert rotate_reply.status_code == 201, rotate_reply.json()
+        assert rotate_reply.json()["result"]["id"] == str(old_key.id)
+        gw.return_value.create_key.assert_not_called()
+        gw.return_value.import_keys.assert_called_once()
         old_key.refresh_from_db()
-        assert old_key.status == AgentccAPIKey.REVOKED
-        new_key = AgentccAPIKey.no_workspace_objects.get(
-            organization=org, gateway_key_id="gk-2"
-        )
-        assert new_key.status == AgentccAPIKey.ACTIVE
+        assert old_key.status == AgentccAPIKey.ACTIVE
 
-        # Active key wins over the revoked key even if revoked comes first.
+        # Active rotated key continues matching the budget under its name.
         matched = match_budget_keys(
             org,
             _active_budgets(org),
-            keys_of=lambda _org: [old_key, new_key],
+            keys_of=lambda _org: [old_key],
         )["svc-k1"]
         assert matched["matched"] is True
-        assert matched["key_id"] == str(new_key.id)
-        assert matched["gateway_key_id"] == "gk-2"
+        assert matched["key_id"] == str(old_key.id)
+        assert matched["gateway_key_id"] == "gk-1"
 
         # Editing the budget under the rotated key's name succeeds on every save route.
         patch_reply = auth_client.post(
@@ -837,10 +819,7 @@ class TestKeyBudgetFollowsTheKey:
         )
 
         gw = MagicMock()
-        gw.return_value.create_key.side_effect = [
-            {"id": "gk-rot-2", "key": "sk-rot-2", "key_prefix": "pk-r2"},
-            {"id": "gk-keep-2", "key": "sk-keep-2", "key_prefix": "pk-k2"},
-        ]
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
         with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
             r_revoke = auth_client.post(
                 API_KEYS,
@@ -861,13 +840,14 @@ class TestKeyBudgetFollowsTheKey:
                 format="json",
             )
 
+        # In-place rotation keeps the existing key name/ID and its budget intact;
+        # revoke_rotated_key=False is refused.
         assert r_revoke.status_code == 201, r_revoke.json()
-        assert r_keep.status_code == 201, r_keep.json()
+        assert r_revoke.json()["result"]["id"] == str(k_revoke.id)
+        assert r_keep.status_code == 400, r_keep.json()
         keys_map = _active_budgets(org)["keys"]
-        assert "svc-rot" not in keys_map
-        assert keys_map["gk-rot-2"] == full_entry
+        assert keys_map["svc-rot"] == full_entry
         assert keys_map["svc-keep"] == full_entry
-        assert keys_map["gk-keep-2"] == full_entry
 
     def test_rotate_secret_keeps_gateway_key_id_budget(
         self, auth_client, user, workspace, push
@@ -944,3 +924,464 @@ class TestKeyBudgetFollowsTheKey:
         assert "gk-new-id" not in keys_map
         assert keys_map["gk-third-id"] == entry
         assert keys_map["gk-old-id"] == entry
+
+    def test_follow_key_budget_on_rotation_merges_stricter_entry_and_drops_revoked_source_on_collision(
+        self, user, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="old-svc", gw_id="gk-src", prefix="pk-s")
+        new_key = _make_key(org, user, name="new-svc", gw_id="gk-dst", prefix="pk-d")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {
+                    "gk-src": {
+                        "limit": 20,
+                        "period": "daily",
+                        "on_exceed": "block",
+                        "per_model": {"gpt-4o": 10, "claude-3-5-sonnet": 5},
+                    },
+                    "gk-dst": {
+                        "limit": 50,
+                        "period": "monthly",
+                        "on_exceed": "warn",
+                        "per_model": {"gpt-4o": 30},
+                    },
+                    "old-svc": {
+                        "limit": 15,
+                        "period": "weekly",
+                        "on_exceed": "throttle",
+                        "throttle_rpm": 2,
+                    },
+                },
+            },
+        )
+
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-src" not in keys_map
+        assert "old-svc" not in keys_map
+        assert keys_map["gk-dst"] == {
+            "limit": 15,
+            "period": "monthly",
+            "on_exceed": "block",
+            "per_model": {"gpt-4o": 10, "claude-3-5-sonnet": 5},
+        }
+
+    def test_rotation_collision_with_total_period_preserves_lifetime_cap(
+        self, user, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="old-life", gw_id="gk-life-src")
+        new_key = _make_key(org, user, name="new-life", gw_id="gk-life-dst")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {
+                    "gk-life-src": {
+                        "limit": 100,
+                        "period": "total",
+                        "on_exceed": "block",
+                    },
+                    "gk-life-dst": {
+                        "limit": 25,
+                        "period": "daily",
+                        "on_exceed": "warn",
+                    },
+                },
+            },
+        )
+
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-life-src" not in keys_map
+        assert keys_map["gk-life-dst"] == {
+            "limit": 25,
+            "period": "total",
+            "on_exceed": "block",
+        }
+
+    def test_rotation_follows_budget_before_gateway_revoke(
+        self, auth_client, user, workspace, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="rot-ord", gw_id="gk-ord-1", prefix="pk-1")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {"rot-ord": {"limit": 40, "on_exceed": "block"}},
+            },
+        )
+
+        gw = MagicMock()
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
+
+        with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
+            ok_reply = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "rot-ord-v2",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+        # In-place rotation updates the key's secret on the same key ID without
+        # creating a second key or revoking the old key, keeping its budget attached.
+        assert ok_reply.status_code == 201, ok_reply.json()
+        assert ok_reply.json()["result"]["id"] == str(old_key.id)
+        gw.return_value.create_key.assert_not_called()
+        gw.return_value.revoke_key.assert_not_called()
+        gw.return_value.import_keys.assert_called_once()
+        assert _active_budgets(org)["keys"] == {
+            "rot-ord": {"limit": 40, "on_exceed": "block"}
+        }
+
+    @pytest.mark.parametrize("revoke_rotated_key", [True, False])
+    @pytest.mark.parametrize(
+        "push_answer",
+        [
+            pytest.param(RuntimeError("budget sync failed"), id="push-raises"),
+            pytest.param([[SYNC_FAILED]], id="gateway-refuses-the-push"),
+        ],
+    )
+    @pytest.mark.parametrize(
+        "revoke_error",
+        [
+            pytest.param(None, id="revoke-works"),
+            pytest.param(GatewayClientError("down", status_code=503), id="revoke-503"),
+            pytest.param(RuntimeError("no route"), id="revoke-raises"),
+        ],
+    )
+    def test_rotation_whose_budget_does_not_follow_leaves_no_usable_new_key(
+        self,
+        auth_client,
+        user,
+        workspace,
+        revoke_rotated_key,
+        push_answer,
+        revoke_error,
+    ):
+        org = user.organization
+        old_key = _make_key(
+            org, user, name="rot-fail", gw_id="gk-fail-1", prefix="pk-f"
+        )
+        budgets = {
+            "enabled": True,
+            "keys": {"rot-fail": {"limit": 40, "on_exceed": "block"}},
+        }
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org, version=1, is_active=True, budgets=budgets
+        )
+        gw = MagicMock()
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
+
+        with (
+            patch("agentcc.services.auth_bridge.get_gateway_client", gw),
+            patch(
+                "agentcc.services.org_config_writer._push_to_gateway",
+                side_effect=push_answer,
+            ),
+        ):
+            reply = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "rot-fail-v2",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": revoke_rotated_key,
+                },
+                format="json",
+            )
+
+        # In-place rotation never creates a new key row, so no unbudgeted key can
+        # ever be minted; revoke_rotated_key=False is refused outright.
+        if not revoke_rotated_key:
+            assert reply.status_code == 400, reply.json()
+            assert gw.return_value.import_keys.call_count == 0
+        else:
+            assert reply.status_code == 201, reply.json()
+            assert reply.json()["result"]["id"] == str(old_key.id)
+            gw.return_value.import_keys.assert_called_once()
+        gw.return_value.create_key.assert_not_called()
+        old_key.refresh_from_db()
+        assert old_key.status == AgentccAPIKey.ACTIVE
+        assert _active_budgets(org) == budgets
+        assert AgentccAPIKey.no_workspace_objects.filter(organization=org).count() == 1
+
+    def test_rotation_gives_the_new_key_its_budget_before_the_old_one_loses_it(
+        self, auth_client, user, workspace
+    ):
+        """In-place rotation keeps the key's existing row and budget without
+        rewriting or removing the budget entry."""
+        org = user.organization
+        old_key = _make_key(org, user, name="rot-two", gw_id="gk-two-1", prefix="pk-1")
+        entry = {"limit": 40, "on_exceed": "block"}
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={"enabled": True, "keys": {"rot-two": entry}},
+        )
+        gw = MagicMock()
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
+        pushed = []
+
+        def gateway(config, _push=None):
+            pushed.append(config.budgets["keys"])
+            return []
+
+        with (
+            patch("agentcc.services.auth_bridge.get_gateway_client", gw),
+            patch("agentcc.services.org_config_writer._push_to_gateway", gateway),
+        ):
+            reply = auth_client.post(
+                API_KEYS,
+                {
+                    "name": "rot-two-v2",
+                    "rotates_key_id": str(old_key.id),
+                    "revoke_rotated_key": True,
+                },
+                format="json",
+            )
+
+        assert reply.status_code == 201, reply.json()
+        assert reply.json()["result"]["id"] == str(old_key.id)
+        assert pushed == []
+        assert _active_budgets(org)["keys"] == {"rot-two": entry}
+
+
+class TestKeyBudgetMergeDirectionalInvariants:
+    @pytest.mark.unit
+    def test_missing_and_unknown_periods_never_loosen_in_either_direction(self):
+        from agentcc.services.key_budget_follow import _merge_stricter_budget_entry
+
+        # Default period (monthly) beats shorter explicit periods in both directions.
+        for period in ("daily", "weekly"):
+            a = _merge_stricter_budget_entry(
+                {"limit": 15},
+                {"limit": 20, "period": period},
+            )
+            b = _merge_stricter_budget_entry(
+                {"limit": 20, "period": period},
+                {"limit": 15},
+            )
+            assert a["limit"] == 15 and a["period"] == "monthly"
+            assert b["limit"] == 15 and b["period"] == "monthly"
+
+        # Lifetime "total" beats omitted default monthly in both directions.
+        for left, right in (
+            ({"limit": 15}, {"limit": 20, "period": "total"}),
+            ({"limit": 20, "period": "total"}, {"limit": 15}),
+        ):
+            merged = _merge_stricter_budget_entry(left, right)
+            assert merged["limit"] == 15
+            assert merged["period"] == "total"
+
+        # Org default_period is honored when an entry omits period.
+        for left, right in (
+            ({"limit": 15}, {"limit": 20, "period": "weekly"}),
+            ({"limit": 20, "period": "weekly"}, {"limit": 15}),
+        ):
+            merged_total = _merge_stricter_budget_entry(
+                left, right, default_period="total"
+            )
+            assert merged_total["period"] == "total"
+            merged_daily = _merge_stricter_budget_entry(
+                left, right, default_period="daily"
+            )
+            assert merged_daily["period"] == "weekly"
+
+        # Gateway maps "hourly" and unknown period strings to monthly.
+        for unknown_period in ("hourly", "quarterly"):
+            for left, right in (
+                (
+                    {"limit": 15, "period": unknown_period},
+                    {"limit": 20, "period": "daily"},
+                ),
+                (
+                    {"limit": 20, "period": "daily"},
+                    {"limit": 15, "period": unknown_period},
+                ),
+            ):
+                merged = _merge_stricter_budget_entry(left, right)
+                assert merged["limit"] == 15
+                assert merged["period"] == "monthly"
+
+    @pytest.mark.unit
+    def test_missing_action_defaults_to_block_in_either_direction(self):
+        from agentcc.services.key_budget_follow import _merge_stricter_budget_entry
+
+        for weaker in (
+            {"limit": 20, "on_exceed": "warn"},
+            {"limit": 20, "on_exceed": "throttle", "throttle_rpm": 5},
+            {"limit": 20, "action": "warn"},
+        ):
+            for left, right in (({"limit": 50}, weaker), (weaker, {"limit": 50})):
+                merged = _merge_stricter_budget_entry(left, right)
+                action_val = merged.get("on_exceed") or merged.get("action")
+                assert action_val == "block"
+                assert merged["limit"] == 20
+
+        for left, right in (
+            ({"limit": 50}, {"limit": 20, "hard": False}),
+            ({"limit": 20, "hard": False}, {"limit": 50}),
+        ):
+            merged = _merge_stricter_budget_entry(left, right)
+            assert merged.get("hard") is True
+            assert merged["limit"] == 20
+
+    @pytest.mark.unit
+    def test_zero_negative_none_and_nonnumeric_limit_edges(self):
+        from agentcc.services.key_budget_follow import _merge_stricter_budget_entry
+
+        for bad_limit in (0, -10, None, "50", True, False):
+            a = _merge_stricter_budget_entry(
+                {"limit": bad_limit, "period": "daily"},
+                {"limit": 25, "period": "weekly"},
+            )
+            b = _merge_stricter_budget_entry(
+                {"limit": 25, "period": "weekly"},
+                {"limit": bad_limit, "period": "daily"},
+            )
+            assert a["limit"] == 25 and a["period"] == "weekly"
+            assert b["limit"] == 25 and b["period"] == "weekly"
+
+        merged_num = _merge_stricter_budget_entry(
+            50, {"limit": 20, "period": "daily", "on_exceed": "warn"}
+        )
+        assert merged_num["limit"] == 20
+        assert merged_num["period"] == "monthly"
+        assert merged_num["on_exceed"] == "block"
+
+    @pytest.mark.integration
+    def test_rotation_collision_honors_org_default_period_and_implicit_block(
+        self, user, push
+    ):
+        org = user.organization
+        old_key = _make_key(org, user, name="old-def", gw_id="gk-def-src")
+        new_key = _make_key(org, user, name="new-def", gw_id="gk-def-dst")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "default_period": "total",
+                "keys": {
+                    "gk-def-src": {"limit": 15},
+                    "gk-def-dst": {
+                        "limit": 20,
+                        "period": "daily",
+                        "hard": False,
+                    },
+                },
+            },
+        )
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-def-src" not in keys_map
+        assert keys_map["gk-def-dst"] == {
+            "limit": 15,
+            "period": "total",
+            "hard": True,
+        }
+
+    @pytest.mark.integration
+    def test_rotation_collision_tightening_succeeds_on_hosted_gateway_while_direct_edit_refuses(
+        self, user, push, monkeypatch
+    ):
+        from agentcc.services import org_config_writer
+
+        monkeypatch.setattr(org_config_writer, "_is_hosted_gateway", lambda: True)
+        org = user.organization
+        old_key = _make_key(org, user, name="old-hosted", gw_id="gk-hosted-src")
+        new_key = _make_key(org, user, name="new-hosted", gw_id="gk-hosted-dst")
+        AgentccOrgConfig.no_workspace_objects.create(
+            organization=org,
+            version=1,
+            is_active=True,
+            budgets={
+                "enabled": True,
+                "keys": {
+                    "gk-hosted-src": {
+                        "limit": 100,
+                        "period": "total",
+                        "on_exceed": "block",
+                    },
+                    "gk-hosted-dst": {
+                        "limit": 25,
+                        "period": "daily",
+                        "on_exceed": "warn",
+                    },
+                },
+            },
+        )
+
+        # Direct API/config save changing an existing key period still refuses on hosted.
+        with pytest.raises(org_config_writer.BudgetPeriodChangeRefused):
+            org_config_writer.write_config_version(
+                org,
+                {
+                    "budgets": {
+                        "keys": {
+                            "gk-hosted-dst": {
+                                "limit": 25,
+                                "period": "total",
+                                "on_exceed": "block",
+                            }
+                        }
+                    }
+                },
+                ledger_status="unknown",
+            )
+
+        # Rotation collision merge tightens daily -> total cleanly on hosted.
+        assert (
+            follow_key_budget_on_rotation(
+                org, old_key, new_key, revoke_rotated_key=True, user=user
+            )
+            is True
+        )
+        keys_map = _active_budgets(org)["keys"]
+        assert "gk-hosted-src" not in keys_map
+        assert keys_map["gk-hosted-dst"] == {
+            "limit": 25,
+            "period": "total",
+            "on_exceed": "block",
+        }
+
+        # Shortening an existing period still refuses even with allow_budget_period_tightening.
+        def _shorten(cfg):
+            cfg.budgets["keys"]["gk-hosted-dst"]["period"] = "daily"
+
+        with pytest.raises(org_config_writer.BudgetPeriodChangeRefused):
+            org_config_writer.write_config_version_with(
+                org,
+                _shorten,
+                ledger_status="unknown",
+                allow_budget_period_tightening=True,
+            )

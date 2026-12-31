@@ -29,6 +29,7 @@ from urllib.parse import quote as in_path
 import structlog
 from django.conf import settings
 
+from tracer.services.topics.change_dimensions import LINKED_ID_KEYS
 from tracer.utils.skill_files_read import nonspan_attributes, reserved_value_key
 
 logger = structlog.get_logger(__name__)
@@ -117,7 +118,9 @@ CHIP_LABELS = {
 }
 # Whose it is and which it is are shown elsewhere, or not at all; and what a
 # tracing library says of its own spans says nothing of the conversation.
-_SKIPPED_KEYS = frozenset({"user_id", "user.id", "session.id", "session_id"})
+_SKIPPED_KEYS = frozenset(
+    {"user_id", "user.id", "session.id", "session_id", *LINKED_ID_KEYS}
+)
 _SKIPPED_PREFIX = "gen_ai."
 
 # What the user did, as a reading notes it, in the order a person reads it.
@@ -580,17 +583,11 @@ def tool_failed(turns: list[dict]) -> bool:
 def load_turns(
     project_id, unit: str, unit_ids, *, whole: bool = False
 ) -> dict[str, dict]:
-    """Each readable unit's text: ``{unit_id: {content, trace_ids, time,
-    content_unavailable}}``, keyed by the canonical unit id; ``whole`` adds
-    ``said``, its messages as they were written (``whole_messages``). ``{}``
-    when this edition has no unit loaders. A failed read raises; callers
-    decide what to show.
-
-    A unit whose stored text exists but whose full content could not be
-    read (lost or corrupt trajectory items, the kill switch) is kept, with
-    no content and ``content_unavailable`` set, so a caller can say its text
-    can't be shown rather than that it is gone; it never carries a preview.
-    A unit with no readable text at all is left out."""
+    """Each readable unit's text: ``{unit_id: {content, trace_ids, time}}``,
+    keyed by the canonical unit id; ``whole`` adds ``said``, its messages as
+    they were written (``whole_messages``). ``{}`` when this edition has no
+    unit loaders. A failed read raises; callers decide what to show. A unit
+    with no readable text at all is left out."""
     ids = [str(unit_id) for unit_id in unit_ids or [] if unit_id]
     if not ids:
         return {}
@@ -602,16 +599,14 @@ def load_turns(
     loaded = loader(str(project_id), ids, **({"whole": True} if whole else {})) or {}
     out: dict[str, dict] = {}
     for unit_id, text in loaded.items():
-        unavailable = bool(getattr(text, "content_unavailable", False))
-        content = "" if unavailable else getattr(text, "content", "") or ""
-        if not (unavailable or content.strip()):
+        content = getattr(text, "content", "") or ""
+        if not content.strip():
             continue
         metrics = getattr(text, "metrics", None) or {}
         out[canonical_unit_id(unit, unit_id)] = {
             "content": content,
             "trace_ids": [str(t) for t in metrics.get("source_trace_ids") or [] if t],
             "time": getattr(text, "time", None),
-            "content_unavailable": unavailable,
             **(
                 {
                     "said": list(getattr(text, "said", None) or []),

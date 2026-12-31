@@ -116,12 +116,14 @@ import {
   buildCompositeSourceModeProps,
   buildDataInjection,
   contextOptionsForRowType,
+  defaultExperimentEvalName,
   mergeCodeFunctionParamsSchema,
   splitCodeEvaluateParams,
   getSourceModeVariables,
   hasNonEmptyPromptMessage,
   hostContextDefaults,
   sendableContextOptions,
+  templatePassThreshold,
 } from "./evalPickerConfigUtils";
 import RequiredMark from "src/components/RequiredMark";
 import AllowNaSwitch from "./AllowNaSwitch";
@@ -136,6 +138,7 @@ import {
   buildBindingSavePayload,
   buildBindingVersionConfig,
   reconcileBindingSave,
+  savedCompositeWeightsOf,
   storedBindingPayload,
 } from "./bindingSavePayload";
 import useJuryDatasetInputs, {
@@ -365,12 +368,11 @@ const EvalPickerConfigFull = ({
     onClose,
     requireInputs,
     defaultContextOptions,
+    hasEarlierResults,
+    existingEvals,
+    takenEvalNames,
   } = useEvalPickerContext();
   const bindingEdit = isEditMode && CREATE_VERSION_EDIT_HOSTS.has(source);
-  // "pick", "default only" or none (versionPickHosts.js).
-  const versionChoice = versionChoiceFor(source, {
-    editingBinding: bindingEdit,
-  });
   const normalizedEvalData = useMemo(
     () => normalizeEvalPickerEval(evalData),
     [evalData],
@@ -390,6 +392,14 @@ const EvalPickerConfigFull = ({
     () => normalizeEvalPickerEval(fullEval),
     [fullEval],
   );
+  const isComposite =
+    (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
+    "composite";
+  // "pick", "default only" or none (versionPickHosts.js).
+  const versionChoice = versionChoiceFor(source, {
+    editingBinding: bindingEdit,
+    isComposite,
+  });
   const {
     data: versionsData,
     isLoading: versionsLoading,
@@ -429,6 +439,8 @@ const EvalPickerConfigFull = ({
     ),
   );
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [decisionMapping, setDecisionMapping] = useState({});
   const [multiChoice, setMultiChoice] = useState(false);
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
@@ -452,7 +464,21 @@ const EvalPickerConfigFull = ({
   const errorLocalizerActive =
     errorLocalizerEnabled && !agentEvalLocked && errorLocalizerAvailable;
   // Name for the UserEvalMetric — defaults to template name, user can customise
-  const [evalName, setEvalName] = useState("");
+  const [enteredName, setEvalName] = useState("");
+  // The name is part of what makes two runs' scores comparable, so an eval
+  // added to an experiment starts with the name the experiment wizard gives
+  // it, until the user types another.
+  const namedLikeWizard = source === "experiment" && !isEditMode;
+  const [nameEdited, setNameEdited] = useState(false);
+  const evalName =
+    namedLikeWizard && !nameEdited && fullEval
+      ? defaultExperimentEvalName(
+          fullEval.name ||
+            normalizedEvalData?.name ||
+            getEvalBaseName(fullEval),
+          [...takenEvalNames, ...existingEvals.map((e) => e?.name)],
+        )
+      : enteredName;
   // Instance note on UserEvalMetric.config.description. Only dataset bindings
   // have this field; other hosts keep their config free of a blank key.
   const showInstanceDescription = source === "dataset";
@@ -473,14 +499,18 @@ const EvalPickerConfigFull = ({
   // W1-3: a reopened card keeps its version pin ("latest" or "v3", saved
   // as config.version_pin or config.run_config.version_pin), selected once
   // the template's versions load.
+  const simulationRunConfig =
+    source === "simulation" ? bindingRunConfigOf(evalData) : null;
   const savedPin =
     evalData?.run_config?.version_pin ??
     evalData?.config?.run_config?.version_pin ??
     evalData?.config?.version_pin ??
+    simulationRunConfig?.version_pin ??
     null;
   const savedRunConfigPinId =
     evalData?.run_config?.pinned_version_id ??
     evalData?.config?.run_config?.pinned_version_id ??
+    simulationRunConfig?.pinned_version_id ??
     null;
   const [versionSelectionChanged, setVersionSelectionChanged] = useState(false);
   useEffect(() => {
@@ -491,6 +521,11 @@ const EvalPickerConfigFull = ({
           ? versions.find((v) => `v${v.version_number}` === savedPin)?.id ??
             null
           : savedRunConfigPinId;
+    const offered =
+      source !== "simulation" ||
+      (byPin === "latest"
+        ? versions.length > 0
+        : versions.some((v) => v.id === byPin));
     const pinned = Object.prototype.hasOwnProperty.call(
       evalData || {},
       "pinned_version_id",
@@ -498,7 +533,9 @@ const EvalPickerConfigFull = ({
       ? evalData.pinned_version_id
       : Object.prototype.hasOwnProperty.call(evalData || {}, "pinnedVersionId")
         ? evalData.pinnedVersionId
-        : byPin;
+        : offered
+          ? byPin
+          : null;
     if (pinned && !selectedVersionId && !isDirty && !versionSelectionChanged) {
       setSelectedVersionId(pinned);
     }
@@ -507,6 +544,7 @@ const EvalPickerConfigFull = ({
     evalData?.pinnedVersionId,
     savedPin,
     savedRunConfigPinId,
+    source,
     versions,
     selectedVersionId,
     isDirty,
@@ -667,9 +705,6 @@ const EvalPickerConfigFull = ({
     evalType === "code" &&
     !!functionTypeId &&
     functionTypeId !== "CustomCodeEval";
-  const isComposite =
-    (normalizedFullEval?.templateType || normalizedEvalData?.templateType) ===
-    "composite";
   // What gets saved: a host default never reaches an eval that cannot read it.
   const sentContextOptions = useMemo(
     () =>
@@ -824,12 +859,10 @@ const EvalPickerConfigFull = ({
         initial[c.child_id] = c.weight != null ? c.weight : 1.0;
       }
     });
-    const saved = evalData?.composite_weight_overrides || {};
-    if (saved && typeof saved === "object") {
-      Object.entries(saved).forEach(([childId, w]) => {
-        if (w != null) initial[childId] = w;
-      });
-    }
+    const saved = savedCompositeWeightsOf(evalData) || {};
+    Object.entries(saved).forEach(([childId, w]) => {
+      if (w != null) initial[childId] = w;
+    });
     setCompositeChildWeights(initial);
     setCompositeReady(true);
     compositePopulatedRef.current = true;
@@ -1281,7 +1314,15 @@ const EvalPickerConfigFull = ({
         : Object.keys(config.tools || {}).filter((key) => config.tools[key]),
     );
     setKnowledgeBaseIds(config.knowledge_bases || []);
-    setContextOptions(bindingContextOptions(config.data_injection));
+    // A version saved without a context choice reads the task's own row, as the
+    // evaluator does on a task before a version is chosen.
+    const taskContext =
+      source === "task" && config.data_injection == null
+        ? contextOptionsForRowType(sourceRowType)
+        : null;
+    setContextOptions(
+      taskContext || bindingContextOptions(config.data_injection),
+    );
     setErrorLocalizerEnabled(
       isEditMode
         ? bindingErrorLocalizerOf(evalData, config.error_localizer_enabled)
@@ -1330,6 +1371,8 @@ const EvalPickerConfigFull = ({
     defaultVersion,
     runsDefaultVersion,
     hydrateCompositeWeights,
+    source,
+    sourceRowType,
   ]);
 
   // ── Populate from eval detail (same logic as EvalDetailPage) ──
@@ -1507,7 +1550,9 @@ const EvalPickerConfigFull = ({
       );
       setDecisionMapping(savedDecisionMappingOf(config));
       // Prefer user's saved run_config overrides (edit flow) over template defaults
-      setPassThreshold(config.pass_threshold ?? fullEval.pass_threshold ?? 0.5);
+      setPassThreshold(
+        config.pass_threshold ?? templatePassThreshold(fullEval),
+      );
       // W1-4: the card's saved N/A switch (run_config), else the binding's,
       // else the template's (all merged into `config` above).
       setAllowNa(Boolean(config.allow_na));
@@ -1624,10 +1669,12 @@ const EvalPickerConfigFull = ({
       // "is_good_summary_dataset_14_may_2026_15_42". The source slug ties
       // the name to where the eval was created (dataset / experiment /
       // workbench / …); the timestamp avoids collisions on the backend
-      // uniqueness check for same-source same-day repeats.
+      // uniqueness check for same-source same-day repeats, which can refuse a
+      // name the picker cannot see (a dataset eval removed with its column
+      // kept). An experiment add is named above instead.
       if (isEditMode || source === "composite") {
         setEvalName(evalData?.name || fullEval.name || "");
-      } else {
+      } else if (!namedLikeWizard) {
         const baseName =
           fullEval.name ||
           normalizedEvalData?.name ||
@@ -1831,7 +1878,9 @@ const EvalPickerConfigFull = ({
                   ? versions[0]?.id ?? null
                   : selectedVersionId,
             }
-          : {}),
+          : versionSelectionChanged
+            ? { pinned_version_id: null }
+            : {}),
         isDirty,
         data_injection: dataInjection,
         error_localizer_enabled: errorLocalizerActive,
@@ -1880,7 +1929,9 @@ const EvalPickerConfigFull = ({
                 ? versions[0]?.id ?? null
                 : selectedVersionId,
           }
-        : {}),
+        : versionSelectionChanged
+          ? { pinned_version_id: null }
+          : {}),
       instructions,
       messages,
       pass_threshold: passThreshold,
@@ -1925,6 +1976,7 @@ const EvalPickerConfigFull = ({
     evalType,
     outputType,
     selectedVersionId,
+    versionSelectionChanged,
     instructions,
     code,
     codeLanguage,
@@ -2710,7 +2762,7 @@ const EvalPickerConfigFull = ({
               disabled={
                 updateEval.isPending ||
                 createVersion.isPending ||
-                Boolean(decision.blockedReason)
+                Boolean(decision.blockedReason || choiceError)
               }
               onClick={handleSaveVersion}
               startIcon={<Iconify icon="solar:diskette-bold" width={13} />}
@@ -2786,6 +2838,24 @@ const EvalPickerConfigFull = ({
                     data-testid="eval-picker-pin-status"
                   />
                 </CustomTooltip>
+                {/* Results carry the choice they were made with, so another
+                    choice replaces them, even one that names the version that
+                    already runs. */}
+                {hasEarlierResults &&
+                  isEditMode &&
+                  versionSelectionChanged &&
+                  (selectedVersionId || null) !==
+                    (storedPinReference || null) && (
+                    <Typography
+                      role="status"
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ maxWidth: 280 }}
+                    >
+                      Results this evaluation already has are evaluated again
+                      with this choice, and billed again.
+                    </Typography>
+                  )}
               </Box>
             );
           })()}
@@ -2829,11 +2899,15 @@ const EvalPickerConfigFull = ({
           disabled={nameLocked}
           onChange={(e) => {
             // Sanitise: lowercase, replace spaces with hyphens, only allow a-z 0-9 _ -
-            const raw = e.target.value
-              .toLowerCase()
-              .replace(/\s+/g, "-")
-              .replace(/[^a-z0-9_-]/g, "");
+            // An experiment's eval names are free text ("Task completion").
+            const raw = namedLikeWizard
+              ? e.target.value
+              : e.target.value
+                  .toLowerCase()
+                  .replace(/\s+/g, "-")
+                  .replace(/[^a-z0-9_-]/g, "");
             setEvalName(raw);
+            setNameEdited(true);
             setIsDirty(true);
           }}
           error={!nameLocked && evalName.length >= 51}
@@ -2842,7 +2916,9 @@ const EvalPickerConfigFull = ({
               ? undefined
               : evalName.length >= 51
                 ? "Name can't be longer than 50 characters"
-                : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
+                : namedLikeWizard
+                  ? `${evalName.length}/50`
+                  : `Lowercase letters, numbers, hyphens and underscores only · ${evalName.length}/50`
           }
           FormHelperTextProps={{ sx: { fontSize: "11px", mt: 0.25, mx: 0 } }}
           sx={{ "& .MuiInputBase-root": { fontSize: "11px", height: 32 } }}
@@ -3340,6 +3416,7 @@ const EvalPickerConfigFull = ({
                     setChoiceScores(v);
                     setIsDirty(true);
                   }}
+                  onChoiceErrorChange={setChoiceError}
                   multiChoice={multiChoice}
                   onMultiChoiceChange={(v) => {
                     setMultiChoice(v);
@@ -3545,6 +3622,8 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     decisionTest={decisionTest}
                     templateId={templateId}
+                    evalType={evalType}
+                    isSystemEval={isSystemEval}
                     // shared-edit(F68): include structured jury inputs in dataset mappings.
                     variables={datasetModeVariables}
                     model={evalType === "code" ? "" : model}
@@ -3660,6 +3739,8 @@ const EvalPickerConfigFull = ({
                     ref={sourceRef}
                     decisionTest={decisionTest}
                     templateId={templateId}
+                    evalType={evalType}
+                    isSystemEval={isSystemEval}
                     variables={variables}
                     model={evalType === "code" ? "" : model}
                     codeParams={sendableCodeParams}
@@ -4011,6 +4092,12 @@ const EvalPickerConfigFull = ({
               source === "task" && sourceBlocker
                 ? sourceBlocker
                 : `Map all variables before ${actionLabel}.`;
+          }
+          // Adding an evaluation as it was saved is never held up; only the
+          // choices edited here are.
+          if (!addDisabled && choiceError && isDirty) {
+            addDisabled = true;
+            addDisabledReason = choiceError;
           }
           if (!addDisabled && !canUpdate) {
             addDisabled = true;

@@ -122,6 +122,20 @@ const finishAllDraftCreations = (pending) => {
   for (const columnId of pending.keys()) finishDraftCreation(pending, columnId);
 };
 
+// The page CreatePrompt shows in place of the editor when the prompt's read is
+// refused: `no_saved_version` (a viewer opened a prompt nobody saved yet) or
+// `forbidden`. Null for any other failure.
+const promptAccessStateOf = (error) => {
+  const status = error?.statusCode ?? error?.response?.status ?? error?.status;
+  if (status !== 403) return null;
+  const code =
+    error?.code ??
+    error?.error_code ??
+    error?.response?.data?.code ??
+    error?.response?.data?.error_code;
+  return code === "no_saved_version" ? "no_saved_version" : "forbidden";
+};
+
 const WorkbenchProvider = ({ children }) => {
   const { id } = useParams();
   const location = useLocation();
@@ -134,6 +148,8 @@ const WorkbenchProvider = ({ children }) => {
     promptIdRef.current = id;
   }
   const createDraftPromiseRef = useRef(null);
+  // The folder the new prompt was started from.
+  const promptFolderRef = useRef(null);
   const mountedRef = useRef(false);
   // Own waits by column identity, not position: Compare can move the columns
   // or replace them while a draft is being created.
@@ -384,22 +400,11 @@ const WorkbenchProvider = ({ children }) => {
       return failureCount < 2;
     },
     enabled: !isNewPromptDraft && selectedVersions.length <= 1,
+    // CreatePrompt says these on the page; any other failure keeps its toast.
+    meta: { errorHandled: (err) => promptAccessStateOf(err) !== null },
   });
 
-  const promptAccessState = useMemo(() => {
-    if (!promptLoadError) return null;
-    const status =
-      promptLoadError?.statusCode ??
-      promptLoadError?.response?.status ??
-      promptLoadError?.status;
-    if (status !== 403) return null;
-    const code =
-      promptLoadError?.code ??
-      promptLoadError?.error_code ??
-      promptLoadError?.response?.data?.code ??
-      promptLoadError?.response?.data?.error_code;
-    return code === "no_saved_version" ? "no_saved_version" : "forbidden";
-  }, [promptLoadError]);
+  const promptAccessState = promptAccessStateOf(promptLoadError);
 
   const {
     data: compareVersionData,
@@ -482,7 +487,8 @@ const WorkbenchProvider = ({ children }) => {
   const getStreamingIds = useCallback((versions) => {
     return Object.entries(streamingIds.current || {}).reduce(
       (acc, [version, id]) => {
-        if (versions.includes(version)) {
+        // A version whose run is over keeps a null id: it has no session.
+        if (id && versions.includes(version)) {
           acc.push(id);
         }
         return acc;
@@ -711,7 +717,10 @@ const WorkbenchProvider = ({ children }) => {
               isAnimating: false,
             }));
 
-            streamingIds.current[version] = null;
+            // One row of a run over several rows is done; the run goes on
+            // under the same session until `all_completed`. Dropping the id
+            // here left Stop Generating nothing to stop.
+            if (noOfResult === 1) streamingIds.current[version] = null;
             queryClient.invalidateQueries({
               queryKey: ["prompt-versions", id],
             });
@@ -771,6 +780,9 @@ const WorkbenchProvider = ({ children }) => {
     }
     promptIdRef.current = "new";
     createDraftPromiseRef.current = null;
+    // Read now: location.state is dropped once the selected versions are in
+    // the URL, long before the first edit creates the draft.
+    promptFolderRef.current = location.state?.promptFolder;
     setPromptName("");
     setSelectedVersions([
       {
@@ -812,6 +824,18 @@ const WorkbenchProvider = ({ children }) => {
     setVariableData({});
   }, [isNewPromptDraft]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What a page handed over in the router state (the window to open, the folder,
+  // a row's values) is used once. useUrlState keeps that state when it writes
+  // the address, so it is dropped here once the open version is in it: a reload,
+  // Back or a switch of tabs must not apply it again.
+  useEffect(() => {
+    if (!location.state || !selectedVersions.length) return;
+    navigate(
+      { search: window.location.search },
+      { replace: true, state: null },
+    );
+  }, [location.state, navigate, selectedVersions.length]);
+
   const ensurePromptDraft = useCallback(
     async (overrides = {}) => {
       if (promptIdRef.current && promptIdRef.current !== "new") {
@@ -820,7 +844,7 @@ const WorkbenchProvider = ({ children }) => {
       if (createDraftPromiseRef.current) {
         return createDraftPromiseRef.current;
       }
-      const promptFolder = location?.state?.promptFolder;
+      const promptFolder = promptFolderRef.current;
       const body = {
         ...createDraftPayload,
         ...(promptFolder &&
@@ -1373,6 +1397,11 @@ const WorkbenchProvider = ({ children }) => {
     async ({ index, startRun }) => {
       if (startRun) {
         const payload = getSaveTemplatePayload(index, "prompt");
+        // saveAndRun has saved every edit, so run the stored version, as the
+        // socket does. For a committed version whose stored configuration has
+        // fewer fields, sending this one would run a new draft instead, and
+        // the poll below would show this version's old answer.
+        delete payload.prompt_config;
         await axios.post(
           endpoints.develop.runPrompt.runTemplatePrompt(promptIdRef.current),
           payload,
@@ -1834,7 +1863,13 @@ const WorkbenchProvider = ({ children }) => {
     let cancelled = false;
     axios
       .get(endpoints.develop.runPrompt.getPromptVersions(), {
-        params: { template_id: id, page: 1 },
+        // Ask for this version by name: the list is paged, so an older
+        // version may not be on its first page.
+        params: {
+          template_id: id,
+          template_version: `v${want.replace(/^v/i, "")}`,
+          page: 1,
+        },
       })
       .then((res) => {
         const hit = (res?.data?.results ?? []).find((v) =>
@@ -1842,6 +1877,10 @@ const WorkbenchProvider = ({ children }) => {
         );
         if (cancelled) return;
         if (!hit) {
+          enqueueSnackbar(
+            `Version ${want} was not found. Showing the latest version.`,
+            { variant: "warning" },
+          );
           setVersionSettled(true);
           return;
         }

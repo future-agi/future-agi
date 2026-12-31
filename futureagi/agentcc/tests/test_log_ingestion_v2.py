@@ -495,6 +495,8 @@ class TestOutcomeEvents:
 class TestRequestLogV2Api:
     @pytest.fixture
     def rows(self, organization, workspace):
+        now = datetime.now(UTC)
+
         def make(request_id, **fields):
             return AgentccRequestLog.objects.create(
                 organization=organization,
@@ -502,6 +504,7 @@ class TestRequestLogV2Api:
                 request_id=request_id,
                 model="gpt-4o-mini",
                 status_code=200,
+                started_at=now,
                 **fields,
             )
 
@@ -585,8 +588,12 @@ class TestRequestLogV2Api:
         assert self._ids(response) == {"req-v2", "req-old"}
 
     def test_error_category_matches_the_column_or_the_metadata(self, auth_client, rows):
+        started_after = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
         assert self._ids(
-            auth_client.get("/agentcc/request-logs/?error_category=budget")
+            auth_client.get(
+                "/agentcc/request-logs/",
+                {"error_category": "budget", "started_after": started_after},
+            )
         ) == {"req-v2"}
         assert self._ids(
             auth_client.get("/agentcc/request-logs/?error_category=denied")
@@ -604,6 +611,11 @@ class TestRequestLogV2Api:
         ],
     )
     def test_v2_filters_match_their_column(self, auth_client, rows, param, value):
-        response = auth_client.get(f"/agentcc/request-logs/?{param}={value}")
+        params = {param: value}
+        if param in {"agent_id", "step", "policy_variant"}:
+            params["started_after"] = (
+                datetime.now(UTC) - timedelta(hours=1)
+            ).isoformat()
+        response = auth_client.get("/agentcc/request-logs/", params)
 
         assert self._ids(response) == {"req-v2"}

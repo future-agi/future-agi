@@ -43,6 +43,9 @@ type Plugin struct {
 	stopQuiet  func()
 	quietEnded chan struct{}
 	inProgress requestsInProgress
+	// shared is set when all gateways count together for the rules for too
+	// little traffic (WatchShared).
+	shared *sharedCounts
 }
 
 // orgRules is what one org's rules hand on when they are rebuilt, keyed by rule
@@ -69,6 +72,7 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 		sender:      alertpkg.NewSender(),
 		inProgress: requestsInProgress{
 			since: time.Now(), byOrg: map[string]traffic{}, begun: map[*models.RequestContext]*begunRequest{},
+			seen: map[string]bool{},
 		},
 	}
 }
@@ -77,6 +81,7 @@ func New(manager *alertpkg.Manager, enabled bool, tenantStore *tenant.Store, dia
 // running. It returns how many had not ended by then.
 func (p *Plugin) Close(ctx context.Context) (unsent int) {
 	p.StopQuiet()
+	p.leaveShared(ctx)
 	return p.sender.Close(ctx)
 }
 
@@ -86,9 +91,9 @@ const QuietInterval = 10 * time.Second
 
 // WatchQuiet checks the rules for too little traffic every interval until
 // StopQuiet or Close: no request ends while they come true. Only for the one
-// gateway of an install. Each gateway counts its own requests, so one of several
-// would report the traffic that went to the others as missing. Call it once,
-// before the first request.
+// gateway of an install: it counts its own requests, so one of several would
+// report the traffic that went to the others as missing (they use WatchShared).
+// Call it once, before the first request.
 func (p *Plugin) WatchQuiet(interval time.Duration) {
 	stop, ended := make(chan struct{}), make(chan struct{})
 	p.stopQuiet, p.quietEnded = sync.OnceFunc(func() { close(stop) }), ended
@@ -107,9 +112,11 @@ func (p *Plugin) WatchQuiet(interval time.Duration) {
 	}()
 }
 
-// StopQuiet ends the timer of WatchQuiet and waits for its last check. A gateway
-// that is stopping gets no requests, and that is no pause to report.
+// StopQuiet ends the checks of WatchQuiet and WatchShared and waits for the last
+// one. A gateway that is stopping gets no requests, and that is no pause to
+// report.
 func (p *Plugin) StopQuiet() {
+	p.stopSharedChecks()
 	if p.stopQuiet != nil {
 		p.stopQuiet()
 		<-p.quietEnded
@@ -118,11 +125,16 @@ func (p *Plugin) StopQuiet() {
 
 // WatchesQuiet reports whether the timer of WatchQuiet runs.
 func (p *Plugin) WatchesQuiet() bool {
-	if p.quietEnded == nil {
+	return running(p.quietEnded)
+}
+
+// running reports whether a timer's ended is there and not closed.
+func running(ended chan struct{}) bool {
+	if ended == nil {
 		return false
 	}
 	select {
-	case <-p.quietEnded:
+	case <-ended:
 		return false
 	default:
 		return true
@@ -137,6 +149,7 @@ type requestsInProgress struct {
 	since time.Time          // no request is known from before
 	byOrg map[string]traffic // "" is every request
 	begun map[*models.RequestContext]*begunRequest
+	seen  map[string]bool // had a request since takeSeen
 }
 
 type traffic struct {
@@ -232,7 +245,24 @@ func (q *requestsInProgress) add(orgID string, n int) {
 			t.idle = time.Now()
 		}
 		q.byOrg[id] = t
+		q.seen[id] = true
 	}
+}
+
+// takeSeen reports whether orgID had a request in progress since the last call.
+func (q *requestsInProgress) takeSeen(orgID string) bool {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	seen := q.seen[orgID] || q.byOrg[orgID].running > 0
+	delete(q.seen, orgID)
+	return seen
+}
+
+// putSeen takes back takeSeen.
+func (q *requestsInProgress) putSeen(orgID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.seen[orgID] = true
 }
 
 // reportPauses sends the alerts of the quiet rules for the pauses that rc ends.
@@ -287,6 +317,22 @@ func (p *Plugin) Dropped() int64 {
 	return p.sender.Dropped()
 }
 
+// Sent returns successful background channel deliveries.
+func (p *Plugin) Sent() int64 {
+	if p == nil || p.sender == nil {
+		return 0
+	}
+	return p.sender.Sent()
+}
+
+// Failed returns failed background channel deliveries.
+func (p *Plugin) Failed() int64 {
+	if p == nil || p.sender == nil {
+		return 0
+	}
+	return p.sender.Failed()
+}
+
 // Dialer is the guarded egress dialer the plugin sends an organization's
 // alerts through, so a channel test can send through the very same one.
 func (p *Plugin) Dialer() *egress.Dialer {
@@ -325,9 +371,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 
 	// Global alerting.
 	if p.enabled && p.manager != nil {
-		for metric, value := range metrics {
-			p.manager.Record(metric, value)
-		}
+		p.manager.RecordRequest(requestFacts(rc), metrics)
 		p.sender.Evaluate("", p.manager)
 	}
 
@@ -457,7 +501,11 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		if ch == nil {
 			continue
 		}
-		built, ok := alertpkg.NewOrgChannel(client, ch.Type, ch.URL, ch.Headers)
+		secret := ch.SigningSecret
+		if ch.Type == "pagerduty" {
+			secret = ch.RoutingKey
+		}
+		built, ok := alertpkg.NewOrgChannel(client, ch.Type, ch.URL, ch.Headers, secret)
 		if !ok {
 			slog.Warn("unknown org alert channel type", "org_id", orgID, "name", ch.Name, "type", ch.Type)
 			continue
@@ -507,7 +555,7 @@ func (p *Plugin) getOrgManager(orgID string, alertCfg *tenant.AlertingConfig) *a
 		).WithSeverity(severity).WithCooldownState(state.cooldown).WithFilter(ruleFilter(rc.Filters))))
 	}
 
-	mgr := alertpkg.NewManagerWithChannels(rules, channels)
+	mgr := alertpkg.NewManagerWithChannels(rules, channels, orgID)
 	actual, _ := p.orgManagers.LoadOrStore(orgID, mgr)
 	return actual.(*alertpkg.Manager)
 }
@@ -550,6 +598,9 @@ func (p *Plugin) keepCounts(orgID string, st *ruleState, rule *alertpkg.Rule) *a
 	org.mu.Lock()
 	defer org.mu.Unlock()
 	st.rule = rule.KeepCounts(st.rule)
+	if p.shared != nil {
+		rule.ShareCounts()
+	}
 	return rule
 }
 

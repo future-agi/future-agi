@@ -2,7 +2,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
-import { fireEvent, render, screen } from "src/utils/test-utils";
+import { render, screen } from "src/utils/test-utils";
 import VoiceRightPanel from "../VoiceRightPanel";
 
 const perms = vi.hoisted(() => ({ canEdit: true }));
@@ -37,6 +37,48 @@ const renderWithQueryClient = (ui) => {
 describe("VoiceRightPanel", () => {
   beforeEach(() => {
     perms.canEdit = true;
+  });
+
+  it("shows the analytics when the next call has no such tab, and comes back to it", async () => {
+    const call = (id, extra) => ({
+      id,
+      module: "simulate",
+      status: "completed",
+      provider: "vapi",
+      transcript: [],
+      ...extra,
+    });
+    const withScenario = call("call-1", {
+      scenario_columns: {
+        situation: {
+          value: "Late pickup",
+          visible: true,
+          column_name: "situation",
+          data_type: "text",
+        },
+      },
+    });
+    const client = new QueryClient();
+    const panel = (data) => (
+      <QueryClientProvider client={client}>
+        <VoiceRightPanel data={data} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(panel(withScenario));
+    await userEvent.click(screen.getByRole("tab", { name: "Scenario" }));
+    expect(screen.getByText("Late pickup")).toBeInTheDocument();
+
+    rerender(panel(call("call-2")));
+    expect(screen.getByRole("tab", { name: "Call Analytics" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      screen.getByText("No call analytics data available"),
+    ).toBeInTheDocument();
+
+    rerender(panel(withScenario));
+    expect(screen.getByText("Late pickup")).toBeInTheDocument();
   });
 
   it("falls back to simulation attributes when the linked span has empty attributes", async () => {
@@ -194,6 +236,57 @@ describe("VoiceRightPanel", () => {
     expect(screen.getByText("never")).toBeInTheDocument();
     expect(screen.getByText(/2\/3 passed/)).toBeInTheDocument();
     expect(screen.getByText(/1 failed/)).toBeInTheDocument();
+  });
+
+  it("marks required and optional evals and shows the score each one needs", async () => {
+    renderWithQueryClient(
+      <VoiceRightPanel
+        data={{
+          id: "call-1",
+          module: "simulate",
+          status: "completed",
+          provider: "livekit",
+          transcript: [],
+          eval_metrics: {
+            "eval-task": {
+              id: "eval-task",
+              name: "task_completion",
+              value: 0.65,
+              type: "score",
+            },
+            "eval-tone": {
+              id: "eval-tone",
+              name: "tone",
+              value: "Passed",
+              type: "Pass/Fail",
+            },
+          },
+          evaluations: [
+            {
+              id: "eval-task",
+              passed: false,
+              required: true,
+              optional: false,
+              pass_threshold: 0.7,
+            },
+            {
+              id: "eval-tone",
+              passed: true,
+              required: false,
+              optional: true,
+              pass_threshold: null,
+            },
+          ],
+        }}
+      />,
+    );
+
+    await userEvent.click(screen.getByRole("tab", { name: "Evals" }));
+
+    expect(screen.getAllByTestId("required-eval-marker")).toHaveLength(1);
+    expect(screen.getAllByTestId("optional-eval-marker")).toHaveLength(1);
+    expect(screen.getAllByText(/^pass ≥/)).toHaveLength(1);
+    expect(screen.getByText("pass ≥ 70%")).toBeInTheDocument();
   });
 
   it("marks a removed eval and leaves it out of the pass count", async () => {
@@ -486,153 +579,6 @@ describe("VoiceRightPanel", () => {
     expect(
       screen.queryByRole("tab", { name: "Scenario" }),
     ).not.toBeInTheDocument();
-  });
-
-  describe("content_unavailable on the call's root span", () => {
-    const CHIP = "content-unavailable-chip";
-
-    // Markers are spread in only when supplied (undefined = key absent), so
-    // a null marker still reaches the component.
-    const buildCall = ({ rootMarker, callMarker, childMarker } = {}) => ({
-      id: "call-6",
-      module: "simulate",
-      status: "completed",
-      provider: "vapi",
-      transcript: [],
-      ...(callMarker !== undefined ? { content_unavailable: callMarker } : {}),
-      observation_span: [
-        {
-          id: "span-root",
-          parent_span_id: null,
-          observation_type: "conversation",
-          span_attributes: { "call.duration": 42 },
-          ...(rootMarker !== undefined
-            ? { content_unavailable: rootMarker }
-            : {}),
-        },
-        ...(childMarker !== undefined
-          ? [
-              {
-                id: "span-child",
-                parent_span_id: "span-root",
-                observation_type: "llm",
-                span_attributes: {},
-                content_unavailable: childMarker,
-              },
-            ]
-          : []),
-      ],
-    });
-
-    const hoverChip = async () => {
-      fireEvent.mouseOver(screen.getByTestId(CHIP));
-      return screen.findByRole("tooltip");
-    };
-
-    it("shows the chip when the root span lists input", () => {
-      renderWithQueryClient(
-        <VoiceRightPanel data={buildCall({ rootMarker: ["input"] })} />,
-      );
-      expect(screen.getByTestId(CHIP)).toBeVisible();
-      expect(
-        screen.getByText("Full content unavailable — preview shown"),
-      ).toBeInTheDocument();
-    });
-
-    it("shows no chip when nothing is listed", () => {
-      renderWithQueryClient(<VoiceRightPanel data={buildCall()} />);
-      expect(screen.queryByTestId(CHIP)).toBeNull();
-      expect(
-        screen.queryByText("Full content unavailable — preview shown"),
-      ).toBeNull();
-    });
-
-    it("names the input of this call in the tooltip", async () => {
-      renderWithQueryClient(
-        <VoiceRightPanel data={buildCall({ rootMarker: ["input"] })} />,
-      );
-      const tooltip = await hoverChip();
-      expect(tooltip).toHaveTextContent(
-        "The full input of this call could not be loaded. The text shown is a shortened preview.",
-      );
-    });
-
-    it("shows the chip when only the call-level marker lists output", () => {
-      renderWithQueryClient(
-        <VoiceRightPanel data={buildCall({ callMarker: ["output"] })} />,
-      );
-      expect(screen.getByTestId(CHIP)).toBeInTheDocument();
-      expect(
-        screen.getByText("Full content unavailable — preview shown"),
-      ).toBeInTheDocument();
-    });
-
-    it("renders one chip and lists a side once when root and call both list it", async () => {
-      renderWithQueryClient(
-        <VoiceRightPanel
-          data={buildCall({ rootMarker: ["input"], callMarker: ["input"] })}
-        />,
-      );
-      expect(screen.getAllByTestId(CHIP)).toHaveLength(1);
-      const tooltip = await hoverChip();
-      expect(tooltip).toHaveTextContent(
-        "The full input of this call could not be loaded.",
-      );
-      expect(tooltip).not.toHaveTextContent(/input and input/);
-    });
-
-    it("lists the root span's sides before the call-level ones", async () => {
-      renderWithQueryClient(
-        <VoiceRightPanel
-          data={buildCall({ rootMarker: ["output"], callMarker: ["input"] })}
-        />,
-      );
-      const tooltip = await hoverChip();
-      expect(tooltip).toHaveTextContent(
-        "The full output and input of this call could not be loaded.",
-      );
-    });
-
-    it("shows no chip for an unknown side name", () => {
-      renderWithQueryClient(
-        <VoiceRightPanel data={buildCall({ rootMarker: ["bogus"] })} />,
-      );
-      expect(screen.queryByTestId(CHIP)).toBeNull();
-    });
-
-    it("shows no chip for a null marker", () => {
-      renderWithQueryClient(
-        <VoiceRightPanel
-          data={buildCall({ rootMarker: null, callMarker: null })}
-        />,
-      );
-      expect(screen.queryByTestId(CHIP)).toBeNull();
-    });
-
-    it("shows no chip for a non-array marker", () => {
-      renderWithQueryClient(
-        <VoiceRightPanel
-          data={buildCall({ rootMarker: "input", callMarker: "input" })}
-        />,
-      );
-      expect(screen.queryByTestId(CHIP)).toBeNull();
-    });
-
-    it("ignores a marker on a child span only", () => {
-      renderWithQueryClient(
-        <VoiceRightPanel data={buildCall({ childMarker: ["input"] })} />,
-      );
-      expect(screen.queryByTestId(CHIP)).toBeNull();
-    });
-
-    it("keeps the tabs usable when the chip shows", async () => {
-      renderWithQueryClient(
-        <VoiceRightPanel data={buildCall({ rootMarker: ["input"] })} />,
-      );
-      await userEvent.click(screen.getByRole("tab", { name: "Attributes" }));
-      expect(screen.getByText("call.duration")).toBeInTheDocument();
-      expect(screen.getByTestId(CHIP)).toBeInTheDocument();
-    });
   });
 });
 

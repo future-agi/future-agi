@@ -10,6 +10,8 @@ from structlog.testing import capture_logs
 
 import tracer.services.eval_tasks.reconciler as reconciler_module
 import tracer.services.eval_tasks.run_entry as run_entry_module
+from model_hub.management.commands import seed_system_evals as seeder
+from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
 from tracer.models.observation_span import (
@@ -737,6 +739,240 @@ class TestContinuousReclassification:
 
 @pytest.mark.integration
 @pytest.mark.django_db
+class TestBuiltInTemplateRefresh:
+    """An upgrade rewrites the built-in templates in place. Nobody edited the
+    tasks that use them, so none may re-run, and re-bill, its history, on a
+    poll, on Resume or on the edit of another eval; an edit its owner did make
+    still does."""
+
+    @pytest.fixture
+    def seed(self, monkeypatch, settings):
+        # The seeder keeps its version in the cache; do not touch the shared one.
+        settings.CACHES = {
+            **settings.CACHES,
+            "default": {
+                "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                "LOCATION": __name__,
+            },
+        }
+
+        def _seed(criteria):
+            definition = {
+                "eval_id": 900101,
+                "name": "refreshed_built_in",
+                "criteria": criteria,
+                "config": {"output": "Pass/Fail"},
+            }
+            monkeypatch.setattr(seeder, "load_yaml_evals", lambda: [definition])
+            seeder.seed_evals(force=True)
+            return EvalTemplate.no_workspace_objects.get(eval_id=900101)
+
+        return _seed
+
+    def _composite_of(self, project, child):
+        parent = EvalTemplate.objects.create(
+            name="Composite Over Built-in",
+            organization=project.organization,
+            workspace=project.workspace,
+            template_type="composite",
+            config={},
+        )
+        CompositeEvalChild.objects.create(parent=parent, child=child, order=0)
+        return parent
+
+    def _completed_task(self, project, template):
+        """A task whose three results are older than the cursor overlap."""
+        start = timezone.now() - timedelta(hours=1)
+        _make_spans_at(project, 3, start + timedelta(minutes=5))
+        config = _config(project, template, "built-in")
+        task = _task(project, evals=[config], run_type=RunType.CONTINUOUS)
+        EvalTask.objects.filter(id=task.id).update(start_time=start)
+        assert reconcile(task).created == 3
+        _mark(task, EvalEntryStatus.COMPLETED)
+        task.refresh_from_db()
+        assert task.reclassified_evals_revision == _evals_revision(task)
+        return task, config
+
+    @pytest.mark.parametrize("nested", [False, True], ids=["direct", "composite"])
+    def test_refresh_does_not_rerun_completed_history(self, project, seed, nested):
+        template = seed("first prompt")
+        if nested:
+            template = self._composite_of(project, template)
+        task, _ = self._completed_task(project, template)
+        before = task.reclassified_evals_revision
+
+        seed("second prompt")
+
+        task.refresh_from_db()
+        assert task.reclassified_evals_revision != before
+        assert task.reclassified_evals_revision == _evals_revision(task)
+        result = reconcile(task)
+        assert (result.created, result.requeued) == (0, 0)
+        assert _live(task, status=EvalEntryStatus.COMPLETED).count() == 3
+
+    @pytest.mark.parametrize("edited", ["before_refresh", "after_refresh"])
+    def test_an_edit_made_while_paused_still_gets_its_full_pass(
+        self, project, seed, edited
+    ):
+        task, config = self._completed_task(project, seed("first prompt"))
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.PAUSED)
+        edit = CustomEvalConfig.objects.filter(id=config.id)
+
+        if edited == "before_refresh":
+            edit.update(config={"threshold": 0.9})
+        seed("second prompt")
+        if edited == "after_refresh":
+            edit.update(config={"threshold": 0.9})
+
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.RUNNING)
+        assert reconcile(task).requeued == 3
+        assert _live(task, status=EvalEntryStatus.PENDING).count() == 3
+
+    def test_an_edit_saved_during_the_refresh_still_gets_its_full_pass(
+        self, project, seed
+    ):
+        template = seed("first prompt")
+        task, config = self._completed_task(project, template)
+
+        refresh = reconciler_module.carry_revisions_over_template_refresh
+        with refresh([template.id]):
+            EvalTemplate.no_workspace_objects.filter(id=template.id).update(
+                criteria="second prompt"
+            )
+            CustomEvalConfig.objects.filter(id=config.id).update(
+                config={"threshold": 0.9}
+            )
+
+        assert reconcile(task).requeued == 3
+
+    @pytest.mark.parametrize("nested", [False, True], ids=["direct", "composite"])
+    def test_resuming_a_historical_task_keeps_its_finished_results(
+        self, project, seed, nested
+    ):
+        template = seed("first prompt")
+        if nested:
+            template = self._composite_of(project, template)
+        _make_spans(project, 3)
+        config = _config(project, template, "built-in")
+        task = _task(project, evals=[config])
+        assert reconcile(task).created == 3
+        finished = list(_live(task).values_list("id", flat=True)[:2])
+        _mark(task, EvalEntryStatus.COMPLETED, id__in=finished)
+        [first_hash] = set(_live(task).values_list("config_hash", flat=True))
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.PAUSED)
+
+        # Two upgrades while it is paused.
+        seed("second prompt")
+        seed("third prompt")
+
+        EvalTask.objects.filter(id=task.id).update(status=EvalTaskStatus.RUNNING)
+        reconcile(task)
+        kept = _live(task, status=EvalEntryStatus.COMPLETED)
+        assert set(kept.values_list("id", flat=True)) == set(finished)
+        # Each result still names the definition that produced it.
+        assert set(kept.values_list("config_hash", flat=True)) == {first_hash}
+        # The unfinished row runs, under the current definition.
+        [pending] = _live(task, status=EvalEntryStatus.PENDING)
+        assert pending.config_hash != first_hash
+
+        # An edit of the evaluator itself still runs every row again.
+        CustomEvalConfig.objects.filter(id=config.id).update(config={"threshold": 0.9})
+        reconcile(task)
+        assert _live(task, status=EvalEntryStatus.PENDING).count() == 3
+
+    def test_results_from_before_an_edit_stay_out_of_date(self, project, seed):
+        """The edit came between two upgrades and no pass has covered it: the
+        second upgrade must not bring the results from before it back."""
+        _make_spans(project, 3)
+        config = _config(project, seed("first prompt"), "built-in")
+        task = _task(project, evals=[config])
+        reconcile(task)
+        _mark(task, EvalEntryStatus.COMPLETED)
+
+        seed("second prompt")
+        CustomEvalConfig.objects.filter(id=config.id).update(config={"threshold": 0.9})
+        seed("third prompt")
+
+        assert reconcile(task).requeued == 3
+
+    def test_editing_another_eval_reruns_only_that_eval(self, project, seed):
+        task, built_in = self._completed_task(project, seed("first prompt"))
+        own_template = EvalTemplate.objects.create(
+            name="Own Evaluator",
+            organization=project.organization,
+            workspace=project.workspace,
+            config={},
+        )
+        own = _config(project, own_template, "own")
+        task.evals.add(own)
+        assert reconcile(task).created == 3
+        _mark(task, EvalEntryStatus.COMPLETED)
+
+        seed("second prompt")
+        CustomEvalConfig.objects.filter(id=own.id).update(config={"threshold": 0.9})
+
+        assert reconcile(task).requeued == 3
+        assert _live(task, status=EvalEntryStatus.PENDING).count() == 3
+        assert _live(
+            task, custom_eval_config=own, status=EvalEntryStatus.PENDING
+        ).exists()
+        assert (
+            _live(
+                task, custom_eval_config=built_in, status=EvalEntryStatus.COMPLETED
+            ).count()
+            == 3
+        )
+
+    def test_details_an_api_client_stored_are_kept(self, project, seed):
+        config = _config(project, seed("first prompt"), "built-in")
+        named, listed = (_task(project, evals=[config]) for _ in range(2))
+        EvalTask.objects.filter(id=named.id).update(evals_details={"mine": 1})
+        EvalTask.objects.filter(id=listed.id).update(evals_details=["mine"])
+
+        seed("second prompt")
+
+        named.refresh_from_db()
+        listed.refresh_from_db()
+        assert named.evals_details["mine"] == 1
+        assert str(config.id) in named.evals_details["refreshed_hashes"]
+        assert listed.evals_details == ["mine"]
+
+    @pytest.mark.parametrize("per_eval", [False, True], ids=["whole", "per_eval"])
+    @pytest.mark.parametrize("stored", [None, "x", 3, [None], [["x"]], {"x": 1}])
+    def test_a_malformed_record_stops_neither_the_refresh_nor_a_pass(
+        self, project, seed, stored, per_eval
+    ):
+        """An API client can write the field, and one task's value must not
+        fail the refresh for everyone."""
+        _make_spans(project, 1)
+        config = _config(project, seed("first prompt"), "built-in")
+        task = _task(project, evals=[config])
+        reconcile(task)
+        _mark(task, EvalEntryStatus.COMPLETED)
+        malformed = {
+            "refreshed_hashes": {str(config.id): stored} if per_eval else stored
+        }
+        EvalTask.objects.filter(id=task.id).update(evals_details=malformed)
+        assert reconcile(task).requeued == 0
+
+        seed("second prompt")
+
+        assert reconcile(task).requeued == 0
+        task.refresh_from_db()
+        assert len(task.evals_details["refreshed_hashes"][str(config.id)]) == 2
+
+    def test_an_unstamped_task_is_left_unstamped(self, project, seed):
+        config = _config(project, seed("first prompt"), "built-in")
+        task = _task(project, evals=[config], run_type=RunType.CONTINUOUS)
+
+        seed("second prompt")
+
+        task.refresh_from_db()
+        assert task.reclassified_evals_revision is None
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
 class TestScopeChange:
     def test_scope_shrink_drops_pending_keeps_completed(
         self, project, custom_eval_config
@@ -1384,6 +1620,63 @@ class TestLifecycleFlows:
         reconcile(task)
 
         assert _live_sessions(task) == {str(his.id)}
+
+    def test_continuous_session_user_row_landing_after_its_session_is_answered(
+        self, project, custom_eval_config
+    ):
+        # "User ID is alice": the user row lands after alice's session (the
+        # writers mirror it after the span). Her span carried no hash and no
+        # metadata, so the live writer versions the row at the epoch; the next
+        # pass still finds the session from the user's arrival.
+        from tracer.services.clickhouse.v2.curated_writer import (
+            _END_USER_COLUMNS as CURATED_END_USER_COLUMNS,
+        )
+        from tracer.services.clickhouse.v2.curated_writer import (
+            CuratedEndUser,
+            _curated_end_user_to_row,
+        )
+        from tracer.tests._ch_seed import _get_ch_client
+
+        t = timezone.now()
+        label = "alice@example.com"
+        alice = _users(project, label)[label]
+        task = _user_session_task(
+            project,
+            custom_eval_config,
+            [_user_filter("in", [label])],
+            cursor=t - timedelta(minutes=10),
+        )
+        hers = _user_session(project, alice, "sess-alice", t)
+
+        reconcile(task)
+
+        assert not _live(task).exists()
+        task.refresh_from_db()
+        assert task.continuous_cursor > t - timedelta(minutes=8)
+
+        row = _curated_end_user_to_row(
+            CuratedEndUser(
+                project_id=project.id,
+                end_user_id=alice.id,
+                organization_id=project.organization_id,
+                user_id=label,
+                user_id_type="email",
+                user_id_hash=None,
+                metadata={},
+            )
+        )
+        assert row[CURATED_END_USER_COLUMNS.index("version")].year == 1970
+        client = _get_ch_client()
+        try:
+            client.insert(
+                "end_users", [row], column_names=list(CURATED_END_USER_COLUMNS)
+            )
+        finally:
+            client.close()
+
+        reconcile(task)
+
+        assert _live_sessions(task) == {str(hers.id)}
 
     def test_continuous_session_user_labels_stay_out_of_driver_logs(
         self, monkeypatch, caplog, capsys, project, custom_eval_config

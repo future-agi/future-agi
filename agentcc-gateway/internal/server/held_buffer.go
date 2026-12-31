@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"compress/flate"
+	"errors"
 	"io"
 	"sync"
 	"sync/atomic"
@@ -24,9 +25,9 @@ type heldBlock struct {
 	packed bool
 }
 
-// heldBuffer keeps what a held stream holds, in blocks. The events of a stream are much
-// alike, so a deflated block is small. That costs processor time, so a block is packed
-// only when memory is short.
+// heldBuffer keeps what a held stream holds, or the text that the checks read of it, in
+// blocks. The events of a stream are much alike, so a deflated block is small. That costs
+// processor time, so a block is packed only when memory is short.
 type heldBuffer struct {
 	all    *heldMemory
 	size   int // of what was written, before any of it was packed
@@ -38,6 +39,11 @@ type heldBuffer struct {
 func (b *heldBuffer) Len() int { return b.size }
 
 func (b *heldBuffer) Write(p []byte) (int, error) {
+	hold(b, p)
+	return len(p), nil
+}
+
+func hold[T []byte | string](b *heldBuffer, p T) {
 	b.size += len(p)
 	for rest := p; len(rest) > 0; {
 		n := min(len(rest), heldBlockSize-len(b.last))
@@ -47,7 +53,6 @@ func (b *heldBuffer) Write(p []byte) (int, error) {
 			b.endBlock()
 		}
 	}
-	return len(p), nil
 }
 
 // grow makes room for size bytes in last. The first block grows from small, as many
@@ -78,6 +83,33 @@ func (b *heldBuffer) endBlock() {
 // writeTo writes to w what was written, until a write fails. It lets go of each
 // block before it writes it, so that a client that reads slowly holds less and less.
 func (b *heldBuffer) writeTo(w io.Writer) error {
+	return b.read(func(i int, text []byte) error {
+		if i < len(b.blocks) {
+			b.all.taken.Add(-int64(len(b.blocks[i].data)))
+			b.blocks[i] = heldBlock{}
+		}
+		_, err := w.Write(text)
+		return err
+	})
+}
+
+// holds says whether text is what was written. It lets go of nothing.
+func (b *heldBuffer) holds(text string) bool {
+	if b.size != len(text) {
+		return false
+	}
+	return b.read(func(_ int, part []byte) error {
+		if string(part) != text[:len(part)] {
+			return errors.New("another text")
+		}
+		text = text[len(part):]
+		return nil
+	}) == nil && text == ""
+}
+
+// read gives use the text of each block and then what came after them, until use fails.
+// The text is there only until use returns.
+func (b *heldBuffer) read(use func(i int, text []byte) error) error {
 	var (
 		packed bytes.Reader
 		unpack io.ReadCloser
@@ -99,17 +131,14 @@ func (b *heldBuffer) writeTo(w io.Writer) error {
 			packed.Reset(nil)
 			text = room
 		}
-		b.all.taken.Add(-int64(len(block.data)))
-		b.blocks[i] = heldBlock{}
-		if _, err := w.Write(text); err != nil {
+		if err := use(i, text); err != nil {
 			return err
 		}
 	}
 	if len(b.last) == 0 {
 		return nil
 	}
-	_, err := w.Write(b.last)
-	return err
+	return use(len(b.blocks), b.last)
 }
 
 // drop lets go of everything that is still held. It can run again.

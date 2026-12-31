@@ -243,7 +243,7 @@ def test_a_missing_view_module_cannot_draw(monkeypatch, observe_project):
     result = run(observe_project, "silent")
 
     assert result["state"] == "cannot_draw"
-    assert result["title"] == "Struggles with no error"
+    assert result["title"] == "Struggles with few errors"
     assert result["items"] == []
     assert ("warning", "topics_explore_view_missing", {"view": "silent"}) in (
         recorder.calls

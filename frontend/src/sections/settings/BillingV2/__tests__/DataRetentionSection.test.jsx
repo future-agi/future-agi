@@ -163,13 +163,19 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     expect(section.querySelectorAll('input[type="radio"]')).toHaveLength(0);
 
     expect(screen.getByTestId("retention-footer-summary")).toHaveTextContent(
-      "Extra retention this month: $18.40 · counts toward your $150.00 usage minimum",
+      "Extra retention, estimated for a full month: $18.40 · counts toward your $150.00 usage minimum",
     );
   });
 
   it("omits the dollar footer when the server does not return extra_retention_monthly_usd (zero fake money)", async () => {
     mockGet.mockResolvedValue({
-      data: { result: { plan: "team", included_days: 30 } },
+      data: {
+        result: {
+          plan: "team",
+          included_days: 30,
+          data_types: [{ data_type: "traces" }],
+        },
+      },
     });
     renderWithQuery(<DataRetentionSection plan="team" />);
 
@@ -184,6 +190,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
           plan: "developer",
           included_days: 14,
           read_only: true,
+          data_types: [{ data_type: "traces" }, { data_type: "gateway_logs" }],
         },
       },
     });
@@ -308,7 +315,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     fireEvent.click(within(dialog).getByTestId("retention-window-90"));
 
     const warning = await screen.findByTestId("retention-shorten-warning");
-    expect(warning).toHaveTextContent("7-day grace window before deletion");
+    expect(warning).toHaveTextContent("7-day grace window");
     expect(warning).toHaveTextContent("Dec 16, 2026");
 
     const saveBtn = screen.getByTestId("retention-save-btn");
@@ -327,6 +334,59 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
         data_type: "eval_results",
         days: 90,
         confirm_days: 90,
+      });
+    });
+  });
+
+  it("asks for CONFIRM on a longer window when the server says it is the first one that expires data", async () => {
+    mockPost.mockImplementation((url) => {
+      if (url.includes("/retention/preview/")) {
+        return Promise.resolve({
+          data: {
+            result: {
+              retention: {
+                data_type: "simulation_recordings",
+                current_days: 90,
+                days: 180,
+                extra_gb_month: 0,
+                monthly_usd: 0,
+                shortening: true,
+                requires_confirmation: true,
+                grace_days: 7,
+                deletes_on: "2026-12-16",
+              },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: { ok: true } } });
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(
+      await screen.findByTestId("retention-change-simulation_recordings"),
+    );
+    const dialog = await screen.findByTestId("retention-change-dialog");
+    fireEvent.click(within(dialog).getByTestId("retention-window-180"));
+
+    const warning = await screen.findByTestId("retention-shorten-warning");
+    expect(warning).toHaveTextContent("older than 180 days will no longer be available");
+    expect(warning).toHaveTextContent("Dec 16, 2026");
+    expect(dialog).not.toHaveTextContent("Starts today");
+
+    const saveBtn = screen.getByTestId("retention-save-btn");
+    expect(saveBtn).toBeDisabled();
+    fireEvent.change(screen.getByTestId("retention-confirm-input"), {
+      target: { value: "CONFIRM" },
+    });
+    expect(saveBtn).toBeEnabled();
+
+    fireEvent.click(saveBtn);
+    await waitFor(() => {
+      expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
+        data_type: "simulation_recordings",
+        days: 180,
+        confirm_days: 180,
       });
     });
   });
@@ -429,7 +489,9 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
     // Other days can be saved beside it, and the mode is not touched.
     fireEvent.click(within(dialog).getByTestId("retention-window-180"));
-    fireEvent.click(screen.getByTestId("retention-save-btn"));
+    const saveBtn = screen.getByTestId("retention-save-btn");
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    fireEvent.click(saveBtn);
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
         data_type: "gateway_logs",
@@ -561,13 +623,71 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
       });
     });
 
-    fireEvent.click(screen.getByTestId("retention-save-btn"));
+    const saveBtn = screen.getByTestId("retention-save-btn");
+    await waitFor(() => expect(saveBtn).toBeEnabled());
+    fireEvent.click(saveBtn);
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/retention/update/", {
         data_type: "simulation_recordings",
         days: 180,
       });
     });
+  });
+
+  it("disables Save while retention preview is loading or fails and recovers on Retry", async () => {
+    let rejectPreview;
+    let previewAttempt = 0;
+    mockPost.mockImplementation((url) => {
+      if (url.includes("/retention/preview/")) {
+        previewAttempt += 1;
+        if (previewAttempt === 1) {
+          return new Promise((_, reject) => {
+            rejectPreview = reject;
+          });
+        }
+        return Promise.resolve({
+          data: {
+            result: {
+              retention: {
+                data_type: "simulation_recordings",
+                current_days: 90,
+                days: 180,
+                shortening: true,
+                requires_confirmation: true,
+                grace_days: 7,
+                deletes_on: "2026-12-16",
+              },
+            },
+          },
+        });
+      }
+      return Promise.resolve({ data: { result: { ok: true } } });
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(
+      await screen.findByTestId("retention-change-simulation_recordings"),
+    );
+    const dialog = await screen.findByTestId("retention-change-dialog");
+    fireEvent.click(within(dialog).getByTestId("retention-window-180"));
+
+    // Save stays disabled while preview is in flight.
+    const saveBtn = screen.getByTestId("retention-save-btn");
+    expect(saveBtn).toBeDisabled();
+
+    // If preview fails, Save remains disabled and Retry is shown.
+    rejectPreview(new Error("Preview failed"));
+    const retryBtn = await screen.findByTestId("retention-preview-retry-btn");
+    expect(saveBtn).toBeDisabled();
+
+    // Retrying loads the confirmation prompt cleanly without a dead end.
+    fireEvent.click(retryBtn);
+    await screen.findByTestId("retention-shorten-warning");
+    expect(saveBtn).toBeDisabled();
+    fireEvent.change(screen.getByTestId("retention-confirm-input"), {
+      target: { value: "CONFIRM" },
+    });
+    expect(saveBtn).toBeEnabled();
   });
 
   it("shows Team 30d/90d enabled and 180d/365d disabled with Business hint", async () => {
@@ -678,11 +798,23 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
           data: {
             result: {
               ...BUSINESS_RETENTION_REPLY.data.result,
+              // The server marks these two together, and counts every day of
+              // an unenforced window as included: none of it is billed.
               data_types: BUSINESS_RETENTION_REPLY.data.result.data_types.map(
-                (row) =>
-                  row.data_type === "eval_results"
-                    ? { ...row, enforced: false }
-                    : { ...row, enforced: true },
+                (row) => {
+                  const enforced = !["traces", "eval_results"].includes(
+                    row.data_type,
+                  );
+                  return {
+                    ...row,
+                    enforced,
+                    included_days: enforced ? row.included_days : row.days,
+                    contract: false,
+                    measured: true,
+                    extra_gb_month: 0,
+                    monthly_cost_usd: 0,
+                  };
+                },
               ),
             },
           },
@@ -692,11 +824,12 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     });
 
     renderWithQuery(<DataRetentionSection plan="business" />);
-    const evalRow = await screen.findByTestId("retention-row-eval_results");
-    expect(evalRow).toHaveTextContent("Not enforced");
-    expect(
-      within(evalRow).queryByTestId("retention-change-eval_results"),
-    ).toBeNull();
+    for (const dataType of ["traces", "eval_results"]) {
+      const row = await screen.findByTestId(`retention-row-${dataType}`);
+      expect(row).toHaveTextContent("Not enforced");
+      expect(row).not.toHaveTextContent("Extended");
+      expect(within(row).queryByRole("button")).toBeNull();
+    }
     // Enforced row still offers Change
     expect(
       screen.getByTestId("retention-change-gateway_logs"),
@@ -762,6 +895,227 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
         days: 365,
       });
     });
+  });
+
+  // One row as pricing_v2.retention_status sends it.
+  const retentionRow = (data_type, row) => ({
+    data_type,
+    read_only: false,
+    enforced: true,
+    contract: false,
+    extension_usd_per_gb_month: 0.2,
+    measured: true,
+    stored_gb: null,
+    extra_gb_month: 0,
+    monthly_cost_usd: 0,
+    pending_change: null,
+    ...row,
+  });
+  const showRetention = (result) =>
+    mockGet.mockResolvedValue({
+      data: {
+        result: { ...BUSINESS_RETENTION_REPLY.data.result, ...result },
+      },
+    });
+
+  it("offers no cancellation that the server refuses after a paid plan ended", async () => {
+    const row = {
+      days: 90,
+      included_days: 14,
+      options: [14],
+      read_only: true,
+      extension_usd_per_gb_month: 0,
+      pending_change: {
+        days: 14,
+        effective_on: "2027-01-08",
+        grace_days: 7,
+        days_left: 7,
+      },
+    };
+    showRetention({
+      plan: "developer",
+      included_days: 14,
+      options: [14],
+      read_only: true,
+      data_types: [
+        retentionRow("traces", row),
+        retentionRow("gateway_logs", row),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="developer" />);
+    expect(
+      await screen.findAllByText("Shortening to 14d on 2027-01-08"),
+    ).toHaveLength(2);
+    expect(
+      screen.queryByRole("button", { name: "Cancel scheduled change" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included on Developer: 14 days",
+    );
+    expect(screen.getByTestId("data-retention-section")).not.toHaveTextContent(
+      /earlier plan/,
+    );
+  });
+
+  it("says a window the smaller plan does not offer cannot be kept", async () => {
+    showRetention({
+      plan: "team",
+      included_days: 30,
+      options: [30, 90],
+      data_types: [
+        retentionRow("traces", {
+          days: 365,
+          included_days: 30,
+          options: [30, 90],
+          pending_change: {
+            days: 90,
+            effective_on: "2027-01-08",
+            grace_days: 7,
+            days_left: 7,
+          },
+        }),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="team" />);
+    fireEvent.click(await screen.findByTestId("retention-change-traces"));
+    expect(
+      screen.queryByTestId("retention-cancel-pending-traces"),
+    ).not.toBeInTheDocument();
+    const notice = await screen.findByTestId(
+      "retention-pending-shortening-notice",
+    );
+    expect(notice).toHaveTextContent(
+      "Scheduled shortening to 90 days on Jan 8, 2027",
+    );
+    expect(notice).toHaveTextContent(
+      "Your plan does not offer 365 days, so this cannot be cancelled here.",
+    );
+    expect(within(notice).queryByRole("button")).toBeNull();
+  });
+
+  it("states what is logged in a month, not in the whole window, beside the paid log modes", async () => {
+    // One GB a day on Business: 90 GB kept, 30 GB logged a month.
+    showRetention({
+      gateway_log_storage: {
+        mode: "off",
+        usd_per_gb: 0,
+        measured: true,
+        gb_month: 30,
+        monthly_cost_usd: 0,
+      },
+      data_types: [
+        retentionRow("gateway_logs", {
+          days: 90,
+          included_days: 90,
+          options: [90, 180, 365],
+          stored_gb: 90,
+        }),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(await screen.findByTestId("retention-change-gateway_logs"));
+    const raw = await screen.findByTestId("gateway-log-option-raw_050");
+    expect(raw).toHaveTextContent("~30 GB/mo (last 30d)");
+    expect(raw).not.toHaveTextContent("90 GB");
+  });
+
+  it("says that days added to the ones agreed in a contract are extended, not included", async () => {
+    // 180 days agreed on Business, 365 chosen for simulation recordings.
+    const agreed = {
+      days: 180,
+      included_days: 180,
+      options: [90, 180, 365],
+    };
+    showRetention({
+      included_days: 180,
+      contract_retention_days: 180,
+      data_types: [
+        retentionRow("traces", { ...agreed, enforced: false }),
+        retentionRow("simulation_recordings", {
+          ...agreed,
+          days: 365,
+          extra_gb_month: 185,
+          monthly_cost_usd: 37,
+        }),
+      ],
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+
+    const added = await screen.findByTestId(
+      "retention-row-simulation_recordings",
+    );
+    expect(added).toHaveTextContent("365 days");
+    expect(added).toHaveTextContent("Extended · $0.20/GB-mo");
+    expect(added).not.toHaveTextContent("Included");
+    expect(screen.getByTestId("retention-row-traces")).toHaveTextContent(
+      "180 daysIncluded in your contract",
+    );
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included in your contract: 180 days",
+    );
+  });
+
+  it("heads the table with the 30 days a free organization from before the new plans keeps", async () => {
+    // Migration 0044 gave it 30 days; the plan's own number stays 14.
+    const developer = {
+      plan: "developer",
+      included_days: 14,
+      options: [14],
+      read_only: true,
+    };
+    const kept = {
+      days: 30,
+      included_days: 30,
+      options: [14, 30],
+      read_only: true,
+    };
+    showRetention({
+      ...developer,
+      data_types: [
+        retentionRow("traces", { ...kept, enforced: false }),
+        retentionRow("gateway_logs", kept),
+      ],
+    });
+    const { unmount } = renderWithQuery(
+      <DataRetentionSection plan="developer" />,
+    );
+    await screen.findByTestId("retention-row-gateway_logs");
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included on Developer: 14 days · You keep 30 days from your earlier plan",
+    );
+    unmount();
+
+    // A type that is not enforced counts the 90 days it still keeps as
+    // included. That is not what Developer includes.
+    showRetention({
+      ...developer,
+      data_types: [
+        retentionRow("traces", {
+          ...kept,
+          days: 90,
+          included_days: 90,
+          enforced: false,
+        }),
+        retentionRow("gateway_logs", {
+          ...kept,
+          days: 14,
+          included_days: 14,
+          options: [14],
+        }),
+      ],
+    });
+    renderWithQuery(<DataRetentionSection plan="developer" />);
+    await screen.findByTestId("retention-row-gateway_logs");
+    expect(screen.getByTestId("data-retention-section")).toHaveTextContent(
+      "Included on Developer: 14 days",
+    );
+    expect(screen.getByTestId("data-retention-section")).not.toHaveTextContent(
+      /earlier plan/,
+    );
   });
 
   it("displays separate exact lines and combined $18.01/mo (never $18.009999999999998) when changing window + gateway mode", async () => {
@@ -850,13 +1204,17 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     const footer = await screen.findByTestId("retention-footer-summary");
     expect(
       within(footer).getByTestId("retention-footer-extra-cost"),
-    ).toHaveTextContent("Extra retention this month: — (Unmeasured)");
+    ).toHaveTextContent(
+      "Extra retention, estimated for a full month: — (Unmeasured)",
+    );
     expect(
       within(footer).getByTestId("retention-footer-extra-cost").textContent,
     ).not.toContain("$0.00");
     expect(
       within(footer).getByTestId("retention-footer-gateway-log-cost"),
-    ).toHaveTextContent("Gateway log storage this month: $14.00");
+    ).toHaveTextContent(
+      "Gateway log storage, estimated for a full month: $14.00",
+    );
   });
 
   it("shows '$0.00' (not 'Unmeasured') when cost_complete is true and monthly_cost_usd is 0", async () => {
@@ -884,7 +1242,9 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
     renderWithQuery(<DataRetentionSection plan="business" />);
     const footer = await screen.findByTestId("retention-footer-summary");
     const extraCost = within(footer).getByTestId("retention-footer-extra-cost");
-    expect(extraCost).toHaveTextContent("Extra retention this month: $0.00");
+    expect(extraCost).toHaveTextContent(
+      "Extra retention, estimated for a full month: $0.00",
+    );
     expect(extraCost.textContent).not.toContain("Unmeasured");
   });
 

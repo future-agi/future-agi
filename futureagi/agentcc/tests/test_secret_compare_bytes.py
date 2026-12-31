@@ -127,8 +127,8 @@ def test_webhooks_refuse_a_non_ascii_secret(api_client, module, path, body):
         response = api_client.post(
             path, body, format="json", HTTP_X_WEBHOOK_SECRET=NON_ASCII
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "Invalid webhook secret" in response.content.decode()
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        assert response.json()["code"] == "invalid_webhook_secret"
 
         response = api_client.post(
             path, body, format="json", HTTP_X_WEBHOOK_SECRET="test-secret"

@@ -94,6 +94,6 @@ class TestRootInputComesFromTheNormalisedColumn:
             project_id=project.id,
             status=TraceScanStatus.FAILED,
             has_issues=False,
-            error_message="scan: content_unavailable",
+            error_message="scan: failed",
         )
-        assert _run(project, [_root(input="refused, not clean")]) == []
+        assert _run(project, [_root(input="failed, not clean")]) == []

@@ -24,6 +24,10 @@ import { GatewayGrid } from "../components/frame";
 import GroupByToggle from "./GroupByToggle";
 import { TOP_SERIES, colorsForNames, withPaletteRest } from "./seriesColors";
 import { barValueOptions } from "./barLabels";
+import {
+  chartText,
+  escapedTooltip,
+} from "src/components/charts/chartTextOptions";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -56,7 +60,7 @@ function barLabel(value, group) {
 function barTooltip(value, group) {
   const { text, title, unknown } = groupCost(value, group, { cell: true });
   if (unknown && title === NO_PRICE) {
-    const requests = Number(group.request_count);
+    const requests = Number(group?.request_count) || 0;
     return `${NO_PRICE} (${requests.toLocaleString()} ${
       requests === 1 ? "request" : "requests"
     })`;
@@ -144,10 +148,16 @@ function buildBarChartOptions(
 ) {
   // Each value past its bar's end (barLabels.js): a cell's two significant
   // figures, the tooltip has the exact amount; a group with no priced
-  // request reads "No price", one with some a floor.
-  const values = barValueOptions(theme, (val, opts) =>
-    barLabel(val, groups[opts?.dataPointIndex]),
-  );
+  // request reads "No price", one with some a floor. The chart holds floats, so
+  // the words read the API's exact amount.
+  const exactCost = (val, group) =>
+    group?.total_cost != null && Number(group.total_cost) === Number(val)
+      ? group.total_cost
+      : val;
+  const values = barValueOptions(theme, (val, opts) => {
+    const group = groups[opts?.dataPointIndex];
+    return barLabel(exactCost(val, group), group);
+  });
   return {
     chart: {
       type: "bar",
@@ -187,9 +197,15 @@ function buildBarChartOptions(
       },
     },
     tooltip: {
+      ...escapedTooltip,
       theme: theme.palette.mode,
+      x: escapedTooltip.x,
       y: {
-        formatter: (val, opts) => barTooltip(val, groups[opts?.dataPointIndex]),
+        ...escapedTooltip.y,
+        formatter: (val, opts) => {
+          const group = groups[opts?.dataPointIndex];
+          return barTooltip(exactCost(val, group), group);
+        },
       },
     },
     grid: {
@@ -271,11 +287,16 @@ function buildDonutChartOptions(
       itemMargin: { horizontal: 10, vertical: 6 },
       labels: { colors: theme.palette.text.secondary },
       formatter: (seriesName) =>
-        seriesName.length > 20 ? `${seriesName.slice(0, 20)}…` : seriesName,
+        chartText(
+          seriesName.length > 20 ? `${seriesName.slice(0, 20)}…` : seriesName,
+        ),
     },
     tooltip: {
+      ...escapedTooltip,
       theme: theme.palette.mode,
+      x: escapedTooltip.x,
       y: {
+        ...escapedTooltip.y,
         formatter: (val) => formatChartCost(val),
       },
     },
@@ -365,7 +386,7 @@ const CostAnalytics = ({
     () => [
       {
         name: "Cost",
-        data: breakdown.map((item) => item.total_cost ?? 0),
+        data: breakdown.map((item) => toNumericCost(item.total_cost)),
       },
     ],
     [breakdown],

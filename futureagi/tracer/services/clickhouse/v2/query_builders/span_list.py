@@ -34,6 +34,9 @@ from tracer.services.clickhouse.query_builders.span_list import (
     SpanListQueryBuilder,
     _unix_microseconds,
 )
+from tracer.services.clickhouse.v2.env_release_columns import (
+    environment_release_columns_exist,
+)
 from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
@@ -44,7 +47,7 @@ from tracer.services.clickhouse.v2.query_builders.filters import (
 # of ``v2/schema/002_spans_v2.sql`` followed by ``028_environment_release.sql``
 # / ``039_environment_release_default_expr_and_indexes.sql`` — that is, the set
 # an ordinary ``SELECT *`` returns there (MATERIALIZED and ALIAS columns are
-# excluded; the 040 trajectory pointer columns are listed apart, below). The
+# excluded). The
 # latest-state collapse that replaced ``FROM spans FINAL`` projects this set
 # verbatim, so no consumer of the former source loses a column.
 # ``test_span_latest_state_argmax`` pins it against the schema files; a stored
@@ -104,19 +107,6 @@ _PHYSICAL_SPAN_COLUMNS = (
 # named in ``CH_INSERT_COLUMNS``. Exported for replay-projection parity checks.
 _ENVIRONMENT_RELEASE_COLUMNS = ("environment", "release")
 
-# Trajectory-store pointer columns (040_trajectory_items.sql). They exist only
-# once 040 is applied, so they join the packed set only while the read flag is
-# on; with it off a dotted filter key such as ``metadata.payload_encoding`` must
-# never pull a bare pointer column into the collapse.
-_TRAJECTORY_POINTER_COLUMNS = (
-    "input_item_hashes",
-    "output_item_hashes",
-    "tool_def_hashes",
-    "item_scope_id",
-    "payload_encoding",
-    "payload_envelope",
-)
-
 # The deployed ReplacingMergeTree sorting key, in its declared order. The hour
 # is a key *expression*, so it is grouped rather than selected; the other five
 # are plain key columns and pass through the collapse unchanged.
@@ -144,9 +134,6 @@ _PHYSICAL_SPAN_FLOOR_COLUMNS = frozenset(
 )
 _PHYSICAL_SPAN_COLUMN_REFERENCE_RE = re.compile(
     r"\b(" + "|".join(_PHYSICAL_SPAN_COLUMNS) + r")\b"
-)
-_TRAJECTORY_POINTER_REFERENCE_RE = re.compile(
-    r"\b(" + "|".join(_TRAJECTORY_POINTER_COLUMNS) + r")\b"
 )
 
 
@@ -801,21 +788,16 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
         """
         rewritten = rewrite_v1_sql_to_v2(consumer_sql)
         referenced = set(_PHYSICAL_SPAN_COLUMN_REFERENCE_RE.findall(rewritten))
-        packed = tuple(
+        if (
+            not referenced.isdisjoint(_ENVIRONMENT_RELEASE_COLUMNS)
+            and not environment_release_columns_exist()
+        ):
+            referenced.difference_update(_ENVIRONMENT_RELEASE_COLUMNS)
+        return tuple(
             column
             for column in _PHYSICAL_SPAN_COLUMNS
             if column not in _PHYSICAL_SPAN_KEY_COLUMNS
             and (column in _PHYSICAL_SPAN_FLOOR_COLUMNS or column in referenced)
-        )
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            trajectory_read_state,
-        )
-
-        if not trajectory_read_state().projects_pointers:
-            return packed
-        pointers = set(_TRAJECTORY_POINTER_REFERENCE_RE.findall(rewritten))
-        return packed + tuple(
-            column for column in _TRAJECTORY_POINTER_COLUMNS if column in pointers
         )
 
     def _latest_state_source_sql(
@@ -1004,6 +986,7 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
     def build_content_query(
         self, span_ids, *, span_identities=None, include_trajectory: bool = False
     ):
+        del include_trajectory
         identities = self._normalize_span_identities(span_identities)
         ids = tuple(dict.fromkeys(str(value) for value in span_ids if value))
         if not ids or identities == ():
@@ -1051,16 +1034,6 @@ class SpanListQueryBuilderV2(V2RewriteMixin, SpanListQueryBuilder):
                 GROUP BY {identity_sql}
                 HAVING max({recording_resource_path_sql()})
             )) AS has_resource_mark"""
-        if include_trajectory:
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TRAJECTORY_HYDRATION_COLUMNS,
-                trajectory_read_state,
-            )
-
-            if trajectory_read_state().projects_pointers:
-                content_columns_sql = (
-                    f"{content_columns_sql}, {', '.join(TRAJECTORY_HYDRATION_COLUMNS)}"
-                )
         source = self._filter_match_source_sql(
             scope, consumer_sql=f"{content_columns_sql} {project_version}"
         )

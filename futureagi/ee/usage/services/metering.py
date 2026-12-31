@@ -14,9 +14,12 @@ while Redis is down, the org's ManagedCreditAccount row in Postgres.
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import sys
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, Protocol
 
@@ -26,9 +29,8 @@ from django.db.models import Q
 from redis.exceptions import NoScriptError, RedisError
 
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
-from ee.usage.services import emitter as _emitter
 from ee.usage.services.config import BillingConfig
-from ee.usage.services.emitter import get_redis
+from ee.usage.services.emitter import get_redis, get_request_redis
 
 logger = structlog.get_logger(__name__)
 
@@ -84,7 +86,7 @@ def monthly_usage_key(org_id: str, dimension: str, period: str | None = None) ->
 
 
 def lifetime_usage_key(org_id: str, dimension: str) -> str:
-    """Non-expiring lifetime Redis counter shared with Go gateway and fi-collector."""
+    """Non-expiring lifetime Redis counter that Cloud EE writes."""
     return f"usage:{org_id}:{dimension}:{LIFETIME_PERIOD}"
 
 
@@ -102,6 +104,8 @@ def resolve_usage_key(
     UTC monthly key ``usage:{org_id}:{dimension}:{YYYY-MM}`` — matching
     ``fi-collector`` and ``agentcc-gateway`` so requests are neither dropped on
     monthly-keyed dimensions nor double-counted across monthly and lifetime keys.
+    An allowance kept from before Pricing V2 is a monthly one: use
+    ``monthly_usage_key`` for it, as ``fi-collector`` and ``agentcc-gateway`` do.
     """
     lt_key = lifetime_usage_key(org_id, dimension)
     if period == LIFETIME_PERIOD:
@@ -123,23 +127,13 @@ def is_v2_first_plan_hint(plan: str | None) -> bool:
     return normalized in V2_SUBSCRIPTION_PLANS
 
 
-def _cache_redis():
-    """Short-timeout Redis for DB-backed caches on the request path.
-
-    Honors tests that patch ``metering.get_redis`` directly.
-    """
-    if get_redis is not _emitter.get_redis:
-        return get_redis()
-    return _emitter.get_request_redis()
-
-
 def get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
     """Get org's plan from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"plan:{org_id}"
     r = None
     if use_cache:
         try:
-            r = _cache_redis()
+            r = get_request_redis()
             cached = r.get(cache_key)
             if cached:
                 return cached if isinstance(cached, str) else cached.decode()
@@ -173,7 +167,7 @@ def _get_cached_billing_status(org_id: str) -> str:
     """Get org's billing status from Redis cache, or fetch from DB and cache (5 min TTL)."""
     cache_key = f"billing_status:{org_id}"
     try:
-        r = _cache_redis()
+        r = get_request_redis()
         cached = r.get(cache_key)
         if cached:
             return cached if isinstance(cached, str) else cached.decode()
@@ -400,6 +394,61 @@ def _kept_monthly_amounts(org_id: str) -> dict[str, Any]:
     return amounts
 
 
+def _is_installed_cloud_module(module_name: str) -> bool:
+    """True when ``module_name`` is loaded from an installed ``ee.cloud`` file."""
+    module = sys.modules.get(module_name)
+    return isinstance(getattr(module, "__file__", None), str)
+
+
+def _existing_free_allowances(org_id: str) -> dict[str, Any]:
+    """Monthly allowances, in display units by dimension, that a free
+    organization from before Pricing V2 keeps.
+
+    Empty for every other organization, and on builds without ``ee.cloud``. Ask
+    only for an organization on the free plan.
+    """
+    try:
+        from ee.cloud.billing.entitlements_v2 import existing_free_allowances
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return {}
+    except ImportError:
+        if _is_installed_cloud_module("ee.cloud.billing.entitlements_v2"):
+            raise
+        # Partial stub module without the kept allowances.
+        return {}
+    allowances = existing_free_allowances(org_id)
+    return allowances if isinstance(allowances, dict) else {}
+
+
+def _contract_sets_limits(org_id: str) -> bool:
+    """True while an active contract, not the stored plan, sets the
+    organization's limits. False on builds without ``ee.cloud``."""
+    try:
+        from ee.cloud.billing.entitlements_v2 import contract_sets_limits
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return False
+    except ImportError:
+        if _is_installed_cloud_module("ee.cloud.billing.entitlements_v2"):
+            raise
+        # Partial stub module without this check.
+        return False
+    return contract_sets_limits(org_id) is True
+
+
+def keeps_existing_free_plan(org_id: str) -> bool:
+    """True for an organization on the free plan that keeps the allowances it
+    had before Pricing V2."""
+    return bool(_existing_free_allowances(org_id)) and get_cached_plan(org_id) == "free"
+
+
 def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
     """Resolve explicit free allowance (distinguishing 0 from unconfigured None)."""
     if isinstance(config, BillingConfig):
@@ -419,42 +468,133 @@ def _is_of_an_earlier_month(flag: Any) -> bool:
     )
 
 
+# Names under which the monthly spend limit, and that of a contract, are stored.
+_SPEND_LIMIT_NAME = "Spend limit (hard cap)"
+_CONTRACT_LIMIT_NAME = "Contract spend limit (hard cap)"
+
+
+def _reached_spend_limit(
+    org_id: str,
+) -> tuple[tuple[str, Decimal] | None, Decimal | None]:
+    """Name and amount of the total-spend limit that pauses, and the spend, as noted
+    beside the pause. The saved budgets do not have the limit of a contract."""
+    try:
+        noted = json.loads(get_redis().get(f"warn:{org_id}:total_spend") or "null")
+        if noted["budget_action"] == "pause":
+            name, limit = noted["name"], Decimal(noted["threshold"])
+            if not name or not limit.is_finite():
+                raise ValueError("no limit is noted")
+            # The spend is only in the note's text: "...at 350 (threshold: 300)".
+            spend = re.search(
+                r" at (\d+(?:\.\d+)?) \(threshold: [^()]*\)$",
+                str(noted.get("message")),
+            )
+            return (str(name), limit), Decimal(spend[1]) if spend else None
+    except (ArithmeticError, KeyError, RedisError, TypeError, ValueError):
+        logger.debug("reached_spend_limit_unread", org_id=org_id)
+    return None, None
+
+
+def _contract_spend_cap(org_id: str) -> Decimal | None:
+    """The spend limit of the active contract. Billing saves no higher one."""
+    try:
+        from ee.usage.models.custom_billing import (
+            ContractStatusChoices,
+            OrganizationBillingContract,
+        )
+
+        today = datetime.now(UTC).date()
+        return (
+            OrganizationBillingContract.objects.filter(
+                organization_id=org_id, status=ContractStatusChoices.ACTIVE
+            )
+            .filter(Q(contract_end_date__isnull=True) | Q(contract_end_date__gte=today))
+            .values_list("hard_spend_cap_usd", flat=True)
+            .first()
+        )
+    except Exception:
+        logger.warning("contract_spend_cap_unread", org_id=org_id, exc_info=True)
+        return None
+
+
+def _budget_scope_words(scope: str, limit: Decimal) -> tuple[str, str]:
+    """What a budget on ``scope`` watches, and its limit in the budget's unit."""
+    try:
+        from ee.cloud.billing.budget_words import notice_words
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        if scope == "total_spend":
+            return "Usage", f"${limit:,.2f}"
+        dimension = BillingConfig.get().get_dimension(scope)
+        unit = dimension.display_unit
+        words = unit.removesuffix("s") if limit == 1 else unit
+        return dimension.display_name, f"{limit.normalize():,f} {words}"
+    name, _, size = notice_words(scope, "0", str(limit))
+    if name == scope.replace("_", " "):
+        raise KeyError(scope)  # it has no words for people
+    return name, size
+
+
 def _budget_pause_words(org_id: str, scope: str) -> str:
     """What is paused, by which budget, and who can let it go on. Everybody in the
     organization can read it, so it blames nobody. Only asked once usage is paused."""
     is_total = scope == "total_spend"
-    what, name = "Usage", None
+    what, name, limit, size, spend = "Usage", None, None, None, None
     try:
         from ee.usage.models.usage import UsageBudget
 
-        budgets = UsageBudget.objects.filter(
-            organization_id=org_id,
-            scope=scope,
-            action="pause",
-            is_active=True,
-            deleted=False,
-        )
+        reached = None
         if is_total:
-            # The monthly spend limit pauses under the same scope.
-            budgets = budgets.filter(last_triggered_period=_get_current_period())
-        else:
-            what = BillingConfig.get().get_dimension(scope).display_name
-        name = (
-            budgets.order_by("threshold_value").values_list("name", flat=True).first()
-        )
+            reached, spend = _reached_spend_limit(org_id)
+        if reached is None:
+            budgets = UsageBudget.objects.filter(
+                organization_id=org_id,
+                scope=scope,
+                action="pause",
+                is_active=True,
+                deleted=False,
+            )
+            if is_total:
+                # The monthly spend limit pauses under the same scope.
+                budgets = budgets.filter(last_triggered_period=_get_current_period())
+            reached = (
+                budgets.order_by("threshold_value")
+                .values_list("name", "threshold_value")
+                .first()
+            )
+        name, limit = reached or (None, None)
+        named, words = _budget_scope_words(scope, limit or Decimal(0))
+        what = what if is_total else named
+        size = words if limit is not None else None
     except Exception:
         logger.warning("budget_pause_words_unread", org_id=org_id, exc_info=True)
-    if name:
-        reached = f'the budget "{name}" is reached'
+    of_size = f" of {size}" if size else ""
+    who = "An owner or admin can raise it under Settings > Billing."
+    if is_total and name == _CONTRACT_LIMIT_NAME:
+        because = f"the spend limit{of_size} in your organization's contract is reached"
+        # A higher limit of the organization's own would not end this pause.
+        who = "Contact your account team to raise it."
+    elif name and not (is_total and name == _SPEND_LIMIT_NAME):
+        because = f'the budget "{name}"{of_size} is reached'
     elif is_total:
-        reached = "the monthly spend limit of your organization is reached"
+        because = (
+            f"the monthly spend limit{of_size or ' of your organization'} is reached"
+        )
     else:
-        reached = "a budget of your organization is reached"
+        because = "a budget of your organization is reached"
+    if is_total and name != _CONTRACT_LIMIT_NAME:
+        cap = _contract_spend_cap(org_id)
+        # Raising it helps only while the limit and the spend are below the contract's.
+        if cap is not None and (limit is None or cap <= max(limit, spend or limit)):
+            who = (
+                f"Your organization's contract allows no more than ${cap:,.2f}. "
+                "Contact your account team to raise that."
+            )
     paused = "Usage is paused" if what == "Usage" else f"{what}: usage is paused"
-    return (
-        f"{paused}, because {reached}. An owner or admin can raise it under "
-        "Settings > Billing."
-    )
+    return f"{paused}, because {because}. {who}"
 
 
 def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
@@ -548,6 +688,11 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
         if v2_call_type is not None:
             paused_by.append(v2_call_type[0])
     for scope in dict.fromkeys(paused_by):
+        # Jev is counted under the eval-judge dimension. An unrelated
+        # ai_feature_usd pause must never gate a hosted judge run, even when a
+        # mixed legacy/V2 catalog advertises that dimension for the event.
+        if event_type == "jev_evaluator" and scope == "ai_feature_usd":
+            continue
         refusal = _budget_pause_refusal(org_id, scope)
         if refusal is not None:
             return refusal
@@ -593,9 +738,12 @@ def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
 
     # Check free tier hard cap
     if plan_config.usage_caps == "hard":
-        # An organization from before Pricing V2 has its amount every month and
-        # needs no credit for it.
-        kept_amount = _kept_monthly_amounts(org_id).get(dimension)
+        # An organization from before Pricing V2 keeps its monthly amount,
+        # checked on the monthly counter; credits play no part.
+        kept_amounts = _kept_monthly_amounts(org_id) or _existing_free_allowances(
+            org_id
+        )
+        kept_amount = kept_amounts.get(dimension)
         if kept_amount is None:
             v2_result = _check_cloud_v2_usage_admission(
                 org_id, dimension, resolved_amount, period
@@ -689,22 +837,30 @@ def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
         except RedisError:
             logger.warning("plan_cache_write_failed", org_id=org_id)
     plan_config = config.get_plan(plan)
-    included = _included_on_cloud_plans()
     is_hard_cap = plan_config.usage_caps == "hard"
-    kept_amounts = _kept_monthly_amounts(org_id) if is_hard_cap else {}
-    if is_hard_cap and included:
-        if not kept_amounts and _pays_by_contract(org_id):
-            # check_usage admits it by its contract, so the gateway and the collector
-            # must not refuse it by the free amounts of its stored plan.
-            is_hard_cap = False
-        elif _is_blocked_by_an_invoice(org_id):
-            # Nothing is included while an invoice is unpaid, as in check_usage.
-            included = frozenset()
-        # Counted for these organizations under names that have an amount.
-        included -= kept_amounts.keys()
+    kept_amounts = (
+        (_kept_monthly_amounts(org_id) or _existing_free_allowances(org_id))
+        if is_hard_cap
+        else {}
+    )
+    if (
+        is_hard_cap
+        and not kept_amounts
+        and (_contract_sets_limits(org_id) or _pays_by_contract(org_id))
+    ):
+        # check_usage admits it by its contract; the gateway and the collector
+        # must not refuse it by the free limits of its stored plan.
+        is_hard_cap = False
+    included = _included_on_cloud_plans() if is_hard_cap else frozenset()
+    if included and _is_blocked_by_an_invoice(org_id):
+        # Nothing is included while an invoice is unpaid, as in check_usage.
+        included = frozenset()
+    # A free organization from before Pricing V2 keeps its monthly allowances.
+    # Gateway requests have no limit on the free plan now, so not for it either.
+    unlimited = included - (kept_amounts.keys() - {"gateway_requests"})
 
     for dim_key, dim_config in config.get_all_dimensions().items():
-        if is_hard_cap and dim_key not in included:
+        if is_hard_cap and dim_key not in unlimited:
             configured_allowance = kept_amounts.get(dim_key)
             if configured_allowance is None:
                 configured_allowance = _configured_free_allowance(config, dim_key, plan)

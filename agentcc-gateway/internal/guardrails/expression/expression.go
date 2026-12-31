@@ -56,6 +56,12 @@ func New(name string, cfg map[string]interface{}) *ExpressionGuardrail {
 func (g *ExpressionGuardrail) Name() string            { return g.name }
 func (g *ExpressionGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *ExpressionGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *ExpressionGuardrail) ComputesOnly() bool { return true }
+
 // RealtimeReady rejects the legacy invalid-expression sentinel before a speech
 // provider is dialed. HTTP callers retain their existing Check behavior.
 func (g *ExpressionGuardrail) RealtimeReady() error {

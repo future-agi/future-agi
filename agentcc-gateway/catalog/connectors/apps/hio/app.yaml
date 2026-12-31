@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hio
+version: 1.0.0
+name: HiO
+description: HiO knows your small business. Ask about its conversations, drafts, knowledge and opportunities.
+vendor:
+  name: HiO
+  domains:
+  - hio.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://hio.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hio.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

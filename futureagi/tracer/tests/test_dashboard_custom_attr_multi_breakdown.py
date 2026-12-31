@@ -175,6 +175,7 @@ def test_custom_attribute_multi_breakdown_gates_second_slot_urls(monkeypatch):
         trace_execute=store,
     )
     assert [s["name"] for s in formatted["metrics"][0]["series"]] == [
-        f"gpt-4o / {RECORDING_URL_KEPT}"
+        "gpt-4o / [link not shown 1]",
+        f"gpt-4o / {RECORDING_URL_KEPT}",
     ]
     assert formatted["metrics"][0]["query_complete"] is True

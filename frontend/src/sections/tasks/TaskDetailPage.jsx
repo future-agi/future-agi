@@ -20,12 +20,16 @@ import Iconify from "src/components/iconify";
 import TaskPanels from "./components/task_panels";
 import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
-import { executionPayload } from "src/sections/common/EvalsTasks/TaskExecutionFields";
+import {
+  executionPayload,
+  withoutFieldName,
+} from "src/sections/common/EvalsTasks/task_execution";
 import {
   settleWebhookAfterSave,
   webhookErrors,
   webhookPayload,
 } from "src/sections/common/EvalsTasks/task_webhook";
+import { SpendNotice } from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import {
   isResumableTaskStatus,
   shouldPollTaskStatus,
@@ -40,6 +44,8 @@ import TaskConfigPanel from "./components/TaskConfigPanel";
 import TaskLivePreview from "./components/TaskLivePreview";
 import TaskUsageTab from "./components/TaskUsageTab";
 import SamplingAuditPanel from "./components/SamplingAuditPanel";
+import DatasetScoringProgress from "./components/DatasetScoringProgress";
+import { extractTaskDatasetSource } from "./datasetSourceApi";
 import { samplingPolicyForApi } from "./components/samplingPolicyForm";
 import { samplingContextError } from "./components/simpleSamplingPolicy";
 import {
@@ -145,7 +151,8 @@ const TaskDetailPage = () => {
   const hydratedConfigRef = useRef(null);
   const hydratedTaskIdRef = useRef(null);
 
-  // Populate form once task is loaded, or when its saved config changes.
+  // Populate the form when the task's settings arrive or change. A poll that
+  // brings only a new status must not empty what someone is typing.
   useEffect(() => {
     if (!taskDetails) return;
     const key = JSON.stringify([taskId, getTaskConfigSignature(taskDetails)]);
@@ -186,6 +193,7 @@ const TaskDetailPage = () => {
       }),
     onSuccess: (_data, { mode, payload }) => {
       const updatedId = payload.eval_task_id;
+      // The typed webhook address is write-only again, as after a reload.
       settleWebhookAfterSave(setValue, payload);
       const currentEvals = getValues("evalsDetails");
       if (
@@ -216,11 +224,13 @@ const TaskDetailPage = () => {
     },
     onError: (err, { mode }) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(
-          err,
-          mode === "rerun"
-            ? "Failed to start the re-run"
-            : "Task could not be updated. Review the filters and try again.",
+        withoutFieldName(
+          getSafeActionErrorMessage(
+            err,
+            mode === "rerun"
+              ? "Failed to start the re-run"
+              : "Task could not be updated. Review the filters and try again.",
+          ),
         ),
         { variant: "error" },
       );
@@ -403,6 +413,8 @@ const TaskDetailPage = () => {
         ...(attributeFilters?.length > 0 ? { filters: attributeFilters } : {}),
       },
       ...executionPayload(src),
+      // The saved webhook address cannot be read, so a copy has none (the
+      // dialog says so) unless one is typed here.
       ...webhookPayload(src, { copy: true }),
     };
     duplicateTask(payload, {
@@ -463,15 +475,6 @@ const TaskDetailPage = () => {
         .filter((item) => item?.pendingUpdate)
         .map((item) => ({ id: item.id, ...item.pendingUpdate }));
 
-      const execFields = executionPayload(data);
-      if (!dirtyFields.run_condition) {
-        delete execFields.run_condition;
-      } else if (
-        !Object.prototype.hasOwnProperty.call(execFields, "run_condition")
-      ) {
-        execFields.run_condition = null;
-      }
-
       const transformedData = {
         eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
@@ -488,7 +491,7 @@ const TaskDetailPage = () => {
           ? { sampling_policy: data.samplingPolicy ?? null }
           : {}),
         spans_limit: data.spansLimit ? Number(data.spansLimit) : undefined,
-        ...execFields,
+        ...executionPayload(data),
         ...webhookPayload(data),
         edit_type: editType,
       };
@@ -568,8 +571,13 @@ const TaskDetailPage = () => {
   }
 
   const status = (taskDetails.status || "").toLowerCase();
-  const canPause = status === "running";
-  const canResume = isResumableTaskStatus(status);
+  // Dataset-source tasks keep their scope in filters_applied. They have no
+  // trace project, row type or time window. Saving or re-running through the
+  // trace path would drop the dataset scope, and resuming would start a trace
+  // run, so they run from the dataset panel instead.
+  const datasetSource = extractTaskDatasetSource(taskDetails);
+  const canPause = !datasetSource && status === "running";
+  const canResume = !datasetSource && isResumableTaskStatus(status);
   const linkedTraceSource = getLinkedTraceSource(taskDetails);
 
   // A re-run mid-flight would race the live run.
@@ -632,49 +640,53 @@ const TaskDetailPage = () => {
           </span>
         </CustomTooltip>
       )}
-      <CustomTooltip
-        show={!!rerunBlockedReason}
-        title={rerunBlockedReason}
-        size="small"
-      >
-        <span>
+      {!datasetSource && (
+        <>
+          <CustomTooltip
+            show={!!rerunBlockedReason}
+            title={rerunBlockedReason}
+            size="small"
+          >
+            <span>
+              <LoadingButton
+                variant="outlined"
+                size="small"
+                onClick={() => openConfirm("rerun")}
+                loading={isUpdating}
+                disabled={!!rerunBlockedReason}
+                startIcon={<Iconify icon="solar:restart-linear" width={13} />}
+              >
+                Re-run
+              </LoadingButton>
+            </span>
+          </CustomTooltip>
+
           <LoadingButton
             variant="outlined"
             size="small"
-            onClick={() => openConfirm("rerun")}
-            loading={isUpdating}
-            disabled={!!rerunBlockedReason}
-            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
+            onClick={popover.onOpen}
+            loading={isDuplicating}
+            endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
           >
-            Re-run
+            Actions
           </LoadingButton>
-        </span>
-      </CustomTooltip>
 
-      <LoadingButton
-        variant="outlined"
-        size="small"
-        onClick={popover.onOpen}
-        loading={isDuplicating}
-        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={13} />}
-      >
-        Actions
-      </LoadingButton>
-
-      <CustomPopover
-        open={popover.open}
-        onClose={popover.onClose}
-        arrow="top-right"
-        sx={{ width: 140 }}
-      >
-        <MenuItem
-          onClick={handleOpenDuplicateDialog}
-          disabled={!canEditTask || isDuplicating}
-        >
-          <Iconify icon="solar:copy-linear" width={14} />
-          Duplicate
-        </MenuItem>
-      </CustomPopover>
+          <CustomPopover
+            open={popover.open}
+            onClose={popover.onClose}
+            arrow="top-right"
+            sx={{ width: 140 }}
+          >
+            <MenuItem
+              onClick={handleOpenDuplicateDialog}
+              disabled={!canEditTask || isDuplicating}
+            >
+              <Iconify icon="solar:copy-linear" width={14} />
+              Duplicate
+            </MenuItem>
+          </CustomPopover>
+        </>
+      )}
     </>
   );
 
@@ -691,11 +703,20 @@ const TaskDetailPage = () => {
         <TaskHeader
           mode="edit"
           name={taskDetails.name}
-          projectName={taskDetails.project_name ?? taskDetails.projectName}
+          projectName={
+            datasetSource
+              ? undefined
+              : taskDetails.project_name ?? taskDetails.projectName
+          }
+          datasetName={
+            datasetSource ? datasetSource.datasetName || "Dataset" : undefined
+          }
           status={taskDetails.status}
           actions={headerActions}
           onNameChange={(newName) => renameTask(newName)}
-          selectionSummary={<SavedTaskSelection task={taskDetails} />}
+          selectionSummary={
+            datasetSource ? null : <SavedTaskSelection task={taskDetails} />
+          }
         />
 
         {isError && (
@@ -717,6 +738,8 @@ const TaskDetailPage = () => {
             shown.
           </Alert>
         )}
+
+        <SpendNotice task={taskDetails} sx={{ mx: 2, mt: 1, flexShrink: 0 }} />
 
         {/* Segmented-pill tabs — matches EvalDetailPage style */}
         <Box
@@ -767,15 +790,25 @@ const TaskDetailPage = () => {
                   initialProjectName={
                     taskDetails.project_name ?? taskDetails.projectName
                   }
+                  readOnly={!!datasetSource}
                 />
               }
               rightPanel={
-                <TaskLivePreview
-                  ref={previewRef}
-                  control={control}
-                  projectId={project}
-                  onTestStateChange={handleTestStateChange}
-                />
+                datasetSource ? (
+                  <DatasetScoringProgress
+                    taskId={taskId}
+                    datasetSource={datasetSource}
+                    disabled={!canEditTask}
+                    onProgressUpdated={reconcileStatus}
+                  />
+                ) : (
+                  <TaskLivePreview
+                    ref={previewRef}
+                    control={control}
+                    projectId={project}
+                    onTestStateChange={handleTestStateChange}
+                  />
+                )
               }
             />
           )}
@@ -802,8 +835,8 @@ const TaskDetailPage = () => {
           )}
         </Box>
 
-        {/* Footer with Test + Save — only on Details tab */}
-        {tab === "details" && (
+        {/* Footer with Test + Save — only on Details tab, trace tasks only */}
+        {tab === "details" && !datasetSource && (
           <Box
             sx={{
               display: "flex",
@@ -858,6 +891,12 @@ const TaskDetailPage = () => {
             defaultName={`${formValues?.name || taskDetails?.name || "Task"}-duplicate`}
             onSubmit={handleConfirmDuplicate}
             isSubmitting={isDuplicating}
+            note={
+              taskDetails?.webhook_configured &&
+              !formValues?.webhook_url?.trim()
+                ? "The saved webhook URL is not copied. Add it on the new task to send results."
+                : undefined
+            }
           />
         )}
       </Box>

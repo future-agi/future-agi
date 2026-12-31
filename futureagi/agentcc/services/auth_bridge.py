@@ -149,6 +149,24 @@ def _compensating_disable_gateway_key(
     return False
 
 
+def discard_new_key(api_key: AgentccAPIKey) -> bool:
+    """End a key that was just made and whose secret nobody was given.
+
+    The row is revoked first, whatever the gateway answers: a revoked key is in
+    no list that gateways load, so each of them drops it at its next key sync,
+    after the short grace for new keys. Returns whether the gateway confirmed
+    the revoke. If not, the ID stays in orphan-key tracking.
+    """
+    try:
+        _mark_revoked(api_key)
+    finally:
+        # Also when the row could not be written: one of the two must end it.
+        confirmed = _compensating_disable_gateway_key(
+            get_gateway_client(), api_key.gateway_key_id
+        )
+    return confirmed
+
+
 def _is_platform_byok_key(key) -> bool:
     """Whether ``key`` is an org-bound platform BYOK relay key."""
     return bool(getattr(key, "is_platform_key", False)) and platform_byok_relay(
@@ -221,16 +239,24 @@ def notify_gateway_key_change(*, key_pk: Any, gateway_key_id: str) -> bool:
         return False
 
 
+# An agent key and a deployment grant's key are made for one workspace and end
+# with it. Any other key serves the organization's applications: it goes on
+# working after its workspace was deleted or switched off, until it is revoked.
+_ENDS_WITH_ITS_WORKSPACE = Q(ee_agent_key__isnull=False) | Q(
+    deployment_grant__isnull=False
+)
+
+
 def _live_keys(org: "Organization | None" = None) -> QuerySet[AgentccAPIKey]:
-    """Active, not deleted, not expired and not in a deleted workspace; the
-    org's only, when given."""
+    """Active, not deleted, not expired and not ended with their workspace
+    (``_ENDS_WITH_ITS_WORKSPACE``); the org's only, when given."""
     qs = (
         AgentccAPIKey.no_workspace_objects.filter(
             status=AgentccAPIKey.ACTIVE,
             deleted=False,
         )
         .filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
-        .filter(Q(workspace__isnull=True) | Q(workspace__is_active=True))
+        .exclude(_ENDS_WITH_ITS_WORKSPACE, workspace__is_active=False)
     )
     if org:
         qs = qs.filter(organization=org)
@@ -564,12 +590,12 @@ def provision_key(
                     pk=api_key.pk, user__isnull=True
                 ).update(user=user)
                 api_key.user = user
-        # A workspace delete revokes its keys, deactivates the workspace, then
-        # revokes keys stored before that pass. This check runs after the row is
-        # stored, so a key the last pass did not see finds the workspace
-        # deactivated here: it is marked revoked and revoked on the gateway below.
-        # This holds only while the row above is committed before the check, so
-        # provision_key must not run inside a caller's transaction.atomic block.
+        # No key is made in a workspace that is being deleted. This check runs
+        # after the row is stored, so a key stored while the delete ran finds the
+        # workspace deactivated here: it is marked revoked and revoked on the
+        # gateway below. This holds only while the row above is committed before
+        # the check, so provision_key must not run inside a caller's
+        # transaction.atomic block.
         from accounts.models.workspace import Workspace
 
         if (
@@ -904,7 +930,12 @@ def _push_rotated_key(client, api_key) -> bool:
     # GatewayClientError (a transport error, a 2xx that is not JSON), is the
     # gateway missing the change, never an error that loses the new secret.
     try:
-        client.import_keys([gateway_key_payload(api_key)])
+        # The gateway replaces the whole key with this payload, so it carries
+        # the platform's own limits too (scopes, spend budget), as a sync does.
+        server_metadata = server_metadata_for_keys([api_key]).get(api_key.pk)
+        client.import_keys(
+            [gateway_key_payload(api_key, server_metadata=server_metadata)]
+        )
     except Exception as exc:  # noqa: BLE001 - call into the gateway after the commit: logged, reported as gateway_failed
         logger.exception(
             "gateway_unreachable_on_secret_rotation",
@@ -1179,21 +1210,25 @@ def retire_workspace_keys(
     continue_on_error=False,
 ):
     """
-    Confirm gateway revocation for workspace-scoped keys and mark active keys
-    revoked locally.
+    Confirm gateway revocation for the keys that end with their workspace (agent
+    and deployment grant keys) and mark active ones revoked locally. The
+    workspace's other keys are left as they are.
 
-    All keys for ``workspace`` are loaded in a single query and partitioned so
+    These keys of ``workspace`` are loaded in a single query and partitioned so
     active keys are processed before previously revoked keys. Previously
     revoked keys are resent when ``resend_revoked=True`` or when updated or
     created at or after ``resend_revoked_since`` (excluding ``skip_revoked_ids``).
-    When ``continue_on_error=True`` (used during post-deactivation cleanup), a
-    ``GatewayClientError`` on one key is audited and logged while remaining
-    keys continue to be attempted and marked revoked locally. Returns how many
-    keys were newly marked revoked.
+    When ``continue_on_error=True`` (used by a workspace delete), a
+    ``GatewayClientError`` on one key is audited and logged while remaining keys
+    continue to be attempted and marked revoked locally. After a call that got no
+    answer (no connection or a timeout) the gateway is not called again: the
+    remaining active keys are only audited and marked revoked locally, and the
+    gateway's next key list leaves them out. Returns how many keys were newly
+    marked revoked.
     """
     all_keys = list(
         AgentccAPIKey.no_workspace_objects.filter(
-            workspace=workspace, deleted=False
+            _ENDS_WITH_ITS_WORKSPACE, workspace=workspace, deleted=False
         ).order_by("created_at", "id")
     )
     skip_ids = set(skip_revoked_ids) if skip_revoked_ids else set()
@@ -1218,21 +1253,28 @@ def retire_workspace_keys(
             already_revoked.append(api_key)
 
     client = None
+    no_answer = None
     revoked = 0
     for api_key in live_keys:
         if api_key.gateway_key_id:
-            try:
-                client = client or get_gateway_client()
-                _revoke_for_retirement(client, api_key)
-            except GatewayClientError as e:
-                if not continue_on_error:
-                    raise
-                _audit_unconfirmed_retirement(api_key, e, resend=False)
+            error = no_answer
+            if error is None:
+                try:
+                    client = client or get_gateway_client()
+                    _revoke_for_retirement(client, api_key)
+                except GatewayClientError as e:
+                    if not continue_on_error:
+                        raise
+                    error = e
+                    if e.status_code is None:
+                        no_answer = e
+            if error is not None:
+                _audit_unconfirmed_retirement(api_key, error, resend=False)
                 logger.warning(
                     "workspace_delete_late_gateway_key_not_revoked",
                     workspace_id=str(workspace.id),
                     key_id=api_key.gateway_key_id,
-                    status_code=e.status_code,
+                    status_code=error.status_code,
                 )
         api_key.status = AgentccAPIKey.REVOKED
         api_key.save(update_fields=["status", "updated_at"])
@@ -1240,13 +1282,15 @@ def retire_workspace_keys(
             confirmed_ids.add(api_key.id)
         revoked += 1
     for api_key in already_revoked:
-        if api_key.gateway_key_id:
+        if api_key.gateway_key_id and no_answer is None:
             try:
                 client = client or get_gateway_client()
                 _revoke_for_retirement(client, api_key, resend=True)
             except GatewayClientError as e:
                 if not continue_on_error:
                     raise
+                if e.status_code is None:
+                    no_answer = e
                 _audit_unconfirmed_retirement(api_key, e, resend=True)
                 logger.warning(
                     "workspace_delete_late_gateway_key_not_revoked",
@@ -1350,10 +1394,15 @@ def sync_keys(org=None):
     all_gw_ids = [gk["id"] for gk in org_gateway_keys if gk.get("id")]
     existing_qs = AgentccAPIKey.no_workspace_objects.filter(
         gateway_key_id__in=all_gw_ids,
-    ).select_related("workspace")
+    )
     if org is not None:
         existing_qs = existing_qs.filter(organization=org)
     existing_keys = {k.gateway_key_id: k for k in existing_qs}
+    ended_with_workspace = set(
+        existing_qs.filter(
+            _ENDS_WITH_ITS_WORKSPACE, workspace__is_active=False
+        ).values_list("pk", flat=True)
+    )
     # Keys deleted in Django stay deleted: Sync never stores them again.
     deleted_qs = AgentccAPIKey._base_manager.filter(
         gateway_key_id__in=all_gw_ids, deleted=True
@@ -1415,11 +1464,11 @@ def sync_keys(org=None):
                 _mark_revoked(local_key)
             elif (
                 local_key.status == AgentccAPIKey.ACTIVE
-                and local_key.workspace is not None
-                and not local_key.workspace.is_active
+                and local_key.pk in ended_with_workspace
             ):
-                # A key of a deleted workspace: it is revoked on the gateway and
-                # never pushed back. Unconfirmed, it stays for the next sync.
+                # An agent or grant key of a deleted workspace: it is revoked on
+                # the gateway and never pushed back. Unconfirmed, it stays for the
+                # next sync.
                 if _revoke_on_gateway(client, gateway_key_id):
                     _mark_revoked(local_key)
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":

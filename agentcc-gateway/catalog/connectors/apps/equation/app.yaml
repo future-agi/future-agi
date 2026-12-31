@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: equation
+version: 1.0.0
+name: Equation.io
+description: Create interactive 2D and 3D graphs with validated equations, shareable links, and PNG previews.
+vendor:
+  name: Equation.io
+  domains:
+  - equation.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://equation.io
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://equation.io
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

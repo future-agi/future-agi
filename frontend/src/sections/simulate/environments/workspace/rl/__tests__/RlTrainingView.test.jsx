@@ -130,6 +130,23 @@ describe("RlTrainingView", () => {
     expect(live).toHaveTextContent("Running");
   });
 
+  it("shows a run's small charge, never as 0, and what the figure counts", async () => {
+    const [untagged, first] = runsFixture.full.results;
+    reads.body = {
+      ...runsFixture.full,
+      // The server's decimal text of 3,456 tokens at $2 a million.
+      results: [untagged, { ...first, credits: "0.0069120000" }],
+    };
+    renderView();
+    expect(
+      screen.getByText("rebook-ppo-1").closest("tr").cells[8],
+    ).toHaveTextContent("partial0.0069");
+    await userEvent.hover(screen.getByText("Credits"));
+    expect(
+      await screen.findByText(/Sandbox time isn't included/),
+    ).toBeInTheDocument();
+  });
+
   it("names the reward versions a run was scored with, when it has any", () => {
     renderView();
     const line = (name) => screen.getByText(name).nextElementSibling;
@@ -313,6 +330,41 @@ describe("RlTrainingView", () => {
     renderView();
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("says why the runs didn't load when the server gives a reason", () => {
+    const failedRead = (error) => ({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error,
+      refetch: vi.fn(),
+    });
+    reads.runs = failedRead({
+      statusCode: 409,
+      error: "not_locked",
+      message: "This environment has no active lock.",
+    });
+    const { unmount } = renderView();
+    expect(screen.getByText("Couldn't load training runs")).toBeInTheDocument();
+    expect(
+      screen.getByText("This environment has no active lock."),
+    ).toBeInTheDocument();
+    unmount();
+    // The runs wait on rl-access, so its own reason stands in for theirs.
+    reads.runs = { data: undefined, isLoading: true, isError: false };
+    reads.access = failedRead({
+      statusCode: 404,
+      detail: "Environment not found",
+    });
+    const access = renderView();
+    expect(screen.getByText("Environment not found")).toBeInTheDocument();
+    access.unmount();
+    reads.access = ok({ locked: true, trainerKey: null, sessions: [] });
+    reads.runs = failedRead({ statusCode: 500, message: "KeyError: 'lock'" });
+    renderView();
+    expect(screen.getByText("Couldn't load training runs")).toBeInTheDocument();
+    expect(screen.queryByText(/KeyError/)).toBeNull();
   });
 
   it("shows the long values without breaking", () => {

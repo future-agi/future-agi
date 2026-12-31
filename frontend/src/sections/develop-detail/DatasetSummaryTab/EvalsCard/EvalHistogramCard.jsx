@@ -11,9 +11,12 @@ import { failingText, num, pct, toMiniHistogram } from "../summaryApi";
 
 const tabular = { fontVariantNumeric: "tabular-nums" };
 
-/** "38 rows below 0.70 · View rows" under a chart (opens exactly those rows). */
+/**
+ * "38 rows below 0.70 · View rows" under a chart (opens exactly those rows).
+ * Nothing when the count is unknown, and no link without a filter for it.
+ */
 export function FailingRowsLink({ row, datasetId, version }) {
-  if (!row) return null;
+  if (row?.failing == null) return null;
   if (!row.failing)
     return (
       <Typography typography="s2" color="text.secondary">
@@ -25,15 +28,17 @@ export function FailingRowsLink({ row, datasetId, version }) {
       <Typography typography="s2" sx={tabular}>
         {failingText(row)}
       </Typography>
-      <Link
-        component={RouterLink}
-        to={datasetGridHref(datasetId, row.failingFilters, { version })}
-        underline="hover"
-        typography="s2"
-        fontWeight={500}
-      >
-        View rows
-      </Link>
+      {row.failingFilters?.length > 0 && (
+        <Link
+          component={RouterLink}
+          to={datasetGridHref(datasetId, row.failingFilters, { version })}
+          underline="hover"
+          typography="s2"
+          fontWeight={500}
+        >
+          View rows
+        </Link>
+      )}
     </Stack>
   );
 }

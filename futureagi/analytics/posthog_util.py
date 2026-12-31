@@ -1,4 +1,5 @@
 import os
+import time
 
 import structlog
 from posthog import Posthog
@@ -6,6 +7,15 @@ from posthog import Posthog
 logger = structlog.get_logger(__name__)
 
 _token_warning_logged = False
+
+# Seconds a feature flag's answer is used before PostHog is asked again, how
+# soon it is asked again after giving none, and how long its last answer then
+# stands. A flag turned off in PostHog reads as off within FLAG_FRESH_S; one
+# deleted or disabled there gives no answer, so within FLAG_KEPT_S.
+FLAG_FRESH_S = 60
+FLAG_RETRY_S = 10
+FLAG_KEPT_S = 600
+FLAGS_HELD = 20_000
 
 
 def _error_http_status(error) -> int | None:
@@ -66,6 +76,8 @@ class PostHogTracker:
         self.api_key = (os.getenv("POSTHOG_API_KEY") or "").strip() or None
         self.host = os.getenv("POSTHOG_HOST") or "https://us.i.posthog.com"
         self.client = None
+        # {(flag, person, groups): (answer, answered at, ask again at)}
+        self._flags = {}
         self._init_client()
 
     def _init_client(self):
@@ -172,18 +184,40 @@ class PostHogTracker:
     # ---- Feature Flags ----
 
     def is_feature_enabled(self, flag_name, user_id, groups=None):
-        """Check if a feature flag is enabled for a user."""
+        """Check if a feature flag is enabled for a user.
+
+        Pages and background jobs ask on every request and every batch, so an
+        answer is used for FLAG_FRESH_S. When PostHog gives none, the last one
+        stands for FLAG_KEPT_S: a short fault there must not end a customer's
+        running job. After that, and with no earlier answer, it is off.
+        """
         if not self.is_enabled:
             return False
+        key = (flag_name, str(user_id), tuple(sorted((groups or {}).items())))
+        now = time.monotonic()
+        answer, answered_at, ask_again_at = self._flags.get(key, (False, None, now))
+        if answered_at is not None and now - answered_at >= FLAG_KEPT_S:
+            answer, answered_at = False, None
+        if now < ask_again_at:
+            return answer
         try:
-            return self.client.feature_enabled(
+            asked = self.client.feature_enabled(
                 flag_name,
                 str(user_id),
                 groups=groups or {},
             )
         except Exception as e:
             logger.exception("PostHog feature flag error", error=str(e))
-            return False
+            asked = None
+        if asked is None:
+            ask_again_at = now + FLAG_RETRY_S
+        else:
+            answer, answered_at = bool(asked), now
+            ask_again_at = now + FLAG_FRESH_S
+        if len(self._flags) >= FLAGS_HELD:
+            self._flags.clear()
+        self._flags[key] = (answer, answered_at, ask_again_at)
+        return answer
 
     def get_feature_flag_payload(self, flag_name, user_id, groups=None):
         """Get feature flag payload for multivariate flags."""

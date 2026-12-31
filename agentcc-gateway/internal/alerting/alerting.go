@@ -2,6 +2,10 @@ package alerting
 
 import (
 	"bytes"
+	"crypto/hmac"
+	cryptoRand "crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,8 +13,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,8 +32,10 @@ const MinWindow = time.Second
 
 // Manager holds alert rules and channels.
 type Manager struct {
-	rules    []*Rule
-	channels map[string]Channel
+	rules        []*Rule
+	channels     map[string]Channel
+	orgID        string
+	dashboardURL string
 }
 
 // Rule is a single alerting rule with a sliding window counter.
@@ -47,6 +55,7 @@ type Rule struct {
 	Filter   *Filter
 	counter  *WindowCounter
 	cooldown *CooldownState
+	shared   *tally // set when all gateways count for the rule together
 }
 
 // CooldownState is when a rule last fired. A rule rebuilt from a new config
@@ -80,15 +89,21 @@ func (s *CooldownState) claim(now time.Time, cooldown time.Duration, admit func(
 
 // Alert is the payload sent to channels.
 type Alert struct {
-	Name      string    `json:"alert"`
-	Severity  string    `json:"severity,omitempty"`
-	Metric    string    `json:"metric"`
-	Value     float64   `json:"value"`
-	Threshold float64   `json:"threshold"`
-	Condition string    `json:"condition"`
-	Window    string    `json:"window"`
-	FiredAt   time.Time `json:"fired_at"`
-	Service   string    `json:"service"`
+	SchemaVersion string    `json:"schema_version"`
+	AlertID       string    `json:"alert_id"`
+	Name          string    `json:"alert"`
+	Rule          string    `json:"rule"`
+	Severity      string    `json:"severity,omitempty"`
+	Metric        string    `json:"metric"`
+	Value         float64   `json:"value"`
+	Threshold     float64   `json:"threshold"`
+	Condition     string    `json:"condition"`
+	Window        string    `json:"window"`
+	FiredAt       time.Time `json:"fired_at"`
+	Service       string    `json:"service"`
+	Org           string    `json:"org"`
+	Scope         string    `json:"scope"`
+	Dashboard     string    `json:"dashboard_url,omitempty"`
 	// Test marks a sample alert sent by a channel test: no rule fired.
 	Test bool `json:"test,omitempty"`
 	// Filters is the rule's filter: which keys, metadata and status classes
@@ -96,18 +111,55 @@ type Alert struct {
 	Filters *Filter `json:"filters,omitempty"`
 }
 
+func newAlertID() string {
+	var raw [16]byte
+	if _, err := cryptoRand.Read(raw[:]); err != nil {
+		return hex.EncodeToString([]byte(time.Now().UTC().Format(time.RFC3339Nano)))
+	}
+	return hex.EncodeToString(raw[:])
+}
+
+func canonicalAlert(alert Alert) Alert {
+	if alert.SchemaVersion == "" {
+		alert.SchemaVersion = "1"
+	}
+	if alert.AlertID == "" {
+		alert.AlertID = newAlertID()
+	}
+	if alert.Rule == "" {
+		alert.Rule = alert.Name
+	}
+	if alert.Scope == "" {
+		alert.Scope = "gateway"
+	}
+	return alert
+}
+
+func configuredDashboardURL() string {
+	base, err := url.Parse(strings.TrimSpace(os.Getenv("AGENTCC_CONSOLE_URL")))
+	if err != nil || (base.Scheme != "https" && base.Scheme != "http") ||
+		base.Hostname() == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+		return ""
+	}
+	return strings.TrimRight(base.String(), "/") + "/dashboard/gateway/monitoring"
+}
+
 // TestAlert is the sample alert a channel test sends: marked Test, with
 // severity info and a zero value, so a receiver can tell it from a real one.
 func TestAlert(now time.Time) Alert {
 	return Alert{
-		Name:      "Test notification",
-		Severity:  "info",
-		Metric:    "test",
-		Condition: ">=",
-		Window:    "0s",
-		FiredAt:   now,
-		Service:   "agentcc-gateway",
-		Test:      true,
+		SchemaVersion: "1",
+		AlertID:       newAlertID(),
+		Name:          "Test notification",
+		Rule:          "test",
+		Severity:      "info",
+		Metric:        "test",
+		Condition:     ">=",
+		Window:        "0s",
+		FiredAt:       now,
+		Service:       "agentcc-gateway",
+		Dashboard:     configuredDashboardURL(),
+		Test:          true,
 	}
 }
 
@@ -120,14 +172,24 @@ type Channel interface {
 // through client (the guarded egress client). ok is false for an unknown
 // type. The alerting plugin and the channel test build channels with it, so
 // a test sends exactly as an alert would.
-func NewOrgChannel(client *http.Client, kind, url string, headers map[string]string) (ch Channel, ok bool) {
+func NewOrgChannel(
+	client *http.Client, kind, url string, headers map[string]string, secret ...string,
+) (ch Channel, ok bool) {
+	key := ""
+	if len(secret) > 0 {
+		key = secret[0]
+	}
 	switch kind {
 	case "webhook":
-		return NewWebhookChannelWithClient(client, url, headers), true
+		return NewWebhookChannelWithClientAndSecret(client, url, headers, key), true
 	case "slack":
 		return NewSlackChannelWithClient(client, url), true
 	case "teams":
 		return NewTeamsChannelWithClient(client, url), true
+	case "google_chat":
+		return NewGoogleChatChannelWithClient(client, url), true
+	case "pagerduty":
+		return NewPagerDutyChannelWithClient(client, url, key), true
 	case "log":
 		return &LogChannel{}, true
 	}
@@ -138,13 +200,24 @@ func NewOrgChannel(client *http.Client, kind, url string, headers map[string]str
 func NewManager(cfg config.AlertingConfig) *Manager {
 	channels := make(map[string]Channel, len(cfg.Channels))
 	for _, ch := range cfg.Channels {
+		secret := ch.SigningSecret
+		if ch.Type == "pagerduty" {
+			secret = ch.RoutingKey
+		}
 		switch ch.Type {
 		case "webhook":
-			channels[ch.Name] = NewWebhookChannel(ch.URL, ch.Headers)
+			channels[ch.Name] = NewWebhookChannelWithClientAndSecret(
+				&http.Client{Timeout: ChannelTimeout, CheckRedirect: netguard.RefuseRedirect},
+				ch.URL, ch.Headers, secret,
+			)
 		case "slack":
 			channels[ch.Name] = NewSlackChannel(ch.URL)
 		case "teams":
 			channels[ch.Name] = NewTeamsChannel(ch.URL)
+		case "google_chat":
+			channels[ch.Name] = NewGoogleChatChannel(ch.URL)
+		case "pagerduty":
+			channels[ch.Name] = NewPagerDutyChannel(ch.URL, secret)
 		case "log":
 			channels[ch.Name] = &LogChannel{}
 		default:
@@ -177,14 +250,19 @@ func NewManager(cfg config.AlertingConfig) *Manager {
 	}
 
 	return &Manager{
-		rules:    rules,
-		channels: channels,
+		rules:        rules,
+		channels:     channels,
+		dashboardURL: configuredDashboardURL(),
 	}
 }
 
-// NewManagerWithChannels creates a manager with injected channels (for testing).
-func NewManagerWithChannels(rules []*Rule, channels map[string]Channel) *Manager {
-	return &Manager{rules: rules, channels: channels}
+// NewManagerWithChannels uses the supplied channels and optional organization ID.
+func NewManagerWithChannels(rules []*Rule, channels map[string]Channel, orgID ...string) *Manager {
+	m := &Manager{rules: rules, channels: channels, dashboardURL: configuredDashboardURL()}
+	if len(orgID) > 0 {
+		m.orgID = orgID[0]
+	}
+	return m
 }
 
 // NewRule creates a rule with a fresh window counter.
@@ -228,6 +306,9 @@ func (r *Rule) WithCooldownState(state *CooldownState) *Rule {
 func (r *Rule) KeepCounts(prev *Rule) *Rule {
 	if prev != nil && prev.Metric == r.Metric && prev.Window == r.Window && reflect.DeepEqual(prev.Filter, r.Filter) {
 		r.counter = prev.counter
+		if r.quiet() {
+			r.shared = prev.shared
+		}
 	}
 	return r
 }
@@ -257,10 +338,16 @@ func (m *Manager) Record(metric string, value float64) {
 func (m *Manager) RecordRequest(req Request, metrics map[string]float64) {
 	for _, r := range m.rules {
 		value, ok := metrics[r.Metric]
-		if !ok || !r.Filter.Matches(req) {
-			continue
+		ok = ok && r.Filter.Matches(req)
+		if ok {
+			r.counter.Record(value)
 		}
-		r.counter.Record(value)
+		if r.shared != nil {
+			if !ok {
+				value = 0
+			}
+			r.shared.add(value)
+		}
 	}
 }
 
@@ -281,7 +368,8 @@ func (r *Rule) value() (value float64, ok bool) {
 // meets it. Such a rule comes true while nothing is counted, so it is also
 // checked on a timer (Sender.EvaluateQuiet) and when a request ends a pause
 // (Sender.EvaluatePause), and only over a whole window of counts: until then a
-// low count says when the counting began.
+// low count says when the counting began. With ShareCounts neither checks it, but
+// Sender.ReportShared does.
 func (r *Rule) quiet() bool {
 	switch r.Condition {
 	case "<", "<=", "==":
@@ -294,6 +382,15 @@ func (r *Rule) quiet() bool {
 // threshold is met by a window without a request.
 func QuietCondition(metric, condition string, threshold float64) bool {
 	return (&Rule{Metric: metric, Condition: condition, Threshold: threshold}).quiet()
+}
+
+// pauseCooldown is r's cooldown where no request limits how often it is checked: a
+// rule without one reports a pause once per window.
+func (r *Rule) pauseCooldown() time.Duration {
+	if r.Cooldown == 0 {
+		return r.Window
+	}
+	return r.Cooldown
 }
 
 // delivery is one alert for one of its rule's channels.
@@ -326,6 +423,9 @@ func (m *Manager) fire(paused func(r *Rule) bool, admit func(rule string, sends 
 	var due []delivery
 	now := time.Now()
 	for _, r := range m.rules {
+		if r.shared != nil {
+			continue
+		}
 		quiet, cooldown := r.quiet(), r.Cooldown
 		if quiet && r.counter.Age() < r.Window {
 			continue
@@ -334,50 +434,66 @@ func (m *Manager) fire(paused func(r *Rule) bool, admit func(rule string, sends 
 			if !quiet || !paused(r) {
 				continue
 			}
-			// No request limits how often a pause is checked, so a rule
-			// without a cooldown reports it once per window.
-			if cooldown == 0 {
-				cooldown = r.Window
-			}
+			cooldown = r.pauseCooldown()
 		}
 		value, ok := r.value()
 		if !ok || !conditionMet(value, r.Condition, r.Threshold) {
 			continue
 		}
 
-		sends := 0
-		for _, chName := range r.Channels {
-			if _, ok := m.channels[chName]; ok {
-				sends++
-			}
-		}
-		if !r.cooldown.claim(now, cooldown, func() bool { return admit(r.Name, sends) }) {
+		if !r.cooldown.claim(now, cooldown, func() bool { return admit(r.Name, m.sends(r)) }) {
 			continue
 		}
-
-		alert := Alert{
-			Name:      r.Name,
-			Severity:  r.Severity,
-			Metric:    r.Metric,
-			Value:     value,
-			Threshold: r.Threshold,
-			Condition: r.Condition,
-			Window:    r.Window.String(),
-			FiredAt:   now,
-			Service:   "agentcc-gateway",
-			Filters:   r.Filter,
-		}
-
-		for _, chName := range r.Channels {
-			ch, ok := m.channels[chName]
-			if !ok {
-				slog.Warn("alert channel not found", "channel", chName, "rule", r.Name)
-				continue
-			}
-			due = append(due, delivery{name: chName, channel: ch, alert: alert})
-		}
+		due = append(due, m.deliveries(r, value, now)...)
 	}
 	return due
+}
+
+// sends is how many channels an alert of r goes to.
+func (m *Manager) sends(r *Rule) int {
+	n := 0
+	for _, chName := range r.Channels {
+		if _, ok := m.channels[chName]; ok {
+			n++
+		}
+	}
+	return n
+}
+
+// deliveries is the alert of r, which fired at now with value, for its channels.
+func (m *Manager) deliveries(r *Rule, value float64, now time.Time) []delivery {
+	scope := "gateway"
+	if m.orgID != "" {
+		scope = "organization"
+	}
+	alert := Alert{
+		SchemaVersion: "1",
+		AlertID:       newAlertID(),
+		Name:          r.Name,
+		Rule:          r.Name,
+		Severity:      r.Severity,
+		Metric:        r.Metric,
+		Value:         value,
+		Threshold:     r.Threshold,
+		Condition:     r.Condition,
+		Window:        r.Window.String(),
+		FiredAt:       now,
+		Service:       "agentcc-gateway",
+		Org:           m.orgID,
+		Scope:         scope,
+		Dashboard:     m.dashboardURL,
+		Filters:       r.Filter,
+	}
+	var out []delivery
+	for _, chName := range r.Channels {
+		ch, ok := m.channels[chName]
+		if !ok {
+			slog.Warn("alert channel not found", "channel", chName, "rule", r.Name)
+			continue
+		}
+		out = append(out, delivery{name: chName, channel: ch, alert: alert})
+	}
+	return out
 }
 
 // RuleCount returns the number of rules.
@@ -501,6 +617,7 @@ func (w *WindowCounter) advance() {
 type WebhookChannel struct {
 	url     string
 	headers map[string]string
+	secret  string
 	client  *http.Client
 }
 
@@ -516,15 +633,32 @@ func NewWebhookChannel(url string, headers map[string]string) *WebhookChannel {
 	return NewWebhookChannelWithClient(&http.Client{Timeout: ChannelTimeout, CheckRedirect: netguard.RefuseRedirect}, url, headers)
 }
 
+// NewWebhookChannelWithSecret creates an operator webhook with signing enabled.
+func NewWebhookChannelWithSecret(url string, headers map[string]string, secret string) *WebhookChannel {
+	return NewWebhookChannelWithClientAndSecret(
+		&http.Client{Timeout: ChannelTimeout, CheckRedirect: netguard.RefuseRedirect},
+		url, headers, secret,
+	)
+}
+
 // UseTransport sends the channel's requests through rt.
 func (c *WebhookChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
 
 // NewWebhookChannelWithClient creates a webhook alert channel that sends
 // through client, so a caller can give it the guarded egress client.
 func NewWebhookChannelWithClient(client *http.Client, url string, headers map[string]string) *WebhookChannel {
+	return NewWebhookChannelWithClientAndSecret(client, url, headers, "")
+}
+
+// NewWebhookChannelWithClientAndSecret creates a generic webhook channel. The
+// secret is used only to produce the signature headers and is never logged.
+func NewWebhookChannelWithClientAndSecret(
+	client *http.Client, url string, headers map[string]string, secret string,
+) *WebhookChannel {
 	return &WebhookChannel{
 		url:     url,
 		headers: headers,
+		secret:  secret,
 		client:  client,
 	}
 }
@@ -537,16 +671,43 @@ func (c *WebhookChannel) Send(alert Alert) error {
 // Deliver sends alert and returns the HTTP status the destination answered
 // (0 when no answer came) and, for a failed send, why.
 func (c *WebhookChannel) Deliver(alert Alert) (int, error) {
+	alert = canonicalAlert(alert)
 	body, err := json.Marshal(alert)
 	if err != nil {
 		return 0, fmt.Errorf("marshal alert: %w", err)
 	}
-	return sendJSON(c.client, c.url, "webhook", body, c.headers)
+	return sendJSONWithSecret(c.client, c.url, "webhook", body, c.headers, c.secret, alert.AlertID)
 }
 
 // sendJSON posts a JSON payload through the supplied client. All webhook-like
 // channels use this path so timeout, redirect and status handling stay aligned.
 func sendJSON(client *http.Client, destination, kind string, body []byte, headers map[string]string) (int, error) {
+	return sendJSONWithSecret(client, destination, kind, body, headers, "", "")
+}
+
+func sendJSONWithSecret(
+	client *http.Client, destination, kind string, body []byte,
+	headers map[string]string, secret, alertID string, redactions ...string,
+) (int, error) {
+	if kind == "google_chat" || kind == "pagerduty" || secret != "" {
+		if err := validateHTTPSURL(destination); err != nil {
+			return 0, err
+		}
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		status, err := sendJSONAttempt(client, destination, kind, body, headers, secret, alertID, redactions)
+		if err == nil || !retryableDelivery(status, err) || attempt == 2 {
+			return status, err
+		}
+		time.Sleep(time.Duration(100*(1<<attempt)) * time.Millisecond)
+	}
+	return 0, errors.New("delivery attempts exhausted")
+}
+
+func sendJSONAttempt(
+	client *http.Client, destination, kind string, body []byte,
+	headers map[string]string, secret, alertID string, redactions []string,
+) (int, error) {
 	req, err := http.NewRequest("POST", destination, bytes.NewReader(body))
 	if err != nil {
 		return 0, fmt.Errorf("create request: %w", withoutURL(err))
@@ -555,15 +716,49 @@ func sendJSON(client *http.Client, destination, kind string, body []byte, header
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
+	if secret != "" {
+		timestamp := strconv.FormatInt(time.Now().Unix(), 10)
+		mac := hmac.New(sha256.New, []byte(secret))
+		_, _ = mac.Write([]byte(alertID + "." + timestamp + "."))
+		_, _ = mac.Write(body)
+		req.Header.Set("X-Alert-ID", alertID)
+		req.Header.Set("X-Signature-ID", alertID)
+		req.Header.Set("X-Signature-Timestamp", timestamp)
+		req.Header.Set("X-Signature-256", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("send %s: %w", kind, withoutURL(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= http.StatusBadRequest {
-		return resp.StatusCode, &StatusError{Kind: kind, Status: resp.StatusCode, Body: readSnippet(resp.Body)}
+		return resp.StatusCode, &StatusError{
+			Kind:   kind,
+			Status: resp.StatusCode,
+			Body:   redactDeliveryText(readSnippet(resp.Body), secret, headers, redactions...),
+		}
 	}
 	return resp.StatusCode, nil
+}
+
+func retryableDelivery(status int, err error) bool {
+	if err == nil {
+		return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
+	}
+	var statusErr *StatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.Status == http.StatusTooManyRequests ||
+			statusErr.Status >= http.StatusInternalServerError
+	}
+	return status == 0
+}
+
+func validateHTTPSURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return errors.New("alert webhook URL must use https")
+	}
+	return nil
 }
 
 // StatusError is a destination that answered with an HTTP error status.
@@ -592,6 +787,23 @@ func readSnippet(body io.Reader) string {
 		return r
 	}, string(raw))
 	return strings.TrimSpace(text)
+}
+
+func redactDeliveryText(text, secret string, headers map[string]string, redactions ...string) string {
+	values := make([]string, 0, len(headers)+1+len(redactions))
+	if secret != "" {
+		values = append(values, secret)
+	}
+	for _, value := range headers {
+		if value != "" {
+			values = append(values, value)
+		}
+	}
+	values = append(values, redactions...)
+	for _, value := range values {
+		text = strings.ReplaceAll(text, value, "[REDACTED]")
+	}
+	return text
 }
 
 // withoutURL drops the request URL from a client error: a webhook URL can
@@ -751,7 +963,7 @@ func (c *TeamsChannel) Deliver(alert Alert) (int, error) {
 
 func validateTeamsURL(raw string) error {
 	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
 		return errors.New("teams webhook URL must use https")
 	}
 	return nil
@@ -784,6 +996,107 @@ func teamsPayload(alert Alert) map[string]interface{} {
 				},
 			},
 		}},
+	}
+}
+
+// GoogleChatChannel sends a card to a Google Chat incoming webhook.
+type GoogleChatChannel struct {
+	url    string
+	client *http.Client
+}
+
+func NewGoogleChatChannel(url string) *GoogleChatChannel {
+	return NewGoogleChatChannelWithClient(
+		&http.Client{Timeout: ChannelTimeout, CheckRedirect: netguard.RefuseRedirect}, url,
+	)
+}
+
+func NewGoogleChatChannelWithClient(client *http.Client, url string) *GoogleChatChannel {
+	return &GoogleChatChannel{url: url, client: client}
+}
+
+func (c *GoogleChatChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
+
+func (c *GoogleChatChannel) Send(alert Alert) error {
+	_, err := c.Deliver(alert)
+	return err
+}
+
+func (c *GoogleChatChannel) Deliver(alert Alert) (int, error) {
+	alert = canonicalAlert(alert)
+	body, err := json.Marshal(googleChatPayload(alert))
+	if err != nil {
+		return 0, fmt.Errorf("marshal google chat payload: %w", err)
+	}
+	return sendJSON(c.client, c.url, "google_chat", body, nil)
+}
+
+func googleChatPayload(alert Alert) map[string]any {
+	text := fmt.Sprintf("%s = %.2f (threshold %s %.2f)\nWindow: %s",
+		alert.Metric, alert.Value, alert.Condition, alert.Threshold, alert.Window)
+	widgets := []map[string]any{{"textParagraph": map[string]string{"text": text}}}
+	card := map[string]any{
+		"header":   map[string]string{"title": alert.Name, "subtitle": alert.Service},
+		"sections": []map[string]any{{"widgets": widgets}},
+	}
+	return map[string]any{
+		"cardsV2": []map[string]any{{"cardId": alert.AlertID, "card": card}},
+	}
+}
+
+// PagerDutyChannel sends PagerDuty Events API v2 trigger events.
+type PagerDutyChannel struct {
+	url    string
+	key    string
+	client *http.Client
+}
+
+func NewPagerDutyChannel(url, key string) *PagerDutyChannel {
+	return NewPagerDutyChannelWithClient(
+		&http.Client{Timeout: ChannelTimeout, CheckRedirect: netguard.RefuseRedirect}, url, key,
+	)
+}
+
+func NewPagerDutyChannelWithClient(client *http.Client, url, key string) *PagerDutyChannel {
+	return &PagerDutyChannel{url: url, key: key, client: client}
+}
+
+func (c *PagerDutyChannel) UseTransport(rt http.RoundTripper) { c.client.Transport = rt }
+
+func (c *PagerDutyChannel) Send(alert Alert) error {
+	_, err := c.Deliver(alert)
+	return err
+}
+
+func (c *PagerDutyChannel) Deliver(alert Alert) (int, error) {
+	if strings.TrimSpace(c.key) == "" {
+		return 0, errors.New("pagerduty routing key is required")
+	}
+	alert = canonicalAlert(alert)
+	body, err := json.Marshal(map[string]interface{}{
+		"routing_key":  c.key,
+		"event_action": "trigger",
+		"dedup_key":    alert.AlertID,
+		"payload": map[string]interface{}{
+			"summary":        fmt.Sprintf("%s: %s", alert.Service, alert.Name),
+			"source":         alert.Service,
+			"severity":       pagerDutySeverity(alert.Severity),
+			"timestamp":      alert.FiredAt.UTC().Format(time.RFC3339),
+			"custom_details": alert,
+		},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("marshal pagerduty payload: %w", err)
+	}
+	return sendJSONWithSecret(c.client, c.url, "pagerduty", body, nil, "", "", c.key)
+}
+
+func pagerDutySeverity(value string) string {
+	switch value {
+	case "info", "warning", "critical", "error":
+		return value
+	default:
+		return "warning"
 	}
 }
 

@@ -12,8 +12,9 @@ import {
 } from "../accountPoolOAuthUtils";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
-// Pool model discovery routes (GET /agentcc/account-pools/models and POST
-// /agentcc/account-pools/models/refresh) are registered in Django and gateway.
+// GET /account-pools/models and POST /account-pools/models/refresh are served
+// by Django (agentcc/urls_account_pools.py) and the gateway
+// (routes_account_pools.go). Every read of the list switches here.
 export const POOL_MODELS_ROUTES_AVAILABLE = true;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
 export const ACCOUNT_POOL_MODELS_QUERY_KEY = [
@@ -264,6 +265,66 @@ export function useSaveOAuthClientConfig() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
     },
+  });
+}
+
+// Whether the server can remove a saved OAuth client app. It has no DELETE
+// route for client-config yet, so the dialog does not offer it.
+export const OAUTH_CLIENT_DELETE_AVAILABLE = false;
+
+const isMissingRoute = (err) =>
+  [404, 405, 501].includes(err?.statusCode ?? err?.response?.status);
+
+/** Removes a provider's saved OAuth client app; { supported: false } when the
+ * server has no route for it. */
+export function useDeleteOAuthClientConfig() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (provider) => {
+      try {
+        await axios.delete(
+          uncontractedApiPath(
+            "/agentcc/account-pools/oauth/client-config/{provider}/",
+            { provider },
+          ),
+          POOL_REQUEST_CONFIG,
+        );
+        return { supported: true };
+      } catch (err) {
+        if (isMissingRoute(err)) return { supported: false };
+        throw err;
+      }
+    },
+    meta: { errorHandled: true },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
+    },
+  });
+}
+
+/** Asks the provider for one account's limits now. A server without the route
+ * still gives a fresh read of what the gateway knows. */
+export function useRefreshPoolUsage() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (accountId) => {
+      try {
+        const res = await axios.post(
+          apiPath("/agentcc/account-pools/{account_id}/usage/refresh/", {
+            account_id: accountId,
+          }),
+          {},
+          POOL_REQUEST_CONFIG,
+        );
+        return res?.data ?? res;
+      } catch (err) {
+        if (isMissingRoute(err)) return { supported: false };
+        throw err;
+      }
+    },
+    meta: { errorHandled: true },
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY }),
   });
 }
 

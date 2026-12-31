@@ -1,13 +1,13 @@
-"""Flexible Enterprise / Custom Billing Contracts, Direct Bank Transfer (Mercury)
-Invoicing, and Category-Scoped Monthly Credit Grants (e.g. Startup Plan).
+"""Flexible Enterprise / Custom Billing Contracts, Direct Bank Transfer
+Invoicing, and Category-Scoped Credit Grants (e.g. Startup Plan).
 
 Design invariants:
 - ``OrganizationBillingContract`` is 1-to-1 with ``Organization`` and supports
-  1/3/6/12-month or custom-month cadences, Stripe OR Direct Mercury Bank Transfer
+  1/3/6/12-month or custom-month cadences, Stripe OR Direct Bank Transfer
   rails, explicit custom limit overrides, and self-serve add-on / plan-change flags.
-- ``internal_notes`` is strictly for internal sales/ops and MUST NEVER be serialized
-  into customer-facing API responses.
-- ``ScopedCreditGrant`` scopes monthly credits strictly to canonical product
+- ``internal_notes`` and ``bank_account_note`` are strictly for internal sales/ops
+  and MUST NEVER be serialized into customer-facing API responses.
+- ``ScopedCreditGrant`` scopes credits strictly to canonical product
   categories (``CREDIT_SCOPE_CHOICES``). Usage outside those categories is never
   blocked; it simply receives ``applied_usd = 0`` so normal billing proceeds.
 - ``ScopedCreditLedgerEntry`` is an immutable append-only audit log keyed by
@@ -68,7 +68,8 @@ CADENCE_TO_MONTHS: dict[str, int] = {
 class ContractPaymentRailChoices(models.TextChoices):
     STRIPE_CARD = "stripe_card", "Stripe Card"
     STRIPE_INVOICE = "stripe_invoice", "Stripe Invoice"
-    MERCURY_BANK_TRANSFER = "mercury_bank_transfer", "Direct Bank Transfer (Mercury)"
+    BANK_TRANSFER = "bank_transfer", "Bank Transfer"
+    MERCURY_BANK_TRANSFER = "mercury_bank_transfer", "Bank Transfer (Legacy)"
     AWS_MARKETPLACE = "aws_marketplace", "AWS Marketplace"
     GCP_MARKETPLACE = "gcp_marketplace", "GCP Marketplace"
     COMPED = "comped", "Comped / Startup Program"
@@ -76,10 +77,40 @@ class ContractPaymentRailChoices(models.TextChoices):
 
 class ContractInvoicePaymentRailChoices(models.TextChoices):
     STRIPE_INVOICE = "stripe_invoice", "Stripe Invoice"
-    MERCURY_BANK_TRANSFER = "mercury_bank_transfer", "Direct Bank Transfer (Mercury)"
+    BANK_TRANSFER = "bank_transfer", "Bank Transfer"
+    MERCURY_BANK_TRANSFER = "mercury_bank_transfer", "Bank Transfer (Legacy)"
     STRIPE_CARD = "stripe_card", "Stripe Card"
     AWS_MARKETPLACE = "aws_marketplace", "AWS Marketplace"
     GCP_MARKETPLACE = "gcp_marketplace", "GCP Marketplace"
+
+
+BANK_TRANSFER_PAYMENT_RAILS: frozenset[str] = frozenset(
+    {
+        ContractPaymentRailChoices.BANK_TRANSFER,
+        ContractPaymentRailChoices.MERCURY_BANK_TRANSFER,
+    }
+)
+
+
+def is_bank_transfer_rail(rail: str | None) -> bool:
+    """Return True for canonical bank_transfer and legacy mercury_bank_transfer rails."""
+    return str(rail or "").strip().lower() in BANK_TRANSFER_PAYMENT_RAILS
+
+
+class ScopedCreditGrantCadenceChoices(models.TextChoices):
+    MONTHLY = "monthly", "Monthly (every 1 month)"
+    QUARTERLY = "quarterly", "Quarterly (every 3 months)"
+    SEMI_ANNUAL = "semi_annual", "Semi-Annual (every 6 months)"
+    ANNUAL = "annual", "Annual (every 12 months)"
+    ONE_TIME = "one_time", "One-Time / Upfront"
+
+
+GRANT_CADENCE_TO_MONTHS: dict[str, int] = {
+    ScopedCreditGrantCadenceChoices.MONTHLY: 1,
+    ScopedCreditGrantCadenceChoices.QUARTERLY: 3,
+    ScopedCreditGrantCadenceChoices.SEMI_ANNUAL: 6,
+    ScopedCreditGrantCadenceChoices.ANNUAL: 12,
+}
 
 
 class ContractInvoiceStatusChoices(models.TextChoices):
@@ -205,11 +236,24 @@ class OrganizationBillingContract(BaseModel):
     )
     stripe_customer_id = models.CharField(max_length=128, blank=True, default="")
     stripe_subscription_id = models.CharField(max_length=128, blank=True, default="")
-    mercury_account_note = models.CharField(
+    bank_account_note = models.CharField(
         max_length=255,
         blank=True,
         default="",
-        help_text="Short reference label for Mercury bank transfer reconciliation (non-secret).",
+        db_column="mercury_account_note",
+        verbose_name="Bank Account Note",
+        help_text="Internal reference label for bank transfer reconciliation (non-secret).",
+    )
+    included_wallet_commit_usd = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.00"))],
+        help_text=(
+            "Optional wallet commit credits (USD) granted into ManagedCreditAccount "
+            "Bucket.COMMIT when a custom contract invoice is marked paid."
+        ),
     )
     wire_instructions = models.TextField(
         blank=True,
@@ -280,6 +324,14 @@ class OrganizationBillingContract(BaseModel):
             ),
         ]
 
+    @property
+    def mercury_account_note(self) -> str:
+        return self.bank_account_note
+
+    @mercury_account_note.setter
+    def mercury_account_note(self, value: str) -> None:
+        self.bank_account_note = value
+
     def __str__(self) -> str:
         org_label = getattr(self.organization, "display_name", None) or getattr(
             self.organization, "name", str(self.organization_id)
@@ -344,7 +396,7 @@ class OrganizationBillingContract(BaseModel):
 
 
 class CustomContractInvoice(BaseModel):
-    """Invoice for a custom contract (supports both Stripe Invoices & Mercury Bank Transfers)."""
+    """Invoice for a custom contract (supports both Stripe Invoices & Bank Transfers)."""
 
     contract = models.ForeignKey(
         OrganizationBillingContract,
@@ -357,6 +409,9 @@ class CustomContractInvoice(BaseModel):
         related_name="custom_contract_invoices",
     )
     invoice_number = models.CharField(max_length=64, unique=True)
+    conflicting_invoice_number = models.CharField(
+        max_length=64, null=True, blank=True, default=None
+    )
     po_number = models.CharField(max_length=64, blank=True, default="")
     amount_usd = models.DecimalField(
         max_digits=12,
@@ -378,11 +433,13 @@ class CustomContractInvoice(BaseModel):
         db_index=True,
     )
     stripe_invoice_id = models.CharField(max_length=128, blank=True, default="")
-    mercury_transfer_reference = models.CharField(
+    bank_transfer_reference = models.CharField(
         max_length=128,
         blank=True,
         default="",
-        help_text="Mercury ACH/Wire transfer reference ID or memo once received.",
+        db_column="mercury_transfer_reference",
+        verbose_name="Bank Transfer Reference",
+        help_text="Bank ACH / wire transfer reference ID or memo once received.",
     )
     status = models.CharField(
         max_length=24,
@@ -399,6 +456,12 @@ class CustomContractInvoice(BaseModel):
         related_name="recorded_contract_invoices",
     )
     notes = models.TextField(blank=True, default="")
+    audit_log = models.JSONField(
+        null=True,
+        blank=True,
+        default=None,
+        help_text="Append-only status and payment confirmation audit trail.",
+    )
 
     class Meta:
         verbose_name = "Custom Contract Invoice"
@@ -441,6 +504,14 @@ class CustomContractInvoice(BaseModel):
                 )
         super().save(*args, **kwargs)
 
+    @property
+    def mercury_transfer_reference(self) -> str:
+        return self.bank_transfer_reference
+
+    @mercury_transfer_reference.setter
+    def mercury_transfer_reference(self, value: str) -> None:
+        self.bank_transfer_reference = value
+
     def __str__(self) -> str:
         return f"{self.invoice_number} (${self.amount_usd} · {self.status})"
 
@@ -465,10 +536,21 @@ class ScopedCreditGrant(BaseModel):
         default=list,
         help_text="Canonical product scopes where this grant may be applied.",
     )
+    grant_cadence = models.CharField(
+        max_length=24,
+        choices=ScopedCreditGrantCadenceChoices.choices,
+        default=ScopedCreditGrantCadenceChoices.MONTHLY,
+        db_default=ScopedCreditGrantCadenceChoices.MONTHLY,
+        help_text=(
+            "Refill cadence: monthly, quarterly, semi_annual, annual, or "
+            "one_time (granted once upfront after contract payment confirmation)."
+        ),
+    )
     monthly_amount_usd = models.DecimalField(
         max_digits=12,
         decimal_places=2,
         validators=[MinValueValidator(Decimal("0.00"))],
+        help_text="Grant amount in USD per refill cycle (or upfront total for one_time).",
     )
     remaining_balance_usd = models.DecimalField(
         max_digits=16,

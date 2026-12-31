@@ -23,6 +23,7 @@ from model_hub.services.experiment_submit import ExecutionKeyConflict
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
+from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
 
 
 def _assert_error_envelope(
@@ -401,6 +402,40 @@ def test_trace_runs_and_run_traces_routes_tenancy() -> None:
         resp = owner_client.get(run_traces_url)
     assert resp.status_code == 200
     assert resp.json()["result"]["run_id"] == str(fx.run.id)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("code", "advice"),
+    [
+        # The same read meets the same limit again: only a smaller one helps.
+        ("read_budget_exceeded", "Choose a shorter time window or add a filter"),
+        ("clickhouse_query_failed", "Please retry"),
+    ],
+)
+def test_trace_runs_unfinished_read_says_what_would_help(
+    code: str, advice: str
+) -> None:
+    fx = _make_tenancy_fixture()
+    owner_client = _jwt_client(fx.owner_a1, fx.org_a, fx.ws_a1)
+
+    with patch(
+        "model_hub.services.trace_run_source.read_and_match",
+        side_effect=TraceDetailReadUnavailable(code),
+    ):
+        resp = owner_client.post(
+            f"/model-hub/datasets/{fx.dataset.id}/trace-runs/",
+            data={
+                "dataset_version_id": str(fx.version.id),
+                "project_id": str(fx.project_a1.id),
+                "preview": True,
+            },
+            format="json",
+        )
+
+    assert resp.status_code == 503
+    _assert_error_envelope(resp.json(), expected_code="service_unavailable")
+    assert advice in resp.json()["detail"]
 
 
 @pytest.mark.django_db

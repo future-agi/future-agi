@@ -39,7 +39,14 @@ const TYPES = {
   ".txt": "text/plain; charset=utf-8",
   ".webmanifest": "application/manifest+json",
 };
-export const CSP_REPORT_PATH = "/__omega/csp-report";
+// Routed under CONSOLE_BASE_PATH so reverse proxies forwarding /omega/console/ reach the sink.
+export const CSP_REPORT_PATH = `${CONSOLE_BASE_PATH}/__omega/csp-report`;
+export const LEGACY_CSP_REPORT_PATH = "/__omega/csp-report";
+
+/** True when `urlPath` targets the Console CSP report sink (prefixed or legacy root path). */
+export function isCspReportPath(urlPath) {
+  return urlPath === CSP_REPORT_PATH || urlPath === LEGACY_CSP_REPORT_PATH;
+}
 const MAX_REPORT_BYTES = 16_384;
 
 /** The enforced and the report-only policy for Console documents. */
@@ -166,6 +173,7 @@ function isConsoleStaticPath(urlPath) {
   // ambiguous structure: encoded separators, nested escapes, controls and dot segments.
   if (/%(?:2f|5c)/i.test(urlPath) || /%[0-9a-f]{2}/i.test(decoded))
     return false;
+  if (isCspReportPath(decoded)) return false;
   // No segment starting with "." (dotfiles, dot directories, dot
   // segments) is ever static, so it is neither served nor answered with the document.
   return (

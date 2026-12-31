@@ -6,6 +6,7 @@ Uses the centralized client from tfc.temporal.common.
 """
 
 import asyncio
+from datetime import timedelta
 
 from temporalio.client import WorkflowExecutionStatus
 
@@ -23,6 +24,9 @@ from tfc.temporal.common.client import (
 # =============================================================================
 # Experiment Workflow Helpers
 # =============================================================================
+
+# In a rerun's workflow ID: it waits for the going run and runs nothing yet.
+WAITING_MARK = "after-"
 
 
 def _get_experiment_workflow_id(experiment_id: str) -> str:
@@ -46,6 +50,7 @@ async def start_experiment_workflow_async(
     Returns:
         The workflow ID
     """
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
     from tfc.temporal.experiments.workflows import (
         RunExperimentInput,
         RunExperimentWorkflow,
@@ -53,6 +58,7 @@ async def start_experiment_workflow_async(
 
     workflow_id = _get_experiment_workflow_id(experiment_id)
 
+    await clear_eval_stop_flags_async(experiment_id)
     handle = await start_workflow_async(
         workflow_class=RunExperimentWorkflow,
         workflow_input=RunExperimentInput(
@@ -85,6 +91,7 @@ def start_experiment_workflow(
     Returns:
         The workflow ID
     """
+    from model_hub.services.experiment_utils import clear_eval_stop_flags
     from tfc.temporal.experiments.workflows import (
         RunExperimentInput,
         RunExperimentWorkflow,
@@ -92,6 +99,7 @@ def start_experiment_workflow(
 
     workflow_id = _get_experiment_workflow_id(experiment_id)
 
+    clear_eval_stop_flags(experiment_id)
     handle = start_workflow_sync(
         workflow_class=RunExperimentWorkflow,
         workflow_input=RunExperimentInput(
@@ -245,6 +253,11 @@ async def _start_admitted_v2_workflow_async(
             await asyncio.wait_for(confirm_live(), timeout=15)
         return str(admitted_id)
 
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
+
+    # Every evaluation, not only the selected ones: a selective run also scores
+    # the evaluations that depend on an output it produces again.
+    await clear_eval_stop_flags_async(experiment_id)
     handle = await start_workflow_async(
         workflow_class=RunExperimentV2Workflow,
         workflow_input=RunExperimentInput(
@@ -334,6 +347,10 @@ def start_experiment_v2_workflow(
             )
         )
 
+    from model_hub.services.experiment_utils import clear_eval_stop_flags
+
+    # Every evaluation, as in _start_admitted_v2_workflow_async.
+    clear_eval_stop_flags(experiment_id)
     handle = start_workflow_sync(
         workflow_class=RunExperimentV2Workflow,
         workflow_input=RunExperimentInput(
@@ -564,6 +581,7 @@ async def _admit_subset_workflow_async(
     from temporalio.exceptions import WorkflowAlreadyStartedError
     from temporalio.service import RPCError, RPCStatusCode
 
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
     from tfc.temporal.experiments.workflows import RerunCellsV2Workflow
 
     contexts = workflow_input.native_runs
@@ -602,6 +620,11 @@ async def _admit_subset_workflow_async(
     async def admit():
         if await live_match():
             return workflow_id
+        # Only a new start reaches this line: a retry that finds its live
+        # workflow keeps a Stop pressed after that workflow started.
+        await clear_eval_stop_flags_async(
+            workflow_input.experiment_id, workflow_input.eval_template_ids
+        )
         remote = await get_client()
         try:
             await remote.start_workflow(
@@ -690,8 +713,11 @@ async def start_rerun_cells_v2_workflow_async(
             workflow_input, admission_id or "", task_queue
         )
 
+    from tfc.temporal.experiments.admission import clear_eval_stop_flags_async
+
     workflow_id = f"rerun-experiment-cells-{experiment_id}-{_uuid.uuid4()}"
 
+    await clear_eval_stop_flags_async(experiment_id, workflow_input.eval_template_ids)
     handle = await start_workflow_async(
         workflow_class=RerunCellsV2Workflow,
         workflow_input=workflow_input,
@@ -718,12 +744,13 @@ def start_rerun_cells_v2_workflow(
     admission_id: str | None = None,
     native_runs: dict | None = None,
     row_ids_by_config: dict[str, list[str]] | None = None,
+    rerun_id: str | None = None,
 ) -> str:
     """Start a cell/column-level rerun workflow synchronously.
 
-    Uses a unique workflow ID per invocation to allow concurrent reruns. A
-    native plan instead uses its committed admission ID (see
-    _admit_subset_workflow_async).
+    Uses a unique workflow ID per invocation to allow concurrent reruns, or
+    the caller's own rerun_id (see rerun_was_started). A native plan instead
+    uses its committed admission ID (see _admit_subset_workflow_async).
     """
     if native_runs and not admission_id:
         raise ValueError("Native execution requires a committed admission identity")
@@ -768,8 +795,11 @@ def start_rerun_cells_v2_workflow(
             )
         )
 
-    workflow_id = f"rerun-experiment-cells-{experiment_id}-{_uuid.uuid4()}"
+    from model_hub.services.experiment_utils import clear_eval_stop_flags
 
+    workflow_id = f"rerun-experiment-cells-{experiment_id}-{rerun_id or _uuid.uuid4()}"
+
+    clear_eval_stop_flags(experiment_id, workflow_input.eval_template_ids)
     handle = start_workflow_sync(
         workflow_class=RerunCellsV2Workflow,
         workflow_input=workflow_input,
@@ -780,6 +810,110 @@ def start_rerun_cells_v2_workflow(
     return handle.id
 
 
+def waiting_rerun_workflow_id(experiment_id: str, request_digest: str) -> str:
+    """The ID of the workflow that waits with this request."""
+    return f"rerun-experiment-cells-{experiment_id}-{WAITING_MARK}{request_digest}"
+
+
+def start_wait_then_rerun_workflow(
+    *,
+    experiment_id: str,
+    request: dict,
+    request_digest: str,
+    workspace_id: str | None,
+    user_id: str,
+    could_write: bool,
+    new_metric_ids: list[str],
+    task_queue: str = "tasks_l",
+) -> str:
+    """Start the workflow that starts a rerun when the going run has ended.
+
+    Its ID is a rerun's, so a Stop finds it. The same request sent again while
+    it waits is the same workflow.
+    """
+    from temporalio.common import WorkflowIDConflictPolicy, WorkflowIDReusePolicy
+
+    from tfc.temporal.experiments.types import WaitThenRerunInput
+    from tfc.temporal.experiments.workflows import WaitThenRerunWorkflow
+
+    handle = start_workflow_sync(
+        workflow_class=WaitThenRerunWorkflow,
+        workflow_input=WaitThenRerunInput(
+            experiment_id=experiment_id,
+            request=request,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            could_write=could_write,
+            new_metric_ids=new_metric_ids,
+        ),
+        workflow_id=waiting_rerun_workflow_id(experiment_id, request_digest),
+        task_queue=task_queue,
+        cancel_existing=False,
+        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        execution_timeout=timedelta(days=7),
+    )
+    return handle.id
+
+
+async def _workflow_status_async(workflow_id: str) -> WorkflowExecutionStatus | None:
+    """The workflow's status, None when it does not exist. Raises when the
+    service does not answer."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    client = await get_client()
+    try:
+        description = await client.get_workflow_handle(workflow_id).describe()
+    except RPCError as error:
+        if error.status == RPCStatusCode.NOT_FOUND:
+            return None
+        raise
+    return description.status
+
+
+def experiment_run_is_live(experiment_id: str) -> bool | None:
+    """Whether a workflow runs this experiment now: its main one or a rerun.
+
+    Reruns that only wait for the run do not count. None when it is not known.
+    """
+    known_rerun_ids = _rerun_workflow_ids_on_record(experiment_id)
+    if known_rerun_ids is None:
+        return None
+    prefix = f"rerun-experiment-cells-{experiment_id}-"
+
+    async def look() -> bool:
+        for workflow_id in (
+            _get_experiment_workflow_id(experiment_id),
+            *known_rerun_ids,
+        ):
+            if (
+                await _workflow_status_async(workflow_id)
+                == WorkflowExecutionStatus.RUNNING
+            ):
+                return True
+        client = await get_client()
+        query = f"WorkflowId STARTS_WITH \"{prefix}\" AND ExecutionStatus = 'Running'"
+        async for found in client.list_workflows(query=query):
+            if not found.id.startswith(f"{prefix}{WAITING_MARK}"):
+                return True
+        return False
+
+    try:
+        return _run_async_in_sync_context(look)
+    except Exception:  # noqa: BLE001 - not known: the service did not answer
+        return None
+
+
+def rerun_was_started(experiment_id: str, rerun_id: str) -> bool | None:
+    """Whether the rerun named rerun_id was started. None when not known."""
+    workflow_id = f"rerun-experiment-cells-{experiment_id}-{rerun_id}"
+    try:
+        status = _run_async_in_sync_context(lambda: _workflow_status_async(workflow_id))
+    except Exception:  # noqa: BLE001 - not known: the service did not answer
+        return None
+    return status is not None
+
+
 __all__ = [
     "start_experiment_workflow",
     "start_experiment_workflow_async",
@@ -787,6 +921,10 @@ __all__ = [
     "start_experiment_v2_workflow_async",
     "start_rerun_cells_v2_workflow",
     "start_rerun_cells_v2_workflow_async",
+    "waiting_rerun_workflow_id",
+    "start_wait_then_rerun_workflow",
+    "experiment_run_is_live",
+    "rerun_was_started",
     "get_experiment_workflow_status",
     "get_experiment_workflow_status_async",
     "cancel_experiment_workflow",

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: klio
+version: 1.0.0
+name: Klio
+description: 'Project board for AI coding agents: stories with acceptance criteria, claimed and finished over MCP.'
+vendor:
+  name: Klio
+  domains:
+  - klio.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://klio.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://klio.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

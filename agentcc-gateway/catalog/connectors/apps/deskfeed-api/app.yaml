@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: deskfeed-api
+version: 1.0.0
+name: Agent Desk API (deskfeed.dev)
+description: Crypto market context, BSC alerts & token verdicts for agents. x402 on Base.
+vendor:
+  name: Agent Desk API (deskfeed.dev)
+  domains:
+  - deskfeed.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://deskfeed.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://deskfeed.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -44,6 +44,7 @@ describe("harnessJobToRow", () => {
     ["completed", ENV_STATUS.READY],
     ["failed", ENV_STATUS.FAILED],
     ["canceled", ENV_STATUS.CANCELLED],
+    ["cancelling", ENV_STATUS.CANCELLING],
     ["running", ENV_STATUS.RUNNING],
     ["cleaning_up", ENV_STATUS.FINALIZING],
     ["finalizing", ENV_STATUS.FINALIZING],
@@ -435,6 +436,13 @@ describe("envStatusFor", () => {
   it.each([
     ["cleaning_up", ENV_STATUS.RUNNING, ENV_STATUS.FINALIZING],
     ["finalizing", ENV_STATUS.RUNNING, ENV_STATUS.FINALIZING],
+    ["cancelling", ENV_STATUS.RUNNING, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.BUILDING, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.READING, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.AWAITING_APPROVAL, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.READING_SOURCES, ENV_STATUS.CANCELLING],
+    ["cancelling", ENV_STATUS.FAILED, ENV_STATUS.FAILED],
+    ["cancelling", "completed", ENV_STATUS.READY],
     ["canceled", ENV_STATUS.FAILED, ENV_STATUS.CANCELLED],
     ["running", ENV_STATUS.RUNNING, ENV_STATUS.RUNNING],
     ["failed", ENV_STATUS.FAILED, ENV_STATUS.FAILED],
@@ -631,6 +639,29 @@ describe("harnessEnvToRow cleanup and cancel stages", () => {
     expect(row("cleaning_up", "running").status).toBe(ENV_STATUS.FINALIZING);
   });
 
+  it("shows Cancelling for a cancelling build, matching detail view parity", () => {
+    const cancelling = harnessEnvToRow({
+      id: "env-1",
+      name: "Support Line",
+      agent_type: "voice",
+      stage: "cancelling",
+      status: "running",
+      last_updated: "2020-01-01T00:00:00Z",
+    });
+    expect(cancelling.status).toBe(ENV_STATUS.CANCELLING);
+    expect(cancelling.staleBuild).toBe(false);
+
+    const adaptingCancelling = harnessEnvToRow({
+      id: "env-2",
+      name: "Adapting Line",
+      source_kind: "adaptation_run",
+      agent_type: "chat",
+      stage: "cancelling",
+      status: "building",
+    });
+    expect(adaptingCancelling.status).toBe(ENV_STATUS.CANCELLING);
+  });
+
   it("shows Cancelled for a cancelled build, where the backend reports failed", () => {
     expect(row("canceled", "failed").status).toBe(ENV_STATUS.CANCELLED);
   });
@@ -710,24 +741,115 @@ describe("harnessEnvToRow, design columns", () => {
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
   });
 
-  it("takes the last run's pass rate as its run page reads it, and its number, from the API", () => {
+  it("takes the last run's pass rate as its run page reads it, its number, and its lifecycle state from the API", () => {
     const row = harnessEnvToRow({ ...base, last_run: run() });
-    expect(row.lastRun).toEqual({ rate: 75, ordinal: 4 });
+    expect(row.lastRun).toEqual({
+      rate: 75,
+      ordinal: 4,
+      status: "completed",
+      runState: "finished",
+      lastCompleted: null,
+    });
   });
 
   it("keeps a run without a rate as a run, so it never reads as not run", () => {
     expect(
       harnessEnvToRow({ ...base, last_run: run({ graded_pass_rate: null }) })
         .lastRun,
-    ).toEqual({ rate: null, ordinal: 4 });
+    ).toEqual({
+      rate: null,
+      ordinal: 4,
+      status: "completed",
+      runState: "finished",
+      lastCompleted: null,
+    });
     // An older server sends only the receipt-based rate: shown as no rate, not as the pass rate.
     const older = run();
     delete older.graded_pass_rate;
     expect(harnessEnvToRow({ ...base, last_run: older }).lastRun).toEqual({
       rate: null,
       ordinal: 4,
+      status: "completed",
+      runState: "finished",
+      lastCompleted: null,
     });
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
+  });
+
+  it("preserves stopping, cancelled, running, and timed_out states along with last_completed_run pass rate", () => {
+    const lastCompleted = run({ run_number: 2, graded_pass_rate: 80 });
+
+    const stopping = harnessEnvToRow({
+      ...base,
+      last_run: run({
+        run_number: 3,
+        status: "cancelling",
+        stop: { status: "requested" },
+        graded_pass_rate: null,
+      }),
+      last_completed_run: lastCompleted,
+    });
+    expect(stopping.lastRun).toEqual({
+      rate: null,
+      ordinal: 3,
+      status: "cancelling",
+      runState: "stop_requested",
+      lastCompleted: { rate: 80, ordinal: 2 },
+    });
+
+    const stopped = harnessEnvToRow({
+      ...base,
+      last_run: run({
+        run_number: 3,
+        status: "cancelled",
+        stop: { status: "confirmed" },
+        graded_pass_rate: null,
+      }),
+      last_completed_run: lastCompleted,
+    });
+    expect(stopped.lastRun).toEqual({
+      rate: null,
+      ordinal: 3,
+      status: "cancelled",
+      runState: "stopped",
+      lastCompleted: { rate: 80, ordinal: 2 },
+    });
+
+    const cancelled = harnessEnvToRow({
+      ...base,
+      last_run: run({
+        run_number: 3,
+        status: "cancelled",
+        stop: null,
+        graded_pass_rate: null,
+      }),
+      last_completed_run: null,
+    });
+    expect(cancelled.lastRun).toEqual({
+      rate: null,
+      ordinal: 3,
+      status: "cancelled",
+      runState: "cancelled",
+      lastCompleted: null,
+    });
+
+    const timedOut = harnessEnvToRow({
+      ...base,
+      last_run: run({
+        run_number: 3,
+        status: "failed",
+        status_reason: "timed_out",
+        graded_pass_rate: null,
+      }),
+      last_completed_run: lastCompleted,
+    });
+    expect(timedOut.lastRun).toEqual({
+      rate: null,
+      ordinal: 3,
+      status: "failed",
+      runState: "timed_out",
+      lastCompleted: { rate: 80, ordinal: 2 },
+    });
   });
 });
 

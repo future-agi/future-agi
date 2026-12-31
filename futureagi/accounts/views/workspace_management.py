@@ -21,7 +21,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.deletion import ProtectedError, RestrictedError
-from django.db.models.functions import Coalesce, Greatest
+from django.db.models.functions import Coalesce, Greatest, Lower
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.encoding import force_bytes
@@ -77,6 +77,11 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    is_builder_level,
+    is_builder_role_string,
+)
 from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.invite_grants import InviteGrantRefused
 from accounts.services.member_role_service import (
@@ -94,6 +99,7 @@ from accounts.services.workspace_membership import (
     resolve_org_membership,
 )
 from accounts.utils import (
+    build_invite_accept_link,
     invite_resend_skip_event,
     lock_account_and_membership,
     lock_accounts_memberships_and_seats,
@@ -605,12 +611,25 @@ class WorkspaceInviteAPIView(APIView):
                 # Role is already a workspace-level role
                 workspace_role = role
 
-            if workspace_invite_has_deactivated_account(emails):
-                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
-
             from accounts.services.workspace_membership import workspace_role_and_level
 
             stored_ws_role, stored_ws_level = workspace_role_and_level(workspace_role)
+
+            # Below org Admin, only a workspace role below Workspace Admin may be
+            # given, as on the organization invite and workspace member endpoints.
+            if not has_org_permission and stored_ws_level >= Level.WORKSPACE_ADMIN:
+                return self._gm.forbidden_response(
+                    get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                )
+
+            # The check locks the account rows, so it needs a transaction. It is
+            # a short one: the accounts are locked and read again with the writes.
+            with cooperative_pg_response_writer(), transaction.atomic():
+                has_deactivated_account = workspace_invite_has_deactivated_account(
+                    emails
+                )
+            if has_deactivated_account:
+                return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
             # Preflight every address once (case-insensitively, covering both
             # primary-org and secondary-org memberships) before writing
@@ -741,15 +760,69 @@ class WorkspaceInviteAPIView(APIView):
 
             pending_emails: list[tuple[str, str, dict, list[str]]] = []
 
-            with transaction.atomic():
+            with cooperative_pg_response_writer(), transaction.atomic():
                 # Batch-lock ALL existing target users -> org memberships ->
                 # workspace seats in canonical PK order before iterating so
                 # concurrent multi-user invites cannot deadlock AB-BA.
+                # Invited accounts from other organizations join too: the loop
+                # locks them, and every account row comes before the first
+                # membership row. Accounts are matched on the lowercased
+                # address, as in the check above, since the loop looks them up
+                # by it and two accounts can differ only in letter case.
+                addresses = [email for email, _ in resolved_batch]
+                member_ids = [target.pk for _, target in resolved_batch if target]
+                invited_accounts = (
+                    User.objects.using("default")
+                    .alias(email_lower=Lower("email"))
+                    .filter(Q(email_lower__in=addresses) | Q(pk__in=member_ids))
+                )
+                accounts_to_lock = list(invited_accounts)
+                if stored_ws_level >= Level.WORKSPACE_ADMIN:
+                    # The caller's rows join the same ordered statements, so
+                    # their organization role stays as read below until the
+                    # writes commit.
+                    accounts_to_lock.append(user)
                 locked_org_mems, _locked_seats = lock_accounts_memberships_and_seats(
                     organization,
-                    [target for _, target in resolved_batch if target is not None],
+                    accounts_to_lock,
                     workspace_ids=target_workspace_ids,
                 )
+                # Read the caller's account and organization role again under
+                # those locks and before the first write, so a change made
+                # since the check above is respected.
+                if stored_ws_level >= Level.WORKSPACE_ADMIN:
+                    caller = User.objects.filter(pk=user.pk, is_active=True).first()
+                    current_org_role = (
+                        resolve_org_role(caller, organization) if caller else None
+                    )
+                    if current_org_role not in [
+                        OrganizationRoles.OWNER,
+                        OrganizationRoles.ADMIN,
+                    ]:
+                        return self._gm.forbidden_response(
+                            get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
+                        )
+                # Read every invited account again under the same locks and
+                # before the first write, so one deactivated since the check
+                # above refuses the whole request, whichever organization it
+                # belongs to.
+                for account in invited_accounts.all():
+                    if account.is_deactivated:
+                        logger.info(
+                            "workspace_invite_refused_deactivated_account",
+                            user_id=str(account.pk),
+                        )
+                        return self._gm.bad_request(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
+                if is_builder_role_string(role):
+                    enforce_new_builder_seats(
+                        organization,
+                        [
+                            target.pk if target is not None else None
+                            for _, target in resolved_batch
+                        ],
+                    )
                 for email, target_user in resolved_batch:
                     if target_user is not None:
                         org_mem = locked_org_mems.get(target_user.pk)
@@ -916,7 +989,8 @@ class WorkspaceInviteAPIView(APIView):
                                     {
                                         "org_name": organization.display_name
                                         or organization.name,
-                                        "workspace_name": first_workspace.name,
+                                        "workspace_name": first_workspace.display_name
+                                        or first_workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
                                         "app_url": settings.APP_URL,
@@ -986,6 +1060,9 @@ class WorkspaceInviteAPIView(APIView):
 
             return self._gm.success_response(response_data)
 
+        except FeatureUnavailable:
+            # Plan / contract limit refusal: surface the 402 with its upgrade CTA.
+            raise
         except Exception as e:
             logger.exception(f"Error in inviting users to workspace: {str(e)}")
             return self._gm.bad_request("Error in inviting users to workspace")
@@ -1508,6 +1585,8 @@ class UserRoleUpdateAPIView(APIView):
                         )
                     raise
 
+        except FeatureUnavailable:
+            raise
         except Exception as e:
             traceback.print_exc()
             logger.exception(f"Error in updating user role: {str(e)}")
@@ -1642,6 +1721,9 @@ class UserRoleUpdateAPIView(APIView):
                     target_user, organization
                 ):
                     return self._gm.bad_request("Cannot demote the last owner")
+
+                if is_builder_level(new_level) or is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
 
                 if target_user.organization_id == organization.pk:
                     target_user.organization_role = new_role
@@ -1837,15 +1919,22 @@ class UserRoleUpdateAPIView(APIView):
                     existing_membership is not None
                     and not existing_membership.deleted
                     and existing_membership.is_active
+                    and existing_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+                    and new_role != OrganizationRoles.WORKSPACE_ADMIN
+                    and not has_org_permission
                 ):
-                    if (
-                        existing_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
-                        and new_role != OrganizationRoles.WORKSPACE_ADMIN
-                        and not has_org_permission
-                    ):
-                        return self._gm.forbidden_response(
-                            "Only organization owners/admins can change workspace admin roles"
-                        )
+                    return self._gm.forbidden_response(
+                        "Only organization owners/admins can change workspace admin roles"
+                    )
+
+                if is_builder_level(workspace_level):
+                    enforce_new_builder_seats(organization, [target_user.pk])
+
+                if (
+                    existing_membership is not None
+                    and not existing_membership.deleted
+                    and existing_membership.is_active
+                ):
                     existing_membership.role = new_role
                     existing_membership.level = workspace_level
                     existing_membership.save()
@@ -2008,7 +2097,9 @@ class ResendInviteAPIView(APIView):
 
             # Rotate the password under the user-first no-key row lock used by
             # sign-in token issuance, retiring any prior challenges and tokens
-            # inside the same transaction.
+            # inside the same transaction. Only the account's home organization
+            # does: the password also stands behind that one's earlier links,
+            # and another organization renews nothing but its own invitation.
             from accounts.services.two_factor_challenge import invalidate_challenges
             from sockets.membership import revalidate_user_sockets
 
@@ -2035,57 +2126,69 @@ class ResendInviteAPIView(APIView):
                     or not has_org_link
                 ):
                     return self._sent_response(target_user_id, current_workspace)
-                invalidate_challenges(locked_user)
-                locked_user.set_unusable_password()
-                locked_user.save(update_fields=["password"])
-
-                refresh_ids = list(
-                    AuthToken.objects.filter(
-                        user=locked_user,
-                        is_active=True,
-                        auth_type=AuthTokenType.REFRESH.value,
-                    ).values_list("id", flat=True)
-                )
-                AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
-
-                access_ids = list(
-                    AuthToken.objects.filter(
-                        user=locked_user,
-                        is_active=True,
-                        auth_type=AuthTokenType.ACCESS.value,
-                    ).values_list("id", flat=True)
-                )
-                AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
-                revalidate_user_sockets(locked_user.pk)
                 target_user = locked_user
+                is_home = locked_user.organization_id == organization.pk
+                if is_home:
+                    invalidate_challenges(locked_user)
+                    locked_user.set_unusable_password()
+                    locked_user.save(update_fields=["password"])
 
-            cache_after_commit(
-                "invite_resend",
-                partial(invalidate_challenges, target_user),
-                *(partial(cache.delete, f"refresh_token_{pk}") for pk in refresh_ids),
-                *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
-            )
+                    refresh_ids = list(
+                        AuthToken.objects.filter(
+                            user=locked_user,
+                            is_active=True,
+                            auth_type=AuthTokenType.REFRESH.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=refresh_ids).update(is_active=False)
+
+                    access_ids = list(
+                        AuthToken.objects.filter(
+                            user=locked_user,
+                            is_active=True,
+                            auth_type=AuthTokenType.ACCESS.value,
+                        ).values_list("id", flat=True)
+                    )
+                    AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
+                    revalidate_user_sockets(locked_user.pk)
+
+            if is_home:
+                cache_after_commit(
+                    "invite_resend",
+                    partial(invalidate_challenges, target_user),
+                    *(
+                        partial(cache.delete, f"refresh_token_{pk}")
+                        for pk in refresh_ids
+                    ),
+                    *(partial(cache.delete, f"access_token_{pk}") for pk in access_ids),
+                )
 
             # Send invitation email with workspace context
             try:
-                # Generate token and uid for invitation link
-                token = invite_token_generator.make_token(target_user)
-                uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
+                from tfc.ee_gating import is_oss
+
+                invite_link = build_invite_accept_link(
+                    target_user, offer=pending_invite, mailbox_only=not is_oss()
+                )
+                uidb64, token = invite_link.rsplit("/", 2)[1:]
 
                 email_context = {
                     "email": target_user.email,
                     "org_name": organization.display_name or organization.name,
                     "app_url": settings.APP_URL,
                     "ssl": ssl,
-                    "uid": str(uidb64),
+                    "uid": uidb64,
                     "token": token,
                 }
 
                 # Add workspace information if available
                 if current_workspace:
-                    email_context["workspace_name"] = current_workspace.name
+                    shown_name = (
+                        current_workspace.display_name or current_workspace.name
+                    )
+                    email_context["workspace_name"] = shown_name
                     email_context["subject"] = (
-                        f"You are invited to join {organization.display_name or organization.name} - {current_workspace.name} - Future AGI"
+                        f"You are invited to join {organization.display_name or organization.name} - {shown_name} - Future AGI"
                     )
                 else:
                     email_context["subject"] = (
@@ -2185,7 +2288,9 @@ def _org_delete_refusal_response(gm, refusal):
     return gm.bad_request(message)
 
 
-def _retire_user_gateway_keys_in_atomic(target) -> None:
+def _retire_user_gateway_keys_in_atomic(
+    target, *, report_organization=None, actor=None
+) -> None:
     """Lock and mark REVOKED every active AgentccAPIKey (and any live
     deployment grants tied to those keys) belonging to ``target`` across all
     organizations before account deletion, scheduling gateway revocations on
@@ -2194,7 +2299,12 @@ def _retire_user_gateway_keys_in_atomic(target) -> None:
         revoke_member_gateway_keys_in_atomic,
     )
 
-    revoke_member_gateway_keys_in_atomic(None, target.pk)
+    kwargs = {"revoke_ordinary": True}
+    if report_organization is not None:
+        kwargs["report_organization"] = report_organization
+    if actor is not None:
+        kwargs["actor"] = actor
+    revoke_member_gateway_keys_in_atomic(None, target.pk, **kwargs)
 
 
 def _publish_key_revocations_on_commit(target) -> None:
@@ -2339,7 +2449,7 @@ class DeleteUserAPIView(APIView):
 
                     return self._gm.success_response(
                         {
-                            "message": f"User removed from workspace '{current_workspace.name}' successfully",
+                            "message": f"User removed from workspace '{current_workspace.display_name or current_workspace.name}' successfully",
                             "user_id": str(target_user_id),
                             "workspace": current_workspace.name,
                             "level": "workspace",
@@ -2378,7 +2488,11 @@ class DeleteUserAPIView(APIView):
                         )
 
                     _publish_key_revocations_on_commit(target_user)
-                    _retire_user_gateway_keys_in_atomic(target_user)
+                    _retire_user_gateway_keys_in_atomic(
+                        target_user,
+                        report_organization=organization,
+                        actor=request.user,
+                    )
 
                     # Delete user
                     target_user.delete()
@@ -2527,6 +2641,8 @@ class DeactivateUserAPIView(APIView):
                     revoke_member_gateway_keys_in_atomic(
                         organization if has_other_orgs else None,
                         target_user.id,
+                        report_organization=organization,
+                        actor=request.user,
                     )
                     if not has_other_orgs:
                         # Recorded as this organization's, so only it can
@@ -2941,16 +3057,25 @@ class ManageTeamView(APIView):
                 workspace_description = workspace_data.get("description", "")
 
                 if workspace_name:
-                    # Check if workspace already exists
-                    try:
-                        workspace = Workspace.objects.get(
-                            name=workspace_name, organization=organization
-                        )
-                        # Update existing workspace
-                        workspace.display_name = workspace_display_name
-                        workspace.description = workspace_description
+                    # Check if workspace already exists, by the name it was
+                    # created with or else by the one a rename gave it, which
+                    # is the one people see.
+                    rows = Workspace.objects.filter(organization=organization)
+                    workspace = (
+                        rows.filter(name=workspace_name).first()
+                        or rows.filter(is_active=True, display_name=workspace_name)
+                        .order_by("created_at")
+                        .first()
+                    )
+                    if workspace:
+                        # Update existing workspace. Looking it up by its old
+                        # name does not take back a rename.
+                        if workspace_data.get("display_name"):
+                            workspace.display_name = workspace_display_name
+                        if "description" in workspace_data:
+                            workspace.description = workspace_description
                         workspace.save()
-                    except Workspace.DoesNotExist:
+                    else:
                         with transaction.atomic():
                             # Refuse past the plan / contract workspace
                             # limit (Cloud only); holds the org row lock.
@@ -3120,6 +3245,17 @@ class ManageTeamView(APIView):
                 seen_emails.add(member_data["email"])
                 eligible_members.append((index, member_data, org_role, workspace_role))
 
+            # Refuse the whole batch before metering, accounts and emails, so
+            # the owner hears about the limit instead of the invited people.
+            enforce_new_builder_seats(
+                organization,
+                [
+                    None
+                    for _, _, _, workspace_role in eligible_members
+                    if is_builder_role_string(workspace_role)
+                ],
+            )
+
             if eligible_members:
                 org_user_ids = OrganizationMembership.no_workspace_objects.filter(
                     organization=organization, is_active=True
@@ -3175,6 +3311,10 @@ class ManageTeamView(APIView):
                     # Keep the member, membership and accept-invite record
                     # together. Email failure must not roll back these records.
                     with transaction.atomic():
+                        # Checked again under the organization lock: another
+                        # request may have taken the seat since the batch check.
+                        if is_builder_role_string(workspace_role):
+                            enforce_new_builder_seats(organization, [None])
                         new_member = User.objects.create(
                             email=member_data["email"],
                             name=member_data["name"],
@@ -3215,7 +3355,8 @@ class ManageTeamView(APIView):
                                 "email": member_data["email"],
                                 "uid": str(uidb64),
                                 "token": token,
-                                "workspace_name": workspace.name,
+                                "workspace_name": workspace.display_name
+                                or workspace.name,
                                 "app_url": settings.APP_URL,
                                 "ssl": ssl,
                             },
@@ -3234,6 +3375,14 @@ class ManageTeamView(APIView):
                         )
                     created_members.append(member_response)
 
+                except FeatureUnavailable as refusal:
+                    errors.append(
+                        {
+                            "index": index,
+                            "email": member_data["email"],
+                            "error": str(refusal.detail),
+                        }
+                    )
                 except IntegrityError:
                     errors.append(
                         {
@@ -3421,7 +3570,7 @@ class ManageTeamView(APIView):
                     )
                     if workspace_membership is None:
                         return self._gm.bad_request(
-                            f"Member is not part of workspace '{workspace.name}'"
+                            f"Member is not part of workspace '{workspace.display_name or workspace.name}'"
                         )
                     target_rank = _effective_org_rank_level(member, organization)
                     if target_rank < Level.ADMIN and len(active_rows) <= 1:
@@ -3441,7 +3590,7 @@ class ManageTeamView(APIView):
                     )
                 return self._gm.success_response(
                     {
-                        "message": f"Member removed from workspace '{workspace.name}' successfully.",
+                        "message": f"Member removed from workspace '{workspace.display_name or workspace.name}' successfully.",
                         "removed_from": "workspace_only",
                     }
                 )
@@ -3476,7 +3625,11 @@ class ManageTeamView(APIView):
                         revoke_user_sessions_in_atomic(member.id)
                         transaction.on_commit(lambda: clear_user_redis_cache(member.id))
                         _publish_key_revocations_on_commit(member)
-                        _retire_user_gateway_keys_in_atomic(member)
+                        _retire_user_gateway_keys_in_atomic(
+                            member,
+                            report_organization=organization,
+                            actor=request.user,
+                        )
                         member.delete()
                 except (ProtectedError, RestrictedError):
                     return self._gm.bad_request(
@@ -3532,7 +3685,7 @@ class ManageTeamView(APIView):
                     )
                     if workspace_membership is None:
                         return self._gm.bad_request(
-                            f"Invited member is not part of workspace '{workspace.name}'"
+                            f"Invited member is not part of workspace '{workspace.display_name or workspace.name}'"
                         )
                     if (
                         locked_membership.level_or_legacy < Level.ADMIN
@@ -3554,7 +3707,7 @@ class ManageTeamView(APIView):
                     )
                 return self._gm.success_response(
                     {
-                        "message": f"Invited member removed from workspace '{workspace.name}' successfully.",
+                        "message": f"Invited member removed from workspace '{workspace.display_name or workspace.name}' successfully.",
                         "removed_from": "workspace_only",
                     }
                 )
@@ -3621,7 +3774,9 @@ class ManageTeamView(APIView):
                                 transaction.on_commit(
                                     partial(publish_key_revocation, api_key, secret_key)
                                 )
-                        revoke_member_gateway_keys_in_atomic(organization, member.id)
+                        revoke_member_gateway_keys_in_atomic(
+                            organization, member.id, actor=request.user
+                        )
                         revoke_member_mcp_oauth_grants(
                             member.id, organization_id=organization.id
                         )

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: invoicehub
+version: 1.0.0
+name: Invoicehub
+description: Validate, generate & convert EU e-invoices (UBL, CII, XRechnung, Factur-X) — EN 16931 pre-validated.
+vendor:
+  name: Invoicehub
+  domains:
+  - invoicehub.dev
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://invoicehub.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://invoicehub.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

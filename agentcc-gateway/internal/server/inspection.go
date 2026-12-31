@@ -52,19 +52,21 @@ func prepareInspectionContract(ctx context.Context, rc *models.RequestContext, c
 	if rc.Inspection == nil {
 		rc.Inspection = models.NewInspectionState(contract)
 	}
-	if rc.GuardrailInputUnsupported != "" {
-		return
-	}
-	request := rc.Request
-	if rc.GuardrailRequest != nil {
-		request = rc.GuardrailRequest
-	}
-	if rc.SelectedGuardrailRequest != nil {
-		request = rc.SelectedGuardrailRequest
-	}
-	if completeTextRequest(request) {
-		rc.Inspection.Complete(models.InspectionInput, request)
-	}
+	rc.AfterSelectedGuardrailRequest(func() {
+		if rc.GuardrailInputUnsupported != "" {
+			return
+		}
+		request := rc.Request
+		if rc.GuardrailRequest != nil {
+			request = rc.GuardrailRequest
+		}
+		if rc.SelectedGuardrailRequest() != nil {
+			request = rc.SelectedGuardrailRequest()
+		}
+		if completeTextRequest(request) {
+			rc.Inspection.Complete(models.InspectionInput, request)
+		}
+	})
 }
 
 // completeOutputInspection records a complete output payload receipt on

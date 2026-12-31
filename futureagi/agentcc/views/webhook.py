@@ -1,8 +1,4 @@
-import hmac
-import os
-
 import structlog
-from django.conf import settings
 from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 
@@ -11,24 +7,14 @@ from agentcc.serializers.contracts import (
     WebhookIngestResponseSerializer,
     WebhookLogsRequestSerializer,
 )
+from agentcc.services.gateway_webhook_secret import UNSET, webhook_secret_refusal
 from agentcc.services.log_ingestion import ingest_request_logs
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
 
-_UNSET = object()
-AGENTCC_WEBHOOK_SECRET: object = _UNSET
-
-
-def _get_webhook_secret() -> str:
-    """Resolve the webhook shared secret at request time."""
-    if AGENTCC_WEBHOOK_SECRET is not _UNSET:
-        return str(AGENTCC_WEBHOOK_SECRET or "")
-    configured = getattr(settings, "AGENTCC_WEBHOOK_SECRET", None)
-    if configured is not None:
-        return str(configured)
-    return os.environ.get("AGENTCC_WEBHOOK_SECRET", "")
+AGENTCC_WEBHOOK_SECRET: object = UNSET
 
 
 class GatewayWebhookView(APIView):
@@ -41,18 +27,16 @@ class GatewayWebhookView(APIView):
         responses={
             200: WebhookIngestResponseSerializer,
             400: AgentccErrorResponseSerializer,
+            401: AgentccErrorResponseSerializer,
             500: AgentccErrorResponseSerializer,
+            503: AgentccErrorResponseSerializer,
         },
         reject_unknown_fields=True,
     )
     def post(self, request):
-        expected_secret = _get_webhook_secret()
-        provided = request.headers.get("X-Webhook-Secret", "")
-        # Compared as bytes: compare_digest refuses non-ASCII str input.
-        if not expected_secret or not hmac.compare_digest(
-            provided.encode(), expected_secret.encode()
-        ):
-            return self._gm.bad_request("Invalid webhook secret")
+        refusal = webhook_secret_refusal(request, AGENTCC_WEBHOOK_SECRET)
+        if refusal is not None:
+            return refusal
 
         logs = request.validated_data.get("logs", [])
         if not logs:

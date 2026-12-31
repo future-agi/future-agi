@@ -21,6 +21,7 @@ from omega_rollout import products as p
 from omega_rollout import readiness, service
 from omega_rollout.tests.conftest import admit, client_for
 from tfc.capabilities import service as capability_service
+from tfc.capabilities import testing as capability_testing
 from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
 
 CAPABILITIES = "/api/capabilities/"
@@ -33,12 +34,13 @@ HOSTED = {
 
 @contextmanager
 def located(location):
-    """Run as hosted Future AGI (CLOUD) or a self-hosted install, then restore the test default."""
+    """Run as hosted Future AGI (CLOUD) or a self-hosted install, then restore the prior state."""
     flavor = (
         DeploymentFlavor.CLOUD
         if location == DeploymentLocation.CLOUD
         else DeploymentFlavor.OSS
     )
+    before = capability_testing._capability_bindings()
     capability_service.configure(flavor=flavor, location=location)
     try:
         # No plan row objects: on cloud only the switch may take a product away here.
@@ -48,9 +50,8 @@ def located(location):
         ):
             yield
     finally:
-        capability_service.configure(
-            flavor=DeploymentFlavor.OSS, location=DeploymentLocation.SELF_HOSTED
-        )
+        for name, previous in before.items():
+            setattr(capability_service, name, previous)
 
 
 def release(settings, *parts):

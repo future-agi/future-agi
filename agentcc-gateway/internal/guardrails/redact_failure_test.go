@@ -35,8 +35,8 @@ func (g failingRedactor) Check(ctx context.Context, _ *CheckInput) *CheckResult 
 
 var redactFailures = []string{"timeout", "error", "panic"}
 
-// A failed check whose action is redact follows fail_open, as block does.
-func TestFailedRedactFollowsFailOpen(t *testing.T) {
+// A failed check whose action is redact refuses the request, regardless of fail_open.
+func TestFailedRedactIgnoresFailOpen(t *testing.T) {
 	const text = `"SENSITIVE"`
 	for _, failure := range redactFailures {
 		for _, failOpen := range []bool{false, true} {
@@ -64,7 +64,7 @@ func TestFailedRedactFollowsFailOpen(t *testing.T) {
 					rc.Request.Messages = []models.Message{{Role: "user", Content: json.RawMessage(text)}}
 					completeKeyTestContext(rc)
 					res := p.ProcessRequest(context.Background(), rc)
-					if refused := res.Error != nil; refused != (tc.refuses && !failOpen) {
+					if refused := res.Error != nil; refused != tc.refuses {
 						t.Fatalf("refused = %v: %+v", refused, res.Error)
 					}
 					if res.Error != nil && (res.Error.Status != 503 || res.Error.Code != "guardrail_unavailable") {
@@ -100,7 +100,7 @@ func TestFailedRedactOfAGatewayRuleGoesByTheEffectiveAction(t *testing.T) {
 			refuses            bool
 		}{
 			{name: "redact", action: "redact", refuses: true},
-			{name: "fail_open", action: "redact", failOpen: true},
+			{name: "fail_open", action: "redact", failOpen: true, refuses: true},
 			{name: "the key's policy says log", action: "redact", key: override("log")},
 			{name: "the key's policy says redact", action: "log", key: override("redact"), refuses: true},
 			{name: "the request says log-only", action: "redact", request: policy.RequestPolicyLogOnly},
@@ -154,11 +154,13 @@ func TestRedactByACheckThatCannotRunFollowsFailOpen(t *testing.T) {
 }
 
 // secretRedactor rewrites "secret" by its own remediation, or when its action
-// is redact. Its run number failRun fails.
+// is redact. Its run number failRun fails, by its own configuration when
+// misconfigured is set.
 type secretRedactor struct {
-	own     bool
-	failRun int32
-	runs    *atomic.Int32
+	own           bool
+	failRun       int32
+	misconfigured bool
+	runs          *atomic.Int32
 }
 
 func (g secretRedactor) Name() string       { return "secret-detection" }
@@ -166,6 +168,9 @@ func (g secretRedactor) Stage() Stage       { return StagePre }
 func (g secretRedactor) MutatesInput() bool { return g.own }
 func (g secretRedactor) Check(_ context.Context, in *CheckInput) *CheckResult {
 	if g.runs.Add(1) == g.failRun {
+		if g.misconfigured {
+			return ConfigurationFailure("synthetic")
+		}
 		return &CheckResult{Err: errors.New("synthetic")}
 	}
 	found := false
@@ -199,6 +204,7 @@ func TestKeyPolicyRedactOfAPassedThroughBody(t *testing.T) {
 		threshold        float64
 		failRun          int32
 		failOpen         bool
+		misconfigured    bool
 		sent, code, want string // the body sent, or the refusal; the outcome recorded
 	}{
 		{name: "redact", action: "redact", sent: `"my ***"`, want: "redacted"},
@@ -207,18 +213,22 @@ func TestKeyPolicyRedactOfAPassedThroughBody(t *testing.T) {
 		{name: "remediation of its own", action: "log", own: true, sent: `"my ***"`, want: "redacted"},
 		{name: "log", action: "log", sent: `"my secret"`, want: "logged"},
 		{name: "fails on the projection", action: "redact", failRun: 1, code: "guardrail_unavailable", want: "blocked"},
-		{name: "fails on the projection, fail_open", action: "redact", failRun: 1, failOpen: true, sent: `"my secret"`, want: "logged"},
+		{name: "fails on the projection, fail_open", action: "redact", failRun: 1, failOpen: true, code: "guardrail_unavailable", want: "blocked"},
 		{name: "fails on the body", action: "redact", failRun: 2, code: "guardrail_unavailable", want: "blocked"},
-		{name: "fails on the body, fail_open", action: "redact", failRun: 2, failOpen: true, sent: `"my secret"`, want: "logged"},
+		{name: "fails on the body, fail_open", action: "redact", failRun: 2, failOpen: true, code: "guardrail_unavailable", want: "blocked"},
 		{name: "fails to confirm", action: "redact", failRun: 3, code: "guardrail_unavailable", want: "blocked"},
-		{name: "fails to confirm, fail_open", action: "redact", failRun: 3, failOpen: true, sent: `"my ***"`, want: "redacted"},
+		{name: "fails to confirm, fail_open", action: "redact", failRun: 3, failOpen: true, code: "guardrail_unavailable", want: "blocked"},
+		{name: "misconfigured on the projection", action: "redact", failRun: 1, misconfigured: true, code: "guardrail_misconfigured", want: "blocked"},
+		{name: "misconfigured on the projection, fail_open", action: "redact", failRun: 1, misconfigured: true, failOpen: true, code: "guardrail_misconfigured", want: "blocked"},
+		{name: "misconfigured when it confirms", action: "redact", failRun: 3, misconfigured: true, code: "guardrail_misconfigured", want: "blocked"},
+		{name: "misconfigured when it confirms, fail_open", action: "redact", failRun: 3, misconfigured: true, failOpen: true, code: "guardrail_misconfigured", want: "blocked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"}, Checks: map[string]*tenant.GuardrailCheck{
 				"secret-detection": {Enabled: true, Action: tc.action, ConfidenceThreshold: tc.threshold}}}
 			var runs atomic.Int32
 			p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &tc.failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}},
-				map[string]Guardrail{"secret-detection": secretRedactor{own: tc.own, failRun: tc.failRun, runs: &runs}})
+				map[string]Guardrail{"secret-detection": secretRedactor{own: tc.own, failRun: tc.failRun, misconfigured: tc.misconfigured, runs: &runs}})
 			wire := &kpWireBody{}
 			rc := kpWireContext("my secret", &wire.kpWire)
 			rc.PassThrough = wire
@@ -243,24 +253,21 @@ func TestKeyPolicyRedactOfAPassedThroughBody(t *testing.T) {
 			if len(rc.GuardrailResults) != 1 || rc.GuardrailResults[0].Outcome != tc.want {
 				t.Fatalf("record %+v, want the outcome %q", rc.GuardrailResults, tc.want)
 			}
-			if noted := strings.Contains(rc.GuardrailResults[0].Message, "confirm the rewrite failed"); noted != (tc.failRun == 3 && tc.failOpen) {
-				t.Errorf("record %+v: it names a failed confirmation = %v", rc.GuardrailResults, noted)
-			}
 		})
 	}
 }
 
-// A redact check that failed and was let go on keeps no other check of the
-// policy from writing its rewrite.
+// A check that rewrites by its own remediation, failed, and was let go on
+// under fail_open keeps no other check of the policy from writing its rewrite.
 func TestKeyPolicyRedactBesideAFailedOne(t *testing.T) {
 	for _, mode := range []string{"sequential", "parallel"} {
 		for failRun := int32(1); failRun <= 2; failRun++ {
 			t.Run(fmt.Sprintf("%s, run %d fails", mode, failRun), func(t *testing.T) {
 				failOpen, check := true, &tenant.GuardrailCheck{Enabled: true, Action: "redact"}
 				policy := &tenant.KeyGuardrailPolicy{ID: "p", Name: "P", Mode: "enforce", KeyIDs: []string{"key-a"},
-					Checks: map[string]*tenant.GuardrailCheck{"a-a-reads": {Enabled: true, Action: "log"}, "a-fails": check, "secret-detection": check}}
+					Checks: map[string]*tenant.GuardrailCheck{"a-a-reads": {Enabled: true, Action: "log"}, "a-fails": {Enabled: true, Action: "log"}, "secret-detection": check}}
 				p := keyTestPlugin(&tenant.GuardrailConfig{FailOpen: &failOpen, PipelineMode: mode, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}},
-					map[string]Guardrail{"a-a-reads": secretRedactor{runs: &atomic.Int32{}}, "a-fails": secretRedactor{failRun: failRun, runs: &atomic.Int32{}}, "secret-detection": secretRedactor{runs: &atomic.Int32{}}})
+					map[string]Guardrail{"a-a-reads": secretRedactor{runs: &atomic.Int32{}}, "a-fails": secretRedactor{own: true, failRun: failRun, runs: &atomic.Int32{}}, "secret-detection": secretRedactor{runs: &atomic.Int32{}}})
 				wire := &kpWireBody{}
 				rc := kpWireContext("my secret", &wire.kpWire)
 				rc.PassThrough = wire

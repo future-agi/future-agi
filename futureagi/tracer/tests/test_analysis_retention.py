@@ -1,9 +1,10 @@
 """Source-retention cleanup uses real PG rows; only external edges are faked."""
 
 import json
+import sys
 import uuid
 from datetime import timedelta
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -480,12 +481,14 @@ def test_a_delete_finished_later_takes_what_was_written_from_a_reader_that_is_go
     assert finish(reader.created_at, whole=True) == 0
 
 
-def test_the_count_is_what_the_job_then_takes(observe_project, cutoff):
+def test_the_count_is_what_the_job_then_takes(observe_project, cutoff, monkeypatch):
     """One selection for both, so the number that is read before the deletion is
     turned on is the number that goes."""
     from tracer.models.topics import TopicReviewItem
     from tracer.models.why import WhyExplanation
     from tracer.tests.test_topics_org_admin_1_retention import _fact, _live_config
+
+    monkeypatch.setattr(retention, "_plan_windows_enforced", lambda: True)
 
     old, young = cutoff - timedelta(days=3), cutoff + timedelta(days=3)
     _, origin, _ = report(observe_project, old)
@@ -762,8 +765,9 @@ def test_ch_only_session_delete_retires_copies_without_a_pg_source(
 
 
 @pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("traces_expire", [True, False])
 def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
-    observe_project, monkeypatch, settings, cutoff
+    observe_project, monkeypatch, cutoff, settings, traces_expire
 ):
     # The Cloud scheduler lives in the private ee/cloud tree, which fork CI
     # does not check out; this test runs wherever that tree exists.
@@ -772,13 +776,20 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
         reason="the Cloud retention scheduler ships in the private ee/cloud tree",
     )
 
+    settings.RETENTION_SOFT_DELETE_TRACES_AND_EVAL_LOGS = traces_expire
     _, run, _ = report(observe_project, cutoff - timedelta(days=1))
+    task, _, _ = instant(observe_project, timezone.now())
+    old_task = None
+    if not traces_expire:
+        old_task, _, _ = instant(observe_project, cutoff - timedelta(days=1))
     monkeypatch.setattr(
         cloud_retention.Entitlements,
         "get_retention_days",
         lambda org, kind, **kwargs: 30 if kind == "traces" else -1,
     )
     monkeypatch.setattr(cloud_retention, "_get_model", lambda path: None)
+    # Elsewhere the days of a plan that nobody chose delete nothing.
+    monkeypatch.setattr("tfc.retention_switch.runs_cloud", lambda: True)
     from tfc.temporal.schedules.retention import soft_delete_expired_data_activity
 
     # A report stays until a person has turned the deletion on.
@@ -794,9 +805,76 @@ def test_cloud_scheduler_uses_trace_entitlement_not_report_creation_time(
     settings.RETENTION_DELETES_DATA = True
     # Exercise the live compatibility alias and activity's numeric aggregation.
     result = soft_delete_expired_data_activity()
+    task.refresh_from_db()
+    assert task.deleted is False
+    if not traces_expire:
+        # The job leaves traces in place, and Billing says so: what was made
+        # from them stays too, with its content.
+        assert sum(sum(counts.values()) for counts in result.values()) == 0
+        old_task.refresh_from_db()
+        run.refresh_from_db()
+        assert old_task.deleted is False
+        assert run.deleted is False
+        assert run.result == {"summary": {"quote": "private source text"}}
+        return
     assert result[str(observe_project.organization_id)]["analysis_insight_runs"] == 1
     assert sum(sum(counts.values()) for counts in result.values()) == 1
     expired(run)
+
+
+def _cloud_job_leaves(monkeypatch, *data_types):
+    """The Cloud retention job, which this checkout may not hold, with the data
+    types whose window it applies to nothing."""
+    names = ("ee.cloud", "ee.cloud.tasks", "ee.cloud.tasks.retention")
+    for name in names:
+        module = ModuleType(name)
+        module.__path__ = []
+        monkeypatch.setitem(sys.modules, name, module)
+    sys.modules[names[-1]].unenforced_data_types = lambda: frozenset(data_types)
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_run_over_old_traces_lasts_where_the_traces_do(
+    observe_project, monkeypatch, cutoff, kept
+):
+    from tfc.capabilities import service
+    from tfc.licensing.types import DeploymentLocation
+    from tracer.services.instant_eval_rows import write_rows
+
+    monkeypatch.setattr(
+        service, "get_deployment_location", lambda: DeploymentLocation.CLOUD
+    )
+    _cloud_job_leaves(monkeypatch, *(["traces"] if kept else []))
+    monkeypatch.setattr(
+        "ee.usage.services.entitlements.Entitlements.get_retention_days",
+        lambda *_a, **_kw: 30,
+    )
+    task, _, _ = instant(observe_project, timezone.now(), unit="traces")
+    old = cutoff - timedelta(days=1)
+    facets = {
+        "old": {
+            "time": old,
+            "source_created_at": old,
+            "end_user_id": None,
+            "user_label": "",
+            "model": "",
+            "turns": 1,
+            "duration_ms": 5,
+            "error": False,
+            "excerpt": "what the user asked",
+        }
+    }
+
+    write_rows(task.id, "traces", [("old", 1)], facets)
+
+    assert EvalTask._base_manager.get(pk=task.id).deleted is not kept
+    stored = InstantEvalRow.objects.filter(task=task, row_id="old")
+    assert stored.exists() is kept
+    if kept:
+        retention.require_retained_source(observe_project.organization_id, old)
+    else:
+        with pytest.raises(retention.AnalysisSourceExpired):
+            retention.require_retained_source(observe_project.organization_id, old)
 
 
 def test_policy_boundary_preserves_self_hosted_and_fails_closed_on_cloud_error(
@@ -805,6 +883,8 @@ def test_policy_boundary_preserves_self_hosted_and_fails_closed_on_cloud_error(
     from tfc.capabilities import service
     from tfc.ee_gates import trace_retention_cutoff
     from tfc.licensing.types import DeploymentLocation
+
+    _cloud_job_leaves(monkeypatch, "eval_results")
 
     monkeypatch.setattr(
         service, "get_deployment_location", lambda: DeploymentLocation.SELF_HOSTED
@@ -1510,6 +1590,167 @@ def test_a_deleted_session_retires_every_explanation_holding_an_example_pair(
     assert list(live.values_list("pk", flat=True)) == [unpaired.pk]
 
 
+def test_a_deleted_session_selectively_retires_recorded_pairs_and_legacy_fallback(
+    observe_project,
+):
+    from tracer.models.trace_session import TraceSession
+    from tracer.models.why import WhyExplanation
+
+    deleted_session = TraceSession.objects.create(project=observe_project)
+    TraceSession._base_manager.filter(pk=deleted_session.pk).update(deleted=True)
+    matching = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    other = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    legacy = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    for row, session_id in (
+        (matching, str(deleted_session.id)),
+        (other, str(uuid.uuid4())),
+    ):
+        result = row.result
+        result["behaviour"]["summary"]["example_pair"]["before"]["session_ids"] = [
+            session_id
+        ]
+        result["behaviour"]["summary"]["example_pair"]["after"]["session_ids"] = [
+            session_id
+        ]
+        WhyExplanation._base_manager.filter(pk=row.pk).update(result=result)
+
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[deleted_session.id]
+    )
+    assert result["why_explanations"] == 2
+    assert WhyExplanation._base_manager.get(pk=matching.pk).deleted
+    assert not WhyExplanation._base_manager.get(pk=other.pk).deleted
+    assert WhyExplanation._base_manager.get(pk=legacy.pk).deleted
+
+
+def recorded(project, *, before=None, after=None):
+    """An explanation whose example pair records the session ids given for
+    each side; a side without any is as an older pair keeps it."""
+    from tracer.models.why import WhyExplanation
+
+    row = explanation(project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    pair = row.result["behaviour"]["summary"]["example_pair"]
+    for side, session_ids in (("before", before), ("after", after)):
+        if session_ids is not None:
+            pair[side]["session_ids"] = [str(value) for value in session_ids]
+    WhyExplanation._base_manager.filter(pk=row.pk).update(result=row.result)
+    return row
+
+
+def live_explanations(project):
+    from tracer.models.why import WhyExplanation
+
+    live = WhyExplanation.no_workspace_objects.filter(project=project)
+    return set(live.values_list("pk", flat=True))
+
+
+def test_an_unchecked_session_retires_every_pair_even_with_both_sides_recorded(
+    observe_project,
+):
+    """With the ids a session was merged with unknown, a recorded pair cannot
+    be shown to lie outside it."""
+    session_id = uuid.uuid4()
+    recorded(observe_project, before=[uuid.uuid4()], after=[uuid.uuid4()])
+    recorded(observe_project)
+    unpaired = explanation(observe_project)
+    before = live_explanations(observe_project)
+
+    checked = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[session_id]
+    )
+    assert checked["why_explanations"] == 0
+    assert live_explanations(observe_project) == before
+
+    unchecked = retention.retire_analysis_sources(
+        project_id=observe_project.id,
+        session_ids=[session_id],
+        unchecked=[str(session_id)],
+    )
+    assert unchecked["why_explanations"] == 2
+    assert live_explanations(observe_project) == {unpaired.pk}
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_a_deleted_session_retires_a_pair_with_sessions_on_only_one_side(
+    observe_project, side
+):
+    """The side without session ids may be of the deleted session, though the
+    other side records a different one."""
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=observe_project)
+    TraceSession._base_manager.filter(pk=session.pk).update(deleted=True)
+    recorded(observe_project, **{side: [uuid.uuid4()]})
+    elsewhere = recorded(observe_project, before=[uuid.uuid4()], after=[uuid.uuid4()])
+
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=[session.id]
+    )
+    assert result["why_explanations"] == 1
+    assert live_explanations(observe_project) == {elsewhere.pk}
+
+
+def test_a_deleted_session_retires_a_pair_recorded_under_a_merged_id(observe_project):
+    from tracer.models.trace_session import TraceSession
+
+    session = TraceSession.objects.create(project=observe_project)
+    TraceSession._base_manager.filter(pk=session.pk).update(deleted=True)
+    root, alias = str(session.id), str(uuid.uuid4())
+    # Recorded in the other spelling, without dashes.
+    recorded(observe_project, before=[uuid.UUID(alias).hex], after=[uuid.uuid4()])
+    elsewhere = recorded(observe_project, before=[uuid.uuid4()], after=[uuid.uuid4()])
+
+    merged, unchecked = retention.merged_ids([root], {root: root, alias: root})
+    result = retention.retire_analysis_sources(
+        project_id=observe_project.id, session_ids=merged, unchecked=unchecked
+    )
+    assert result["why_explanations"] == 1
+    assert live_explanations(observe_project) == {elsewhere.pk}
+
+
+def test_copied_text_is_scrubbed_from_every_shape_and_the_rest_is_kept():
+    kept = {"label": "Support v2", "counts": [1, 2], "trace_ids": ["t"], "n": None}
+    result = {
+        **kept,
+        "transcript": ["private"],
+        "quote": {"value": "private"},
+        "reply_text": "private",
+        "content": None,
+        "parts": [{"Evidence": ["private"], "turns": [{"text": "private"}], **kept}],
+    }
+    assert retention._without_turns(result) == {
+        **kept,
+        "transcript": [],
+        "quote": {},
+        "reply_text": "",
+        "content": None,
+        "parts": [{"Evidence": [], "turns": [], **kept}],
+    }
+    assert retention._without_turns(None) == {}
+
+
+def test_retiring_why_rows_scrubs_all_copied_transcript_fields(observe_project):
+    from tracer.models.why import WhyExplanation
+
+    row = explanation(observe_project, (str(uuid.uuid4()), str(uuid.uuid4())))
+    result = row.result
+    result["behaviour"]["summary"].update(
+        {
+            "transcript": "private transcript",
+            "snippet": "private snippet",
+            "evidence": [{"quote": "private quote", "text": "private text"}],
+        }
+    )
+    WhyExplanation._base_manager.filter(pk=row.pk).update(result=result)
+    assert retention._retire_why_rows([row.pk]) == 1
+    stored = WhyExplanation._base_manager.get(pk=row.pk)
+    payload = stored.result["behaviour"]["summary"]
+    assert payload["transcript"] == ""
+    assert payload["snippet"] == ""
+    assert payload["evidence"] == []
+    assert "private" not in json.dumps(stored.result)
+
+
 def test_session_tree_delete_retires_every_explanation_holding_an_example_pair(
     observe_project,
 ):
@@ -1593,6 +1834,31 @@ def test_retirement_empties_the_quoted_turns_and_keeps_the_pairs_ids(
     assert "private source text" not in json.dumps(stored.result)
     kept = WhyExplanation._base_manager.get(pk=untouched.pk)
     assert not kept.deleted and kept.result == untouched.result
+
+
+def test_merged_session_ids_include_all_alias_spellings():
+    root = str(uuid.uuid4())
+    merged = str(uuid.uuid4())
+    ids, unchecked = retention.merged_ids([root], {root: root, merged: root})
+    assert set(ids) == {root, merged}
+    assert unchecked == []
+
+
+def test_why_shown_strips_internal_session_lineage():
+    from tracer.services.why import pairs
+
+    found = {
+        "example_pair": {
+            "before": {"trace_id": "t", "session_ids": ["s"], "turns": []},
+            "after": {"trace_id": "u", "session_id": "x", "turns": []},
+            pairs.ARRIVED: None,
+        }
+    }
+    shown = pairs.shown(found)
+    assert shown["example_pair"] == {
+        "before": {"trace_id": "t", "turns": []},
+        "after": {"trace_id": "u", "turns": []},
+    }
 
 
 @pytest.mark.parametrize("deletion", ["retired", "marked", "session"])
@@ -1739,18 +2005,43 @@ def test_a_pair_that_arrived_before_the_cutoff_is_not_saved(
     assert set(asked) == {str(observe_project.organization_id)}
 
 
-def test_the_cutoff_sweep_retires_explanations_whose_pair_arrived_before_it(
+def test_the_cutoff_sweep_leaves_explanations_as_they_are_by_default(
     observe_project, cutoff
 ):
-    """The retention sweep retires a change explanation whose example pair
-    quotes runs that arrived before the cutoff, or runs whose arrival the
-    pair does not record, as it retires Instant eval rows and Insights
-    reports: soft-deleted, its quoted turns emptied. One deleted earlier
-    that still holds quoted turns has them emptied and keeps its deletion
-    time. A pair that arrived at the cutoff or later, an explanation with
-    no pair and another organization's explanation stay, and a second
-    sweep finds nothing left."""
+    """A window nobody chose must not empty a saved explanation: one whose
+    pair arrived before the cutoff, or at an unknown time, stays live with
+    its quoted turns."""
     from tracer.models.why import WhyExplanation
+
+    traces = (str(uuid.uuid4()), uuid.uuid4().hex)
+    old = explanation(observe_project, traces, cutoff - timedelta(days=1))
+    unknown = explanation(observe_project, traces)
+
+    result = retention.expire_analysis_data(
+        organization_id=observe_project.organization_id, cutoff=cutoff
+    )
+
+    assert result["why_explanations"] == 0
+    for kept in (old, unknown):
+        stored = WhyExplanation._base_manager.get(pk=kept.pk)
+        assert not stored.deleted and stored.result == kept.result
+        assert "private source text" in json.dumps(stored.result)
+
+
+def test_the_cutoff_sweep_retires_explanations_whose_pair_arrived_before_it(
+    observe_project, cutoff, monkeypatch
+):
+    """While plan windows are enforced, the retention sweep retires a change
+    explanation whose example pair quotes runs that arrived before the
+    cutoff, or runs whose arrival the pair does not record, as it retires
+    Instant eval rows and Insights reports: soft-deleted, its quoted turns
+    emptied. One deleted earlier that still holds quoted turns has them
+    emptied and keeps its deletion time. A pair that arrived at the cutoff
+    or later, an explanation with no pair and another organization's
+    explanation stay, and a second sweep finds nothing left."""
+    from tracer.models.why import WhyExplanation
+
+    monkeypatch.setattr(retention, "_plan_windows_enforced", lambda: True)
 
     def paired(arrived=None, project=observe_project):
         return explanation(project, (str(uuid.uuid4()), uuid.uuid4().hex), arrived)

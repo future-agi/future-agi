@@ -57,9 +57,9 @@ async function rowsOf(probe: StateProbe, datasetId: string): Promise<Record<stri
 const expectedRows = (loop: LoopProject, keys: readonly SessionKey[]) => keys.flatMap((key) => {
   const { outcome, turns } = SESSIONS[key];
   const failure = 'failure' in SESSIONS[key] ? (SESSIONS[key] as { failure: string }).failure : '';
-  // input and output are JSON columns, so a cell holds the text as JSON writes it.
+  // input and output are JSON columns, and a cell holds text as it is, without JSON's quotes.
   return turns.map(([input, output], index) => ({
-    input: JSON.stringify(input), output: JSON.stringify(output),
+    input, output,
     result: outcome === 'resolved' ? 'Went right' : 'Went wrong', outcome: OUTCOMES[outcome],
     what_went_wrong: failure, model: 'gpt-4o-mini', session_id: loop.sessions[key].id,
     trace_id: loop.sessions[key].traceIds[index],
@@ -189,7 +189,7 @@ test('INSIGHTSHUB-E2E-026: close a topic\'s loop with an eval, a dataset and an 
   await test.step('UI + PG: undo the dataset', async () => {
     await tile(page, 'Build tests').click();
     await undoIn(page, drawer(page, 'Build tests'),
-      /^This removes it from Datasets, with anything added to it since\./,
+      new RegExp(`^This removes it from Datasets with the ${expected.length} rows it has, also any that somebody added\\. If it changes before that, it stays\\.`),
       `Undone. “${dataset.name}” was removed from Datasets.`);
     await ui(tile(page, 'Build tests')).toHaveText(NOTHING_DONE['Build tests']);
     expect(await datasetsOf(probe, loop.topicId)).toEqual([{ ...dataset, deleted: true }]);

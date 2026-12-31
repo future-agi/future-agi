@@ -94,7 +94,7 @@ func TestTheCopyForTheChecksGetsAReceiptOnlyForAKeyWithAPolicy(t *testing.T) {
 					t.Fatal("there is no decision to lose")
 				}
 				preserveSelectedProjection(rc, stage)
-				if stage == StagePre && (rc.SelectedGuardrailRequest == nil || rc.SelectedGuardrailRequest == rc.Request) ||
+				if stage == StagePre && (rc.SelectedGuardrailRequest() == nil || rc.SelectedGuardrailRequest() == rc.Request) ||
 					stage == StagePost && (rc.SelectedGuardrailResponse == nil || rc.SelectedGuardrailResponse == rc.Response) {
 					t.Fatal("there is no copy")
 				}

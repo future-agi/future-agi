@@ -669,4 +669,40 @@ describe("Sandbox detail: tabs", () => {
       unmount();
     }
   });
+
+  it("shows the expired sign-in banner with Reload page when refresh fails on an open sandbox", async () => {
+    let expired = false;
+    const api = fakeApi({
+      get: vi.fn(async () => {
+        if (expired) {
+          throw new OmegaError({
+            state: "unavailable",
+            status: null,
+            code: "network_error",
+            signInExpired: true,
+          });
+        }
+        return sandboxView();
+      }),
+    });
+    const { queryClient } = renderSandboxes(<SandboxDetailPage />, {
+      api,
+      route: at(),
+    });
+    expect((await screen.findByTestId("sandbox-id")).textContent).toBe(ID);
+    expect(screen.queryByTestId("sandbox-detail-sign-in-expired")).toBeNull();
+
+    expired = true;
+    await act(async () => {
+      await queryClient.refetchQueries();
+    });
+
+    const banner = await screen.findByTestId("sandbox-detail-sign-in-expired");
+    expect(banner).toHaveTextContent("Your sign-in to this site has expired");
+    expect(banner).toHaveTextContent("Reload the page to sign in again");
+    expect(
+      within(banner).getByRole("button", { name: "Reload page" }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("sandbox-id")).toHaveTextContent(ID);
+  });
 });

@@ -123,6 +123,7 @@ export default function MessageList({
             key={msg.id}
             message={msg}
             onFeedback={onFeedback}
+            store={useChatStore}
           />
         );
       })}

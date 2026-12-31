@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mcp-rncp
+version: 1.0.0
+name: Mcp Rncp
+description: 'French RNCP/RS certification registers: search, sheets, blocs, validity, SIRET habilitation.'
+vendor:
+  name: Mcp Rncp
+  domains:
+  - mcp-rncp.com
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://github.com/ALDEBERTArnaud/mcp-rncp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://github.com/ALDEBERTArnaud/mcp-rncp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

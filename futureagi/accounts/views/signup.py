@@ -30,7 +30,6 @@ from rest_framework.response import Response
 from accounts import key_cache
 from accounts.authentication import (
     _CACHE_UNAVAILABLE_ERRORS,
-    _AccessTokenCache,
     _cache_transport_category,
     _cache_unavailable_metadata,
     decrypt_message,
@@ -77,6 +76,11 @@ from accounts.services.auth_security_rate import (
     clear_signin_pair,
     login_attempt_keys,
 )
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    is_builder_level,
+    is_builder_role_string,
+)
 from accounts.services.cache_after_commit import cache_after_commit
 from accounts.services.credentials_since_invite import (
     INVITE_PASSWORD_SET_AT,
@@ -121,7 +125,7 @@ from tfc.constants.email import (
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
-from tfc.ee_gating import is_oss
+from tfc.ee_gating import FeatureUnavailable, is_oss
 from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.permissions.utils import get_org_membership
 from tfc.settings.settings import RECAPTCHA_ENABLED, RECAPTCHA_SECRET_KEY, ssl
@@ -570,7 +574,9 @@ def _login_payload(user):
         org and org.is_new and membership and is_owner_membership(membership)
     )
 
-    return {**issue_tokens(user), "new_org": new_org}
+    # This sign-up set the password, where one was given.
+    tokens = issue_tokens(user, interactive=user.has_usable_password())
+    return {**tokens, "new_org": new_org}
 
 
 _UNIFORM_OPEN_SIGNUP_MESSAGE = (
@@ -1078,12 +1084,19 @@ def user_logout(request):
             close_sockets_for_tokens(auth_token_obj.user_id, retired_access_ids)
 
         # The tokens are retired in the database, and a cached sign-in is always
-        # checked there. A cache that is away does not undo the sign-out.
-        token_cache = _AccessTokenCache()
-        for rid in retired_access_ids:
-            token_cache.call("delete", f"access_token_{rid}")
-        for rid in retired_refresh_ids:
-            token_cache.call("delete", f"refresh_token_{rid}")
+        # checked there. A cache failure (including read-only replicas) does not
+        # undo the sign-out.
+        cache_after_commit(
+            "logout",
+            *(
+                partial(cache.delete, f"access_token_{rid}")
+                for rid in retired_access_ids
+            ),
+            *(
+                partial(cache.delete, f"refresh_token_{rid}")
+                for rid in retired_refresh_ids
+            ),
+        )
 
         return _gm.success_response({"message": "User logged out successfully."})
     except Exception:
@@ -1330,15 +1343,16 @@ def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None,
     reject_unknown_fields=True,
 )
 def initiate_password_reset(request):
-    email = request.validated_data.get("email")
-    if not email:
+    # The entered spelling tells apart accounts that differ only in letter case.
+    raw_email = request.validated_data.get("email")
+    if not raw_email:
         return _gm.bad_request("Email is required.")
-    email = email.lower()
+    email = raw_email.lower()
     address = "this address"
     if is_oss():
         if oss_reset_link_in_response():
             # The self-hosted opt-in needs the actual link in this response.
-            issued = issue_password_reset(email)
+            issued = issue_password_reset(raw_email)
             if issued is None:
                 return _gm.bad_request(f"No account found for {email}.")
             return _gm.success_response(
@@ -1372,7 +1386,7 @@ def initiate_password_reset(request):
 
     # Do not look up the account here. The worker decides whether to send.
     try:
-        enqueue_password_reset(email)
+        enqueue_password_reset(raw_email)
     except PasswordResetUnavailable:
         return _gm.custom_error_response(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -1666,13 +1680,16 @@ def change_password(request):
         with transaction.atomic():
             user = User.objects.select_for_update(no_key=True).get(pk=request.user.pk)
 
-            if (
-                not user.is_active
-                or _signs_in_with_sso(user)
-                or not user.has_usable_password()
-            ):
+            if not user.is_active or _signs_in_with_sso(user):
                 return _gm.forbidden_response(
                     "Password cannot be changed for this account."
+                )
+            if not user.has_usable_password():
+                # A session alone never sets a first password: the emailed
+                # link proves the address, as for a forgotten one.
+                return _gm.forbidden_response(
+                    "This account has no password yet. Use Reset Password to get "
+                    "an email with a link that sets one."
                 )
 
             if not check_password(current_password, user.password):
@@ -1717,7 +1734,13 @@ def change_password(request):
             )
             AuthToken.objects.filter(id__in=access_ids).update(is_active=False)
 
-            tokens = issue_tokens(user, accept_invites=False)
+            # The current password was checked above.
+            tokens = issue_tokens(user, accept_invites=False, interactive=True)
+
+            # Close the retired sessions' open sockets once this commits.
+            from sockets.membership import revalidate_user_sockets
+
+            revalidate_user_sockets(user.pk)
 
             transaction.on_commit(
                 partial(clear_signin_pair, user.email, get_auth_peer(request))
@@ -1812,8 +1835,11 @@ def accept_invitation_mail(request, uidb64, token):
         # ------------------------------------------------------------------
         from accounts.models.organization_invite import OrganizationInvite
 
-        org = user.organization
-        if not org:
+        # A link from another organization than the account's home accepts the
+        # invitation it names; every other link accepts the home's own.
+        named_offer = invite_token_generator.offer_from_elsewhere(user, token)
+        org = named_offer.organization if named_offer else user.organization
+        if org is None or not user.organization:
             return _gm.bad_request("Invitation link is invalid or has expired.")
 
         if not OrganizationInvite.pending_for(user).filter(organization=org).exists():
@@ -1839,7 +1865,6 @@ def accept_invitation_mail(request, uidb64, token):
                 # Token decryption failed - ignore and continue (treat as unauthenticated)
                 pass
 
-        org = user.organization
         org_name = org.display_name if org.display_name else org.name
 
         # ------------------------------------------------------------------
@@ -1884,13 +1909,14 @@ def accept_invitation_mail(request, uidb64, token):
             if user.is_deactivated or (user.is_active and not is_invitee):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
 
-            invite = (
-                OrganizationInvite.pending_for(user)
-                .select_for_update()
-                .filter(organization_id=user.organization_id)
-                .first()
-            )
-            if invite is None or org is None or user.organization_id != org.pk:
+            offers = OrganizationInvite.pending_for(user).select_for_update()
+            if named_offer is not None:
+                invite = offers.filter(pk=named_offer.pk).first()
+            elif user.organization_id == org.pk:
+                invite = offers.filter(organization_id=org.pk).first()
+            else:
+                invite = None
+            if invite is None:
                 return _gm.bad_request("This invitation has been cancelled or expired.")
             if not invite_token_generator.check_token(user, token, offer=invite):
                 return _gm.bad_request("Invitation link is invalid or has expired.")
@@ -1926,11 +1952,20 @@ def accept_invitation_mail(request, uidb64, token):
                     mark_invite_acceptance_reporting_pending(user)
                 user.password = make_password(new_password)
                 user.is_active = True
+                new_home = user.organization_id != org.pk
+                if new_home:
+                    # The organization joined first becomes the account's home.
+                    user.organization = org
+                    user.organization_role = Level.to_org_string(invite.level)
                 # Whoever opened the link chose this password. What the account
                 # makes from here on is offered for review once the address's
                 # owner completes a password reset.
                 user.config = stamp_config(user.config, INVITE_PASSWORD_SET_AT)
                 user.save()  # this consumes the token
+                if new_home:
+                    # That save drops the inviter of the former home.
+                    user.invited_by_id = invite.invited_by_id
+                    user.save(update_fields=["invited_by"])
                 activated_password = True
 
                 retired_refresh_ids = list(
@@ -1963,7 +1998,10 @@ def accept_invitation_mail(request, uidb64, token):
                 selected_organization_id=str(org.id),
                 currentOrganizationId=str(org.id),
             )
-            tokens = issue_tokens(user, accept_invites=False)
+            # An invitee who was already active typed no password here.
+            tokens = issue_tokens(
+                user, accept_invites=False, interactive=activated_password
+            )
 
         saved = True
         if is_new_invitee:
@@ -2013,6 +2051,8 @@ def accept_invitation_mail(request, uidb64, token):
             if saved
             else INVITATION_NOT_ACCEPTED
         )
+    except FeatureUnavailable:
+        raise
     except Exception:
         logger.exception("Error processing invitation acceptance")
         return _gm.internal_server_error_response(
@@ -2287,13 +2327,14 @@ def _delete_organization_user(
     if error:
         return error, []
 
-    # Lock and revoke all active gateway keys owned by target before
+    # Lock and revoke active AI Gateway keys owned by target before
     # target.delete() clears AgentccAPIKey.user via SET_NULL, and report the
-    # keys revoked in this organization in the response.
+    # keys target created in this organization in the response.
     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
         None,
         target.pk,
         report_organization=organization,
+        actor=actor,
     )
     revoke_member_mcp_oauth_grants(target.pk)
 
@@ -2393,6 +2434,7 @@ def update_user(request):
         lock_member_role_rows,
         locked_org_level,
     )
+    from tfc.utils.audit import log_audit
     from tfc.utils.error_codes import get_error_message
     from tracer.services.derived_metrics.pg_response_hooks import (
         cooperative_pg_response_writer,
@@ -2401,6 +2443,7 @@ def update_user(request):
     _gm = GeneralMethods()
     data = request.validated_data
     current_org = getattr(request, "organization", None) or request.user.organization
+    role_changes: dict[str, object] | None = None
 
     try:
         user = User.objects.get(
@@ -2418,7 +2461,7 @@ def update_user(request):
             actor_id=request.user.pk,
             target_user_id=user.pk,
             lock_invites=False,
-            lock_seats=False,
+            lock_seats="organization_role" in data,
             include_owner_rows="organization_role" in data,
         )
         if not locked.active_by_id.get(request.user.pk):
@@ -2454,6 +2497,23 @@ def update_user(request):
             ):
                 return _gm.bad_request("Cannot demote the last owner.")
 
+            # The level this change replaces, read under the locks.
+            user.refresh_from_db(fields=["organization_role"])
+            old_level = locked_org_level(user, current_org, locked.org_memberships)
+
+            # Only a move up from Viewer takes a new builder seat. A turned-off
+            # membership (rows, but level 0) is not changed below, so it takes
+            # none; an account with no row holds its role in the legacy field.
+            has_membership_row = any(
+                row.user_id == user.pk for row in locked.org_memberships
+            )
+            if (
+                is_builder_role_string(data["organization_role"])
+                and not is_builder_level(old_level)
+                and (old_level or not has_membership_row)
+            ):
+                enforce_new_builder_seats(current_org, [user.pk])
+
             # ``user`` is looked up in this organization above, so
             # User.organization_role here describes this organization.
             user.organization_role = data["organization_role"]
@@ -2467,11 +2527,45 @@ def update_user(request):
             # a workspace role string never sets organization Admin here.
             new_level = Level.ORG_STRING_TO_LEVEL.get(data["organization_role"])
             if new_level is not None:
-                OrganizationMembership.objects.filter(
+                updated = OrganizationMembership.objects.filter(
                     user=user,
                     organization=user.organization,
                     is_active=True,
                 ).update(level=new_level, role=Level.to_org_string(new_level))
+                # An account with no membership row holds its role in the legacy
+                # field. A deactivated member's row, seats and level stay as is.
+                if updated or not any(
+                    row.user_id == user.pk for row in locked.org_memberships
+                ):
+                    role_changes = {"org_level": {"old": old_level, "new": new_level}}
+                    # Leaving Admin/Owner lowers each of the member's seats in
+                    # this organization to at most the new role's workspace
+                    # level, as the other role endpoints do. The locked seats
+                    # belong to this organization only.
+                    seat_level = Level.get_default_ws_level(new_level)
+                    seats_to_lower = [
+                        seat
+                        for seat in locked.workspace_seats
+                        if old_level >= Level.ADMIN > new_level
+                        and seat.user_id == user.pk
+                        and seat.level_or_legacy > seat_level
+                    ]
+                    for seat in seats_to_lower:
+                        seat.level = seat_level
+                        seat.role = Level.to_ws_role(seat_level)
+                        seat.save(update_fields=["level", "role", "updated_at"])
+                    if seats_to_lower:
+                        role_changes["lowered_workspaces"] = len(seats_to_lower)
+
+    if role_changes is not None:
+        log_audit(
+            organization=current_org,
+            action="member.role_updated",
+            scope="organization",
+            target_id=user.pk,
+            changes=role_changes,
+            actor=request.user,
+        )
 
     return _gm.success_response("User updated successfully.")
 
@@ -2533,6 +2627,10 @@ def get_user_profile_details(request):
                 "name": user.name,
                 "email": user.email,
                 "org_name": org_name,
+                # The two facts change_password decides by, so the Profile page
+                # offers only what the server will do.
+                "has_password": user.has_usable_password(),
+                "signs_in_with_sso": _signs_in_with_sso(user),
             },
             status=status.HTTP_200_OK,
         )

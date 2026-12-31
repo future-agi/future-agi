@@ -1600,8 +1600,9 @@ export default function WhyPage() {
     changeOf(result)?.delta,
   );
   // Rolling back an agent release, or the replay that splits changes that
-  // landed together, where the verdict has no other action. A replay would
-  // spend credits, so it takes the role starting a run does.
+  // landed together (once it is built: REPLAY_BUILT), where the verdict has
+  // no other action. A replay would spend credits, so it takes the role
+  // starting a run does.
   const action =
     primaryAction(result, {
       worse: actionIsWorse,

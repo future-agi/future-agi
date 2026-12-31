@@ -5,8 +5,10 @@ gateway's own payer words, in the run path's order (agentcc-gateway
 internal/server/handlers.go orgRouteFor):
 
 - ``byok``: one of the org's own usable providers serves it.
-- ``managed``: no own key serves it, the org's Future AGI credits are on, and
-  the managed catalog prices it.
+- ``byos``: no own key serves it, and an account the person can use on the
+  Connected Accounts page does.
+- ``managed``: neither serves it, the org's Future AGI credits are on, and the
+  managed catalog prices it.
 """
 
 import re
@@ -16,6 +18,7 @@ import structlog
 from django.core.cache import cache
 
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
+from tfc.constants.levels import Level
 
 logger = structlog.get_logger(__name__)
 
@@ -47,8 +50,48 @@ KNOWN_PROVIDER_NAMES = frozenset(
         "replicate",
         "openrouter",
         "deepseek",
+        "vercel",
+        "vercel-ai-gateway",
     }
 )
+
+# A key of these saved without a model list serves the gateway's Vercel catalog.
+VERCEL_PROVIDERS = frozenset({"vercel", "vercel-ai-gateway"})
+
+# The modes of the gateway's model listing that a chat can run.
+_CHAT_MODES = frozenset({"", "chat", "completion", "responses"})
+
+# Providers of connected accounts: the sign-ins the gateway offers, and the
+# clients they belong to. An organization's own OIDC app stays "custom".
+CONNECTED_ACCOUNT_PROVIDER_NAMES = frozenset(
+    {
+        "claude-code",
+        "github-copilot",
+        "github-models",
+        "kimi",
+        "openai-codex",
+        "qwen",
+    }
+)
+
+# The vendor words the gateway reads as one provider when it looks for an
+# account that serves "<vendor>/<model>" (agentcc-gateway
+# internal/accountpool/router.go canonicalCatalogProvider).
+_ACCOUNT_VENDORS = {
+    alias: vendor
+    for vendor, aliases in {
+        "anthropic": ("anthropic-oauth", "claude", "claude-oauth"),
+        "azure": ("azure-entra", "azure_ai", "azure_text"),
+        "github-models": ("github", "github_copilot"),
+        "google": ("google-oauth", "gemini", "vertex", "vertex_ai", "palm"),
+        "kimi": ("kimi-oauth", "moonshot"),
+        "openai": ("openai-codex", "openai-oidc", "codex", "chatgpt"),
+        "openrouter": ("openrouter-oauth",),
+        "qwen": ("qwen-oauth", "dashscope", "alibaba"),
+        "xai": ("x-ai", "xai-oauth", "grok"),
+    }.items()
+    for alias in aliases
+}
 
 _NON_CHAT_SUFFIX = (
     r"(?:image|audio|realtime|transcribe|tts|embed|embedding|guard|video|search)"
@@ -159,6 +202,112 @@ def _known_provider_names():
 
 def _provider_label(provider_id):
     return provider_id if provider_id in _known_provider_names() else "custom"
+
+
+def _account_provider_label(provider):
+    name = provider.strip().lower()
+    return name if name in CONNECTED_ACCOUNT_PROVIDER_NAMES else _provider_label(name)
+
+
+def _account_vendor(name):
+    name = name.strip().lower()
+    return _ACCOUNT_VENDORS.get(name, name)
+
+
+def _vercel_catalog_models(client, org_id, providers, model_map):
+    """What the org's Vercel keys without a model list serve, and why not.
+
+    The gateway lists such a key with its Vercel catalog and routes a call there
+    after every provider that names the model itself, so a model one of those
+    lists is left out here. Returns ``({provider: {model: details}}, error)``,
+    the details in the managed catalog's words.
+    """
+    unlisted = {
+        provider_id
+        for provider_id, models in providers.items()
+        if not models and provider_id.lower() in VERCEL_PROVIDERS
+    }
+    if not unlisted:
+        return {}, None
+    try:
+        listing = client.get_org_models(org_id)
+        entries = listing["data"]
+    except GatewayClientError as error:
+        logger.warning("console_models_vercel_unavailable", org_id=org_id)
+        return {}, _source_error(error)
+    except (KeyError, TypeError, ValueError):
+        logger.warning("console_models_vercel_unreadable", org_id=org_id)
+        return {}, _source_error(GatewayClientError("Invalid gateway response.", 502))
+    found = {}  # type: ignore[var-annotated]
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict) or entry.get("owned_by") not in unlisted:
+            continue
+        model = entry.get("id")
+        if (
+            not isinstance(model, str)
+            or (entry.get("mode") or "") not in _CHAT_MODES
+            or model.endswith("-batch")
+            or _byok_provider(model, providers, model_map) is not None
+        ):
+            continue
+        prices = entry.get("pricing")
+        prices = prices if isinstance(prices, dict) else {}
+        vendor, sep, _ = model.partition("/")
+        found.setdefault(entry["owned_by"], {})[model] = {
+            "vendor": vendor if sep else None,
+            "created": entry.get("created") or None,
+            "input_per_mtok": prices.get("input_per_m_tokens"),
+            "output_per_mtok": prices.get("output_per_m_tokens"),
+            "context_length": entry.get("max_input_tokens"),
+        }
+    return found, None
+
+
+def _add_account_model(rows, item, model_id, provider):
+    """Put one model of the person's connected accounts into ``rows``.
+
+    The gateway asks the org's own keys first, then connected accounts, then
+    Future AGI credits. So an account takes over the row that credits would pay
+    for and is only another payer of an own key's. An account of ``anthropic``
+    that serves ``claude-x`` also answers for ``anthropic/claude-x``: the two are
+    one row, except next to an own key's, where the bare ID is the only one that
+    reaches the account.
+    """
+    same = [model_id] if model_id in rows else []
+    if "/" not in model_id:
+        vendor = _account_vendor(provider)
+        for other, row in rows.items():
+            prefix, sep, bare = other.partition("/")
+            if (
+                sep
+                and row["billing_mode"] != "byok"
+                and _account_vendor(prefix) == vendor
+                and _equal_fold(bare, model_id)
+            ):
+                same.append(other)
+    label = _account_provider_label(provider)
+    for other in same:
+        row = rows[other]
+        row["payers"] = sorted({*row["payers"], "byos"})
+        if row["billing_mode"] == "managed":
+            row.update(
+                billing_mode="byos",
+                provider=label,
+                priced=False,
+                input_per_mtok_usd=None,
+                output_per_mtok_usd=None,
+            )
+    if not same:
+        rows[model_id] = _row(
+            model_id,
+            item.get("name"),
+            label,
+            item.get("vendor"),
+            "byos",
+            ["byos"],
+            (0.0, 0.0),
+            item.get("context_length"),
+        )
 
 
 def _org_settings(organization):
@@ -391,8 +540,8 @@ def _mark_top(rows, created_by_model=None, info_by_model=None):
         row["top_rank"] = rank
 
 
-def list_console_models(organization, workspace=None):
-    """The org's Console model list (attested 13-key row shape)."""
+def list_console_models(organization, workspace=None, *, user=None):
+    """Return the organization Console model list including BYOS models."""
     del workspace
     org_id = str(organization.id)
     client = get_gateway_client()
@@ -454,6 +603,14 @@ def list_console_models(organization, workspace=None):
     created_by_model = {}
     info_by_model = {}
 
+    from_vercel, byok_error = _vercel_catalog_models(
+        client, org_id, providers, model_map
+    )
+    vercel_details = {}
+    for provider_id, details in from_vercel.items():
+        vercel_details.update(details)
+        providers = {**providers, provider_id: list(details)}
+
     listed = {}  # type: ignore[var-annotated]
     for provider_id in sorted(providers):
         for model in providers[provider_id]:
@@ -466,7 +623,12 @@ def list_console_models(organization, workspace=None):
         provider_id = _byok_provider(model, providers, model_map)
         if provider_id is None:
             continue
-        info = catalog_by_id.get(model) or prefixed_details(model, provider_id) or {}
+        info = (
+            catalog_by_id.get(model)
+            or prefixed_details(model, provider_id)
+            or vercel_details.get(model)
+            or {}
+        )
         if _number(info.get("created")) is not None:
             created_by_model[model] = info["created"]
         if info:
@@ -534,13 +696,71 @@ def list_console_models(organization, workspace=None):
                 info.get("context_length"),
             )
 
+    byos = {"available": False, "providers": [], "error": None}
+    try:
+        level = (
+            user.get_membership_level(organization) or 0
+            if user and hasattr(user, "get_membership_level")
+            else 0
+        )
+        headers = {
+            "X-Org-Id": org_id,
+            "X-Account-Pool-User-Id": str(user.pk)
+            if user and getattr(user, "pk", None) is not None
+            else "workspace",
+            "X-Account-Pool-Role": (
+                (
+                    "owner"
+                    if level >= Level.OWNER
+                    else "admin"
+                    if level >= Level.ADMIN
+                    else "member"
+                )
+                if user and hasattr(user, "get_membership_level")
+                else "workspace"
+            ),
+        }
+        response = client.account_pools_request(
+            "GET", "/-/account-pools/models", headers=headers
+        )
+        status_code = response[0] if isinstance(response, tuple) else 200
+        pool = response[1] if isinstance(response, tuple) else response
+        if isinstance(status_code, int) and status_code >= 400:
+            error_obj = pool.get("error") if isinstance(pool, dict) else None
+            byos["error"] = (
+                error_obj.get("code")
+                if isinstance(error_obj, dict) and error_obj.get("code")
+                else f"gateway_http_{status_code}"
+            )
+        pool_models = pool.get("models", []) if isinstance(pool, dict) else []
+        pool_providers = set()
+        for item in pool_models if isinstance(pool_models, list) else []:
+            if not isinstance(item, dict):
+                continue
+            model_id = item.get("model") or item.get("id")
+            if not isinstance(model_id, str) or not _showable(model_id):
+                continue
+            provider = str(item.get("provider") or model_id.split("/", 1)[0])
+            pool_providers.add(provider)
+            _add_account_model(rows, item, model_id, provider)
+        byos = {
+            "available": bool(pool_models),
+            "providers": sorted({_account_provider_label(p) for p in pool_providers}),
+            "error": byos.get("error"),
+        }
+    except Exception as exc:  # noqa: BLE001 - optional BYOS mirror
+        byos["error"] = type(exc).__name__
     ordered = list(rows.values())
     _mark_top(ordered, created_by_model=created_by_model, info_by_model=info_by_model)
+    # A whole catalog follows what the org named and what the person connected, so
+    # that the row limit cuts the catalog first.
     ordered.sort(
         key=lambda r: (
             0 if r["top"] else 1,
             r["top_rank"] or 0,
-            0 if r["billing_mode"] == "byok" else 1,
+            0
+            if r["billing_mode"] == "byok" and r["model"] not in vercel_details
+            else {"byos": 1, "byok": 2}.get(r["billing_mode"], 3),
             (r["vendor"] or "").lower(),
             r["name"].lower(),
             r["model"],
@@ -551,9 +771,10 @@ def list_console_models(organization, workspace=None):
             "byok": {
                 "available": bool(providers),
                 "providers": sorted({_provider_label(p) for p in providers}),
-                "error": None,
+                "error": byok_error,
             },
             "managed": managed,
+            "byos": byos,
         },
         "models": ordered[:MAX_ROWS],
         "total": len(ordered),

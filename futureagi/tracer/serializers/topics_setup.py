@@ -93,7 +93,10 @@ class TopicConfigV2Serializer(TopicConfigSerializer):
     unit_label = TopicUnitLabelSerializer()
     environment = serializers.CharField(allow_blank=True)
     reading_model = serializers.ChoiceField(choices=READING_MODELS)
+    # How the newest sessions were read. basic_only is the saved choice: with
+    # it off they are still read without a model while none can be used.
     reading_mode = serializers.ChoiceField(choices=READING_MODES)
+    basic_only = serializers.BooleanField()
     # What the project says its agent does; empty when it was not said.
     agent_description = serializers.CharField(allow_blank=True)
     backfill = TopicBackfillSerializer(allow_null=True)

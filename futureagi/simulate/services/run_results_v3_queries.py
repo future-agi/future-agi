@@ -75,6 +75,8 @@ from simulate.models.hosted_harness import (
     HostedHarnessReceipt,
     HostedHarnessScenario,
 )
+from simulate.models.scenarios import Scenarios
+from simulate.selectors.live_run_status import MACHINE_SCENARIO_NAME_PATTERN
 from simulate.selectors.runs import user_executions
 from simulate.services.call_provider import call_agent_provider_expression
 from simulate.services.harness_eval_suggestions import is_required
@@ -103,8 +105,8 @@ from simulate.services.run_results_v3_expressions import (
     NormalizedEvalNumber,
     PercentileCont,
     _json_text,
-    _safe_json_float,
     project_annotation,
+    safe_json_float,
 )
 from simulate.services.run_results_v3_scoring import (
     CANCELLED_CALL_STATUSES,
@@ -324,7 +326,7 @@ ORDERING_FIELDS = {
     "turn_count": "result_turn_count",
     "tokens": "result_tokens",
     "cost_cents": "result_cost_cents",
-    "scenario": "scenario__name",
+    "scenario": "result_shown_scenario",
     "goal": "result_goal",
     "outcome": "result_outcome",
 }
@@ -429,6 +431,36 @@ def _member_json(field: str):
             then=_member_level(field, text=False),
         ),
         output_field=JSONField(),
+    )
+
+
+def _shown_scenario(member: QuerySet | None, authored: QuerySet) -> Case:
+    own_name = (
+        ~Q(scenario__scenario_type=Scenarios.ScenarioTypes.DATASET)
+        & Q(scenario__dataset__isnull=True)
+        & ~Q(scenario__name="")
+        & ~Q(scenario__name__iregex=MACHINE_SCENARIO_NAME_PATTERN)
+    )
+    return Case(
+        When(own_name, then=F("scenario__name")),
+        default=Coalesce(
+            *_member_first(
+                member,
+                Coalesce(
+                    NullIf(_member_level("name"), Value("")),
+                    F("scenario_key"),
+                    output_field=TextField(),
+                ),
+                authored.values(
+                    level=Coalesce(NullIf(F("name"), Value("")), F("scenario_key"))
+                ),
+                TextField(),
+                empty=Value(""),
+            ),
+            F("scenario__name"),
+            output_field=CharField(),
+        ),
+        output_field=CharField(),
     )
 
 
@@ -1387,6 +1419,7 @@ def run_calls_queryset(
                 ("result_situation", "instruction"),
             )
         },
+        result_shown_scenario=_shown_scenario(member, authored),
         result_eval_outcome=Case(
             When(failed_eval, then=Value("failed")),
             When(errored_eval, then=Value("inconclusive")),
@@ -1424,21 +1457,7 @@ def run_calls_queryset(
             Case(
                 When(
                     call_metadata__has_key="alk_visual_artifacts",
-                    then=(
-                        Coalesce(
-                            NullIf(
-                                Subquery(
-                                    member.values(level=_member_level("name"))[:1],
-                                    output_field=TextField(),
-                                ),
-                                Value(""),
-                            ),
-                            NullIf(F("scenario__name"), Value("")),
-                            output_field=TextField(),
-                        )
-                        if member is not None
-                        else NullIf(F("scenario__name"), Value(""))
-                    ),
+                    then=NullIf(F("result_shown_scenario"), Value("")),
                 ),
                 default=Value(None, output_field=TextField()),
                 output_field=TextField(),
@@ -1449,7 +1468,7 @@ def run_calls_queryset(
             Subquery(dataset_goal.values("value")[:1], output_field=TextField()),
             _json_text("scenario__metadata", "use_case"),
             _json_text("scenario__metadata", "goal"),
-            F("scenario__name"),
+            F("result_shown_scenario"),
             output_field=CharField(),
         ),
         result_outcome=_call_outcome(
@@ -1468,13 +1487,13 @@ def run_calls_queryset(
         ),
         result_latency_ms=Coalesce(
             Cast("avg_agent_latency_ms", FloatField()),
-            _safe_json_float("conversation_metrics_data", "avg_latency_ms"),
+            safe_json_float("conversation_metrics_data", "avg_latency_ms"),
         ),
         result_turn_count=Coalesce(
-            _safe_json_float("conversation_metrics_data", "turn_count"),
-            _safe_json_float("conversation_metrics_data", "bot_message_count"),
+            safe_json_float("conversation_metrics_data", "turn_count"),
+            safe_json_float("conversation_metrics_data", "bot_message_count"),
         ),
-        result_tokens=_safe_json_float("conversation_metrics_data", "total_tokens"),
+        result_tokens=safe_json_float("conversation_metrics_data", "total_tokens"),
         result_cost_cents=Cast("customer_cost_cents", FloatField()),
         result_provider=call_agent_provider_expression(),
         result_scenario_key=Coalesce(
@@ -1496,17 +1515,17 @@ def run_calls_queryset(
             When(
                 Q(
                     GreaterThanOrEqual(
-                        _safe_json_float("conversation_metrics_data", "csat_score"),
+                        safe_json_float("conversation_metrics_data", "csat_score"),
                         Value(0.0),
                     )
                 )
                 & Q(
                     LessThanOrEqual(
-                        _safe_json_float("conversation_metrics_data", "csat_score"),
+                        safe_json_float("conversation_metrics_data", "csat_score"),
                         Value(10.0),
                     )
                 ),
-                then=_safe_json_float("conversation_metrics_data", "csat_score"),
+                then=safe_json_float("conversation_metrics_data", "csat_score"),
             ),
             default=None,
             output_field=FloatField(),
@@ -1601,7 +1620,7 @@ def apply_run_call_query(queryset: QuerySet, query: dict[str, Any]) -> QuerySet:
     if search:
         queryset = queryset.filter(
             Q(result_goal__icontains=search)
-            | Q(scenario__name__icontains=search)
+            | Q(result_shown_scenario__icontains=search)
             | Q(ended_reason__icontains=search)
             | Q(error_message__icontains=search)
         )

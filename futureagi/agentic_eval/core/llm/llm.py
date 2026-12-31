@@ -58,7 +58,6 @@ from agentic_eval.core_evals.fi_utils.token_count_helper import (
     calculate_total_cost,
     cost_is_unknown,
 )
-from agentic_eval.core_evals.run_prompt.model_pricing import platform_price_instant
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
@@ -155,6 +154,17 @@ def _is_gateway_transport_error(exc: BaseException) -> bool:
 
 class GatewayDeadlineExceeded(TimeoutError):
     """The caller's budget expired or the gateway reported a timeout."""
+
+
+# What a direct Vertex AI request needs from the deployment's environment.
+VERTEX_ENV_VARIABLES = ("GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT")
+
+
+class VertexCredentialsMissingError(ValueError):
+    """A direct Vertex AI request on a deployment without Vertex credentials.
+
+    Configuration, not a provider failure: it is never retried and no fallback
+    model is tried."""
 
 
 def _is_gateway_timeout(exc: Exception) -> bool:
@@ -292,6 +302,7 @@ class LLM:
     """
 
     is_judge = False
+    _missing_vertex_variable: str | None = None
 
     def __init__(
         self,
@@ -423,6 +434,11 @@ class LLM:
             return cleaned
 
         self._caller_supplied_api_key = _real_caller_key(api_key)
+        # Where the caller's key was saved for, when that is not the provider's
+        # own address; the key is only ever sent there.
+        self._caller_base_url = (
+            _dict_base_url(api_key) if isinstance(api_key, dict) else None
+        )
 
         def _key_for(name: str, env_var: str) -> str | None:
             # Never populate a provider slot with the platform env var when the
@@ -501,7 +517,7 @@ class LLM:
                 # caller's own key and never fall back to or leak the platform
                 # OPENAI_API_KEY to a custom endpoint.
                 resolved_key = _dict_api_key(api_key)
-                resolved_base = _dict_base_url(api_key)
+                resolved_base = self._caller_base_url
                 if not resolved_key:
                     raise CustomModelCredentialError(API_KEY_REQUIRED)
                 client_kwargs: dict[str, Any] = {"api_key": resolved_key}
@@ -536,8 +552,11 @@ class LLM:
             if self._platform_key_conflict is not None:
                 self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
-                self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
-                self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
+                anthropic_kwargs: dict[str, Any] = {"api_key": anthropic_key}
+                if self._caller_base_url is not None:
+                    anthropic_kwargs["base_url"] = self._caller_base_url
+                self.llm_client = anthropic.Client(**anthropic_kwargs)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
+                self.llm_client_async = AsyncAnthropic(**anthropic_kwargs)
         elif self.provider == "openrouter":
             # Left as None, not an SDK client, when no OpenRouter key is set or a
             # caller key conflicts with the platform env variable.
@@ -624,18 +643,21 @@ class LLM:
                 )
                 self.client = session.client("bedrock-runtime")
         elif self.provider == "vertex_ai":
-            if not os.getenv("GOOGLE_APPLICATION_CREDENTIALS"):
-                raise ValueError(
-                    "GOOGLE_APPLICATION_CREDENTIALS environment variable must be set"
-                )
-            if not os.getenv("GOOGLE_CLOUD_PROJECT"):
-                raise ValueError(
-                    "GOOGLE_CLOUD_PROJECT environment variable must be set"
-                )
-            self.llm_client = genai.Client(http_options=HttpOptions(api_version="v1"))  # type: ignore
-            self.llm_client_async = genai.Client(
-                http_options=HttpOptions(api_version="v1")
-            )  # type: ignore
+            self._missing_vertex_variable = next(
+                (name for name in VERTEX_ENV_VARIABLES if not os.getenv(name)), None
+            )
+            if self._missing_vertex_variable is not None:
+                # No direct client. A gateway can still serve the calls; with
+                # no gateway either, this is refused below.
+                self.llm_client = None  # type: ignore[assignment]
+                self.llm_client_async = None  # type: ignore[assignment]
+            else:
+                self.llm_client = genai.Client(
+                    http_options=HttpOptions(api_version="v1")
+                )  # type: ignore[assignment]
+                self.llm_client_async = genai.Client(
+                    http_options=HttpOptions(api_version="v1")
+                )  # type: ignore[assignment]
 
         # Initialize gateway client for internal LLM routing (all providers)
         self._gateway_client = None
@@ -662,6 +684,20 @@ class LLM:
         except Exception:
             if self._requires_managed_transport():
                 raise
+
+        if self._gateway_client is None and self._async_gateway_client is None:
+            self._require_vertex_credentials()
+
+    def _require_vertex_credentials(self) -> None:
+        """Raise when a direct Vertex AI request has no deployment credentials.
+
+        ``_missing_vertex_variable`` is set only on a ``vertex_ai`` instance
+        built without them, which can send its calls through the gateway only.
+        """
+        if self._missing_vertex_variable is not None:
+            raise VertexCredentialsMissingError(
+                f"{self._missing_vertex_variable} environment variable must be set"
+            )
 
     def _given_key_arguments(self) -> dict[str, Any]:
         """Return LiteLLM credential kwargs when an explicit BYOK ``api_key`` was passed."""
@@ -844,8 +880,12 @@ class LLM:
             return None
         from agentcc.services.platform_key import (
             build_platform_gateway_headers,
+            byok_gateway_routing_enabled,
             extract_plain_provider_key,
         )
+
+        if not byok_gateway_routing_enabled():
+            return None
 
         plain_key = extract_plain_provider_key(getattr(self, "api_key", None))
         has_gw_byok = False
@@ -858,6 +898,7 @@ class LLM:
 
                 from model_hub.services.gateway_provider_keys import (
                     lookup_gateway_provider_credential,
+                    split_custom_endpoint,
                 )
             except ImportError:
                 has_gw_byok = False
@@ -869,6 +910,11 @@ class LLM:
                         workspace_id=getattr(self, "workspace_id", None),
                     )
                     has_gw_byok = bool(gw_plain_key or gw_cfg)
+                    if gw_cfg and not gw_plain_key:
+                        # Saved for a custom base URL: still the key to compare.
+                        gw_plain_key = split_custom_endpoint(gw_cfg)[0]
+                        if not isinstance(gw_plain_key, str):
+                            gw_plain_key = None
                 except (
                     ImproperlyConfigured,
                     DatabaseError,
@@ -1437,9 +1483,7 @@ class LLM:
         if self._cost_is_unknown():
             return
         effective_model = model_name or self.model_name
-        catalog = calculate_total_cost(
-            effective_model, added, at=platform_price_instant()
-        )
+        catalog = calculate_total_cost(effective_model, added, platform=True)
 
         if catalog.get("pricing_source") not in ("default", "unknown"):
             self._add_cost(catalog)
@@ -1522,6 +1566,24 @@ class LLM:
             msg = sanitize_provider_refusal_message(error, status_code=status_code)
             raise ProviderRequestRefusalError(msg, status_code=status_code) from error
 
+    def _only_a_fallback_can_answer(self, error: BaseException) -> bool:
+        """Whether this model would refuse another try in the same way.
+
+        A fallback model may still answer then. A refusal by the gateway's own
+        policy that cannot be retried holds for every model, so it is raised. A
+        temporary one is handled like any temporary error.
+        """
+        from agentcc.services.platform_key import is_gateway_policy_refusal
+
+        if is_gateway_policy_refusal(error):
+            self._raise_if_non_retryable_client_error(error)
+            return False
+        return (
+            vertex_sign_in_failed(error)
+            or vertex_token_exchange_error(error) is not None
+            or self._is_non_retryable_client_error(error)[0]
+        )
+
     def _set_last_finish_reason_from_response(self, response: Any) -> None:
         self.last_finish_reason = None
         choices = getattr(response, "choices", None)
@@ -1585,6 +1647,7 @@ class LLM:
             # One key: one gateway call; a refusal or failure is final.
             return self._managed_route_content(self._managed_route_completion(payload))
 
+        refused: Exception | None = None
         for attempt in range(MAX_RETRIES):
             try:
                 if self.provider == "vertex_ai":
@@ -1636,6 +1699,7 @@ class LLM:
                         content = gw_response.choices[0].message.content
                         return content if content is not None else ""
 
+                    self._require_vertex_credentials()
                     if streaming:
                         payload["stream"] = True
                         payload["stream_options"] = {"include_usage": True}
@@ -1726,7 +1790,11 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
-            except (EmptyCompletionError, ProviderRequestRefusalError):
+            except (
+                EmptyCompletionError,
+                ProviderRequestRefusalError,
+                VertexCredentialsMissingError,
+            ):
                 raise
             except Exception as e:
                 if self._requires_managed_transport(payload.get("model")):
@@ -1736,7 +1804,9 @@ class LLM:
                     attempt=attempt,
                     payload={**payload, "messages": "[REDACTED]"},
                 )
-                self._raise_if_non_retryable_client_error(e)
+                if self._only_a_fallback_can_answer(e):
+                    refused = e
+                    break
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format
@@ -1751,7 +1821,15 @@ class LLM:
 
                 time.sleep(RETRY_DELAY)
 
-        return self._handle_final_fallback(messages, payload)
+        try:
+            return self._handle_final_fallback(messages, payload)
+        except EmptyCompletionError:
+            raise
+        except ValueError:
+            # No fallback model answered: say why the chosen model refused.
+            if refused is not None:
+                self._raise_if_non_retryable_client_error(refused)
+            raise
 
     def _get_completion_with_tools(
         self,
@@ -1856,6 +1934,7 @@ class LLM:
                         raise ValueError("Empty response from gateway")
                     return gw_response
 
+                self._require_vertex_credentials()
                 for key_arg, key_val in self._given_key_arguments().items():
                     payload.setdefault(key_arg, key_val)
 
@@ -1875,7 +1954,7 @@ class LLM:
 
                 return response
 
-            except ProviderRequestRefusalError:
+            except (ProviderRequestRefusalError, VertexCredentialsMissingError):
                 raise
             except Exception as e:
                 if deadline_monotonic is not None and isinstance(e, TimeoutError):
@@ -1960,6 +2039,7 @@ class LLM:
                 response = await self._managed_route_completion_async(payload)
             return self._managed_route_content(response)
 
+        refused: Exception | None = None
         for attempt in range(MAX_RETRIES):
             direct_metering.check_live(direct_job)
             try:
@@ -2022,6 +2102,7 @@ class LLM:
                             content = gw_response.choices[0].message.content
                             return content if content is not None else ""
 
+                    self._require_vertex_credentials()
                     if streaming and ws_manager:
                         payload["stream"] = True
                         payload["stream_options"] = {"include_usage": True}
@@ -2219,7 +2300,11 @@ class LLM:
                     content = response.choices[0].message.content
                     return content if content is not None else ""
 
-            except (EmptyCompletionError, ProviderRequestRefusalError):
+            except (
+                EmptyCompletionError,
+                ProviderRequestRefusalError,
+                VertexCredentialsMissingError,
+            ):
                 raise
             except Exception as e:
                 direct_metering.check_live(direct_job)
@@ -2241,7 +2326,9 @@ class LLM:
                         attempt=attempt,
                         payload={**payload, "messages": "[REDACTED]"},
                     )
-                self._raise_if_non_retryable_client_error(e)
+                if self._only_a_fallback_can_answer(e):
+                    refused = e
+                    break
 
                 if self._should_try_alternate_format(
                     e, attempt, tried_alternate_format
@@ -2256,11 +2343,19 @@ class LLM:
 
                 await asyncio.sleep(RETRY_DELAY)
 
-        if direct_job is not None:
-            return await self._handle_final_fallback_async(
-                messages, payload, direct_job=direct_job
-            )
-        return await self._handle_final_fallback_async(messages, payload)
+        try:
+            if direct_job is not None:
+                return await self._handle_final_fallback_async(
+                    messages, payload, direct_job=direct_job
+                )
+            return await self._handle_final_fallback_async(messages, payload)
+        except EmptyCompletionError:
+            raise
+        except ValueError:
+            # No fallback model answered: say why the chosen model refused.
+            if refused is not None:
+                self._raise_if_non_retryable_client_error(refused)
+            raise
 
     async def _handle_final_fallback_async(
         self, messages: Messages, payload: Payload, direct_job=None
@@ -3240,7 +3335,11 @@ class LLM:
             "OPENAI_API_KEY",
         )
 
-        openai_client = OpenAI(api_key=openai_api_key)
+        client_kwargs: dict[str, Any] = {"api_key": openai_api_key}
+        caller_base_url = getattr(self, "_caller_base_url", None)
+        if caller_base_url is not None and openai_api_key == caller_key:
+            client_kwargs["base_url"] = caller_base_url
+        openai_client = OpenAI(**client_kwargs)
         response = openai_client.audio.transcriptions.create(
             model="whisper-1", file=("audio.wav", audio_bytes)
         )
@@ -3394,6 +3493,7 @@ class LLM:
             )
             if gateway_content is not None:
                 return gateway_content
+            self._require_vertex_credentials()
 
         # Fallback: existing litellm path
         try:

@@ -258,8 +258,8 @@ func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *
 	if gr.SystemInstruction != nil {
 		t.Fatalf("SystemInstruction = %+v, want nil when no leading system message", gr.SystemInstruction)
 	}
-	if len(gr.Contents) != 3 {
-		t.Fatalf("contents length = %d, want 3", len(gr.Contents))
+	if len(gr.Contents) != 2 {
+		t.Fatalf("contents length = %d, want 2", len(gr.Contents))
 	}
 	if gr.Contents[0].Role != "user" || len(gr.Contents[0].Parts) != 2 {
 		t.Fatalf("contents[0] = %+v, want user with 2 coalesced parts", gr.Contents[0])
@@ -269,9 +269,6 @@ func TestTranslateRequest_MidConversationSystemImmediatelyAfterUserCoalesces(t *
 	}
 	if gr.Contents[1].Role != "model" {
 		t.Errorf("contents[1].Role = %q, want %q", gr.Contents[1].Role, "model")
-	}
-	if gr.Contents[2].Role != "user" || len(gr.Contents[2].Parts) != 1 || gr.Contents[2].Parts[0].Text != emptyContentsFallbackText {
-		t.Errorf("contents[2] = %+v, want trailing fallback user turn", gr.Contents[2])
 	}
 }
 
@@ -1267,7 +1264,6 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 				{role: "model", parts: []string{"text:a1"}},
 				{role: "user", parts: []string{"text:u2"}},
 				{role: "model", parts: []string{"text:a3"}},
-				{role: "user", parts: []string{"text:."}},
 			},
 		},
 		{
@@ -1298,7 +1294,6 @@ func TestTranslateRequest_EmptyContentAndMerging(t *testing.T) {
 			wantTurns: []expectedTurn{
 				{role: "user", parts: []string{"text:u0"}},
 				{role: "model", parts: []string{"text:a1", "text:a2"}},
-				{role: "user", parts: []string{"text:."}},
 			},
 		},
 		{
@@ -2283,8 +2278,19 @@ func TestTranslateResponse_FinishReasonMapping(t *testing.T) {
 		{"IMAGE_SAFETY", "content_filter"},
 		{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
 		{"IMAGE_RECITATION", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "stop"},
-		{"OTHER", "stop"},
+		{"MALFORMED_FUNCTION_CALL", "length"},
+		{"UNEXPECTED_TOOL_CALL", "length"},
+		{"TOO_MANY_TOOL_CALLS", "length"},
+		{"MALFORMED_RESPONSE", "length"},
+		{"CONTINUATION", "length"},
+		{"MISSING_THOUGHT_SIGNATURE", "length"},
+		{"NO_IMAGE", "length"},
+		{"IMAGE_OTHER", "length"},
+		{"OTHER", "length"},
+		{"LANGUAGE", "content_filter"},
+		{"MODEL_ARMOR", "content_filter"},
+		{"ESCALATION", "content_filter"},
+		{"PUP_LIMITED_DISABLED", "content_filter"},
 		{"FINISH_REASON_UNSPECIFIED", "stop"},
 		{"UNKNOWN_VALUE", "stop"},
 		{"", "stop"},
@@ -2329,8 +2335,19 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 		{"IMAGE_SAFETY", "content_filter"},
 		{"IMAGE_PROHIBITED_CONTENT", "content_filter"},
 		{"IMAGE_RECITATION", "content_filter"},
-		{"MALFORMED_FUNCTION_CALL", "stop"},
-		{"OTHER", "stop"},
+		{"MALFORMED_FUNCTION_CALL", "length"},
+		{"UNEXPECTED_TOOL_CALL", "length"},
+		{"TOO_MANY_TOOL_CALLS", "length"},
+		{"MALFORMED_RESPONSE", "length"},
+		{"CONTINUATION", "length"},
+		{"MISSING_THOUGHT_SIGNATURE", "length"},
+		{"NO_IMAGE", "length"},
+		{"IMAGE_OTHER", "length"},
+		{"OTHER", "length"},
+		{"LANGUAGE", "content_filter"},
+		{"MODEL_ARMOR", "content_filter"},
+		{"ESCALATION", "content_filter"},
+		{"PUP_LIMITED_DISABLED", "content_filter"},
 		{"FINISH_REASON_UNSPECIFIED", "stop"},
 		{"UNKNOWN_VALUE", "stop"},
 	}
@@ -2354,22 +2371,24 @@ func TestParseStreamData_FinishReasonMapping(t *testing.T) {
 	}
 }
 
-// The token limit can cut an answer after its first call. "tool_calls" would tell the
-// client that these are all calls.
+// The token limit, or a further call that Gemini could not read, can end an answer after its
+// first call. "tool_calls" would tell the client that these are all calls.
 func TestFinishReason_TokenLimitAfterACall(t *testing.T) {
-	resp := &geminiResponse{Candidates: []geminiCandidate{{
-		Content:      geminiContent{Parts: []geminiPart{{FunctionCall: &geminiFunctionCall{Name: "f", Args: json.RawMessage(`{}`)}}}},
-		FinishReason: "MAX_TOKENS",
-	}}}
-	if got := translateResponse(resp, "test-model").Choices[0].FinishReason; got != "length" {
-		t.Errorf("non-stream finish reason = %q, want length", got)
-	}
-	chunk, err := newStreamState("test-model").parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},"finishReason":"MAX_TOKENS"}]}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := chunk.Choices[0].FinishReason; got == nil || *got != "length" {
-		t.Errorf("stream finish reason = %v, want length", got)
+	for _, reason := range []string{"MAX_TOKENS", "MALFORMED_FUNCTION_CALL", "OTHER"} {
+		resp := &geminiResponse{Candidates: []geminiCandidate{{
+			Content:      geminiContent{Parts: []geminiPart{{FunctionCall: &geminiFunctionCall{Name: "f", Args: json.RawMessage(`{}`)}}}},
+			FinishReason: reason,
+		}}}
+		if got := translateResponse(resp, "test-model").Choices[0].FinishReason; got != "length" {
+			t.Errorf("%s: non-stream finish reason = %q, want length", reason, got)
+		}
+		chunk, err := newStreamState("test-model").parseStreamData(`{"candidates":[{"content":{"role":"model","parts":[{"functionCall":{"name":"f","args":{}}}]},"finishReason":"` + reason + `"}]}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := chunk.Choices[0].FinishReason; got == nil || *got != "length" {
+			t.Errorf("%s: stream finish reason = %v, want length", reason, got)
+		}
 	}
 }
 
@@ -2494,7 +2513,7 @@ func TestGemini_EmptyCandidateAndFinishReasonLogging(t *testing.T) {
 		}
 		translateResponse(resp, "gemini-3-flash-preview")
 		records := logs()
-		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "stop" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
+		if len(records) != 1 || records[0]["level"] != "WARN" || records[0]["finish_reason"] != "length" || records[0]["native_finish_reason"] != "MALFORMED_FUNCTION_CALL" {
 			t.Errorf("unexpected log records: %+v", records)
 		}
 	})
@@ -2510,7 +2529,7 @@ func TestGemini_EmptyCandidateAndFinishReasonLogging(t *testing.T) {
 			t.Fatalf("log records = %d, want 1 (%+v)", len(records), records)
 		}
 		record := records[0]
-		if record["level"] != "WARN" || record["model"] != "gemini-3-flash-preview" || record["finish_reason"] != "stop" || record["native_finish_reason"] != "OTHER" || record["stream"] != true {
+		if record["level"] != "WARN" || record["model"] != "gemini-3-flash-preview" || record["finish_reason"] != "length" || record["native_finish_reason"] != "OTHER" || record["stream"] != true {
 			t.Errorf("unexpected log record: %+v", record)
 		}
 	})
@@ -3426,7 +3445,9 @@ func TestTranslateResponse_PreservesCachedTokensWithoutInventingCacheHits(t *tes
 	}
 }
 
-func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
+// A chat that ends with a turn of the assistant keeps that end, so that the model can
+// go on with it.
+func TestTranslateRequest_TrailingModelTurnStaysLast(t *testing.T) {
 	tests := []struct {
 		name      string
 		messages  []models.Message
@@ -3439,16 +3460,16 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 				{Role: "user", Content: mustJSON("Extract JSON")},
 				{Role: "assistant", Content: mustJSON("{")},
 			},
-			wantRoles: []string{"user", "model", "user"},
-			wantTexts: []string{"Extract JSON", "{", emptyContentsFallbackText},
+			wantRoles: []string{"user", "model"},
+			wantTexts: []string{"Extract JSON", "{"},
 		},
 		{
 			name: "single assistant turn",
 			messages: []models.Message{
 				{Role: "assistant", Content: mustJSON("Previous reply")},
 			},
-			wantRoles: []string{"model", "user"},
-			wantTexts: []string{"Previous reply", emptyContentsFallbackText},
+			wantRoles: []string{"model"},
+			wantTexts: []string{"Previous reply"},
 		},
 		{
 			name: "empty mid-conversation system after assistant",
@@ -3457,8 +3478,8 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 				{Role: "assistant", Content: mustJSON("hello")},
 				{Role: "system", Content: mustJSON("")},
 			},
-			wantRoles: []string{"user", "model", "user"},
-			wantTexts: []string{"hi", "hello", emptyContentsFallbackText},
+			wantRoles: []string{"user", "model"},
+			wantTexts: []string{"hi", "hello"},
 		},
 	}
 
@@ -3498,12 +3519,12 @@ func TestTranslateRequest_TrailingModelTurnAppendsUserTurn(t *testing.T) {
 		}
 		gr, _ := translateRequest(canonical)
 		assertNoEmptyMarshalledParts(t, gr)
-		if len(gr.Contents) != 3 {
-			t.Fatalf("len(gr.Contents) = %d, want 3 (%+v)", len(gr.Contents), gr.Contents)
+		if len(gr.Contents) != 2 {
+			t.Fatalf("len(gr.Contents) = %d, want 2 (%+v)", len(gr.Contents), gr.Contents)
 		}
 		last := gr.Contents[len(gr.Contents)-1]
-		if last.Role != "user" || len(last.Parts) != 1 || last.Parts[0].Text != emptyContentsFallbackText {
-			t.Fatalf("last turn = %+v, want user(%q)", last, emptyContentsFallbackText)
+		if last.Role != "model" || len(last.Parts) != 1 || last.Parts[0].Text != "Here is the summary:" {
+			t.Fatalf("last turn = %+v, want the assistant's", last)
 		}
 	})
 }
@@ -3536,7 +3557,7 @@ func TestTranslateRequest_ManyMessagesInOneTurn(t *testing.T) {
 		want     []int // parts per turn
 	}{
 		{"user", slices.Repeat([]models.Message{text("user")}, n), []int{n}},
-		{"assistant", slices.Repeat([]models.Message{text("assistant")}, n), []int{n, 1}},
+		{"assistant", slices.Repeat([]models.Message{text("assistant")}, n), []int{n}},
 		{"text before the results", slices.Concat([]models.Message{calls, text("system")}, results), []int{n, n, 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

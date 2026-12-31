@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ownmem-memory
+version: 1.0.0
+name: ownmem memory
+description: Zero-knowledge encrypted AI memory you own. Search, read and edit it from any agent; calls are free.
+vendor:
+  name: ownmem memory
+  domains:
+  - ownmem.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://ownmem.ai/docs/agents-mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ownmem.ai/docs/agents-mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

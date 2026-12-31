@@ -212,28 +212,20 @@ A retained legacy span mirror from an older `--distributed` install is inspected
 left untouched. Its source/destination identity, mapping and health must still
 pass validation; upgrading does not require deleting that mirror or its data.
 
-### Upgrading an existing install: the trajectory store columns
-
-This release adds the trajectory store schema to the native ClickHouse layout: a
-new, empty `trajectory_items` table and six pointer columns on `spans`. The store
-stays off: nothing writes to it, and readers stay off while
-`FI_TRAJECTORY_STORE_READ_ENABLED` is unset (leave it unset). A fresh install creates them in step
-2. A retained install gets them through one named upgrade,
-`native:040_trajectory_store`, which is the first native step that ALTERs an
-existing `spans` table.
+### Upgrading an existing install: ClickHouse CDC upgrades
 
 With an external ClickHouse, the user the job connects as needs the privileges
 listed under "Your own ClickHouse" in
 [Upgrading to this release](../INSTALLATION.md#upgrading-to-this-release).
 
-The production overlay runs the native job inspect-only, so after pulling this
-release that job reports `"ready": false` with
-`"pending_upgrades": ["native:040_trajectory_store"]` and exits 1. The overlay
-also runs `clickhouse-cdc-bootstrap` inspect-only, and this release adds two
-CDC upgrades, `cdc_006_datasets_experiments_v2_fields.sql` and
-`cdc_007_dataset_status_and_failure_reason.sql`, so that job reports
+The production overlay runs `clickhouse-native-bootstrap` and
+`clickhouse-cdc-bootstrap` inspect-only. This release adds three CDC upgrades,
+`cdc_006_datasets_experiments_v2_fields.sql`,
+`cdc_007_dataset_status_and_failure_reason.sql` and
+`cdc_008_agent_version_activated_at.sql`, so the CDC job reports
 `"ready": false` with `"derived_upgrade_required": true` and exits 1 until
-they are applied. Both jobs block boot (the backend and
+they are applied (and a retained pre-028 `spans` table or missing `saved_tags`
+table is reported by the native job). Both jobs block boot (the backend and
 `metrics-schema-bootstrap` wait for them) until you apply each one once: the
 native job first, then the CDC job (step 4 of the first-install steps). With
 `./bin/update --production`, run them as the release's initialization jobs,
@@ -245,45 +237,29 @@ after step 1, between `apply --stage` and `apply` (see
 # Stop the span writers first (recommended): the collector and the services
 # that ingest traces. $COMPOSE is defined in the first-install steps above.
 $COMPOSE stop fi-collector backend worker worker-trace-ingestion
-$COMPOSE run --rm \
+# Keep --no-deps here: without it Compose repeats the PostgreSQL schema job
+# before every command while the API is stopped. The databases and PeerDB must
+# still be running; if you stopped them as well, start them first.
+$COMPOSE run --rm --no-deps \
   clickhouse-native-bootstrap --phase native --apply
-$COMPOSE run --rm \
+$COMPOSE run --rm --no-deps \
   clickhouse-native-bootstrap --phase native   # expect "ready": true
 # The CDC upgrades: waits for the PeerDB mirrors, then applies them.
-$COMPOSE run --rm \
+$COMPOSE run --rm --no-deps \
   clickhouse-cdc-bootstrap --phase cdc --apply --wait-for-mirrors --timeout 900
-$COMPOSE run --rm \
+$COMPOSE run --rm --no-deps \
   clickhouse-cdc-bootstrap --phase cdc --wait-for-mirrors --timeout 900
 # expect "ready": true from the last command
 # Then restart: ./bin/update --production apply, or, for a manual update
 # without bin/update, $COMPOSE up -d
 ```
 
-The two CDC upgrades add `description`, `metadata`, `tags`, `folder_id`,
-`status` and `failure_reason` to the ClickHouse `model_hub_dataset` table and
-`value_updated_at` to `model_hub_score`, each with `ADD COLUMN IF NOT EXISTS`.
-That is a metadata change: no part is rewritten and no data is backfilled. Each
-is recorded once applied, so running the same command again changes nothing.
-
-The upgrade runs only the packaged `CREATE TABLE IF NOT EXISTS trajectory_items`
-and a six-column `ADD COLUMN IF NOT EXISTS` with constant defaults. That is a
-metadata change: existing parts are not rewritten and no mutation is queued, so
-it takes about a second at any table size. It has also been tested with a
-previous-release collector inserting throughout, so a writer you missed loses no
-data, but stopping writers keeps the window clean. If the job is interrupted,
-run the same `--apply` again until nothing is pending: it resumes from the
-columns already added. Do this before any downgrade, because the previous
-release refuses a partial set of the six columns.
-
-Downgrading to v1.60 or later stays supported after this upgrade: those
-releases accept `spans` with all six columns and ignore `trajectory_items`.
-Releases before v1.60 refuse the new columns, so going back to one of them needs
-the backup taken before this upgrade restored. Do not set
-`FI_TRAJECTORY_DEDUP_MODE`, `FI_TRAJECTORY_DEDUP_PROJECTS`, `FI_COMPACT_SPAN_ATTRS`
-or `FI_BILL_DEDUPED_BYTES`: in this release the collector refuses to start when
-the mode is anything other than `off`, when a project is listed, or when either
-of the last two is a true value, and that refusal is what keeps the downgrade
-safe.
+The CDC upgrades add `description`, `metadata`, `tags`, `folder_id`,
+`status` and `failure_reason` to the ClickHouse `model_hub_dataset` table,
+`value_updated_at` to `model_hub_score`, and `activated_at` to
+`simulate_agent_version`, each with `ADD COLUMN IF NOT EXISTS`. That is a
+metadata change: no part is rewritten and no data is backfilled. Each is
+recorded once applied, so running the same command again changes nothing.
 
 ### Upgrading an existing install: backfill before you cut over
 
@@ -381,15 +357,19 @@ Tag edits in Observe can be kept in their own ClickHouse table, `saved_tags`
 or trace that exists only in ClickHouse can be tagged too. The backend uses the
 table only while `FI_SAVED_TAGS_ENABLED=true` (set it on the backend and worker
 services alike). It is off by default, and while it
-is off no reader queries the table and both tag endpoints edit Postgres only, as
-in earlier releases.
+is off no reader queries the table. A tag edit then goes to Postgres, and for a
+trace that exists only in ClickHouse to the trace's own row in `traces`: names
+only, and a later batch of the same trace resets them. A span that exists only in
+ClickHouse can't be tagged while the flag is off.
 
 Create the table before you turn the flag on:
 
 - **Standalone and Helm (OSS bootstrap):** the native bootstrap creates the empty
   `saved_tags` table, also on an install that already holds spans.
 - **Any other ClickHouse (hosted, or a cluster you manage):** no migration creates
-  it. Apply 041 alone, on every replica the backend reads:
+  it. Apply 041 alone, on every replica the backend reads, as a one-off process
+  with `SERVICE_TYPE=bootstrap STARTUP_DB_MUTATION_MODE=operator NO_STARTUP_DB_MUTATIONS=false`
+  in its environment (an ordinary backend process refuses the command):
 
 ```bash
 # single node
@@ -399,8 +379,7 @@ python manage.py ch25_apply_schema --files 041_saved_tags.sql \
   --replicated --cluster <cluster> --zk-table-path-prefix <prefix>
 ```
 
-Keep `--files`: a plain `ch25_apply_schema` also applies every other pending file,
-including 040's `ALTER TABLE spans` on a cluster that does not have it yet.
+Keep `--files`: a plain `ch25_apply_schema` also applies every other pending file.
 
 With the flag on and the table missing, reads show the ingested tags (one
 warning is logged) and a tag edit is saved to Postgres, when the span or trace
@@ -433,10 +412,12 @@ optionally lowers its deliberation (for example `minimal`) where the model suppo
 
 Each hosted sandbox launch first mints its own short-lived gateway key through
 `AGENTCC_ADMIN_TOKEN`: scoped to the run's models, capped in spend, and revoked when the run
-ends. `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
+ends. The cap is `AGENTCC_SANDBOX_KEY_MAX_SPEND_USD` (1000 US dollars unless set); past it
+the gateway refuses the run's model calls.
+`AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` decides what happens when that key cannot be
 minted. Unset or blank, it is `false` on a self-hosted install and `true` when
-`CLOUD_DEPLOYMENT` names a Future AGI Cloud region; an explicit value wins either way, so
-`false` turns it off on Cloud.
+`CLOUD_DEPLOYMENT` names a Future AGI Cloud region with per-run keys configured; an explicit
+value wins either way, so `false` turns it off on Cloud.
 
 - Off: the launch still starts. Normal builds, certify/prove validations and release runs
   fall back to the shared `AGENTCC_HARNESS_API_KEY`; launches that place no calls use a
@@ -446,15 +427,25 @@ minted. Unset or blank, it is `false` on a self-hosted install and `true` when
   `sandbox_ephemeral_key_issue_failed`), whether or not it places calls. It never falls
   back to `AGENTCC_HARNESS_API_KEY`.
 
-Turn it on for multi-tenant self-hosted installs, where sandboxes run code you do not control
-and must never hold the long-lived platform key. Set it on the backend and on every worker
-that launches sandboxes (the simulation-runner worker). Before turning it on, check that:
+A Future AGI Cloud region has per-run keys configured once `RL_METERING_PLATFORM_ORG_ID`,
+`AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` or `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is set. With none
+of them set, no per-run key is minted there and builds, runs and chats use
+`AGENTCC_HARNESS_API_KEY`.
+
+Turn `AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY` on for multi-tenant self-hosted installs, where
+sandboxes run code you do not control and must never hold the long-lived platform key. Set it
+on the backend and on every worker that launches sandboxes (the simulation-runner worker).
+Before turning it on, or setting any of the three on Cloud, check that:
 
 - `AGENTCC_ADMIN_TOKEN` is set on those same services;
 - a platform organization resolves: `RL_METERING_PLATFORM_ORG_ID`, or an active stored
   gateway key whose hash matches `AGENTCC_HARNESS_API_KEY`;
 - `AGENTCC_SANDBOX_EPHEMERAL_KEYS` is left on (the default). With it off no per-run key is
-  minted, so calling launches are refused.
+  minted, so calling launches are refused;
+- the platform organization has a gateway provider for every model a run calls;
+- the gateway runs one replica, or its replicas share Redis. Without Redis, the replica that
+  mints a per-run key is the only one that holds it, so with more than one a sandbox's calls
+  can be answered `401`.
 
 ## Email alerts need Temporal
 
@@ -642,7 +633,7 @@ TLS proxy (Caddy/nginx)
    └── api.example.com → backend   (port 8000)
 ```
 
-Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. Make sure backend's `CORS_ALLOWED_ORIGINS` includes `https://app.example.com`.
+Set `FRONTEND_URL=https://app.example.com` and set both `BASE_URL` and `VITE_HOST_API` to `https://api.example.com`. With `CORS_RESTRICT_TO_UI=true`, which `deploy/setup.sh` writes into a new env file, only web pages of `https://app.example.com` may call the API from a browser. To let others call it, list them in `CORS_ALLOWED_ORIGINS`, together with `https://app.example.com`; the production overlay reads that list, and `EXTRA_CSRF_ORIGINS`, only when `CORS_RESTRICT_TO_UI` is set too. Without the switch any web page may call the API with an API key, as in releases up to v1.68.0, so an upgraded install keeps working as it is; add the switch to restrict it.
 
 ### B. Single-origin via reverse proxy route-split
 
@@ -914,41 +905,55 @@ and `deploy/setup.sh` refuse to restart while it is not loaded. To opt out, set
 `CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor-relaxed` (once loaded) or
 `unconfined` in `deploy/.env.production`.
 
+Upgraded installs keep accepting browser requests from every origin by default.
+To restrict browser origins to `FRONTEND_URL`, `APP_URL`, `EXTRA_CSRF_ORIGINS`,
+and the API's own address — or to the exact origins in `CORS_ALLOWED_ORIGINS`
+when set — set `CORS_RESTRICT_TO_UI=true` alongside those values in
+`deploy/.env.production` before the `up` below. Without `CORS_RESTRICT_TO_UI=true`,
+`CORS_ALLOWED_ORIGINS` and `EXTRA_CSRF_ORIGINS` are not passed to the backend.
+
+If you serve HTTPS from the UI image itself
+([Native HTTPS](#native-https-for-the-gateway-and-dashboard-compose)): it now
+runs as uid 101 and listens on 8080 and 8443, not as root on 80 and 443.
+Run `sudo chown 101:101 certs/dashboard/tls.key` first (releases up to v1.68
+read the key as root either way), and make your renewal job leave each new key
+readable by uid 101. Together with the `up` below, not earlier, set
+`FRONTEND_HTTP_PORT` to `"8080"` and `FRONTEND_TLS_PORT` to `"8443"` in your
+override, and publish `443:8443` instead of `443:443`. Otherwise the frontend
+does not start, or nothing answers on the published ports. A `config.js`
+mounted from the host must belong to uid 101 too, and an override or proxy
+container that uses port 80 of the `frontend` service must use 8080.
+
+`CODE_EXECUTOR_LOCAL_FALLBACK=true` in `deploy/.env.production` no longer has
+any effect: code evals, built-in ones such as Is JSON included, run only in
+`code-executor` and fail while it is not running.
+
 The UI (`FRONTEND_PORT`, `3000`) and LLM gateway (`AGENTCC_GATEWAY_PORT`,
-`8090`) now listen on `127.0.0.1` unless `deploy/.env.production` sets
-`FI_UI_BIND` and `FI_GATEWAY_BIND`; releases up to v1.68.0 listened on every
-interface. `./bin/update --production apply --stage` keeps an install that
-listened on every interface as it was: it writes the variables with an empty
-value, which means every IPv4 and IPv6 interface (`0.0.0.0` or `::` when the
-port was published on IPv4 only or IPv6 only), and says so. This manual
-upgrade and `deploy/setup.sh` do not. The manual upgrade says nothing;
-`deploy/setup.sh`, on an existing file, prints a notice naming whichever of the
-two variables the file leaves unset, and writes neither (set it to `127.0.0.1`
-to keep the default and silence the notice).
+`8090`) of an upgraded install listen where they did: on every IPv4 and IPv6
+interface while `deploy/.env.production` leaves `FI_UI_BIND` and
+`FI_GATEWAY_BIND` unset or empty, as in releases up to v1.68.0. A new file that
+`deploy/setup.sh` writes sets both to `127.0.0.1`; on an existing file it prints
+a notice naming whichever of the two variables the file leaves unset, and writes
+neither.
 
-- **Not affected:** a TLS proxy on the same host that forwards to
-  `localhost:3000` or `127.0.0.1:3000`, as in the Caddy and nginx examples
-  in "Reverse proxy + TLS" above.
-- **Affected:** a proxy or load balancer on another machine; a proxy in a
-  container that reaches the host's port through the Docker bridge or the
-  host's address; SDKs and other clients that call the gateway on `:8090` from
-  another machine. After the upgrade they get connection refused.
-
-To keep the old behaviour, add these lines to `deploy/.env.production` before
-the `up` below (or run `$COMPOSE up -d --no-build` again after adding them):
+Both ports serve plain HTTP, and Docker's published ports bypass host firewalls
+such as `ufw`. When only a TLS proxy on the same host uses them, forwarding to
+`localhost:3000` or `127.0.0.1:3000` as in the Caddy and nginx examples in
+"Reverse proxy + TLS" above, keep them to the host: add these lines to
+`deploy/.env.production` before the `up` below (or run
+`$COMPOSE up -d --no-build` again after adding them):
 
 ```
-FI_UI_BIND=0.0.0.0
-FI_GATEWAY_BIND=0.0.0.0   # only if callers on other machines use :8090
+FI_UI_BIND=127.0.0.1
+FI_GATEWAY_BIND=127.0.0.1
 ```
 
-Both ports serve plain HTTP, and `0.0.0.0` or an empty value publishes them on
-every interface of the host. Docker's published ports bypass host firewalls
-such as `ufw`, so restrict them to the proxy's address with your cloud
-firewall, security group or the `DOCKER-USER` chain, and keep them off the
-internet (the pre-flight checklist below: the frontend is not exposed publicly
-on port 3000). Leave both unset (or `127.0.0.1`) when the proxy runs on the
-host.
+Leave a line out when another machine or container reaches that port: a proxy or
+load balancer on another machine, a proxy in a container that goes through the
+Docker bridge or the host's address, or SDKs and other clients that call the
+gateway on `:8090`. Restrict the port to them with your cloud firewall, security
+group or the `DOCKER-USER` chain, and keep it off the internet (the pre-flight
+checklist below: the frontend is not exposed publicly on port 3000).
 
 ```bash
 COMPOSE="python3 -I deploy/update/production_compose.py docker compose --env-file deploy/.env.production \
@@ -1158,7 +1163,11 @@ files ([Required settings](#required-settings-env)), generates
 its profiles in `COMPOSE_FILE` and `COMPOSE_PROFILES`, so plain
 `docker compose` commands include Omega from then on. Before anything starts,
 Compose reads the whole stack, your own Compose files included. If it cannot,
-the installer says why, puts `.env` back and stops. With `--no-up` nothing
+the installer says why, puts `.env` back and stops. It puts `.env` back too when
+the run ends later but before the stack starts, for example with a build that
+fails or Ctrl-C at the account question. Once the stack starts, `.env` keeps
+Omega whatever happens, because the volumes are made with the passwords in it:
+run the command again, or take Omega out as below. With `--no-up` nothing
 starts, so a value that you still have to fill in is only named. It ends once the gateway answers `{"ready":true}` on `/omega/api/readyz`, or
 names the service that does not run and exits with 1; Future AGI keeps running.
 

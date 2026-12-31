@@ -54,10 +54,16 @@ from tracer.services.clickhouse.query_builders.base import (
     exact_datetime_bounds_in_sql,
     long_window_interval,
 )
+from tracer.services.clickhouse.query_builders.eval_metrics import (
+    PASS_FAIL,
+    normalize_eval_output_type,
+    selected_pass_fail_value,
+)
 from tracer.services.clickhouse.query_builders.exact_graph_predicates import (
     compile_exact_graph_row_predicates,
 )
 from tracer.services.clickhouse.query_builders.filters import (
+    build_message_filter_predicate,
     build_numeric_filter_predicate,
 )
 from tracer.services.clickhouse.query_builders.latest_filter_predicates import (
@@ -71,7 +77,10 @@ from tracer.services.clickhouse.query_builders.session_filters import (
     TOPIC_FILTER_COL,
     build_session_id_filter_clause,
 )
-from tracer.services.clickhouse.query_builders.time_series import graph_cost_flags_sql
+from tracer.services.clickhouse.query_builders.time_series import (
+    DERIVED_ATTRIBUTE_METRIC_ADDITIVE_COLUMNS,
+    graph_cost_flags_sql,
+)
 from tracer.services.clickhouse.query_builders.trace_usage import (
     source_summary_sql,
     usage_coverage_sql,
@@ -1739,6 +1748,22 @@ def _merge_exact_trace_contribution_rows(
         )
         for rows, columns in batches
     )
+    derived_specs = [
+        (sum_column, count_column, output_column)
+        for sum_column, count_column, output_column in DERIVED_ATTRIBUTE_METRIC_ADDITIVE_COLUMNS.values()
+        if batches
+        and all(
+            (sum_column in columns and count_column in columns)
+            or (
+                bool(rows)
+                and all(
+                    isinstance(row, dict) and sum_column in row and count_column in row
+                    for row in rows
+                )
+            )
+            for rows, columns in batches
+        )
+    ]
     merged: dict[Any, dict[str, Any]] = {}
     for rows, columns in batches:
         for row in rows:
@@ -1760,6 +1785,11 @@ def _merge_exact_trace_contribution_rows(
                     "prompt_tokens": 0,
                     "completion_tokens": 0,
                     "error_count": 0,
+                    **{
+                        field: 0.0 if field == sum_column else 0
+                        for sum_column, count_column, _ in derived_specs
+                        for field in (sum_column, count_column)
+                    },
                 },
             )
             state["latency_sum"] += int(_row_value(row, columns, "latency_sum", 0) or 0)
@@ -1784,6 +1814,13 @@ def _merge_exact_trace_contribution_rows(
                 _row_value(row, columns, "completion_tokens", 0) or 0
             )
             state["error_count"] += int(_row_value(row, columns, "error_count", 0) or 0)
+            for sum_column, count_column, _ in derived_specs:
+                state[sum_column] += float(
+                    _row_value(row, columns, sum_column, 0.0) or 0.0
+                )
+                state[count_column] += int(
+                    _row_value(row, columns, count_column, 0) or 0
+                )
 
     if len(merged) > EXACT_GRAPH_MAX_RESULT_ROWS:
         raise ExactGraphReadError(
@@ -1814,6 +1851,14 @@ def _merge_exact_trace_contribution_rows(
                 "prompt_tokens": state["prompt_tokens"],
                 "completion_tokens": state["completion_tokens"],
                 "error_rate": state["error_count"] * 100.0 / denominator,
+                **{
+                    output_column: (
+                        state[sum_column] / state[count_column]
+                        if state[count_column]
+                        else None
+                    )
+                    for sum_column, count_column, output_column in derived_specs
+                },
             }
         )
     encoded_size = len(
@@ -1837,6 +1882,8 @@ def _merge_exact_trace_contribution_rows(
     ]
     if has_coverage:
         columns.extend(coverage_fields)
+    if derived_specs:
+        columns.extend(output_column for _, _, output_column in derived_specs)
     return rows, columns
 
 
@@ -2021,6 +2068,7 @@ def read_exact_system_graph(
             observe_type=observe_type,
             start_date=start_date,
             end_date=end_date,
+            metric_id=metric_id,
         )
         metrics = builder.format_result([], [])
         return _finalize_exact_graph_payload(
@@ -2046,6 +2094,7 @@ def read_exact_system_graph(
         start_date=start_date,
         end_date=end_date,
         annotation_label_ids=annotation_label_ids,
+        metric_id=metric_id,
     )
     exact_filter_plan = compile_exact_graph_row_predicates(
         filters,
@@ -2445,6 +2494,9 @@ def read_exact_eval_graph(
     if not all_series and str(output_type).upper() in {"CHOICE", "CHOICES"}:
         selected = req_data_config.get("value")
         choices = [str(selected)] if selected not in (None, "") else choices[:1]
+    pass_fail_value = True
+    if not all_series and normalize_eval_output_type(output_type) == PASS_FAIL:
+        pass_fail_value = selected_pass_fail_value(req_data_config.get("value"))
     session_membership_sql = None
     session_membership_params = None
     user_membership_sql = None
@@ -2487,6 +2539,7 @@ def read_exact_eval_graph(
         eval_output_type=output_type,
         eval_name=config.name,
         choices=choices,
+        pass_fail_value=pass_fail_value,
         # Session filters are compiled exactly once by the shared per-session
         # selector. Passing them to the generic trace builder as well would
         # reinterpret aggregate/message fields as raw span attributes.
@@ -3098,47 +3151,6 @@ def _session_filters_need_message_aggregates(filters: list[dict[str, Any]]) -> b
     )
 
 
-def _session_message_content_filtered(filters: list[dict[str, Any]]) -> bool:
-    """Whether a first/last-message filter compares the message's text (any
-    operator but the emptiness checks, which a preview answers exactly)."""
-
-    for item in filters:
-        if _is_raw_attribute_filter(item):
-            continue
-        column_id = item.get("column_id") or item.get("columnId")
-        if column_id not in _SESSION_MESSAGE_FILTER_COLUMNS:
-            continue
-        config = item.get("filter_config") or item.get("filterConfig") or {}
-        filter_op = config.get("filter_op") or config.get("filterOp")
-        if filter_op not in ("is_null", "is_not_null"):
-            return True
-    return False
-
-
-def _session_message_value_sql(state: Any) -> str:
-    """The root value the first/last-message aggregates read.
-
-    The stored input. While the pointer columns exist (READY or KILLED) a
-    message text filter reaches the aggregates only in a scope the item gate
-    found without items (``_session_having_clause`` refuses the others), and
-    each root the aggregates read then carries the inline-scope guard: a
-    compacted root the gate could not see fails the statement instead of
-    supplying its preview, with ``LOGICAL_CONTENT_NOT_YET_VISIBLE`` (retried)
-    when it was written within the fresh window and can be replica lag, else
-    with ``LOGICAL_CONTENT_UNAVAILABLE``. The guard reads ``rs.created_at``:
-    ``rs`` holds every column of the latest root row
-    (``_latest_session_rows_sql``). NOT_READY keeps the dev SQL, as does
-    ``state`` None (no message text filter: emptiness checks read a preview
-    exactly).
-    """
-
-    if state is None or not state.projects_pointers:
-        return "rs.input"
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
-    return trajectory_sql.inline_scope_guard_text_sql(trajectory_sql.INPUT_SIDE, "rs")
-
-
 # Session cost and token values come from the member usage pass: the billable
 # usage of every live member span (latest version) of the session, reduced as
 # the Sessions list does. Roots alone undercount whenever the LLM children
@@ -3305,12 +3317,9 @@ def _session_member_slot(
 
 
 def _session_having_clause(
-    filters: list[dict[str, Any]], params: dict[str, Any], *, state: Any = None
+    filters: list[dict[str, Any]], params: dict[str, Any]
 ) -> str:
-    """Compile the aggregate/message filters accepted by the session list API.
-
-    ``state`` is the trajectory read state the caller decided its message
-    aggregates with (read here when None)."""
+    """Compile the aggregate/message filters accepted by the session list API."""
 
     clauses: list[str] = []
     counter = 0
@@ -3333,53 +3342,17 @@ def _session_having_clause(
         # span attributes silently changes membership and usually returns an
         # empty graph.
         if message_column is not None:
-            if filter_op in ("is_null", "is_not_null"):
-                clauses.append(
-                    f"({message_column} IS NULL OR {message_column} = '')"
-                    if filter_op == "is_null"
-                    else (f"({message_column} IS NOT NULL AND {message_column} != '')")
-                )
-                continue
-            from tracer.services.clickhouse.v2 import trajectory_sql
-            from tracer.services.clickhouse.v2.trajectory_hydration import (
-                TrajectoryHydrationUnavailable,
+            param_name = f"session_having_{counter + 1}"
+            clause = build_message_filter_predicate(
+                message_column,
+                filter_op,
+                filter_value,
+                param_prefix=param_name,
+                params=params,
             )
-
-            # argMin/argMax of a root's stored input is a preview on a
-            # compacted side; no logical rewrite yet, so refuse while READY
-            # in a project scope that holds compacted rows.
-            if trajectory_sql.require_logical_reads_for(
-                params.get("project_id"), state
-            ):
-                raise TrajectoryHydrationUnavailable(
-                    "logical_session_message_unsupported"
-                )
-            op_str = str(filter_op or "")
-            if op_str in ("equals", "not_equals"):
+            clauses.append(clause)
+            if f"%({param_name})s" in clause:
                 counter += 1
-                param_name = f"session_having_{counter}"
-                op = "=" if op_str == "equals" else "!="
-                params[param_name] = filter_value
-                clauses.append(f"{message_column} {op} %({param_name})s")
-                continue
-            if op_str in ("contains", "not_contains", "starts_with", "ends_with"):
-                from tracer.services.clickhouse.query_builders.filters import (
-                    build_literal_text_predicate,
-                )
-
-                counter += 1
-                param_name = f"session_having_{counter}"
-                params[param_name] = filter_value
-                clauses.append(
-                    build_literal_text_predicate(
-                        message_column,
-                        param_name,
-                        op_str,
-                        case_insensitive=True,
-                    )
-                )
-                continue
-            clauses.append("0 = 1")
             continue
 
         counter += 1
@@ -4141,16 +4114,7 @@ def _session_aggregate_source_sql(
     if session_id_clause:
         source_where_clauses.append(session_id_clause)
     session_id_fragment = "WHERE " + " AND ".join(source_where_clauses)
-    # One read-state decision for the message refusal and the aggregates,
-    # taken only when a message text filter reads them.
-    message_state = None
-    if _session_message_content_filtered(filters):
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            trajectory_read_state,
-        )
-
-        message_state = trajectory_read_state()
-    having_clause = _session_having_clause(filters, params, state=message_state)
+    having_clause = _session_having_clause(filters, params)
     anchor_having = (
         "session_start >= fromUnixTimestamp64Micro(%(start_date_us)s) AND session_start < fromUnixTimestamp64Micro(%(end_date_us)s)"
         if anchor_by_session_start
@@ -4168,10 +4132,9 @@ def _session_aggregate_source_sql(
         "HAVING " + " AND ".join(root_having_clauses) if root_having_clauses else ""
     )
     needs_message_aggregates = _session_filters_need_message_aggregates(filters)
-    message_value = _session_message_value_sql(message_state)
     message_aggregate_select = (
-        f",\n        argMin({message_value}, rs.start_time) AS first_message,"
-        f"\n        argMax({message_value}, rs.start_time) AS last_message"
+        ",\n        argMin(rs.input, rs.start_time) AS first_message,"
+        "\n        argMax(rs.input, rs.start_time) AS last_message"
         if needs_message_aggregates
         else ""
     )
@@ -5097,25 +5060,45 @@ def _user_aggregate_source_sql(
     {session_map_ctes},
     resolved_spans AS (
         SELECT
-            {resolved_eu} AS end_user_id,
-            {resolved_session} AS trace_session_id,
-            toString(rs.trace_id) AS trace_id,
-            rs.start_time AS start_time,
-            rs.end_time AS end_time,
-            if(rs.attrs_string['fi.usage.contribution'] = 'none', 0, rs.cost) AS cost,
-            {graph_cost_flags_sql(prefix="rs.")} AS graph_cost_flags,
-            rs.total_tokens AS total_tokens,
-            rs.prompt_tokens AS prompt_tokens,
-            rs.completion_tokens AS completion_tokens,
-            rs.latency_ms AS latency_ms,
-            rs.observation_type AS observation_type,
-            rs.status AS status
-            {user_membership_select}
-        FROM candidate_user_spans AS rs
-        LEFT JOIN eu_survivor_map AS span_eu_remap
-          ON rs.end_user_id = span_eu_remap.any_id
-        LEFT JOIN ts_survivor_map AS span_ts_remap
-          ON rs.trace_session_id = span_ts_remap.any_id
+            *,
+            toUInt8(
+                is_root_with_latency = 1
+                AND row_number() OVER (
+                    PARTITION BY
+                        end_user_id,
+                        trace_id,
+                        is_root_with_latency
+                    ORDER BY start_time ASC, id ASC, observation_type ASC, service_name ASC
+                ) = 1
+            ) AS is_canonical_root_latency
+        FROM (
+            SELECT
+                {resolved_eu} AS end_user_id,
+                {resolved_session} AS trace_session_id,
+                toString(rs.trace_id) AS trace_id,
+                rs.id AS id,
+                rs.service_name AS service_name,
+                rs.parent_span_id AS parent_span_id,
+                toUInt8(
+                    ifNull(rs.parent_span_id, '') = '' AND isNotNull(rs.latency_ms)
+                ) AS is_root_with_latency,
+                rs.start_time AS start_time,
+                rs.end_time AS end_time,
+                if(rs.attrs_string['fi.usage.contribution'] = 'none', 0, rs.cost) AS cost,
+                {graph_cost_flags_sql(prefix="rs.")} AS graph_cost_flags,
+                rs.total_tokens AS total_tokens,
+                rs.prompt_tokens AS prompt_tokens,
+                rs.completion_tokens AS completion_tokens,
+                rs.latency_ms AS latency_ms,
+                rs.observation_type AS observation_type,
+                rs.status AS status
+                {user_membership_select}
+            FROM candidate_user_spans AS rs
+            LEFT JOIN eu_survivor_map AS span_eu_remap
+              ON rs.end_user_id = span_eu_remap.any_id
+            LEFT JOIN ts_survivor_map AS span_ts_remap
+              ON rs.trace_session_id = span_ts_remap.any_id
+        )
     ),
     user_dimensions_raw AS (
         SELECT
@@ -5173,8 +5156,16 @@ def _user_aggregate_source_sql(
                 AND trace_session_id !=
                     toUUID('00000000-0000-0000-0000-000000000000')
             ) AS num_sessions,
-            coalesce(round(avgIf(latency_ms, isNotNull(latency_ms)), 2), 0)
-                AS avg_trace_latency,
+            coalesce(
+                round(
+                    avgIf(
+                        toNullable(toFloat64(latency_ms)),
+                        is_canonical_root_latency = 1
+                    ),
+                    2
+                ),
+                0
+            ) AS avg_trace_latency,
             countIf(observation_type = 'llm') AS num_llm_calls,
             uniqExactIf(trace_id, observation_type = 'guardrail')
                 AS num_guardrails_triggered,
@@ -5749,6 +5740,7 @@ def read_exact_session_system_graph(
         "error_rate": "avg(session_has_error) * 100.0",
         "avg_duration": "avg(session_duration)",
         "avg_traces_per_session": "avg(session_traces)",
+        "total_traces_count": "sum(session_traces)",
     }.get(metric_id)
     if session_value is None:
         raise ValueError("Unsupported session system metric")

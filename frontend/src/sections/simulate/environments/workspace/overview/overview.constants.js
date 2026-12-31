@@ -99,6 +99,8 @@ export const CONNECTOR_LABEL = {
   retell: "Retell",
   retell_chat: "Retell (chat)",
   phone: "Phone",
+  http: "Chat endpoint",
+  chat_endpoint: "Chat endpoint",
   cua_endpoint: "Remote CUA endpoint",
   auto: "Auto",
 };

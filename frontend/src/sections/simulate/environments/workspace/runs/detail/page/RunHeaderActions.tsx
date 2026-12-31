@@ -27,13 +27,15 @@ interface RunHeaderActionsProps {
   identity: RunIdentity | null;
   stats: RunStats;
   live: boolean;
+  loadError?: boolean;
   liveViewAllowed: boolean;
   liveCounts: LiveRunCountsApi | null;
   runStarting: boolean;
   onStartRun?: StartRun;
   // Opens the run's evals; adding one, on an environment without a backend.
   onRunEvals: () => void;
-  exportMenu: ReactNode;
+  // The less used actions, after the main ones.
+  moreMenu: ReactNode;
   fix: RunFix;
 }
 
@@ -45,12 +47,13 @@ export default function RunHeaderActions({
   identity,
   stats,
   live,
+  loadError = false,
   liveViewAllowed,
   liveCounts,
   runStarting,
   onStartRun,
   onRunEvals,
-  exportMenu,
+  moreMenu,
   fix,
 }: RunHeaderActionsProps) {
   const navigate = useNavigate();
@@ -79,6 +82,7 @@ export default function RunHeaderActions({
           // A re-grade reads as running, but its evals stay reachable so the
           // drawer can say why they are locked until grading finishes.
           disabled={
+            loadError ||
             (!backed && !access.canEdit) ||
             (live && executionStatus !== "evaluating")
           }
@@ -94,7 +98,6 @@ export default function RunHeaderActions({
           {backed ? "Run evals" : "Add evals"}
         </Button>
       </ViewerLock>
-      {exportMenu}
       {!liveViewAllowed &&
         resumeState?.resumable &&
         (fixRun ||
@@ -173,6 +176,7 @@ export default function RunHeaderActions({
           </ViewerLock>
         )}
       <RunFixActions fix={fix} identity={identity} live={live} />
+      {moreMenu}
     </>
   );
 }

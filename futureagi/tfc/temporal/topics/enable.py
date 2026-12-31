@@ -42,7 +42,7 @@ from __future__ import annotations
 import asyncio
 import math
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import timedelta
 from types import ModuleType
 
 from temporalio import activity, workflow
@@ -388,14 +388,10 @@ def _distance(vector, centroid) -> float | None:
 
 
 def _parse_time(value):
-    if isinstance(value, datetime):
-        return value
-    if not value:
-        return None
-    try:
-        return datetime.fromisoformat(str(value))
-    except ValueError:
-        return None
+    """The time with its zone; a stored span time without one is UTC."""
+    from tracer.services.analysis_retention import source_time
+
+    return source_time(value)
 
 
 def _quotes(reading: dict) -> list[dict]:
@@ -1303,6 +1299,20 @@ def run_lens_groups_preview(input: TopicLensGroupsPreviewInput) -> dict:
     setup_preview.finish(
         input.preview_id, found, sessions_per_month=found.get("population")
     )
+    if (
+        not (config and config.basic_only)
+        and found.get("sampled")
+        and spend.cost_usd > 0
+    ):
+        from ee.agenthub.topics import billing
+
+        billing.charge_units(
+            project.organization,
+            project,
+            int(found["sampled"]),
+            spend,
+            f"lens-preview:{input.preview_id}",
+        )
     logger.info(
         "topics_lens_groups_previewed",
         preview_id=input.preview_id,

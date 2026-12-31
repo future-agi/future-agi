@@ -29,6 +29,7 @@ import DraggableColResizer from "src/components/draggable-col-resizer";
 import Iconify from "src/components/iconify";
 import { useMapToVariable } from "./useMapToVariable";
 import axios, { readQuery, endpoints } from "src/utils/axios";
+import { requireAllSpans } from "src/api/project/trace-detail-error";
 import { PROJECT_SOURCE } from "src/utils/constants";
 import { ANALYTICS_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
@@ -47,6 +48,7 @@ import {
   listCursorBoundaryIdentity,
   listContinuationParams,
   rememberBoundedListCursorIdentity,
+  requestListWithLegacyAttributeKeysFallback,
   requestListWithLegacyCursorFallback,
 } from "src/utils/listCursorPagination";
 
@@ -79,10 +81,6 @@ import useErrorLocalizerPoll from "../hooks/useErrorLocalizerPoll";
 import {
   buildAutoCtx,
   buildCompositeCtx,
-  contentUnavailableContextMessage,
-  contentUnavailableRunMessage,
-  findUnavailableMappedVariables,
-  findUnavailableWholeContextSides,
   mappedPaths,
   resolveMappingFromRow,
 } from "../utils/evalExecution";
@@ -305,12 +303,15 @@ const normalizeRowType = (value) => {
 export const buildTracingPreviewListParams = ({
   selectedProjectId,
   effectiveFilters,
+  rowType,
 }) => ({
   project_id: selectedProjectId,
   page_number: 0,
   page_size: 50,
   filters: JSON.stringify(effectiveFilters || []),
   cursor_mode: true,
+  // Span attributes come from the span detail, not the list row.
+  ...(rowType === "Span" ? { attribute_keys: "[]" } : {}),
 });
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -979,7 +980,11 @@ const TracingTestMode = React.forwardRef(
           ) =>
             requestListWithLegacyCursorFallback({
               request: (nextParams) =>
-                readQuery(endpoint, { params: nextParams, signal }),
+                requestListWithLegacyAttributeKeysFallback({
+                  request: (legacyParams) =>
+                    readQuery(endpoint, { params: legacyParams, signal }),
+                  params: nextParams,
+                }),
               params,
               pageParam: voice ? "page" : "page_number",
               firstPage: voice ? 1 : 0,
@@ -1076,6 +1081,7 @@ const TracingTestMode = React.forwardRef(
           const params = buildTracingPreviewListParams({
             selectedProjectId,
             effectiveFilters,
+            rowType,
           });
           const initialParams = startingCursor
             ? listContinuationParams(params, startingCursor)
@@ -1260,7 +1266,7 @@ const TracingTestMode = React.forwardRef(
           endpoints.project.getTrace(sessionFirstTraceId),
           { params: { project_id: selectedProjectId } },
         );
-        const r = resp.data?.result || {};
+        const r = requireAllSpans(resp.data?.result) || {};
         return {
           trace: r.trace,
           spans: sortSpansForMapping(
@@ -1355,7 +1361,7 @@ const TracingTestMode = React.forwardRef(
                 signal: controller.signal,
               },
             );
-            const traceResult = data?.result;
+            const traceResult = requireAllSpans(data?.result);
 
             const spans = traceResult?.observation_spans;
             const traceInfo = traceResult?.trace || {};
@@ -1846,47 +1852,13 @@ const TracingTestMode = React.forwardRef(
           if (mapping[variable]) scopedMapping[variable] = mapping[variable];
         }
 
-        // Never evaluate a stored preview as the full content: a mapped value
-        // read from a side listed in `content_unavailable` refuses the run
-        // before any request. The server re-checks every run.
-        const unavailableVariables = findUnavailableMappedVariables(
-          scopedMapping,
-          spanDetail,
-          rowFields,
-          currentRow,
-        );
-        if (unavailableVariables.length > 0) {
-          const message = contentUnavailableRunMessage(unavailableVariables);
-          setError(message);
-          onTestResult?.(false, message);
-          return;
-        }
-        // An agent or custom-code eval reads the posted span_context whole,
-        // whatever the mapping reads. A composite's children are checked by
-        // the server.
-        if (!isComposite) {
-          const unavailableSides = findUnavailableWholeContextSides({
-            evalTypeId,
-            evalType,
-            rowType,
-            spanDetail,
-          });
-          if (unavailableSides.length > 0) {
-            const message = contentUnavailableContextMessage(unavailableSides);
-            setError(message);
-            onTestResult?.(false, message);
-            return;
-          }
-        }
-
         const evalMapping = resolveMappingFromRow(
           scopedMapping,
           spanDetail,
           rowFields,
         );
-        // The path each mapped value was read from, so the server re-checks
-        // only the sides actually read. Session values are resolved by the
-        // server from session_id, so no paths are sent.
+        // Configured field paths for non-session rows; session values are
+        // resolved by the server from `session_id`, so no paths are sent.
         const paths = rowType === "Session" ? {} : mappedPaths(scopedMapping);
         const hasPaths = Object.keys(paths).length > 0;
 
@@ -2015,13 +1987,13 @@ const TracingTestMode = React.forwardRef(
       [handleRunTest],
     );
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         {/* Project selector — hidden when pre-selected (e.g. task flow) */}

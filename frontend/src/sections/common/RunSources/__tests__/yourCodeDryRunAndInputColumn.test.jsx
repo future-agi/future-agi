@@ -52,10 +52,15 @@ describe("Your code dry-run sample_rows.jsonl & Input-role column mapping", () =
       .mockImplementation(() => {});
 
     render(<SdkDoorPanel door="code" context={CTX} />);
+    fireEvent.click(screen.getByTestId("sdk-door-way-sdk"));
+    fireEvent.click(screen.getByTestId("sdk-door-standalone-toggle"));
 
-    const pyScript = screen.getByTestId("sdk-door-script").textContent;
-    expect(pyScript).toContain('INPUT_COLUMN = "question"');
-    expect(pyScript).not.toContain('INPUT_COLUMN = "input"');
+    // the short snippet and the full script read the same column
+    ["sdk-door-script", "sdk-door-standalone-script"].forEach((id) => {
+      const pyScript = screen.getByTestId(id).textContent;
+      expect(pyScript).toContain('INPUT_COLUMN = "question"');
+      expect(pyScript).not.toContain('INPUT_COLUMN = "input"');
+    });
 
     const btn = screen.getByTestId("download-sample-rows");
     expect(btn).toBeEnabled();
@@ -84,8 +89,11 @@ describe("Your code dry-run sample_rows.jsonl & Input-role column mapping", () =
     ]);
 
     fireEvent.click(screen.getByTestId("sdk-door-lang-typescript"));
-    const tsScript = screen.getByTestId("sdk-door-script").textContent;
-    expect(tsScript).toContain('const INPUT_COLUMN = "question";');
+    ["sdk-door-script", "sdk-door-standalone-script"].forEach((id) =>
+      expect(screen.getByTestId(id).textContent).toContain(
+        'const INPUT_COLUMN = "question";',
+      ),
+    );
   });
 
   it("YourCodeRunnerPanel infers INPUT_COLUMN from Input-role columns and downloads sample_rows.jsonl", () => {
@@ -102,8 +110,13 @@ describe("Your code dry-run sample_rows.jsonl & Input-role column mapping", () =
       />,
     );
 
-    const pyScript = screen.getByTestId("your-code-runner-file").textContent;
-    expect(pyScript).toContain('INPUT_COLUMN = "question"');
+    fireEvent.click(screen.getByTestId("your-code-way-sdk"));
+    fireEvent.click(screen.getByTestId("your-code-standalone-toggle"));
+    ["your-code-script", "your-code-runner-file"].forEach((id) =>
+      expect(screen.getByTestId(id).textContent).toContain(
+        'INPUT_COLUMN = "question"',
+      ),
+    );
 
     const btn = screen.getByTestId("download-sample-rows");
     expect(btn).toBeEnabled();

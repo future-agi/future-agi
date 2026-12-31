@@ -29,6 +29,7 @@ import {
   useDevelopSearchStore,
   useDevelopSelectedRowsStore,
 } from "../../../states";
+import { describeShownRows } from "../shownRows";
 import { useDataGridViewStore } from "../useDataGridView";
 import useDataToolbarView from "../useDataToolbarView";
 
@@ -202,6 +203,13 @@ let gridSelection;
 let visibleSearch;
 let finishGridRead;
 let xhrOpen;
+// The rows the grid's last answer was read for, as getRows leaves it.
+let gridShownKey;
+const gridAnswered = () => {
+  gridShownKey = describeShownRows(DATASET).key;
+};
+// GetDatasetTableView's search, as the grid sends it.
+const searched = (key) => ({ key, type: ["text", "image", "audio"] });
 
 // The production host keeps Search rows present and mounts the bulk bar only
 // while selected (DevelopDataRightSection). Do not invent action handlers here.
@@ -216,6 +224,7 @@ function SearchAndActions() {
 }
 
 function mountToolbar() {
+  gridAnswered();
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -278,7 +287,11 @@ beforeEach(() => {
     deselectAll: vi.fn(() => {
       gridSelection = emptySelection();
     }),
-    getGridOption: () => ({ totalRowCount: 2, filteredRowCount: 2 }),
+    getGridOption: () => ({
+      totalRowCount: 2,
+      filteredRowCount: 2,
+      shownKey: gridShownKey,
+    }),
     getRowNode: (id) => ({ data: { row_id: id } }),
     onFilterChanged: vi.fn(() => {
       const query = useDevelopSearchStore.getState().search;
@@ -286,6 +299,7 @@ beforeEach(() => {
       return new Promise((resolve) => {
         finishGridRead = () => {
           visibleSearch = query;
+          gridAnswered();
           resolve();
         };
       });
@@ -300,7 +314,15 @@ beforeEach(() => {
       data: { result: { table: ROWS[query], metadata: { has_more: false } } },
     };
   });
-  h.remove.mockResolvedValue({ data: { result: {} } });
+  // DeleteRowView's answer (develop_dataset.py): it deletes the confirmed
+  // number or refuses.
+  h.remove.mockImplementation(async (_url, { data }) => ({
+    data: {
+      status: true,
+      result: "Row deleted successfully",
+      deleted_rows: data.confirmed_count,
+    },
+  }));
   h.post.mockResolvedValue({ data: { result: { rows: 2, cells: 4 } } });
   const noNetwork = () => {
     throw new Error("Network is forbidden in this test");
@@ -422,16 +444,31 @@ describe("W5-A-002 launch classic search selection scope", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(0);
       });
+      if (name === "Delete") {
+        // The server finds the rows of this search itself.
+        expect(h.get).not.toHaveBeenCalled();
+        expect(h.remove).toHaveBeenCalledExactlyOnceWith(
+          endpoints.develop.deleteDatasetRow(DATASET),
+          {
+            data: {
+              row_ids: [],
+              selected_all_rows: false,
+              selection: {
+                filters: [],
+                search: searched("beta"),
+                exclude_row_ids: [],
+              },
+              confirmed_count: 2,
+            },
+          },
+        );
+        expect(h.post).not.toHaveBeenCalled();
+        return;
+      }
       expect(h.get).toHaveBeenCalledTimes(1);
       expect(JSON.parse(h.get.mock.calls[0][1].params.search).key).toBe("beta");
       const rowIds = ROWS.beta.map((row) => row.row_id);
-      if (name === "Delete") {
-        expect(h.remove).toHaveBeenCalledExactlyOnceWith(
-          endpoints.develop.deleteDatasetRow(DATASET),
-          { data: { row_ids: rowIds, selected_all_rows: false } },
-        );
-        expect(h.post).not.toHaveBeenCalled();
-      } else if (name === "Duplicate") {
+      if (name === "Duplicate") {
         expect(h.post).toHaveBeenCalledExactlyOnceWith(
           endpoints.develop.duplicateDatasetRows(DATASET),
           { row_ids: rowIds, num_copies: 1, selected_all_rows: false },
@@ -493,6 +530,306 @@ describe("W5-A-002 launch classic search selection scope", () => {
     });
     expect(selection()).toEqual({ selectAll: true, toggledNodes: ["alpha-1"] });
     expect(h.gridApi.current.deselectAll).not.toHaveBeenCalled();
+  });
+});
+
+// dataset_version_save.py takes at most 10,000 row ids an operation and
+// snapshots at most 100,000 rows and 128 MiB of text. The page cannot know
+// the text size, so no delete is staged on the real backend.
+describe("a delete with dataset versions claimed", () => {
+  const datasetRows = (total_rows) =>
+    client.setQueryData(["dataset-detail", DATASET, 0, [], [], ""], {
+      data: { result: { table: ROWS.alpha, metadata: { total_rows } } },
+    });
+  const clickDelete = () =>
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+  beforeEach(() => {
+    setLaunchOverrideForTest({
+      launch: true,
+      experimentsBasic: true,
+      madeReal: madeRealSurfaceIds(),
+    });
+    useChangeSetStore.setState({ sets: {} });
+  });
+  afterEach(() => useChangeSetStore.setState({ sets: {} }));
+
+  it.each([
+    ["two rows of a small dataset", 20_000, 2],
+    ["any row above 100,000 rows", 100_001, 2],
+    ["more than 10,000 rows", 20_000, 10_001],
+  ])("asks first, then deletes %s at once", async (_name, total, selected) => {
+    datasetRows(total);
+    h.gridApi.current.getGridOption = () => ({
+      totalRowCount: selected,
+      filteredRowCount: selected,
+      shownKey: gridShownKey,
+    });
+    mountToolbar();
+    selectAll();
+    clickDelete();
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveTextContent("This can't be undone.");
+    expect(h.remove).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith(
+      endpoints.develop.deleteDatasetRow(DATASET),
+      {
+        data: {
+          row_ids: [],
+          selected_all_rows: false,
+          selection: {
+            filters: [],
+            search: searched("alpha"),
+            exclude_row_ids: [],
+          },
+          confirmed_count: selected,
+        },
+      },
+    );
+    expect(useChangeSetStore.getState().getOps(DATASET)).toEqual([]);
+    // Nothing waits for a version, so no Undo or restore is offered.
+    expect(h.snack).toHaveBeenCalledExactlyOnceWith(
+      `${selected} rows deleted`,
+      { variant: "success" },
+    );
+    expect(h.notify).not.toHaveBeenCalled();
+  });
+
+  it("asks for the unsaved changes to be saved or discarded first", () => {
+    datasetRows(20_000);
+    useChangeSetStore.getState().addOp(DATASET, {
+      op: "update_cell",
+      row_id: "alpha-1",
+      column_id: "c1",
+      value: "edited",
+    });
+    mountToolbar();
+    selectAll();
+    clickDelete();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(h.snack).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Save or discard your unsaved changes first.*can't be undone\.$/,
+      ),
+      { variant: "info" },
+    );
+    expectNoWrites();
+    // The edit still waits, and no delete joined it.
+    expect(useChangeSetStore.getState().getOps(DATASET)).toEqual([
+      expect.objectContaining({ op: "update_cell", value: "edited" }),
+    ]);
+  });
+});
+
+// DeleteRowView reads no filter with `selected_all_rows: true`: it deletes
+// every row of the dataset but `row_ids`. A narrowed grid must never send it.
+// select-all-views.test.jsx covers every view with every action.
+describe("the delete of a select-all", () => {
+  const settle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  const setView = (patch) =>
+    useDataGridViewStore.setState({
+      views: {
+        [DATASET]: {
+          ...useDataGridViewStore.getState().view(DATASET),
+          ...patch,
+        },
+      },
+    });
+  const filterColumn = () =>
+    useDevelopFilterStore.setState({
+      filters: [
+        {
+          id: "f1",
+          columnId: "c1",
+          filterConfig: {
+            filterType: "text",
+            filterOp: "equals",
+            filterValue: "alpha",
+          },
+        },
+      ],
+    });
+  const tableReads = () =>
+    h.get.mock.calls.filter(
+      ([url]) => url === endpoints.develop.getDatasetDetail(DATASET),
+    );
+  const expectDeleted = (data) =>
+    expect(h.remove).toHaveBeenCalledExactlyOnceWith(
+      endpoints.develop.deleteDatasetRow(DATASET),
+      { data },
+    );
+
+  beforeEach(() => {
+    setLaunchOverrideForTest({
+      launch: true,
+      experimentsBasic: true,
+      madeReal: madeRealSurfaceIds(),
+    });
+    useChangeSetStore.setState({ sets: {} });
+    useDevelopSearchStore.setState({ search: "" });
+    // GetDatasetTableView's answer: the rows the filters leave.
+    h.get.mockResolvedValue({
+      data: {
+        status: true,
+        result: {
+          metadata: {
+            dataset_name: "Query scope",
+            total_rows: 2,
+            total_pages: 1,
+            page_size: 500,
+            current_page_index: 0,
+            has_more: false,
+            next_page_index: null,
+            next_cursor: null,
+            is_exact: false,
+            snapshot_bound: false,
+            error_messages: [],
+          },
+          column_config: [],
+          table: ROWS.alpha.map((row, order) => ({ ...row, order })),
+        },
+      },
+    });
+  });
+
+  it.each([
+    ["every row", []],
+    ["every row but the unticked one", ["alpha-1"]],
+  ])(
+    "deletes %s of an unfiltered dataset in one short request",
+    async (_label, unticked) => {
+      mountToolbar();
+      selectAll(unticked);
+      fireEvent.click(openAction("Delete"));
+      await settle();
+      // No row is read or named first: a big dataset's ids pass the server's
+      // body limit.
+      expect(tableReads()).toHaveLength(0);
+      const count = 2 - unticked.length;
+      expectDeleted({
+        row_ids: unticked,
+        selected_all_rows: true,
+        confirmed_count: count,
+      });
+      expect(h.snack).toHaveBeenCalledExactlyOnceWith(
+        `${count} row${count === 1 ? "" : "s"} deleted`,
+        { variant: "success" },
+      );
+    },
+  );
+
+  const system = (column_id, filter_type, filter_op, filter_value) => ({
+    column_id,
+    filter_config: expect.objectContaining({
+      filter_type,
+      filter_op,
+      filter_value,
+    }),
+  });
+  it.each([
+    [
+      "a column filter",
+      filterColumn,
+      { filters: [system("c1", "text", "equals", "alpha")] },
+    ],
+    [
+      "a search",
+      () => useDevelopSearchStore.setState({ search: "alpha" }),
+      { filters: [], search: searched("alpha") },
+    ],
+    [
+      "a split",
+      () => setView({ splitIds: ["split-1"] }),
+      { filters: [system("system:splits", "categorical", "in", ["split-1"])] },
+    ],
+    [
+      "Failed only",
+      () => setView({ failedOnly: true }),
+      { filters: [system("system:row_failed", "boolean", "equals", true)] },
+    ],
+    [
+      "a set of linked rows",
+      () => setView({ rowIds: ["alpha-1", "alpha-2"] }),
+      {
+        filters: [
+          system("system:row_ids", "categorical", "in", ["alpha-1", "alpha-2"]),
+        ],
+      },
+    ],
+  ])("sends the filters when %s narrows the grid", async (...args) => {
+    const [, narrow, narrowing] = args;
+    narrow();
+    mountToolbar();
+    selectAll(["alpha-1"]);
+    fireEvent.click(openAction("Delete"));
+    await settle();
+    // The server finds these rows as the table read does. A server that does
+    // not know `selection` sees no row and no "every row", and refuses.
+    expect(tableReads()).toHaveLength(0);
+    expectDeleted({
+      row_ids: [],
+      selected_all_rows: false,
+      selection: { ...narrowing, exclude_row_ids: ["alpha-1"] },
+      confirmed_count: 1,
+    });
+  });
+
+  it("waits while a linked view's splits are not filters yet", async () => {
+    setView({ pendingSplitNames: "hard" });
+    mountToolbar();
+    selectAll();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await settle();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expectNoWrites();
+    expect(h.snack).toHaveBeenCalledExactlyOnceWith(
+      "The rows are still loading. Try again in a moment.",
+      { variant: "error" },
+    );
+  });
+
+  it("deletes nothing when a filter comes on after the confirm opened", async () => {
+    mountToolbar();
+    selectAll();
+    const confirm = openAction("Delete");
+    act(filterColumn);
+    fireEvent.click(confirm);
+    await settle();
+    expectNoWrites();
+    expect(h.snack).toHaveBeenCalledExactlyOnceWith(
+      "The rows changed since you selected them. Check them and select again.",
+      { variant: "error" },
+    );
+    expect(selection()).toEqual(emptySelection());
+  });
+
+  it("says why the server refused, and lets go of the selection", async () => {
+    const sentence =
+      "You confirmed 2 rows, but this would delete 900 rows. Nothing was deleted. Check the rows and try again.";
+    h.remove.mockRejectedValue({
+      status: false,
+      code: "row_count_changed",
+      result: sentence,
+      message: sentence,
+      statusCode: 409,
+    });
+    mountToolbar();
+    selectAll();
+    fireEvent.click(openAction("Delete"));
+    await settle();
+    expect(h.snack).toHaveBeenCalledExactlyOnceWith(sentence, {
+      variant: "error",
+    });
+    expect(selection()).toEqual(emptySelection());
+    expect(h.refresh).toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 

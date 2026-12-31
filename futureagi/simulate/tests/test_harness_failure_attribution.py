@@ -804,7 +804,8 @@ class TestSanitizeAndPublicFailure:
         pub = public_failure(job, attempt=attempt)
         assert pub is not None
         assert pub["charge_waived"] is True
-        assert "This build won't count toward your usage." in pub["message"]
+        # A run ends with this sentence too, so it doesn't say "build".
+        assert "This won't count toward your usage." in pub["message"]
 
 
 @pytest.mark.django_db
@@ -2100,6 +2101,24 @@ class TestDesignContinuableFailures:
         assert pub_dict["retryable"] is False
         dict_serializer = HarnessPublicFailureSerializer(data=pub_dict)
         assert dict_serializer.is_valid(), dict_serializer.errors
+
+
+def test_a_refused_endpoint_key_tells_the_user_what_to_fix():
+    failure = {
+        "domain": "infrastructure",
+        "stage": "acquiring_source",
+        "code": "endpoint_key_refused",
+        "message": "The hosted run could not launch.",
+        "retryable": False,
+    }
+
+    public = public_failure_for_dict(failure, can_retry=False)
+
+    assert public["attribution"] == Attribution.USER_ACTIONABLE
+    assert public["code"] == "endpoint_key_refused"
+    assert public["title"] == "Your chat endpoint needs a change"
+    assert public["message"] == COPY["endpoint_key_refused"]
+    assert public["incident_ref"] is None
 
 
 class TestSentryCorrelationAllowlistContract:
@@ -3409,3 +3428,17 @@ class TestBundleAuthorErrorAttribution:
         assert pub is not None
         assert pub["attribution"] == Attribution.OUTSIDE_SCOPE
         assert pub["code"] == "language_unsupported"
+
+
+def test_a_failed_agent_call_is_not_blamed_on_the_platform():
+    from simulate.services.harness_failure_attribution import (
+        public_sentence_for_receipt_failure,
+    )
+
+    message = public_sentence_for_receipt_failure(
+        {"code": "target_agent_failed", "domain": "agent", "message": "guest text"}
+    )
+
+    assert message == (
+        "The agent returned an error or couldn't be reached during the trial."
+    )

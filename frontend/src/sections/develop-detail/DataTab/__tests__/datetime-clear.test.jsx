@@ -18,7 +18,7 @@ vi.mock("src/utils/axios", () => ({ default: { post: vi.fn() }, endpoints: { dev
 vi.mock("src/utils/logger", () => ({ default: { warn: vi.fn(), error: vi.fn() } }));
 vi.mock("src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper", () => ({ StatusTypes: {} }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
-vi.mock("../Versions/changeSetStore", () => ({ cellIndex: vi.fn(), useChangeSetStore: vi.fn() }));
+vi.mock("../Versions/changeSetStore", () => ({ cellIndex: vi.fn(), useChangeSetStore: { getState: () => ({ getOps: () => [] }) } }));
 vi.mock("../Versions/versionedCellEdit", () => ({ MEDIA_TYPES: new Set(), versionedCellEdit: vi.fn() }));
 vi.mock("src/sections/develop/realBackendCaps", () => ({ gridWritesClassic: () => true }));
 vi.mock("../DataGrid/dataGridView", () => ({ columnWidthFor: vi.fn(), ROLE_LABEL: {}, USER_ROLES: [] }));

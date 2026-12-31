@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: carno
+version: 1.0.0
+name: Carno
+description: 'Share the apps you make with AI: put them online and get one link anyone you choose can open.'
+vendor:
+  name: Carno
+  domains:
+  - carno.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://www.carno.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.carno.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

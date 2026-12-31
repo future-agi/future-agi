@@ -625,13 +625,6 @@ def _build_target(
     credentials = _chat_target_credentials(
         agent_definition, agent_version=agent_version
     )
-    if getattr(credentials, "https_required", False):
-        from simulate.services.agent_definition import STORED_KEY_NEEDS_HTTPS
-
-        raise HostedRunnerBuildError(
-            "the chat endpoint is not https, so its stored key is not sent",
-            public_message=STORED_KEY_NEEDS_HTTPS,
-        )
     server_url = getattr(credentials, "server_url", None) if credentials else None
     if server_url:
         from tracer.services.simulation_mark import simulation_request_headers
@@ -685,9 +678,9 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     Retell, LiveKit) does not carry that provider's key onto the row, and a save
     that moves the endpoint URL needs the key typed again.
 
-    A stored key is only ever sent over https. For an ``http://`` endpoint the
-    object carries no key and sets ``https_required``, so the build refuses the
-    run rather than send the key in clear text.
+    The key goes to the endpoint it is saved for, over ``http://`` as over
+    ``https://``. An ``http://`` endpoint with a key is logged, so its owner can
+    be advised.
     """
     from types import SimpleNamespace
 
@@ -730,6 +723,7 @@ def _chat_target_credentials(agent_definition, agent_version=None):
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
+    from simulate.services.agent_definition import takes_stored_key
     from simulate.services.voice_binding import MARKER
 
     cred_row = None
@@ -767,21 +761,18 @@ def _chat_target_credentials(agent_definition, agent_version=None):
         ).strip()
     cred_id = getattr(cred_row, "id", None) if cred_row else None
     api_key = raw_key if cred_id is not None else ""
-    https_required = bool(api_key) and not endpoint_url.lower().startswith("https://")
-    if https_required:
+    if api_key and not takes_stored_key(endpoint_url):
         # Neither the key nor the URL is logged.
         logger.warning(
-            "hosted_chat_target_key_withheld",
+            "hosted_chat_target_key_over_http",
             reason="endpoint_not_https",
             agent_definition_id=str(getattr(agent_definition, "id", "") or ""),
             credential_id=str(cred_id),
         )
-        api_key = ""
     return SimpleNamespace(
         id=cred_id,
         server_url=endpoint_url,
         api_key=api_key,
-        https_required=https_required,
     )
 
 

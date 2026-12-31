@@ -34,6 +34,7 @@ inherits POST /-/batches
 inherits POST /-/delegated/v1/chat/completions
 inherits POST /a2a
 inherits POST /cap-mcp
+inherits POST /cap-mcp/messages
 inherits POST /cap-mcp/v/{vs_id}
 
 # The gateway records no cost for these calls.
@@ -123,6 +124,7 @@ no-hold:no-model-call POST /agentcc/account-pools/{id}/oauth/refresh
 no-hold:no-model-call DELETE /cap-mcp
 no-hold:no-model-call GET /cap-mcp
 no-hold:no-model-call GET /cap-mcp/approvals/{approval_id}
+no-hold:no-model-call GET /cap-mcp/sse
 no-hold:no-model-call DELETE /cap-mcp/v/{vs_id}
 no-hold:no-model-call GET /cap-mcp/v/{vs_id}
 no-hold:no-model-call GET /cap-mcp/v/{vs_id}/approvals/{approval_id}
@@ -166,3 +168,13 @@ no-hold:no-model-call DELETE /v1/videos/{video_id}
 no-hold:no-model-call GET /v1/videos/{video_id}
 no-hold:no-model-call POST /v1/videos/{video_id}/cancel
 no-hold:no-model-call GET /v1/videos/{video_id}/content
+no-hold:no-model-call PUT /agentcc/account-pools/policy
+no-hold:no-model-call GET /agentcc/account-pools/{id}/usage
+no-hold:no-model-call POST /agentcc/account-pools/{id}/usage/refresh
+no-hold:no-model-call PUT /v1/account-pools/policy
+no-hold:no-model-call GET /v1/account-pools/{id}/usage
+no-hold:no-model-call POST /v1/account-pools/{id}/usage/refresh
+no-hold:no-model-call GET /agentcc/account-pools/{id}/limit-reset
+no-hold:no-model-call POST /agentcc/account-pools/{id}/refresh
+no-hold:no-model-call GET /v1/account-pools/{id}/limit-reset
+no-hold:no-model-call POST /v1/account-pools/{id}/refresh

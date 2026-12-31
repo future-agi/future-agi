@@ -3,10 +3,12 @@
 Reads need an ``observe:read`` (or full) key. Writes need a full key whose user
 may write to the workspace, the same rule that gates every API-key write; they
 go through ``model_hub.services.custom_model_prices.add_price``, the service the
-app's ``custom_models/<id>/prices/`` route uses. History is append-only, so
-there is no price delete (the app has none either). A new price applies to spans
-that start at or after its ``effective_from``; stored span costs are never
-re-priced.
+app's ``custom_models/<id>/prices/`` route uses. As in the app,
+organization-level models are read-only whenever the request resolves to a
+workspace, including a key with no workspace bound that falls back to its
+user's default workspace. History is append-only, so there is no price delete
+(the app has none either). A new price applies to spans that start at or after
+its ``effective_from``; stored span costs are never re-priced.
 """
 
 import uuid
@@ -21,6 +23,11 @@ from model_hub.services.custom_model_prices import (
     PriceRefused,
     add_price,
 )
+from model_hub.utils.workspace_scope import request_workspace, request_workspace_filter
+from model_hub.views.custom_model import (
+    ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE,
+    _is_read_only_org_model,
+)
 
 try:
     from model_hub.services.custom_model_prices import (  # type: ignore[attr-defined]
@@ -29,10 +36,6 @@ try:
 except ImportError:
     from accounts.utils import get_request_organization
     from model_hub.models.custom_models import CustomAIModel
-    from model_hub.utils.workspace_scope import (
-        request_workspace,
-        request_workspace_filter,
-    )
     from tfc.utils.base_viewset import reads_every_workspace_of
 
     def custom_models_for_request(request):
@@ -162,6 +165,9 @@ class PublicModelPriceListView(_PublicQueryView):
         model = _models(request).filter(user_model_id=data["model_name"]).first()
         if model is None:
             return self._not_found(NOT_FOUND)
+        # The rule of the app's own price route.
+        if _is_read_only_org_model(model.workspace_id, request):
+            return self._gm.forbidden_response(ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE)
         values = {
             stored: data.get(public) for public, stored in RATE_FIELDS if public in data
         }

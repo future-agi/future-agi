@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: pdf-tools
+version: 1.0.0
+name: DocumentFlipper PDF tools
+description: Merge, split, compress, convert Word↔PDF, rotate, watermark and password-protect PDFs.
+vendor:
+  name: DocumentFlipper PDF tools
+  domains:
+  - documentflipper.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://documentflipper.com/api-docs
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://documentflipper.com/api-docs
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

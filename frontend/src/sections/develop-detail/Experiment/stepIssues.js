@@ -3,14 +3,13 @@
 // on the first step with issues. Pure: values in, messages out.
 import {
   CONCURRENCY_RANGE,
-  MAX_RUNS_PER_EXPERIMENT,
   PROMPT_CONFIG_TYPE,
   R2_RUN_TYPES,
   TRIALS_RANGE,
 } from "./constants";
-import { flattenRuns, isExistingCard, runCount, targetTypeOf } from "./runPlan";
+import { flattenRuns, isExistingCard, targetTypeOf } from "./runPlan";
 import { mappingStatus, unmappedMessage } from "./variableMapping";
-import { REFERENCE_ROLE } from "./readsOnSampleModel";
+import { missingEvalInputs } from "./evalInputs";
 import { toolIssues, toolWarnings } from "./toolSetup";
 import { rowLimitStepIssues } from "src/sections/common/RunSettings/rowLimitsModel";
 import { voiceIssues } from "./voiceSource";
@@ -95,8 +94,6 @@ export function configurationIssues(values, { nameTaken = false } = {}) {
     issues.push("Add at least one run");
     return issues;
   }
-  if (runCount(type, config) > MAX_RUNS_PER_EXPERIMENT)
-    issues.push(`Up to ${MAX_RUNS_PER_EXPERIMENT} runs per experiment`);
   if (type !== "llm") {
     config.forEach((item) => {
       if (!(item?.model ?? []).some((m) => m?.value))
@@ -190,28 +187,12 @@ export function dataIssues(
   return [...versionIssue, ...sampleIssue, ...issues];
 }
 
-/**
- * The expected inputs of an evaluation that have no column: the server does
- * not start an experiment with one. Optional inputs may stay empty. A card
- * added from the list does not carry which inputs are optional, so one mapped
- * expected input is enough here and the server checks the others.
- */
-function unmappedExpectedInputs(item) {
-  const config = item?.config ?? {};
-  const mapping = config.mapping ?? item?.mapping ?? {};
-  const optional = config.optional_keys ?? config.optionalKeys ?? [];
-  const inputs = Object.keys(mapping).filter(
-    (key) => REFERENCE_ROLE.test(key) && !optional.includes(key),
-  );
-  return inputs.some((key) => mapping[key]) ? [] : inputs;
-}
-
-/** Step 3 · Evaluations: at least one (C29), each with its expected column. */
+/** Step 3 · Evaluations: at least one (C29), each with every input it needs. */
 export function evaluationIssues(values) {
   const evals = values?.userEvalMetrics ?? [];
   if (!evals.length) return ["Add at least one evaluation"];
   return evals.flatMap((item) => {
-    const inputs = unmappedExpectedInputs(item);
+    const inputs = missingEvalInputs(item);
     const name = item?.name ?? item?.evalTemplateName ?? "This evaluation";
     return inputs.length
       ? [`${name}: choose a column for ${inputs.join(", ")}`]

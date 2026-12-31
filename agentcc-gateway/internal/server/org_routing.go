@@ -351,13 +351,18 @@ func orgBreakers(r *tenant.RoutingConfig, global *routing.Failover) *routing.Cir
 	return global.Breakers()
 }
 
+// orgCircuitBreakerConfig is the org's circuit breaker as the gateway runs it.
+// An org config has no probe limit, and 0 means unlimited to the breaker, so a
+// half-open org circuit admits one probe at a time, the limit config.DefaultConfig
+// sets for the gateway's own breakers.
 func orgCircuitBreakerConfig(c *tenant.CircuitBreakerConfig) config.CircuitBreakerConfig {
 	return config.CircuitBreakerConfig{
-		Enabled:          c.Enabled,
-		FailureThreshold: c.FailureThreshold,
-		SuccessThreshold: c.SuccessThreshold,
-		Cooldown:         parseOrgDuration(c.Cooldown),
-		OnStatusCodes:    c.OnStatusCodes,
+		Enabled:           c.Enabled,
+		FailureThreshold:  c.FailureThreshold,
+		SuccessThreshold:  c.SuccessThreshold,
+		Cooldown:          parseOrgDuration(c.Cooldown),
+		HalfOpenMaxProbes: 1,
+		OnStatusCodes:     c.OnStatusCodes,
 	}
 }
 
@@ -422,12 +427,10 @@ func (h *Handlers) buildOrgFailoverConfig(r *tenant.RoutingConfig) config.Failov
 		}
 	}
 
-	// Legacy flat fields as fallback.
+	// Legacy flat fields as fallback. With no list there either, the default list
+	// applies (routing.Failover.ShouldFailover).
 	if len(cfg.OnStatusCodes) == 0 && len(r.FallbackStatusCodes) > 0 {
 		cfg.OnStatusCodes = r.FallbackStatusCodes
-	}
-	if len(cfg.OnStatusCodes) == 0 {
-		cfg.OnStatusCodes = routing.DefaultFailoverStatusCodes
 	}
 
 	return cfg

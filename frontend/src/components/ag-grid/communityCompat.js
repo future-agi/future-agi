@@ -247,6 +247,13 @@ export function toInfiniteDatasource(serverSideDatasource, hooks = {}) {
         api,
         context,
       } = params;
+      // Asking the infinite model for row -1 (the row before the first) makes
+      // it create a block before row 0. No server has that page: answer it
+      // empty, with no last row, and never send the request.
+      if (startRow < 0) {
+        successCallback([], undefined);
+        return;
+      }
       hooks.beforeLoad?.(api);
       serverSideDatasource.getRows({
         api,
@@ -538,7 +545,13 @@ export function installServerSideApi(api, state) {
     }
   };
 
+  const displayedRowAt = api.getDisplayedRowAtIndex?.bind(api);
+
   Object.assign(api, {
+    // No row, like the server-side model. The infinite model has no lower
+    // limit: for index -1 it makes a row and loads the page before the first.
+    getDisplayedRowAtIndex: (index) =>
+      index < 0 ? undefined : displayedRowAt?.(index),
     setServerSideDatasource(datasource) {
       api.setGridOption("serverSideDatasource", datasource);
     },

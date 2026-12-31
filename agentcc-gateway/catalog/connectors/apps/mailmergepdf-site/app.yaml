@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mailmergepdf-site
+version: 1.0.0
+name: Mailmergepdf Site
+description: 'Mail Merge PDF: the site''s own MCP server — checker, enquiry = a human handoff, not a...'
+vendor:
+  name: Mailmergepdf Site
+  domains:
+  - mailmergepdf.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mailmergepdf.com
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mailmergepdf.com
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

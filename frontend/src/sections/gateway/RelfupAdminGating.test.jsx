@@ -129,6 +129,7 @@ let mockKeys = [KEY];
 vi.mock("./keys/hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: mockKeys, isLoading: false, error: null }),
   useSyncApiKeys: () => mutation(),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: KEY, isLoading: false }),
   useRevokeApiKey: () => mutation(),
   useUpdateApiKey: () => mutation(),
@@ -144,6 +145,7 @@ vi.mock("./analytics/hooks/useAnalyticsUsage", () => ({
 
 vi.mock("./models/hooks/useManagedModels", () => ({
   useSetManagedModelsEnabled: () => mutation(),
+  useSetManagedDataCollection: () => mutation(),
   saveErrorMessage: (_err, fallback) => fallback,
 }));
 

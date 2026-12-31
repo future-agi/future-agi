@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: ariko
+version: 1.0.0
+name: Ariko
+description: Set up and update Ariko, which answers a business's customers on WhatsApp and its website.
+vendor:
+  name: Ariko
+  domains:
+  - ariko.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://ariko.ai/en/guide/connect-claude-whatsapp-bot
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://ariko.ai/en/guide/connect-claude-whatsapp-bot
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

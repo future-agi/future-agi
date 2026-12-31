@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: meetzy-crm
+version: 1.0.0
+name: Meetzy CRM
+description: 'Sales CRM for small teams: contacts, deals, tasks, quotes, sales figures and your own mailbox.'
+vendor:
+  name: Meetzy CRM
+  domains:
+  - meetzy.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.meetzy.ai/ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.meetzy.ai/ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

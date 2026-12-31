@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import {
   queryOptions,
   useMutation,
@@ -8,6 +9,24 @@ import {
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath, isContractedApiPath } from "src/api/contracts/api-surface";
 import { listHarnessEnvironments } from "src/api/simulate-environments/harnessEnvironments";
+import {
+  HARNESS_ENVIRONMENTS_KEY,
+  harnessEnvironmentKey,
+} from "src/api/simulate-environments/environment";
+import {
+  listRefetchInterval,
+  myEnvironmentsListKey,
+} from "src/api/simulate-environments/environments";
+import { ACTIVE_EXECUTION_STATUSES } from "src/api/simulate-environments/runLifecycle";
+import {
+  ENVIRONMENT_VERSIONS_KEY,
+  environmentVersionsKey,
+} from "src/api/simulate-environments/versions";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 import { agentKeys } from "./agentKeys";
 import { refreshAgentLinks } from "./agentLinks";
 import { envStatusFor } from "src/api/simulate-environments/harnessJobToRow";
@@ -252,6 +271,7 @@ export const mapVersionDetail = (raw) => ({
   agentKind: raw.agent_kind ?? null,
   apiKey: raw.api_key ?? null,
   source: raw.source ?? null,
+  chatTransport: raw.chat_transport ?? null,
   config: raw.configuration_snapshot ?? {},
   // The workers its newest built environment declares, read-only on the Definition tab.
   participants: raw.participants,
@@ -339,11 +359,39 @@ export function useProviderConfigurationHealth(providerId) {
   });
 }
 
+const hasActiveAgentRun = (data) =>
+  (data?.results ?? []).some((run) =>
+    ACTIVE_EXECUTION_STATUSES.has(run?.status?.toLowerCase()),
+  );
+
+const agentRunsStatusSignature = (data) =>
+  (data?.results ?? [])
+    .map(
+      (run) =>
+        `${run?.test_execution_id ?? ""}:${run?.status ?? ""}:${run?.outcome_passed ?? ""}:${run?.outcome_failed ?? ""}:${run?.outcome_errored ?? ""}:${run?.outcome_skipped ?? ""}:${run?.graded_passed ?? ""}:${run?.graded_measured ?? ""}:${run?.scored ?? ""}`,
+    )
+    .join("|");
+
 /**
  * @param {AgentId} agentId
  * @param {{ limit?: number, enabled?: boolean }} [options]
  */
 export function useAgentRuns(agentId, { limit = 5, enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(
+    agentId && enabled && endpoints.agentDefinitions?.runs,
+  );
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    dedupeKey: agentKeys.runs(agentId),
+    matches: (event) =>
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
+      event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB,
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: agentKeys.runs(agentId) });
+    },
+  });
+
   return useQuery({
     queryKey: [...agentKeys.runs(agentId), limit],
     queryFn: async ({ signal }) =>
@@ -358,7 +406,14 @@ export function useAgentRuns(agentId, { limit = 5, enabled = true } = {}) {
     select: (
       /** @type {import("src/generated/api-contracts/api.schemas").AgentRunsResponseApi | undefined} */ d,
     ) => (d?.results ?? []).map(toRun),
-    enabled: Boolean(agentId && enabled && endpoints.agentDefinitions?.runs),
+    enabled: isEnabled,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) =>
+      fallbackRefetchInterval(query, {
+        active: hasActiveAgentRun(query.state.data),
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: agentRunsStatusSignature(query.state.data),
+      }),
   });
 }
 
@@ -514,11 +569,77 @@ const listAgentEnvironments = async (agentId, { signal } = {}) => {
   }
 };
 
+const hasActiveEnvLastRun = (data) =>
+  (data?.results ?? []).some((row) =>
+    ACTIVE_EXECUTION_STATUSES.has(row?.last_run?.status?.toLowerCase()),
+  );
+
+const isRunEvent = (event) =>
+  Boolean(event) &&
+  (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
+    (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+      event.environment_id !== event.job_id));
+
+const isRunOfListedEnvironment = (event, data) =>
+  (data?.results ?? []).some((row) =>
+    event.environment_id
+      ? row.id === event.environment_id
+      : !row.last_run || row.last_run.run_test_id === event.run_test_id,
+  );
+
+const isAnotherAgentsEnvironment = (event, agentId, data) =>
+  Boolean(event.agent_definition_id) &&
+  event.agent_definition_id !== String(agentId) &&
+  !(data?.results ?? []).some((row) => row.id === event.environment_id);
+
+const agentEnvironmentsStatusSignature = (data) =>
+  (data?.results ?? [])
+    .map(
+      (row) =>
+        `${row?.id ?? ""}:${row?.status ?? ""}:${row?.stage ?? ""}:${row?.agent_version?.id ?? ""}:${row?.agent_policy ?? ""}:${row?.last_run?.test_execution_id ?? ""}:${row?.last_run?.status ?? ""}:${row?.last_run?.graded_pass_rate ?? ""}:${row?.last_run?.outcome_passed ?? ""}:${row?.last_run?.outcome_failed ?? ""}`,
+    )
+    .join("|");
+
 /**
  * @param {AgentId} agentId
  * @param {{ enabled?: boolean }} [options]
  */
 export function useAgentEnvironments(agentId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(agentId && enabled);
+  const detailRefreshAgentRef = useRef(null);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    dedupeKey: agentKeys.environments(agentId),
+    matches: (event) => {
+      const listed = queryClient.getQueryData(agentKeys.environments(agentId));
+      if (isRunEvent(event)) return isRunOfListedEnvironment(event, listed);
+      if (isAnotherAgentsEnvironment(event, agentId, listed)) return false;
+      const matched =
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.SOURCE_REVIEW ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.BENCHMARK_IMPORT;
+      if (matched) detailRefreshAgentRef.current = agentId;
+      return matched;
+    },
+    onInvalidate: (event) => {
+      const refreshDetail =
+        detailRefreshAgentRef.current === agentId ||
+        event?.type !== "environment_update" ||
+        !isRunEvent(event.data);
+      detailRefreshAgentRef.current = null;
+      queryClient.invalidateQueries({
+        queryKey: agentKeys.environments(agentId),
+      });
+      if (refreshDetail) {
+        queryClient.invalidateQueries({
+          queryKey: agentDetailQueryKey(agentId),
+        });
+      }
+    },
+  });
+
   return useQuery({
     queryKey: agentKeys.environments(agentId),
     queryFn: ({ signal }) => listAgentEnvironments(agentId, { signal }),
@@ -537,15 +658,28 @@ export function useAgentEnvironments(agentId, { enabled = true } = {}) {
         policy: toPolicy(e.agent_policy),
         lastRun: e.last_run ? toRun(e.last_run) : null,
       })),
-    enabled: !!agentId && enabled,
+    enabled: isEnabled,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      const envPollMs = listRefetchInterval(query.state.data);
+      const runActive = hasActiveEnvLastRun(query.state.data);
+      return fallbackRefetchInterval(query, {
+        active: envPollMs !== false || runActive,
+        baseMs: runActive
+          ? MIN_FALLBACK_POLL_MS
+          : envPollMs || MIN_FALLBACK_POLL_MS,
+        signature: agentEnvironmentsStatusSignature(query.state.data),
+      });
+    },
   });
 }
 
 /**
  * @param {import("@tanstack/react-query").QueryClient} queryClient
  * @param {AgentId} agentId
+ * @param {{ environmentId?: string | null }} [options]
  */
-const invalidateVersions = (queryClient, agentId) =>
+const invalidateVersions = (queryClient, agentId, { environmentId } = {}) =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
     queryClient.invalidateQueries({ queryKey: agentKeys.versionList(agentId) }),
@@ -555,6 +689,35 @@ const invalidateVersions = (queryClient, agentId) =>
     queryClient.invalidateQueries({
       queryKey: agentKeys.buildPreflights(agentId),
     }),
+    queryClient.invalidateQueries({
+      queryKey: environmentId
+        ? harnessEnvironmentKey(environmentId)
+        : HARNESS_ENVIRONMENTS_KEY,
+    }),
+    queryClient.invalidateQueries({
+      queryKey: environmentId
+        ? environmentVersionsKey(environmentId)
+        : ENVIRONMENT_VERSIONS_KEY,
+    }),
+    queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
+  ]);
+
+/**
+ * Invalidate both Agent Tab and Environment Tab caches after starting an
+ * environment build from the Agent Detail page.
+ *
+ * @param {import("@tanstack/react-query").QueryClient} queryClient
+ * @param {AgentId} agentId
+ */
+export const refreshAfterAgentEnvironmentBuild = (queryClient, agentId) =>
+  Promise.all([
+    queryClient.invalidateQueries({ queryKey: agentDetailQueryKey(agentId) }),
+    queryClient.invalidateQueries({
+      queryKey: agentKeys.environments(agentId),
+    }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
+    queryClient.invalidateQueries({ queryKey: agentKeys.versionList(agentId) }),
+    queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() }),
   ]);
 
 /** @param {AgentId} agentId */
@@ -643,12 +806,19 @@ export function useUpdateAgentConstraints(agentId) {
   });
 }
 
-/** @param {AgentId} agentId */
-export function useEditAgentConnection(agentId) {
+/**
+ * @param {AgentId} agentId
+ * @param {{ onError?: (error: unknown) => void }} [options]
+ */
+export function useEditAgentConnection(agentId, { onError } = {}) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body) =>
-      axios.put(endpoints.agentDefinitions.edit(agentId), body),
+    gcTime: 0,
+    meta: { errorHandled: true },
+    onError,
+    mutationFn: (
+      /** @type {import("src/generated/api-contracts/api.schemas").AgentDefinitionEditRequestApi} */ body,
+    ) => axios.put(endpoints.agentDefinitions.edit(agentId), body),
     onSuccess: () =>
       Promise.all([
         invalidateVersions(queryClient, agentId),
@@ -908,6 +1078,7 @@ export function useSetProduction(agentId) {
         queryClient.invalidateQueries({
           queryKey: agentKeys.environments(agentId),
         }),
+        queryClient.invalidateQueries({ queryKey: agentKeys.connected }),
       ]),
   });
 }
@@ -965,12 +1136,12 @@ export function useSetEnvironmentPolicy(agentId) {
           ...(versionId ? { version_id: versionId } : {}),
         },
       ),
-    onSuccess: () =>
+    onSuccess: (_data, { environmentId }) =>
       Promise.all([
         queryClient.invalidateQueries({
           queryKey: agentKeys.environments(agentId),
         }),
-        invalidateVersions(queryClient, agentId),
+        invalidateVersions(queryClient, agentId, { environmentId }),
       ]),
   });
 }

@@ -510,6 +510,12 @@ function MetricsPushCard({ deployment, canManage }) {
       setToken("");
       setNotice("Metrics push destination saved.");
     } catch (err) {
+      // Such a server says so only now, and no other try helps.
+      if (err?.code === "metrics_push_unavailable" && !view?.enabled) {
+        setToken("");
+        setUnavailable(true);
+        return;
+      }
       setError(errorText(err, "Failed to save metrics push settings."));
     } finally {
       setPending(false);
@@ -541,8 +547,8 @@ function MetricsPushCard({ deployment, canManage }) {
       testId="settings-metrics-push"
     >
       {unavailable ? (
-        <Typography typography="s2" color="text.secondary">
-          Metrics push is not available for this workspace.
+        <Typography typography="s2" color="text.secondary" role="status">
+          Metrics push is not available on this server.
         </Typography>
       ) : !view ? (
         <Unread error={error} />

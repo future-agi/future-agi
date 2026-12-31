@@ -622,18 +622,14 @@ describe("DashboardDetailView — share", () => {
     expect(writeText).not.toHaveBeenCalled();
   });
 
-  it("read-only viewer can still open the share dialog", () => {
+  it("read-only viewer gets no Share button and the dialog stays closed", () => {
     h.canEdit = { ...VIEWER };
     render(<DashboardDetailView />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Share dashboard" }));
-
-    expect(h.shareDialogProps).toMatchObject({
-      open: true,
-      resourceType: "dashboard",
-      resourceId: "dash-1",
-    });
-    expect(writeText).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("button", { name: "Share dashboard" }),
+    ).not.toBeInTheDocument();
+    expect(h.shareDialogProps.open).toBe(false);
   });
 });
 

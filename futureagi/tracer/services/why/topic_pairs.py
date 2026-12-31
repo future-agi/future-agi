@@ -123,14 +123,14 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
     per cell."""
     if other is not None and not other:
         return []
-    peer_key = topic_compare.KEYS[topic_compare.other_lane(kind)]
     rows = (
         topic_series._facts(project, metric, start, end)
         .annotate(
             day=TruncDay("started_at", tzinfo=UTC),
-            level=KeyTextTransform(topic_compare.KEYS[kind], "attrs"),
+            level=topic_compare.level_of(kind),
+            name=KeyTextTransform(topic_compare.KEYS[kind], "attrs"),
             peer=Coalesce(
-                KeyTextTransform(peer_key, "attrs"),
+                topic_compare.peer_of(kind),
                 Value(""),
                 output_field=TextField(),
             ),
@@ -156,7 +156,7 @@ def _ranked(project, metric, start, end, kind, got, other) -> list[dict]:
             "side",
             "slot",
             "reading",
-            "level",
+            "name",
             "outcome",
             "broke_turn",
         )
@@ -279,7 +279,7 @@ def _quotes(project, unit: str, unit_ids: set[str]) -> dict[str, list]:
 def _messages(text, unit: str, broke_turn, quotes=None) -> list[dict] | None:
     """A unit's messages, each speaker's words masked; None when its text
     cannot be shown."""
-    if text is None or getattr(text, "content_unavailable", False):
+    if text is None:
         return None
     content = getattr(text, "content", "") or ""
     if not content.strip():
@@ -501,7 +501,7 @@ def _example(project, metric: dict, rows: list[dict], good: bool, run):
             trace = _trace_of(text, unit, str(row["unit_id"]), turn)
             traces.append(trace)
             example[name] = {
-                "label": _label(row.get("level"), _words(project, metric, unit, row)),
+                "label": _label(row.get("name"), _words(project, metric, unit, row)),
                 "trace_id": trace,
                 "turns": _turns(messages, at),
                 "tools": _tools(messages),

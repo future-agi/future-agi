@@ -10,6 +10,7 @@ import hashlib
 import logging
 import secrets
 import shlex
+import time
 from datetime import timedelta
 from uuid import UUID, uuid5
 
@@ -19,6 +20,10 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from agentcc.services.auth_bridge import (
+    KEY_NOT_HELD_TOMBSTONED,
+    REVOCATION_NOT_BROADCAST,
+)
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from simulate.models import HarnessAuthoringKey, HarnessAuthoringRequest
@@ -27,6 +32,15 @@ from tfc.ee_gating import is_oss
 
 logger = logging.getLogger(__name__)
 KEY_PREFIX = "harness_authoring_"
+
+# How a gateway answers an import when it cannot meter authoring at all: it has no
+# authenticated log delivery, or it predates the key_type field and refuses the body.
+_METER_UNSUPPORTED_CODES = frozenset({"authoring_meter_unavailable", "invalid_json"})
+_INSTALL_RETRY_DELAYS_SECONDS = (0.5, 1.0, 2.0, 4.0)
+# Each admin call opens its own connection, which may reach any gateway replica: this
+# many imports usually reach each of two or three. Any other gets the key when it next
+# pulls its key list.
+_INSTALL_IMPORTS = 12
 
 
 def key_id(key):
@@ -80,8 +94,46 @@ def authoring_preflight(values):
     return "python -c " + shlex.quote(code) + " && "
 
 
+def _import_on_replicas(client, key):
+    """Import the key often enough to likely reach each of a few gateway replicas.
+
+    A replica holds an imported key alone until the others pull it, and answers 401 to
+    a sandbox whose calls reach it before then. A repeated import changes nothing.
+    """
+    payload = [key_payload(key)]
+    client.import_keys(payload)
+    for _ in range(_INSTALL_IMPORTS - 1):
+        try:
+            client.import_keys(payload)
+        except (GatewayClientError, httpx.HTTPError) as exc:
+            # A replica already took the key, so only one that cannot meter counts.
+            if getattr(exc, "error_code", None) in _METER_UNSUPPORTED_CODES:
+                raise
+            return
+
+
+def _install(client, key):
+    """Import the key and return it as a gateway replica serves it.
+
+    The check may still reach a replica without it: import again and check again.
+    """
+    for delay in _INSTALL_RETRY_DELAYS_SECONDS:
+        _import_on_replicas(client, key)
+        try:
+            return client.get_key(key_id(key))
+        except GatewayClientError as exc:
+            if exc.status_code != 404:
+                raise
+        time.sleep(delay)
+    _import_on_replicas(client, key)
+    return client.get_key(key_id(key))
+
+
 def bind_authoring_key(job, values, *, attempt=None, lease=None):
     """Give this execution an expiring key; fail launch if it cannot be installed.
+
+    A gateway that cannot meter authoring at all gets none: the execution then has no
+    key row, so its own ledger bills it, as before metering.
 
     No network call is made inside the DB lock. The persisted hash makes retries
     and gateway startup sync use the same identity without exporting its secret.
@@ -115,7 +167,7 @@ def bind_authoring_key(job, values, *, attempt=None, lease=None):
         )
     raw = "sk-harness-" + secrets.token_urlsafe(32)
     with transaction.atomic():
-        key, _ = HarnessAuthoringKey.no_workspace_objects.get_or_create(
+        key, created = HarnessAuthoringKey.no_workspace_objects.get_or_create(
             scope=scope,
             defaults={
                 "job": job,
@@ -132,15 +184,20 @@ def bind_authoring_key(job, values, *, attempt=None, lease=None):
             "authoring_meter_expired", "Start a new authoring execution."
         )
     try:
-        client = get_gateway_client()
-        client.import_keys([key_payload(key)])
-        installed = client.get_key(key_id(key))
+        installed = _install(get_gateway_client(), key)
         if (
             installed.get("key_type") != "internal"
             or installed.get("status") != "active"
         ):
             raise ValueError("authoring key not installed")
     except (GatewayClientError, httpx.HTTPError, ValueError) as exc:
+        code = getattr(exc, "error_code", None)
+        # A key an earlier bind installed may already have metered calls, so only a
+        # key this call made is dropped.
+        if created and code in _METER_UNSUPPORTED_CODES:
+            HarnessAuthoringKey.no_workspace_objects.filter(id=key.id).delete()
+            logger.warning("authoring_meter_unsupported scope=%s code=%s", scope, code)
+            return
         # Admin errors may include request/response bodies. Never expose them.
         logger.error(
             "authoring_meter_install_failed key=%s error=%s", key.id, type(exc).__name__
@@ -403,14 +460,28 @@ def revoke_attempt_keys(attempt_id):
 
 
 def _revoke(key):
+    """Revoke ``key`` on the gateway; the sweep repeats this until it is confirmed.
+
+    A revoked key leaves the key list that gateways load, so a gateway may have dropped
+    it before a retry arrives. It then answers ``revocation_not_broadcast`` every time,
+    the same as when it could not reach the other replicas. That does not confirm the
+    revoke, but the key's expiry does: gateways refuse an expired key.
+    """
     try:
         get_gateway_client().revoke_key(key_id(key))
     except (GatewayClientError, httpx.HTTPError) as exc:
-        if getattr(exc, "status_code", None) != 404:
-            logger.error(
-                "authoring_meter_revoke_failed key=%s error=%s",
+        status = getattr(exc, "status_code", None)
+        code = getattr(exc, "error_code", None)
+        gone = status == 404 or (status == 503 and code == KEY_NOT_HELD_TOMBSTONED)
+        if not gone and key.expires_at > timezone.now():
+            expected = status == 503 and code == REVOCATION_NOT_BROADCAST
+            logger.log(
+                logging.WARNING if expected else logging.ERROR,
+                "authoring_meter_revoke_failed key=%s error=%s status=%s code=%s",
                 key.id,
                 type(exc).__name__,
+                status,
+                code,
             )
             return
     key.revocation_confirmed_at = timezone.now()

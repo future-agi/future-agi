@@ -1763,7 +1763,9 @@ def connect(config: Config) -> tuple[psycopg.Connection, Client]:
         autocommit=True,
         connect_timeout=10,
         application_name="fi_outbox_cdc",
-        options="-c statement_timeout=120000",
+        # A copy keeps its transaction open, idle, while ClickHouse writes a
+        # block: exempt from the database's limit on idle transactions.
+        options="-c statement_timeout=120000 -c idle_in_transaction_session_timeout=0",
     )
     try:
         ch = clickhouse_connect.get_client(

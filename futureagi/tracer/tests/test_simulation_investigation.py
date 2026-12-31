@@ -42,6 +42,7 @@ from tracer.services.trace_investigation import (
     canonical_wire_result_digest,
     claim_due_investigations,
     publish_investigation,
+    update_investigation_attempt,
 )
 from tracer.tests.test_grouping_runtime import FakeFeatureStore, _feature_rows
 
@@ -1032,6 +1033,190 @@ def test_debug_counts_calls_whose_own_analysis_ended_without_a_report(
     # A call deleted after its job was queued must not break the polled read.
     CallExecution.objects.filter(id=abandoned_call_id).update(deleted=True)
     assert auth_client.get(url).status_code == 200
+
+
+_CALL_ERROR_PREFIX = "The call's own error: "
+
+
+def _requested_run(auth_client, organization, workspace, call_count):
+    """A run whose Debug analysis was requested: its URL and its calls."""
+    scenario = Scenarios.objects.create(
+        name="Refund",
+        source="Refund policy",
+        organization=organization,
+        workspace=workspace,
+    )
+    execution, first_call = _execution(
+        organization, workspace, scenario, "run", CallExecution.CallStatus.COMPLETED
+    )
+    calls = [first_call]
+    for _ in range(call_count - 1):
+        calls.append(
+            CallExecution.objects.create(
+                test_execution=execution,
+                scenario=scenario,
+                status=CallExecution.CallStatus.COMPLETED,
+            )
+        )
+    url = f"/simulate/test-executions/{execution.id}/debug-analysis/"
+    assert auth_client.post(url).status_code == 202
+    return url, calls
+
+
+def _abandon(calls):
+    """End the calls' analyses with neither a report nor a reason."""
+    TraceInvestigationJob.no_workspace_objects.filter(call_execution__in=calls).update(
+        state=TraceInvestigationJobState.CANCELLED
+    )
+
+
+def _cancel(claim, reason):
+    update_investigation_attempt(
+        attempt_id=claim["attempt_id"],
+        organization_id=claim["organization_id"],
+        workspace_id=claim["workspace_id"],
+        project_id=claim["project_id"],
+        job_id=claim["job_id"],
+        lease_token=claim["lease_token"],
+        action="cancel",
+        reason=reason,
+    )
+
+
+def _claim_all(count):
+    claims = claim_due_investigations(
+        worker_id="test-worker", engine_version="omega-v1", limit=count
+    )["claims"]
+    assert len(claims) == count
+    return claims
+
+
+def _failed_message(auth_client, url):
+    body = auth_client.get(url).json()
+    assert body["status"] == "failed"
+    return body["error_message"]
+
+
+def test_debug_failure_does_not_read_the_calls_ended_reason(
+    auth_client, organization, workspace
+):
+    url, calls = _requested_run(auth_client, organization, workspace, 1)
+    CallExecution.objects.filter(id=calls[0].id).update(
+        ended_reason="customer-ended-call"
+    )
+    _abandon(calls)
+
+    assert _failed_message(auth_client, url) == (
+        "Debug analysis could not read 1 call. Retry the analysis."
+    )
+
+
+def test_debug_failure_prefers_the_report_then_the_cancellation(
+    auth_client, organization, workspace
+):
+    url, calls = _requested_run(auth_client, organization, workspace, 1)
+    CallExecution.objects.filter(id=calls[0].id).update(error_message="line dropped")
+    (claim,) = _claim_all(1)
+    _cancel(claim, "worker_shutdown")
+    assert _failed_message(auth_client, url) == "worker_shutdown"
+
+    # A new generation does not inherit the reason the last one was cancelled for.
+    assert auth_client.post(url).status_code == 202
+    _abandon(calls)
+    assert _failed_message(auth_client, url) == f"{_CALL_ERROR_PREFIX}line dropped"
+
+    # The analysis's own report outranks the call's error. Its first failure is read
+    # again on its own, so it takes two to settle.
+    assert auth_client.post(url).status_code == 202
+    for _ in range(2):
+        (claim,) = _claim_all(1)
+        result = _unreadable_result(claim, calls[0])
+        result["error_message"] = "gateway_upstream_error:http_502"
+        result["result_digest"] = canonical_wire_result_digest(result)
+        publish_investigation(
+            idempotency_key=str(claim["attempt_id"]),
+            lease_token=claim["lease_token"],
+            result=result,
+            wire_result_digest=result["result_digest"],
+        )
+    assert _failed_message(auth_client, url) == "gateway_upstream_error:http_502"
+
+
+def test_debug_failure_cuts_and_labels_the_calls_own_error(
+    auth_client, organization, workspace
+):
+    url, calls = _requested_run(auth_client, organization, workspace, 1)
+    CallExecution.objects.filter(id=calls[0].id).update(error_message="x" * 500)
+    _abandon(calls)
+
+    assert _failed_message(auth_client, url) == f"{_CALL_ERROR_PREFIX}{'x' * 197}..."
+
+
+def test_debug_failure_with_one_reason_still_names_every_call(
+    auth_client, organization, workspace
+):
+    url, calls = _requested_run(auth_client, organization, workspace, 3)
+    claims = _claim_all(3)
+    _cancel(claims[0], "worker_shutdown")
+    explained = TraceInvestigationJob.no_workspace_objects.get(
+        id=claims[0]["job_id"]
+    ).call_execution_id
+    _abandon([call for call in calls if call.id != explained])
+
+    message = _failed_message(auth_client, url)
+    assert message.startswith(
+        f"Debug analysis failed for 3 calls: worker_shutdown (1 call: {explained}) | "
+        "no reason recorded; retry the analysis (2 calls: "
+    )
+    assert all(message.count(str(call.id)) == 1 for call in calls)
+
+
+def test_debug_failure_without_any_reason_asks_for_a_retry(
+    auth_client, organization, workspace
+):
+    url, calls = _requested_run(auth_client, organization, workspace, 2)
+    _abandon(calls)
+
+    message = _failed_message(auth_client, url)
+    assert message.startswith(
+        "Debug analysis failed for 2 calls: "
+        "no reason recorded; retry the analysis (2 calls: "
+    )
+    assert all(str(call.id) in message for call in calls)
+
+
+def test_debug_failure_lists_only_the_first_calls_of_a_reason(
+    auth_client, organization, workspace
+):
+    url, calls = _requested_run(auth_client, organization, workspace, 7)
+    CallExecution.objects.filter(id__in=[call.id for call in calls]).update(
+        error_message="line dropped"
+    )
+    _abandon(calls)
+
+    message = _failed_message(auth_client, url)
+    assert f"{_CALL_ERROR_PREFIX}line dropped (7 calls: " in message
+    assert message.endswith(" and 2 more)")
+    assert sum(str(call.id) in message for call in calls) == 5
+
+
+def test_debug_failure_counts_the_reasons_it_leaves_out(
+    auth_client, organization, workspace
+):
+    url, calls = _requested_run(auth_client, organization, workspace, 13)
+    # The last call has no reason: it is still named after the cut.
+    for index, call in enumerate(calls[:-1]):
+        CallExecution.objects.filter(id=call.id).update(
+            error_message=f"line dropped {index}"
+        )
+    _abandon(calls)
+
+    message = _failed_message(auth_client, url)
+    assert message.count(_CALL_ERROR_PREFIX) == 10
+    assert message.endswith(
+        " | 2 more reasons (2 calls) | "
+        f"no reason recorded; retry the analysis (1 call: {calls[-1].id})"
+    )
 
 
 def _hosted_run(organization, workspace, execution, catalogue=None, **scenario_fields):

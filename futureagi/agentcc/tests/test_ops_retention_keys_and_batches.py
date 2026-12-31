@@ -109,7 +109,10 @@ class TestRetentionOps:
             return_value=None,
         ):
             result = retention.purge_expired_request_records(now=now)
+            again = retention.purge_expired_request_records(now=now)
         assert result[str(organization.pk)]["logs"] == 1
+        assert again[str(organization.pk)]["logs"] == 0
+        # Rolled up into the spend ledger and removed.
         assert not AgentccRequestLog._base_manager.filter(pk=old_log.pk).exists()
         assert AgentccRequestLog._base_manager.filter(pk=fresh_log.pk).exists()
 
@@ -236,6 +239,57 @@ class TestKeyRevocationAuthority:
                 key_revocation_authority._fallback_validate_billing_redis_database(
                     {"AGENTCC_REDIS_DB": "-1", "REDIS_URL": "redis://localhost:6379/4"}
                 )
+        # Dedicated AGENTCC_BILLING_REDIS_URL matching AGENTCC_REDIS_DB passes
+        # even while Django's shared REDIS_URL stays on DB 0 (PCERT-4).
+        from agentcc.hosted import validate_billing_redis_database
+
+        with override_settings(
+            REDIS_URL="redis://redis:6379/0",
+            AGENTCC_BILLING_REDIS_URL="redis://redis:6379/6",
+        ):
+            env_ok = {
+                "AGENTCC_REDIS_DB": "6",
+                "REDIS_URL": "redis://redis:6379/0",
+                "AGENTCC_BILLING_REDIS_URL": "redis://redis:6379/6",
+            }
+            validate_billing_redis_database(env_ok)
+            key_revocation_authority._fallback_validate_billing_redis_database(env_ok)
+            env_bad = {
+                "AGENTCC_REDIS_DB": "6",
+                "REDIS_URL": "redis://redis:6379/0",
+                "AGENTCC_BILLING_REDIS_URL": "redis://redis:6379/5",
+            }
+            with pytest.raises(ImproperlyConfigured):
+                validate_billing_redis_database(env_bad)
+            with pytest.raises(ImproperlyConfigured):
+                key_revocation_authority._fallback_validate_billing_redis_database(
+                    env_bad
+                )
+
+    def test_revocation_authority_prefers_billing_redis_url_over_shared(self):
+        fake_client = MagicMock()
+        fake_client.sismember.return_value = True
+        with (
+            override_settings(
+                REDIS_URL="redis://redis:6379/0",
+                AGENTCC_BILLING_REDIS_URL="redis://redis:6379/6",
+            ),
+            patch.dict(
+                "os.environ",
+                {
+                    "AGENTCC_REDIS_DB": "6",
+                    "REDIS_URL": "redis://redis:6379/0",
+                    "AGENTCC_BILLING_REDIS_URL": "redis://redis:6379/6",
+                },
+                clear=False,
+            ),
+            patch("redis.Redis.from_url", return_value=fake_client) as mock_from_url,
+        ):
+            assert (
+                key_revocation_authority.credential_is_revoked("legacy-id", "") is True
+            )
+        mock_from_url.assert_called_once()
+        assert mock_from_url.call_args.args[0] == "redis://redis:6379/6"
 
     def test_credential_is_revoked_checks_legacy_and_hash_and_fails_closed(self):
         valid_hash = hashlib.sha256(b"pk-synthetic-test-key").hexdigest()

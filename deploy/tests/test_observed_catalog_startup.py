@@ -639,18 +639,16 @@ class StartupComposeContractTests(unittest.TestCase):
         # once (native first) and then re-run the overlay's own check.
         services = render("production", overrides=OPERATOR_OVERRIDES)
         readme = (ROOT / "deploy" / "README.md").read_text(encoding="utf-8")
-        heading = "### Upgrading an existing install: the trajectory store columns\n"
+        heading = "### Upgrading an existing install: ClickHouse CDC upgrades\n"
         section = readme.split(heading, 1)[1].split("\n### ", 1)[0]
         block = section.split("```bash\n", 1)[1].split("```", 1)[0]
         commands = [
             shlex.split(line, comments=True)
             for line in block.replace("\\\n", " ").splitlines()
         ]
-        runs = [
-            command[3:]
-            for command in commands
-            if command[:3] == ["$COMPOSE", "run", "--rm"]
-        ]
+        # Without --no-deps each command first repeats the PostgreSQL schema job.
+        run = ["$COMPOSE", "run", "--rm", "--no-deps"]
+        runs = [command[4:] for command in commands if command[:4] == run]
         applied = []
         for phase in ("native", "cdc"):
             with self.subTest(phase=phase):
@@ -821,7 +819,9 @@ class InstallerStartupContractTests(unittest.TestCase):
         else:
             self.assertEqual(notice, [], result.stdout)
 
-    def run_shell(self, mode, status, services="", pinned=False, build=()):
+    def run_shell(
+        self, mode, status, services="", pinned=False, build=(), with_omega=False
+    ):
         preamble = """
 set -euo pipefail
 compose_status=$1
@@ -830,6 +830,7 @@ PROJECT_SERVICES=$3
 collector_pinned=$4
 build_services=()
 if [[ -n "$5" ]]; then read -r -a build_services <<< "$5"; fi
+WITH_OMEGA=$6
 project_name=startup-test
 DC=mock_compose
 mock_compose() { printf 'COMPOSE:%s\\n' "$*"; return "$compose_status"; }
@@ -849,6 +850,12 @@ bounded_env_int() { BOUNDED_ENV_INT="$2"; }
 start_distributed_stack() {
   mock_compose up -d "$1" --wait --wait-timeout "$(( $2 + $3 ))"
 }
+# bin/lib/omega.sh, for a run that adds Omega and builds its gateway here. After
+# omega_keep the run no longer puts .env back.
+omega_is_selected() { (( WITH_OMEGA == 1 )); }
+omega_builds_gateway() { omega_is_selected; }
+omega_keep() { if (( WITH_OMEGA == 1 )); then echo OMEGA_KEPT; fi; }
+install_retry_command() { echo ./bin/install --with-omega; }
 """
         return subprocess.run(
             [
@@ -863,6 +870,7 @@ start_distributed_stack() {
                 services,
                 "1" if pinned else "0",
                 " ".join(build),
+                "1" if with_omega else "0",
             ],
             env={"PATH": "/nonexistent"},
             capture_output=True,
@@ -883,6 +891,27 @@ start_distributed_stack() {
                 result = self.run_shell(mode, 0, services="app rabbitmq")
                 self.assert_attempt(result, 0, mode)
                 self.assert_rabbitmq_notice(result, mode)
+
+    def test_shell_adding_omega_builds_before_the_settings_stay(self):
+        # A build that fails can still put .env back, so nothing is kept before
+        # it is done, and `up` is still called once.
+        for mode, build in (("full", "build"), ("default", "build omega-gateway")):
+            for status in (0, 1):
+                with self.subTest(mode=mode, status=status):
+                    result = self.run_shell(mode, status, with_omega=True)
+                    steps = [
+                        line
+                        for line in result.stdout.splitlines()
+                        if line.startswith(("COMPOSE:", "OMEGA_KEPT"))
+                    ]
+                    expected = [f"COMPOSE:{build}"]
+                    if status == 0:
+                        expected += ["OMEGA_KEPT", f"COMPOSE:{INSTALL_MODES[mode][0]}"]
+                    self.assertEqual(steps, expected, result.stdout + result.stderr)
+                    self.assertEqual(result.returncode == 0, status == 0, result.stderr)
+                    self.assertEqual("CONTINUED" in result.stdout, status == 0)
+                    if status:
+                        self.assertIn(f"{build} failed", result.stdout)
 
     def run_powershell(self, mode, status, services=(), pinned=False, build=()):
         is_full = "$true" if mode == "full" else "$false"

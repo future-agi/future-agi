@@ -194,6 +194,10 @@ class GatewayStatusSerializer(serializers.Serializer):
     mcp_enabled = serializers.BooleanField(required=False)
     tools_enabled = serializers.BooleanField(required=False)
     triggers_enabled = serializers.BooleanField(required=False)
+    max_request_timeout_ms = serializers.IntegerField(required=False, allow_null=True)
+    default_request_timeout_ms = serializers.IntegerField(
+        required=False, allow_null=True
+    )
 
 
 class GatewayConfigLoggingSerializer(serializers.Serializer):
@@ -412,6 +416,10 @@ class GatewayMCPFeaturesSerializer(serializers.Serializer):
         required=False,
         help_text="Whether a finished sign-in leads back to the app it was for.",
     )
+    client_installs = serializers.BooleanField(
+        required=False,
+        help_text="Whether the console offers setup text for MCP clients.",
+    )
     tool_call_explorer = serializers.BooleanField(
         required=False,
         help_text="Whether this deployment lists MCP tool calls in the Call log.",
@@ -447,6 +455,8 @@ class GatewayMCPStatusResultSerializer(serializers.Serializer):
         choices=["hosted", "self-hosted"], required=False
     )
     gateway_mcp_enabled = serializers.BooleanField(required=False)
+    live_status_unavailable = serializers.BooleanField(required=False)
+    access_default = serializers.CharField(required=False, allow_blank=True)
     gateway_tools_enabled = serializers.BooleanField(required=False)
     gateway_triggers_enabled = serializers.BooleanField(required=False)
     features = GatewayMCPFeaturesSerializer(required=False)
@@ -475,16 +485,18 @@ class GatewayMCPToolTestResultSerializer(serializers.Serializer):
         choices=("pass", "blocked", "skipped"), required=False
     )
     error = serializers.CharField(required=False, allow_blank=True)
-    code = serializers.ChoiceField(
-        choices=("mcp_run_unconfirmed", "mcp_result_withheld"),
+    code = serializers.CharField(
         required=False,
+        allow_blank=True,
         help_text=(
-            "Set when the tool's result is not here: the tool may have run "
-            "(mcp_run_unconfirmed), or it ran and the gateway withheld the "
-            "result (mcp_result_withheld)."
+            "Set when the tool's result is not here. mcp_run_unconfirmed: the "
+            "tool may have run. mcp_result_withheld: it ran and the gateway "
+            "withheld the result. Any other code is the gateway's own."
         ),
     )
     server = serializers.CharField(required=False, allow_blank=True)
+    server_id = serializers.CharField(required=False, allow_blank=True)
+    rule = serializers.CharField(required=False, allow_blank=True)
 
 
 class GatewayMCPToolTestResponseSerializer(serializers.Serializer):
@@ -575,7 +587,11 @@ class GatewayMCPServerUpdateResultSerializer(GatewayMutationResultSerializer):
     gateway_synced = serializers.BooleanField(
         help_text="Configuration sync only; this does not confirm an MCP connection."
     )
-    connection_state = serializers.ChoiceField(choices=("not_attempted",))
+    connection_state = serializers.ChoiceField(
+        choices=("configured", "connecting", "connected", "error", "not_attempted")
+    )
+    mcp_enabled = serializers.BooleanField(required=False)
+    mcp_turned_on = serializers.BooleanField(required=False)
 
 
 class GatewayMCPServerUpdateResponseSerializer(GatewayMutationResponseSerializer):
@@ -707,11 +723,19 @@ class GatewayNameRequestSerializer(serializers.Serializer):
 
 class GatewayAlertChannelFieldsSerializer(serializers.Serializer):
     name = serializers.CharField()
-    type = serializers.ChoiceField(choices=("webhook", "slack", "teams", "log"))
+    type = serializers.ChoiceField(
+        choices=("webhook", "slack", "teams", "google_chat", "pagerduty", "log")
+    )
     url = serializers.CharField(required=False, allow_blank=True, trim_whitespace=False)
     headers = serializers.DictField(
         child=serializers.CharField(allow_blank=True, trim_whitespace=False),
         required=False,
+    )
+    signing_secret = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False, write_only=True
+    )
+    routing_key = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False, write_only=True
     )
 
 
@@ -815,6 +839,9 @@ class GatewayMCPGuardrailsUpdateRequestSerializer(serializers.Serializer):
     """MCP guardrail settings. NUL and non-UTF-8 text is refused."""
 
     config = serializers.DictField(child=JsonValueField())
+    base = serializers.DictField(
+        child=JsonValueField(), required=False, allow_null=True
+    )
 
 
 class GatewayMCPToolTestRequestSerializer(serializers.Serializer):

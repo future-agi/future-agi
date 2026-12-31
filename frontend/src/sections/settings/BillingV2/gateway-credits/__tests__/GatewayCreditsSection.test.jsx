@@ -127,8 +127,27 @@ describe("GatewayCreditsSection auto-reload line", () => {
     expect(line).not.toMatch(/Auto-reload on/);
   });
 
-  it("does not ask about the card of a reload that is off", () => {
+  it("says off for a reload that is off, whatever became of its card", () => {
     expect(shown({ enabled: false }, gone)).toMatch(/^Auto-reload off/);
+  });
+
+  const EARLIER = { enabled: true, reload_payment_method: null };
+
+  it("does not say off while a reload that was set up earlier is on", () => {
+    const line = shown({ enabled: false }, EARLIER);
+    expect(line).toMatch(/^Auto-reload on, set up earlier/);
+    expect(line).not.toMatch(/Auto-reload off/);
+  });
+
+  it("says why a reload that was set up earlier adds nothing", () => {
+    expect(
+      shown({ enabled: false }, { ...EARLIER, idle_reason: "card_declined" }),
+    ).toMatch(/^Automatic reload is on but adds nothing because your card/);
+  });
+
+  it("reads nothing where no automatic reload runs", () => {
+    const off = { enabled: false, disabled_reason: "auto_reload_unavailable" };
+    expect(shown(off, EARLIER)).toMatch(/^Automatic reloads are not available/);
   });
 });
 
@@ -145,7 +164,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     renderSection({ variant: "full" });
 
     expect(
-      screen.getByText(/no credit is being spent/i),
+      screen.getByText(/no credit is spent on them/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/gateway refuses requests/i),
@@ -159,7 +178,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     renderSection({ variant: "summary" });
 
     expect(
-      screen.getByText(/no credit is being spent/i),
+      screen.getByText(/no credit is spent on them/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/gateway refuses requests/i),
@@ -178,7 +197,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     renderSection({ variant: "full" });
 
     expect(
-      screen.getByText(/no credit is being spent/i),
+      screen.getByText(/no credit is spent on them/i),
     ).toBeInTheDocument();
     expect(
       screen.queryByText(/gateway refuses requests/i),
@@ -197,7 +216,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     expect(
       screen.getByText(/gateway refuses requests to Future AGI models until credit is added/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/no credit is being spent/i)).toBeNull();
+    expect(screen.queryByText(/no credit is spent on them/i)).toBeNull();
   });
 
   it("renders cleanly at $0 on Cloud without contradicting credit banners when managed models are not enabled", () => {
@@ -206,11 +225,11 @@ describe("GatewayCreditsSection zero-balance banners", () => {
 
     renderSection({ variant: "full" });
 
-    expect(screen.getByText(/ai gateway credits/i)).toBeInTheDocument();
+    expect(screen.getByText(/^credit balance$/i)).toBeInTheDocument();
     expect(screen.getAllByText("$0.00").length).toBeGreaterThanOrEqual(1);
     expect(
       screen.getByText(
-        /the gateway serves no future agi models right now, so no credit is being spent/i,
+        /the gateway serves no future agi models right now, so no credit is spent on them/i,
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
@@ -231,7 +250,7 @@ describe("GatewayCreditsSection zero-balance banners", () => {
     expect(screen.getByText("$0.00")).toBeInTheDocument();
     expect(
       screen.getByText(
-        /the gateway serves no future agi models right now, so no credit is being spent/i,
+        /the gateway serves no future agi models right now, so no credit is spent on them/i,
       ),
     ).toBeInTheDocument();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
@@ -271,5 +290,127 @@ describe("the one line about auto-reload", () => {
     renderSection({ variant: "summary" });
 
     expect(screen.getByText(/Auto-reload on · adds \$30/)).toBeInTheDocument();
+  });
+});
+
+describe("GatewayCreditsSection negative balance display", () => {
+  const NEGATIVE_GATEWAY = {
+    enabled: true,
+    wallet_enabled: true,
+    billing_available: true,
+    available_usd: "0.00",
+    granted_usd: "0.00",
+    settled_spend_usd: "0.035",
+    pending_settlement_usd: "0.00",
+    min_topup_usd: "10.00",
+    gateway_warning: null,
+    gateway: {
+      available_usd: "-0.035",
+      held_usd: "0.00",
+      spent_usd: "0.035",
+    },
+    auto_reload: { enabled: false },
+  };
+
+  beforeEach(() => {
+    state.isCloud = true;
+    state.summary = null;
+  });
+
+  it.each(["summary", "full"])(
+    "shows $0.00 available with an explicit overdrawn deficit instead of negative available now (%s variant)",
+    (variant) => {
+      state.summary = { ...NEGATIVE_GATEWAY };
+
+      renderSection({ variant });
+
+      expect(screen.getAllByText("$0.00").length).toBeGreaterThanOrEqual(1);
+      expect(
+        screen.getByText(
+          "$0.00 available now ($0.035 overdrawn), after $0.00 held by requests in flight",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/-\$0\.035 available now/i)).toBeNull();
+    },
+  );
+
+  it.each(["summary", "full"])(
+    "displays $0.00 headline and explicit overdrawn deficit when both ledger and gateway balances are negative (%s variant)",
+    (variant) => {
+      state.summary = {
+        ...NEGATIVE_GATEWAY,
+        available_usd: "-0.035",
+      };
+
+      renderSection({ variant });
+
+      expect(screen.queryByText("-$0.035")).toBeNull();
+      expect(
+        screen.getByText(
+          "$0.00 available now ($0.035 overdrawn), after $0.00 held by requests in flight",
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("shows $0.00 headline and overdrawn caption when ledger is negative and gateway is unreachable", () => {
+    state.summary = {
+      ...NEGATIVE_GATEWAY,
+      available_usd: "-0.035",
+      gateway: null,
+      gateway_warning: "unreachable",
+    };
+
+    renderSection({ variant: "summary" });
+
+    expect(screen.queryByText("-$0.035")).toBeNull();
+    expect(screen.getByText("$0.00")).toBeInTheDocument();
+    expect(screen.getByText("$0.035 overdrawn")).toBeInTheDocument();
+  });
+
+  it("keeps settling spend and positive ledger balance intact when unsettled spend pushes gateway negative", () => {
+    state.summary = {
+      ...NEGATIVE_GATEWAY,
+      available_usd: "0.01",
+      pending_settlement_usd: "0.035",
+      gateway: {
+        available_usd: "-0.025",
+        held_usd: "0.00",
+        spent_usd: "0.035",
+      },
+    };
+
+    renderSection({ variant: "summary" });
+
+    expect(screen.getByText("$0.01")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "$0.00 available now ($0.025 overdrawn), after $0.00 held by requests in flight",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/and \$0\.035 settling/)).toBeInTheDocument();
+  });
+
+  it("preserves positive balance display without overdrawn suffix", () => {
+    state.summary = {
+      ...NEGATIVE_GATEWAY,
+      available_usd: "10.00",
+      pending_settlement_usd: "0.25",
+      gateway: {
+        available_usd: "9.50",
+        held_usd: "0.25",
+        spent_usd: "0.50",
+      },
+    };
+
+    renderSection({ variant: "summary" });
+
+    expect(screen.getByText("$10.00")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "$9.50 available now, after $0.25 held by requests in flight",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/overdrawn/i)).toBeNull();
   });
 });

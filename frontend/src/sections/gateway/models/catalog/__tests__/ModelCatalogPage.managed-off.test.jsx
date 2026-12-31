@@ -5,6 +5,17 @@ import { render, screen } from "src/utils/test-utils";
 
 import ModelCatalogPage from "../ModelCatalogPage";
 
+// The Connected Accounts strip reads its list on mount: no request leaves here.
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: async () => ({ data: { object: "list", models: [], data: [] } }),
+    },
+  };
+});
 vi.mock("../../hooks/useCatalogRows", () => ({
   useCatalogRows: () => ({
     status: { data: { available: true, enabled: false } },
@@ -30,6 +41,7 @@ vi.mock("../../../hooks/useGatewayAdmin", () => ({
 }));
 vi.mock("../../hooks/useManagedModels", () => ({
   useSetManagedModelsEnabled: () => ({ mutate: vi.fn(), isPending: false }),
+  useSetManagedDataCollection: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 vi.mock("ag-grid-react", () => ({
   AgGridReact: () => <div data-testid="catalog-grid" />,

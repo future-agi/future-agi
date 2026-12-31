@@ -22,12 +22,17 @@ logger = logging.getLogger(__name__)
 # system voice engine extracts verified simulator-leg costs in step 4. Never set
 # on SIP outbound customer-account fetches or ALK/SDK result ingests.
 SYSTEM_ENGINE_COSTS_METADATA_KEY = "system_engine_costs_verified"
+# Server-owned too, written and cleared together with that flag: the simulator
+# leg's cost in millionths of a dollar. The cent columns are each rounded to a
+# whole cent, so their sum can be more than a cent off for a short call.
+SYSTEM_ENGINE_COST_MICROS_METADATA_KEY = "system_engine_cost_micros"
 
 VOICE_SIM_MIN_BILLABLE_SECONDS = Decimal(10)
 _SECONDS_PER_MINUTE = Decimal(60)
 # Matches the DecimalField precision used for voice_sim_minutes usage sums.
 _MINUTES_QUANTUM = Decimal("0.000001")
 _USD_QUANTUM = Decimal("0.000001")
+_MICROS_PER_USD = Decimal(1_000_000)
 
 # Minimum per-call provider USD estimate used to gate V2 Developer admission on
 # the funded model-credit dimension so zero-wallet accounts are hard-stopped.
@@ -104,6 +109,55 @@ def has_verified_system_engine_costs(call_metadata: Any) -> bool:
     )
 
 
+def mark_system_engine_costs(
+    call_metadata: dict[str, Any],
+    *,
+    stt: Any = None,
+    llm: Any = None,
+    tts: Any = None,
+    total: Any = None,
+) -> None:
+    """Mark the call's costs as the platform engine's own and keep their exact
+    sum (dollars in): STT + LLM + TTS, or ``total`` when none is reported."""
+    call_metadata[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+    usd = _positive_decimal(stt) + _positive_decimal(llm) + _positive_decimal(tts)
+    micros = int(
+        ((usd or _positive_decimal(total)) * _MICROS_PER_USD).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP
+        )
+    )
+    if micros > 0:
+        call_metadata[SYSTEM_ENGINE_COST_MICROS_METADATA_KEY] = micros
+    else:
+        call_metadata.pop(SYSTEM_ENGINE_COST_MICROS_METADATA_KEY, None)
+
+
+def clear_system_engine_costs(call_metadata: dict[str, Any]) -> bool:
+    """Drop both cost marks; True when there was one."""
+    found = [
+        key
+        for key in (
+            SYSTEM_ENGINE_COSTS_METADATA_KEY,
+            SYSTEM_ENGINE_COST_MICROS_METADATA_KEY,
+        )
+        if key in call_metadata
+    ]
+    for key in found:
+        del call_metadata[key]
+    return bool(found)
+
+
+def verified_system_engine_cost_micros(call_metadata: Any) -> int | None:
+    """The exact cost kept with verified engine costs; None for a call that
+    finished before it was kept."""
+    if not has_verified_system_engine_costs(call_metadata):
+        return None
+    micros = call_metadata.get(SYSTEM_ENGINE_COST_MICROS_METADATA_KEY)
+    if isinstance(micros, bool) or not isinstance(micros, int) or micros <= 0:
+        return None
+    return int(micros)
+
+
 def native_voice_provider_cost_from_fields(
     *,
     duration_seconds: Any = None,
@@ -112,6 +166,7 @@ def native_voice_provider_cost_from_fields(
     tts_cost_cents: Any = None,
     cost_cents: Any = None,
     trust_cost_columns: bool = False,
+    exact_cost_micros: int | None = None,
 ) -> Decimal:
     """Derive raw simulator component provider cost (USD) for one native voice call.
 
@@ -123,10 +178,12 @@ def native_voice_provider_cost_from_fields(
     (written by the platform/system engine in step 4 — never for SIP outbound
     customer-account fetches or ALK-ingested caller payloads):
 
-    1. When ``trust_cost_columns`` is True: stored simulator-leg component cent
-       columns (``stt_cost_cents + llm_cost_cents + tts_cost_cents``), or total
-       ``cost_cents`` when per-stage cents are absent, floored by the
-       per-second (10s-floor) duration estimate.
+    1. When ``trust_cost_columns`` is True: ``exact_cost_micros`` (see
+       ``verified_system_engine_cost_micros``), or for a call without it the
+       stored simulator-leg component cent columns (``stt_cost_cents +
+       llm_cost_cents + tts_cost_cents``), or total ``cost_cents`` when
+       per-stage cents are absent, floored by the per-second (10s-floor)
+       duration estimate.
     2. Otherwise: strictly the per-second (10s-floor) duration-based STT + LLM +
        TTS component estimate (``$0`` when ``duration_seconds <= 0``).
     """
@@ -136,6 +193,9 @@ def native_voice_provider_cost_from_fields(
 
     if not trust_cost_columns:
         return floor_usd
+
+    if exact_cost_micros:
+        return max(Decimal(exact_cost_micros) / _MICROS_PER_USD, floor_usd)
 
     component_cents = (
         _positive_decimal(stt_cost_cents)
@@ -167,6 +227,9 @@ def native_voice_call_provider_cost_usd(call_execution: Any) -> Decimal:
         tts_cost_cents=getattr(call_execution, "tts_cost_cents", None),
         cost_cents=getattr(call_execution, "cost_cents", None),
         trust_cost_columns=has_verified_system_engine_costs(
+            getattr(call_execution, "call_metadata", None)
+        ),
+        exact_cost_micros=verified_system_engine_cost_micros(
             getattr(call_execution, "call_metadata", None)
         ),
     )

@@ -57,6 +57,15 @@ VAPI_API_KEY = os.environ.get("VAPI_API_KEY", "test-api-key-for-testing")
 # ============================================================================
 
 
+def _voice_minutes_are_retired(org_id: str) -> bool:
+    """The rule the billed event follows. It reads the plan from the database, and
+    these tests ask from inside an event loop."""
+    from simulate.services.voice_billing import is_voice_per_minute_retired
+
+    with patch.dict(os.environ, {"DJANGO_ALLOW_ASYNC_UNSAFE": "true"}):
+        return is_voice_per_minute_retired(org_id)
+
+
 def _ee_voice_large():
     return pytest.importorskip("ee.voice.temporal.activities.voice_large")
 
@@ -505,6 +514,36 @@ class TestSetupTestExecutionActivity:
         assert result.scenarios[0]["id"] == str(scenario.id)
         assert result.scenarios[0]["name"] == scenario.name
 
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_setup_test_execution_returns_the_snapshot_without_the_endpoint_url(
+        self, test_execution, scenario, agent_version
+    ):
+        """The version snapshot is returned as stored, except the endpoint URL."""
+        from simulate.temporal.activities.test_execution import setup_test_execution
+        from simulate.temporal.types.activities import SetupTestInput
+
+        url = "https://agent.example.com/v1/chat?key=example-value"
+        stored = {**agent_version.configuration_snapshot, "websocket_url": url}
+        await AgentVersion.objects.filter(id=agent_version.id).aupdate(
+            configuration_snapshot=stored
+        )
+        with patch("temporalio.activity.info"):
+            result = await setup_test_execution(
+                SetupTestInput(
+                    test_execution_id=str(test_execution.id),
+                    run_test_id=str(test_execution.run_test_id),
+                    scenario_ids=[str(scenario.id)],
+                )
+            )
+
+        assert result.success is True, result.error
+        assert result.agent_version["configuration_snapshot"] == {
+            key: value for key, value in stored.items() if key != "websocket_url"
+        }
+        await sync_to_async(agent_version.refresh_from_db)()
+        assert agent_version.configuration_snapshot == stored
+
     @pytest.mark.asyncio
     async def test_setup_test_execution_returns_error_for_invalid_id(self, db):
         """Test that setup_test_execution returns error for non-existent TestExecution."""
@@ -712,6 +751,55 @@ class TestCreateCallExecutionRecordsActivity:
         # Verify total_calls updated
         await sync_to_async(test_execution.refresh_from_db)()
         assert test_execution.total_calls == result.total_created
+
+    @pytest.mark.django_db(transaction=True)
+    @pytest.mark.asyncio
+    async def test_bounded_run_lists_its_calls_in_the_order_of_the_rows(
+        self, test_execution, scenario
+    ):
+        from simulate.temporal.activities.test_execution import (
+            create_call_execution_records_bounded,
+        )
+        from simulate.temporal.types.activities import CreateCallRecordsInput
+        from tfc.temporal.common.heartbeat import Heartbeater
+
+        dataset_id = scenario.dataset_id
+        await Row.objects.filter(dataset_id=dataset_id).adelete()
+        # Ids that sort differently from the order in which the rows were added.
+        row_ids = [uuid.UUID(int=n) for n in (3, 1, 4, 2)]
+        added = timezone.now()
+        for number, row_id in enumerate(row_ids):
+            await Row.objects.acreate(id=row_id, dataset_id=dataset_id, order=number)
+            await Row.objects.filter(id=row_id).aupdate(
+                created_at=added + timedelta(seconds=number)
+            )
+
+        with (
+            patch("temporalio.activity.info"),
+            patch.object(
+                Heartbeater,
+                "__aenter__",
+                new=AsyncMock(return_value=MagicMock(details=None)),
+            ),
+            patch.object(Heartbeater, "__aexit__", new=AsyncMock(return_value=None)),
+        ):
+            result = await create_call_execution_records_bounded(
+                CreateCallRecordsInput(
+                    test_execution_id=str(test_execution.id),
+                    scenarios=[{"id": str(scenario.id), "row_ids": [], "row_count": 4}],
+                )
+            )
+
+        assert result.error is None
+        # The run table and the CSV export sort the calls this way.
+        calls = CallExecution.objects.filter(test_execution=test_execution)
+        listed = [
+            row_id
+            async for row_id in calls.order_by("-created_at", "-id").values_list(
+                "row_id", flat=True
+            )
+        ]
+        assert listed == row_ids
 
 
 # ============================================================================
@@ -2995,7 +3083,7 @@ class TestFetchAndPersistCallResultActivity:
         pv2_mod.load_catalog = lambda: retired_cat
         pv2_mod.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
         consumer_mod = types.ModuleType("ee.cloud.billing.consumer")
-        consumer_mod._org_uses_v2_first = lambda _org_id: True
+        consumer_mod.org_uses_v2_first = lambda _org_id: True
         billing_pkg = types.ModuleType("ee.cloud.billing")
         billing_pkg.pricing_v2 = pv2_mod
         billing_pkg.consumer = consumer_mod
@@ -4992,6 +5080,8 @@ class TestVapiCleanupRead:
 
         assert result.success, result.error
         assert result.verified_provider_call_id is None
+        # This version says it checked, so the missing id counts as unverified.
+        assert result.result_id_checked is True
         rehost.assert_not_awaited()
         emit.assert_not_called()
         await call_execution.arefresh_from_db()
@@ -5493,7 +5583,8 @@ class TestVerifiedClientCallData:
                 "startedAt": started,
                 "phoneNumber": {"number": "+15550000002"},
                 "customer": {"number": "+15550000001"},
-                "messages": [{"role": "user", "message": "hello support"}],
+                # Our "user" is the customer's own assistant, there the "bot".
+                "messages": [{"role": "bot", "message": "hello support"}],
             },
             {
                 "id": "b",
@@ -5697,7 +5788,6 @@ class TestVerifiedDerivations:
             await _result_read_env(workflow_run_id="run-2").run(deduct, arg)
 
         from ee.usage.schemas.event_types import BillingEventType
-        from simulate.services.voice_billing import is_voice_per_minute_retired
 
         events = [call.args[0] for call in emit.call_args_list]
         voice_ids = [
@@ -5710,7 +5800,7 @@ class TestVerifiedDerivations:
         assert first == retry
         assert rerun != first
         org_id = str(events[0].org_id)
-        if is_voice_per_minute_retired(org_id):
+        if _voice_minutes_are_retired(org_id):
             m_first, m_retry, m_rerun = model_ids
             assert m_first == m_retry
             assert m_rerun != m_first
@@ -5746,7 +5836,6 @@ class TestVerifiedDerivations:
             await _result_read_env(workflow_run_id="run-1").run(deduct, arg)
 
         from ee.usage.schemas.event_types import BillingEventType
-        from simulate.services.voice_billing import is_voice_per_minute_retired
 
         events = [c.args[0] for c in emit.call_args_list]
         voice_events = [
@@ -5759,7 +5848,7 @@ class TestVerifiedDerivations:
         assert event.amount == pytest.approx(minutes, abs=1e-6)
         assert event.properties["duration_seconds"] == duration_seconds
         org_id = str(event.org_id)
-        if is_voice_per_minute_retired(org_id):
+        if _voice_minutes_are_retired(org_id):
             (model_event,) = model_events
             assert model_event.amount > 0
             assert model_event.properties["duration_seconds"] == duration_seconds
@@ -6537,7 +6626,6 @@ class TestCallResultTrustWorkflow:
         expected_minutes: float | None = None,
     ) -> None:
         from ee.usage.schemas.event_types import BillingEventType
-        from simulate.services.voice_billing import is_voice_per_minute_retired
 
         events = [c.args[0] for c in emit.call_args_list]
         voice_events = [
@@ -6552,7 +6640,7 @@ class TestCallResultTrustWorkflow:
         if expected_minutes is not None:
             assert voice_event.amount == expected_minutes
         org_id = str(voice_event.org_id)
-        if is_voice_per_minute_retired(org_id):
+        if _voice_minutes_are_retired(org_id):
             from uuid import UUID
 
             (model_event,) = model_events
@@ -8742,6 +8830,7 @@ async def test_fetch_and_persist_call_result_noops_for_eval_only_child(
         )
 
     assert result.success is True
+    assert result.result_id_checked is True
     vsm.assert_not_called()
 
     await sync_to_async(call_execution.refresh_from_db)()

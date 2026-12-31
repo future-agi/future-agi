@@ -44,6 +44,8 @@ from simulate.services.hosted_harness import (
 from simulate.services.hosted_harness_validation import validate_jsonb_strings
 from simulate.services.run_outcome import (
     receipt_outcome_expressions,
+    receipt_outcome_with_evals,
+    required_evals_by_job,
 )
 from simulate.services.run_results_v3_page import run_outcome_summaries
 from simulate.services.run_results_v3_scoring import HARNESS_PASSED
@@ -3184,8 +3186,14 @@ def conversation_overview(
     """What the chat should know about its environment before the first question."""
     from simulate.services.harness_scenarios import apply_ordering, coverage_grid
     from simulate.services.harness_versioning import drafts
+    from simulate.services.hosted_harness_read_scrub import (
+        resolve_latest_attempt_read_scrub_context,
+        scrub_text_for_read,
+        scrub_value_for_read,
+    )
 
     job = conversation.job
+    scrub_ctx = resolve_latest_attempt_read_scrub_context(job)
     environment = job.environment or job
     scenarios = drafts.draft_rows(environment)
     if scenarios is None:
@@ -3250,12 +3258,19 @@ def conversation_overview(
         },
         "recent_runs": recent_runs,
         "build_changes": [
-            {key: item.get(key) for key in ("instruction", "target_stage", "status")}
+            {
+                "instruction": scrub_value_for_read(item.get("instruction"), scrub_ctx),
+                "target_stage": item.get("target_stage"),
+                "status": item.get("status"),
+            }
             for item in ((job.payload or {}).get("metadata") or {}).get("adjustments")
             or []
         ],
         "earlier_messages": [
-            {"role": message.role, "text": (message.content or "")[:800]}
+            {
+                "role": message.role,
+                "text": scrub_text_for_read(message.content or "", scrub_ctx)[:800],
+            }
             for message in reversed(
                 conversation.messages.filter(
                     role__in=(
@@ -3487,7 +3502,7 @@ def conversation_runs(
 
     The list's pass_rate comes from the v3 call classifier
     (``run_outcome_summaries``); the detail's per-row ``outcome`` follows the
-    receipt rules (``receipt_outcome_expressions``), so the two can differ.
+    receipt rules (``receipt_outcome_with_evals``), so the two can differ.
 
     The detail lists receipts only. A cancelled call that never sealed has no
     receipt, so it has no row, though ``receipt_outcome_counts`` still counts it
@@ -3504,16 +3519,28 @@ def conversation_runs(
         _public_failure,
         _sanitize_customer_receipt,
     )
+    from simulate.services.hosted_harness_read_scrub import (
+        RESULT_SAFE_KEYS,
+        resolve_job_read_scrub_context,
+        resolve_latest_attempt_read_scrub_context,
+        scrub_value_for_read,
+    )
 
     attr_on = attribution_enabled()
     customer_view = attr_on and audience != "staff"
 
     def run_failure(run: HostedHarnessJob) -> dict[str, Any]:
         shown = run.failure if audience == "staff" else _public_failure(run.failure)
-        return {
+        failure = {
             "failure": None if customer_view else (shown or None),
             **({"public_failure": public_failure(run)} if attr_on else {}),
         }
+        if not any(failure.values()):
+            return failure
+        cleaned: dict[str, Any] = scrub_value_for_read(
+            failure, resolve_latest_attempt_read_scrub_context(run)
+        )
+        return cleaned
 
     job = conversation.job
     environment = job.environment or job
@@ -3575,6 +3602,8 @@ def conversation_runs(
             "scenario__call_execution",
         )
     )
+    required_evals = required_evals_by_job([run]).get(run.id, {})
+    scrub_ctx = resolve_job_read_scrub_context(run)
     calls = []
     for receipt in receipts.order_by("scenario__number", "created_at"):
         call_exec = (
@@ -3611,25 +3640,39 @@ def conversation_runs(
                 "number": receipt.scenario.number,
                 "name": receipt.scenario.name,
                 "status": shown_status,
-                "outcome": receipt.outcome,
+                "outcome": receipt_outcome_with_evals(
+                    outcome=receipt.outcome,
+                    call_status=call_exec.status if call_exec is not None else None,
+                    eval_outputs=(
+                        call_exec.eval_outputs if call_exec is not None else None
+                    ),
+                    required_evals=required_evals,
+                    withheld=withheld,
+                ),
                 "trial": receipt.execution.trial_index if receipt.execution else 1,
                 "scenario_attempt": shown_body.get("scenario_attempt"),
                 "attempt_number": receipt.attempt_number,
                 "turns": shown_call.get("turns"),
                 "duration_seconds": round((shown_call.get("duration_ms") or 0) / 1000),
-                "stop_reason": shown_call.get("stop_reason"),
-                "sub_goals": [
+                **scrub_value_for_read(
                     {
-                        "name": one.get("name"),
-                        "held": one.get("held"),
-                        "judged": one.get("judged"),
-                        "reason": one.get("reason"),
-                    }
-                    for one in shown_body.get("sub_goals") or []
-                    if isinstance(one, dict)
-                ],
-                "evaluations": shown_body.get("evaluations") or [],
-                "failure": shown_body.get("failure"),
+                        "stop_reason": shown_call.get("stop_reason"),
+                        "sub_goals": [
+                            {
+                                "name": one.get("name"),
+                                "held": one.get("held"),
+                                "judged": one.get("judged"),
+                                "reason": one.get("reason"),
+                            }
+                            for one in shown_body.get("sub_goals") or []
+                            if isinstance(one, dict)
+                        ],
+                        "evaluations": shown_body.get("evaluations") or [],
+                        "failure": shown_body.get("failure"),
+                    },
+                    scrub_ctx,
+                    safe_keys=RESULT_SAFE_KEYS,
+                ),
             }
         )
     return {

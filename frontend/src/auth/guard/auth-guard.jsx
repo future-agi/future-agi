@@ -7,6 +7,7 @@ import { useRouter } from "src/routes/hooks";
 
 import { SplashScreen } from "src/components/loading-screen";
 
+import TooManyRequests from "./too-many-requests";
 import { useAuthContext } from "../hooks";
 import { useOrganization } from "src/contexts/OrganizationContext";
 // Ad-platform signup conversions are disabled; Google Analytics loads from
@@ -44,9 +45,9 @@ const loginPaths = {
 
 const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token", "sso_token", "sso_code"];
 // Sign-in handoff parameters can arrive in the URL fragment or the query
-// string; both are cleared once read. A bearer sso_token is never honoured
-// from the URL any more (only the one-time sso_code is redeemed), but a stale
-// one is still scrubbed.
+// string; both are cleared once read. A bearer sso_token is never honoured here
+// (only the one-time sso_code is redeemed; src/auth/saml-bootstrap.js decides
+// about a token before the app renders), but a stale one is still scrubbed.
 const SSO_URL_PARAMS = ["sso_code", "sso_token", "is_new_user"];
 
 function readHandoffParam(hashParams, queryParams, name) {
@@ -56,7 +57,11 @@ function readHandoffParam(hashParams, queryParams, name) {
 // ----------------------------------------------------------------------
 
 export default function AuthGuard({ children }) {
-  const { loading } = useAuthContext();
+  const { loading, startupWait } = useAuthContext();
+
+  // The server refused the start-up read with 429 and it is asked again after
+  // the wait (src/auth/startup-wait.js): say so instead of a splash without end.
+  if (loading && startupWait) return <TooManyRequests waitMs={startupWait} />;
 
   return <>{loading ? <SplashScreen /> : <Container> {children}</Container>}</>;
 }

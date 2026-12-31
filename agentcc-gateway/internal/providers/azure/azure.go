@@ -207,11 +207,12 @@ func (p *Provider) chatOnChat(ctx context.Context, place *place, req *models.Cha
 	deployment := resolveDeployment(req.Model)
 
 	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
 	reqCopy.Stream = false
 	// Azure ignores the model field in the body — routing is via URL deployment name.
 	p.normalizeMaxTokens(&reqCopy)
 
-	body, err := json.Marshal(&reqCopy)
+	body, err := reqCopy.MarshalJSON()
 	if err != nil {
 		return nil, models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
@@ -266,6 +267,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 
 	deployment := resolveDeployment(req.Model)
 	reqCopy := common.ChatRequestForUpstream(req, false)
+	reqCopy.Messages = common.WithJSONWord(req, reqCopy.Messages)
 	reqCopy.Stream = true
 	// Azure tells the usage of a stream only when asked, and not every API of the
 	// gateway asks. An api-version before the one that brought stream_options, with
@@ -275,7 +277,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	}
 	p.normalizeMaxTokens(&reqCopy)
 
-	body, err := json.Marshal(&reqCopy)
+	body, err := reqCopy.MarshalJSON()
 	if err != nil {
 		return models.ErrInternal(fmt.Sprintf("marshaling request: %v", err))
 	}
@@ -307,20 +309,22 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		}
 		return p.refusal(resp, respBody)
 	}
+	models.MarkStreamAccepted(ctx)
 
 	scanner := bufio.NewScanner(resp.Body)
-	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, 0, common.StreamBuffer), 1024*1024)
 	var sawFinishReason, sawOutput bool
+	var end common.StreamEnd
 
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
 			continue
 		}
-		if !strings.HasPrefix(line, "data: ") {
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			return nil
 		}
@@ -332,9 +336,9 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 		var failure *models.APIError
 		var err error
 		answer.EventInTurn(ctx, len(data), func() {
-			if failure, evidence = streamErrorEnvelope([]byte(data), p.apiKey); failure == nil {
-				err = json.Unmarshal([]byte(data), &chunk)
-			}
+			chunk, failure, evidence, err = common.ChatEvent([]byte(data), func(data []byte) (*models.APIError, models.StreamChunk) {
+				return streamErrorEnvelope(data, p.apiKey)
+			})
 		})
 		if failure != nil {
 			if evidence.Usage != nil || evidence.ID != "" || evidence.Model != "" {
@@ -351,6 +355,7 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 				models.ErrorTypeAttr(err), "provider", p.id)
 			continue
 		}
+		end.Sees(&chunk)
 		for _, c := range chunk.Choices {
 			if c.FinishReason != nil && *c.FinishReason != "" {
 				sawFinishReason = true
@@ -372,12 +377,12 @@ func (p *Provider) streamOnChat(ctx context.Context, place *place, req *models.C
 	}
 
 	if err := scanner.Err(); err != nil {
-		if ctx.Err() == nil {
+		if end.ReadFailed(ctx, err) {
 			return common.ReadError(err, 0, "stream read")
 		}
 		return nil
 	}
-	if ctx.Err() == nil && sawOutput && !sawFinishReason {
+	if ctx.Err() == nil && (sawOutput || sawFinishReason) && !end.Complete() {
 		return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream ended before completing")
 	}
 	return nil
@@ -715,9 +720,9 @@ func parseProviderError(status int, body []byte, secrets ...string) *models.APIE
 	e := models.ErrUpstreamProvider(status, fmt.Sprintf("provider error (HTTP %d): %s", status, msg))
 	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
 	if common.IsRefusedRequest(status, body) {
-		e.Status, e.Type = status, models.ErrTypeInvalidRequest
+		e.Status, e.Type, e.FailoverAs502 = status, models.ErrTypeInvalidRequest, true
 	} else if common.IsRateLimited(status, body) {
-		e.Status, e.Type = status, models.ErrTypeRateLimit
+		e.Status, e.Type, e.FailoverAs502 = status, models.ErrTypeRateLimit, true
 	}
 	return e
 }

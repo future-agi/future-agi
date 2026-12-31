@@ -362,7 +362,7 @@ func (p *Plugin) ProcessResponse(_ context.Context, rc *models.RequestContext) p
 	// ProcessRequest validated the headers before it set the key.
 	controls, _ := parseControls(rc)
 	ttl := p.resolveTTL(rc, controls)
-	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get()), servedModelFor(rc, rc.Response), rc.Provider)
+	resp := withServedOrigin(withCarriage(cacheResponse(rc, rc.Response), rc.ChatRoute, rc.Sent.Get(), rc.TranslationDrops), servedModelFor(rc, rc.Response), rc.Provider)
 	p.store.Set(key, resp, ttl)
 
 	// Also store in semantic cache (L2), except for agent traffic,
@@ -452,22 +452,9 @@ func extractLastUserMessage(req *models.ChatCompletionRequest) string {
 		if msg.Role != "user" {
 			continue
 		}
-		// Content is json.RawMessage — try string first.
-		var s string
-		if err := json.Unmarshal(msg.Content, &s); err == nil {
-			return s
-		}
-		// Try array of content parts.
-		var parts []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if err := json.Unmarshal(msg.Content, &parts); err == nil {
-			for _, part := range parts {
-				if part.Type == "text" && part.Text != "" {
-					return part.Text
-				}
-			}
+		// Extract concatenated text across plain strings and multipart content arrays.
+		if text := models.ExtractContentParts(msg.Content).Text; text != "" {
+			return text
 		}
 		// Fallback: use raw string representation.
 		return string(msg.Content)
@@ -503,6 +490,10 @@ const completionSuffixMetadata = "cache_native_suffix"
 // /v1/completions request without max_tokens. The provider's default for that
 // endpoint can be a few tokens, where chat has none.
 const completionDefaultLimitMetadata = "cache_native_default_limit"
+
+// onlyProviderMetadata marks, in the same way, a request that names its model as
+// "<provider>/<model>" when the bare name goes to that provider and to no other.
+const onlyProviderMetadata = "cache_only_provider"
 
 // keyPoliciesMetadata holds the key-policy fingerprint the request's cache key
 // was built with.
@@ -596,7 +587,8 @@ func namespaceWithKeyPolicies(ns, fp string) string {
 // TestCacheKeyDecidesEveryRoutingOption says why the other options are left out.
 type routing struct {
 	// The model as the caller named it, when the provider gets another name:
-	// "a/m" and "b/m" are both sent as m, to different providers.
+	// "a/m" and "b/m" are both sent as m, to different providers. Empty for
+	// "a/m" when a is the only provider of m, so that it is one request with m.
 	NamedModel     string
 	LockedProvider string
 	// Chosen by a conditional route, which can match on a label, or by the
@@ -636,7 +628,7 @@ func namespaceWithRouting(ns string, rc *models.RequestContext) string {
 	if rc.Metadata["routing_rule"] != "" || sentKey {
 		r.ChosenProvider = rc.Provider
 	}
-	if rc.Request != nil && rc.Model != rc.Request.Model {
+	if rc.Request != nil && rc.Model != rc.Request.Model && rc.Metadata[onlyProviderMetadata] == "" {
 		r.NamedModel = rc.Model
 	}
 	if effort := rc.Metadata["messages_effort"]; effort != "" && !isCallerMetadataKey(rc, "messages_effort") {
@@ -688,18 +680,30 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 	}
 	var parts []json.RawMessage
 	if json.Unmarshal(content, &typed) == nil && json.Unmarshal(content, &parts) == nil {
+		changed := false
 		for i, tp := range typed {
-			if tp.Type != "text" || tp.Text == "" {
+			// ExtractContentParts concatenates bare string items and all three
+			// visible text shapes; replace every one in lockstep.
+			if tp.Type == "" {
+				var bare string
+				if json.Unmarshal(parts[i], &bare) == nil && bare != "" {
+					parts[i] = json.RawMessage(`true`)
+					changed = true
+				}
+				continue
+			}
+			if (tp.Type != "text" && tp.Type != "input_text" && tp.Type != "output_text") || tp.Text == "" {
 				continue
 			}
 			var fields map[string]json.RawMessage
 			if json.Unmarshal(parts[i], &fields) != nil {
-				break
+				continue
 			}
-			// Parts that parse have string text, so the placeholder cannot
-			// match a part of another request, an empty text part included.
 			fields["text"] = json.RawMessage(`true`)
 			parts[i], _ = json.Marshal(fields)
+			changed = true
+		}
+		if changed {
 			b, _ := json.Marshal(parts)
 			return b
 		}
@@ -714,9 +718,13 @@ func withoutComparedText(content json.RawMessage) json.RawMessage {
 // route can choose the provider by them; the provider it chose is in the key
 // (namespaceWithRouting). Every other field is in the key, one the gateway does
 // not know included: a needless miss costs one provider call, a needless hit
-// gives a caller the answer to another request.
+// gives a caller the answer to another request. service_tier is a label only with
+// a value that asks for nothing (BuildCacheKey).
 var labelFields = [...]string{
 	"stream", "stream_options", "user", "metadata", "safety_identifier", "prompt_cache_key",
+	"trace_id", "request_id", "x_request_id", "conversation_id", "trace", "tags", "caller_ref", "litellm_metadata",
+	// Whether the provider keeps the answer, or the prompt in its own cache.
+	"store", "prompt_cache_retention",
 }
 
 // BuildCacheKey generates the route-neutral base key: a hash of the canonical
@@ -745,6 +753,9 @@ func BuildCacheKey(scope, namespace string, req *models.ChatCompletionRequest) s
 	type typedFields models.ChatCompletionRequest
 	typed := typedFields(*req)
 	typed.Stream, typed.StreamOptions, typed.User = false, nil, ""
+	if typed.ServiceTier == "auto" || typed.ServiceTier == "default" {
+		typed.ServiceTier = "" // what a provider does without the field
+	}
 	fields, err := json.Marshal(&typed)
 	if err != nil {
 		return ""

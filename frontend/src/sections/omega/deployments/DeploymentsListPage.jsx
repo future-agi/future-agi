@@ -9,6 +9,13 @@ import { useNavigate } from "react-router-dom";
 
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import ListToolbar from "src/components/list-toolbar";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
+import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
+import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { projectWords } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
@@ -37,12 +44,7 @@ import {
   deriveDeploymentStatus,
   lastFailureOf,
 } from "./lib/deploymentStatus";
-import {
-  UNDELETED,
-  UNDELETED_LABEL,
-  absoluteTime,
-  isBusy,
-} from "./lib/format";
+import { UNDELETED, UNDELETED_LABEL, absoluteTime, isBusy } from "./lib/format";
 import { deleteFailureOf, holdOf } from "./lib/holdState";
 import { newDeploymentPath, secretsPath } from "./lib/links";
 import { useAccessTokenEntry } from "./lib/useAccessToken";
@@ -120,7 +122,8 @@ function SecretsButton() {
   if (!credentials.data && !credentials.error) return null;
   return (
     <>
-      {errorWithoutData(credentials) && (
+      {/* The strip above the page says it already. */}
+      {errorWithoutData(credentials) && !isReauthNeeded(credentials.error) && (
         <DeploymentErrorState
           compact
           error={credentials.error}
@@ -145,6 +148,7 @@ function SecretsButton() {
 
 function ListBody() {
   const words = useProjectWords();
+  const { needed } = useOmegaReauth();
   const list = useNamedChanges(useDeploymentList());
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -202,7 +206,10 @@ function ListBody() {
               "aria-label": "Search deployments",
               "data-testid": "deployments-search",
             }}
-            sx={{ minWidth: { xs: "100%", sm: 240 }, flex: { xs: "1 1 100%", sm: "0 0 auto" } }}
+            sx={{
+              minWidth: { xs: "100%", sm: 240 },
+              flex: { xs: "1 1 100%", sm: "0 0 auto" },
+            }}
           />
           <TextField
             select
@@ -266,7 +273,8 @@ function ListBody() {
   const showHeaderCreate =
     deployments.length > 0 || (list.error && list.data != null);
 
-  const needsEngineSetup = errorWithoutData(list) && isDeploymentsOff(list.error);
+  const needsEngineSetup =
+    errorWithoutData(list) && isDeploymentsOff(list.error);
   const frameBadge = needsEngineSetup
     ? "Set up"
     : deployments.length > 0
@@ -300,21 +308,37 @@ function ListBody() {
           sx={{ mb: 1.5 }}
           data-testid="deployments-stale"
           action={
-            <Button
-              size="small"
-              color="inherit"
-              // Never disabled: that would take the keyboard's place on the page away.
-              onClick={() => {
-                if (!list.isFetching) list.refetch();
-              }}
-              data-testid="deployments-stale-retry"
-            >
-              Try again
-            </Button>
+            list.error?.signInExpired ? (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => window.location.reload()}
+              >
+                {SIGN_IN_EXPIRED_ACTION}
+              </Button>
+            ) : needed && isReauthNeeded(list.error) ? null : (
+              <Button
+                size="small"
+                color="inherit"
+                // Never disabled: that would take the keyboard's place on the page away.
+                onClick={() => {
+                  if (!list.isFetching) list.refetch();
+                }}
+                data-testid="deployments-stale-retry"
+              >
+                Try again
+              </Button>
+            )
           }
         >
-          Could not refresh the deployments. This is the list as it was at{" "}
-          {absoluteTime(new Date(list.dataUpdatedAt).toISOString())}.
+          {list.error?.signInExpired ? (
+            `${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`
+          ) : (
+            <>
+              Could not refresh the deployments. This is the list as it was at{" "}
+              {absoluteTime(new Date(list.dataUpdatedAt).toISOString())}.
+            </>
+          )}
         </Alert>
       )}
       {/* A token nobody has copied yet: the browser asks before it is lost,

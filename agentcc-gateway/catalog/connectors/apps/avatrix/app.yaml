@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: avatrix
+version: 1.0.0
+name: Avatrix
+description: 'AI influencer creator: same-face photos, UGC videos and voices from Claude or ChatGPT (OAuth).'
+vendor:
+  name: Avatrix
+  domains:
+  - avatrix.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://avatrix.io/conectar
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://avatrix.io/conectar
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

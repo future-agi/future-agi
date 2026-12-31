@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: studio
+version: 1.0.0
+name: SmeltSec Studio
+description: Assess MCP servers before you install them, then triage, gate and export the findings
+vendor:
+  name: SmeltSec Studio
+  domains:
+  - smeltsec.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://smeltsec.com/features/studio
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://smeltsec.com/features/studio
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

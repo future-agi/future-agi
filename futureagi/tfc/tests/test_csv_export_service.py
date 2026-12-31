@@ -18,6 +18,7 @@ from tfc.services.csv_export import (
     ExportService,
     sanitize_csv_cell,
     sanitize_export_filename,
+    wants_exact_csv_values,
 )
 
 
@@ -40,6 +41,53 @@ def test_sanitize_csv_cell_escapes_prefixes_and_preserves_numbers() -> None:
     assert sanitize_csv_cell(-3.14) == -3.14
     assert sanitize_csv_cell(Decimal("-0.25")) == Decimal("-0.25")
     assert sanitize_csv_cell(True) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "-5",
+        "-1,234.50",
+        "+4915",
+        "-5%",
+        "1e-3",
+        "-",
+        "+14155550100",
+        "+1 (415) 555-0100",
+        "@cf/meta/llama-3.1-8b",
+        "- Paris",
+        "- too long\n- too vague",
+    ],
+)
+def test_sanitize_csv_cell_leaves_plain_text_and_numbers_alone(text: str) -> None:
+    assert sanitize_csv_cell(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "=1+1",
+        "+1+1",
+        "-2+3",
+        "@SUM(1)",
+        "-cmd",
+        "- x|' /C calc'!A0",
+        '- HYPERLINK("https://example.com")',
+        "- 1=1",
+        "\t-5",
+        "\r-5",
+        "-٥",
+        "-5\n=1+1",
+    ],
+)
+def test_sanitize_csv_cell_still_escapes_what_may_be_a_formula(text: str) -> None:
+    assert sanitize_csv_cell(text) == f"'{text}"
+
+
+def test_exact_values_are_for_requests_with_an_api_key() -> None:
+    assert wants_exact_csv_values(SimpleNamespace(org_api_key=object())) is True
+    assert wants_exact_csv_values(SimpleNamespace(org_api_key=None)) is False
+    assert wants_exact_csv_values(SimpleNamespace()) is False
 
 
 def test_stream_csv_emits_header_and_stops_lazily_at_max_rows() -> None:

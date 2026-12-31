@@ -337,10 +337,15 @@ SparkRow.propTypes = {
   borderBottom: PropTypes.bool,
 };
 
-// ── Events & Users over time chart ────────────────────────────────────────────
-function EventsUsersChart({
+// ── Events over time chart ────────────────────────────────────────────────────
+// Show the Users bar series only when daily user counts are present (> 0).
+// The header's Users total is the API's distinct count for the window, shown
+// whenever it is known (0 included): daily users can't be summed, as one person
+// may return on several days.
+function EventsChart({
   flat = false,
   data = null,
+  usersTotal = null,
   deployMarkers: deployMarkersProp = null,
   loading = false,
 }) {
@@ -354,15 +359,15 @@ function EventsUsersChart({
     x: parseISO(d.date).getTime(),
     y: d.errors,
   }));
-  const usersSeries = eventsData.map((d) => ({
-    x: parseISO(d.date).getTime(),
-    y: d.users ?? Math.round(d.errors * 0.37),
-  }));
+  const hasDailyUsers = eventsData.some((d) => Number(d.users) > 0);
+  const usersSeries = hasDailyUsers
+    ? eventsData.map((d) => ({
+        x: parseISO(d.date).getTime(),
+        y: d.users ?? 0,
+      }))
+    : [];
+
   const totalEvents = eventsData.reduce((s, d) => s + d.errors, 0);
-  const totalUsers = eventsData.reduce(
-    (s, d) => s + (d.users ?? Math.round(d.errors * 0.37)),
-    0,
-  );
 
   const axisLabelColor = theme.palette.text.tertiary;
   const gridColor = theme.palette.divider;
@@ -383,22 +388,24 @@ function EventsUsersChart({
         animations: { enabled: false },
         zoom: { enabled: false },
       },
-      series: [
-        { name: "Events", type: "line", data: evtSeries },
-        { name: "Users", type: "bar", data: usersSeries },
-      ],
+      series: hasDailyUsers
+        ? [
+            { name: "Events", type: "line", data: evtSeries },
+            { name: "Users", type: "bar", data: usersSeries },
+          ]
+        : [{ name: "Events", type: "line", data: evtSeries }],
       stroke: {
-        width: [2.5, 0],
+        width: hasDailyUsers ? [2.5, 0] : 2.5,
         curve: "smooth",
       },
-      colors: [evtColor, usrColor],
+      colors: hasDailyUsers ? [evtColor, usrColor] : [evtColor],
       fill: {
-        type: ["solid", "solid"],
-        opacity: [1, 1],
+        type: hasDailyUsers ? ["solid", "solid"] : "solid",
+        opacity: hasDailyUsers ? [1, 1] : 1,
       },
-      plotOptions: {
-        bar: { columnWidth: "88%", borderRadius: 0 },
-      },
+      ...(hasDailyUsers
+        ? { plotOptions: { bar: { columnWidth: "88%", borderRadius: 0 } } }
+        : {}),
       dataLabels: { enabled: false },
       markers: { size: 0 },
       xaxis: {
@@ -417,25 +424,40 @@ function EventsUsersChart({
         },
         tooltip: { enabled: false },
       },
-      yaxis: [
-        {
-          seriesName: "Events",
-          tickAmount: 3,
-          labels: {
-            style: { fontSize: "11px", colors: axisLabelColor },
-            formatter: (v) =>
-              v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
-            offsetX: -2,
-          },
-          axisBorder: { show: false },
-          axisTicks: { show: false },
-        },
-        {
-          seriesName: "Users",
-          opposite: true,
-          show: false,
-        },
-      ],
+      yaxis: hasDailyUsers
+        ? [
+            {
+              seriesName: "Events",
+              tickAmount: 3,
+              labels: {
+                style: { fontSize: "11px", colors: axisLabelColor },
+                formatter: (v) =>
+                  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+                offsetX: -2,
+              },
+              axisBorder: { show: false },
+              axisTicks: { show: false },
+            },
+            {
+              seriesName: "Users",
+              opposite: true,
+              show: false,
+            },
+          ]
+        : [
+            {
+              seriesName: "Events",
+              tickAmount: 3,
+              labels: {
+                style: { fontSize: "11px", colors: axisLabelColor },
+                formatter: (v) =>
+                  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
+                offsetX: -2,
+              },
+              axisBorder: { show: false },
+              axisTicks: { show: false },
+            },
+          ],
       grid: {
         borderColor: gridColor,
         strokeDashArray: 3,
@@ -508,7 +530,9 @@ function EventsUsersChart({
       >
         {[
           { label: "Events", total: totalEvents, color: evtColor },
-          { label: "Users", total: totalUsers, color: usrColor },
+          ...(usersTotal != null
+            ? [{ label: "Users", total: usersTotal, color: usrColor }]
+            : []),
         ].map((item) => (
           <Stack
             key={item.label}
@@ -582,9 +606,10 @@ function EventsUsersChart({
     </Box>
   );
 }
-EventsUsersChart.propTypes = {
+EventsChart.propTypes = {
   flat: PropTypes.bool,
   data: PropTypes.array,
+  usersTotal: PropTypes.number,
   deployMarkers: PropTypes.array,
   loading: PropTypes.bool,
 };
@@ -2699,10 +2724,6 @@ export default function OverviewTab({
   // BE caps the card list (rep_limit, default 20); full membership lives in
   // the Traces tab.
   const repTotal = overview?.representative_total ?? traces.length;
-  const totalUsersAffected =
-    typeof currentError?.users_affected === "number"
-      ? currentError.users_affected
-      : null;
 
   // Per-cluster in Zustand so sidebar stays in sync.
   const selectedTraceId = useErrorFeedStore(
@@ -2852,6 +2873,8 @@ export default function OverviewTab({
         ref={containerRef}
         sx={{
           display: "flex",
+          // On a phone the traces stand above the one that is open.
+          flexDirection: { xs: "column", md: "row" },
           gap: 0,
           minHeight: 540,
           flex: 1,
@@ -2860,8 +2883,10 @@ export default function OverviewTab({
         }}
       >
         <Stack
+          data-testid="issue-traces"
           sx={{
-            width: leftWidth,
+            width: { xs: "100%", md: leftWidth },
+            maxHeight: { xs: 480, md: "none" },
             flexShrink: 0,
             overflow: "hidden",
             border: "1px solid",
@@ -2870,12 +2895,14 @@ export default function OverviewTab({
             bgcolor: "background.paper",
           }}
         >
-          {/* Show chart only when enough volume; otherwise a clean 1-line all-time summary */}
+          {/* Show chart only when enough volume; otherwise a clean 1-line summary
+              of the issue's whole life, which is what both counts are. */}
           <Box sx={{ flexShrink: 0 }}>
             {totalEventsInWindow >= 5 ? (
-              <EventsUsersChart
+              <EventsChart
                 flat
                 data={eventsOverTime}
+                usersTotal={overview?.users_in_window}
                 loading={isOverviewLoading && !overview}
               />
             ) : (
@@ -2888,16 +2915,12 @@ export default function OverviewTab({
                 <Typography typography="s3" color="text.tertiary">
                   All time
                 </Typography>
-                <Typography
-                  typography="s3"
-                  fontWeight={500}
-                  color="text.secondary"
-                  sx={{ fontVariantNumeric: "tabular-nums" }}
-                >
-                  {repTotal.toLocaleString()}{" "}
-                  {repTotal === 1 ? "event" : "events"}
-                  {totalUsersAffected !== null &&
-                    ` · ${totalUsersAffected.toLocaleString()} ${totalUsersAffected === 1 ? "user" : "users"}`}
+                <Typography typography="s3" fontWeight={500} color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
+                  {repTotal.toLocaleString()} {repTotal === 1 ? "trace" : "traces"}
+                  {currentError?.users_affected > 0 &&
+                    ` · ${currentError.users_affected.toLocaleString()} ${
+                      currentError.users_affected === 1 ? "user" : "users"
+                    }`}
                 </Typography>
               </Stack>
             )}
@@ -2997,6 +3020,7 @@ export default function OverviewTab({
             document.body.style.userSelect = "none";
           }}
           sx={{
+            display: { xs: "none", md: "block" },
             width: 8,
             flexShrink: 0,
             cursor: "col-resize",

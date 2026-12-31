@@ -100,6 +100,7 @@ type Client struct {
 	era      atomic.Pointer[string]       // the negotiated protocol version
 	settings atomic.Pointer[CallSettings] // the server's per-call settings
 	tokens   *wire.Tokens                 // progress tokens of the calls in flight
+	answers  atomic.Int32                 // answers to the server's own requests being sent
 	reinitMu sync.Mutex                   // one re-initialize at a time
 	listMu   sync.Mutex                   // one list refresh at a time
 	refresh  chan struct{}                // a coalesced list refresh request
@@ -168,6 +169,8 @@ type CallSettings struct {
 	// Timeout bounds one call (the server's timeout_ms); 0 takes the
 	// caller's CallOptions.Timeout (tool_call_timeout).
 	Timeout time.Duration
+	// TimeoutDefault: nobody set Timeout, so a call may go on after it (CallOptions.GoOn).
+	TimeoutDefault bool
 	// ForwardHeaders are the inbound headers copied upstream
 	// (forward_headers); config.ForwardHeaderRefused names never are.
 	ForwardHeaders []string
@@ -1391,12 +1394,22 @@ func (c *Client) handleMessage(m *Message) {
 	}
 }
 
+// maxServerAnswers is how many answers to one server's own requests are sent
+// at a time. Each holds a goroutine and a POST until the server takes it.
+const maxServerAnswers = 8
+
 // answerServerRequest answers a legacy server's own request: ping, and a
 // refusal for everything else (elicitation and sampling belong to the translation step), so the
-// server never waits on the gateway.
+// server never waits on the gateway. A server that sends requests faster than
+// it takes the answers gets no answer to those past maxServerAnswers.
 func (c *Client) answerServerRequest(m *Message) {
 	t := c.currentTransport()
 	if t == nil {
+		return
+	}
+	if c.answers.Add(1) > maxServerAnswers {
+		c.answers.Add(-1)
+		slog.Debug("mcp server request dropped: too many answers are waiting on the server", "server", c.serverID, "method", m.Method)
 		return
 	}
 	resp := NewErrorResponse(m.ID, ErrCodeMethodNotFound, "the gateway does not serve "+m.Method)
@@ -1404,6 +1417,7 @@ func (c *Client) answerServerRequest(m *Message) {
 		resp, _ = NewResponse(m.ID, struct{}{})
 	}
 	go func() {
+		defer c.answers.Add(-1)
 		ctx, cancel := context.WithTimeout(c.life, 10*time.Second)
 		defer cancel()
 		if _, err := t.Send(ctx, resp); err != nil {
@@ -1481,15 +1495,28 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		return nil, err
 	}
 	settings := c.CallSettings()
+	caller, stop, start, full := ctx, func() {}, time.Now(), ""
 	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
+		var goOn func() time.Duration
+		if opts.GoOn != nil && (settings.Timeout <= 0 || settings.TimeoutDefault) {
+			leave := func() {}
+			defer func() { leave() }()
+			goOn = func() (more time.Duration) {
+				var left func()
+				if more, left, full = opts.GoOn(); left != nil {
+					leave = left
+				}
+				return more
+			}
+		}
 		if opts.Longest > 0 {
 			whole, cancel := context.WithTimeout(ctx, max(opts.Longest, timeout))
 			defer cancel()
 			ctx = whole
 		}
-		limited, cancel := models.WithStreamLimit(ctx, timeout) // rests while the answer waits for memory
+		limited, cancel := models.WithStreamLimitGoOn(ctx, timeout, goOn) // rests while the answer waits for memory
 		defer cancel()
-		ctx = limited
+		ctx, stop = limited, cancel
 	}
 	meta := make(map[string]json.RawMessage, len(opts.Meta)+1)
 	for k, v := range opts.Meta {
@@ -1514,6 +1541,8 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	}
 	so := sendOptions{auth: opts.Auth, header: wire.Forwarded(opts.ForwardHeaders, settings.ForwardHeaders), maxBytes: settings.MaxResultBytes}
 	resp, err := c.exchange(ctx, t, method, body, so, mirrorInput{schema: schema, inbound: opts.ForwardHeaders})
+	timeIsUp := ctx.Err() == context.DeadlineExceeded && caller.Err() == nil
+	stop() // goOn has set full, or does not run any more
 	if err != nil {
 		// A throttle met while recovering (re-initialize, era probe) wraps
 		// the refusal that started the recovery; the throttle is the answer.
@@ -1524,6 +1553,9 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 		var se *HTTPStatusError
 		if errors.As(err, &se) && se.RPC != nil {
 			return nil, &UpstreamError{Code: se.RPC.Code, Message: se.RPC.Message, Data: se.RPC.Data}
+		}
+		if timeIsUp && errors.Is(err, context.DeadlineExceeded) && !answer.HasWaited(err) {
+			return nil, &callTimeout{after: time.Since(start), full: full, err: err}
 		}
 		return nil, err
 	}

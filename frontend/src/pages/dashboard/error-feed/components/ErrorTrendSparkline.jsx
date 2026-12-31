@@ -4,7 +4,35 @@ import { Box, Tooltip, Typography, useTheme } from "@mui/material";
 import { seriesColor } from "src/theme/data-colors";
 import { formatUtcDate } from "src/sections/settings/BillingV2/contractDates";
 
-const NO_POINTS = [];
+// The server counts events by UTC day. Keep the seven-day shape for sparse
+// responses while preserving a complete server-provided series when present.
+function utcDay(at, back = 0) {
+  return Date.UTC(
+    at.getUTCFullYear(),
+    at.getUTCMonth(),
+    at.getUTCDate() - back,
+  );
+}
+
+function padToRange(data, days = 7) {
+  if (!data?.length) return [];
+  const now = new Date();
+  const buckets = new Map();
+  for (let i = days - 1; i >= 0; i--) {
+    const timestamp = utcDay(now, i);
+    buckets.set(timestamp, {
+      timestamp: new Date(timestamp).toISOString(),
+      value: 0,
+    });
+  }
+  for (const pt of data) {
+    const key = utcDay(new Date(pt.timestamp));
+    if (buckets.has(key)) {
+      buckets.get(key).value += Number(pt.value || 0);
+    }
+  }
+  return Array.from(buckets.values());
+}
 
 // Smooth monotone cubic curve matching Future AGI's Tracing line sparklines
 function buildSmoothPath(pts) {
@@ -19,11 +47,25 @@ function buildSmoothPath(pts) {
   return d;
 }
 
-export default function ErrorTrendSparkline({ data, maxScale = 4, total }) {
-  const buckets = data || NO_POINTS;
+export default function ErrorTrendSparkline({
+  data,
+  days = 7,
+  maxScale = 4,
+  total,
+}) {
   const theme = useTheme();
   const uid = useId();
   const [hoveredIdx, setHoveredIdx] = useState(null);
+
+  const buckets = useMemo(
+    () => (data?.length >= days ? data : padToRange(data, days)),
+    [data, days],
+  );
+  const sum = useMemo(
+    () => buckets.reduce((acc, b) => acc + Number(b.value || 0), 0),
+    [buckets],
+  );
+  const eventTotal = total ?? sum;
 
   const svgWidth = 88;
   const svgHeight = 26;
@@ -56,9 +98,9 @@ export default function ErrorTrendSparkline({ data, maxScale = 4, total }) {
     return `${linePath} L${points[points.length - 1].x.toFixed(1)},${bottomY} L${points[0].x.toFixed(1)},${bottomY} Z`;
   }, [linePath, points, bottomY]);
 
-  if (!buckets.length || !total) {
+  if (!buckets.length || !eventTotal) {
     return (
-      <Tooltip title="No events in last 7 days" arrow placement="top">
+      <Tooltip title={`No events in last ${days} days`} arrow placement="top">
         <Typography typography="s3" color="text.secondary" sx={{ width: "fit-content" }}>
           —
         </Typography>
@@ -74,7 +116,7 @@ export default function ErrorTrendSparkline({ data, maxScale = 4, total }) {
 
   return (
     <Tooltip
-      title={hovered ? hovered.label : `${total} event${total === 1 ? "" : "s"} in last 7d`}
+      title={hovered ? hovered.label : `${eventTotal} event${eventTotal === 1 ? "" : "s"} in last ${days}d`}
       arrow
       placement="top"
     >
@@ -163,6 +205,7 @@ ErrorTrendSparkline.propTypes = {
       value: PropTypes.number,
     }),
   ),
+  days: PropTypes.number,
   maxScale: PropTypes.number,
-  total: PropTypes.number.isRequired,
+  total: PropTypes.number,
 };

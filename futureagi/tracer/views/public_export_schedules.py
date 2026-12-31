@@ -13,8 +13,9 @@ Resume re-checks the stored settings as the app's ``PATCH {"enabled": true}``
 does (the export query and the warehouse format rule), on a running schedule
 too, and answers 400 with the app's message without enabling it. Untouched
 stored export fields are not re-checked, because a column deleted since the
-schedule was saved exports as empty. Pause checks nothing, so a schedule whose
-settings went stale can still be stopped.
+schedule was saved exports as empty. Pause checks nothing, as the app's
+``PATCH {"enabled": false}``, so a schedule whose settings went stale can still
+be stopped.
 
 Pause and resume spend their own budget
 (``TRACER_PUBLIC_EXPORT_SCHEDULE_WRITE_*_THROTTLE_RATE``), apart from the reads.
@@ -49,6 +50,7 @@ from tracer.serializers.public_export_schedules import (
     run_payload,
     schedule_payload,
 )
+from tracer.services.export_schedule import last_run_status, last_run_statuses
 from tracer.views.export_schedule import _audit_change, _is_integration_admin
 from tracer.views.public_query import (
     PublicApiWriteScope,
@@ -73,29 +75,6 @@ _ERRORS = {
     404: ApiErrorResponseSerializer,
     429: ApiErrorResponseSerializer,
 }
-
-
-def _last_status(schedule_id):
-    return (
-        BulkExportJob.objects.filter(schedule_id=schedule_id)
-        .order_by("-created_at")
-        .values_list("status", flat=True)
-        .first()
-    )
-
-
-def _last_statuses(schedule_ids):
-    """The newest run's status per schedule, in one query."""
-    latest = {}
-    rows = (
-        BulkExportJob.objects.filter(schedule_id__in=schedule_ids)
-        .order_by("schedule_id", "-created_at")
-        .distinct("schedule_id")
-        .values_list("schedule_id", "status")
-    )
-    for schedule_id, job_status in rows:
-        latest[schedule_id] = job_status
-    return latest
 
 
 class PublicExportScheduleWriteThrottle(PublicQueryThrottle):
@@ -133,7 +112,7 @@ class PublicExportScheduleListView(_ScheduleView):
     )
     def get(self, request, project_id):
         schedules = list(self._schedules(request.public_project))
-        statuses = _last_statuses([item.id for item in schedules])
+        statuses = last_run_statuses([item.id for item in schedules])
         return Response(
             {
                 "results": [
@@ -218,7 +197,7 @@ class _ScheduleSwitchView(_ScheduleView):
                 schedule.save(update_fields=["enabled", "updated_at"])
                 _audit_change(request, schedule, "updated", changed_fields=["enabled"])
         return Response(
-            schedule_payload(schedule, _last_status(schedule.id)),
+            schedule_payload(schedule, last_run_status(schedule.id)),
             status=status.HTTP_200_OK,
         )
 
@@ -260,8 +239,8 @@ class PublicExportScheduleResumeView(_ScheduleSwitchView):
         operation_id="tracer_public_v1_export_schedules_resume",
         operation_summary="Resume a scheduled export",
         operation_description=(
-            "Switches the schedule on; the next run is one interval after the "
-            "last run (or creation). The stored settings are checked as the "
+            "Switches the schedule on; `next_run_at` says when its next run is "
+            "due. The stored settings are checked as the "
             "app checks them; settings it would refuse answer 400 and the "
             "schedule stays as it was. Resuming a running schedule with valid "
             "settings answers 200 unchanged. Needs a full key whose user may "

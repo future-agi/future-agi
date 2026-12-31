@@ -289,10 +289,12 @@ def test_emit_native_voice_model_usage_only_when_v2_per_minute_retired(monkeypat
     pv2_retired.load_catalog = lambda: retired_cat
     pv2_retired.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
     consumer_v2 = types.ModuleType("ee.cloud.billing.consumer")
-    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    consumer_v2.org_uses_v2_first = lambda _org_id: True
     billing_pkg = types.ModuleType("ee.cloud.billing")
     billing_pkg.pricing_v2 = pv2_retired
     billing_pkg.consumer = consumer_v2
+    # The list price: no plan is read for the made-up organization.
+    monkeypatch.delitem(sys.modules, "ee.cloud.billing.billing_v2_views", raising=False)
     cloud_pkg = types.ModuleType("ee.cloud")
     cloud_pkg.billing = billing_pkg
 
@@ -300,6 +302,8 @@ def test_emit_native_voice_model_usage_only_when_v2_per_minute_retired(monkeypat
     monkeypatch.setitem(sys.modules, "ee.cloud.billing", billing_pkg)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_retired)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_v2)
+    # Without the plan of an organization the catalog's own rate counts.
+    monkeypatch.delitem(sys.modules, "ee.cloud.billing.billing_v2_views", raising=False)
 
     assert voice_billing.emit_native_voice_model_usage(call, org_id="org-v2") is True
     assert len(emitted) == 1
@@ -310,13 +314,13 @@ def test_emit_native_voice_model_usage_only_when_v2_per_minute_retired(monkeypat
 
     # Case B: Legacy V1 paid org -> must NOT emit model credits (no double-charging).
     emitted.clear()
-    consumer_v2._org_uses_v2_first = lambda _org_id: False
+    consumer_v2.org_uses_v2_first = lambda _org_id: False
     assert voice_billing.emit_native_voice_model_usage(call, org_id="org-v1") is False
     assert emitted == []
 
     # Case C: Pre-retirement V2 catalog (voice_sim_minutes still priced > 0) -> no double-charging.
     emitted.clear()
-    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    consumer_v2.org_uses_v2_first = lambda _org_id: True
     active_voice_cat = SimpleNamespace(
         usage_rates={
             "voice_sim_minutes": SimpleNamespace(
@@ -368,7 +372,7 @@ def test_unmarked_sip_outbound_and_ingested_cents_fall_back_to_duration_floor(
     pv2_retired.load_catalog = lambda: retired_cat
     pv2_retired.V2_RETIRED_LEGACY_DIMENSIONS = frozenset({"voice_sim_minutes"})
     consumer_v2 = types.ModuleType("ee.cloud.billing.consumer")
-    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    consumer_v2.org_uses_v2_first = lambda _org_id: True
     billing_pkg = types.ModuleType("ee.cloud.billing")
     billing_pkg.pricing_v2 = pv2_retired
     billing_pkg.consumer = consumer_v2
@@ -505,7 +509,7 @@ def test_emit_native_voice_model_usage_logs_warning_on_catalog_load_error(
     pv2_broken.CatalogError = _FakeCatalogError
     pv2_broken.load_catalog = _broken_catalog
     consumer_v2 = types.ModuleType("ee.cloud.billing.consumer")
-    consumer_v2._org_uses_v2_first = lambda _org_id: True
+    consumer_v2.org_uses_v2_first = lambda _org_id: True
     billing_pkg = types.ModuleType("ee.cloud.billing")
     billing_pkg.pricing_v2 = pv2_broken
     billing_pkg.consumer = consumer_v2

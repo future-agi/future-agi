@@ -2,6 +2,7 @@ package ratelimit
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
@@ -207,4 +210,25 @@ func TestOME1159DSettleAdjustsTheLocalMirror(t *testing.T) {
 	if d := rl.AllowN(checks()); !d.Allowed || !d.Local {
 		t.Fatalf("fallback after settling to 100 of 1000: %+v, want admitted locally", d)
 	}
+}
+
+// An admitted call's x-ratelimit-reset-requests is what is left of its minute.
+// It was the Redis counter key's TTL, 120 s here and up to that live, so a
+// client that paces itself by the header waited up to twice too long.
+func TestAdmittedCallReportsTheResetOfItsWindow(t *testing.T) {
+	_, rl := ome1159dLimiter(t)
+	p := New(config.RateLimitConfig{Enabled: true, GlobalRPM: 10}, nil, rl)
+	for range 3 {
+		before := time.Now().Unix()
+		rc := newRC()
+		if result := p.ProcessRequest(context.Background(), rc); result.Action != pipeline.Continue {
+			t.Fatalf("the call was refused: %v", result.Error)
+		}
+		if time.Now().Unix() != before {
+			continue // the second the limiter read is ambiguous
+		}
+		assertMetadata(t, rc, "ratelimit_reset", strconv.FormatInt(60-before%60, 10))
+		return
+	}
+	t.Fatal("every attempt straddled a second boundary")
 }

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
@@ -46,6 +47,15 @@ type App struct {
 	byName map[string]*Tool
 	listed []json.RawMessage // tools/list entries, in tool order
 	hash   string            // binds list cursors to this tool list
+
+	// When a platform-managed REST sibling (auth.kind == managed_vendor)
+	// shares /<app-id>/mcp with a BYO api_key REST provider, managed calls
+	// authenticated via managedBearerFallback are strictly scoped to the
+	// managed provider's declared tool subset so account-scoped BYO tools
+	// never leak onto a shared platform key.
+	managedByName map[string]*Tool
+	managedListed []json.RawMessage
+	managedHash   string
 }
 
 // Tool is one tool and the REST call it makes.
@@ -93,19 +103,44 @@ func (e *CompileError) Error() string {
 }
 
 // Compile turns every rest provider of cat into an App. Sunset providers
-// are left out. Anything the runtime cannot serve as declared is refused,
-// naming the app, the provider and the tool: a tool whose request would go
-// anywhere but an https vendor host under its app's vendor.domains above
-// all (the catalog check does not read x-origin, so this is where it is
+// are left out (CompileSunset). Anything the runtime cannot serve as declared
+// is refused, naming the app, the provider and the tool: a tool whose request
+// would go anywhere but an https vendor host under its app's vendor.domains
+// above all (the catalog check does not read x-origin, so this is where it is
 // enforced). A catalog with any refusal is served not at all: Compile then
 // returns no App and a *CompileError listing every refusal.
 func Compile(cat *manifest.Catalog) ([]*App, error) {
+	apps, refused := compileProviders(cat, servedProvider)
+	if len(refused) > 0 {
+		return nil, &CompileError{Refusals: refused}
+	}
+	return apps, nil
+}
+
+// CompileSunset turns the sunset rest providers of cat into Apps, for the
+// connections that an app had when it left the list of apps to add. A provider
+// whose path one of served has, or that the runtime cannot serve as declared,
+// is left out.
+func CompileSunset(cat *manifest.Catalog, served []*App) []*App {
+	taken := make(map[string]bool, len(served))
+	for _, app := range served {
+		taken[app.Path] = true
+	}
+	apps, _ := compileProviders(cat, func(p *manifest.Provider) bool {
+		return p.Kind == manifest.KindREST && !servedProvider(p)
+	})
+	return slices.DeleteFunc(apps, func(app *App) bool { return taken[app.Path] })
+}
+
+// compileProviders turns the providers of cat that include takes into Apps, and
+// lists what it refused of them.
+func compileProviders(cat *manifest.Catalog, include func(*manifest.Provider) bool) ([]*App, []Refusal) {
 	var apps []*App
 	var refused []Refusal
 	paths := map[string]*App{}
 	for _, a := range cat.Apps {
 		for _, p := range a.Providers {
-			if !servedProvider(p) {
+			if !include(p) {
 				continue
 			}
 			app, rs := compileApp(a, p)
@@ -119,8 +154,12 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 				// REST provider so the gateway can authenticate managed calls
 				// with Authorization: Bearer <platform_key> while BYO calls
 				// keep sending the provider's declared API-key header/query.
-				if other.ID == app.ID && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
+				if other.ID == app.ID && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
 					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
+						if rs := app.setManagedScope(other); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						app.cred.managedBearerFallback = true
 						for i := range apps {
 							if apps[i] == other {
@@ -130,6 +169,10 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 						}
 						paths[app.Path] = app
 					} else {
+						if rs := other.setManagedScope(app); len(rs) > 0 {
+							refused = append(refused, rs...)
+							continue
+						}
 						other.cred.managedBearerFallback = true
 					}
 					continue
@@ -142,10 +185,77 @@ func Compile(cat *manifest.Catalog) ([]*App, error) {
 			apps = append(apps, app)
 		}
 	}
-	if len(refused) > 0 {
-		return nil, &CompileError{Refusals: refused}
+	return apps, refused
+}
+
+func sameToolSet(a, b *App) bool {
+	if a == nil || b == nil || len(a.byName) != len(b.byName) {
+		return false
 	}
-	return apps, nil
+	for name := range a.byName {
+		if b.byName[name] == nil {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *credentialSpec) usesAuthorizationHeader() bool {
+	if s == nil {
+		return false
+	}
+	if s.bearer {
+		return true
+	}
+	for _, p := range s.parts {
+		if p.in == "header" && strings.EqualFold(p.name, "Authorization") {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) setManagedScope(managed *App) []Refusal {
+	if managed == nil {
+		return nil
+	}
+	if a.cred.usesAuthorizationHeader() && !sameToolSet(a, managed) {
+		return []Refusal{{
+			App:      managed.ID,
+			Provider: managed.Provider,
+			Reason:   "managed provider tool subset cannot be isolated from api_key provider sharing the Authorization header",
+		}}
+	}
+	var refused []Refusal
+	credNames := a.cred.names()
+	for _, t := range managed.tools {
+		if clash := a.cred.queryClash(t); clash != "" {
+			refused = append(refused, Refusal{App: managed.ID, Provider: managed.Provider, Tool: t.Name, Reason: clash})
+			continue
+		}
+		t.schema.reserveCredentialNames(credNames)
+	}
+	if len(refused) > 0 {
+		return refused
+	}
+	a.managedByName = managed.byName
+	a.managedListed = managed.listed
+	a.managedHash = managed.hash
+	return nil
+}
+
+func (a *App) toolFor(name string, cred *credential) *Tool {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedByName[name]
+	}
+	return a.byName[name]
+}
+
+func (a *App) listedFor(cred *credential) ([]json.RawMessage, string) {
+	if cred != nil && cred.managedFallback && a.managedByName != nil {
+		return a.managedListed, a.managedHash
+	}
+	return a.listed, a.hash
 }
 
 func servedProvider(p *manifest.Provider) bool {

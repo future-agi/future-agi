@@ -55,17 +55,41 @@ describe("what a waiting run waits on", () => {
   it("the drawer's line follows the launched cards", () => {
     expect(launchedHowLine([{ mode: "ci" }])).toMatch(/^Commit the workflow/);
     expect(launchedHowLine([{ mode: "local" }])).toMatch(
-      /^Run the script below on your machine/,
+      /^Run the command below on your machine/,
     );
     expect(launchedHowLine([null])).toMatch(/^Post your results/);
     expect(launchedHowLine([{ mode: "ci" }, { mode: "local" }])).toMatch(
       /^Start each run as shown below/,
     );
   });
-  // dataset integration FE-0: the waiting CI file ran a generated runner; none prints.
-  it("a waiting CI run prints no workflow", () => {
-    const w = waitingOf(run("ci"), null, { datasetName: "Support ops" });
+  it("a waiting CI run prints its workflow and names itself in the setup", () => {
+    const w = waitingOf(
+      run("ci", {
+        config: {
+          kind: "code",
+          framework: { id: "langgraph" },
+          execution: { mode: "ci" },
+          ci: { trigger: "push", threshold: null },
+        },
+      }),
+      null,
+      { datasetId: "ds-1", datasetName: "Support ops" },
+    );
     expect(w.title).toBe("#4A waits for the CI job");
-    expect(w.command).toBeNull();
+    expect(w.command).toMatch(/^# \.github\/workflows\/fi-experiment-4a\.yml/);
+    expect(w.command).toContain('on "Support ops"');
+    expect(w.command).toContain("branches: [main]");
+    // no saved gate is the default gate, never 0
+    expect(w.command).toContain("--fail-under 0.85");
+    expect(w.setup).toContain("gh variable set FI_RUN_ID --body r-ci");
+    expect(w.commit.map((f) => f.fileName)).toEqual(["agent.py"]);
+  });
+  it("prints no guessed workflow for a source it does not know", () => {
+    expect(waitingOf(run("ci")).command).toBeNull();
+  });
+  it("a run waiting for results prints its upload line", () => {
+    expect(waitingOf({ run_id: "r-up", kind: "upload" }).command).toBe(
+      "fagi experiments upload --file results.jsonl --run-id r-up --wait",
+    );
   });
 });

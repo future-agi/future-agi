@@ -51,6 +51,28 @@ describe("readEvalTaskLogs", () => {
     },
   );
 
+  it.each([
+    validResult(),
+    validResult({ counts_sampled: true, counts_row_limit: 10000 }),
+    validResult({ counts_sampled: false, counts_row_limit: 10000 }),
+  ])("accepts a summary with or without the counts window", async (result) => {
+    await expect(
+      readEvalTaskLogs(() => Promise.resolve({ data: { status: true, result } })),
+    ).resolves.toEqual(result);
+  });
+
+  it.each([
+    validResult({ counts_sampled: "true", counts_row_limit: 10000 }),
+    validResult({ counts_sampled: null, counts_row_limit: 10000 }),
+    validResult({ counts_sampled: true, counts_row_limit: -1 }),
+    validResult({ counts_sampled: true, counts_row_limit: 1.5 }),
+    validResult({ counts_sampled: true, counts_row_limit: "10000" }),
+  ])("rejects a counts window field of the wrong type", async (result) => {
+    await expect(
+      readEvalTaskLogs(() => Promise.resolve({ data: { status: true, result } })),
+    ).rejects.toMatchObject({ code: "eval_task_logs_invalid_response" });
+  });
+
   it("aborts a stalled poll at the configured interactive wall", async () => {
     vi.useFakeTimers();
     let signal;

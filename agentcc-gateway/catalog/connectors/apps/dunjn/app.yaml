@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: dunjn
+version: 1.0.0
+name: Dunjn
+description: 'Tabletop RPG campaign wiki for game masters: NPCs, places, sessions, encounters, notes, roll tables'
+vendor:
+  name: Dunjn
+  domains:
+  - dunjn.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://dunjn.io/en/docs/connect-an-ai/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://dunjn.io/en/docs/connect-an-ai/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

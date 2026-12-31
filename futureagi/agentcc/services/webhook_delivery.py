@@ -23,6 +23,7 @@ from django.db import close_old_connections, connection
 from django.db.models import F, Q, Window
 from django.db.models.functions import Random, RowNumber
 from django.utils import timezone
+from urllib3.util import parse_url
 
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.services.url_safety import (
@@ -192,18 +193,61 @@ def _claim(event):
     return lease if claimed else None
 
 
+# What a delivered request event keeps for an organization that stores no
+# gateway logs.
+_UNSTORED_EVENT_FIELDS = ("event", "request_id")
+
+
+class _DeliveredPayloads:
+    """Cuts the payload of a delivered event down to what is kept of it.
+
+    An organization whose gateway log storage is off gets its webhooks, but the
+    details of its requests are kept only until they are delivered: the event
+    then keeps its type, the request ID, its status and its times. An event that
+    could not be delivered keeps them, since it can be sent again from the
+    console.
+    """
+
+    def __init__(self):
+        self._stores_logs = {}
+
+    def cut(self, event):
+        if (
+            event.status == AgentccWebhookEvent.DELIVERED
+            and isinstance(event.payload, dict)
+            and "request_id" in event.payload
+            and not self._org_stores_logs(event.organization_id)
+        ):
+            event.payload = {
+                field: event.payload[field]
+                for field in _UNSTORED_EVENT_FIELDS
+                if field in event.payload
+            }
+
+    def _org_stores_logs(self, org_id):
+        if org_id not in self._stores_logs:
+            from agentcc.services.config_push import resolve_org_log_storage_mode
+
+            self._stores_logs[org_id] = resolve_org_log_storage_mode(org_id) != "off"
+        return self._stores_logs[org_id]
+
+
 def _record_attempt(event, lease):
     """Store the outcome of a claimed event's attempt. Nothing is stored when
     the claim ran out and another sender took the event."""
-    _pending_events().filter(pk=event.pk, next_retry_at=lease).update(
-        status=event.status,
-        attempts=event.attempts,
-        last_attempt_at=event.last_attempt_at,
-        last_response_code=event.last_response_code,
-        last_error=event.last_error,
-        next_retry_at=event.next_retry_at,
-        updated_at=timezone.now(),
-    )
+    changes = {
+        "status": event.status,
+        "attempts": event.attempts,
+        "last_attempt_at": event.last_attempt_at,
+        "last_response_code": event.last_response_code,
+        "last_error": event.last_error,
+        "next_retry_at": event.next_retry_at,
+        "updated_at": timezone.now(),
+    }
+    if event.status == AgentccWebhookEvent.DELIVERED:
+        # _DeliveredPayloads may have cut it.
+        changes["payload"] = event.payload
+    _pending_events().filter(pk=event.pk, next_retry_at=lease).update(**changes)
 
 
 def _next_events(queryset, of_one_webhook):
@@ -244,11 +288,64 @@ def _signed_request(event, material):
     return body, headers
 
 
-def _post(url, body, headers):
-    """POST and return the final status code, within TOTAL_POST_SECONDS.
+def _origin(url: str) -> tuple[str, str, int] | None:
+    """The scheme, host and port of ``url``, or None when it has no http(s) origin.
+
+    urllib3 reads the URL because requests connects to the host it finds:
+    ``urlsplit`` finds another one in ``https://a.example\\@b.example/``."""
+    try:
+        parsed = parse_url(url)
+    except ValueError:
+        return None
+    # parse_url has put the scheme and the host in lower case.
+    default_port = {"http": 80, "https": 443}.get(parsed.scheme or "")
+    if not parsed.scheme or not parsed.host or default_port is None:
+        return None
+    port = default_port if parsed.port is None else parsed.port
+    return parsed.scheme, parsed.host, port
+
+
+def _same_origin(url: str, target: str) -> bool:
+    """Whether both have the same scheme, host and port. A URL without an origin
+    is never the same, and http to https is another origin."""
+    origin = _origin(url)
+    return origin is not None and origin == _origin(target)
+
+
+def post_to_webhook(http: Any, url, body, headers, timeout):
+    """POST over ``http``, a build_ssrf_safe_session, which checks the address of
+    every hop, and return the final status code.
 
     Only 307 and 308 redirects are followed: they repeat the POST. The others
     turn it into a GET without a body, which would look delivered."""
+    # Without a target requests follows nothing and reads no redirect body.
+    http.get_redirect_target = lambda resp: None
+    for _ in range(MAX_REDIRECTS + 1):
+        resp = http.post(
+            url,
+            data=body,
+            headers=headers,
+            timeout=timeout,
+            # Only the status is used, so the body is never read.
+            stream=True,
+        )
+        resp.close()
+        if resp.status_code not in (307, 308) or not resp.headers.get("Location"):
+            break
+        target = urljoin(url, resp.headers["Location"])
+        if _same_origin(url, target):
+            # As requests does: a cookie is for the first URL only.
+            headers = {k: v for k, v in headers.items() if k.lower() != "cookie"}
+        else:
+            # The saved headers and the signature are for the webhook's own
+            # origin: any of them can be a credential, whatever its name.
+            headers = {k: v for k, v in headers.items() if k.lower() == "content-type"}
+        url = target
+    return resp.status_code
+
+
+def _post(url, body, headers):
+    """POST and return the final status code, within TOTAL_POST_SECONDS."""
     deadline = time.monotonic() + TOTAL_POST_SECONDS
     look_up_before_deadline(
         partial(
@@ -263,30 +360,8 @@ def _post(url, body, headers):
         deadline=deadline,
         unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
     )
-    # Without a target requests follows nothing and reads no redirect body.
-    http.get_redirect_target = lambda resp: None
     try:
-        for _ in range(MAX_REDIRECTS + 1):
-            resp = http.post(
-                url,
-                data=body,
-                headers=headers,
-                timeout=POST_TIMEOUT_SECONDS,
-                # Only the status is used, so the body is never read.
-                stream=True,
-            )
-            resp.close()
-            if resp.status_code not in (307, 308) or not resp.headers.get("Location"):
-                break
-            target = urljoin(url, resp.headers["Location"])
-            # As requests does: a cookie is for the first URL only, and the
-            # credentials stay on their host.
-            dropped = {"cookie"}
-            if http.should_strip_auth(url, target):
-                dropped.add("authorization")
-            headers = {k: v for k, v in headers.items() if k.lower() not in dropped}
-            url = target
-        return resp.status_code
+        return post_to_webhook(http, url, body, headers, POST_TIMEOUT_SECONDS)
     finally:
         http.close()
 
@@ -464,6 +539,7 @@ class _Senders:
         # this call: their other events wait for the next one.
         self._unreachable: set[Any] = set()
         self._slow_failures = _SlowFailures()
+        self._payloads = _DeliveredPayloads()
         self.delivered = 0
         self.failed = 0
 
@@ -639,6 +715,7 @@ class _Senders:
         )
 
     def _store(self, event, lease):
+        self._payloads.cut(event)
         _record_attempt(event, lease)
         if event.status == AgentccWebhookEvent.DELIVERED:
             self.delivered += 1

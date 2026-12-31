@@ -606,6 +606,8 @@ export const AccountsGetUserProfileDetailsListResponse = zod.object({
   name: zod.string(),
   email: zod.email().min(1),
   org_name: zod.string(),
+  has_password: zod.boolean(),
+  signs_in_with_sso: zod.boolean(),
 });
 
 /**
@@ -2011,6 +2013,12 @@ export const AccountsStepUpStatusListResponse = zod.object({
     passkey: zod.boolean(),
     sso: zod.boolean(),
   }),
+  sign_in_provider: zod
+    .enum(["google", "github", "microsoft"])
+    .optional()
+    .describe(
+      "The social provider this session was signed in with; null for any other sign-in.",
+    ),
 });
 
 export const AccountsTeamUsersListResponse = zod.object({
@@ -3186,7 +3194,8 @@ export const AgentPlaygroundGraphsDatasetExecuteBody = zod.object({
   task_queue: zod
     .string()
     .min(1)
-    .default(agentPlaygroundGraphsDatasetExecuteBodyTaskQueueDefault),
+    .default(agentPlaygroundGraphsDatasetExecuteBodyTaskQueueDefault)
+    .describe("Deprecated and ignored. The server chooses the queue."),
   max_concurrent_nodes: zod
     .number()
     .min(1)
@@ -3325,6 +3334,8 @@ export const AgentPlaygroundGraphsReadResponse = zod.object({
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   active_version: zod.string().optional(),
+  active_version_id: zod.guid().optional(),
+  active_version_number: zod.number().optional(),
 });
 
 /**
@@ -3648,8 +3659,9 @@ export const AgentPlaygroundGraphsVersionsPartialUpdateResponse = zod.object({
 });
 
 /**
- * Cannot delete if this is the only version for the graph.
-Can delete active version - graph will then have no active version.
+ * Cannot delete the only version of a graph, the active version, or a
+version another version links to. Finished runs of the version stay in
+the execution history; unfinished runs are cancelled and removed.
  * @summary Soft-delete a specific version and its content (nodes, ports, edges).
  */
 export const AgentPlaygroundGraphsVersionsDeleteParams = zod.object({
@@ -4631,9 +4643,14 @@ export const agentccAccountPoolsListResponseAccountsItemDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 export const agentccAccountPoolsListResponseAccountsDefault = [];
+export const agentccAccountPoolsListResponseOauthClientConfigsDefault = [];
 
 export const AgentccAccountPoolsListResponse = zod.object({
   accounts: zod
@@ -4674,6 +4691,20 @@ export const AgentccAccountPoolsListResponse = zod.object({
           daily_token_cap: zod.number().optional(),
           monthly_usd_cap: zod.number().optional(),
           needs_reconnect: zod.boolean().optional(),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          status: zod.string().optional(),
+          reauth_required: zod.boolean().optional(),
+          key_fingerprint: zod.string().optional(),
+          plan_type: zod.string().optional(),
+          email: zod.string().optional(),
+          token_expires_at: zod.string().optional(),
+          last_models_sync_at: zod.string().optional(),
+          last_models_sync_error: zod.string().optional(),
           created_at: zod.string().optional(),
         })
         .default(agentccAccountPoolsListResponseAccountsItemDefault),
@@ -4681,6 +4712,14 @@ export const AgentccAccountPoolsListResponse = zod.object({
     .default(agentccAccountPoolsListResponseAccountsDefault),
   rehydrated: zod.boolean().optional(),
   source: zod.string().optional(),
+  oauth_client_configs: zod
+    .array(
+      zod.record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      ),
+    )
+    .default(agentccAccountPoolsListResponseOauthClientConfigsDefault),
 });
 
 /**
@@ -4695,10 +4734,18 @@ export const AgentccAccountPoolsCreateBody = zod.object({
   auth_type: zod.string().optional(),
   scope: zod.string().default(agentccAccountPoolsCreateBodyScopeDefault),
   owner_user_id: zod.string().optional(),
-  credentials: zod.record(zod.string(), zod.string()).optional(),
+  credentials: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
   models: zod.array(zod.string().min(1)).optional(),
   user_models: zod.array(zod.string().min(1)).optional(),
   oauth_provider: zod.string().optional(),
+  oauth_access_token: zod.string().min(1).optional(),
+  access_token: zod.string().min(1).optional(),
+  oauth_refresh_token: zod.string().min(1).optional(),
+  refresh_token: zod.string().min(1).optional(),
+  oauth_expires_at: zod.string().min(1).optional(),
+  token_expires_at: zod.string().min(1).optional(),
 });
 
 export const agentccAccountPoolsCreateResponseAccountModelsDefault = [];
@@ -4712,6 +4759,10 @@ export const agentccAccountPoolsCreateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -4750,6 +4801,20 @@ export const AgentccAccountPoolsCreateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsCreateResponseAccountDefault),
@@ -4868,6 +4933,10 @@ export const agentccAccountPoolsHealthListResponseAccountsItemDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 export const agentccAccountPoolsHealthListResponseAccountsDefault = [];
@@ -4914,6 +4983,20 @@ export const AgentccAccountPoolsHealthListResponse = zod.object({
           daily_token_cap: zod.number().optional(),
           monthly_usd_cap: zod.number().optional(),
           needs_reconnect: zod.boolean().optional(),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
+          status: zod.string().optional(),
+          reauth_required: zod.boolean().optional(),
+          key_fingerprint: zod.string().optional(),
+          plan_type: zod.string().optional(),
+          email: zod.string().optional(),
+          token_expires_at: zod.string().optional(),
+          last_models_sync_at: zod.string().optional(),
+          last_models_sync_error: zod.string().optional(),
           created_at: zod.string().optional(),
         })
         .default(agentccAccountPoolsHealthListResponseAccountsItemDefault),
@@ -4963,6 +5046,12 @@ export const AgentccAccountPoolsModelsListResponse = zod.object({
             .default(
               agentccAccountPoolsModelsListResponseModelsItemAuthTypesDefault,
             ),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
         })
         .default(agentccAccountPoolsModelsListResponseModelsItemDefault),
     )
@@ -4987,6 +5076,12 @@ export const AgentccAccountPoolsModelsListResponse = zod.object({
             .default(
               agentccAccountPoolsModelsListResponseDataItemAuthTypesDefault,
             ),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
         })
         .default(agentccAccountPoolsModelsListResponseDataItemDefault),
     )
@@ -5089,6 +5184,12 @@ export const AgentccAccountPoolsModelsRefreshCreateResponse = zod.object({
             .default(
               agentccAccountPoolsModelsRefreshCreateResponseModelsItemAuthTypesDefault,
             ),
+          quota: zod
+            .record(
+              zod.string(),
+              zod.looseObject({}).describe("Any valid JSON value."),
+            )
+            .optional(),
         })
         .default(
           agentccAccountPoolsModelsRefreshCreateResponseModelsItemDefault,
@@ -5119,6 +5220,10 @@ export const agentccAccountPoolsOauthCallbackListResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5161,6 +5266,20 @@ export const AgentccAccountPoolsOauthCallbackListResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthCallbackListResponseAccountDefault),
@@ -5313,6 +5432,7 @@ export const AgentccAccountPoolsOauthExchangeCreateBody = zod.object({
     .string()
     .default(agentccAccountPoolsOauthExchangeCreateBodyScopeDefault),
   redirect_uri: zod.string().optional(),
+  callback_url: zod.string().optional(),
 });
 
 export const agentccAccountPoolsOauthExchangeCreateResponseAccountModelsDefault =
@@ -5328,6 +5448,10 @@ export const agentccAccountPoolsOauthExchangeCreateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5372,6 +5496,20 @@ export const AgentccAccountPoolsOauthExchangeCreateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthExchangeCreateResponseAccountDefault),
@@ -5386,16 +5524,36 @@ export const AgentccAccountPoolsOauthStartCreateBody = zod.object({
     .string()
     .default(agentccAccountPoolsOauthStartCreateBodyScopeDefault),
   redirect_uri: zod.string().optional(),
+  callback_url: zod.string().optional(),
+  client_id: zod.string().optional(),
+  base_url: zod.string().optional(),
+  strategy: zod.string().optional(),
+  flow: zod.string().optional(),
   auth_url: zod.string().optional(),
   token_url: zod.string().optional(),
   scopes: zod.array(zod.string().min(1)).optional(),
 });
 
 export const AgentccAccountPoolsOauthStartCreateResponse = zod.object({
+  flow: zod.string().optional(),
+  verification_uri: zod.string().optional(),
+  verification_uri_complete: zod.string().optional(),
+  user_code: zod.string().optional(),
+  device_code: zod.string().optional(),
+  expires_in: zod.number().optional(),
+  interval: zod.number().optional(),
   authorization_url: zod.string().optional(),
   state: zod.string().optional(),
   provider: zod.string().optional(),
+  redirect_uri: zod.string().optional(),
+  needs_manual_callback: zod.boolean().optional(),
 });
+
+export const agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyListResponse = zod.object({
   strategy: zod.string().optional(),
@@ -5405,8 +5563,25 @@ export const AgentccAccountPoolsPolicyListResponse = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyListResponseSoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyListResponseStickyAffinityTtlSecMax)
+    .optional(),
   source: zod.string().optional(),
 });
+
+export const agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   strategy: zod.string().optional(),
@@ -5416,7 +5591,24 @@ export const AgentccAccountPoolsPolicyCreateBody = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyCreateBodySoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyCreateBodyStickyAffinityTtlSecMax)
+    .optional(),
 });
+
+export const agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   strategy: zod.string().optional(),
@@ -5426,8 +5618,25 @@ export const AgentccAccountPoolsPolicyCreateResponse = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyCreateResponseSoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyCreateResponseStickyAffinityTtlSecMax)
+    .optional(),
   source: zod.string().optional(),
 });
+
+export const agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   strategy: zod.string().optional(),
@@ -5437,7 +5646,24 @@ export const AgentccAccountPoolsPolicyUpdateBody = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyUpdateBodySoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyUpdateBodyStickyAffinityTtlSecMax)
+    .optional(),
 });
+
+export const agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMin = 10;
+export const agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMax = 100;
+
+export const agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMin = 30;
+export const agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMax = 86400;
 
 export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   strategy: zod.string().optional(),
@@ -5447,6 +5673,17 @@ export const AgentccAccountPoolsPolicyUpdateResponse = zod.object({
   fallback_to_byok: zod.boolean().optional(),
   fallback_to_credits: zod.boolean().optional(),
   allow_shared_codex_subscriptions: zod.boolean().optional(),
+  managed_prompt_caching: zod.boolean().optional(),
+  soft_balance_cap_pct: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMin)
+    .max(agentccAccountPoolsPolicyUpdateResponseSoftBalanceCapPctMax)
+    .optional(),
+  sticky_affinity_ttl_sec: zod
+    .number()
+    .min(agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMin)
+    .max(agentccAccountPoolsPolicyUpdateResponseStickyAffinityTtlSecMax)
+    .optional(),
   source: zod.string().optional(),
 });
 
@@ -5543,6 +5780,10 @@ export const agentccAccountPoolsPartialUpdateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5585,6 +5826,20 @@ export const AgentccAccountPoolsPartialUpdateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsPartialUpdateResponseAccountDefault),
@@ -5608,6 +5863,10 @@ export const agentccAccountPoolsDeleteResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5646,6 +5905,20 @@ export const AgentccAccountPoolsDeleteResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsDeleteResponseAccountDefault),
@@ -5670,6 +5943,10 @@ export const agentccAccountPoolsOauthRefreshCreateResponseAccountDefault = {
   user_models: [],
   discovered_models: [],
   models_verified: false,
+  quota: null,
+  token_expires_at: null,
+  last_models_sync_at: null,
+  last_models_sync_error: null,
   created_at: null,
 };
 
@@ -5714,9 +5991,71 @@ export const AgentccAccountPoolsOauthRefreshCreateResponse = zod.object({
       daily_token_cap: zod.number().optional(),
       monthly_usd_cap: zod.number().optional(),
       needs_reconnect: zod.boolean().optional(),
+      quota: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional(),
+      status: zod.string().optional(),
+      reauth_required: zod.boolean().optional(),
+      key_fingerprint: zod.string().optional(),
+      plan_type: zod.string().optional(),
+      email: zod.string().optional(),
+      token_expires_at: zod.string().optional(),
+      last_models_sync_at: zod.string().optional(),
+      last_models_sync_error: zod.string().optional(),
       created_at: zod.string().optional(),
     })
     .default(agentccAccountPoolsOauthRefreshCreateResponseAccountDefault),
+});
+
+/**
+ * Proxy one pooled account usage snapshot to the gateway.
+ */
+export const AgentccAccountPoolsUsageListParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsUsageListResponse = zod.object({
+  id: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  status: zod.string().optional(),
+  paused: zod.boolean().optional(),
+  quota: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  usage: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  updated_at: zod.string().optional(),
+  last_updated_at: zod.string().optional(),
+});
+
+/**
+ * Proxy one pooled account usage refresh to the gateway.
+ */
+export const AgentccAccountPoolsUsageRefreshCreateParams = zod.object({
+  account_id: zod.string(),
+});
+
+export const AgentccAccountPoolsUsageRefreshCreateBody = zod.object({});
+
+export const AgentccAccountPoolsUsageRefreshCreateResponse = zod.object({
+  id: zod.string().optional(),
+  provider: zod.string().optional(),
+  label: zod.string().optional(),
+  status: zod.string().optional(),
+  paused: zod.boolean().optional(),
+  quota: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  usage: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
+  updated_at: zod.string().optional(),
+  last_updated_at: zod.string().optional(),
 });
 
 /**
@@ -5999,8 +6338,20 @@ export const AgentccAnalyticsAttributionResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6011,25 +6362,50 @@ export const AgentccAnalyticsAttributionResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6071,8 +6447,20 @@ export const AgentccAnalyticsCostBreakdownResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6083,25 +6471,50 @@ export const AgentccAnalyticsCostBreakdownResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6143,8 +6556,20 @@ export const AgentccAnalyticsErrorBreakdownResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6155,25 +6580,50 @@ export const AgentccAnalyticsErrorBreakdownResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6215,8 +6665,20 @@ export const AgentccAnalyticsGuardrailOverviewResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6227,25 +6689,50 @@ export const AgentccAnalyticsGuardrailOverviewResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6287,8 +6774,20 @@ export const AgentccAnalyticsGuardrailRulesResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6299,25 +6798,50 @@ export const AgentccAnalyticsGuardrailRulesResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6359,8 +6883,20 @@ export const AgentccAnalyticsGuardrailTrendsResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6371,25 +6907,50 @@ export const AgentccAnalyticsGuardrailTrendsResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6431,8 +6992,20 @@ export const AgentccAnalyticsLatencyStatsResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6443,25 +7016,50 @@ export const AgentccAnalyticsLatencyStatsResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6503,8 +7101,20 @@ export const AgentccAnalyticsModelComparisonResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6515,25 +7125,50 @@ export const AgentccAnalyticsModelComparisonResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6579,8 +7214,18 @@ export const AgentccAnalyticsOverviewResponseItem = zod.object({
   is_error: zod.boolean().optional(),
   error_message: zod.string().min(1).optional(),
   error_code: zod.string().min(1).optional(),
-  error_source: zod.string().min(1).optional(),
-  error_category: zod.string().min(1).optional(),
+  error_source: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Whose words the error message is: gateway, provider or client."),
+  error_category: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Who stopped a failed request: denied, budget, rate_limit or provider.",
+    ),
   cache_hit: zod.boolean().optional(),
   cache_status: zod.string().optional(),
   cache_similarity: zod.number().optional(),
@@ -6591,25 +7236,50 @@ export const AgentccAnalyticsOverviewResponseItem = zod.object({
   session_id: zod.string().min(1).optional(),
   routing_strategy: zod.string().min(1).optional(),
   metadata: zod.looseObject({}).optional(),
+  guardrail_results: zod.looseObject({}).optional(),
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
+  agent_recorded: zod
+    .boolean()
+    .optional()
+    .describe(
+      "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+    ),
+  error_classes: zod
+    .array(zod.string().min(1))
+    .optional()
+    .describe("The classes its failed upstream attempts had, each once."),
   generation_id: zod.string().min(1).optional(),
   attempt_count: zod.number().optional(),
-  billing_mode: zod.string().min(1).optional(),
+  billing_mode: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("managed or byok, as the gateway stamped it."),
   credential_type: zod.string().min(1).optional(),
   cost_source: zod.string().min(1).optional(),
   usage_estimated: zod.boolean().optional(),
   agent_framework: zod.string().min(1).optional(),
   agent_id: zod.string().min(1).optional(),
-  agent_run_id: zod.string().min(1).optional(),
+  agent_run_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The x-agentcc-run-id it came with."),
   agent_parent_run_id: zod.string().min(1).optional(),
   agent_root_run_id: zod.string().min(1).optional(),
   agent_workflow: zod.string().min(1).optional(),
   agent_step: zod.string().min(1).optional(),
   agent_env: zod.string().min(1).optional(),
   policy_version: zod.string().min(1).optional(),
-  policy_variant: zod.string().min(1).optional(),
+  policy_variant: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The routing policy variant that served it: stable or candidate.",
+    ),
   auto_routed: zod.boolean().optional(),
 });
 export const AgentccAnalyticsOverviewResponse = zod.array(
@@ -6652,8 +7322,20 @@ export const AgentccAnalyticsUsageTimeseriesResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -6664,25 +7346,50 @@ export const AgentccAnalyticsUsageTimeseriesResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -6716,6 +7423,7 @@ export const AgentccApiKeysListResponse = zod.object({
       id: zod.guid(),
       project: zod.union([zod.guid(), zod.null()]),
       user: zod.union([zod.guid(), zod.null()]),
+      user_name: zod.string(),
       gateway_key_id: zod
         .string()
         .min(1)
@@ -6882,6 +7590,7 @@ export const AgentccApiKeysReadResponse = zod.object({
     id: zod.guid().optional(),
     project: zod.guid().optional(),
     user: zod.guid().optional(),
+    user_name: zod.string().optional(),
     gateway_key_id: zod.string().min(1).optional(),
     key_prefix: zod.string().min(1).optional(),
     name: zod.string().min(1).max(agentccApiKeysReadResponseResultNameMax),
@@ -6939,6 +7648,7 @@ export const AgentccApiKeysUpdateResponse = zod.object({
   id: zod.guid().optional(),
   project: zod.guid().optional(),
   user: zod.guid().optional(),
+  user_name: zod.string().optional(),
   gateway_key_id: zod.string().min(1).optional(),
   key_prefix: zod.string().min(1).optional(),
   name: zod.string().min(1).max(agentccApiKeysUpdateResponseNameMax),
@@ -6990,6 +7700,7 @@ export const AgentccApiKeysPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
   project: zod.guid().optional(),
   user: zod.guid().optional(),
+  user_name: zod.string().optional(),
   gateway_key_id: zod.string().min(1).optional(),
   key_prefix: zod.string().min(1).optional(),
   name: zod.string().min(1).max(agentccApiKeysPartialUpdateResponseNameMax),
@@ -7038,6 +7749,7 @@ export const AgentccApiKeysEndGracePeriodResponse = zod.object({
     id: zod.guid().optional(),
     project: zod.guid().optional(),
     user: zod.guid().optional(),
+    user_name: zod.string().optional(),
     gateway_key_id: zod.string().min(1).optional(),
     key_prefix: zod.string().min(1).optional(),
     name: zod
@@ -7065,6 +7777,47 @@ export const AgentccApiKeysEndGracePeriodResponse = zod.object({
     created_at: zod.iso.datetime({ offset: true }).optional(),
     updated_at: zod.iso.datetime({ offset: true }).optional(),
     warning: zod.string().min(1).optional(),
+  }),
+});
+
+export const AgentccApiKeysLimitsParams = zod.object({
+  id: zod.guid().describe("A UUID string identifying this agentcc api key."),
+});
+
+export const AgentccApiKeysLimitsResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    object: zod.string().optional(),
+    key_id: zod.string().optional(),
+    rate_limits: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional(),
+    budgets: zod
+      .array(
+        zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+      )
+      .optional(),
+    credits: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional(),
+    account_pools: zod
+      .array(
+        zod.record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        ),
+      )
+      .optional(),
+    resets_at: zod.string().optional(),
   }),
 });
 
@@ -7117,6 +7870,7 @@ export const AgentccApiKeysRotateSecretResponse = zod.object({
     id: zod.guid().optional(),
     project: zod.guid().optional(),
     user: zod.guid().optional(),
+    user_name: zod.string().optional(),
     gateway_key_id: zod.string().min(1).optional(),
     key_prefix: zod.string().min(1).optional(),
     name: zod
@@ -7318,7 +8072,7 @@ export const AgentccBlocklistsRemoveWordsBody = zod.object({
 /**
  * GET /agentcc/caps/daily/?day=YYYY-MM-DD
 
-A signed-in user reads their own organization; the gateway admin token
+An Owner or Admin reads their own organization; the gateway admin token
 names the organization with ``organization_id``. A gateway that cannot
 answer returns 503 ``cap_state_unavailable``, never zeros.
  * @summary Read-only daily model-spend cap counters for one UTC day in micro-USD.
@@ -7609,6 +8363,68 @@ export const AgentccConnectorsAppsConnectionPartialUpdateResponse = zod.object({
   }),
 });
 
+/**
+ * GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free
+dedicated Managed MCP page state, posture, endpoint, and saved tool policy.
+ */
+export const AgentccConnectorsAppsManagedListParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const AgentccConnectorsAppsManagedListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    app: zod.object({
+      id: zod.string().min(1),
+      name: zod.string().min(1),
+      vendor: zod.string(),
+      icon_url: zod.string(),
+      description: zod.string(),
+      icon: zod
+        .object({
+          light: zod.string().optional(),
+          dark: zod.string().optional(),
+          color: zod.string().optional(),
+        })
+        .optional(),
+    }),
+    posture: zod.enum([
+      "platform_key",
+      "platform_oauth",
+      "dcr",
+      "no_auth",
+      "org_oauth",
+      "api_key",
+    ]),
+    server_id: zod.string().min(1),
+    provider_id: zod.string(),
+    endpoint: zod.object({
+      url: zod.string().min(1),
+      slug: zod.string().min(1),
+      virtual_server_id: zod.string(),
+      client_oauth_enabled: zod.boolean(),
+    }),
+    connection: zod.object({
+      state: zod.enum(["connected", "needs_sign_in", "not_synced", "disabled"]),
+      scope: zod.enum(["personal", "workspace"]),
+      account_label: zod.string().min(1).optional(),
+      connected_at: zod.string().min(1).optional(),
+      can_reconnect: zod.boolean(),
+      can_disconnect: zod.boolean(),
+    }),
+    requested_scopes: zod.array(zod.string().min(1)),
+    tools: zod.array(
+      zod.object({
+        name: zod.string().min(1),
+        title: zod.string(),
+        description: zod.string(),
+        access: zod.enum(["allow", "ask", "deny"]),
+      }),
+    ),
+    gateway_synced: zod.boolean(),
+  }),
+});
+
 export const AgentccConnectorsAppsOauthListParams = zod.object({
   app_id: zod.string(),
 });
@@ -7776,6 +8592,112 @@ export const AgentccConnectorsAppsPartValuesUpdateResponse = zod.object({
   }),
 });
 
+/**
+ * POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click
+connector provisioning and OAuth start in a single HTTP round-trip.
+ */
+export const AgentccConnectorsAppsQuickConnectCreateParams = zod.object({
+  app_id: zod.string(),
+});
+
+export const agentccConnectorsAppsQuickConnectCreateBodyProviderIdMax = 64;
+
+export const agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesMaxOne = 253;
+
+export const agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesDefault =
+  {};
+export const agentccConnectorsAppsQuickConnectCreateBodyReturnToMax = 512;
+
+export const AgentccConnectorsAppsQuickConnectCreateBody = zod.object({
+  provider_id: zod
+    .string()
+    .max(agentccConnectorsAppsQuickConnectCreateBodyProviderIdMax)
+    .optional(),
+  scope: zod.enum(["personal", "workspace"]).optional(),
+  url_variables: zod
+    .record(
+      zod.string(),
+      zod
+        .string()
+        .min(1)
+        .max(agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesMaxOne),
+    )
+    .default(agentccConnectorsAppsQuickConnectCreateBodyUrlVariablesDefault),
+  return_to: zod
+    .string()
+    .max(agentccConnectorsAppsQuickConnectCreateBodyReturnToMax)
+    .optional(),
+});
+
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpDefault = ``;
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpUrlDefault = ``;
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemDefaultDefault = ``;
+export const agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemPatternDefault = ``;
+
+export const AgentccConnectorsAppsQuickConnectCreateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    status: zod.enum(["connected", "redirect", "requires_input"]),
+    mode: zod.enum([
+      "instant",
+      "no_auth",
+      "oauth_dcr",
+      "oauth_platform",
+      "api_key",
+      "own_oauth_app",
+      "url_variables",
+    ]),
+    app_id: zod.string().min(1),
+    provider_id: zod.string().optional(),
+    server_id: zod.string().min(1).optional(),
+    scope: zod.enum(["personal", "workspace"]).optional(),
+    tools_count: zod.number().optional(),
+    mcp_url: zod.string().optional(),
+    virtual_server_id: zod.string().optional(),
+    already_connected: zod.boolean().optional(),
+    authorize_url: zod.string().min(1).optional(),
+    expires_in: zod.number().optional(),
+    mcp_enabled: zod.boolean().optional(),
+    mcp_turned_on: zod.boolean().optional(),
+    gateway_synced: zod.boolean().optional(),
+    gateway_warning: zod.string().optional(),
+    reason: zod.string().optional(),
+    message: zod.string().optional(),
+    fields: zod
+      .array(
+        zod.object({
+          name: zod.string().min(1),
+          label: zod.string().min(1),
+          type: zod.enum(["secret", "text"]),
+          required: zod.boolean(),
+          help: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpDefault,
+            ),
+          help_url: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemHelpUrlDefault,
+            ),
+          default: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemDefaultDefault,
+            ),
+          pattern: zod
+            .string()
+            .default(
+              agentccConnectorsAppsQuickConnectCreateResponseResultFieldsItemPatternDefault,
+            ),
+        }),
+      )
+      .optional(),
+    redirect_uri: zod.string().optional(),
+    client_group: zod.string().optional(),
+  }),
+});
+
 export const agentccConnectorsCatalogListQueryCategoryRegExp = new RegExp(
   "^[a-z][a-z0-9-]{0,31}$",
 );
@@ -7785,6 +8707,10 @@ export const agentccConnectorsCatalogListQueryKindMax = 64;
 
 export const agentccConnectorsCatalogListQueryTierMax = 32;
 
+export const agentccConnectorsCatalogListQueryIntentRegExp = new RegExp(
+  "^[a-z][a-z0-9_-]{0,47}$",
+);
+export const agentccConnectorsCatalogListQuerySortDefault = `popular`;
 export const agentccConnectorsCatalogListQueryPageDefault = 1;
 
 export const agentccConnectorsCatalogListQueryLimitDefault = 50;
@@ -7808,6 +8734,20 @@ export const AgentccConnectorsCatalogListQueryParams = zod.object({
     .max(agentccConnectorsCatalogListQueryTierMax)
     .optional(),
   auth_mode: zod.enum(["oauth", "api_key", "managed", "no_auth"]).optional(),
+  auth: zod
+    .enum(["oauth", "instant", "no_auth", "api_key", "managed"])
+    .optional(),
+  one_click: zod.enum(["true", "false"]).optional(),
+  instant: zod.enum(["true", "false"]).optional(),
+  intent: zod
+    .string()
+    .min(1)
+    .regex(agentccConnectorsCatalogListQueryIntentRegExp)
+    .optional(),
+  has_triggers: zod.enum(["true", "false"]).optional(),
+  sort: zod
+    .enum(["popular", "recommended", "most_tools", "alpha", "a_z"])
+    .default(agentccConnectorsCatalogListQuerySortDefault),
   connected: zod.enum(["true", "false"]).optional(),
   page: zod
     .number()
@@ -9406,6 +10346,8 @@ export const AgentccGatewaysConfigResponse = zod.object({
       mcp_enabled: zod.boolean().optional(),
       tools_enabled: zod.boolean().optional(),
       triggers_enabled: zod.boolean().optional(),
+      max_request_timeout_ms: zod.number().optional(),
+      default_request_timeout_ms: zod.number().optional(),
     }),
   }),
 });
@@ -9658,6 +10600,8 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
     reason: zod.string().min(1).optional(),
     deployment_profile: zod.enum(["hosted", "self-hosted"]).optional(),
     gateway_mcp_enabled: zod.boolean().optional(),
+    live_status_unavailable: zod.boolean().optional(),
+    access_default: zod.string().optional(),
     gateway_tools_enabled: zod.boolean().optional(),
     gateway_triggers_enabled: zod.boolean().optional(),
     features: zod
@@ -9695,6 +10639,10 @@ export const AgentccGatewaysMcpStatusResponse = zod.object({
           .describe(
             "Whether a finished sign-in leads back to the app it was for.",
           ),
+        client_installs: zod
+          .boolean()
+          .optional()
+          .describe("Whether the console offers setup text for MCP clients."),
         tool_call_explorer: zod
           .boolean()
           .optional()
@@ -10144,12 +11092,14 @@ export const AgentccGatewaysTestMcpToolResponse = zod.object({
     guardrail_post: zod.enum(["pass", "blocked", "skipped"]).optional(),
     error: zod.string().optional(),
     code: zod
-      .enum(["mcp_run_unconfirmed", "mcp_result_withheld"])
+      .string()
       .optional()
       .describe(
-        "Set when the tool's result is not here: the tool may have run (mcp_run_unconfirmed), or it ran and the gateway withheld the result (mcp_result_withheld).",
+        "Set when the tool's result is not here. mcp_run_unconfirmed: the tool may have run. mcp_result_withheld: it ran and the gateway withheld the result. Any other code is the gateway's own.",
       ),
     server: zod.string().optional(),
+    server_id: zod.string().optional(),
+    rule: zod.string().optional(),
   }),
 });
 
@@ -10312,9 +11262,18 @@ export const AgentccGatewaysUpdateAlertChannelBody = zod.object({
   channel: zod
     .object({
       name: zod.string().min(1),
-      type: zod.enum(["webhook", "slack", "teams", "log"]),
+      type: zod.enum([
+        "webhook",
+        "slack",
+        "teams",
+        "google_chat",
+        "pagerduty",
+        "log",
+      ]),
       url: zod.string().optional(),
       headers: zod.record(zod.string(), zod.string()).optional(),
+      signing_secret: zod.string().optional(),
+      routing_key: zod.string().optional(),
     })
     .describe(
       "The channel's new fields. A URL or header value sent back as a read shows it keeps the stored value while the type and URL stay as stored.",
@@ -10570,6 +11529,9 @@ export const AgentccGatewaysUpdateMcpGuardrailsBody = zod.object({
     zod.string(),
     zod.looseObject({}).describe("Any valid JSON value."),
   ),
+  base: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional(),
 });
 
 export const AgentccGatewaysUpdateMcpGuardrailsResponse = zod.object({
@@ -10669,7 +11631,15 @@ export const AgentccGatewaysUpdateMcpServerResponse = zod.object({
     server: zod.string().optional(),
     enabled: zod.boolean().optional(),
     config_saved: zod.boolean(),
-    connection_state: zod.enum(["not_attempted"]),
+    connection_state: zod.enum([
+      "configured",
+      "connecting",
+      "connected",
+      "error",
+      "not_attempted",
+    ]),
+    mcp_enabled: zod.boolean().optional(),
+    mcp_turned_on: zod.boolean().optional(),
   }),
 });
 
@@ -11827,8 +12797,9 @@ export const AgentccManagedCreditsEntriesListResponse = zod.object({
 /**
  * Returns 201 when written, or 200 when the idempotency key repeats an
 earlier grant of the same amount. Debt is repaid first, then any
-remainder becomes promotional credit; debt_repaid_usd reports the
-repayment recorded on this entry (also on an idempotent replay).
+remainder fills the requested bucket (promo, commit, or topup);
+debt_repaid_usd reports the repayment recorded on this entry (also on
+an idempotent replay).
  * @summary Grant credit using an authorized staff session or gateway administrator credential.
  */
 export const agentccManagedCreditsGrantCreateBodyAmountUsdMin = 0.000001;
@@ -11837,6 +12808,8 @@ export const agentccManagedCreditsGrantCreateBodyAmountUsdMax = 1000000000;
 export const agentccManagedCreditsGrantCreateBodyNoteMax = 2000;
 
 export const agentccManagedCreditsGrantCreateBodyIdempotencyKeyMax = 128;
+
+export const agentccManagedCreditsGrantCreateBodyBucketDefault = `promo`;
 
 export const AgentccManagedCreditsGrantCreateBody = zod.object({
   org_id: zod
@@ -11854,6 +12827,18 @@ export const AgentccManagedCreditsGrantCreateBody = zod.object({
     .string()
     .min(1)
     .max(agentccManagedCreditsGrantCreateBodyIdempotencyKeyMax),
+  bucket: zod
+    .enum(["promo", "commit", "topup"])
+    .default(agentccManagedCreditsGrantCreateBodyBucketDefault)
+    .describe(
+      "Wallet bucket to credit: promo (default), commit (contract commit), or topup (purchased/prepaid credit).",
+    ),
+  expires_at: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe(
+      "Optional UTC expiry timestamp for promo or commit credit grants.",
+    ),
 });
 
 export const AgentccManagedCreditsGrantCreateResponse = zod.object({
@@ -12307,6 +13292,19 @@ export const AgentccManagedCreditsStatementListResponse = zod.object({
           ),
       }),
     ),
+    platform_usage_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Platform usage debited from the credit wallet during the month.",
+      ),
+    platform_usage_count: zod.number().optional(),
+    other_adjustments_usd: zod
+      .number()
+      .optional()
+      .describe(
+        "Net amount of any other ledger entries (expiries, reversals, disputes).",
+      ),
     closing_balance: zod
       .number()
       .describe("opening_balance plus every entry of the month."),
@@ -12330,6 +13328,7 @@ export const AgentccManagedModelsListResponse = zod.object({
         "This organization has enabled managed models on its usage balance.",
       ),
     balance_usd: zod.number(),
+    allow_data_collection: zod.boolean().optional(),
   }),
 });
 
@@ -14725,6 +15724,15 @@ export const AgentccOrgConfigsListResponse = zod.object({
       cache: zod.looseObject({}).optional(),
       rate_limiting: zod.looseObject({}).optional(),
       budgets: zod.looseObject({}).optional(),
+      effective_org_budget: zod
+        .object({
+          level: zod.string().min(1),
+          limit: zod.number(),
+          period: zod.string().min(1),
+          action: zod.string().min(1),
+          throttle_rpm: zod.number().optional(),
+        })
+        .optional(),
       cost_tracking: zod.looseObject({}).optional(),
       ip_acl: zod.looseObject({}).optional(),
       alerting: zod.looseObject({}).optional(),
@@ -14813,12 +15821,22 @@ export const AgentccOrgConfigsListResponse = zod.object({
 /**
  * Create a new config version. Auto-increments version and activates it.
  */
+
 export const AgentccOrgConfigsCreateBody = zod.object({
   guardrails: zod.looseObject({}).optional(),
   routing: zod.looseObject({}).optional(),
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -14863,6 +15881,15 @@ export const AgentccOrgConfigsActiveResponse = zod.object({
       cache: zod.looseObject({}).optional(),
       rate_limiting: zod.looseObject({}).optional(),
       budgets: zod.looseObject({}).optional(),
+      effective_org_budget: zod
+        .object({
+          level: zod.string().min(1),
+          limit: zod.number(),
+          period: zod.string().min(1),
+          action: zod.string().min(1),
+          throttle_rpm: zod.number().optional(),
+        })
+        .optional(),
       cost_tracking: zod.looseObject({}).optional(),
       ip_acl: zod.looseObject({}).optional(),
       alerting: zod.looseObject({}).optional(),
@@ -14970,6 +15997,15 @@ export const AgentccOrgConfigsReadResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15003,6 +16039,15 @@ export const AgentccOrgConfigsUpdateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15028,6 +16073,15 @@ export const AgentccOrgConfigsUpdateResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15061,6 +16115,15 @@ export const AgentccOrgConfigsPartialUpdateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15086,6 +16149,15 @@ export const AgentccOrgConfigsPartialUpdateResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15126,6 +16198,15 @@ export const AgentccOrgConfigsActivateBody = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15158,6 +16239,15 @@ export const AgentccOrgConfigsDiffResponse = zod.object({
   cache: zod.looseObject({}).optional(),
   rate_limiting: zod.looseObject({}).optional(),
   budgets: zod.looseObject({}).optional(),
+  effective_org_budget: zod
+    .object({
+      level: zod.string().min(1),
+      limit: zod.number(),
+      period: zod.string().min(1),
+      action: zod.string().min(1),
+      throttle_rpm: zod.number().optional(),
+    })
+    .optional(),
   cost_tracking: zod.looseObject({}).optional(),
   ip_acl: zod.looseObject({}).optional(),
   alerting: zod.looseObject({}).optional(),
@@ -15822,34 +16912,11 @@ export const AgentccRequestLogsListQueryParams = zod.object({
     .string()
     .optional()
     .describe("Comma-separated billing modes (managed, byok)."),
-  error_category: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Comma-separated error categories (denied, budget, rate_limit, provider).",
-    ),
   credential_type: zod
     .string()
     .min(1)
     .optional()
     .describe("Comma-separated credential types (managed, byok)."),
-  agent_id: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Comma-separated agent ids."),
-  run_id: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Comma-separated agent run ids."),
-  step: zod.string().min(1).optional().describe("Comma-separated agent steps."),
-  policy_variant: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Comma-separated routing policy variants (stable, candidate)."),
   env: zod
     .string()
     .min(1)
@@ -15869,6 +16936,40 @@ export const AgentccRequestLogsListQueryParams = zod.object({
   min_status_code: zod.number().optional(),
   max_status_code: zod.number().optional(),
   is_error: zod.boolean().optional(),
+  error_category: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated error categories: denied (an MCP tool call the gateway refused), budget, rate_limit or provider. Any other than denied alone needs started_after or run_id.",
+    ),
+  run_id: zod
+    .string()
+    .optional()
+    .describe("Comma-separated agent run ids (x-agentcc-run-id)."),
+  agent_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id.",
+    ),
+  step: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id.",
+    ),
+  policy_variant: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id.",
+    ),
+  error_class: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id.",
+    ),
   cache_hit: zod.boolean().optional(),
   fallback_used: zod.boolean().optional(),
   guardrail_triggered: zod.boolean().optional(),
@@ -15908,8 +17009,20 @@ export const AgentccRequestLogsListResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -15920,25 +17033,50 @@ export const AgentccRequestLogsListResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -15980,8 +17118,20 @@ export const AgentccRequestLogsExportResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -15992,25 +17142,50 @@ export const AgentccRequestLogsExportResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -16031,6 +17206,73 @@ export const AgentccRequestLogsMetadataValuesResponse = zod.object({
       .array(zod.string().min(1))
       .describe("key:value pairs, for keys declared as custom properties."),
   }),
+});
+
+/**
+ * Agent runs with a request in a time window, last active first.
+ */
+export const agentccRequestLogsRunsQueryQMax = 255;
+
+export const AgentccRequestLogsRunsQueryParams = zod.object({
+  start: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window start; 24 hours before end by default."),
+  end: zod.iso
+    .datetime({ offset: true })
+    .optional()
+    .describe("Window end; now by default."),
+  q: zod
+    .string()
+    .max(agentccRequestLogsRunsQueryQMax)
+    .optional()
+    .describe(
+      "Runs with a request whose run, agent, workflow, step or model has it.",
+    ),
+  page: zod.number().min(1).optional(),
+  limit: zod.number().min(1).optional().describe("Runs per page, at most 100."),
+});
+
+export const AgentccRequestLogsRunsResponse = zod.object({
+  count: zod.number().describe("Runs in the window."),
+  next: zod.string().min(1),
+  previous: zod.string().min(1),
+  total_pages: zod.number(),
+  current_page: zod.number(),
+  start: zod.iso.datetime({ offset: true }),
+  end: zod.iso.datetime({ offset: true }),
+  unrecorded_request_count: zod
+    .number()
+    .describe(
+      "Agent requests in the window stored before run ids were kept: they belong to no listed run.",
+    ),
+  results: zod.array(
+    zod.object({
+      run_id: zod.string().min(1),
+      agent_id: zod.string().min(1),
+      workflow: zod.string().min(1),
+      env: zod.string().min(1),
+      parent_run_id: zod.string().min(1),
+      steps: zod
+        .array(zod.string().min(1))
+        .describe("In the order the run first used them."),
+      models: zod
+        .array(zod.string().min(1))
+        .describe("In the order the run first used them."),
+      request_count: zod.number(),
+      error_count: zod.number(),
+      unpriced_request_count: zod.number(),
+      total_cost: zod
+        .string()
+        .describe("Of the priced requests; null when none has a price."),
+      total_tokens: zod.number(),
+      first_request_at: zod.iso.datetime({ offset: true }),
+      last_request_at: zod.iso.datetime({ offset: true }),
+      duration_ms: zod
+        .number()
+        .describe("From the first request's start to the last answer's end."),
+    }),
+  ),
 });
 
 /**
@@ -16069,8 +17311,20 @@ export const AgentccRequestLogsSearchResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -16081,25 +17335,50 @@ export const AgentccRequestLogsSearchResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -16141,8 +17420,20 @@ export const AgentccRequestLogsSessionsResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -16153,25 +17444,50 @@ export const AgentccRequestLogsSessionsResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -16217,8 +17533,20 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
       is_error: zod.boolean().optional(),
       error_message: zod.string().min(1).optional(),
       error_code: zod.string().min(1).optional(),
-      error_source: zod.string().min(1).optional(),
-      error_category: zod.string().min(1).optional(),
+      error_source: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Whose words the error message is: gateway, provider or client.",
+        ),
+      error_category: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "Who stopped a failed request: denied, budget, rate_limit or provider.",
+        ),
       cache_hit: zod.boolean().optional(),
       cache_status: zod.string().optional(),
       cache_similarity: zod.number().optional(),
@@ -16229,25 +17557,50 @@ export const AgentccRequestLogsSessionDetailResponse = zod.object({
       session_id: zod.string().min(1).optional(),
       routing_strategy: zod.string().min(1).optional(),
       metadata: zod.looseObject({}).optional(),
+      guardrail_results: zod.looseObject({}).optional(),
       organization: zod.guid().optional(),
       workspace: zod.guid().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
+      agent_recorded: zod
+        .boolean()
+        .optional()
+        .describe(
+          "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+        ),
+      error_classes: zod
+        .array(zod.string().min(1))
+        .optional()
+        .describe("The classes its failed upstream attempts had, each once."),
       generation_id: zod.string().min(1).optional(),
       attempt_count: zod.number().optional(),
-      billing_mode: zod.string().min(1).optional(),
+      billing_mode: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("managed or byok, as the gateway stamped it."),
       credential_type: zod.string().min(1).optional(),
       cost_source: zod.string().min(1).optional(),
       usage_estimated: zod.boolean().optional(),
       agent_framework: zod.string().min(1).optional(),
       agent_id: zod.string().min(1).optional(),
-      agent_run_id: zod.string().min(1).optional(),
+      agent_run_id: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe("The x-agentcc-run-id it came with."),
       agent_parent_run_id: zod.string().min(1).optional(),
       agent_root_run_id: zod.string().min(1).optional(),
       agent_workflow: zod.string().min(1).optional(),
       agent_step: zod.string().min(1).optional(),
       agent_env: zod.string().min(1).optional(),
       policy_version: zod.string().min(1).optional(),
-      policy_variant: zod.string().min(1).optional(),
+      policy_variant: zod
+        .string()
+        .min(1)
+        .optional()
+        .describe(
+          "The routing policy variant that served it: stable or candidate.",
+        ),
       auto_routed: zod.boolean().optional(),
     }),
   ),
@@ -16290,34 +17643,11 @@ export const AgentccRequestLogsVolumeQueryParams = zod.object({
     .string()
     .optional()
     .describe("Comma-separated billing modes (managed, byok)."),
-  error_category: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe(
-      "Comma-separated error categories to count, as in the Errors view.",
-    ),
   credential_type: zod
     .string()
     .min(1)
     .optional()
     .describe("Comma-separated credential types (managed, byok)."),
-  agent_id: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Comma-separated agent ids."),
-  run_id: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Comma-separated agent run ids."),
-  step: zod.string().min(1).optional().describe("Comma-separated agent steps."),
-  policy_variant: zod
-    .string()
-    .min(1)
-    .optional()
-    .describe("Comma-separated routing policy variants (stable, candidate)."),
   env: zod
     .string()
     .min(1)
@@ -16337,6 +17667,41 @@ export const AgentccRequestLogsVolumeQueryParams = zod.object({
   min_status_code: zod.number().optional(),
   max_status_code: zod.number().optional(),
   is_error: zod.boolean().optional(),
+  error_category: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Comma-separated error categories to count, as in the Errors view.",
+    ),
+  run_id: zod
+    .string()
+    .optional()
+    .describe("Comma-separated agent run ids (x-agentcc-run-id)."),
+  agent_id: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated agent ids (x-agentcc-agent-id). Needs started_after or run_id.",
+    ),
+  step: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated agent steps (plan, act, tool, extract, verify, reflect, memory, coordinate, summarize, final, other). Needs started_after or run_id.",
+    ),
+  policy_variant: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated routing policy variants (stable, candidate). Needs started_after or run_id.",
+    ),
+  error_class: zod
+    .string()
+    .optional()
+    .describe(
+      "Comma-separated error classes: requests with at least one upstream attempt that failed in one of them. Needs started_after or run_id.",
+    ),
   cache_hit: zod.boolean().optional(),
   fallback_used: zod.boolean().optional(),
   guardrail_triggered: zod.boolean().optional(),
@@ -16422,8 +17787,18 @@ export const AgentccRequestLogsReadResponse = zod.object({
   is_error: zod.boolean().optional(),
   error_message: zod.string().min(1).optional(),
   error_code: zod.string().min(1).optional(),
-  error_source: zod.string().min(1).optional(),
-  error_category: zod.string().min(1).optional(),
+  error_source: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("Whose words the error message is: gateway, provider or client."),
+  error_category: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Who stopped a failed request: denied, budget, rate_limit or provider.",
+    ),
   cache_hit: zod.boolean().optional(),
   cache_status: zod.string().optional(),
   cache_similarity: zod.number().optional(),
@@ -16442,22 +17817,46 @@ export const AgentccRequestLogsReadResponse = zod.object({
   organization: zod.guid().optional(),
   workspace: zod.guid().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
+  agent_recorded: zod
+    .boolean()
+    .optional()
+    .describe(
+      "true: the request's agent context is kept. false: it sent one before agent context was kept, so it is not recorded. null: the gateway marked none on it.",
+    ),
+  error_classes: zod
+    .array(zod.string().min(1))
+    .optional()
+    .describe("The classes its failed upstream attempts had, each once."),
   generation_id: zod.string().min(1).optional(),
   attempt_count: zod.number().optional(),
-  billing_mode: zod.string().min(1).optional(),
+  billing_mode: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("managed or byok, as the gateway stamped it."),
   credential_type: zod.string().min(1).optional(),
   cost_source: zod.string().min(1).optional(),
   usage_estimated: zod.boolean().optional(),
   agent_framework: zod.string().min(1).optional(),
   agent_id: zod.string().min(1).optional(),
-  agent_run_id: zod.string().min(1).optional(),
+  agent_run_id: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The x-agentcc-run-id it came with."),
   agent_parent_run_id: zod.string().min(1).optional(),
   agent_root_run_id: zod.string().min(1).optional(),
   agent_workflow: zod.string().min(1).optional(),
   agent_step: zod.string().min(1).optional(),
   agent_env: zod.string().min(1).optional(),
   policy_version: zod.string().min(1).optional(),
-  policy_variant: zod.string().min(1).optional(),
+  policy_variant: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "The routing policy variant that served it: stable or candidate.",
+    ),
   auto_routed: zod.boolean().optional(),
   cached_tokens: zod.number().optional(),
   cache_write_tokens: zod.number().optional(),
@@ -16530,7 +17929,7 @@ export const AgentccRequestLogsReadResponse = zod.object({
     .optional(),
   billing: zod
     .object({
-      mode: zod.string().min(1),
+      mode: zod.string().min(1).optional(),
       credential_type: zod.string().min(1),
       billed: zod.string(),
       cost_source: zod.string().min(1),
@@ -16539,28 +17938,29 @@ export const AgentccRequestLogsReadResponse = zod.object({
     .optional(),
   agent: zod
     .object({
-      framework: zod.string().min(1),
-      agent_id: zod.string().min(1),
-      agent_version: zod.string().min(1),
-      run_id: zod.string().min(1),
-      parent_run_id: zod.string().min(1),
-      root_run_id: zod.string().min(1),
-      task_id: zod.string().min(1),
-      workflow: zod.string().min(1),
-      step: zod.string().min(1),
-      step_source: zod.string().min(1),
-      turn: zod.number(),
-      env: zod.string().min(1),
-      budget_scope: zod.string().min(1),
-      identity_source: zod.string().min(1),
+      framework: zod.string().min(1).optional(),
+      agent_id: zod.string().min(1).optional(),
+      agent_version: zod.string().min(1).optional(),
+      run_id: zod.string().min(1).optional(),
+      parent_run_id: zod.string().min(1).optional(),
+      root_run_id: zod.string().min(1).optional(),
+      task_id: zod.string().min(1).optional(),
+      trace_id: zod.string().min(1).optional(),
+      workflow: zod.string().min(1).optional(),
+      step: zod.string().min(1).optional(),
+      step_source: zod.string().min(1).optional(),
+      turn: zod.number().optional(),
+      env: zod.string().min(1).optional(),
+      budget_scope: zod.string().min(1).optional(),
+      identity_source: zod.string().min(1).optional(),
     })
     .optional(),
   routing: zod
     .object({
-      policy_version: zod.string().min(1),
-      policy_variant: zod.string().min(1),
-      catalog_snapshot_id: zod.string().min(1),
-      auto_routed: zod.boolean(),
+      policy_version: zod.string().min(1).optional(),
+      policy_variant: zod.string().min(1).optional(),
+      catalog_snapshot_id: zod.string().min(1).optional(),
+      auto_routed: zod.boolean().optional(),
     })
     .optional(),
 });
@@ -20720,6 +22120,7 @@ export const ApiTracesSpanAttributeDetailListResponse = zod.object({
       }),
     )
     .optional(),
+  top_values_omitted: zod.number().min(1).optional(),
   min: zod.number().optional(),
   max: zod.number().optional(),
   avg: zod.number().optional(),
@@ -24056,6 +25457,15 @@ export const ModelHubAnnotationQueuesListResponse = zod.object({
       created_by_name: zod.string().min(1).optional(),
       viewer_role: zod.string().min(1).optional(),
       viewer_roles: zod.array(zod.string().min(1)).optional(),
+      review: zod
+        .record(
+          zod.string(),
+          zod.looseObject({}).describe("Any valid JSON value."),
+        )
+        .optional()
+        .describe(
+          "The experiment runs this queue reviews; null for other queues.",
+        ),
       deleted: zod.boolean().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
     }),
@@ -24345,6 +25755,10 @@ export const ModelHubAnnotationQueuesReadResponse = zod.object({
   created_by_name: zod.string().min(1).optional(),
   viewer_role: zod.string().min(1).optional(),
   viewer_roles: zod.array(zod.string().min(1)).optional(),
+  review: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional()
+    .describe("The experiment runs this queue reviews; null for other queues."),
   deleted: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -24506,6 +25920,10 @@ export const ModelHubAnnotationQueuesUpdateResponse = zod.object({
   created_by_name: zod.string().min(1).optional(),
   viewer_role: zod.string().min(1).optional(),
   viewer_roles: zod.array(zod.string().min(1)).optional(),
+  review: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional()
+    .describe("The experiment runs this queue reviews; null for other queues."),
   deleted: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -24680,6 +26098,10 @@ export const ModelHubAnnotationQueuesPartialUpdateResponse = zod.object({
   created_by_name: zod.string().min(1).optional(),
   viewer_role: zod.string().min(1).optional(),
   viewer_roles: zod.array(zod.string().min(1)).optional(),
+  review: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional()
+    .describe("The experiment runs this queue reviews; null for other queues."),
   deleted: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
 });
@@ -24782,6 +26204,8 @@ export const ModelHubAnnotationQueuesAgreementResponse = zod.object({
       zod.object({
         annotator_1_id: zod.string().min(1),
         annotator_2_id: zod.string().min(1),
+        annotator_1_name: zod.string().min(1).optional(),
+        annotator_2_name: zod.string().min(1).optional(),
         agreement_pct: zod.number(),
         total_comparisons: zod.number(),
       }),
@@ -24983,9 +26407,18 @@ export const ModelHubAnnotationQueuesExportAnnotationsParams = zod.object({
   id: zod.guid().describe("A UUID string identifying this annotation queue."),
 });
 
+export const modelHubAnnotationQueuesExportAnnotationsQueryBackgroundDefault =
+  false;
+
 export const ModelHubAnnotationQueuesExportAnnotationsQueryParams = zod.object({
   export_format: zod.enum(["json", "csv"]).optional(),
   status: zod.string().optional(),
+  background: zod
+    .boolean()
+    .default(modelHubAnnotationQueuesExportAnnotationsQueryBackgroundDefault)
+    .describe(
+      "For API key callers: prepare the export of a queue that is too large for one download in the background (202 with a job to poll) instead of answering 413.",
+    ),
 });
 
 export const modelHubAnnotationQueuesExportAnnotationsResponseStatusDefault =
@@ -25305,6 +26738,15 @@ export const ModelHubAnnotationQueuesRestoreResponse = zod.object({
     created_by_name: zod.string().min(1).optional(),
     viewer_role: zod.string().min(1).optional(),
     viewer_roles: zod.array(zod.string().min(1)).optional(),
+    review: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional()
+      .describe(
+        "The experiment runs this queue reviews; null for other queues.",
+      ),
     deleted: zod.boolean().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
   }),
@@ -25450,6 +26892,15 @@ export const ModelHubAnnotationQueuesUpdateStatusResponse = zod.object({
     created_by_name: zod.string().min(1).optional(),
     viewer_role: zod.string().min(1).optional(),
     viewer_roles: zod.array(zod.string().min(1)).optional(),
+    review: zod
+      .record(
+        zod.string(),
+        zod.looseObject({}).describe("Any valid JSON value."),
+      )
+      .optional()
+      .describe(
+        "The experiment runs this queue reviews; null for other queues.",
+      ),
     deleted: zod.boolean().optional(),
     created_at: zod.iso.datetime({ offset: true }).optional(),
   }),
@@ -26761,6 +28212,10 @@ export const ModelHubAnnotationQueuesAutomationRulesEvaluateResponse =
       duplicates: zod.number(),
       truncated: zod.boolean().optional(),
       error: zod.string().optional(),
+      sampled: zod.number().optional(),
+      failed: zod.number().optional(),
+      deferred: zod.number().optional(),
+      outcome: zod.enum(["complete", "partial"]).optional(),
     }),
   });
 
@@ -26788,6 +28243,10 @@ export const ModelHubAnnotationQueuesAutomationRulesPreviewResponse =
       duplicates: zod.number(),
       truncated: zod.boolean().optional(),
       error: zod.string().optional(),
+      sampled: zod.number().optional(),
+      failed: zod.number().optional(),
+      deferred: zod.number().optional(),
+      outcome: zod.enum(["complete", "partial"]).optional(),
     }),
   });
 
@@ -28013,6 +29472,21 @@ export const ModelHubAnnotationQueuesItemsAnnotateDetailResponse = zod.object({
     queue: zod.looseObject({}),
     labels: zod.array(zod.looseObject({})),
     annotations: zod.array(zod.looseObject({})),
+    pairwise_votes: zod
+      .array(
+        zod.object({
+          id: zod.guid().optional(),
+          annotator: zod.guid(),
+          annotator_name: zod.string().min(1).optional(),
+          annotator_email: zod.string().min(1).optional(),
+          choice: zod.enum(["A", "B", "tie"]).optional(),
+          comment: zod.string().min(1).optional(),
+          created_at: zod.iso.datetime({ offset: true }).optional(),
+          updated_at: zod.iso.datetime({ offset: true }).optional(),
+        }),
+      )
+      .optional(),
+    pairwise_vote_refusal: zod.string().min(1).optional(),
     review_comments: zod.array(zod.looseObject({})),
     review_threads: zod.array(zod.looseObject({})),
     existing_notes: zod.string(),
@@ -28423,6 +29897,11 @@ export const ModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseParams =
 export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentDefault = ``;
 export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentMax = 10000;
 
+export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyExcludeDefault =
+  [];
+export const modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyIncludeCompletedDefault =
+  false;
+
 export const ModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBody =
   zod.object({
     choice: zod.enum(["A", "B", "tie"]),
@@ -28431,6 +29910,17 @@ export const ModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBody =
       .max(modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentMax)
       .default(
         modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyCommentDefault,
+      ),
+    exclude: zod
+      .array(zod.guid())
+      .default(
+        modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyExcludeDefault,
+      ),
+    exclude_review_status: zod.string().optional(),
+    include_completed: zod
+      .boolean()
+      .default(
+        modelHubAnnotationQueuesItemsPairwiseSubmitPairwiseBodyIncludeCompletedDefault,
       ),
   });
 
@@ -28450,6 +29940,7 @@ export const ModelHubAnnotationQueuesItemsPairwiseSubmitPairwiseResponse =
       comment: zod.string(),
       review_count: zod.number(),
       status: zod.string().min(1),
+      next_item: zod.looseObject({}),
     }),
   });
 
@@ -30098,6 +31589,7 @@ export const ModelHubColumnsOperationConfigListResponse = zod.object({
   result: zod.object({
     column_id: zod.guid(),
     metadata: zod.looseObject({}),
+    rerun_refusal: zod.string().min(1).optional(),
   }),
 });
 
@@ -30116,6 +31608,7 @@ export const ModelHubColumnsRerunOperationCreateBody = zod.object({
   scope: zod
     .enum(["all", "failed", "failed_only"])
     .default(modelHubColumnsRerunOperationCreateBodyScopeDefault),
+  row_ids: zod.array(zod.guid()).optional(),
 });
 
 export const ModelHubColumnsRerunOperationCreateResponse = zod.object({
@@ -30124,6 +31617,7 @@ export const ModelHubColumnsRerunOperationCreateResponse = zod.object({
     message: zod.string().min(1),
     column_id: zod.guid(),
     status: zod.string().min(1),
+    rows: zod.number().optional(),
   }),
 });
 
@@ -30283,6 +31777,14 @@ export const ModelHubCustomModelsReadParams = zod.object({
 
 export const modelHubCustomModelsReadResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsReadResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsReadResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsReadResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsReadResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsReadResponseProviderMax = 50;
 
 export const ModelHubCustomModelsReadResponse = zod.object({
@@ -30292,6 +31794,16 @@ export const ModelHubCustomModelsReadResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsReadResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsReadResponseMatchPatternMax)
+    .regex(modelHubCustomModelsReadResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsReadResponseMatchPriorityMin)
+    .max(modelHubCustomModelsReadResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -30319,6 +31831,14 @@ export const ModelHubCustomModelsCreateBody = zod.object({
 
 export const modelHubCustomModelsCreateResponseUserModelIdMax = 255;
 
+export const modelHubCustomModelsCreateResponseMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateResponseMatchPatternRegExp = new RegExp(
+  "^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$",
+);
+export const modelHubCustomModelsCreateResponseMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateResponseMatchPriorityMax = 2147483647;
+
 export const modelHubCustomModelsCreateResponseProviderMax = 50;
 
 export const ModelHubCustomModelsCreateResponse = zod.object({
@@ -30328,6 +31848,16 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
     .string()
     .min(1)
     .max(modelHubCustomModelsCreateResponseUserModelIdMax),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateResponseMatchPatternMax)
+    .regex(modelHubCustomModelsCreateResponseMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateResponseMatchPriorityMin)
+    .max(modelHubCustomModelsCreateResponseMatchPriorityMax)
+    .optional(),
   deleted: zod.boolean().optional(),
   provider: zod
     .string()
@@ -30341,6 +31871,12 @@ export const ModelHubCustomModelsCreateResponse = zod.object({
 });
 
 export const modelHubCustomModelsCreateCreateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsCreateCreateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsCreateCreateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMin = -2147483648;
+export const modelHubCustomModelsCreateCreateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsCreateCreateBody = zod.object({
   model_provider: zod.string().min(1),
@@ -30351,6 +31887,16 @@ export const ModelHubCustomModelsCreateCreateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsCreateCreateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsCreateCreateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsCreateCreateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsCreateCreateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsCreateCreateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsCreateCreateResponse = zod.object({
@@ -30383,10 +31929,19 @@ export const ModelHubCustomModelsEditListResponse = zod.object({
     model_provider: zod.string().min(1),
     key: zod.looseObject({}).optional(),
     config_json: zod.looseObject({}).optional(),
+    match_pattern: zod.string(),
+    match_priority: zod.number(),
   }),
 });
 
 export const modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault = {};
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax = 200;
+
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp =
+  new RegExp("^(?:[^\\s?\\[\\]*][^\\s?\\[\\]]*)?$");
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin =
+  -2147483648;
+export const modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax = 2147483647;
 
 export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
   id: zod.guid(),
@@ -30397,6 +31952,16 @@ export const ModelHubCustomModelsEditPartialUpdateBody = zod.object({
     .looseObject({})
     .default(modelHubCustomModelsEditPartialUpdateBodyConfigJsonDefault),
   key: zod.string().optional(),
+  match_pattern: zod
+    .string()
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPatternMax)
+    .regex(modelHubCustomModelsEditPartialUpdateBodyMatchPatternRegExp)
+    .optional(),
+  match_priority: zod
+    .number()
+    .min(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMin)
+    .max(modelHubCustomModelsEditPartialUpdateBodyMatchPriorityMax)
+    .optional(),
 });
 
 export const ModelHubCustomModelsEditPartialUpdateResponse = zod.object({
@@ -31784,6 +33349,7 @@ export const DatasetImportsCreateBody = zod.object({
           .optional(),
       })
       .optional(),
+    window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
   }),
   target: zod.object({
     dataset_id: zod.guid().optional(),
@@ -31915,6 +33481,8 @@ export const DatasetImportsCreateResponse = zod.object({
               .optional(),
             session_id: zod.string().min(1).optional(),
             trace_id: zod.string().min(1).optional(),
+            source_session_ids: zod.array(zod.string().min(1)).optional(),
+            source_trace_ids: zod.array(zod.string().min(1)).optional(),
           }),
         )
         .optional(),
@@ -32202,6 +33770,7 @@ export const modelHubDatasetsQueryListQueryGroupByDefault = ``;
 export const modelHubDatasetsQueryListQueryGroupByMax = 128;
 
 export const modelHubDatasetsQueryListQueryStarredFirstDefault = true;
+export const modelHubDatasetsQueryListQueryIncludeFacetsDefault = true;
 
 export const ModelHubDatasetsQueryListQueryParams = zod.object({
   page: zod
@@ -32228,6 +33797,12 @@ export const ModelHubDatasetsQueryListQueryParams = zod.object({
   starred_first: zod
     .boolean()
     .default(modelHubDatasetsQueryListQueryStarredFirstDefault),
+  include_facets: zod
+    .boolean()
+    .default(modelHubDatasetsQueryListQueryIncludeFacetsDefault)
+    .describe(
+      "False leaves out the filter values, which are read from every matching dataset; the list page asks for them only when it needs them.",
+    ),
 });
 
 export const modelHubDatasetsQueryListResponseResultTotalPagesMin = 0;
@@ -33922,7 +35497,46 @@ export const DatasetExperimentRunsListResponse = zod.object({
 });
 
 /**
- * Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version, runs server-side evaluation across dataset rows (never copying local preview scores), and finalizes the run so GET /model-hub/leaderboards/ ranks it.
+ * Read a promoted run and how many rows it has scored.
+ */
+export const DatasetPreviewPromoteProgressParams = zod.object({
+  dataset_id: zod.string(),
+});
+
+export const DatasetPreviewPromoteProgressQueryParams = zod.object({
+  run_id: zod.guid(),
+});
+
+export const DatasetPreviewPromoteProgressResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    run_id: zod.guid(),
+    ordinal: zod.number(),
+    label: zod.string().min(1),
+    name: zod.string().min(1),
+    status: zod.string().min(1),
+    dataset_id: zod.guid(),
+    dataset_version_id: zod.guid(),
+    evaluator_metric_id: zod.guid(),
+    evaluator_version_id: zod.guid(),
+    metric_key: zod.string(),
+    app_url: zod.string().min(1),
+    persisted_score: zod.number(),
+    progress: zod.object({
+      status: zod.string().min(1),
+      total_rows: zod.number(),
+      scored_rows: zod.number(),
+      failed_rows: zod.number(),
+      pending_rows: zod.number(),
+      percent_complete: zod.number(),
+      stalled: zod.boolean(),
+    }),
+  }),
+});
+
+/**
+ * Promote a local dataset preview evaluation into a persisted, leaderboard-rankable ExperimentRun on the dataset. Snapshots or reuses a DatasetVersion, pins the evaluator template version and queues a job that scores every dataset row (never copying local preview scores) and finalizes the run so GET /model-hub/leaderboards/ ranks it. The answer is the queued run; GET this path with run_id for its progress. Sending the run_id of a stalled run queues its job again.
  */
 export const DatasetPreviewPromoteExperimentRunParams = zod.object({
   dataset_id: zod.string(),
@@ -33983,6 +35597,7 @@ export const DatasetPreviewPromoteExperimentRunResponse = zod.object({
       failed_rows: zod.number(),
       pending_rows: zod.number(),
       percent_complete: zod.number(),
+      stalled: zod.boolean(),
     }),
   }),
 });
@@ -34746,6 +36361,7 @@ export const datasetResultsReadQueryPageSizeMax = 1000;
 
 export const datasetResultsReadQueryFullDefault = false;
 export const datasetResultsReadQueryIdsOnlyDefault = false;
+export const datasetResultsReadQueryReasonsDefault = false;
 
 export const DatasetResultsReadQueryParams = zod.object({
   runs: zod.string().min(1).max(datasetResultsReadQueryRunsMax),
@@ -34923,6 +36539,12 @@ export const DatasetResultsReadQueryParams = zod.object({
   example_id: zod.guid().optional(),
   full: zod.boolean().default(datasetResultsReadQueryFullDefault),
   ids_only: zod.boolean().default(datasetResultsReadQueryIdsOnlyDefault),
+  reasons: zod
+    .boolean()
+    .default(datasetResultsReadQueryReasonsDefault)
+    .describe(
+      "Add each score's evaluator text (explanation, at most 2000 characters) to the rows of this grid page. Off, a page leaves them out; full=true always has them whole.",
+    ),
   export: zod
     .enum(["csv"])
     .optional()
@@ -36502,6 +38124,7 @@ export const DatasetImportSourcesListResponse = zod.object({
                   .optional(),
               })
               .optional(),
+            window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
           }),
           target: zod.object({
             dataset_id: zod.guid().optional(),
@@ -36763,6 +38386,7 @@ export const DatasetImportSourcesCreateBody = zod.object({
             .optional(),
         })
         .optional(),
+      window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
     }),
     target: zod.object({
       dataset_id: zod.guid().optional(),
@@ -37015,6 +38639,7 @@ export const DatasetImportSourceUpdateResponse = zod.object({
               .optional(),
           })
           .optional(),
+        window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
       }),
       target: zod.object({
         dataset_id: zod.guid().optional(),
@@ -37487,7 +39112,7 @@ export const DatasetTaskReviewWriteResponse = zod.object({
 });
 
 /**
- * Score traces already sent to an Observe project as an experiment run on this dataset, without running anything again. Reads the ROOT spans of the project (same workspace; another workspace's project is 404), optionally inside a time window and attribute-equality filters, and matches each span to a row of the dataset version by match_key (a span attribute whose value is a row's example id or its stored external id; default example_id). Matched spans are recorded as the row's output (latency, token usage, trace and root span ids kept) in a new external-kind run and scored with the evaluators exactly as recorded external runs are scored. Unmatched spans are counted and the first 50 ids listed, never guessed; two spans for one row become trials 1..n ordered by start time. More than 5000 matching root spans is a 400. preview=true reads and matches only and creates nothing.
+ * Score traces already sent to an Observe project as an experiment run on this dataset, without running anything again. Reads the ROOT spans of the project (same workspace; another workspace's project is 404), optionally inside a time window and attribute-equality filters, and matches each span to a row of the dataset version by match_key (a span attribute whose value is a row's example id or its stored external id; default example_id). Matched spans are recorded as the row's output (latency, token usage, trace and root span ids kept) in a new external-kind run; each evaluator scores them in a run of its own, named in scoring with its run_id. An evaluator input named output, or mapped to an output or generated column, reads the trace's output; every other input reads the row. An evaluator that can't score stored outputs is listed in scoring with its error, also by a preview, and is never charged. Unmatched spans are counted and the first 50 ids listed, never guessed; two spans for one row become trials 1..n ordered by start time. More than 5000 matching root spans is a 400. preview=true reads and matches only and creates nothing.
  */
 export const DatasetTraceRunCreateParams = zod.object({
   dataset_id: zod.string(),
@@ -37605,7 +39230,11 @@ export const DatasetTraceRunCreateResponse = zod.object({
             metric_id: zod.guid(),
             evaluator_version_id: zod.guid(),
             template_id: zod.guid(),
-            version_number: zod.number(),
+            version_number: zod
+              .number()
+              .describe(
+                "Null for a built-in evaluator, which has no saved version.",
+              ),
             binding_config: zod
               .looseObject({})
               .describe("Any valid JSON value."),
@@ -39604,6 +41233,16 @@ export const ModelHubDevelopsProviderStatusListResponse = zod.object({
           .describe(
             "When the provider last rejected the saved key; null once it is accepted or replaced, or when no key is saved.",
           ),
+        gateway_connected: zod
+          .boolean()
+          .optional()
+          .describe(
+            "Whether a key for this provider is connected in AI Gateway. Runs use it when no key is saved here; has_key and id describe only the key saved here.",
+          ),
+        key_source: zod
+          .enum(["settings", "gateway", "both", "none"])
+          .optional()
+          .describe("Where a key for this provider is saved."),
       }),
     ),
   }),
@@ -40024,6 +41663,10 @@ export const ModelHubDevelopsAddStaticColumnCreateBody = zod.object({
   new_column_name: zod.string().min(1),
   column_type: zod.string().min(1),
   source: zod.string().optional(),
+  role: zod
+    .enum(["input", "expected", "metadata", "id", "none"])
+    .optional()
+    .describe('The role the column plays; "none" or null leaves it unmarked.'),
 });
 
 export const ModelHubDevelopsAddStaticColumnCreateResponse = zod.object({
@@ -40102,6 +41745,7 @@ export const ModelHubDevelopsAddUserEvalCreateBody = zod.object({
     .boolean()
     .default(modelHubDevelopsAddUserEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
 });
 
@@ -40246,6 +41890,133 @@ export const ModelHubDevelopsDeleteRowDeleteParams = zod.object({
   dataset_id: zod.string(),
 });
 
+export const modelHubDevelopsDeleteRowDeleteBodyRowIdsDefault = [];
+export const modelHubDevelopsDeleteRowDeleteBodySelectedAllRowsDefault = false;
+export const modelHubDevelopsDeleteRowDeleteBodySelectionFiltersDefault = [];
+export const modelHubDevelopsDeleteRowDeleteBodySelectionSearchDefault = {};
+export const modelHubDevelopsDeleteRowDeleteBodySelectionSortDefault = [];
+export const modelHubDevelopsDeleteRowDeleteBodySelectionExcludeRowIdsDefault =
+  [];
+export const modelHubDevelopsDeleteRowDeleteBodyConfirmedCountMin = 0;
+
+export const ModelHubDevelopsDeleteRowDeleteBody = zod.object({
+  row_ids: zod
+    .array(zod.guid())
+    .default(modelHubDevelopsDeleteRowDeleteBodyRowIdsDefault)
+    .describe(
+      "The rows to delete; with selected_all_rows, the rows to keep instead.",
+    ),
+  selected_all_rows: zod
+    .boolean()
+    .default(modelHubDevelopsDeleteRowDeleteBodySelectedAllRowsDefault)
+    .describe(
+      "Delete every row of the dataset but row_ids, whatever the table is filtered to. For a filtered table send selection.",
+    ),
+  selection: zod
+    .object({
+      filters: zod
+        .array(
+          zod.object({
+            column_id: zod
+              .string()
+              .describe(
+                "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+              ),
+            property_id: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional stable namespaced Property Registry identity.",
+              ),
+            display_name: zod
+              .string()
+              .optional()
+              .describe("Optional UI label for chips and saved views."),
+            source: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+              ),
+            output_type: zod
+              .string()
+              .optional()
+              .describe(
+                "Optional metric output type metadata used by eval and annotation filters.",
+              ),
+            filter_config: zod.object({
+              filter_type: zod
+                .string()
+                .describe(
+                  "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
+                ),
+              filter_op: zod
+                .string()
+                .describe(
+                  "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+                ),
+              filter_value: zod
+                .unknown()
+                .optional()
+                .describe(
+                  "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+                ),
+              col_type: zod
+                .string()
+                .optional()
+                .describe(
+                  "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+                ),
+              attribute_value_types: zod
+                .array(zod.enum(["string", "number", "boolean"]))
+                .optional()
+                .describe(
+                  "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+                ),
+            }),
+          }),
+        )
+        .default(modelHubDevelopsDeleteRowDeleteBodySelectionFiltersDefault),
+      search: zod
+        .record(zod.string(), zod.unknown())
+        .default(modelHubDevelopsDeleteRowDeleteBodySelectionSearchDefault),
+      sort: zod
+        .array(
+          zod.object({
+            column_id: zod.string(),
+            type: zod.enum(["ascending", "descending"]).optional(),
+          }),
+        )
+        .default(modelHubDevelopsDeleteRowDeleteBodySelectionSortDefault),
+      exclude_row_ids: zod
+        .array(zod.guid())
+        .default(
+          modelHubDevelopsDeleteRowDeleteBodySelectionExcludeRowIdsDefault,
+        ),
+    })
+    .optional()
+    .describe(
+      "Delete the rows the table shows under these filters, this search and this sort, minus exclude_row_ids. Not together with row_ids or selected_all_rows.",
+    ),
+  confirmed_count: zod
+    .number()
+    .min(modelHubDevelopsDeleteRowDeleteBodyConfirmedCountMin)
+    .optional()
+    .describe(
+      "The number of rows the person confirmed. A delete of clearly more or fewer rows answers 409 and deletes nothing. Required with selection.",
+    ),
+});
+
+export const modelHubDevelopsDeleteRowDeleteResponseDeletedRowsMin = 0;
+
+export const ModelHubDevelopsDeleteRowDeleteResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.string().min(1),
+  deleted_rows: zod
+    .number()
+    .min(modelHubDevelopsDeleteRowDeleteResponseDeletedRowsMin),
+});
+
 export const ModelHubDevelopsDeleteTemplateEvalDeleteParams = zod.object({
   dataset_id: zod.string(),
   eval_id: zod.string(),
@@ -40321,7 +42092,7 @@ export const ModelHubDevelopsEditAndRunUserEvalCreateBody = zod.object({
     .default(modelHubDevelopsEditAndRunUserEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
-  pinned_version_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
 });
 
 export const ModelHubDevelopsEditAndRunUserEvalCreateResponse = zod.object({
@@ -40359,6 +42130,9 @@ export const modelHubDevelopsEditDatasetBehaviorUpdateBodyColumnConfigDefault =
   {};
 export const modelHubDevelopsEditDatasetBehaviorUpdateBodyDatasetConfigDefault =
   {};
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyAttachAgentIdsMax = 200;
+
+export const modelHubDevelopsEditDatasetBehaviorUpdateBodyDetachAgentIdsMax = 200;
 
 export const ModelHubDevelopsEditDatasetBehaviorUpdateBody = zod.object({
   dataset_name: zod.string().optional(),
@@ -40384,6 +42158,22 @@ export const ModelHubDevelopsEditDatasetBehaviorUpdateBody = zod.object({
   dataset_config: zod
     .looseObject({})
     .default(modelHubDevelopsEditDatasetBehaviorUpdateBodyDatasetConfigDefault),
+  metadata: zod
+    .looseObject({})
+    .optional()
+    .describe(
+      "Metadata keys to set: text, a number or true/false. A key sent as null is removed; keys not sent stay as they are.",
+    ),
+  attach_agent_ids: zod
+    .array(zod.guid())
+    .max(modelHubDevelopsEditDatasetBehaviorUpdateBodyAttachAgentIdsMax)
+    .optional()
+    .describe("Agents of this workspace to attach. Others stay attached."),
+  detach_agent_ids: zod
+    .array(zod.guid())
+    .max(modelHubDevelopsEditDatasetBehaviorUpdateBodyDetachAgentIdsMax)
+    .optional()
+    .describe("Agents of this workspace to detach."),
 });
 
 export const ModelHubDevelopsEditDatasetBehaviorUpdateResponse = zod.object({
@@ -40524,6 +42314,29 @@ export const ModelHubDevelopsGetDatasetTableListResponse = zod.object({
           .describe("Whether this page is bound to the signed MVCC revision."),
         error_messages: zod.array(zod.string().min(1)).optional(),
         status: zod.looseObject({}).optional(),
+        counts: zod
+          .object({
+            failed_rows: zod
+              .number()
+              .describe("Shown rows with a stored failed result."),
+            failed_by_eval: zod.array(
+              zod.object({
+                column_id: zod.guid(),
+                name: zod.string(),
+                count: zod.number(),
+              }),
+            ),
+            status: zod
+              .record(zod.string(), zod.number())
+              .describe("Rows per row status, archived rows included."),
+            tags: zod
+              .record(zod.string(), zod.number())
+              .describe("Shown rows per tag."),
+          })
+          .optional()
+          .describe(
+            "On the first page of an unfiltered read only, and never on a read with an API key.",
+          ),
       })
       .optional(),
     column_config: zod.array(
@@ -40549,12 +42362,80 @@ export const ModelHubDevelopsGetDatasetTableListResponse = zod.object({
           ),
         metadata: zod.looseObject({}),
         choices_map: zod.looseObject({}),
+        role: zod
+          .union([
+            zod
+              .enum(["input", "expected", "metadata", "id"])
+              .describe(
+                "The role a data column was marked with; null when it has none.",
+              ),
+            zod.null(),
+          ])
+          .optional(),
       }),
     ),
     table: zod
       .array(
         zod.object({
           row_id: zod.guid(),
+          order: zod.number().optional(),
+          row_meta: zod
+            .object({
+              production: zod
+                .record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                )
+                .optional()
+                .describe(
+                  "Imported failure context; not trusted source provenance.",
+                ),
+              source: zod
+                .object({
+                  type: zod.enum([
+                    "trace",
+                    "span",
+                    "session",
+                    "file",
+                    "huggingface",
+                    "generated",
+                    "copied",
+                  ]),
+                  label: zod.string().min(1),
+                  project_id: zod.guid().optional(),
+                  trace_id: zod.string().min(1).optional(),
+                  span_id: zod.string().min(1).optional(),
+                  session_id: zod.string().min(1).optional(),
+                  file_name: zod.string().min(1).optional(),
+                  expired: zod.boolean().optional(),
+                })
+                .optional(),
+              metadata: zod
+                .record(
+                  zod.string(),
+                  zod.looseObject({}).describe("Any valid JSON value."),
+                )
+                .optional()
+                .describe(
+                  "User metadata, including tags; never trusted provenance.",
+                ),
+              status: zod
+                .enum(["draft", "needs_review", "approved", "archived"])
+                .optional(),
+              status_reason: zod.string().optional(),
+              split_ids: zod.array(zod.guid()).optional(),
+              created_at: zod.iso.datetime({ offset: true }).optional(),
+              updated_at: zod.iso
+                .datetime({ offset: true })
+                .optional()
+                .describe(
+                  "When the row, or one of its data cells, was last changed.",
+                ),
+            })
+            .optional()
+            .describe(
+              "Not part of an exact snapshot page or of a read with an API key.",
+            ),
         }),
       )
       .optional(),
@@ -41006,6 +42887,7 @@ export const ModelHubDevelopsGetExperimentDatasetTableListQueryParams =
       .default(
         modelHubDevelopsGetExperimentDatasetTableListQueryCurrentPageIndexDefault,
       ),
+    page: zod.number().min(1).optional(),
   });
 
 export const modelHubDevelopsGetExperimentDatasetTableListResponseResultColumnConfigItemEvalTagDefault =
@@ -41065,6 +42947,29 @@ export const ModelHubDevelopsGetExperimentDatasetTableListResponse = zod.object(
             ),
           error_messages: zod.array(zod.string().min(1)).optional(),
           status: zod.looseObject({}).optional(),
+          counts: zod
+            .object({
+              failed_rows: zod
+                .number()
+                .describe("Shown rows with a stored failed result."),
+              failed_by_eval: zod.array(
+                zod.object({
+                  column_id: zod.guid(),
+                  name: zod.string(),
+                  count: zod.number(),
+                }),
+              ),
+              status: zod
+                .record(zod.string(), zod.number())
+                .describe("Rows per row status, archived rows included."),
+              tags: zod
+                .record(zod.string(), zod.number())
+                .describe("Shown rows per tag."),
+            })
+            .optional()
+            .describe(
+              "On the first page of an unfiltered read only, and never on a read with an API key.",
+            ),
         })
         .optional(),
       column_config: zod.array(
@@ -41090,12 +42995,80 @@ export const ModelHubDevelopsGetExperimentDatasetTableListResponse = zod.object(
             ),
           metadata: zod.looseObject({}),
           choices_map: zod.looseObject({}),
+          role: zod
+            .union([
+              zod
+                .enum(["input", "expected", "metadata", "id"])
+                .describe(
+                  "The role a data column was marked with; null when it has none.",
+                ),
+              zod.null(),
+            ])
+            .optional(),
         }),
       ),
       table: zod
         .array(
           zod.object({
             row_id: zod.guid(),
+            order: zod.number().optional(),
+            row_meta: zod
+              .object({
+                production: zod
+                  .record(
+                    zod.string(),
+                    zod.looseObject({}).describe("Any valid JSON value."),
+                  )
+                  .optional()
+                  .describe(
+                    "Imported failure context; not trusted source provenance.",
+                  ),
+                source: zod
+                  .object({
+                    type: zod.enum([
+                      "trace",
+                      "span",
+                      "session",
+                      "file",
+                      "huggingface",
+                      "generated",
+                      "copied",
+                    ]),
+                    label: zod.string().min(1),
+                    project_id: zod.guid().optional(),
+                    trace_id: zod.string().min(1).optional(),
+                    span_id: zod.string().min(1).optional(),
+                    session_id: zod.string().min(1).optional(),
+                    file_name: zod.string().min(1).optional(),
+                    expired: zod.boolean().optional(),
+                  })
+                  .optional(),
+                metadata: zod
+                  .record(
+                    zod.string(),
+                    zod.looseObject({}).describe("Any valid JSON value."),
+                  )
+                  .optional()
+                  .describe(
+                    "User metadata, including tags; never trusted provenance.",
+                  ),
+                status: zod
+                  .enum(["draft", "needs_review", "approved", "archived"])
+                  .optional(),
+                status_reason: zod.string().optional(),
+                split_ids: zod.array(zod.guid()).optional(),
+                created_at: zod.iso.datetime({ offset: true }).optional(),
+                updated_at: zod.iso
+                  .datetime({ offset: true })
+                  .optional()
+                  .describe(
+                    "When the row, or one of its data cells, was last changed.",
+                  ),
+              })
+              .optional()
+              .describe(
+                "Not part of an exact snapshot page or of a read with an API key.",
+              ),
           }),
         )
         .optional(),
@@ -42711,6 +44684,8 @@ export const ModelHubEvalTemplatesAgreementListQueryParams = zod.object({
     .min(1)
     .max(modelHubEvalTemplatesAgreementListQuerySeedMax)
     .optional(),
+  split: zod.enum(["train", "validation", "test"]).optional(),
+  leave_out_leaked: zod.boolean().optional(),
 });
 
 export const ModelHubEvalTemplatesAgreementListResponse = zod.object({
@@ -42759,8 +44734,13 @@ export const ModelHubEvalTemplatesAgreementListResponse = zod.object({
             row_id: zod.guid(),
             human: zod.looseObject({}),
             judge: zod.looseObject({}),
+            judge_reason: zod.string().optional(),
+            human_note: zod.string().optional(),
           }),
         ),
+        judge_model: zod.string().min(1).optional(),
+        editable: zod.boolean().optional(),
+        instructions_current: zod.boolean().optional(),
         labelled_rows: zod.array(zod.string().min(1)).optional(),
         compare: zod.record(zod.string(), zod.string()).optional(),
       })
@@ -42787,6 +44767,66 @@ export const ModelHubEvalTemplatesAgreementListResponse = zod.object({
     run_id: zod.string().min(1).optional(),
     n: zod.number().optional(),
     bins: zod.array(zod.record(zod.string(), zod.string())).optional(),
+  }),
+});
+
+/**
+ * Score a label source's rows with another judge model. The scores are stored as an evaluation on the same dataset, with the usual credit check and charge. The comparison is then read with compare_judge_model.
+ */
+export const EvalAgreementScoreJudgeParams = zod.object({
+  template_id: zod.string(),
+});
+
+export const evalAgreementScoreJudgeBodySourceMax = 100;
+
+export const evalAgreementScoreJudgeBodyCompareJudgeModelMax = 200;
+
+export const evalAgreementScoreJudgeBodyRescoreDefault = false;
+export const evalAgreementScoreJudgeBodyTrainShareMin = 0;
+export const evalAgreementScoreJudgeBodyTrainShareMax = 100;
+
+export const evalAgreementScoreJudgeBodyValidationShareMin = 0;
+export const evalAgreementScoreJudgeBodyValidationShareMax = 100;
+
+export const evalAgreementScoreJudgeBodyTestShareMin = 0;
+export const evalAgreementScoreJudgeBodyTestShareMax = 100;
+
+export const evalAgreementScoreJudgeBodySeedMax = 100;
+
+export const EvalAgreementScoreJudgeBody = zod.object({
+  source: zod.string().min(1).max(evalAgreementScoreJudgeBodySourceMax),
+  compare_judge_model: zod
+    .string()
+    .min(1)
+    .max(evalAgreementScoreJudgeBodyCompareJudgeModelMax),
+  rescore: zod.boolean().default(evalAgreementScoreJudgeBodyRescoreDefault),
+  split: zod.enum(["train", "validation", "test"]).optional(),
+  train_share: zod
+    .number()
+    .min(evalAgreementScoreJudgeBodyTrainShareMin)
+    .max(evalAgreementScoreJudgeBodyTrainShareMax)
+    .optional(),
+  validation_share: zod
+    .number()
+    .min(evalAgreementScoreJudgeBodyValidationShareMin)
+    .max(evalAgreementScoreJudgeBodyValidationShareMax)
+    .optional(),
+  test_share: zod
+    .number()
+    .min(evalAgreementScoreJudgeBodyTestShareMin)
+    .max(evalAgreementScoreJudgeBodyTestShareMax)
+    .optional(),
+  seed: zod.string().min(1).max(evalAgreementScoreJudgeBodySeedMax).optional(),
+  leave_out_leaked: zod.boolean().optional(),
+});
+
+export const EvalAgreementScoreJudgeResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    binding_id: zod.guid(),
+    evaluation_name: zod.string().min(1),
+    judge_model: zod.string().min(1),
+    queued: zod.number(),
   }),
 });
 
@@ -44351,8 +46391,8 @@ Counts and lists only successful runs from the usage ledger
 playground, composites, datasets and experiments. Errored and skipped runs
 are not usage but stay in the eval logs (task logs, template eval logs);
 an in-flight run counts once it succeeds. ``error_count`` is therefore 0
-and ``pass_rate`` 100 whenever there are runs; both remain for
-compatibility.
+for compatibility. ``pass_rate`` is calculated from the pass/fail verdicts
+in the successful runs in the selected period.
  * @summary GET /model-hub/eval-templates/<id>/usage/
  */
 export const ModelHubEvalTemplatesUsageListParams = zod.object({
@@ -44892,7 +46932,7 @@ export const ModelHubExperimentDetailListResponse = zod.object({
 });
 
 /**
- * Create or replay a pinned external-task run. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
+ * Create or replay a pinned external-task run. Name the dataset version to pin, or only the dataset: the run is then pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them, and expected_items may name rows by row id. A replay keeps the version its first request got. Both first creation and identical UUID replay return 200; no task is executed. The response carries the run's ordinal and label (#N per dataset) and app_url (a link to this run in the app: the dataset's Experiments tab, from the deployment's frontend URL, whose run= parameter opens the run's panel with its traces, joined by run id; null when no frontend URL is set). Tenant, workspace and actor come from authentication. Creation body is limited to 10485760 bytes; JSON config/metadata fields to 262144 bytes. Configuration and code revision metadata are caller-supplied provenance, not executable-code attestation.
  */
 export const externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberDefault = 1;
 export const externalExperimentRunsCreateBodyExpectedItemsItemTrialNumberMax = 2147483647;
@@ -44907,7 +46947,18 @@ export const externalExperimentRunsCreateBodyMetadataDefault = {};
 
 export const ExternalExperimentRunsCreateBody = zod.object({
   run_id: zod.guid(),
-  dataset_version_id: zod.guid(),
+  dataset_version_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "The dataset version the run is pinned to. Leave it out and send dataset_id to run on the dataset's rows as they are now.",
+    ),
+  dataset_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Required without dataset_version_id: the run is pinned to the latest version when it holds the dataset's current rows, else to a new snapshot of all of them. expected_items may then name rows by row id.",
+    ),
   expected_items: zod
     .array(
       zod.object({
@@ -44989,7 +47040,11 @@ export const ExternalExperimentRunsCreateResponse = zod.object({
         metric_id: zod.guid(),
         evaluator_version_id: zod.guid(),
         template_id: zod.guid(),
-        version_number: zod.number(),
+        version_number: zod
+          .number()
+          .describe(
+            "Null for a built-in evaluator, which has no saved version.",
+          ),
         binding_config: zod.looseObject({}).describe("Any valid JSON value."),
         binding_model: zod.string(),
         prompt_messages: zod.looseObject({}).describe("Any valid JSON value."),
@@ -45644,7 +47699,11 @@ export const ExperimentRunReadResponse = zod.object({
         metric_id: zod.guid(),
         evaluator_version_id: zod.guid(),
         template_id: zod.guid(),
-        version_number: zod.number(),
+        version_number: zod
+          .number()
+          .describe(
+            "Null for a built-in evaluator, which has no saved version.",
+          ),
         binding_config: zod.looseObject({}).describe("Any valid JSON value."),
         binding_model: zod.string(),
         prompt_messages: zod.looseObject({}).describe("Any valid JSON value."),
@@ -45675,8 +47734,15 @@ export const ExperimentRunReadResponse = zod.object({
     }),
     summary: zod.object({
       passed: zod.number(),
+      completed: zod.number(),
       total: zod.number(),
       pass_rate: zod.number(),
+      completion_rate: zod.number(),
+      scored: zod
+        .boolean()
+        .describe(
+          "False when no counted result has a pass/fail score: passed then counts every completed result.",
+        ),
       median_latency_ms: zod.number(),
     }),
   }),
@@ -45764,7 +47830,11 @@ export const ExternalExperimentRunEvaluateResponse = zod.object({
         metric_id: zod.guid(),
         evaluator_version_id: zod.guid(),
         template_id: zod.guid(),
-        version_number: zod.number(),
+        version_number: zod
+          .number()
+          .describe(
+            "Null for a built-in evaluator, which has no saved version.",
+          ),
         binding_config: zod.looseObject({}).describe("Any valid JSON value."),
         binding_model: zod.string(),
         prompt_messages: zod.looseObject({}).describe("Any valid JSON value."),
@@ -45786,7 +47856,7 @@ export const ExternalExperimentRunEvaluateResponse = zod.object({
 });
 
 /**
- * List recorded items of one visible run in plan order (example_id, then trial_number), with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
+ * List recorded items of one visible run in the dataset's row order, then by trial_number, with the receipt key, trace and root span ids, latency, cost, token usage, score evidence, output and error. status filters by a comma-separated set of item statuses. limit is 1-500 (default 100). output and error larger than max_value_bytes (default 4096, at most 262144; limit * max_value_bytes at most 4194304) are returned as a UTF-8-safe prefix of their canonical JSON with *_truncated true and the full size in *_bytes. Planned identities with no item are not listed; the run header counts them as not_started. Performs no writes.
  */
 export const ExperimentRunItemsListParams = zod.object({
   run_id: zod.string(),
@@ -46067,7 +48137,11 @@ export const ExternalExperimentRunResultsIngestResponse = zod.object({
           metric_id: zod.guid(),
           evaluator_version_id: zod.guid(),
           template_id: zod.guid(),
-          version_number: zod.number(),
+          version_number: zod
+            .number()
+            .describe(
+              "Null for a built-in evaluator, which has no saved version.",
+            ),
           binding_config: zod.looseObject({}).describe("Any valid JSON value."),
           binding_model: zod.string(),
           prompt_messages: zod
@@ -46145,7 +48219,7 @@ export const ExternalExperimentRunResultsIngestResponse = zod.object({
 });
 
 /**
- * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (plan order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces. A run in another organization or workspace is 404. Performs no writes.
+ * List the traces of one experiment run visible in the caller's organization and workspace, joined by run id: a page of the run's items that recorded a trace (dataset row order), each read from the span store in the caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-100 (default 50). A trace that names another run or none, or that the span store does not hold, is in not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists those of the project it was made from, whatever run they name. A run in another organization or workspace is 404. Performs no writes.
  */
 export const ExperimentRunTracesListParams = zod.object({
   run_id: zod.string(),
@@ -46182,6 +48256,13 @@ export const ExperimentRunTracesListResponse = zod.object({
         example_id: zod.guid(),
         trial_number: zod.number(),
         item_status: zod.string().min(1),
+        latency_ms: zod
+          .number()
+          .describe(
+            "What the run's item recorded; null when it recorded none. So are tokens and cost_usd.",
+          ),
+        tokens: zod.number(),
+        cost_usd: zod.number(),
         trace_run_id: zod
           .string()
           .min(1)
@@ -46203,6 +48284,13 @@ export const ExperimentRunTracesListResponse = zod.object({
         example_id: zod.guid(),
         trial_number: zod.number(),
         item_status: zod.string().min(1),
+        latency_ms: zod
+          .number()
+          .describe(
+            "What the run's item recorded; null when it recorded none. So are tokens and cost_usd.",
+          ),
+        tokens: zod.number(),
+        cost_usd: zod.number(),
         trace_run_id: zod
           .string()
           .min(1)
@@ -46477,6 +48565,8 @@ export const modelHubExperimentsV2CreateBodyLimitsMaxCostUsdMax = 100000;
 export const modelHubExperimentsV2CreateBodyLimitsTimeoutSMax = 43200;
 
 export const modelHubExperimentsV2CreateBodyTrialsMax = 10;
+
+export const modelHubExperimentsV2CreateBodyTrialReducerNMax = 10;
 
 export const modelHubExperimentsV2CreateBodyMaxConcurrencyMax = 50;
 
@@ -47050,6 +49140,28 @@ export const ModelHubExperimentsV2CreateBody = zod.object({
     .describe(
       "Number of attempts to run per row (1 to 10). Omitted, each row runs once.",
     ),
+  trial_reducer: zod
+    .object({
+      kind: zod.enum([
+        "mean",
+        "median",
+        "mode",
+        "max",
+        "pass_at_k",
+        "pass_hat_k",
+        "at_least",
+      ]),
+      n: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CreateBodyTrialReducerNMax)
+        .optional()
+        .describe("With at_least: how many of the row's trials must pass."),
+    })
+    .optional()
+    .describe(
+      "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+    ),
   max_concurrency: zod
     .number()
     .min(1)
@@ -47073,6 +49185,28 @@ export const ModelHubExperimentsV2CreateResponse = zod.object({
     experiment_type: zod.string().optional(),
     workflow_id: zod.string().optional(),
     message: zod.string().min(1),
+    carry_over: zod
+      .object({
+        carried: zod.number(),
+        to_run: zod.number(),
+        variants: zod.array(
+          zod.object({
+            variant_id: zod.guid(),
+            order: zod
+              .number()
+              .describe(
+                "The variant's place in the request's prompt_config, from 0.",
+              ),
+            carried: zod.number(),
+            to_run: zod.number(),
+            reason: zod.string().min(1),
+          }),
+        ),
+      })
+      .optional()
+      .describe(
+        "Only when carry_over_from_experiment_id was sent: how many results each variant kept and how many rows it runs.",
+      ),
   }),
 });
 
@@ -47201,6 +49335,8 @@ export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsMaxCostUsdMax 
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyLimitsTimeoutSMax = 43200;
 
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyTrialsMax = 10;
+
+export const modelHubExperimentsV2CarryOverPreviewCreateBodyTrialReducerNMax = 10;
 
 export const modelHubExperimentsV2CarryOverPreviewCreateBodyMaxConcurrencyMax = 50;
 
@@ -47784,6 +49920,28 @@ export const ModelHubExperimentsV2CarryOverPreviewCreateBody = zod.object({
     .min(1)
     .max(modelHubExperimentsV2CarryOverPreviewCreateBodyTrialsMax)
     .optional(),
+  trial_reducer: zod
+    .object({
+      kind: zod.enum([
+        "mean",
+        "median",
+        "mode",
+        "max",
+        "pass_at_k",
+        "pass_hat_k",
+        "at_least",
+      ]),
+      n: zod
+        .number()
+        .min(1)
+        .max(modelHubExperimentsV2CarryOverPreviewCreateBodyTrialReducerNMax)
+        .optional()
+        .describe("With at_least: how many of the row's trials must pass."),
+    })
+    .optional()
+    .describe(
+      "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+    ),
   max_concurrency: zod
     .number()
     .min(1)
@@ -47794,18 +49952,27 @@ export const ModelHubExperimentsV2CarryOverPreviewCreateBody = zod.object({
 export const ModelHubExperimentsV2CarryOverPreviewCreateResponse = zod.object({
   status: zod.boolean(),
   result: zod.object({
-    carry_over: zod.object({
-      carried: zod.number(),
-      to_run: zod.number(),
-      variants: zod.array(
-        zod.object({
-          variant_id: zod.guid(),
-          carried: zod.number(),
-          to_run: zod.number(),
-          reason: zod.string().min(1),
-        }),
+    carry_over: zod
+      .object({
+        carried: zod.number(),
+        to_run: zod.number(),
+        variants: zod.array(
+          zod.object({
+            variant_id: zod.guid(),
+            order: zod
+              .number()
+              .describe(
+                "The variant's place in the request's prompt_config, from 0.",
+              ),
+            carried: zod.number(),
+            to_run: zod.number(),
+            reason: zod.string().min(1),
+          }),
+        ),
+      })
+      .describe(
+        "Only when carry_over_from_experiment_id was sent: how many results each variant kept and how many rows it runs.",
       ),
-    }),
   }),
 });
 
@@ -47886,7 +50053,7 @@ export const ModelHubExperimentsV2ListListResponse = zod.object({
         .boolean()
         .optional()
         .describe(
-          "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+          "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
         ),
     }),
   ),
@@ -48029,6 +50196,8 @@ export const modelHubExperimentsV2ReadResponseResultLimitsMaxCostUsdMax = 100000
 
 export const modelHubExperimentsV2ReadResponseResultLimitsTimeoutSMax = 43200;
 
+export const modelHubExperimentsV2ReadResponseResultTrialReducerNMax = 10;
+
 export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemNameMax = 2000;
 
 export const modelHubExperimentsV2ReadResponseResultHttpConfigsItemHttpUrlMax = 4096;
@@ -48169,6 +50338,28 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
         "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
       ),
     trials: zod.number().optional(),
+    trial_reducer: zod
+      .object({
+        kind: zod.enum([
+          "mean",
+          "median",
+          "mode",
+          "max",
+          "pass_at_k",
+          "pass_hat_k",
+          "at_least",
+        ]),
+        n: zod
+          .number()
+          .min(1)
+          .max(modelHubExperimentsV2ReadResponseResultTrialReducerNMax)
+          .optional()
+          .describe("With at_least: how many of the row's trials must pass."),
+      })
+      .optional()
+      .describe(
+        "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+      ),
     max_concurrency: zod.number().optional(),
     prompt_configs: zod.string().optional(),
     inline_prompt_configs: zod
@@ -48399,7 +50590,7 @@ export const ModelHubExperimentsV2ReadResponse = zod.object({
       .boolean()
       .optional()
       .describe(
-        "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+        "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
       ),
   }),
 });
@@ -49108,6 +51299,8 @@ export const modelHubExperimentsV2UpdateResponseResultLimitsMaxCostUsdMax = 1000
 
 export const modelHubExperimentsV2UpdateResponseResultLimitsTimeoutSMax = 43200;
 
+export const modelHubExperimentsV2UpdateResponseResultTrialReducerNMax = 10;
+
 export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemNameMax = 2000;
 
 export const modelHubExperimentsV2UpdateResponseResultHttpConfigsItemHttpUrlMax = 4096;
@@ -49262,6 +51455,28 @@ export const ModelHubExperimentsV2UpdateResponse = zod.object({
           "Per-row limits. tokens caps each model call's reply to the tokens the row has left; messages counts the messages sent on each model call plus its reply, summed over the row; cost_usd caps each reply to the price figure the row has left, from the model's per-token price. A call that would go over a limit is not sent, and a row whose reported usage goes over one stops with an error naming it. Token and price limits need a model with a known per-token price (cost_usd) and a provider that reports usage. timeout_s is checked before and after each model call, not during one. Experiment run settings are on by default. When a server turns them off, a create request that sends this field is refused (HTTP 400) and experiment detail responses leave it out.",
         ),
       trials: zod.number().optional(),
+      trial_reducer: zod
+        .object({
+          kind: zod.enum([
+            "mean",
+            "median",
+            "mode",
+            "max",
+            "pass_at_k",
+            "pass_hat_k",
+            "at_least",
+          ]),
+          n: zod
+            .number()
+            .min(1)
+            .max(modelHubExperimentsV2UpdateResponseResultTrialReducerNMax)
+            .optional()
+            .describe("With at_least: how many of the row's trials must pass."),
+        })
+        .optional()
+        .describe(
+          "How a row's trials become the row's one value in the results table and the leaderboard. It needs trials of 2 or more. Omitted, a row is the mean of its trials.",
+        ),
       max_concurrency: zod.number().optional(),
       prompt_configs: zod.string().optional(),
       inline_prompt_configs: zod
@@ -49494,7 +51709,7 @@ export const ModelHubExperimentsV2UpdateResponse = zod.object({
         .boolean()
         .optional()
         .describe(
-          "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. On the detail it is null in a create, update or append response when it could not be read.",
+          "True when the runs view can show the whole experiment: it has a NativeExperimentSnapshot and every live variant has at least one counted run, including coverage of each HTTP source's current admission. False otherwise: the experiment opens in the original results view, where all of its variants show (it reads their rows and stats). This includes experiments created before runs were recorded, and experiments with a variant that has no counted run: one that calls an HTTP endpoint, one run with an unversioned prompt, or one added by a classic rerun or append. It is also false while the newest results are not in a run: after an evaluation that is composite or gives labels without scores, or a rerun beside one, until a whole rerun without it has finished. On the detail it is null in a create, update or append response when it could not be read.",
         ),
       preview: zod.boolean().optional(),
       new_row_ids: zod
@@ -50346,6 +52561,7 @@ export const ModelHubExperimentsV2RowsListQueryParams = zod.object({
     .number()
     .min(modelHubExperimentsV2RowsListQueryCurrentPageIndexMin)
     .default(modelHubExperimentsV2RowsListQueryCurrentPageIndexDefault),
+  page: zod.number().min(1).optional(),
   column_config_only: zod
     .boolean()
     .default(modelHubExperimentsV2RowsListQueryColumnConfigOnlyDefault),
@@ -50430,6 +52646,7 @@ export const ModelHubExperimentsV2RowsReadQueryParams = zod.object({
     .number()
     .min(modelHubExperimentsV2RowsReadQueryCurrentPageIndexMin)
     .default(modelHubExperimentsV2RowsReadQueryCurrentPageIndexDefault),
+  page: zod.number().min(1).optional(),
   column_config_only: zod
     .boolean()
     .default(modelHubExperimentsV2RowsReadQueryColumnConfigOnlyDefault),
@@ -51017,6 +53234,7 @@ export const ModelHubExperimentsReadQueryParams = zod.object({
     .number()
     .min(modelHubExperimentsReadQueryCurrentPageIndexMin)
     .default(modelHubExperimentsReadQueryCurrentPageIndexDefault),
+  page: zod.number().min(1).optional(),
   column_config_only: zod
     .boolean()
     .default(modelHubExperimentsReadQueryColumnConfigOnlyDefault),
@@ -51108,6 +53326,7 @@ export const ModelHubExperimentsAddEvalCreateBody = zod.object({
     .boolean()
     .default(modelHubExperimentsAddEvalCreateBodySaveAsTemplateDefault),
   experiment_id: zod.guid().optional(),
+  pinned_version_id: zod.string().optional(),
   composite_weight_overrides: zod.looseObject({}).optional(),
 });
 
@@ -53196,6 +55415,7 @@ export const LeaderboardsUpdateParams = zod.object({
 
 export const leaderboardsUpdateBodyNameMax = 200;
 
+export const leaderboardsUpdateBodyDatasetIdsMin = 0;
 export const leaderboardsUpdateBodyDatasetIdsMax = 20;
 
 export const leaderboardsUpdateBodyColumnsItemKeyMax = 256;
@@ -53211,7 +55431,7 @@ export const LeaderboardsUpdateBody = zod.object({
   name: zod.string().min(1).max(leaderboardsUpdateBodyNameMax),
   dataset_ids: zod
     .array(zod.guid())
-    .min(1)
+    .min(leaderboardsUpdateBodyDatasetIdsMin)
     .max(leaderboardsUpdateBodyDatasetIdsMax),
   columns: zod.array(
     zod.object({
@@ -53359,6 +55579,34 @@ export const LeaderboardsUpdateResponse = zod.object({
 
 export const LeaderboardsDeleteParams = zod.object({
   leaderboard_id: zod.string(),
+});
+
+export const leaderboardsDeleteQuerySnapshotRegExp = new RegExp(
+  "^[a-f0-9]{64}$",
+);
+export const leaderboardsDeleteQueryLimitDefault = 100;
+export const leaderboardsDeleteQueryLimitMax = 500;
+
+export const leaderboardsDeleteQueryOffsetDefault = 0;
+export const leaderboardsDeleteQueryOffsetMin = 0;
+export const leaderboardsDeleteQueryOffsetMax = 1000000;
+
+export const LeaderboardsDeleteQueryParams = zod.object({
+  snapshot: zod
+    .string()
+    .min(1)
+    .regex(leaderboardsDeleteQuerySnapshotRegExp)
+    .optional(),
+  limit: zod
+    .number()
+    .min(1)
+    .max(leaderboardsDeleteQueryLimitMax)
+    .default(leaderboardsDeleteQueryLimitDefault),
+  offset: zod
+    .number()
+    .min(leaderboardsDeleteQueryOffsetMin)
+    .max(leaderboardsDeleteQueryOffsetMax)
+    .default(leaderboardsDeleteQueryOffsetDefault),
 });
 
 export const LeaderboardsDeleteResponse = zod.object({
@@ -58080,8 +60328,13 @@ export const modelHubR3SavedViewsListQueryPageSizeDefault = 100;
 export const modelHubR3SavedViewsListQueryPageSizeMax = 100;
 
 export const ModelHubR3SavedViewsListQueryParams = zod.object({
-  surface: zod.enum(["grid"]),
-  scope: zod.guid(),
+  surface: zod.enum(["grid", "rowLayout", "datasetList"]),
+  scope: zod
+    .guid()
+    .optional()
+    .describe(
+      "The dataset. Left out for datasetList, whose views are the workspace's.",
+    ),
   page_size: zod
     .number()
     .min(1)
@@ -58103,7 +60356,7 @@ export const ModelHubR3SavedViewsListResponse = zod.object({
         shared: zod.boolean(),
         mine: zod.boolean(),
         can_delete: zod.boolean(),
-        created_by: zod.string().min(1),
+        created_by: zod.string(),
         created_at: zod.iso.datetime({ offset: true }),
       }),
     ),
@@ -58118,8 +60371,13 @@ export const modelHubR3SavedViewsCreateBodyNameMax = 120;
 export const modelHubR3SavedViewsCreateBodySharedDefault = false;
 
 export const ModelHubR3SavedViewsCreateBody = zod.object({
-  surface: zod.enum(["grid"]),
-  scope: zod.guid(),
+  surface: zod.enum(["grid", "rowLayout", "datasetList"]),
+  scope: zod
+    .guid()
+    .optional()
+    .describe(
+      "The dataset. Left out for datasetList, whose views are the workspace's.",
+    ),
   restore_id: zod.guid().optional(),
   name: zod
     .string()
@@ -58141,7 +60399,36 @@ export const ModelHubR3SavedViewsCreateResponse = zod.object({
     shared: zod.boolean(),
     mine: zod.boolean(),
     can_delete: zod.boolean(),
-    created_by: zod.string().min(1),
+    created_by: zod.string(),
+    created_at: zod.iso.datetime({ offset: true }),
+  }),
+});
+
+export const ModelHubR3SavedViewsUpdateParams = zod.object({
+  view_id: zod.string(),
+});
+
+export const modelHubR3SavedViewsUpdateBodyNameMax = 120;
+
+export const ModelHubR3SavedViewsUpdateBody = zod.object({
+  surface: zod.enum(["grid", "rowLayout"]),
+  name: zod.string().min(1).max(modelHubR3SavedViewsUpdateBodyNameMax),
+  state: zod.looseObject({}),
+  shared: zod.boolean(),
+});
+
+export const ModelHubR3SavedViewsUpdateResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    id: zod.guid(),
+    surface: zod.string().min(1),
+    scope: zod.guid(),
+    name: zod.string().min(1),
+    state: zod.looseObject({}),
+    shared: zod.boolean(),
+    mine: zod.boolean(),
+    can_delete: zod.boolean(),
+    created_by: zod.string(),
     created_at: zod.iso.datetime({ offset: true }),
   }),
 });
@@ -58507,9 +60794,7 @@ export const modelHubR4McpCallCreateBodyServerHeadersItemSecretRefMax = 255;
 export const modelHubR4McpCallCreateBodyToolMax = 256;
 
 export const modelHubR4McpCallCreateBodyArgumentsDefault = {};
-export const modelHubR4McpCallCreateBodySideEffectsDefault = `stubs`;
-export const modelHubR4McpCallCreateBodySideEffectsMax = 32;
-
+export const modelHubR4McpCallCreateBodySideEffectsDefault = `real`;
 export const modelHubR4McpCallCreateBodyRowIdMax = 128;
 
 export const ModelHubR4McpCallCreateBody = zod.object({
@@ -58565,12 +60850,12 @@ export const ModelHubR4McpCallCreateBody = zod.object({
   }),
   tool: zod.string().min(1).max(modelHubR4McpCallCreateBodyToolMax),
   arguments: zod
-    .record(zod.string(), zod.string())
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
     .default(modelHubR4McpCallCreateBodyArgumentsDefault),
   side_effects: zod
-    .string()
-    .max(modelHubR4McpCallCreateBodySideEffectsMax)
-    .default(modelHubR4McpCallCreateBodySideEffectsDefault),
+    .enum(["real", "stubs", "dry_run"])
+    .default(modelHubR4McpCallCreateBodySideEffectsDefault)
+    .describe("Only real is accepted: the tool is called on your server."),
   dataset_id: zod.guid().optional(),
   row_id: zod.string().max(modelHubR4McpCallCreateBodyRowIdMax).optional(),
 });
@@ -59718,9 +62003,16 @@ DELETE /model-hub/scores/<id>/
 
 export const modelHubScoresListQueryLimitMax = 1000;
 
+export const modelHubScoresListQueryPageSizeMax = 1000;
+
 export const ModelHubScoresListQueryParams = zod.object({
   page: zod.number().min(1).optional(),
   limit: zod.number().min(1).max(modelHubScoresListQueryLimitMax).optional(),
+  page_size: zod
+    .number()
+    .min(1)
+    .max(modelHubScoresListQueryPageSizeMax)
+    .optional(),
   source_type: zod
     .enum([
       "dataset_row",
@@ -59930,6 +62222,9 @@ export const ModelHubScoresBulkCreateResponse = zod.object({
       }),
     ),
     errors: zod.array(zod.string().min(1)),
+    failed_labels: zod.array(zod.string().min(1)),
+    failed_reasons: zod.record(zod.string(), zod.string().min(1)),
+    success_labels: zod.array(zod.string().min(1)),
   }),
 });
 
@@ -85335,6 +87630,12 @@ export const OmegaHubV1ReviewPublishersUnsuspendCreateBody = zod.object({
     .describe(
       "Bring back the entries that this suspension removed, as they were",
     ),
+  shownEntries: zod
+    .array(zod.string())
+    .optional()
+    .describe(
+      "The removedBySuspension of the page that was decided on. Refused with 409 when it has changed",
+    ),
 });
 
 export const OmegaHubV1ReviewPublishersUnverifyCreateParams = zod.object({
@@ -86631,6 +88932,7 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
         "bland",
         "eleven_labs",
         "phone",
+        "chat_endpoint",
       ]),
     )
     .optional(),
@@ -86641,6 +88943,29 @@ export const SimulateAgentDefinitionsListQueryParams = zod.object({
     .enum(["options"])
     .optional()
     .describe("options: only each agent's id and agent_name, for a picker."),
+  ordering: zod
+    .enum([
+      "agent_name",
+      "-agent_name",
+      "agent_type",
+      "-agent_type",
+      "source",
+      "-source",
+      "latest_version",
+      "-latest_version",
+      "observe_project",
+      "-observe_project",
+      "environment_count",
+      "-environment_count",
+      "updated_at",
+      "-updated_at",
+      "created_at",
+      "-created_at",
+    ])
+    .optional()
+    .describe(
+      "Agents with no value come last either way. Without it, the last updated first.",
+    ),
   page: zod
     .number()
     .min(1)
@@ -86995,7 +89320,7 @@ export const simulateAgentDefinitionsCreateCreateResponseAgentEpochConstraintsMo
 
 export const simulateAgentDefinitionsCreateCreateResponseAgentEpochConstraintsModelApprovedMax = 50;
 
-export const simulateAgentDefinitionsCreateCreateResponseAgentEpochConstraintsBudgetCreditsMax = 500;
+export const simulateAgentDefinitionsCreateCreateResponseAgentEpochConstraintsBudgetCreditsMax = 50000;
 
 export const simulateAgentDefinitionsCreateCreateResponseAgentEpochConstraintsMaxMinutesMax = 1440;
 
@@ -87187,6 +89512,9 @@ export const SimulateAgentDefinitionsCreateCreateResponse = zod.object({
             .min(1)
             .max(
               simulateAgentDefinitionsCreateCreateResponseAgentEpochConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -87238,7 +89566,7 @@ export const simulateAgentDefinitionsReadResponseEpochConstraintsModelApprovedIt
 
 export const simulateAgentDefinitionsReadResponseEpochConstraintsModelApprovedMax = 50;
 
-export const simulateAgentDefinitionsReadResponseEpochConstraintsBudgetCreditsMax = 500;
+export const simulateAgentDefinitionsReadResponseEpochConstraintsBudgetCreditsMax = 50000;
 
 export const simulateAgentDefinitionsReadResponseEpochConstraintsMaxMinutesMax = 1440;
 
@@ -87421,6 +89749,9 @@ export const SimulateAgentDefinitionsReadResponse = zod.object({
         .min(1)
         .max(
           simulateAgentDefinitionsReadResponseEpochConstraintsBudgetCreditsMax,
+        )
+        .describe(
+          "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
         ),
       max_minutes: zod
         .number()
@@ -87578,7 +89909,7 @@ export const simulateAgentDefinitionsEditUpdateBodyEpochConstraintsModelApproved
 
 export const simulateAgentDefinitionsEditUpdateBodyEpochConstraintsModelApprovedMax = 50;
 
-export const simulateAgentDefinitionsEditUpdateBodyEpochConstraintsBudgetCreditsMax = 500;
+export const simulateAgentDefinitionsEditUpdateBodyEpochConstraintsBudgetCreditsMax = 50000;
 
 export const simulateAgentDefinitionsEditUpdateBodyEpochConstraintsMaxMinutesMax = 1440;
 
@@ -87683,7 +90014,10 @@ export const SimulateAgentDefinitionsEditUpdateBody = zod.object({
         .max(
           simulateAgentDefinitionsEditUpdateBodyEpochConstraintsBudgetCreditsMax,
         )
-        .optional(),
+        .optional()
+        .describe(
+          "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+        ),
       max_minutes: zod
         .number()
         .min(1)
@@ -87721,7 +90055,7 @@ export const simulateAgentDefinitionsEditUpdateResponseAgentEpochConstraintsMode
 
 export const simulateAgentDefinitionsEditUpdateResponseAgentEpochConstraintsModelApprovedMax = 50;
 
-export const simulateAgentDefinitionsEditUpdateResponseAgentEpochConstraintsBudgetCreditsMax = 500;
+export const simulateAgentDefinitionsEditUpdateResponseAgentEpochConstraintsBudgetCreditsMax = 50000;
 
 export const simulateAgentDefinitionsEditUpdateResponseAgentEpochConstraintsMaxMinutesMax = 1440;
 
@@ -87913,6 +90247,9 @@ export const SimulateAgentDefinitionsEditUpdateResponse = zod.object({
             .min(1)
             .max(
               simulateAgentDefinitionsEditUpdateResponseAgentEpochConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -88046,6 +90383,86 @@ export const SimulateAgentDefinitionsRunsListResponse = zod.object({
         run_test_name: zod.string(),
         run_number: zod.number(),
         status: zod.string().min(1),
+        stop: zod
+          .object({
+            status: zod
+              .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
+              .describe(
+                "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+              ),
+            kind: zod
+              .enum(["sandbox", "provider", "endpoint"])
+              .describe(
+                "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+              ),
+            provider: zod
+              .string()
+              .min(1)
+              .describe(
+                "Provider display name when kind is provider or LiveKit; null otherwise.",
+              ),
+            requested_at: zod.iso
+              .datetime({ offset: true })
+              .describe("Timestamp when the stop was requested."),
+            confirmed_at: zod.iso
+              .datetime({ offset: true })
+              .describe(
+                "Timestamp when stop confirmation completed, or null while pending.",
+              ),
+            confirmed_by: zod
+              .enum([
+                "sandbox_absent",
+                "provider_call_ended",
+                "cleanup_failed",
+                "provider_call_open",
+                "provider_unchecked",
+                "unchecked_no_key",
+                "unchecked_key_rejected",
+                "unchecked_no_target",
+                "unchecked_no_calls",
+                "unchecked_too_many_calls",
+              ])
+              .describe(
+                "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+              ),
+            reason: zod
+              .enum([
+                "no_key",
+                "key_rejected",
+                "no_target",
+                "no_calls",
+                "too_many_calls",
+              ])
+              .describe(
+                "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+              ),
+            check_window_minutes: zod
+              .number()
+              .describe(
+                "How long the provider check waits for open calls to end.",
+              ),
+            cleanup_grace_minutes: zod
+              .number()
+              .describe(
+                "How long a stop stays unverified before it reads cleanup_failed.",
+              ),
+          })
+          .optional()
+          .describe(
+            "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+          ),
         environment: zod.object({
           id: zod.guid(),
           name: zod.string().min(1),
@@ -89067,6 +91484,16 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
       }),
     )
     .optional(),
+  chat_transport: zod
+    .union([
+      zod
+        .enum(["http", "sse", "websocket", "process"])
+        .describe(
+          "How a chat endpoint is talked to; null for any other agent.",
+        ),
+      zod.null(),
+    ])
+    .optional(),
 });
 
 /**
@@ -89286,6 +91713,15 @@ export const SimulateAgentDefinitionsVersionsAgentListResponse = zod.object({
         transitions: zod.array(zod.string().min(1)),
       }),
     ),
+    flow_entry: zod.union([
+      zod
+        .string()
+        .min(1)
+        .describe(
+          "Id of the agent the conversation starts at; null when the code does not say.",
+        ),
+      zod.null(),
+    ]),
     tools: zod.array(
       zod.object({
         name: zod.string().min(1),
@@ -91345,7 +93781,7 @@ export const simulateApiAgentDefinitionOperationsListResponseResultsItemEpochCon
 
 export const simulateApiAgentDefinitionOperationsListResponseResultsItemEpochConstraintsModelApprovedMax = 50;
 
-export const simulateApiAgentDefinitionOperationsListResponseResultsItemEpochConstraintsBudgetCreditsMax = 500;
+export const simulateApiAgentDefinitionOperationsListResponseResultsItemEpochConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiAgentDefinitionOperationsListResponseResultsItemEpochConstraintsMaxMinutesMax = 1440;
 
@@ -91539,6 +93975,9 @@ export const SimulateApiAgentDefinitionOperationsListResponse = zod.object({
             .min(1)
             .max(
               simulateApiAgentDefinitionOperationsListResponseResultsItemEpochConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -91791,7 +94230,7 @@ export const simulateApiAgentDefinitionOperationsReadResponseEpochConstraintsMod
 
 export const simulateApiAgentDefinitionOperationsReadResponseEpochConstraintsModelApprovedMax = 50;
 
-export const simulateApiAgentDefinitionOperationsReadResponseEpochConstraintsBudgetCreditsMax = 500;
+export const simulateApiAgentDefinitionOperationsReadResponseEpochConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiAgentDefinitionOperationsReadResponseEpochConstraintsMaxMinutesMax = 1440;
 
@@ -91970,6 +94409,9 @@ export const SimulateApiAgentDefinitionOperationsReadResponse = zod.object({
         .min(1)
         .max(
           simulateApiAgentDefinitionOperationsReadResponseEpochConstraintsBudgetCreditsMax,
+        )
+        .describe(
+          "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
         ),
       max_minutes: zod
         .number()
@@ -93373,7 +95815,7 @@ export const simulateApiAgentFixIssuesPlanResponseDefaultsAgentConstraintsModelA
 
 export const simulateApiAgentFixIssuesPlanResponseDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiAgentFixIssuesPlanResponseDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiAgentFixIssuesPlanResponseDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixIssuesPlanResponseDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -93485,6 +95927,9 @@ export const SimulateApiAgentFixIssuesPlanResponse = zod.object({
           .min(1)
           .max(
             simulateApiAgentFixIssuesPlanResponseDefaultsAgentConstraintsBudgetCreditsMax,
+          )
+          .describe(
+            "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           ),
         max_minutes: zod
           .number()
@@ -93587,7 +96032,7 @@ export const simulateApiAgentFixIssuesReadResponseDefaultsAgentConstraintsModelA
 
 export const simulateApiAgentFixIssuesReadResponseDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiAgentFixIssuesReadResponseDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiAgentFixIssuesReadResponseDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixIssuesReadResponseDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -94009,6 +96454,9 @@ export const SimulateApiAgentFixIssuesReadResponse = zod.object({
           .min(1)
           .max(
             simulateApiAgentFixIssuesReadResponseDefaultsAgentConstraintsBudgetCreditsMax,
+          )
+          .describe(
+            "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           ),
         max_minutes: zod
           .number()
@@ -94050,7 +96498,7 @@ export const SimulateApiAgentFixIssuesRunParams = zod.object({
 export const simulateApiAgentFixIssuesRunBodyLockedPathsItemMax = 512;
 
 export const simulateApiAgentFixIssuesRunBodyLockedPathsDefault = [];
-export const simulateApiAgentFixIssuesRunBodyBudgetCreditsMax = 500;
+export const simulateApiAgentFixIssuesRunBodyBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixIssuesRunBodyMaxMinutesMax = 1440;
 
@@ -94084,7 +96532,10 @@ export const SimulateApiAgentFixIssuesRunBody = zod.object({
   budget_credits: zod
     .number()
     .min(1)
-    .max(simulateApiAgentFixIssuesRunBodyBudgetCreditsMax),
+    .max(simulateApiAgentFixIssuesRunBodyBudgetCreditsMax)
+    .describe(
+      "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+    ),
   max_minutes: zod
     .number()
     .min(1)
@@ -94169,7 +96620,7 @@ export const simulateApiAgentFixIssuesStopResponseDefaultsAgentConstraintsModelA
 
 export const simulateApiAgentFixIssuesStopResponseDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiAgentFixIssuesStopResponseDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiAgentFixIssuesStopResponseDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixIssuesStopResponseDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -94591,6 +97042,9 @@ export const SimulateApiAgentFixIssuesStopResponse = zod.object({
           .min(1)
           .max(
             simulateApiAgentFixIssuesStopResponseDefaultsAgentConstraintsBudgetCreditsMax,
+          )
+          .describe(
+            "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
           ),
         max_minutes: zod
           .number()
@@ -95380,7 +97834,7 @@ export const simulateApiAgentFixRunsCreateBodyProtectedScenarioKeysMax = 200;
 export const simulateApiAgentFixRunsCreateBodyLockedPathsItemMax = 512;
 
 export const simulateApiAgentFixRunsCreateBodyLockedPathsDefault = [];
-export const simulateApiAgentFixRunsCreateBodyBudgetCreditsMax = 500;
+export const simulateApiAgentFixRunsCreateBodyBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixRunsCreateBodyMaxMinutesMax = 1440;
 
@@ -95430,7 +97884,10 @@ export const SimulateApiAgentFixRunsCreateBody = zod.object({
   budget_credits: zod
     .number()
     .min(1)
-    .max(simulateApiAgentFixRunsCreateBodyBudgetCreditsMax),
+    .max(simulateApiAgentFixRunsCreateBodyBudgetCreditsMax)
+    .describe(
+      "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+    ),
   max_minutes: zod
     .number()
     .min(1)
@@ -95479,7 +97936,7 @@ export const simulateApiAgentFixRunsSubmitAttemptBodyBaseCommitMax = 64;
 
 export const simulateApiAgentFixRunsSubmitAttemptBodyLockedPathsItemMax = 512;
 
-export const simulateApiAgentFixRunsSubmitAttemptBodyBudgetCreditsMax = 500;
+export const simulateApiAgentFixRunsSubmitAttemptBodyBudgetCreditsMax = 50000;
 
 export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
   source_run_id: zod.guid(),
@@ -95508,7 +97965,7 @@ export const SimulateApiAgentFixRunsSubmitAttemptBody = zod.object({
     .max(simulateApiAgentFixRunsSubmitAttemptBodyBudgetCreditsMax)
     .optional()
     .describe(
-      "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
+      "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at $500. Its hold is the most its check runs can hold at once. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
     ),
   tree: zod.instanceof(Blob),
 });
@@ -95524,7 +97981,7 @@ export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBaseComm
 
 export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyLockedPathsItemMax = 512;
 
-export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBudgetCreditsMax = 500;
+export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBodyFilesItemPathMax = 1024;
 
@@ -95575,7 +98032,7 @@ export const SimulateApiAgentFixRunsCodingAgentAttemptsSubmitChangesBody =
       )
       .optional()
       .describe(
-        "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at 500 credits. Its hold is the most its check runs can hold at once.",
+        "The attempt's limit in credits. Left out, the attempt's hold × 1.25, capped at $500. Its hold is the most its check runs can hold at once. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
       ),
     files: zod
       .array(
@@ -95716,7 +98173,7 @@ export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsModelAp
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsMaxMinutesMax = 1440;
 
@@ -95925,6 +98382,9 @@ export const SimulateApiAgentFixRunsLaunchOptionsResponse = zod.object({
         .min(1)
         .max(
           simulateApiAgentFixRunsLaunchOptionsResponseAgentConstraintsBudgetCreditsMax,
+        )
+        .describe(
+          "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
         ),
       max_minutes: zod
         .number()
@@ -96874,7 +99334,7 @@ export const SimulateApiAgentFixRunsContinueRunParams = zod.object({
   id: zod.string(),
 });
 
-export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax = 500;
+export const simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax = 50000;
 
 export const simulateApiAgentFixRunsContinueRunBodyExtraMinutesOneMax = 1440;
 
@@ -96886,7 +99346,10 @@ export const SimulateApiAgentFixRunsContinueRunBody = zod.object({
       zod
         .number()
         .min(1)
-        .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax),
+        .max(simulateApiAgentFixRunsContinueRunBodyBudgetCreditsOneMax)
+        .describe(
+          "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+        ),
       zod.null(),
     ])
     .optional(),
@@ -99631,8 +102094,6 @@ export const simulateApiCallExecutionsListQuerySearchDefault = ``;
 export const simulateApiCallExecutionsListQueryStatusDefault = ``;
 export const simulateApiCallExecutionsListQueryPageDefault = 1;
 
-export const simulateApiCallExecutionsListQueryLimitMax = 5000;
-
 export const SimulateApiCallExecutionsListQueryParams = zod.object({
   search: zod.string().default(simulateApiCallExecutionsListQuerySearchDefault),
   status: zod.string().default(simulateApiCallExecutionsListQueryStatusDefault),
@@ -99641,11 +102102,7 @@ export const SimulateApiCallExecutionsListQueryParams = zod.object({
     .number()
     .min(1)
     .default(simulateApiCallExecutionsListQueryPageDefault),
-  limit: zod
-    .number()
-    .min(1)
-    .max(simulateApiCallExecutionsListQueryLimitMax)
-    .optional(),
+  limit: zod.number().min(1).optional(),
 });
 
 export const simulateApiCallExecutionsListResponsePhoneNumberMax = 20;
@@ -100862,6 +103319,9 @@ export const SimulateApiHarnessEnvironmentsListQueryParams = zod.object({
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMin = 0;
 export const simulateApiHarnessEnvironmentsListResponseResultsItemLastRunPassRateMax = 100;
 
+export const simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMin = 0;
+export const simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMax = 100;
+
 export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
   count: zod.number(),
   next: zod.string().min(1),
@@ -100986,6 +103446,86 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         run_test_name: zod.string(),
         run_number: zod.number(),
         status: zod.string().min(1),
+        stop: zod
+          .object({
+            status: zod
+              .enum(["requested", "confirmed", "unconfirmed", "cleanup_failed"])
+              .describe(
+                "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+              ),
+            kind: zod
+              .enum(["sandbox", "provider", "endpoint"])
+              .describe(
+                "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+              ),
+            provider: zod
+              .string()
+              .min(1)
+              .describe(
+                "Provider display name when kind is provider or LiveKit; null otherwise.",
+              ),
+            requested_at: zod.iso
+              .datetime({ offset: true })
+              .describe("Timestamp when the stop was requested."),
+            confirmed_at: zod.iso
+              .datetime({ offset: true })
+              .describe(
+                "Timestamp when stop confirmation completed, or null while pending.",
+              ),
+            confirmed_by: zod
+              .enum([
+                "sandbox_absent",
+                "provider_call_ended",
+                "cleanup_failed",
+                "provider_call_open",
+                "provider_unchecked",
+                "unchecked_no_key",
+                "unchecked_key_rejected",
+                "unchecked_no_target",
+                "unchecked_no_calls",
+                "unchecked_too_many_calls",
+              ])
+              .describe(
+                "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+              ),
+            reason: zod
+              .enum([
+                "no_key",
+                "key_rejected",
+                "no_target",
+                "no_calls",
+                "too_many_calls",
+              ])
+              .describe(
+                "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+              ),
+            check_window_minutes: zod
+              .number()
+              .describe(
+                "How long the provider check waits for open calls to end.",
+              ),
+            cleanup_grace_minutes: zod
+              .number()
+              .describe(
+                "How long a stop stays unverified before it reads cleanup_failed.",
+              ),
+          })
+          .optional()
+          .describe(
+            "The run's Stop and how far it got confirmed; null for a run never stopped.",
+          ),
+        status_reason: zod
+          .enum([
+            "stopped",
+            "timed_out",
+            "usage_limit",
+            "platform_error",
+            "could_not_start",
+          ])
+          .optional()
+          .describe(
+            "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+          ),
         environment: zod.object({
           id: zod.guid(),
           name: zod.string().min(1),
@@ -101049,6 +103589,229 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         started_at: zod.iso.datetime({ offset: true }),
         completed_at: zod.iso.datetime({ offset: true }),
       }),
+      last_completed_run: zod
+        .object({
+          graded_passed: zod.number().describe("Calls that passed."),
+          graded_measured: zod
+            .number()
+            .describe(
+              "Calls that passed or failed: the pass rate's base. An errored call counts as failed unless it is an environment error on its linked hosted run; inconclusive and unscored calls are counted apart.",
+            ),
+          graded_pass_rate: zod
+            .number()
+            .nullable()
+            .describe(
+              "Calls passed over calls that passed or failed, as a percent to two places: the run page's and compare's pass rate. Null when no call passed or failed.",
+            ),
+          trials_passed: zod
+            .number()
+            .describe("Comparable trials that passed."),
+          trials_evaluated: zod
+            .number()
+            .describe(
+              "Comparable trials that passed or failed: the trial pass rate's base.",
+            ),
+          trials_inconclusive: zod
+            .number()
+            .describe(
+              "Comparable trials that errored or were inconclusive, counted apart from the base.",
+            ),
+          trials_excluded_not_comparable: zod
+            .number()
+            .describe(
+              "Trials left out because they did not start from the seeded records.",
+            ),
+          trial_pass_rate: zod
+            .number()
+            .nullable()
+            .describe(
+              "Trials passed over trials evaluated, as a percent; null when none was evaluated.",
+            ),
+          scenarios_passed: zod.number().describe("Every trial passed."),
+          scenarios_flaky: zod
+            .number()
+            .describe("Some trials passed, others did not."),
+          scenarios_failed: zod
+            .number()
+            .describe("No trial passed and one failed."),
+          scenarios_running: zod
+            .number()
+            .describe("A trial is still queued or in progress."),
+          scenarios_not_scored: zod.number().describe("No trial was scored."),
+          scenario_pass_rate: zod
+            .number()
+            .describe(
+              "Passed scenarios over the scored ones, in percent; null when none.",
+            ),
+          previous_run_id: zod
+            .guid()
+            .describe("The previous completed run; null for the first."),
+          delta_scenario_pass_rate: zod
+            .number()
+            .describe("Points since the previous run; null without one."),
+          delta_trial_pass_rate: zod
+            .number()
+            .describe("Points since the previous run; null without one."),
+          delta_flaky: zod
+            .number()
+            .describe("Flaky scenarios since the previous run."),
+          kind: zod.enum(["environment", "simulate"]),
+          test_execution_id: zod.guid(),
+          run_test_id: zod.guid(),
+          run_test_name: zod.string(),
+          run_number: zod.number(),
+          status: zod.string().min(1),
+          stop: zod
+            .object({
+              status: zod
+                .enum([
+                  "requested",
+                  "confirmed",
+                  "unconfirmed",
+                  "cleanup_failed",
+                ])
+                .describe(
+                  "requested until the agent's side is seen to stop, confirmed once it is, unconfirmed when the provider check gave up, cleanup_failed when it stayed unverified for 10 minutes.",
+                ),
+              kind: zod
+                .enum(["sandbox", "provider", "endpoint"])
+                .describe(
+                  "How a stop can be confirmed: our sandbox, the provider's calls, or never for an agent at its own URL.",
+                ),
+              provider: zod
+                .string()
+                .min(1)
+                .describe(
+                  "Provider display name when kind is provider or LiveKit; null otherwise.",
+                ),
+              requested_at: zod.iso
+                .datetime({ offset: true })
+                .describe("Timestamp when the stop was requested."),
+              confirmed_at: zod.iso
+                .datetime({ offset: true })
+                .describe(
+                  "Timestamp when stop confirmation completed, or null while pending.",
+                ),
+              confirmed_by: zod
+                .enum([
+                  "sandbox_absent",
+                  "provider_call_ended",
+                  "cleanup_failed",
+                  "provider_call_open",
+                  "provider_unchecked",
+                  "unchecked_no_key",
+                  "unchecked_key_rejected",
+                  "unchecked_no_target",
+                  "unchecked_no_calls",
+                  "unchecked_too_many_calls",
+                ])
+                .describe(
+                  "Mechanism or outcome that settled the stop confirmation, or null while pending.",
+                ),
+              reason: zod
+                .enum([
+                  "no_key",
+                  "key_rejected",
+                  "no_target",
+                  "no_calls",
+                  "too_many_calls",
+                ])
+                .describe(
+                  "Why the provider could not be checked, when confirmed_by is provider_unchecked.",
+                ),
+              check_window_minutes: zod
+                .number()
+                .describe(
+                  "How long the provider check waits for open calls to end.",
+                ),
+              cleanup_grace_minutes: zod
+                .number()
+                .describe(
+                  "How long a stop stays unverified before it reads cleanup_failed.",
+                ),
+            })
+            .optional()
+            .describe(
+              "The run's Stop and how far it got confirmed; null for a run never stopped.",
+            ),
+          status_reason: zod
+            .enum([
+              "stopped",
+              "timed_out",
+              "usage_limit",
+              "platform_error",
+              "could_not_start",
+            ])
+            .optional()
+            .describe(
+              "Why a failed or cancelled run ended; null for live, completed, or unclassified runs.",
+            ),
+          environment: zod.object({
+            id: zod.guid(),
+            name: zod.string().min(1),
+          }),
+          agent_version: zod.union([
+            zod.object({
+              id: zod.guid(),
+              version_number: zod.number(),
+              ref: zod.union([zod.string().min(1), zod.null()]).optional(),
+              commit_sha: zod
+                .union([zod.string().min(1), zod.null()])
+                .optional(),
+            }),
+            zod.null(),
+          ]),
+          environment_version: zod.object({
+            id: zod.guid(),
+            version_number: zod.number(),
+          }),
+          partial: zod.boolean(),
+          outcome_passed: zod
+            .number()
+            .describe("Passed receipts; null for a run without receipts."),
+          outcome_failed: zod
+            .number()
+            .describe(
+              "Failed verdicts, including errors attributed to the agent.",
+            ),
+          outcome_errored: zod
+            .number()
+            .describe(
+              "Non-agent errors, excluded from failed verdicts and scoring.",
+            ),
+          outcome_skipped: zod.number(),
+          outcome_cancelled: zod
+            .number()
+            .describe("Calls the user stopped; neither errored nor failed."),
+          outcome_no_score: zod
+            .number()
+            .describe("Calls that ran with no pass or fail."),
+          outcome_status: zod
+            .enum(["running", "cancelled", "passed", "failed", "no_score"])
+            .describe(
+              "The run's verdict from its receipts; null for a run without receipts.",
+            ),
+          pass_rate: zod
+            .number()
+            .min(
+              simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMin,
+            )
+            .max(
+              simulateApiHarnessEnvironmentsListResponseResultsItemLastCompletedRunPassRateMax,
+            )
+            .nullable()
+            .describe(
+              "Passed as a whole percent of passed, failed, and skipped receipts; null if none are scored.",
+            ),
+          scored: zod
+            .number()
+            .describe(
+              "Passed, failed, and skipped receipts; null for a run without receipts.",
+            ),
+          started_at: zod.iso.datetime({ offset: true }),
+          completed_at: zod.iso.datetime({ offset: true }),
+        })
+        .optional(),
       epoch_pickable: zod
         .boolean()
         .describe(
@@ -101390,7 +104153,7 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetParams = zod.object({
 
 export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax = 64;
 
-export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 20;
+export const simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax = 100;
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
   tags: zod
@@ -101400,7 +104163,9 @@ export const SimulateApiHarnessEnvironmentsScenarioTagsSetBody = zod.object({
         .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsItemMax),
     )
     .max(simulateApiHarnessEnvironmentsScenarioTagsSetBodyTagsMax)
-    .describe("The scenario's tags; an empty list clears them."),
+    .describe(
+      "The scenario's tags; an empty list clears them. A scenario can have at most 20; one that already has more can only lose tags.",
+    ),
 });
 
 export const SimulateApiHarnessEnvironmentsScenarioTagsSetResponse = zod.object(
@@ -102744,6 +105509,11 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
         runnable: zod.boolean(),
         editable: zod.boolean(),
         required: zod.boolean(),
+        optional: zod
+          .boolean()
+          .describe(
+            "A failing score never fails the call: another evaluation is required and this one is not.",
+          ),
         pass_threshold: zod
           .number()
           .min(
@@ -103854,6 +106624,11 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
         runnable: zod.boolean(),
         editable: zod.boolean(),
         required: zod.boolean(),
+        optional: zod
+          .boolean()
+          .describe(
+            "A failing score never fails the call: another evaluation is required and this one is not.",
+          ),
         pass_threshold: zod
           .number()
           .min(
@@ -112188,7 +114963,7 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                       required_evals_failed: zod
                         .array(zod.string().min(1))
                         .describe(
-                          "Names of the required evaluations this call failed; any one fails the call.",
+                          "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
                         ),
                       outcome_reason: zod
                         .union([zod.string().min(1), zod.null()])
@@ -112253,6 +115028,16 @@ export const SimulateApiHarnessEnvironmentsCompareRunsResponse = zod.object({
                             .boolean()
                             .describe(
                               "Marked required on the environment: a failing score fails the call.",
+                            ),
+                          optional: zod
+                            .boolean()
+                            .describe(
+                              "A failing score never fails the call: another evaluation is required and this one is not.",
+                            ),
+                          pass_threshold: zod
+                            .number()
+                            .describe(
+                              "The score, 0-1, it had to reach; null when it is not judged by one.",
                             ),
                           subject: zod.string().min(1).optional(),
                           subject_kind: zod.enum(["task", "worker"]).optional(),
@@ -117537,6 +120322,11 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
           runnable: zod.boolean(),
           editable: zod.boolean(),
           required: zod.boolean(),
+          optional: zod
+            .boolean()
+            .describe(
+              "A failing score never fails the call: another evaluation is required and this one is not.",
+            ),
           pass_threshold: zod
             .number()
             .min(
@@ -118858,6 +121648,11 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
           runnable: zod.boolean(),
           editable: zod.boolean(),
           required: zod.boolean(),
+          optional: zod
+            .boolean()
+            .describe(
+              "A failing score never fails the call: another evaluation is required and this one is not.",
+            ),
           pass_threshold: zod
             .number()
             .min(
@@ -120742,7 +123537,7 @@ export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaul
 
 export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -120986,6 +123781,9 @@ export const SimulateApiHarnessEnvironmentsMergeEvidenceCasesResponse =
             .min(1)
             .max(
               simulateApiHarnessEnvironmentsMergeEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -121221,7 +124019,7 @@ export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefau
 
 export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -121465,6 +124263,9 @@ export const SimulateApiHarnessEnvironmentsRejectEvidenceCasesResponse =
             .min(1)
             .max(
               simulateApiHarnessEnvironmentsRejectEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -121683,7 +124484,7 @@ export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefa
 
 export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -121927,6 +124728,9 @@ export const SimulateApiHarnessEnvironmentsEvidenceImportReviewResponse =
             .min(1)
             .max(
               simulateApiHarnessEnvironmentsEvidenceImportReviewResponseEpochDefaultsAgentConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -122100,7 +124904,7 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyLockedPathsItemMa
 
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyLockedPathsDefault =
   [];
-export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyBudgetCreditsMax = 500;
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyBudgetCreditsMax = 50000;
 
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochBodyMaxMinutesMax = 1440;
 
@@ -122139,7 +124943,10 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochBody = zod.object({
   budget_credits: zod
     .number()
     .min(1)
-    .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyBudgetCreditsMax),
+    .max(simulateApiHarnessEnvironmentsRunEvidenceEpochBodyBudgetCreditsMax)
+    .describe(
+      "The budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+    ),
   max_minutes: zod
     .number()
     .min(1)
@@ -122253,7 +125060,7 @@ export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaults
 
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -122497,6 +125304,9 @@ export const SimulateApiHarnessEnvironmentsRunEvidenceEpochResponse =
             .min(1)
             .max(
               simulateApiHarnessEnvironmentsRunEvidenceEpochResponseEpochDefaultsAgentConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -122726,7 +125536,7 @@ export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDef
 
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDefaultsAgentConstraintsModelApprovedMax = 50;
 
-export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 500;
+export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDefaultsAgentConstraintsMaxMinutesMax = 1440;
 
@@ -122970,6 +125780,9 @@ export const SimulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponse =
             .min(1)
             .max(
               simulateApiHarnessEnvironmentsUnrejectEvidenceCasesResponseEpochDefaultsAgentConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -125670,7 +128483,7 @@ export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstr
 
 export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsModelApprovedMax = 50;
 
-export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsBudgetCreditsMax = 500;
+export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsBudgetCreditsMax = 50000;
 
 export const simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsMaxMinutesMax = 1440;
 
@@ -125862,6 +128675,9 @@ export const SimulateApiHarnessEnvironmentsObservabilityResponse = zod.object({
             .min(1)
             .max(
               simulateApiHarnessEnvironmentsObservabilityResponseAgentEpochConstraintsBudgetCreditsMax,
+            )
+            .describe(
+              "The default budget in credits. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
             ),
           max_minutes: zod
             .number()
@@ -126342,7 +129158,7 @@ export const SimulateApiHarnessEnvironmentsRunBody = zod.object({
         .min(simulateApiHarnessEnvironmentsRunBodyMaxCreditsOneMin)
         .max(simulateApiHarnessEnvironmentsRunBodyMaxCreditsOneMax)
         .describe(
-          "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
         ),
       zod.null(),
     ])
@@ -135108,7 +137924,7 @@ export const SimulateApiHarnessJobsRunsBody = zod.object({
         .min(simulateApiHarnessJobsRunsBodyMaxCreditsOneMin)
         .max(simulateApiHarnessJobsRunsBodyMaxCreditsOneMax)
         .describe(
-          "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+          "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
         ),
       zod.null(),
     ])
@@ -143470,7 +146286,7 @@ export const SimulateApiRlV1RunsCreateBody = zod.object({
     .max(simulateApiRlV1RunsCreateBodyMaxCreditsMax)
     .optional()
     .describe(
-      "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused.",
+      "Per-run credit limit at list rates. Omitting it uses the workspace maximum if one is configured; a value above the workspace maximum is refused. Here 1 credit is always $1.00.",
     ),
 });
 
@@ -143966,7 +146782,10 @@ export const SimulateApiRunPolicyUpdateBody = zod.object({
     zod
       .number()
       .min(simulateApiRunPolicyUpdateBodyMaxRunCreditsOneMin)
-      .max(simulateApiRunPolicyUpdateBodyMaxRunCreditsOneMax),
+      .max(simulateApiRunPolicyUpdateBodyMaxRunCreditsOneMax)
+      .describe(
+        "Credit limit of one run at list rates. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+      ),
     zod.null(),
   ]),
 });
@@ -144330,17 +147149,12 @@ Query Parameters:
  */
 export const simulateApiTestExecutionsListQuerySearchDefault = ``;
 export const simulateApiTestExecutionsListQueryStatusDefault = ``;
-export const simulateApiTestExecutionsListQueryLimitMax = 5000;
 
 export const SimulateApiTestExecutionsListQueryParams = zod.object({
   search: zod.string().default(simulateApiTestExecutionsListQuerySearchDefault),
   status: zod.string().default(simulateApiTestExecutionsListQueryStatusDefault),
   page: zod.number().min(1).optional(),
-  limit: zod
-    .number()
-    .min(1)
-    .max(simulateApiTestExecutionsListQueryLimitMax)
-    .optional(),
+  limit: zod.number().min(1).optional(),
 });
 
 export const simulateApiTestExecutionsListResponseTotalScenariosMin =
@@ -144909,6 +147723,11 @@ export const SimulateCallExecutionsReadResponse = zod.object({
     .optional()
     .describe("Type of simulation call"),
   provider: zod.string().optional(),
+  provider_label: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's display name, on a single call's detail only."),
   phone_number: zod
     .string()
     .max(simulateCallExecutionsReadResponsePhoneNumberMax)
@@ -148749,7 +151568,10 @@ export const SimulateRunTestsExecuteCreateBody = zod.object({
       zod
         .number()
         .min(simulateRunTestsExecuteCreateBodyMaxCreditsOneMin)
-        .max(simulateRunTestsExecuteCreateBodyMaxCreditsOneMax),
+        .max(simulateRunTestsExecuteCreateBodyMaxCreditsOneMax)
+        .describe(
+          "Credit limit of one run at list rates. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+        ),
       zod.null(),
     ])
     .optional(),
@@ -148785,6 +151607,12 @@ export const SimulateRunTestsExecutionsListParams = zod.object({
 
 export const simulateRunTestsExecutionsListResponseResultsItemPassRateMin = 0;
 export const simulateRunTestsExecutionsListResponseResultsItemPassRateMax = 100;
+
+export const simulateRunTestsExecutionsListResponseResultsItemCostCreditsMin = 0;
+
+export const simulateRunTestsExecutionsListResponseResultsItemCostNotStartedMin = 0;
+
+export const simulateRunTestsExecutionsListResponseResultsItemCostFinalCreditsMin = 0;
 
 export const SimulateRunTestsExecutionsListResponse = zod.object({
   count: zod.number().optional(),
@@ -149096,6 +151924,43 @@ export const SimulateRunTestsExecutionsListResponse = zod.object({
           .describe(
             "Earliest completed, scored run on the same environment and scenario version pin; null for unpinned runs or pins with no scored candidate.",
           ),
+        total_tokens: zod
+          .number()
+          .optional()
+          .describe(
+            "Sum of per-call total_tokens across non-deleted calls in the run; null when no call recorded tokens.",
+          ),
+        cost: zod
+          .object({
+            credits: zod
+              .number()
+              .min(
+                simulateRunTestsExecutionsListResponseResultsItemCostCreditsMin,
+              ),
+            basis: zod.enum(["list_rate"]),
+            state: zod.enum(["running", "provisional", "final"]),
+            max_credits: zod.number().optional(),
+            limit_reached_at: zod.iso.datetime({ offset: true }),
+            stopped_by: zod.enum(["run_limit", "org_limit"]),
+            not_started: zod
+              .number()
+              .min(
+                simulateRunTestsExecutionsListResponseResultsItemCostNotStartedMin,
+              ),
+            final_credits: zod
+              .number()
+              .min(
+                simulateRunTestsExecutionsListResponseResultsItemCostFinalCreditsMin,
+              ),
+            cost_final_at: zod.iso.datetime({ offset: true }),
+            cost_adjusted_at: zod.iso.datetime({ offset: true }),
+            late_usage_credits: zod.number(),
+            reason: zod.enum(["billing_off", "pricing_unavailable"]).optional(),
+          })
+          .optional()
+          .describe(
+            "Header-level run cost summary at list rates matching Run Detail; null when unavailable.",
+          ),
       }),
     )
     .optional(),
@@ -149308,14 +152173,12 @@ export const SimulateRunTestsStatusListResponse = zod.object({
 export const simulateScenariosListQuerySearchDefault = ``;
 export const simulateScenariosListQueryPageDefault = 1;
 
-export const simulateScenariosListQueryLimitMax = 5000;
-
 export const SimulateScenariosListQueryParams = zod.object({
   search: zod.string().default(simulateScenariosListQuerySearchDefault),
   agent_definition_id: zod.guid().optional(),
   agent_type: zod.string().min(1).optional(),
   page: zod.number().min(1).default(simulateScenariosListQueryPageDefault),
-  limit: zod.number().min(1).max(simulateScenariosListQueryLimitMax).optional(),
+  limit: zod.number().min(1).optional(),
 });
 
 export const simulateScenariosListResponseResultsItemNameMax = 255;
@@ -150501,7 +153364,6 @@ export const simulateTestExecutionsReadQueryGroupKeysDefault = `[]`;
 export const simulateTestExecutionsReadQueryPageDefault = 1;
 
 export const simulateTestExecutionsReadQueryLimitDefault = 30;
-export const simulateTestExecutionsReadQueryLimitMax = 5000;
 
 export const SimulateTestExecutionsReadQueryParams = zod.object({
   search: zod.string().default(simulateTestExecutionsReadQuerySearchDefault),
@@ -150521,7 +153383,6 @@ export const SimulateTestExecutionsReadQueryParams = zod.object({
   limit: zod
     .number()
     .min(1)
-    .max(simulateTestExecutionsReadQueryLimitMax)
     .default(simulateTestExecutionsReadQueryLimitDefault),
 });
 
@@ -151184,7 +154045,10 @@ export const SimulateTestExecutionsRerunCallsCreateBody = zod.object({
       zod
         .number()
         .min(simulateTestExecutionsRerunCallsCreateBodyMaxCreditsOneMin)
-        .max(simulateTestExecutionsRerunCallsCreateBodyMaxCreditsOneMax),
+        .max(simulateTestExecutionsRerunCallsCreateBodyMaxCreditsOneMax)
+        .describe(
+          "Credit limit of one run at list rates. 100 credits are $1.00. In a request with the header X-FI-Credit-Unit: usd_1, 1 credit is $1.00.",
+        ),
       zod.null(),
     ])
     .optional(),
@@ -151662,6 +154526,11 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
     .optional()
     .describe("Type of simulation call"),
   provider: zod.string().optional(),
+  provider_label: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe("The provider's display name, on a single call's detail only."),
   phone_number: zod
     .string()
     .max(simulateV3CallExecutionDetailResponsePhoneNumberMax)
@@ -151736,7 +154605,7 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
   required_evals_failed: zod
     .array(zod.string().min(1))
     .describe(
-      "Names of the required evaluations this call failed; any one fails the call.",
+      "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
     ),
   outcome_reason: zod.string().min(1).optional(),
   cost_breakdown_cents: zod.object({
@@ -151766,6 +154635,16 @@ export const SimulateV3CallExecutionDetailResponse = zod.object({
         .boolean()
         .describe(
           "Marked required on the environment: a failing score fails the call.",
+        ),
+      optional: zod
+        .boolean()
+        .describe(
+          "A failing score never fails the call: another evaluation is required and this one is not.",
+        ),
+      pass_threshold: zod
+        .number()
+        .describe(
+          "The score, 0-1, it had to reach; null when it is not judged by one.",
         ),
       subject: zod.string().min(1).optional(),
       subject_kind: zod.enum(["task", "worker"]).optional(),
@@ -156742,7 +159621,7 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
           required_evals_failed: zod
             .array(zod.string().min(1))
             .describe(
-              "Names of the required evaluations this call failed; any one fails the call.",
+              "Names of the required evaluations that failed or could not score. One that failed fails the call; one that could not score leaves a passing call inconclusive.",
             ),
           outcome_reason: zod.string().min(1).optional(),
           execution_status: zod.string().min(1),
@@ -156792,6 +159671,16 @@ export const SimulateV3TestExecutionCallsResponse = zod.object({
                 .boolean()
                 .describe(
                   "Marked required on the environment: a failing score fails the call.",
+                ),
+              optional: zod
+                .boolean()
+                .describe(
+                  "A failing score never fails the call: another evaluation is required and this one is not.",
+                ),
+              pass_threshold: zod
+                .number()
+                .describe(
+                  "The score, 0-1, it had to reach; null when it is not judged by one.",
                 ),
               subject: zod.string().min(1).optional(),
               subject_kind: zod.enum(["task", "worker"]).optional(),
@@ -160562,8 +163451,41 @@ export const tracerBulkExportsListQueryFiltersDefault = `{}`;
 
 export const TracerBulkExportsListQueryParams = zod.object({
   project_id: zod.guid(),
-  row_type: zod.enum(["traces", "spans", "sessions"]),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
   filters: zod.string().default(tracerBulkExportsListQueryFiltersDefault),
+});
+
+export const TracerBulkExportsListResponse = zod.object({
+  jobs: zod
+    .array(
+      zod.object({
+        id: zod.guid().optional(),
+        project_id: zod.string().optional(),
+        row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+        format: zod.enum(["csv", "parquet"]).optional(),
+        fields: zod.looseObject({}).optional(),
+        compression: zod.enum(["none", "gzip"]).optional(),
+        status: zod
+          .enum(["queued", "running", "completed", "failed"])
+          .optional(),
+        row_count: zod.number().optional(),
+        error: zod.string().min(1).optional(),
+        created_at: zod.iso.datetime({ offset: true }).optional(),
+        updated_at: zod.iso.datetime({ offset: true }).optional(),
+        started_at: zod.iso.datetime({ offset: true }).optional(),
+        finished_at: zod.iso.datetime({ offset: true }).optional(),
+        download_url: zod.string().min(1).optional(),
+      }),
+    )
+    .optional(),
+  fields: zod
+    .array(
+      zod.object({
+        id: zod.string().min(1),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
 });
 
 export const tracerBulkExportsCreateBodyFieldsItemMax = 512;
@@ -160613,6 +163535,41 @@ export const TracerBulkExportsReadResponse = zod.object({
   finished_at: zod.iso.datetime({ offset: true }).optional(),
   download_url: zod.string().min(1).optional(),
 });
+
+/**
+ * Stop the caller's queued or running one-off export.
+ */
+export const TracerBulkExportsCancelCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const TracerBulkExportsCancelCreateBody = zod.object({});
+
+export const TracerBulkExportsCancelCreateResponse = zod.object({
+  id: zod.guid().optional(),
+  project_id: zod.string().optional(),
+  row_type: zod.enum(["traces", "spans", "sessions"]).optional(),
+  format: zod.enum(["csv", "parquet"]).optional(),
+  fields: zod.looseObject({}).optional(),
+  compression: zod.enum(["none", "gzip"]).optional(),
+  status: zod.enum(["queued", "running", "completed", "failed"]).optional(),
+  row_count: zod.number().optional(),
+  error: zod.string().min(1).optional(),
+  created_at: zod.iso.datetime({ offset: true }).optional(),
+  updated_at: zod.iso.datetime({ offset: true }).optional(),
+  started_at: zod.iso.datetime({ offset: true }).optional(),
+  finished_at: zod.iso.datetime({ offset: true }).optional(),
+  download_url: zod.string().min(1).optional(),
+});
+
+/**
+ * Start a failed or cancelled one-off export again as a new job.
+ */
+export const TracerBulkExportsRetryCreateParams = zod.object({
+  job_id: zod.string(),
+});
+
+export const TracerBulkExportsRetryCreateBody = zod.object({});
 
 /**
  * Handles 1M+ datapoints efficiently with:
@@ -160731,7 +163688,12 @@ export const TracerCustomEvalConfigListResponse = zod.object({
         .max(tracerCustomEvalConfigListResponseResultsItemModelMax)
         .optional(),
       eval_group: zod.string().optional(),
-      pinned_version: zod.guid().optional(),
+      pinned_version: zod
+        .guid()
+        .optional()
+        .describe(
+          "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+        ),
     }),
   ),
 });
@@ -160750,6 +163712,12 @@ export const TracerCustomEvalConfigCreateBody = zod.object({
   error_localizer: zod.boolean().optional(),
   kb_id: zod.guid().optional(),
   model: zod.string().max(tracerCustomEvalConfigCreateBodyModelMax).optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 export const tracerCustomEvalConfigCheckExistsBodyProjectTypeDefault = `experiment`;
@@ -160808,6 +163776,12 @@ export const TracerCustomEvalConfigGetCustomEvalByNameBody = zod.object({
     .string()
     .max(tracerCustomEvalConfigGetCustomEvalByNameBodyModelMax)
     .optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 /**
@@ -160858,7 +163832,12 @@ export const TracerCustomEvalConfigListCustomEvalConfigsResponse = zod.object({
         )
         .optional(),
       eval_group: zod.string().optional(),
-      pinned_version: zod.guid().optional(),
+      pinned_version: zod
+        .guid()
+        .optional()
+        .describe(
+          "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+        ),
     }),
   ),
 });
@@ -160883,6 +163862,12 @@ export const TracerCustomEvalConfigRunEvaluationBody = zod.object({
     .string()
     .max(tracerCustomEvalConfigRunEvaluationBodyModelMax)
     .optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 export const TracerCustomEvalConfigReadParams = zod.object({
@@ -160908,7 +163893,12 @@ export const TracerCustomEvalConfigReadResponse = zod.object({
     .max(tracerCustomEvalConfigReadResponseModelMax)
     .optional(),
   eval_group: zod.string().optional(),
-  pinned_version: zod.guid().optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 export const TracerCustomEvalConfigUpdateParams = zod.object({
@@ -160929,6 +163919,12 @@ export const TracerCustomEvalConfigUpdateBody = zod.object({
   error_localizer: zod.boolean().optional(),
   kb_id: zod.guid().optional(),
   model: zod.string().max(tracerCustomEvalConfigUpdateBodyModelMax).optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 export const tracerCustomEvalConfigUpdateResponseNameMax = 255;
@@ -160953,7 +163949,12 @@ export const TracerCustomEvalConfigUpdateResponse = zod.object({
     .max(tracerCustomEvalConfigUpdateResponseModelMax)
     .optional(),
   eval_group: zod.string().optional(),
-  pinned_version: zod.guid().optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 export const TracerCustomEvalConfigPartialUpdateParams = zod.object({
@@ -160980,6 +163981,12 @@ export const TracerCustomEvalConfigPartialUpdateBody = zod.object({
     .string()
     .max(tracerCustomEvalConfigPartialUpdateBodyModelMax)
     .optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 export const tracerCustomEvalConfigPartialUpdateResponseNameMax = 255;
@@ -161004,7 +164011,12 @@ export const TracerCustomEvalConfigPartialUpdateResponse = zod.object({
     .max(tracerCustomEvalConfigPartialUpdateResponseModelMax)
     .optional(),
   eval_group: zod.string().optional(),
-  pinned_version: zod.guid().optional(),
+  pinned_version: zod
+    .guid()
+    .optional()
+    .describe(
+      "The saved version of the evaluator every run uses. Null runs the evaluator's default version.",
+    ),
 });
 
 export const TracerCustomEvalConfigDeleteParams = zod.object({
@@ -161012,36 +164024,6 @@ export const TracerCustomEvalConfigDeleteParams = zod.object({
 });
 
 export const tracerDashboardListResponseNameMax = 255;
-
-export const tracerDashboardListResponseCreatedByEmailMax = 254;
-
-export const tracerDashboardListResponseCreatedByNameMax = 255;
-
-export const tracerDashboardListResponseCreatedByOrganizationNameMax = 255;
-
-export const tracerDashboardListResponseCreatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardListResponseCreatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardListResponseCreatedByRoleMax = 255;
-
-export const tracerDashboardListResponseUpdatedByEmailMax = 254;
-
-export const tracerDashboardListResponseUpdatedByNameMax = 255;
-
-export const tracerDashboardListResponseUpdatedByOrganizationNameMax = 255;
-
-export const tracerDashboardListResponseUpdatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardListResponseUpdatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardListResponseUpdatedByRoleMax = 255;
 
 export const TracerDashboardListResponseItem = zod.object({
   id: zod.guid().optional(),
@@ -161051,147 +164033,15 @@ export const TracerDashboardListResponseItem = zod.object({
   created_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardListResponseCreatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardListResponseCreatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseCreatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardListResponseCreatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseCreatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardListResponseCreatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardListResponseCreatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   updated_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardListResponseUpdatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardListResponseUpdatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseUpdatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardListResponseUpdatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardListResponseUpdatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardListResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardListResponseUpdatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -161461,7 +164311,7 @@ export const tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthDefault 
 export const tracerDashboardImportDashboardBodyDashboardWidgetsItemWidthMax = 12;
 
 export const tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightDefault = 4;
-export const tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightMax = 100;
+export const tracerDashboardImportDashboardBodyDashboardWidgetsItemHeightMax = 10000;
 
 export const tracerDashboardImportDashboardBodyDashboardWidgetsItemQueryConfigDefault =
   {};
@@ -161956,6 +164806,7 @@ export const TracerDashboardQueryBody = zod.object({
       .optional(),
     custom_start: zod.iso.datetime({ offset: true }).optional(),
     custom_end: zod.iso.datetime({ offset: true }).optional(),
+    timezone: zod.string().min(1).optional(),
   }),
   granularity: zod
     .enum(["minute", "hour", "day", "week", "month"])
@@ -162358,6 +165209,7 @@ export const TracerDashboardQueryResponse = zod.object({
                 ci_reason: zod.string().optional(),
               }),
             ),
+            aggregate_value: zod.number().optional(),
           }),
         ),
         derived_context: zod
@@ -162628,6 +165480,7 @@ export const TracerDashboardQueryResponse = zod.object({
           .number()
           .min(tracerDashboardQueryResponseResultMetricsItemUnscoredCountMin)
           .optional(),
+        breakdown_values_omitted: zod.number().min(1).optional(),
         query_complete: zod.boolean().optional(),
         query_sampled: zod.boolean().optional(),
         query_status: zod.enum(["complete", "degraded"]).optional(),
@@ -162701,6 +165554,7 @@ export const TracerDashboardQueryResponse = zod.object({
     query_cached: zod.boolean().optional(),
     query_refresh_failed: zod.boolean().optional(),
     query_refreshing: zod.boolean().optional(),
+    query_queued: zod.boolean().optional(),
     query_snapshot_version_ceiling: zod.number().min(1).optional(),
     query_snapshot_capture_count: zod
       .number()
@@ -162718,36 +165572,6 @@ export const TracerDashboardQueryResponse = zod.object({
  */
 export const tracerDashboardSimulationAgentsResponseNameMax = 255;
 
-export const tracerDashboardSimulationAgentsResponseCreatedByEmailMax = 254;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardSimulationAgentsResponseCreatedByRoleMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByEmailMax = 254;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardSimulationAgentsResponseUpdatedByRoleMax = 255;
-
 export const TracerDashboardSimulationAgentsResponseItem = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(tracerDashboardSimulationAgentsResponseNameMax),
@@ -162756,159 +165580,15 @@ export const TracerDashboardSimulationAgentsResponseItem = zod.object({
   created_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseCreatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseCreatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationNameMax,
-            ),
-          display_name: zod
-            .string()
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationDisplayNameMax,
-            )
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationRegionMax,
-            )
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardSimulationAgentsResponseCreatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardSimulationAgentsResponseCreatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   updated_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseUpdatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardSimulationAgentsResponseUpdatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationNameMax,
-            ),
-          display_name: zod
-            .string()
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationDisplayNameMax,
-            )
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRegionMax,
-            )
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardSimulationAgentsResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardSimulationAgentsResponseUpdatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -162944,9 +165624,7 @@ export const tracerDashboardWidgetsListResponseResultsItemWidthMin =
   -2147483648;
 export const tracerDashboardWidgetsListResponseResultsItemWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsListResponseResultsItemHeightMin =
-  -2147483648;
-export const tracerDashboardWidgetsListResponseResultsItemHeightMax = 2147483647;
+export const tracerDashboardWidgetsListResponseResultsItemHeightMax = 10000;
 
 export const TracerDashboardWidgetsListResponse = zod.object({
   count: zod.number(),
@@ -162973,7 +165651,7 @@ export const TracerDashboardWidgetsListResponse = zod.object({
         .optional(),
       height: zod
         .number()
-        .min(tracerDashboardWidgetsListResponseResultsItemHeightMin)
+        .min(1)
         .max(tracerDashboardWidgetsListResponseResultsItemHeightMax)
         .optional(),
       query_config: zod
@@ -163007,8 +165685,7 @@ export const tracerDashboardWidgetsCreateBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsCreateBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsCreateBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsCreateBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsCreateBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsCreateBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsCreateBody = zod.object({
   name: zod
@@ -163029,7 +165706,7 @@ export const TracerDashboardWidgetsCreateBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsCreateBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsCreateBodyHeightMax)
     .optional(),
   query_config: zod
@@ -163121,6 +165798,7 @@ export const TracerDashboardWidgetsPreviewQueryBody = zod.object({
         .optional(),
       custom_start: zod.iso.datetime({ offset: true }).optional(),
       custom_end: zod.iso.datetime({ offset: true }).optional(),
+      timezone: zod.string().min(1).optional(),
     }),
     granularity: zod
       .enum(["minute", "hour", "day", "week", "month"])
@@ -163564,6 +166242,7 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
                 ci_reason: zod.string().optional(),
               }),
             ),
+            aggregate_value: zod.number().optional(),
           }),
         ),
         derived_context: zod
@@ -163840,6 +166519,7 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
             tracerDashboardWidgetsPreviewQueryResponseResultMetricsItemUnscoredCountMin,
           )
           .optional(),
+        breakdown_values_omitted: zod.number().min(1).optional(),
         query_complete: zod.boolean().optional(),
         query_sampled: zod.boolean().optional(),
         query_status: zod.enum(["complete", "degraded"]).optional(),
@@ -163913,6 +166593,7 @@ export const TracerDashboardWidgetsPreviewQueryResponse = zod.object({
     query_cached: zod.boolean().optional(),
     query_refresh_failed: zod.boolean().optional(),
     query_refreshing: zod.boolean().optional(),
+    query_queued: zod.boolean().optional(),
     query_snapshot_version_ceiling: zod.number().min(1).optional(),
     query_snapshot_capture_count: zod
       .number()
@@ -163944,8 +166625,7 @@ export const tracerDashboardWidgetsReorderBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsReorderBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsReorderBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsReorderBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsReorderBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsReorderBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsReorderBody = zod.object({
   name: zod
@@ -163966,7 +166646,7 @@ export const TracerDashboardWidgetsReorderBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsReorderBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsReorderBodyHeightMax)
     .optional(),
   query_config: zod
@@ -163996,8 +166676,7 @@ export const tracerDashboardWidgetsReadResponsePositionMax = 2147483647;
 export const tracerDashboardWidgetsReadResponseWidthMin = -2147483648;
 export const tracerDashboardWidgetsReadResponseWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsReadResponseHeightMin = -2147483648;
-export const tracerDashboardWidgetsReadResponseHeightMax = 2147483647;
+export const tracerDashboardWidgetsReadResponseHeightMax = 10000;
 
 export const TracerDashboardWidgetsReadResponse = zod.object({
   id: zod.guid().optional(),
@@ -164019,7 +166698,7 @@ export const TracerDashboardWidgetsReadResponse = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsReadResponseHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsReadResponseHeightMax)
     .optional(),
   query_config: zod
@@ -164052,8 +166731,7 @@ export const tracerDashboardWidgetsUpdateBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsUpdateBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsUpdateBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsUpdateBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsUpdateBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsUpdateBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsUpdateBody = zod.object({
   name: zod
@@ -164074,7 +166752,7 @@ export const TracerDashboardWidgetsUpdateBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsUpdateBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsUpdateBodyHeightMax)
     .optional(),
   query_config: zod
@@ -164099,8 +166777,7 @@ export const tracerDashboardWidgetsUpdateResponsePositionMax = 2147483647;
 export const tracerDashboardWidgetsUpdateResponseWidthMin = -2147483648;
 export const tracerDashboardWidgetsUpdateResponseWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsUpdateResponseHeightMin = -2147483648;
-export const tracerDashboardWidgetsUpdateResponseHeightMax = 2147483647;
+export const tracerDashboardWidgetsUpdateResponseHeightMax = 10000;
 
 export const TracerDashboardWidgetsUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -164122,7 +166799,7 @@ export const TracerDashboardWidgetsUpdateResponse = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsUpdateResponseHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsUpdateResponseHeightMax)
     .optional(),
   query_config: zod
@@ -164155,8 +166832,7 @@ export const tracerDashboardWidgetsPartialUpdateBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsPartialUpdateBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsPartialUpdateBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsPartialUpdateBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsPartialUpdateBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsPartialUpdateBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsPartialUpdateBody = zod.object({
   name: zod
@@ -164177,7 +166853,7 @@ export const TracerDashboardWidgetsPartialUpdateBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsPartialUpdateBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsPartialUpdateBodyHeightMax)
     .optional(),
   query_config: zod
@@ -164203,8 +166879,7 @@ export const tracerDashboardWidgetsPartialUpdateResponsePositionMax = 2147483647
 export const tracerDashboardWidgetsPartialUpdateResponseWidthMin = -2147483648;
 export const tracerDashboardWidgetsPartialUpdateResponseWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsPartialUpdateResponseHeightMin = -2147483648;
-export const tracerDashboardWidgetsPartialUpdateResponseHeightMax = 2147483647;
+export const tracerDashboardWidgetsPartialUpdateResponseHeightMax = 10000;
 
 export const TracerDashboardWidgetsPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -164226,7 +166901,7 @@ export const TracerDashboardWidgetsPartialUpdateResponse = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsPartialUpdateResponseHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsPartialUpdateResponseHeightMax)
     .optional(),
   query_config: zod
@@ -164267,8 +166942,7 @@ export const tracerDashboardWidgetsDuplicateWidgetBodyPositionMax = 2147483647;
 export const tracerDashboardWidgetsDuplicateWidgetBodyWidthMin = -2147483648;
 export const tracerDashboardWidgetsDuplicateWidgetBodyWidthMax = 2147483647;
 
-export const tracerDashboardWidgetsDuplicateWidgetBodyHeightMin = -2147483648;
-export const tracerDashboardWidgetsDuplicateWidgetBodyHeightMax = 2147483647;
+export const tracerDashboardWidgetsDuplicateWidgetBodyHeightMax = 10000;
 
 export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
   name: zod
@@ -164289,7 +166963,7 @@ export const TracerDashboardWidgetsDuplicateWidgetBody = zod.object({
     .optional(),
   height: zod
     .number()
-    .min(tracerDashboardWidgetsDuplicateWidgetBodyHeightMin)
+    .min(1)
     .max(tracerDashboardWidgetsDuplicateWidgetBodyHeightMax)
     .optional(),
   query_config: zod
@@ -164429,6 +167103,7 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
                 ci_reason: zod.string().optional(),
               }),
             ),
+            aggregate_value: zod.number().optional(),
           }),
         ),
         derived_context: zod
@@ -164705,6 +167380,7 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
             tracerDashboardWidgetsExecuteQueryResponseResultMetricsItemUnscoredCountMin,
           )
           .optional(),
+        breakdown_values_omitted: zod.number().min(1).optional(),
         query_complete: zod.boolean().optional(),
         query_sampled: zod.boolean().optional(),
         query_status: zod.enum(["complete", "degraded"]).optional(),
@@ -164778,6 +167454,7 @@ export const TracerDashboardWidgetsExecuteQueryResponse = zod.object({
     query_cached: zod.boolean().optional(),
     query_refresh_failed: zod.boolean().optional(),
     query_refreshing: zod.boolean().optional(),
+    query_queued: zod.boolean().optional(),
     query_snapshot_version_ceiling: zod.number().min(1).optional(),
     query_snapshot_capture_count: zod
       .number()
@@ -164800,36 +167477,6 @@ export const TracerDashboardReadParams = zod.object({
 
 export const tracerDashboardReadResponseNameMax = 255;
 
-export const tracerDashboardReadResponseCreatedByEmailMax = 254;
-
-export const tracerDashboardReadResponseCreatedByNameMax = 255;
-
-export const tracerDashboardReadResponseCreatedByOrganizationNameMax = 255;
-
-export const tracerDashboardReadResponseCreatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardReadResponseCreatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardReadResponseCreatedByRoleMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByEmailMax = 254;
-
-export const tracerDashboardReadResponseUpdatedByNameMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationNameMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationDisplayNameMax = 255;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationRegionMax = 16;
-
-export const tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin = 0;
-export const tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax = 32767;
-
-export const tracerDashboardReadResponseUpdatedByRoleMax = 255;
-
 export const TracerDashboardReadResponse = zod.object({
   id: zod.guid().optional(),
   name: zod.string().min(1).max(tracerDashboardReadResponseNameMax),
@@ -164838,147 +167485,15 @@ export const TracerDashboardReadResponse = zod.object({
   created_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardReadResponseCreatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardReadResponseCreatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseCreatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardReadResponseCreatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseCreatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardReadResponseCreatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardReadResponseCreatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   updated_by: zod
     .object({
       id: zod.guid().optional(),
-      email: zod
-        .email()
-        .min(1)
-        .max(tracerDashboardReadResponseUpdatedByEmailMax),
-      name: zod
-        .string()
-        .min(1)
-        .max(tracerDashboardReadResponseUpdatedByNameMax),
-      organization_role: zod
-        .enum([
-          "Owner",
-          "Admin",
-          "Member",
-          "Operator",
-          "Viewer",
-          "workspace_admin",
-          "workspace_member",
-          "workspace_operator",
-          "workspace_viewer",
-        ])
-        .optional(),
-      organization: zod
-        .object({
-          id: zod.guid().optional(),
-          created_at: zod.iso.datetime({ offset: true }).optional(),
-          name: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseUpdatedByOrganizationNameMax),
-          display_name: zod
-            .string()
-            .max(tracerDashboardReadResponseUpdatedByOrganizationDisplayNameMax)
-            .optional(),
-          is_new: zod.boolean().optional(),
-          ws_enabled: zod.boolean().optional(),
-          region: zod
-            .string()
-            .min(1)
-            .max(tracerDashboardReadResponseUpdatedByOrganizationRegionMax)
-            .optional(),
-          require_2fa: zod.boolean().optional(),
-          require_2fa_grace_period_days: zod
-            .number()
-            .min(
-              tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMin,
-            )
-            .max(
-              tracerDashboardReadResponseUpdatedByOrganizationRequire2faGracePeriodDaysMax,
-            )
-            .optional(),
-          require_2fa_enforced_at: zod.iso
-            .datetime({ offset: true })
-            .optional(),
-        })
-        .optional(),
-      created_at: zod.iso.datetime({ offset: true }).optional(),
-      status: zod.string().optional(),
-      role: zod
-        .string()
-        .max(tracerDashboardReadResponseUpdatedByRoleMax)
-        .optional()
-        .describe(
-          "User's job role (e.g., Data Scientist, ML Engineer, or custom role)",
-        ),
-      goals: zod
-        .looseObject({})
-        .optional()
-        .describe("List of user's goals for using the platform"),
+      name: zod.string().min(1).optional(),
+      email: zod.email().min(1).optional(),
     })
     .optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
@@ -165047,7 +167562,7 @@ export const tracerDashboardExportResponseResultDashboardWidgetsItemWidthDefault
 export const tracerDashboardExportResponseResultDashboardWidgetsItemWidthMax = 12;
 
 export const tracerDashboardExportResponseResultDashboardWidgetsItemHeightDefault = 4;
-export const tracerDashboardExportResponseResultDashboardWidgetsItemHeightMax = 100;
+export const tracerDashboardExportResponseResultDashboardWidgetsItemHeightMax = 10000;
 
 export const tracerDashboardExportResponseResultDashboardWidgetsItemQueryConfigDefault =
   {};
@@ -165245,7 +167760,7 @@ export const tracerDatasetPreviewSourcesBodySessionIdsItemMax = 255;
 export const tracerDatasetPreviewSourcesBodySessionIdsMax = 200;
 
 export const TracerDatasetPreviewSourcesBody = zod.object({
-  project: zod.guid(),
+  project: zod.guid().optional(),
   source_kind: zod.enum(["traces", "spans", "sessions"]),
   failures_only: zod
     .boolean()
@@ -165344,12 +167859,14 @@ export const TracerDatasetPreviewSourcesBody = zod.object({
     )
     .max(tracerDatasetPreviewSourcesBodySessionIdsMax)
     .optional(),
+  window: zod.enum(["24h", "7d", "14d", "30d"]).optional(),
 });
 
 export const tracerDatasetPreviewSourcesResponseResultMatchingMin = 0;
 
 export const TracerDatasetPreviewSourcesResponse = zod.object({
   result: zod.object({
+    project_id: zod.guid(),
     items: zod.array(
       zod.object({
         span_id: zod.string().min(1),
@@ -173961,10 +176478,11 @@ export const tracerEvalTaskListResponseResultsItemSamplingPolicyPanelMax = 64;
 export const tracerEvalTaskListResponseResultsItemSamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskListResponseResultsItemSamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskListResponseResultsItemWebhookUrlMax = 2048;
+
 export const tracerEvalTaskListResponseResultsItemSpansLimitMax = 1000000;
 
 export const tracerEvalTaskListResponseResultsItemRowTypeDefault = `spans`;
-export const tracerEvalTaskListResponseResultsItemWebhookUrlMax = 2048;
 
 export const TracerEvalTaskListResponse = zod.object({
   count: zod.number(),
@@ -174515,6 +177033,40 @@ export const TracerEvalTaskListResponse = zod.object({
         .describe(
           "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
         ),
+      run_condition: zod
+        .object({
+          eval_config_id: zod.guid(),
+          operator: zod.enum(["gt", "lt", "eq", "fail"]),
+          value: zod
+            .looseObject({})
+            .optional()
+            .describe("Any valid JSON value."),
+          task_id: zod.guid(),
+        })
+        .optional()
+        .describe(
+          "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+        ),
+      webhook_url: zod
+        .url()
+        .max(tracerEvalTaskListResponseResultsItemWebhookUrlMax)
+        .optional()
+        .describe(
+          "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+        ),
+      webhook_condition: zod
+        .object({
+          eval_config_id: zod.guid(),
+          operator: zod.enum(["gt", "lt", "eq", "fail"]),
+          value: zod
+            .looseObject({})
+            .optional()
+            .describe("Any valid JSON value."),
+        })
+        .optional()
+        .describe(
+          "Which results are sent. Required while a webhook URL is set; null clears it.",
+        ),
       last_run: zod.iso.datetime({ offset: true }).optional(),
       spans_limit: zod
         .number()
@@ -174545,25 +177097,6 @@ export const TracerEvalTaskListResponse = zod.object({
       failed_spans: zod.looseObject({}).optional(),
       progress: zod.string().optional(),
       reuse_existing: zod.boolean().optional(),
-      run_condition: zod
-        .object({
-          eval_config_id: zod.guid(),
-          operator: zod.enum(["gt", "lt", "eq", "fail"]),
-          value: zod.looseObject({}).optional(),
-          task_id: zod.guid(),
-        })
-        .optional(),
-      webhook_url: zod
-        .url()
-        .max(tracerEvalTaskListResponseResultsItemWebhookUrlMax)
-        .optional(),
-      webhook_condition: zod
-        .object({
-          eval_config_id: zod.guid(),
-          operator: zod.enum(["gt", "lt", "eq", "fail"]),
-          value: zod.looseObject({}).optional(),
-        })
-        .optional(),
       webhook_configured: zod.boolean().optional(),
     }),
   ),
@@ -174648,10 +177181,11 @@ export const tracerEvalTaskCreateBodySamplingPolicyPanelMax = 64;
 export const tracerEvalTaskCreateBodySamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskCreateBodySamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskCreateBodyWebhookUrlMax = 2048;
+
 export const tracerEvalTaskCreateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskCreateBodyRowTypeDefault = `spans`;
-export const tracerEvalTaskCreateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskCreateBody = zod.object({
   project: zod.guid(),
@@ -175125,6 +177659,34 @@ export const TracerEvalTaskCreateBody = zod.object({
     .describe(
       "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
     ),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      task_id: zod.guid(),
+    })
+    .optional()
+    .describe(
+      "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+    ),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskCreateBodyWebhookUrlMax)
+    .optional()
+    .describe(
+      "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+    ),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe(
+      "Which results are sent. Required while a webhook URL is set; null clears it.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -175142,22 +177704,6 @@ export const TracerEvalTaskCreateBody = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   reuse_existing: zod.boolean().optional(),
-  run_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-      task_id: zod.guid(),
-    })
-    .optional(),
-  webhook_url: zod.url().max(tracerEvalTaskCreateBodyWebhookUrlMax).optional(),
-  webhook_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-    })
-    .optional(),
 });
 
 export const tracerEvalTaskCreateResponseStatusDefault = true;
@@ -175537,6 +178083,13 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
         evalType: zod.string().nullable(),
         templateType: zod.string().nullable(),
         outputType: zod.string().nullable(),
+        pinned_version: zod
+          .guid()
+          .optional()
+          .describe(
+            "The evaluator version runs use; null is its default version.",
+          ),
+        pinned_version_number: zod.number().optional(),
       }),
     ),
     spans_limit: zod.number().nullable(),
@@ -175857,9 +178410,59 @@ export const TracerEvalTaskGetEvalDetailsResponse = zod.object({
     last_run: zod.iso.datetime({ offset: true }).nullable(),
     run_type: zod.enum(["continuous", "historical", ""]).nullable(),
     row_type: zod.enum(["spans", "traces", "sessions", "voiceCalls"]),
-    run_condition: zod.union([zod.looseObject({}), zod.null()]),
-    webhook_configured: zod.boolean(),
-    webhook_condition: zod.union([zod.looseObject({}), zod.null()]),
+    weekly_spend_limit_usd: zod.string().nullable(),
+    spend_limit_reached: zod
+      .boolean()
+      .optional()
+      .describe("Whether the limit holds new evaluations back now."),
+    spend_limit_reason: zod
+      .enum(["limit_reached", "spend_unknown"])
+      .optional()
+      .describe("Why new evaluations are held back; null when they are not."),
+    spend_limit_holds_rows: zod
+      .boolean()
+      .optional()
+      .describe("Whether the limit left rows of this task unevaluated."),
+    run_condition: zod
+      .union([
+        zod
+          .object({
+            eval_config_id: zod.guid(),
+            operator: zod.enum(["gt", "lt", "eq", "fail"]),
+            value: jsonValueSchema.optional().describe("Any valid JSON value."),
+            task_id: zod.guid(),
+          })
+          .describe(
+            "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+          ),
+        zod.null(),
+      ])
+      .optional(),
+    webhook_configured: zod
+      .boolean()
+      .optional()
+      .describe("Whether a result webhook is set. Its URL is never returned."),
+    webhook_condition: zod
+      .union([
+        zod
+          .object({
+            eval_config_id: zod.guid(),
+            operator: zod.enum(["gt", "lt", "eq", "fail"]),
+            value: jsonValueSchema.optional().describe("Any valid JSON value."),
+          })
+          .describe(
+            "Which results are sent. Required while a webhook URL is set; null clears it.",
+          ),
+        zod.null(),
+      ])
+      .optional(),
+    webhook_signing_secret: zod
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'The key that signs the task\'s deliveries: X-FutureAGI-Signature is "v1=" and the hex HMAC-SHA256 of X-FutureAGI-Timestamp, a dot and the request body. Null without a webhook, or without edit access.',
+      ),
   }),
 });
 
@@ -175885,6 +178488,8 @@ export const TracerEvalTaskGetEvalTaskLogsResponse = zod.object({
     warnings_count: zod.number(),
     total_count: zod.number(),
     target_count: zod.number(),
+    counts_sampled: zod.boolean(),
+    counts_row_limit: zod.number().min(1),
     error_groups: zod.array(
       zod.object({
         normalized: zod.string().min(1),
@@ -177923,6 +180528,8 @@ export const tracerEvalTaskUpdateEvalTaskBodySamplingPolicyPanelMax = 64;
 export const tracerEvalTaskUpdateEvalTaskBodySamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskUpdateEvalTaskBodySamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskUpdateEvalTaskBodyWebhookUrlMax = 2048;
+
 export const tracerEvalTaskUpdateEvalTaskBodyNameMax = 255;
 
 export const tracerEvalTaskUpdateEvalTaskBodyFiltersOneDateRangeMin = 2;
@@ -177937,8 +180544,6 @@ export const tracerEvalTaskUpdateEvalTaskBodyFiltersOneSpanAttributesFiltersItem
 export const tracerEvalTaskUpdateEvalTaskBodySamplingRateMax = 100;
 
 export const tracerEvalTaskUpdateEvalTaskBodySpansLimitMax = 1000000;
-
-export const tracerEvalTaskUpdateEvalTaskBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
   sampling_policy: zod
@@ -178238,6 +180843,34 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
     .describe(
       "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
     ),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      task_id: zod.guid(),
+    })
+    .optional()
+    .describe(
+      "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+    ),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskUpdateEvalTaskBodyWebhookUrlMax)
+    .optional()
+    .describe(
+      "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+    ),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe(
+      "Which results are sent. Required while a webhook URL is set; null clears it.",
+    ),
   name: zod
     .string()
     .min(1)
@@ -178479,27 +181112,9 @@ export const TracerEvalTaskUpdateEvalTaskBody = zod.object({
         mapping: zod.record(zod.string(), zod.string()).optional(),
         config: zod.record(zod.string(), zod.string()).optional(),
         error_localizer: zod.boolean().optional(),
+        pinned_version: zod.guid().optional(),
       }),
     )
-    .optional(),
-  run_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-      task_id: zod.guid(),
-    })
-    .optional(),
-  webhook_url: zod
-    .url()
-    .max(tracerEvalTaskUpdateEvalTaskBodyWebhookUrlMax)
-    .optional(),
-  webhook_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-    })
     .optional(),
   edit_type: zod.enum(["edit_rerun", "fresh_run"]),
   eval_task_id: zod.guid(),
@@ -178604,10 +181219,11 @@ export const tracerEvalTaskReadResponseSamplingPolicyPanelMax = 64;
 export const tracerEvalTaskReadResponseSamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskReadResponseSamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskReadResponseWebhookUrlMax = 2048;
+
 export const tracerEvalTaskReadResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskReadResponseRowTypeDefault = `spans`;
-export const tracerEvalTaskReadResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskReadResponse = zod.object({
   id: zod.guid().optional(),
@@ -179086,6 +181702,34 @@ export const TracerEvalTaskReadResponse = zod.object({
     .describe(
       "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
     ),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      task_id: zod.guid(),
+    })
+    .optional()
+    .describe(
+      "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+    ),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskReadResponseWebhookUrlMax)
+    .optional()
+    .describe(
+      "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+    ),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe(
+      "Which results are sent. Required while a webhook URL is set; null clears it.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -179109,25 +181753,6 @@ export const TracerEvalTaskReadResponse = zod.object({
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
   reuse_existing: zod.boolean().optional(),
-  run_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-      task_id: zod.guid(),
-    })
-    .optional(),
-  webhook_url: zod
-    .url()
-    .max(tracerEvalTaskReadResponseWebhookUrlMax)
-    .optional(),
-  webhook_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-    })
-    .optional(),
   webhook_configured: zod.boolean().optional(),
 });
 
@@ -179214,10 +181839,11 @@ export const tracerEvalTaskUpdateBodySamplingPolicyPanelMax = 64;
 export const tracerEvalTaskUpdateBodySamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskUpdateBodySamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskUpdateBodyWebhookUrlMax = 2048;
+
 export const tracerEvalTaskUpdateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskUpdateBodyRowTypeDefault = `spans`;
-export const tracerEvalTaskUpdateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateBody = zod.object({
   project: zod.guid(),
@@ -179691,6 +182317,34 @@ export const TracerEvalTaskUpdateBody = zod.object({
     .describe(
       "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
     ),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      task_id: zod.guid(),
+    })
+    .optional()
+    .describe(
+      "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+    ),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskUpdateBodyWebhookUrlMax)
+    .optional()
+    .describe(
+      "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+    ),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe(
+      "Which results are sent. Required while a webhook URL is set; null clears it.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -179708,22 +182362,6 @@ export const TracerEvalTaskUpdateBody = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   reuse_existing: zod.boolean().optional(),
-  run_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-      task_id: zod.guid(),
-    })
-    .optional(),
-  webhook_url: zod.url().max(tracerEvalTaskUpdateBodyWebhookUrlMax).optional(),
-  webhook_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-    })
-    .optional(),
 });
 
 export const tracerEvalTaskUpdateResponseNameMax = 255;
@@ -179805,10 +182443,11 @@ export const tracerEvalTaskUpdateResponseSamplingPolicyPanelMax = 64;
 export const tracerEvalTaskUpdateResponseSamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskUpdateResponseSamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskUpdateResponseWebhookUrlMax = 2048;
+
 export const tracerEvalTaskUpdateResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskUpdateResponseRowTypeDefault = `spans`;
-export const tracerEvalTaskUpdateResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -180291,6 +182930,34 @@ export const TracerEvalTaskUpdateResponse = zod.object({
     .describe(
       "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
     ),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      task_id: zod.guid(),
+    })
+    .optional()
+    .describe(
+      "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+    ),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskUpdateResponseWebhookUrlMax)
+    .optional()
+    .describe(
+      "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+    ),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe(
+      "Which results are sent. Required while a webhook URL is set; null clears it.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -180314,25 +182981,6 @@ export const TracerEvalTaskUpdateResponse = zod.object({
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
   reuse_existing: zod.boolean().optional(),
-  run_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-      task_id: zod.guid(),
-    })
-    .optional(),
-  webhook_url: zod
-    .url()
-    .max(tracerEvalTaskUpdateResponseWebhookUrlMax)
-    .optional(),
-  webhook_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-    })
-    .optional(),
   webhook_configured: zod.boolean().optional(),
 });
 
@@ -180419,10 +183067,11 @@ export const tracerEvalTaskPartialUpdateBodySamplingPolicyPanelMax = 64;
 export const tracerEvalTaskPartialUpdateBodySamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskPartialUpdateBodySamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskPartialUpdateBodyWebhookUrlMax = 2048;
+
 export const tracerEvalTaskPartialUpdateBodySpansLimitMax = 1000000;
 
 export const tracerEvalTaskPartialUpdateBodyRowTypeDefault = `spans`;
-export const tracerEvalTaskPartialUpdateBodyWebhookUrlMax = 2048;
 
 export const TracerEvalTaskPartialUpdateBody = zod.object({
   project: zod.guid(),
@@ -180930,6 +183579,34 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
     .describe(
       "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
     ),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      task_id: zod.guid(),
+    })
+    .optional()
+    .describe(
+      "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+    ),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskPartialUpdateBodyWebhookUrlMax)
+    .optional()
+    .describe(
+      "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+    ),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe(
+      "Which results are sent. Required while a webhook URL is set; null clears it.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -180947,25 +183624,6 @@ export const TracerEvalTaskPartialUpdateBody = zod.object({
   evals: zod.array(zod.guid()),
   failed_spans: zod.looseObject({}).optional(),
   reuse_existing: zod.boolean().optional(),
-  run_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-      task_id: zod.guid(),
-    })
-    .optional(),
-  webhook_url: zod
-    .url()
-    .max(tracerEvalTaskPartialUpdateBodyWebhookUrlMax)
-    .optional(),
-  webhook_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-    })
-    .optional(),
 });
 
 export const tracerEvalTaskPartialUpdateResponseNameMax = 255;
@@ -181047,10 +183705,11 @@ export const tracerEvalTaskPartialUpdateResponseSamplingPolicyPanelMax = 64;
 export const tracerEvalTaskPartialUpdateResponseSamplingPolicyPrnStartMin = 0;
 export const tracerEvalTaskPartialUpdateResponseSamplingPolicyPrnStartMax = 100;
 
+export const tracerEvalTaskPartialUpdateResponseWebhookUrlMax = 2048;
+
 export const tracerEvalTaskPartialUpdateResponseSpansLimitMax = 1000000;
 
 export const tracerEvalTaskPartialUpdateResponseRowTypeDefault = `spans`;
-export const tracerEvalTaskPartialUpdateResponseWebhookUrlMax = 2048;
 
 export const TracerEvalTaskPartialUpdateResponse = zod.object({
   id: zod.guid().optional(),
@@ -181583,6 +184242,34 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
     .describe(
       "Soft weekly spend limit in USD: new evaluation runs stop once recorded spend reaches this limit. Runs already in progress finish and can take spend past it. Null means no limit. Resets Monday 00:00 UTC.",
     ),
+  run_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+      task_id: zod.guid(),
+    })
+    .optional()
+    .describe(
+      "Evaluate a row only when another task's result for the same row meets this condition. Null evaluates every row. Not available for session tasks.",
+    ),
+  webhook_url: zod
+    .url()
+    .max(tracerEvalTaskPartialUpdateResponseWebhookUrlMax)
+    .optional()
+    .describe(
+      "Public HTTPS address that receives each matching span or trace result of the task, signed. Write-only; an empty string turns delivery off.",
+    ),
+  webhook_condition: zod
+    .object({
+      eval_config_id: zod.guid(),
+      operator: zod.enum(["gt", "lt", "eq", "fail"]),
+      value: zod.looseObject({}).optional().describe("Any valid JSON value."),
+    })
+    .optional()
+    .describe(
+      "Which results are sent. Required while a webhook URL is set; null clears it.",
+    ),
   last_run: zod.iso.datetime({ offset: true }).optional(),
   spans_limit: zod
     .number()
@@ -181606,25 +184293,6 @@ export const TracerEvalTaskPartialUpdateResponse = zod.object({
   failed_spans: zod.looseObject({}).optional(),
   progress: zod.string().optional(),
   reuse_existing: zod.boolean().optional(),
-  run_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-      task_id: zod.guid(),
-    })
-    .optional(),
-  webhook_url: zod
-    .url()
-    .max(tracerEvalTaskPartialUpdateResponseWebhookUrlMax)
-    .optional(),
-  webhook_condition: zod
-    .object({
-      eval_config_id: zod.guid(),
-      operator: zod.enum(["gt", "lt", "eq", "fail"]),
-      value: zod.looseObject({}).optional(),
-    })
-    .optional(),
   webhook_configured: zod.boolean().optional(),
 });
 
@@ -181690,6 +184358,9 @@ export const TracerExportSchedulesListResponse = zod.object({
         .optional(),
       interval: zod.enum(["hourly", "daily"]).optional(),
       last_run_at: zod.iso.datetime({ offset: true }).optional(),
+      last_status: zod.string().min(1).optional(),
+      last_error: zod.string().min(1).optional(),
+      next_run_at: zod.iso.datetime({ offset: true }).optional(),
       enabled: zod.boolean().optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -181910,6 +184581,9 @@ export const TracerExportSchedulesReadResponse = zod.object({
     .optional(),
   interval: zod.enum(["hourly", "daily"]).optional(),
   last_run_at: zod.iso.datetime({ offset: true }).optional(),
+  last_status: zod.string().min(1).optional(),
+  last_error: zod.string().min(1).optional(),
+  next_run_at: zod.iso.datetime({ offset: true }).optional(),
   enabled: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -182053,6 +184727,9 @@ export const TracerExportSchedulesPartialUpdateResponse = zod.object({
     .optional(),
   interval: zod.enum(["hourly", "daily"]).optional(),
   last_run_at: zod.iso.datetime({ offset: true }).optional(),
+  last_status: zod.string().min(1).optional(),
+  last_error: zod.string().min(1).optional(),
+  next_run_at: zod.iso.datetime({ offset: true }).optional(),
   enabled: zod.boolean().optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
@@ -182581,7 +185258,6 @@ export const TracerFeedIssuesStatsListResponse = zod.object({
     reopened: zod.number(),
     acknowledged: zod.number(),
     resolved: zod.number(),
-    affected_users: zod.number(),
   }),
 });
 
@@ -182928,6 +185604,7 @@ export const tracerFeedIssuesOverviewListResponseStatusDefault = true;
 export const tracerFeedIssuesOverviewListResponseResultPatternSummaryInsightsItemTitleDefault = ``;
 
 export const tracerFeedIssuesOverviewListResponseResultRepresentativeTotalDefault = 0;
+export const tracerFeedIssuesOverviewListResponseResultUsersInWindowDefault = 0;
 
 export const TracerFeedIssuesOverviewListResponse = zod.object({
   status: zod
@@ -183015,6 +185692,9 @@ export const TracerFeedIssuesOverviewListResponse = zod.object({
       .default(
         tracerFeedIssuesOverviewListResponseResultRepresentativeTotalDefault,
       ),
+    users_in_window: zod
+      .number()
+      .default(tracerFeedIssuesOverviewListResponseResultUsersInWindowDefault),
     voice_provider: zod.string().min(1).optional(),
   }),
 });
@@ -183189,6 +185869,8 @@ export const tracerFeedIssuesTracesListQueryLimitMax = 500;
 export const tracerFeedIssuesTracesListQueryOffsetDefault = 0;
 export const tracerFeedIssuesTracesListQueryOffsetMin = 0;
 
+export const tracerFeedIssuesTracesListQuerySearchMax = 200;
+
 export const TracerFeedIssuesTracesListQueryParams = zod.object({
   limit: zod
     .number()
@@ -183199,6 +185881,7 @@ export const TracerFeedIssuesTracesListQueryParams = zod.object({
     .number()
     .min(tracerFeedIssuesTracesListQueryOffsetMin)
     .default(tracerFeedIssuesTracesListQueryOffsetDefault),
+  search: zod.string().max(tracerFeedIssuesTracesListQuerySearchMax).optional(),
 });
 
 export const tracerFeedIssuesTracesListResponseStatusDefault = true;
@@ -183230,6 +185913,7 @@ export const TracerFeedIssuesTracesListResponse = zod.object({
       }),
     ),
     total: zod.number(),
+    total_exact: zod.boolean(),
   }),
 });
 
@@ -183243,12 +185927,15 @@ export const TracerFeedIssuesTrendsListParams = zod.object({
 export const tracerFeedIssuesTrendsListQueryDaysDefault = 14;
 export const tracerFeedIssuesTrendsListQueryDaysMax = 90;
 
+export const tracerFeedIssuesTrendsListQueryTzMax = 64;
+
 export const TracerFeedIssuesTrendsListQueryParams = zod.object({
   days: zod
     .number()
     .min(1)
     .max(tracerFeedIssuesTrendsListQueryDaysMax)
     .default(tracerFeedIssuesTrendsListQueryDaysDefault),
+  tz: zod.string().min(1).max(tracerFeedIssuesTrendsListQueryTzMax).optional(),
 });
 
 export const tracerFeedIssuesTrendsListResponseStatusDefault = true;
@@ -183291,6 +185978,7 @@ export const TracerFeedIssuesTrendsListResponse = zod.object({
         }),
       ),
     ),
+    time_zone: zod.string().min(1),
   }),
 });
 
@@ -188247,6 +190935,7 @@ export const TracerObservationSpanCreateBody = zod.object({
 export const TracerObservationSpanAddAnnotationsBody = zod.object({
   observation_span_id: zod.string().optional(),
   trace_id: zod.guid().optional(),
+  project_id: zod.guid().optional(),
   annotation_values: zod.record(zod.string(), zod.looseObject({})),
   notes: zod.string().optional(),
 });
@@ -189692,6 +192381,12 @@ export const TracerObservationSpanListSpansObserveQueryParams = zod.object({
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
     ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
+    ),
 });
 
 export const tracerObservationSpanListSpansObserveResponseResultMetadataTotalRowsMin = 0;
@@ -189870,6 +192565,12 @@ export const TracerObservationSpanListSpansObserveCreateBody = zod.object({
     .optional()
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
+    ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of span attribute keys to serve on each row; only these keys are returned, and [] returns none. Omit to return every attribute.",
     ),
 });
 
@@ -194764,7 +197465,7 @@ export const TracerPublicV1CommentsCreateBody = zod.object({
 });
 
 /**
- * Adds one row per trace (from its root span) or per span to the dataset, synchronously. Send `trace_ids` or `span_ids`, not both. Idempotent: an id this route or a bounded import already added to this dataset comes back in `unchanged` and adds no second row, so a retry is safe. Ids that are not the project's come back in `not_found`. Spans are written in parts of up to 200, each committed on its own: if a later part cannot be written, the answer is a 207 whose `failed` lists the ids to send again (ids in `added` are done). A 503 means nothing was added; retry. Rows added by the older background import or by hand carry no import receipt, so their traces or spans can be added again; a row a user deleted keeps its receipt, so adding it again reports `unchanged`. `mapping` names the span field each existing column takes; omitted, a column named after a span field (such as `input`) takes that field.
+ * Adds one row per trace (from its root span) or per span to the dataset, synchronously. Send `trace_ids` or `span_ids`, not both. Idempotent: an id this route or a bounded import already added to this dataset comes back in `unchanged` and adds no second row, so a retry is safe. Ids that are not the project's come back in `not_found`. Spans are written in parts of up to 200, each committed on its own: if a later part cannot be written, the answer is a 207 whose `failed` lists the ids to send again (ids in `added` are done). A 503 means nothing was added; retry. A 400 with code `schema_mismatch` names a row that a dataset set to reject mismatching rows refuses; nothing was added. Rows added by the older background import or by hand carry no import receipt, so their traces or spans can be added again; a row a user deleted keeps its receipt, so adding it again reports `unchanged`. `mapping` names the span field each existing column takes; omitted, a column named after a span field (such as `input`) takes that field.
  * @summary Add up to 1,000 traces or spans of a project to a dataset
  */
 export const TracerPublicV1DatasetItemsCreateParams = zod.object({
@@ -195334,7 +198035,7 @@ export const TracerPublicV1ExportSchedulesPauseResponse = zod.object({
 });
 
 /**
- * Switches the schedule on; the next run is one interval after the last run (or creation). The stored settings are checked as the app checks them; settings it would refuse answer 400 and the schedule stays as it was. Resuming a running schedule with valid settings answers 200 unchanged. Needs a full key whose user may manage scheduled exports in the app; any other answers 403.
+ * Switches the schedule on; `next_run_at` says when its next run is due. The stored settings are checked as the app checks them; settings it would refuse answer 400 and the schedule stays as it was. Resuming a running schedule with valid settings answers 200 unchanged. Needs a full key whose user may manage scheduled exports in the app; any other answers 403.
  * @summary Resume a scheduled export
  */
 export const TracerPublicV1ExportSchedulesResumeParams = zod.object({
@@ -197034,23 +199735,104 @@ export const TracerReplaySessionListResponse = zod.array(
  * Request body:
     project_id: uuid (required)
     replay_type: "session" or "trace" (default: "session")
-    ids: list of uuids (required if select_all=false)
+    ids: list of uuids (required if select_all=false; with
+        select_all, the rows left out)
     select_all: bool (default: false)
+    filters: the grid's filter list (required with a session select_all)
  * @summary Create a new replay session in INIT state.
  */
 export const tracerReplaySessionCreateBodyReplayTypeDefault = `session`;
 export const tracerReplaySessionCreateBodyIdsDefault = [];
 export const tracerReplaySessionCreateBodySelectAllDefault = false;
+export const tracerReplaySessionCreateBodyFiltersItemGroupMin = 0;
+export const tracerReplaySessionCreateBodyFiltersItemGroupMax = 2147483647;
 
 export const TracerReplaySessionCreateBody = zod.object({
   project_id: zod.guid(),
   replay_type: zod
     .enum(["session", "trace"])
     .default(tracerReplaySessionCreateBodyReplayTypeDefault),
-  ids: zod.array(zod.guid()).default(tracerReplaySessionCreateBodyIdsDefault),
+  ids: zod
+    .array(zod.guid())
+    .default(tracerReplaySessionCreateBodyIdsDefault)
+    .describe(
+      "The picked ids; with select_all, the rows left out of the selection.",
+    ),
   select_all: zod
     .boolean()
     .default(tracerReplaySessionCreateBodySelectAllDefault),
+  filters: zod
+    .array(
+      zod.object({
+        column_id: zod
+          .string()
+          .describe(
+            "Column or attribute id to filter on. Metric fields retain their stable metric_field:<uuid> identity in both column_id and optional property_id.",
+          ),
+        property_id: zod
+          .string()
+          .optional()
+          .describe("Optional stable namespaced Property Registry identity."),
+        display_name: zod
+          .string()
+          .optional()
+          .describe("Optional UI label for chips and saved views."),
+        source: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional source surface for mixed-source filters, for example traces, datasets, or simulation.",
+          ),
+        output_type: zod
+          .string()
+          .optional()
+          .describe(
+            "Optional metric output type metadata used by eval and annotation filters.",
+          ),
+        group: zod
+          .number()
+          .min(tracerReplaySessionCreateBodyFiltersItemGroupMin)
+          .max(tracerReplaySessionCreateBodyFiltersItemGroupMax)
+          .optional()
+          .describe(
+            "SKILL row-correlation group; omitted means 0. Groups are ANDed.",
+          ),
+        filter_config: zod.object({
+          filter_type: zod
+            .string()
+            .describe(
+              "Canonical field type, for example text, number, boolean, datetime, categorical, thumbs, annotator, score, array, or map. Legacy json is value-sensitive for SPAN_ATTRIBUTE filters: list values become array and object values become map. score is for ANNOTATION columns and names one score by its parts in an object filter_value: answer (a list of up to two filter_type/filter_op/filter_value comparisons), scored_from, scored_to, source_type, score_source and annotator_id.",
+            ),
+          filter_op: zod
+            .string()
+            .describe(
+              "Canonical operator from api_contracts/filter_contract.json, for example equals, not_equals, in, not_in, between, not_between, is_null, or is_not_null.",
+            ),
+          filter_value: zod
+            .unknown()
+            .optional()
+            .describe(
+              "Scalar, list, range tuple, boolean, or null depending on filter_op and filter_type.",
+            ),
+          col_type: zod
+            .string()
+            .optional()
+            .describe(
+              "Column family such as SYSTEM_METRIC, SPAN_ATTRIBUTE, EVAL_METRIC, METRIC_FIELD, ANNOTATION, SKILL, or NORMAL. METRIC_FIELD uses the active version and requires an authorized native-list context.",
+            ),
+          attribute_value_types: zod
+            .array(zod.enum(["string", "number", "boolean"]))
+            .optional()
+            .describe(
+              "Optional storage-family provenance aligned one-for-one with filter_value for mixed SPAN_ATTRIBUTE in/not_in filters. Null entries retain filter_type semantics for manually entered values.",
+            ),
+        }),
+      }),
+    )
+    .optional()
+    .describe(
+      "On trace, span, session, graph, and eval-task bounded reads, created_at/start_time datetime filters support equals, greater_than, greater_than_or_equal, less_than, less_than_or_equal, between, not_equals, not_between, is_null, and is_not_null. Missing bounds retain the finite default window: 30 days ago for the lower bound and request-time now for the upper bound. Between and not_between use half-open [start, end) ranges; not_equals excludes one DateTime64(6) microsecond. Because the physical created_at/start_time field is non-null, is_null returns an exact empty result without a ClickHouse read and is_not_null preserves the base window. Valid contradictions also return an exact empty result.",
+    ),
 });
 
 /**
@@ -197302,6 +200084,20 @@ export const TracerReplaySessionGenerateScenarioBody = zod.object({
   generate_graph: zod
     .boolean()
     .default(tracerReplaySessionGenerateScenarioBodyGenerateGraphDefault),
+});
+
+export const TracerReplaySessionGenerateScenarioResponse = zod.object({
+  id: zod.guid().optional(),
+  project: zod.guid(),
+  replay_type: zod.enum(["session", "trace"]),
+  ids: zod.looseObject({}).optional(),
+  select_all: zod.boolean().optional(),
+  current_step: zod.enum(["init", "generating", "completed"]).optional(),
+  agent_definition_id: zod.guid().optional(),
+  agent_definition_latest_version_id: zod.string().optional(),
+  scenario_id: zod.guid().optional(),
+  run_test_id: zod.guid().optional(),
+  selected_count: zod.number().optional(),
 });
 
 export const tracerSavedSqlQueryListQueryOffsetDefault = 0;
@@ -197588,6 +200384,7 @@ export const TracerSavedViewsCreateBody = zod.object({
     "users",
     "user_detail",
     "sessions",
+    "trace_drawer",
   ]),
   visibility: zod
     .enum(["personal", "project"])
@@ -197662,6 +200459,7 @@ export const TracerSavedViewsReorderBody = zod.object({
       "users",
       "user_detail",
       "sessions",
+      "trace_drawer",
     ])
     .optional(),
   order: zod.array(
@@ -198926,6 +201724,7 @@ export const TracerSharedLinksListResponse = zod.object({
         .optional(),
       resource_id: zod.string().min(1).optional(),
       token: zod.string().min(1).optional(),
+      token_revision: zod.number().optional(),
       access_type: zod.enum(["public", "restricted"]).optional(),
       is_active: zod.boolean().optional(),
       expires_at: zod.iso.datetime({ offset: true }).optional(),
@@ -198952,6 +201751,7 @@ export const TracerSharedLinksCreateBody = zod.object({
     "project",
     "call_execution",
     "error_feed_issue",
+    "dataset",
   ]),
   resource_id: zod
     .string()
@@ -198966,6 +201766,23 @@ export const TracerSharedLinksCreateBody = zod.object({
     .default(tracerSharedLinksCreateBodyEmailsDefault)
     .describe("Emails to grant access to (for restricted links)."),
   project_id: zod.guid().optional(),
+  expires_in_days: zod
+    .number()
+    .optional()
+    .describe("Dataset links only, and required there: 1 to 30 days."),
+  column_ids: zod
+    .array(zod.guid())
+    .optional()
+    .describe("Dataset links only, and required there: the columns to show."),
+  version: zod
+    .string()
+    .min(1)
+    .optional()
+    .describe('Dataset links only: "latest".'),
+  include: zod
+    .record(zod.string(), zod.string())
+    .optional()
+    .describe('Dataset links only: {"rows": true}.'),
 });
 
 /**
@@ -198993,6 +201810,7 @@ export const TracerSharedLinksReadResponse = zod.object({
     .optional(),
   resource_id: zod.string().min(1).optional(),
   token: zod.string().min(1).optional(),
+  token_revision: zod.number().optional(),
   access_type: zod.enum(["public", "restricted"]).optional(),
   is_active: zod.boolean().optional(),
   expires_at: zod.iso.datetime({ offset: true }).optional(),
@@ -199088,9 +201906,17 @@ export const TracerSharedReadParams = zod.object({
   token: zod.string(),
 });
 
+export const tracerSharedReadQuerySearchMax = 200;
+
+export const TracerSharedReadQueryParams = zod.object({
+  page: zod.number().min(1).optional(),
+  search: zod.string().max(tracerSharedReadQuerySearchMax).optional(),
+});
+
 export const tracerSharedReadResponseDataOverviewPatternSummaryInsightsItemTitleDefault = ``;
 
 export const tracerSharedReadResponseDataOverviewRepresentativeTotalDefault = 0;
+export const tracerSharedReadResponseDataOverviewUsersInWindowDefault = 0;
 
 export const TracerSharedReadResponse = zod.object({
   resource_type: zod.enum([
@@ -199108,7 +201934,7 @@ export const TracerSharedReadResponse = zod.object({
     .min(1)
     .optional()
     .describe(
-      "Identifier of the resolved resource; omitted for dashboard links.",
+      "Identifier of the resolved resource; omitted for dashboard and dataset links.",
     ),
   access_type: zod.enum(["public", "restricted"]),
   data: zod.object({
@@ -199128,17 +201954,21 @@ export const TracerSharedReadResponse = zod.object({
     summary: zod
       .object({
         total_spans: zod.number().optional(),
+        total_duration_ms: zod.number().optional(),
+        total_tokens: zod.number().optional(),
+        total_cost: zod.number().optional(),
       })
       .optional(),
+    spans_truncated: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the trace holds more spans than are served here; the earliest ones are.",
+      ),
     id: zod.string().min(1).optional(),
     name: zod.string().min(1).optional(),
     trace_type: zod.string().min(1).optional(),
     model_type: zod.string().min(1).optional(),
-    metadata: zod.looseObject({}).optional(),
-    config: zod.looseObject({}).optional(),
-    session_config: zod.looseObject({}).optional(),
-    tags: zod.looseObject({}).optional(),
-    organization: zod.string().min(1).optional(),
     url_path: zod.string().min(1).optional(),
     description: zod.string().optional(),
     workspace: zod.string().min(1).optional(),
@@ -199344,6 +202174,9 @@ export const TracerSharedReadResponse = zod.object({
           .default(
             tracerSharedReadResponseDataOverviewRepresentativeTotalDefault,
           ),
+        users_in_window: zod
+          .number()
+          .default(tracerSharedReadResponseDataOverviewUsersInWindowDefault),
         voice_provider: zod.string().min(1).optional(),
       })
       .optional(),
@@ -199371,6 +202204,7 @@ export const TracerSharedReadResponse = zod.object({
           }),
         ),
         total: zod.number(),
+        total_exact: zod.boolean(),
       })
       .optional(),
     trends: zod
@@ -199408,6 +202242,7 @@ export const TracerSharedReadResponse = zod.object({
             }),
           ),
         ),
+        time_zone: zod.string().min(1),
       })
       .optional(),
     sidebar: zod
@@ -199441,6 +202276,31 @@ export const TracerSharedReadResponse = zod.object({
             co_occurrence: zod.number(),
             count: zod.number(),
             severity: zod.string().min(1),
+          }),
+        ),
+      })
+      .optional(),
+    expires_at: zod.iso.datetime({ offset: true }).optional(),
+    shared_by: zod.record(zod.string(), zod.string().min(1)).optional(),
+    columns: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string(),
+          data_type: zod.string().min(1),
+        }),
+      )
+      .optional(),
+    rows: zod
+      .object({
+        total: zod.number(),
+        page: zod.number(),
+        page_size: zod.number(),
+        items: zod.array(
+          zod.object({
+            row_id: zod.guid(),
+            n: zod.number(),
+            values: zod.record(zod.string(), zod.string().min(1)),
           }),
         ),
       })
@@ -199629,6 +202489,18 @@ export const TracerSharedTracesReadResponse = zod.object({
           ),
       })
       .optional(),
+    spans_truncated: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+      ),
+    trace_span_count: zod
+      .number()
+      .optional()
+      .describe(
+        "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+      ),
     graph: zod.looseObject({}),
     issues: zod
       .array(
@@ -200061,7 +202933,7 @@ export const TracerTopicsAlertsListResponse = zod.object({
 /**
  * Add an alert on a topic (or on the whole project for a drop,
 growth or new-topic alert). A second one for the same topic,
-grouping and condition updates the first.
+grouping, condition and measure updates the first.
  */
 export const tracerTopicsAlertsCreateBodyLensDefault = `want`;
 export const tracerTopicsAlertsCreateBodyLensMax = 64;
@@ -200620,6 +203492,7 @@ export const TracerTopicsConfigListResponse = zod.object({
     environment: zod.string(),
     reading_model: zod.enum(["fast", "balanced", "thorough"]),
     reading_mode: zod.enum(["model", "basic"]),
+    basic_only: zod.boolean(),
     agent_description: zod.string(),
     backfill: zod.object({
       done: zod.number(),
@@ -200945,6 +203818,7 @@ export const TracerTopicsConfigUpdateResponse = zod.object({
     environment: zod.string(),
     reading_model: zod.enum(["fast", "balanced", "thorough"]),
     reading_mode: zod.enum(["model", "basic"]),
+    basic_only: zod.boolean(),
     agent_description: zod.string(),
     backfill: zod.object({
       done: zod.number(),
@@ -203959,7 +206833,6 @@ export const TracerTopicsTranscriptListResponse = zod.object({
       trace_url: zod.union([zod.string().min(1), zod.null()]),
     }),
     text_missing: zod.boolean().optional(),
-    content_unavailable: zod.boolean().optional(),
     reading: zod
       .union([
         zod.object({
@@ -205141,7 +208014,8 @@ export const TracerTraceSessionGetSessionFilterValuesResponse = zod.array(
 /**
  * Supports the same metric types as the trace graph endpoint:
 - SYSTEM_METRIC: latency, tokens, cost, error_rate, session_count,
-  avg_duration, avg_traces_per_session — all aggregated at session level
+  avg_duration (also as duration), avg_traces_per_session,
+  total_cost, total_traces_count — all aggregated at session level
 - EVAL: eval scores averaged across sessions
 - ANNOTATION: annotation scores averaged across sessions
 
@@ -205586,12 +208460,18 @@ export const TracerTraceSessionGetTraceSessionExportDataQueryParams =
       .describe(
         "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
       ),
+    attribute_keys: zod
+      .string()
+      .optional()
+      .describe(
+        "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+      ),
     topic: zod
       .string()
       .max(tracerTraceSessionGetTraceSessionExportDataQueryTopicMax)
       .optional()
       .describe(
-        "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+        "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
       ),
   });
 
@@ -205657,12 +208537,18 @@ export const TracerTraceSessionListSessionsQueryParams = zod.object({
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
     ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+    ),
   topic: zod
     .string()
     .max(tracerTraceSessionListSessionsQueryTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -205942,12 +208828,18 @@ export const TracerTraceSessionListSessionsCreateBody = zod.object({
     .describe(
       "Omit for backward-compatible complete bounded pages, which may label total_rows as a lower bound. Send false to require an exact total, or true to opt in explicitly to lower-bound totals.",
     ),
+  attribute_keys: zod
+    .string()
+    .optional()
+    .describe(
+      "JSON-encoded list of custom attribute keys to hydrate. A key no root span of a session carries resolves to its latest live member span value by (start_time, span_id).",
+    ),
   topic: zod
     .string()
     .max(tracerTraceSessionListSessionsCreateBodyTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -207145,12 +210037,18 @@ export const TracerTraceGetTraceExportDataQueryParams = zod.object({
     .describe(
       "JSON-encoded list of custom attribute keys to include as CSV columns. Comma-separated simple keys remain supported.",
     ),
+  bookmarked: zod
+    .boolean()
+    .optional()
+    .describe(
+      "true lists only traces bookmarked in the project, false only non-bookmarked traces; omit for all traces.",
+    ),
   topic: zod
     .string()
     .max(tracerTraceGetTraceExportDataQueryTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -207304,7 +210202,7 @@ export const TracerTraceListTracesQueryParams = zod.object({
     .max(tracerTraceListTracesQueryTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -207477,7 +210375,7 @@ export const TracerTraceListTracesCreateBody = zod.object({
     .max(tracerTraceListTracesCreateBodyTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -207579,7 +210477,7 @@ export const TracerTraceListTracesOfSessionQueryParams = zod.object({
     .max(tracerTraceListTracesOfSessionQueryTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -207698,7 +210596,7 @@ export const TracerTraceListTracesOfSessionResponse = zod.object({
             model: zod.string().nullish(),
             provider: zod.string().nullish(),
             user_id: zod.string().nullish(),
-            trace_session_id: zod.string().nullish(),
+            session_id: zod.string().nullish(),
             cost: zod.number().nullish(),
             total_tokens: zod.number().nullish(),
             prompt_tokens: zod.number().nullish(),
@@ -207834,7 +210732,7 @@ export const TracerTraceListTracesOfSessionCreateBody = zod.object({
     .max(tracerTraceListTracesOfSessionCreateBodyTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -207924,7 +210822,7 @@ export const TracerTraceListVoiceCallsQueryParams = zod.object({
     .max(tracerTraceListVoiceCallsQueryTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -208105,7 +211003,7 @@ export const TracerTraceListVoiceCallsCreateBody = zod.object({
     .max(tracerTraceListVoiceCallsCreateBodyTopicMax)
     .optional()
     .describe(
-      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 10,000 units in its window.",
+      "A topic from Insights › Topics as <lens>:<topic id>: the list shows that topic's newest 1,500 units in its window.",
     ),
 });
 
@@ -208662,6 +211560,18 @@ export const TracerTraceReadResponse = zod.object({
           ),
       })
       .optional(),
+    spans_truncated: zod
+      .boolean()
+      .optional()
+      .describe(
+        "True when the trace has more spans than this response can hold. observation_spans then holds its first 1,000 spans in order of time, and summary, graph and scores cover only those. Left out when every span is here.",
+      ),
+    trace_span_count: zod
+      .number()
+      .optional()
+      .describe(
+        "How many spans the trace has. Sent only with spans_truncated; the span list filtered by the trace ID returns all of them.",
+      ),
     graph: zod.looseObject({}),
     issues: zod
       .array(
@@ -208801,24 +211711,16 @@ export const TracerTraceUpdateTagsParams = zod.object({
   id: zod.string(),
 });
 
-export const tracerTraceUpdateTagsBodyTagsMax = 50;
-
 export const TracerTraceUpdateTagsBody = zod.object({
-  tags: zod
-    .array(
-      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
-    )
-    .max(tracerTraceUpdateTagsBodyTagsMax),
+  tags: zod.array(
+    zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+  ),
 });
 
-export const tracerTraceUpdateTagsResponseTagsMax = 50;
-
 export const TracerTraceUpdateTagsResponse = zod.object({
-  tags: zod
-    .array(
-      zod.looseObject({}).describe("A tag name, or a {name, color} object."),
-    )
-    .max(tracerTraceUpdateTagsResponseTagsMax),
+  tags: zod.array(
+    zod.looseObject({}).describe("A tag name, or a {name, color} object."),
+  ),
 });
 
 export const TracerUserAlertLogsListQueryParams = zod.object({
@@ -209638,10 +212540,11 @@ export const tracerUserAlertsListResponseResultsItemAlertFrequencyMax = 21474836
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsListResponseResultsItemAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsListResponseResultsItemLastEvaluationStateMax = 32;
+export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsListResponseResultsItemAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsListResponseResultsItemDynatraceEnvironmentUrlMax = 200;
 
@@ -209749,6 +212652,8 @@ export const TracerUserAlertsListResponse = zod.object({
         ),
       anomaly_std_multiplier: zod
         .number()
+        .min(tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMin)
+        .max(tracerUserAlertsListResponseResultsItemAnomalyStdMultiplierMax)
         .optional()
         .describe(
           "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -209763,7 +212668,6 @@ export const TracerUserAlertsListResponse = zod.object({
         ),
       last_evaluation_state: zod
         .string()
-        .max(tracerUserAlertsListResponseResultsItemLastEvaluationStateMax)
         .optional()
         .describe(
           "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -209814,10 +212718,11 @@ export const tracerUserAlertsCreateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsCreateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsCreateBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsCreateBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsCreateBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsCreateBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsCreateBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -209910,6 +212815,8 @@ export const TracerUserAlertsCreateBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsCreateBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsCreateBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -209922,17 +212829,6 @@ export const TracerUserAlertsCreateBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsCreateBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -209984,6 +212880,12 @@ export const tracerUserAlertsDuplicateBodyNameMax = 255;
 export const TracerUserAlertsDuplicateBody = zod.object({
   id: zod.guid(),
   name: zod.string().min(1).max(tracerUserAlertsDuplicateBodyNameMax),
+  definition: zod
+    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
+    .optional()
+    .describe(
+      "The copy's settings, as in a create request. A webhook URL, key or token that is left out, or sent masked, is copied from the original.",
+    ),
 });
 
 export const tracerUserAlertsDuplicateResponseStatusDefault = true;
@@ -210059,6 +212961,12 @@ export const TracerUserAlertsListMonitorsResponse = zod.object({
           ),
         last_triggered: zod.iso.datetime({ offset: true }),
         is_mute: zod.boolean(),
+        threshold_type: zod.enum([
+          "static",
+          "percentage_change",
+          "anomaly_detection",
+        ]),
+        threshold_rule: zod.enum(["earlier", "current"]),
         trends: zod.array(
           zod.object({
             timestamp: zod.iso.datetime({ offset: true }),
@@ -210106,6 +213014,7 @@ export const TracerUserAlertsMetricOptionsResponse = zod.object({
         name: zod.string().min(1).optional(),
         metric_type: zod.string().min(1).optional(),
         output_type: zod.string().optional(),
+        choices: zod.array(zod.string().min(1)).optional(),
       }),
     )
     .optional(),
@@ -210138,10 +213047,11 @@ export const tracerUserAlertsPreviewGraphBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewGraphBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPreviewGraphBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPreviewGraphBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPreviewGraphBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -210234,6 +213144,8 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPreviewGraphBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210246,17 +213158,6 @@ export const TracerUserAlertsPreviewGraphBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPreviewGraphBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -210327,10 +213228,11 @@ export const tracerUserAlertsPreviewBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPreviewBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPreviewBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPreviewBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPreviewBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPreviewBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -210423,6 +213325,8 @@ export const TracerUserAlertsPreviewBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPreviewBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPreviewBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210435,17 +213339,6 @@ export const TracerUserAlertsPreviewBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPreviewBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -210546,10 +213439,11 @@ export const tracerUserAlertsReadResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsReadResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsReadResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsReadResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsReadResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsReadResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsReadResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -210652,6 +213546,8 @@ export const TracerUserAlertsReadResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsReadResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsReadResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210666,7 +213562,6 @@ export const TracerUserAlertsReadResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsReadResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -210719,10 +213614,11 @@ export const tracerUserAlertsUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsUpdateBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsUpdateBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsUpdateBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsUpdateBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsUpdateBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -210815,6 +213711,8 @@ export const TracerUserAlertsUpdateBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsUpdateBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsUpdateBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210827,17 +213725,6 @@ export const TracerUserAlertsUpdateBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsUpdateBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -210872,10 +213759,11 @@ export const tracerUserAlertsUpdateResponseAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsUpdateResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsUpdateResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsUpdateResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsUpdateResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsUpdateResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -210978,6 +213866,8 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsUpdateResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsUpdateResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -210992,7 +213882,6 @@ export const TracerUserAlertsUpdateResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsUpdateResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -211045,10 +213934,11 @@ export const tracerUserAlertsPartialUpdateBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPartialUpdateBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPartialUpdateBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPartialUpdateBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -211141,6 +214031,8 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPartialUpdateBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211153,17 +214045,6 @@ export const TracerUserAlertsPartialUpdateBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPartialUpdateBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -211198,10 +214079,11 @@ export const tracerUserAlertsPartialUpdateResponseAlertFrequencyMax = 2147483647
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPartialUpdateResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPartialUpdateResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPartialUpdateResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPartialUpdateResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -211304,6 +214186,8 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPartialUpdateResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211318,7 +214202,6 @@ export const TracerUserAlertsPartialUpdateResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsPartialUpdateResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -211375,10 +214258,11 @@ export const tracerUserAlertsMonitorDetailsResponseAlertFrequencyMax = 214748364
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsMonitorDetailsResponseAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsMonitorDetailsResponseLastEvaluationStateMax = 32;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsMonitorDetailsResponseAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsMonitorDetailsResponseDynatraceEnvironmentUrlMax = 200;
 
@@ -211481,6 +214365,8 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsMonitorDetailsResponseAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211495,7 +214381,6 @@ export const TracerUserAlertsMonitorDetailsResponse = zod.object({
     ),
   last_evaluation_state: zod
     .string()
-    .max(tracerUserAlertsMonitorDetailsResponseLastEvaluationStateMax)
     .optional()
     .describe(
       "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
@@ -211590,10 +214475,11 @@ export const tracerUserAlertsPreviewEditBodyAlertFrequencyMax = 2147483647;
 export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMin = 0;
 export const tracerUserAlertsPreviewEditBodyAutoThresholdTimeWindowMax = 2147483647;
 
-export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin = 0;
-export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax = 2147483647;
+export const tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMin = 0.1;
+export const tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMax = 50;
 
-export const tracerUserAlertsPreviewEditBodyLastEvaluationStateMax = 32;
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMin = 3;
+export const tracerUserAlertsPreviewEditBodyAnomalyHistoryPeriodsMax = 90;
 
 export const tracerUserAlertsPreviewEditBodyDynatraceEnvironmentUrlMax = 200;
 
@@ -211686,6 +214572,8 @@ export const TracerUserAlertsPreviewEditBody = zod.object({
     ),
   anomaly_std_multiplier: zod
     .number()
+    .min(tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMin)
+    .max(tracerUserAlertsPreviewEditBodyAnomalyStdMultiplierMax)
     .optional()
     .describe(
       "Anomaly detection: how many standard deviations from the mean count as an anomaly.",
@@ -211698,17 +214586,6 @@ export const TracerUserAlertsPreviewEditBody = zod.object({
     .describe(
       "Anomaly detection: how many past evaluation periods form the baseline.",
     ),
-  last_evaluation_state: zod
-    .string()
-    .max(tracerUserAlertsPreviewEditBodyLastEvaluationStateMax)
-    .optional()
-    .describe(
-      "Anomaly detection: what the last check found (normal, anomaly or insufficient_history); empty before the first check.",
-    ),
-  last_evaluation_at: zod.iso
-    .datetime({ offset: true })
-    .optional()
-    .describe("Anomaly detection: when the last check ran."),
   slack_notes: zod.string().optional(),
   dynatrace_environment_url: zod
     .url()
@@ -215202,6 +218079,7 @@ export const TracerWhyExplanationsReadResponse = zod.object({
       })
       .optional(),
     rescore: zod.looseObject({}).optional(),
+    rescore_allowed: zod.boolean().optional(),
   }),
 });
 
@@ -216992,7 +219870,7 @@ export const UsageLedgerV1EventsCreateResponse = zod.object({
 });
 
 /**
- * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. No payment-provider request is made. Unknown query parameters are rejected. The ledger does not hold invoices yet: not_included names the address that has them. JSON only; format=csv is not supported.
+ * Read the authenticated organization's billing ledger. Organization Owner or Admin access is required. Unknown query parameters are rejected. Invoices are read at the payment provider. When it does not answer, or the billing page's list shows something that is not here, not_included names the address of that list. Card payments for credits are such a case: they have no invoice. Purchases for the credit balance are also read at /usage/ledger/v1/entries/?kind=topup. JSON only; format=csv is not supported.
  */
 export const usageLedgerV1InvoicesListQueryLimitDefault = 25;
 export const usageLedgerV1InvoicesListQueryLimitMax = 100;
@@ -217013,7 +219891,9 @@ export const UsageLedgerV1InvoicesListQueryParams = zod.object({
   kind: zod
     .array(zod.enum(["usage", "plan", "topup", "one_off", "legacy"]))
     .optional()
-    .describe("Invoice kinds, comma-separated."),
+    .describe(
+      "Invoice kinds, comma-separated. usage: a renewal that bills usage, also when the fee for the next period is on the same invoice, or one with nothing to bill. plan: a purchase, a change or a renewal that bills only fees. one_off: an invoice outside a subscription. topup and legacy are not given at present.",
+    ),
   format: zod.enum(["json"]).optional().describe("Omit or use json for JSON."),
 });
 
@@ -217864,6 +220744,74 @@ retention write goes through the billed ``/usage/v2/retention/update/`` path.
  * @summary GET / PATCH organization data retention policy & gateway log storage mode.
  */
 
+export const UsageRetentionPolicyListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    plan: zod.string().min(1).optional(),
+    included_days: zod.number().optional(),
+    options: zod.array(zod.number()).optional(),
+    read_only: zod.boolean().optional(),
+    read_only_code: zod.string().min(1).optional(),
+    read_only_reason: zod.string().min(1).optional(),
+    contract_retention_days: zod.number().optional(),
+    data_types: zod
+      .array(
+        zod.object({
+          data_type: zod.string().min(1),
+          days: zod.number(),
+          enforced: zod.boolean().optional(),
+          included_days: zod.number().optional(),
+          options: zod.array(zod.number()).optional(),
+          read_only: zod.boolean().optional(),
+          read_only_reason: zod.string().min(1).optional(),
+          contract: zod.boolean().optional(),
+          extension_usd_per_gb_month: zod.number().optional(),
+          measured: zod.boolean().optional(),
+          stored_gb: zod.number().optional(),
+          extra_gb_month: zod.number().optional(),
+          monthly_cost_usd: zod.number().optional(),
+          pending_change: zod.looseObject({}).optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage_mode: zod.string().min(1).optional(),
+    gateway_log_storage_modes: zod
+      .array(
+        zod.object({
+          key: zod.string().min(1),
+          display_name: zod.string().min(1).optional(),
+          usd_per_gb: zod.number().optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage: zod
+      .object({
+        mode: zod.string().min(1),
+        usd_per_gb: zod.number().optional(),
+        measured: zod.boolean().optional(),
+        gb_month: zod.number().optional(),
+        monthly_cost_usd: zod.number().optional(),
+        mode_of_gateway_config: zod.string().min(1).optional(),
+        mode_from_before: zod.string().min(1).optional(),
+        can_store_as_before: zod.boolean().optional(),
+      })
+      .optional(),
+    paid_gateway_log_storage_available: zod.boolean().optional(),
+    monthly_cost_usd: zod.number().optional(),
+    cost_complete: zod.boolean().optional(),
+    counts_toward_minimum: zod.boolean().optional(),
+    shorten_grace_days: zod.number().optional(),
+  }),
+});
+
+/**
+ * Mounted at ``usage/retention-policy/`` (and self-hosted ``usage/v2/retention/``).
+On Cloud deployments, ``GET`` delegates to the billed ``ee.cloud``
+``RetentionV2View`` and unbilled ``PATCH`` mutations are refused so every
+retention write goes through the billed ``/usage/v2/retention/update/`` path.
+ * @summary GET / PATCH organization data retention policy & gateway log storage mode.
+ */
+
 export const UsageRetentionPolicyPartialUpdateBody = zod.object({
   data_type: zod.string().min(1).optional(),
   stream: zod.string().min(1).optional(),
@@ -218543,6 +221491,10 @@ export const UsageV2InvoicesListResponse = zod.object({
         created_at: zod.iso.datetime({ offset: true }),
       }),
     ),
+    incomplete: zod.boolean().optional(),
+    missing: zod.string().min(1).optional(),
+    older_payments_left_out: zod.boolean().optional(),
+    older_invoices_left_out: zod.boolean().optional(),
   }),
 });
 
@@ -219144,9 +222096,75 @@ export const UsageV2RemoveAddonDeleteResponse = zod.object({
 });
 
 /**
+ * GET /usage/v2/retention/: retention per data type, the windows the
+plan allows, measured stored GB and extension cost, pending shortening
+grace windows, and the gateway log storage mode.
+ */
+
+export const UsageV2RetentionListResponse = zod.object({
+  status: zod.boolean(),
+  result: zod.object({
+    plan: zod.string().min(1).optional(),
+    included_days: zod.number().optional(),
+    options: zod.array(zod.number()).optional(),
+    read_only: zod.boolean().optional(),
+    read_only_code: zod.string().min(1).optional(),
+    read_only_reason: zod.string().min(1).optional(),
+    contract_retention_days: zod.number().optional(),
+    data_types: zod
+      .array(
+        zod.object({
+          data_type: zod.string().min(1),
+          days: zod.number(),
+          enforced: zod.boolean().optional(),
+          included_days: zod.number().optional(),
+          options: zod.array(zod.number()).optional(),
+          read_only: zod.boolean().optional(),
+          read_only_reason: zod.string().min(1).optional(),
+          contract: zod.boolean().optional(),
+          extension_usd_per_gb_month: zod.number().optional(),
+          measured: zod.boolean().optional(),
+          stored_gb: zod.number().optional(),
+          extra_gb_month: zod.number().optional(),
+          monthly_cost_usd: zod.number().optional(),
+          pending_change: zod.looseObject({}).optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage_mode: zod.string().min(1).optional(),
+    gateway_log_storage_modes: zod
+      .array(
+        zod.object({
+          key: zod.string().min(1),
+          display_name: zod.string().min(1).optional(),
+          usd_per_gb: zod.number().optional(),
+        }),
+      )
+      .optional(),
+    gateway_log_storage: zod
+      .object({
+        mode: zod.string().min(1),
+        usd_per_gb: zod.number().optional(),
+        measured: zod.boolean().optional(),
+        gb_month: zod.number().optional(),
+        monthly_cost_usd: zod.number().optional(),
+        mode_of_gateway_config: zod.string().min(1).optional(),
+        mode_from_before: zod.string().min(1).optional(),
+        can_store_as_before: zod.boolean().optional(),
+      })
+      .optional(),
+    paid_gateway_log_storage_available: zod.boolean().optional(),
+    monthly_cost_usd: zod.number().optional(),
+    cost_complete: zod.boolean().optional(),
+    counts_toward_minimum: zod.boolean().optional(),
+    shorten_grace_days: zod.number().optional(),
+  }),
+});
+
+/**
  * POST /usage/v2/retention/preview/: the monthly cost change of a
-window or a gateway log storage mode; warns when shortening deletes data
-after the grace window. Writes nothing.
+window or a gateway log storage mode; warns when shortening, or a first
+recordings window, deletes data after the grace window. Writes nothing.
  */
 export const usageV2RetentionPreviewCreateBodyDaysMax = 3650;
 
@@ -219359,10 +222377,23 @@ export const UsageV2UsageOverviewListResponse = zod.object({
     plan_display_name: zod.string().min(1),
     platform_fee: zod.number(),
     period: zod.string().min(1),
+    period_end: zod.string().min(1).optional(),
+    is_multi_month_range: zod.boolean().optional(),
+    months_in_range: zod.number().optional(),
     billing_period_start: zod.string().min(1),
     billing_period_end: zod.string().min(1),
+    is_annual_prepaid: zod.boolean().optional(),
+    prepaid_minimum_usd: zod.number().optional(),
+    prepaid_minimum_covered_usd: zod.number().optional(),
     total_estimated_cost: zod.number(),
     total_with_platform: zod.number(),
+    free_tier_savings_usd: zod.number().optional(),
+    billed_families: zod
+      .array(zod.record(zod.string(), zod.string()))
+      .optional(),
+    billed_families_total: zod.number().optional(),
+    active_billed_families: zod.number().optional(),
+    is_billing_admin: zod.boolean().optional(),
     dimensions: zod.array(
       zod.object({
         key: zod.string().min(1),
@@ -219472,6 +222503,7 @@ export const UsageV2UsageWorkspaceBreakdownListResponse = zod.object({
     dimension: zod.string().min(1),
     period: zod.string().min(1),
     period_end: zod.string().min(1),
+    is_partial: zod.boolean().optional(),
     workspaces: zod.array(
       zod.object({
         workspace_id: zod.guid().optional(),

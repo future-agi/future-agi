@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
+from types import SimpleNamespace
 from typing import Any
 
 import structlog
@@ -73,6 +74,7 @@ from model_hub.models.choices import (
     AnnotationQueueStatusChoices,
     AnnotationTypeChoices,
     AnnotatorRole,
+    CellStatus,
     DataTypeChoices,
     QueueItemSourceType,
     QueueItemStatus,
@@ -158,12 +160,20 @@ from model_hub.services.bulk_selection import (
     resolve_filtered_span_ids,
     resolve_filtered_trace_ids,
 )
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.utils.annotation_queue_experiment_results import (
     resolve_source_content,
 )
 from model_hub.utils.annotation_queue_helpers import (
     DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+    PAIRWISE_CHOICE_LABEL,
+    PAIRWISE_NO_LABELS_ERROR,
+    PAIRWISE_SIDES,
+    PAIRWISE_SINGLE_ITEM_ERROR,
+    PAIRWISE_SOURCE_TYPE,
+    PAIRWISE_VOTE_ONLY_ERROR,
     CollectorSourceCache,
+    PairwiseVoteScore,
     QueueExportSourceUnavailable,
     SourceProjectScopeTooLarge,
     SourceRecordingGate,
@@ -185,6 +195,7 @@ from model_hub.utils.annotation_queue_helpers import (
     filter_available_source_ids_for_annotation,
     get_fk_field_name,
     hold_queue_item,
+    is_pairwise_queue,
     is_source_available_for_annotation,
     keep_added_items,
     pinned_source_project_ids,
@@ -192,6 +203,7 @@ from model_hub.utils.annotation_queue_helpers import (
     resolve_source_object,
     resolve_source_objects_bulk,
     source_belongs_to_item_organization,
+    source_read_project_ids,
 )
 from model_hub.utils.score_recording_gate import ScoreRecordingGate
 from model_hub.utils.utils import send_message_to_channel
@@ -199,7 +211,7 @@ from simulate.models.test_execution import CallTranscript
 from simulate.selectors.call_transcripts import with_speakers
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
 from tfc.routers import primary_required
-from tfc.services.csv_export import sanitize_csv_cell
+from tfc.services.csv_export import sanitize_csv_cell, wants_exact_csv_values
 from tfc.utils import email_unsubscribe
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import ApiErrorCode
@@ -223,6 +235,7 @@ from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.models.span_notes import SpanNotes
 from tracer.models.trace import Trace
+from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.list_cursor import (
     ListCursorError,
     cursor_scope_for_request,
@@ -231,7 +244,6 @@ from tracer.services.clickhouse.list_cursor import (
     list_cursor_boundary_fingerprint,
 )
 from tracer.services.clickhouse.read_budget import ReadDeadline, ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.query_settings import ch_query_settings
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
 )
@@ -499,6 +511,20 @@ def _queue_item_is_assigned_to_user(item, user):
     )
 
 
+def _can_take_unassigned_default_items(queue, user):
+    """Annotators and managers of a default queue may work on unassigned items.
+
+    Default queue items are created unassigned and people join as annotators
+    from the source page. Users without a current queue role get nothing here.
+    """
+    if not getattr(queue, "is_default", False):
+        return False
+    if not is_current_queue_scope_member(queue, user):
+        return False
+    allowed = {AnnotatorRole.ANNOTATOR.value, AnnotatorRole.MANAGER.value}
+    return bool(allowed.intersection(annotation_queue_effective_roles(queue, user)))
+
+
 def _manual_assignment_denial_reason(queue, item, user):
     if getattr(queue, "auto_assign", False):
         if not _queue_item_has_assignments(item):
@@ -508,7 +534,7 @@ def _manual_assignment_denial_reason(queue, item, user):
         if _is_queue_manager(queue, user):
             return None
         return "This item is assigned to another annotator."
-    if _scores_for_queue_item(item).filter(annotator=user).exists():
+    if _submissions_for_queue_item(item).filter(annotator=user).exists():
         return None
     if _has_open_rework_for_user(item, user):
         return None
@@ -520,6 +546,8 @@ def _manual_assignment_denial_reason(queue, item, user):
     # "assigned to another" guard so we never steal someone else's item, and no
     # longer gated on the queue being assignment-free.
     if _is_queue_manager(queue, user):
+        return None
+    if _can_take_unassigned_default_items(queue, user):
         return None
     return "This item must be assigned before it can be annotated."
 
@@ -913,7 +941,7 @@ def _queue_reviewer_manager_user_ids(item):
 def _queue_item_annotation_owner_user_ids(item):
     """Users whose work this item-level review/comment is about."""
     recipient_ids = set(
-        _scores_for_queue_item(item)
+        _submissions_for_queue_item(item)
         .filter(annotator__is_active=True)
         .values_list("annotator_id", flat=True)
         .distinct()
@@ -1265,6 +1293,62 @@ def _scores_for_queue_item(item):
     return Score.objects.filter(queue_item=item, label_id__in=label_ids, deleted=False)
 
 
+def _submissions_for_queue_item(item):
+    """What annotators handed in for *item*: the votes on a pair, else the label
+    scores. Both name their ``annotator``, so review and assignment rules read
+    them alike."""
+    if item.source_type == PAIRWISE_SOURCE_TYPE:
+        return PairwiseAnnotation.no_workspace_objects.filter(
+            queue_item=item, deleted=False
+        )
+    return _scores_for_queue_item(item)
+
+
+def _pairwise_vote_refusal(queue, item, user):
+    """Why *user* cannot vote on this pair now, or ``None``. The workspace shows
+    it and the vote itself is refused with it."""
+    votes = _submissions_for_queue_item(item)
+    voted = votes.filter(annotator=user).exists()
+    skipped_in_completed_queue = (
+        queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+        and item.status == QueueItemStatus.SKIPPED.value
+    )
+    if (
+        queue.status != AnnotationQueueStatusChoices.ACTIVE.value
+        and not skipped_in_completed_queue
+        and not (queue.status == AnnotationQueueStatusChoices.COMPLETED.value and voted)
+    ):
+        return "Reviews can only be submitted when the queue is active."
+    if not voted and votes.count() >= max(queue.annotations_required, 1):
+        return "This pair already has the required number of reviews."
+    if queue.requires_review and item.review_status == "pending_review" and voted:
+        return "This item is waiting for review."
+    return None
+
+
+def _without_full_pairs(queryset, queue, user):
+    """Leave out the pairs that have all their votes and none from *user*: a
+    pair sent back for changes goes to the people who voted on it."""
+    if not user or not is_pairwise_queue(queue):
+        return queryset
+    own_votes = PairwiseAnnotation.no_workspace_objects.filter(
+        queue_item_id=OuterRef("pk"), annotator=user
+    )
+    return queryset.annotate(
+        _pair_votes=_related_count_subquery(
+            PairwiseAnnotation.no_workspace_objects, "queue_item"
+        ),
+        _has_own_vote=Exists(own_votes),
+    ).filter(
+        Q(_has_own_vote=True) | Q(_pair_votes__lt=max(queue.annotations_required, 1))
+    )
+
+
+def _submission_model_for_queue(queue):
+    """The rows that hold the work of a queue's annotators."""
+    return PairwiseAnnotation if is_pairwise_queue(queue) else Score
+
+
 def _required_label_ids_for_queue(queue):
     return list(
         queue.queue_labels.filter(deleted=False, required=True).values_list(
@@ -1397,7 +1481,7 @@ def _validate_star_annotation_value(label, value):
 
 def _validate_thumbs_annotation_value(label, value):
     raw_value = value.get("value") if isinstance(value, dict) else value
-    if raw_value not in {"up", "down"}:
+    if not isinstance(raw_value, str) or raw_value not in {"up", "down"}:
         raise ValueError(f"{label.name} must be thumbs up or thumbs down.")
 
 
@@ -1871,46 +1955,6 @@ def _extract_input_output(content):
     return _to_cell_str(content.get("input")), _to_cell_str(content.get("output"))
 
 
-def _content_unavailable_sides(content):
-    """The sides (``input`` / ``output``) of a resolved source whose full
-    content could not be read: their values are only the stored preview."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-    )
-
-    if not isinstance(content, dict):
-        return []
-    return [
-        side
-        for side in content.get(CONTENT_UNAVAILABLE_KEY) or ()
-        if side in ("input", "output")
-    ]
-
-
-def _mark_unavailable_export_content(content):
-    """Prefix each side listed in ``content_unavailable`` with the fixed
-    marker, so an exported preview never reads as the full content. Sources
-    without the marker (inline spans, non-tracer sources) are returned as is."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CSV_UNAVAILABLE_PREFIX,
-    )
-
-    sides = _content_unavailable_sides(content)
-    if not sides:
-        return content
-    marked = dict(content)
-    for side in sides:
-        value = marked.get(side)
-        text = (
-            value
-            if isinstance(value, str)
-            else ("" if value is None else json.dumps(value, default=str))
-        )
-        if not text.startswith(CSV_UNAVAILABLE_PREFIX):
-            marked[side] = CSV_UNAVAILABLE_PREFIX + text
-    return marked
-
-
 def _first_existing(content, *keys):
     for key in keys:
         if content.get(key) is not None:
@@ -1971,9 +2015,12 @@ def _scores_for_queue_items(items, queue_label_ids):
     No cross-queue, no orphan, no queue-member fallback — those would leak
     a sibling queue's value into this queue's export/dataset payload, which
     contradicts the per-queue Score uniqueness contract.
+
+    A pair has votes in place of scores: they are returned as scores too.
     """
+    votes_by_item = _votes_for_queue_items(items)
     if not items or not queue_label_ids:
-        return {}
+        return votes_by_item
 
     item_ids = [item.id for item in items]
     scores_by_item = {item_id: [] for item_id in item_ids}
@@ -1998,7 +2045,26 @@ def _scores_for_queue_items(items, queue_label_ids):
             )
         )
 
-    return scores_by_item
+    return {**scores_by_item, **votes_by_item}
+
+
+def _votes_for_queue_items(items):
+    """The votes on the pairs in *items*, oldest first, by item id."""
+    votes_by_item: dict[uuid.UUID, list[PairwiseVoteScore]] = {
+        item.id: [] for item in items or () if item.source_type == PAIRWISE_SOURCE_TYPE
+    }
+    if not votes_by_item:
+        return {}
+    votes = (
+        PairwiseAnnotation.no_workspace_objects.filter(
+            queue_item_id__in=list(votes_by_item), deleted=False
+        )
+        .select_related("annotator")
+        .order_by("created_at", "id")
+    )
+    for vote in votes:
+        votes_by_item[vote.queue_item_id].append(PairwiseVoteScore(vote))
+    return votes_by_item
 
 
 def _infer_dataset_type(value):
@@ -2774,6 +2840,65 @@ def _base_export_field_defs():
     ]
 
 
+# The fields of a single item that mean the same for a pair. Every other one
+# describes one source, and a pair has two.
+_PAIRWISE_ITEM_EXPORT_FIELD_IDS = frozenset(
+    {
+        "source_type",
+        "item_status",
+        "item_order",
+        "queue_requires_review",
+        "review_status",
+        "reviewed_by_name",
+        "reviewed_by_email",
+        "reviewed_by_id",
+        "reviewed_at",
+        "review_notes",
+        "annotation_metrics",
+        "item_notes",
+    }
+)
+
+
+def _pairwise_export_field_defs():
+    fields = [
+        field
+        for field in _base_export_field_defs()
+        if field["id"] in _PAIRWISE_ITEM_EXPORT_FIELD_IDS
+    ]
+    for side, letter in zip(PAIRWISE_SIDES, ("A", "B"), strict=True):
+        for key, text, kind in (
+            ("source_type", "type", None),
+            ("source_id", "ID", None),
+            ("name", "name", None),
+            ("input", "input", "pair_input"),
+            ("output", "output", "pair_output"),
+        ):
+            fields.append(
+                _export_field(
+                    f"{side}.{key}",
+                    f"Source {letter} {text}",
+                    f"{side}_{text.lower()}",
+                    default=True,
+                    path=side if kind else f"{side}.{key}",
+                    kind=kind,
+                )
+            )
+    for choice in ("A", "B", "tie"):
+        fields.append(
+            _export_field(
+                f"pairwise_votes_{choice.lower()}",
+                f"Votes for {choice}",
+                f"votes_{choice.lower()}",
+                DataTypeChoices.INTEGER.value,
+                "Annotations",
+                True,
+                kind=f"pair_votes:{choice}",
+            )
+        )
+    return fields
+
+
 def _build_annotation_queue_export_fields(
     queue,
     sample_items=None,
@@ -2789,8 +2914,11 @@ def _build_annotation_queue_export_fields(
         workspace = queue.workspace
     fields = []
     used_columns = set()
+    pairwise = is_pairwise_queue(queue)
 
-    for field in _base_export_field_defs():
+    for field in (
+        _pairwise_export_field_defs() if pairwise else _base_export_field_defs()
+    ):
         field = dict(field)
         field["column"] = _unique_export_column_name(field["column"], used_columns)
         fields.append(field)
@@ -2821,11 +2949,19 @@ def _build_annotation_queue_export_fields(
         .order_by("order", "created_at")
     )
     label_ids = [queue_label.label_id for queue_label in labels if queue_label.label_id]
+    scores_by_item = _scores_for_queue_items(sample_items, label_ids)
+    if pairwise:
+        # The vote takes the place of the labels, which a pairwise queue lacks.
+        labels = [
+            SimpleNamespace(
+                label_id=PAIRWISE_CHOICE_LABEL.id, label=PAIRWISE_CHOICE_LABEL
+            )
+        ]
+        label_ids = [PAIRWISE_CHOICE_LABEL.id]
     slot_counts_by_label = {
         str(label_id): max(int(queue.annotations_required or 1), 1)
         for label_id in label_ids
     }
-    scores_by_item = _scores_for_queue_items(sample_items, label_ids)
     for item_scores in scores_by_item.values():
         for label_id in label_ids:
             label_key = str(label_id)
@@ -2963,8 +3099,17 @@ def _build_annotation_queue_export_fields(
     seen_attr_ids = set()
     for item, content in sample_contents:
         source_type = content.get("type") or item.source_type
-        for root in attribute_roots:
-            root_value = content.get(root)
+        # A pair holds the attributes of its two sources, each under its side.
+        roots = (
+            [
+                (f"{side}.{root}", (content.get(side) or {}).get(root))
+                for side in PAIRWISE_SIDES
+                for root in attribute_roots
+            ]
+            if item.source_type == PAIRWISE_SOURCE_TYPE
+            else [(root, content.get(root)) for root in attribute_roots]
+        )
+        for root, root_value in roots:
             for path, value in _flatten_export_attributes(root_value, root):
                 field_id = (
                     f"attr:{source_type}:{path}"
@@ -3172,6 +3317,15 @@ def _resolve_export_field_value(item, content, runtime, mapping):
             return ""
         path = field_def.get("path") or _parse_attribute_field_id(field_id)[1]
         return _nested_get(content, path)
+    kind = field_def.get("kind") or ""
+    if kind in ("pair_input", "pair_output"):
+        pair_input, pair_output = _extract_input_output(
+            content.get(field_def["path"]) or {}
+        )
+        return pair_input if kind == "pair_input" else pair_output
+    if kind.startswith("pair_votes:"):
+        choice = kind.removeprefix("pair_votes:")
+        return sum(1 for vote in runtime["scores"] if vote.value == choice)
     if field_def.get("path"):
         return _nested_get(content, field_def["path"])
     return ""
@@ -3261,6 +3415,20 @@ def _can_skip_on_default_queue(queue, request) -> bool:
         queue.workspace_id
         and queue.workspace_id != workspace.pk
         and not user.can_write_to_workspace(queue.workspace)
+    )
+
+
+def _can_restore_default_queue(queue, request) -> bool:
+    """Workspace writers bring an archived default queue back by using it.
+
+    Opening "Add label" on the project, dataset or agent, or scoring one of
+    its sources, restores the queue. The restore endpoint, archive, delete
+    and settings stay with queue managers.
+    """
+    return bool(
+        getattr(queue, "is_default", False)
+        and is_current_queue_scope_member(queue, request.user)
+        and _can_skip_on_default_queue(queue, request)
     )
 
 
@@ -3914,9 +4082,7 @@ def build_queue_export_rows(queue, items_list, *, organization, workspace, call_
                 "annotations": annotations,
                 "annotation_metrics": _annotation_metrics_for_scores(scores),
                 "evals": evals,
-                # A side that is only the stored preview is exported
-                # marked, never as if it were the full content.
-                "source": _mark_unavailable_export_content(content),
+                "source": content,
             }
         )
         if item.source_type == QueueItemSourceType.CALL_EXECUTION.value:
@@ -3934,18 +4100,22 @@ def build_queue_export_rows(queue, items_list, *, organization, workspace, call_
     return rows
 
 
-def write_queue_export_csv_rows(writer, rows):
+def write_queue_export_csv_rows(writer, rows, *, sanitize=True):
     """Write export rows onto an open csv writer, one line per annotation.
 
     An item with no annotations still gets a line, with the annotation columns
-    blank, so the file accounts for every item in the queue.
+    blank, so the file accounts for every item in the queue. ``sanitize`` off
+    writes every value as it is, for a program.
     """
     from rest_framework.utils.encoders import JSONEncoder
+
+    def cell(value):
+        return sanitize_csv_cell(value) if sanitize else value
 
     for item_data in rows:
         review = item_data.get("review") or {}
         source_columns = [
-            sanitize_csv_cell(item_data["source_id"]),
+            cell(item_data["source_id"]),
             json.dumps(item_data["source"], cls=JSONEncoder),
         ]
         item_columns = [
@@ -3955,11 +4125,11 @@ def write_queue_export_csv_rows(writer, rows):
             item_data["order"],
             review.get("requires_review"),
             review.get("status") or "",
-            sanitize_csv_cell(review.get("reviewed_by_name") or ""),
-            sanitize_csv_cell(review.get("reviewed_by_email") or ""),
+            cell(review.get("reviewed_by_name") or ""),
+            cell(review.get("reviewed_by_email") or ""),
             review.get("reviewed_by_id") or "",
             review.get("reviewed_at") or "",
-            sanitize_csv_cell(review.get("notes") or ""),
+            cell(review.get("notes") or ""),
         ]
         if not item_data["annotations"]:
             writer.writerow(
@@ -3977,35 +4147,31 @@ def write_queue_export_csv_rows(writer, rows):
             )
         for ann in item_data["annotations"]:
             value = ann["value"]
-            value_cell = (
-                sanitize_csv_cell(value)
-                if isinstance(value, str)
-                else _to_cell_str(value)
-            )
+            value_cell = cell(value) if isinstance(value, str) else _to_cell_str(value)
             writer.writerow(
                 [
                     *item_columns,
                     ann["label_id"],
-                    sanitize_csv_cell(ann["label_name"]),
+                    cell(ann["label_name"]),
                     value_cell,
                     ann["score_source"],
-                    sanitize_csv_cell(ann["notes"] or ""),
-                    sanitize_csv_cell(ann["annotator_name"]),
+                    cell(ann["notes"] or ""),
+                    cell(ann["annotator_name"]),
                     ann["created_at"],
                     *source_columns,
                 ]
             )
 
 
-def render_queue_export_csv(rows):
-    """Full CSV document (header + rows) as a string."""
+def render_queue_export_csv(rows, *, sanitize=True):
+    """Full CSV document (header + rows) as a string; ``sanitize`` as above."""
     import csv
     import io
 
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow(QUEUE_EXPORT_CSV_HEADER)
-    write_queue_export_csv_rows(writer, rows)
+    write_queue_export_csv_rows(writer, rows, sanitize=sanitize)
     return output.getvalue()
 
 
@@ -4231,11 +4397,13 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     deleted=False,
                     assigned_to__isnull=True,
                     status="pending",
-                )
+                ).only("assigned_to")
             )
             if unassigned:
                 auto_assign_items(instance, unassigned)
-                QueueItem.objects.bulk_update(unassigned, ["assigned_to"])
+                QueueItem.objects.bulk_update(
+                    unassigned, ["assigned_to"], batch_size=_BULK_ADD_BATCH_SIZE
+                )
 
     @swagger_auto_schema(
         responses={200: QueueArchiveResponseSerializer, **ERROR_RESPONSES},
@@ -4381,9 +4549,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "annotations_count": 0,
             }
 
-        # Supplement with actual annotation counts from Score
+        # Supplement with the actual work: label scores, or votes on pairs
         actual_work = (
-            Score.objects.filter(queue_item__queue=queue, deleted=False)
+            _submission_model_for_queue(queue)
+            .objects.filter(queue_item__queue=queue, deleted=False)
             .values("annotator", "annotator__name")
             .annotate(annotations_count=Count("id"))
         )
@@ -4487,6 +4656,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         responses={
             200: QueueExportAnnotationsResponseSerializer,
             202: QueueExportScheduledResponseSerializer,
+            413: ApiTextErrorResponseSerializer,
             503: ApiTextErrorResponseSerializer,
             **ERROR_RESPONSES,
         },
@@ -4511,6 +4681,20 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         items_list = list(items_qs[: export_max + 1])
         if len(items_list) > export_max:
+            if getattr(request, "org_api_key", None) is not None and not (
+                query_params.get("background")
+            ):
+                # Released SDKs read any 2xx body as the annotations, so an API
+                # key caller gets the background job only when it asks for it.
+                return self._gm.custom_error_response(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    result=(
+                        f"This queue has more than {export_max} items, which is too "
+                        "large to export in a single download. Filter to a smaller set "
+                        "of items and try again."
+                    ),
+                    code=ApiErrorCode.EXPORT_TOO_LARGE.value,
+                )
             # Oversize: hand it to a worker and return 202. Nothing about item
             # content has been resolved at this point — only cap+1 rows were
             # fetched — so the expensive per-item reads all happen off-request.
@@ -4538,7 +4722,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             from django.http import HttpResponse
 
             response = HttpResponse(
-                render_queue_export_csv(result), content_type="text/csv"
+                render_queue_export_csv(
+                    result, sanitize=not wants_exact_csv_values(request)
+                ),
+                content_type="text/csv",
             )
             safe_pk = quote(str(pk), safe="")
             response["Content-Disposition"] = (
@@ -4567,10 +4754,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             or None,
         )
 
+        activity_kwargs: dict[str, Any] = {"job_id": str(job.id)}
+        if (
+            requested_format == AnnotationExportFormat.CSV.value
+            and wants_exact_csv_values(request)
+        ):
+            activity_kwargs["sanitize"] = False
+
         try:
             workflow_id = start_activity_sync(
                 activity_name="export_annotation_queue_async",
-                kwargs={"job_id": str(job.id)},
+                kwargs=activity_kwargs,
                 queue="tasks_l",
                 task_id=f"annotation-export-{job.pk}",
             )
@@ -4799,7 +4993,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
 
         # Annotator performance
         annotator_perf = list(
-            Score.objects.filter(
+            _submission_model_for_queue(queue)
+            .objects.filter(
                 queue_item__queue=queue,
                 queue_item__deleted=False,
                 deleted=False,
@@ -4822,6 +5017,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "label__id",
                 "label__name",
                 "label__type",
+                "label__settings__kind",
                 "value",
                 "source_type",
                 "observation_span_id",
@@ -4929,7 +5125,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         )
         if isinstance(ch_source_cache, Response):
             return ch_source_cache
-        cell_cache = dataset_cells_by_row(items_list)
+        # A failed cell holds an error, not data: its copy stays empty. Every row
+        # keeps its key, as a row without one is read again with all its cells.
+        cell_cache = {
+            row_id: [cell for cell in cells if cell.status != CellStatus.ERROR.value]
+            for row_id, cells in dataset_cells_by_row(items_list).items()
+        }
         # Source items are read before any dataset write, and an item whose
         # recording verdict is not reached is exported withheld rather than
         # stopping the export half way.
@@ -4945,6 +5146,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
             except Dataset.DoesNotExist:
                 return self._gm.not_found("Dataset not found.")
+            from model_hub.services.dataset_schema import unchecked_rows_refusal
+
+            schema_refusal = unchecked_rows_refusal(dataset)
+            if schema_refusal is not None:
+                return schema_refusal
 
         export_field_defs = _build_annotation_queue_export_fields(
             queue,
@@ -5091,26 +5297,15 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         queue_label_ids = list(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
         )
-        # A source whose input or output is only the stored preview would land
-        # in the dataset as that preview: its row is refused (never a silent
-        # preview), as the trace-to-dataset task does, and the other rows are
-        # still created. ``rows_created`` counts only the rows written;
-        # ``rows_refused`` / ``refused_item_ids`` report the refused items.
-        contents_by_item = {}
-        refused_item_ids = []
-        for item in items_list:
-            content = resolve_source_content(
+        contents_by_item = {
+            item.id: resolve_source_content(
                 item,
                 ch_cache=ch_source_cache,
                 cell_cache=cell_cache,
                 recording_gate=recording_gate,
             )
-            if _content_unavailable_sides(content):
-                refused_item_ids.append(str(item.id))
-                continue
-            contents_by_item[item.id] = content
-        if refused_item_ids:
-            items_list = [item for item in items_list if item.id in contents_by_item]
+            for item in items_list
+        }
 
         scores_by_item = _scores_for_queue_items(items_list, queue_label_ids)
         item_notes_by_id = _latest_item_notes_for_queue_items(items_list)
@@ -5172,18 +5367,16 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 dataset.column_config = column_config
                 dataset.save(update_fields=["column_order", "column_config"])
 
-            max_order = (
-                Row.objects.filter(dataset=dataset, deleted=False)
-                .order_by("-order")
-                .values_list("order", flat=True)
-                .first()
-            ) or 0
+            # Rows are counted from 0; the page shows order 0 as row 1.
+            last_order = Row.objects.filter(dataset=dataset, deleted=False).aggregate(
+                last=Max("order")
+            )["last"]
+            next_order = 0 if last_order is None else last_order + 1
 
             rows_to_create = []
             item_runtime = {}
             for i, item in enumerate(items_list):
-                # Read once above, through the recording gate, to refuse the
-                # items whose content is only the stored preview.
+                # Sources were already read once above through the recording gate.
                 content = contents_by_item[item.id]
                 # The scores' notes and values, the item notes and the review
                 # notes quote what the annotator read, as eval text does:
@@ -5201,12 +5394,17 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 rows_to_create.append(
                     Row(
                         dataset=dataset,
-                        order=max_order + i + 1,
+                        order=next_order + i,
                         metadata={
                             "queue_id": str(queue.id),
                             "queue_item_id": str(item.id),
                             "source_type": item.source_type,
                             "source_id": _source_id_for_queue_item(item),
+                            **(
+                                {side: getattr(item, side) for side in PAIRWISE_SIDES}
+                                if item.source_type == PAIRWISE_SOURCE_TYPE
+                                else {}
+                            ),
                             "annotations": annotations_metadata,
                             "review": _serialize_item_review(item, recording_gate),
                         },
@@ -5277,19 +5475,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 if backfill_cells:
                     Cell.objects.bulk_create(backfill_cells, batch_size=500)
 
+            if rows_to_create:
+                mark_dataset_updated(dataset.pk)
+
             if call_log_row_add is not None and APICallStatusChoices is not None:
                 call_log_row_add.status = APICallStatusChoices.SUCCESS.value
                 call_log_row_add.save()
-
-        if refused_item_ids:
-            logger.error(
-                "annotation_queue_export_content_unavailable",
-                queue_id=str(queue.id),
-                dataset_id=str(dataset.id),
-                count=len(refused_item_ids),
-                item_ids=refused_item_ids[:10],
-                surface="annotation_queue_export_to_dataset",
-            )
 
         return self._gm.success_response(
             {
@@ -5297,10 +5488,6 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 "dataset_name": dataset.name,
                 "rows_created": len(rows_to_create),
                 "columns": [mapping["column"] for mapping in column_mapping],
-                # Items whose input or output was only a stored preview
-                # (full content unavailable): no row was written for them.
-                "rows_refused": len(refused_item_ids),
-                "refused_item_ids": refused_item_ids,
             }
         )
 
@@ -5411,8 +5598,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             )
             if archived:
                 # Restoring re-arms the queue's automation rules, so it needs
-                # the same check as the restore endpoint.
-                if not _can_configure_queue(archived, request):
+                # write access to the workspace.
+                if not _can_restore_default_queue(archived, request):
                     return self._gm.custom_error_response(
                         status_code=status.HTTP_409_CONFLICT,
                         result=DEFAULT_QUEUE_ARCHIVED_MESSAGE,
@@ -5503,6 +5690,8 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             required or not _can_pick_default_queue_labels(queue, request)
         ):
             return self._gm.forbidden_response("Only queue managers can change labels.")
+        if is_pairwise_queue(queue):
+            return self._gm.bad_request(PAIRWISE_NO_LABELS_ERROR)
 
         # Only marking a label *required* is the gated feature; a plain add
         # (required omitted/false) must never trip the entitlement gate.
@@ -5703,13 +5892,22 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             ).values_list("queue_id", flat=True)
         )
 
-        # Also include default queues (open to all org members)
+        # Also include default queues (open to all org members). The session
+        # window asks for a session alone and names its project: that project's
+        # default queue is listed in any state, as a score saved there goes to it
+        # in any state (resolve_default_queue_for_source).
+        default_queue_state = Q(status=AnnotationQueueStatusChoices.ACTIVE.value)
+        session_project_id = query_params.get("project_id")
+        if session_project_id and all(
+            src["source_type"] == "trace_session" for src in sources
+        ):
+            default_queue_state |= Q(project_id=session_project_id)
         default_queue_ids = set(
             AnnotationQueue.objects.filter(
+                default_queue_state,
                 is_default=True,
                 deleted=False,
                 organization=request.organization,
-                status=AnnotationQueueStatusChoices.ACTIVE.value,
             ).values_list("id", flat=True)
         )
 
@@ -6017,29 +6215,40 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 for src in sources
                 if src["source_type"] == "trace"
             ]
-            # A pin reads only the drawer's copy, so the default queue offered
-            # is that copy's project's, not an arbitrary copy's.
-            _span_pin = pinned_by_type.get("observation_span")
-            _trace_pin = pinned_by_type.get("trace")
             if _span_source_ids or _trace_source_ids:
                 from tracer.services.clickhouse.v2 import get_reader as _gr_bulk
 
+                # A pin reads only the drawer's copy, so the default queue
+                # offered is that copy's project's, not an arbitrary copy's.
+                # Without one, only the caller's projects can answer. Both
+                # types take the request's one pin, so either stands for it.
+                _source_projects = source_read_project_ids(
+                    pinned_by_type.get(
+                        "observation_span" if _span_source_ids else "trace"
+                    ),
+                    organization=request.organization,
+                    workspace=getattr(request, "workspace", None),
+                )
                 with _gr_bulk() as _reader_bulk:
                     if _span_source_ids:
                         _ch_scope_by_span = _reader_bulk.scope_by_ids(
-                            _span_source_ids, project_ids=_span_pin
+                            _span_source_ids, project_ids=_source_projects
                         )
                     # root_ids_by_trace_ids reads an empty project list unscoped.
-                    if _trace_source_ids and _trace_pin != []:
+                    if _trace_source_ids and _source_projects != []:
                         _ch_project_by_trace = {
                             tid: pid
                             for tid, (
                                 _root_id,
                                 pid,
                             ) in _reader_bulk.root_ids_by_trace_ids(
-                                _trace_source_ids, project_ids=_trace_pin
+                                _trace_source_ids, project_ids=_source_projects
                             ).items()
                         }
+
+            # A session lives in one project. When the drawer names it, the
+            # other projects' default queues cost no ClickHouse read each.
+            _session_pin = query_params.get("project_id")
 
             for dq in missing_defaults:
                 if dq.id in seen_queues:
@@ -6084,7 +6293,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                                 session_exists,
                             )
 
-                            exists = session_exists(dq.project_id, sid)
+                            exists = _session_pin in (
+                                None,
+                                dq.project_id,
+                            ) and session_exists(dq.project_id, sid)
                         else:
                             exists = False
 
@@ -6171,7 +6383,9 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                                 observability_providers__agent_definition=dq.agent_definition_id,
                             ).values_list("id", flat=True)
                             exists = any(
-                                session_exists(_pid, sid) for _pid in _ad_project_ids
+                                session_exists(_pid, sid)
+                                for _pid in _ad_project_ids
+                                if _session_pin in (None, _pid)
                             )
                         else:
                             exists = False
@@ -6220,6 +6434,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.forbidden_response(
                 "Only queue managers can manage queue items."
             )
+        return None
+
+    def _refuse_single_items(self, queue):
+        """A pairwise queue holds pairs only: nobody could vote on one source."""
+        if is_pairwise_queue(queue):
+            return self._gm.bad_request(PAIRWISE_SINGLE_ITEM_ERROR)
         return None
 
     def get_queryset(self):
@@ -6369,7 +6589,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         queue = self._get_queue_for_management(queue_id, request)
         if queue is None:
             return self._gm.not_found("Queue not found.")
-        denied = self._require_queue_manager(queue, request)
+        denied = self._require_queue_manager(
+            queue, request
+        ) or self._refuse_single_items(queue)
         if denied is not None:
             return denied
         user_field_error = _queue_item_user_fields_error(queue, request.data)
@@ -6379,13 +6601,15 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
 
     @validated_request(
         request_serializer=AddPairsSerializer,
-        responses={200: QueueAddPairsResponseSerializer, **ERROR_RESPONSES},
+        responses={
+            200: QueueAddPairsResponseSerializer,
+            503: ApiTextErrorResponseSerializer,
+            **ERROR_RESPONSES,
+        },
     )
     @action(detail=False, methods=["post"], url_path="add-pairs")
     def add_pairs(self, request, queue_id=None):
         """Add ordered pairs atomically, validating both sources in this tenant."""
-        from django.core.exceptions import ValidationError as DjangoValidationError
-
         queue = self._get_queue_for_management(queue_id, request)
         if queue is None:
             return self._gm.not_found("Queue not found.")
@@ -6395,43 +6619,80 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         if queue.mode != "pairwise":
             return self._gm.bad_request("This endpoint requires a pairwise queue.")
 
-        candidates = []
-        for pair in request.validated_data["pairs"]:
-            sources, previews = {}, {}
-            for side in ("source_a", "source_b"):
+        pairs = request.validated_data["pairs"]
+
+        def missing(number, side):
+            name = "Source A" if side == "source_a" else "Source B"
+            if len(pairs) > 1:
+                name = f"{name} of pair {number}"
+            return self._gm.bad_request(f"{name} is missing or not accessible.")
+
+        # One batched read for each project the sources name, as add-items does:
+        # a full request names 200 sources.
+        sources_by_project: dict = {}
+        for number, pair in enumerate(pairs, start=1):
+            for side in PAIRWISE_SIDES:
                 source = pair[side]
-                try:
-                    obj = resolve_source_object(
-                        source["source_type"],
-                        source["source_id"],
-                        organization=request.organization,
-                        workspace=getattr(request, "workspace", None)
-                        or queue.workspace,
-                        project_id=source.get("project_id"),
-                    )
-                except (DjangoValidationError, ValueError):
+                if source["source_type"] not in ("trace", "observation_span"):
+                    # Every other id is a UUID. One that is not would fail the read
+                    # of all the others, and the answer is keyed by its usual form.
+                    source_id = _parse_uuid_or_none(source["source_id"])
+                    if source_id is None:
+                        return missing(number, side)
+                    source["source_id"] = str(source_id)
+                sources_by_project.setdefault(source.get("project_id"), []).append(
+                    source
+                )
+        resolved: dict = {}
+        failed_types: set[str] = set()
+        for project_id, named in sources_by_project.items():
+            resolved[project_id] = resolve_source_objects_bulk(
+                named,
+                project_id=project_id,
+                organization=request.organization,
+                workspace=getattr(request, "workspace", None) or queue.workspace,
+                failed_types=failed_types,
+            )
+        if failed_types:
+            return self._gm.custom_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                result=(
+                    "Could not read the sources right now, so no pair was added. "
+                    "Please retry."
+                ),
+                code="source_resolve_unavailable",
+            )
+
+        candidates = []
+        for number, pair in enumerate(pairs, start=1):
+            sources, previews = {}, {}
+            for side in PAIRWISE_SIDES:
+                source = pair[side]
+                source_type = source["source_type"]
+                project_id = source.get("project_id")
+                obj = resolved[project_id].get((source_type, source["source_id"]))
+                traced = source_type in ("trace", "observation_span", "trace_session")
+                if (
+                    obj is not None
+                    and traced
+                    and project_id
+                    and str(obj.project_id) != str(project_id)
+                ):
+                    # Found, but not in the project the caller named.
                     obj = None
                 if obj is None:
-                    return self._gm.bad_request(
-                        "A pair source is missing or not accessible."
-                    )
-                available, reason = is_source_available_for_annotation(
-                    source["source_type"], obj
-                )
+                    return missing(number, side)
+                available, reason = is_source_available_for_annotation(source_type, obj)
                 if not available:
                     return self._gm.bad_request(reason)
                 reference = {
-                    "source_type": source["source_type"],
+                    "source_type": source_type,
                     "source_id": str(getattr(obj, "pk", None) or obj.id),
                 }
-                if source["source_type"] in (
-                    "trace",
-                    "observation_span",
-                    "trace_session",
-                ):
+                if traced:
                     reference["project_id"] = str(obj.project_id)
                 sources[side] = reference
-                previews[side] = preview_payload_for_source(source["source_type"], obj)
+                previews[side] = preview_payload_for_source(source_type, obj)
             if sources["source_a"] == sources["source_b"]:
                 return self._gm.bad_request(
                     "A pair must contain two different sources."
@@ -6494,10 +6755,17 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.not_found("Queue not found.")
         if queue.mode != "pairwise":
             return self._gm.bad_request("This endpoint requires a pairwise queue.")
-        if not _has_queue_role(queue_id, request.user, *FULL_ACCESS_QUEUE_ROLES):
+        # The same roles as for submitting annotations: a reviewer approves work.
+        if not _has_queue_role(
+            queue_id,
+            request.user,
+            AnnotatorRole.ANNOTATOR.value,
+            AnnotatorRole.MANAGER.value,
+        ):
             return self._gm.forbidden_response(
-                "Only queue members can submit pairwise reviews."
+                "Only queue annotators or managers can annotate items."
             )
+        data = request.validated_data
 
         with transaction.atomic():
             queue = AnnotationQueue.no_workspace_objects.select_for_update().get(
@@ -6510,19 +6778,19 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     queue=queue,
                     organization=request.organization,
                     source_type="pairwise",
+                    deleted=False,
                 )
                 .first()
             )
             if item is None:
                 return self._gm.not_found("Queue item not found.")
-            votes = PairwiseAnnotation.no_workspace_objects.filter(queue_item=item)
-            existing = votes.filter(annotator=request.user).first()
-            if queue.status != "active" and not (
-                queue.status == "completed" and existing
-            ):
-                return self._gm.bad_request(
-                    "Reviews can only be submitted when the queue is active."
-                )
+            is_completed_skipped_retry = (
+                queue.status == AnnotationQueueStatusChoices.COMPLETED.value
+                and item.status == QueueItemStatus.SKIPPED.value
+            )
+            refusal = _pairwise_vote_refusal(queue, item, request.user)
+            if refusal:
+                return self._gm.bad_request(refusal)
             if _targeted_rework_denies_user(
                 item, request.user, allow_reviewer_override=True
             ):
@@ -6545,29 +6813,20 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     "Item is reserved by another annotator.",
                     code="item_reserved",
                 )
-            required = max(queue.annotations_required, 1)
-            if existing is None and votes.count() >= required:
-                return self._gm.bad_request(
-                    "This pair already has the required number of reviews."
-                )
-            if (
-                queue.requires_review
-                and item.review_status == "pending_review"
-                and existing
-            ):
-                return self._gm.bad_request("This item is waiting for review.")
             vote, _ = PairwiseAnnotation.no_workspace_objects.update_or_create(
                 queue_item=item,
                 annotator=request.user,
+                deleted=False,
                 defaults={
-                    **request.validated_data,
+                    "choice": data["choice"],
+                    "comment": data["comment"],
                     "organization": request.organization,
                     "workspace_id": item.workspace_id,
                 },
             )
-            count = votes.count()
+            count = _submissions_for_queue_item(item).count()
             item.status = QueueItemStatus.IN_PROGRESS.value
-            if count >= required:
+            if count >= max(queue.annotations_required, 1):
                 if queue.requires_review:
                     if _has_open_rework_for_user(item, request.user):
                         _mark_review_threads_addressed(
@@ -6590,7 +6849,19 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     "updated_at",
                 ]
             )
+            if is_completed_skipped_retry:
+                queue.status = AnnotationQueueStatusChoices.ACTIVE.value
+                queue.save(update_fields=["status", "updated_at"])
             self._maybe_auto_complete_queue(queue.pk)
+        # A vote submits and completes in one request, so it names the next item
+        # as the complete action does.
+        next_item = self._get_next_pending_item(
+            queue_id,
+            exclude_ids=self._parse_exclude_ids(data["exclude"], current_pk=pk),
+            user=request.user,
+            exclude_review_status=data.get("exclude_review_status"),
+            include_completed=data["include_completed"],
+        )
         return self._gm.success_response(
             {
                 "id": str(vote.pk),
@@ -6598,6 +6869,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "comment": vote.comment,
                 "review_count": count,
                 "status": item.status,
+                "next_item": QueueItemSerializer(next_item).data if next_item else None,
             }
         )
 
@@ -6817,7 +7089,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         except AnnotationQueue.DoesNotExist:
             return self._gm.not_found("Queue not found.")
 
-        denied = self._require_queue_manager(queue, request)
+        denied = self._require_queue_manager(
+            queue, request
+        ) or self._refuse_single_items(queue)
         if denied is not None:
             return denied
 
@@ -6859,7 +7133,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         try:
             with transaction.atomic(), _bounded_add_items_postgres(deadline):
                 queue = self._lock_queue_for_add(queue_id, request)
-                denied = self._require_queue_manager(queue, request)
+                denied = self._require_queue_manager(
+                    queue, request
+                ) or self._refuse_single_items(queue)
                 if denied is not None:
                     return denied
                 response = self._add_items_filter_mode(
@@ -6932,7 +7208,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 queue = self._lock_queue_for_add(queue.pk, request)
             except AnnotationQueue.DoesNotExist:
                 return self._gm.not_found("Queue not found.")
-            denied = self._require_queue_manager(queue, request)
+            denied = self._require_queue_manager(
+                queue, request
+            ) or self._refuse_single_items(queue)
             if denied is not None:
                 return denied
 
@@ -7278,14 +7556,11 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         resolved_ids = result.ids
         fk_field = get_fk_field_name(source_type)
         _add_items_deadline_checkpoint(deadline)
-        remaining_ms = (
-            deadline.remaining_ms(floor_ms=1) if deadline is not None else None
-        )
-        with ch_query_settings(
-            **(
-                {"max_execution_time": remaining_ms / 1000}
-                if remaining_ms is not None
-                else {}
+        # The read policy zeroes a max_execution_time query setting; only this
+        # context makes ClickHouse stop a statement at the request deadline.
+        with application_read_context(
+            execution_cap_ms=(
+                deadline.remaining_ms(floor_ms=1) if deadline is not None else None
             )
         ):
             (
@@ -7299,6 +7574,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 organization=request.organization,
                 workspace=getattr(request, "workspace", None),
                 project_id=project_id,
+                deadline=deadline,
             )
         _add_items_deadline_checkpoint(deadline)
         errors = (
@@ -7481,7 +7757,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             review_status == "pending_review" or review_view
         )
         if user and is_review_mode and not include_completed:
-            requester_scores = Score.objects.filter(
+            requester_scores = _submission_model_for_queue(queue).objects.filter(
                 queue_item_id=OuterRef("pk"),
                 annotator=user,
                 deleted=False,
@@ -7505,10 +7781,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             base_qs = _queue_item_user_scope(
                 base_qs,
                 user,
-                include_unassigned=False,
+                include_unassigned=_can_take_unassigned_default_items(queue, user),
             )
         if user and not is_reviewer and review_status != "pending_review":
             base_qs = _scope_targeted_rework_items(base_qs, user)
+        if not is_review_mode and not include_completed:
+            base_qs = _without_full_pairs(base_qs, queue, user)
 
         # Exclude items reserved by others (unless expired)
         available_qs = base_qs.filter(
@@ -7558,6 +7836,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             )
         except QueueItem.DoesNotExist:
             return self._gm.not_found("Queue item not found.")
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            return self._gm.bad_request(PAIRWISE_VOTE_ONLY_ERROR)
 
         is_completed_skipped_retry = (
             queue.status == AnnotationQueueStatusChoices.COMPLETED.value
@@ -8167,8 +8447,12 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "Only queue members can skip items in this queue."
             )
 
-        if _queue_item_has_assignments(item) and not _queue_item_is_assigned_to_user(
-            item, request.user
+        # Queue managers may skip an item whoever it is assigned to. On a
+        # default queue that is everyone with a manager row there.
+        if (
+            _queue_item_has_assignments(item)
+            and not _queue_item_is_assigned_to_user(item, request.user)
+            and not _is_queue_manager(item.queue, request.user)
         ):
             return self._gm.forbidden_response(
                 "This item is assigned to another annotator."
@@ -8312,10 +8596,14 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 prev_qs = _queue_item_user_scope(
                     prev_qs,
                     request.user,
-                    include_unassigned=False,
+                    include_unassigned=_can_take_unassigned_default_items(
+                        queue, request.user
+                    ),
                 )
             if not is_reviewer and review_status != "pending_review":
                 prev_qs = _scope_targeted_rework_items(prev_qs, request.user)
+            if not is_review_navigation and not include_completed:
+                prev_qs = _without_full_pairs(prev_qs, queue, request.user)
             prev_qs = prev_qs.filter(
                 Q(reserved_by__isnull=True)
                 | Q(reserved_by=request.user)
@@ -8455,6 +8743,22 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             is_review_detail or (is_reviewer and item.reviewed_by_id is not None)
         ):
             reserve = False
+        pairwise_vote_refusal = None
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            pairwise_vote_refusal = _pairwise_vote_refusal(queue, item, request.user)
+            # Whoever cannot vote on a pair must not hold it back from those who
+            # can: the vote asks for the same role and assignment.
+            if reserve and (
+                pairwise_vote_refusal
+                or not _has_queue_role(
+                    queue_id,
+                    request.user,
+                    AnnotatorRole.ANNOTATOR.value,
+                    AnnotatorRole.MANAGER.value,
+                )
+                or _manual_assignment_denial_reason(queue, item, request.user)
+            ):
+                reserve = False
         if reserve:
             reservation_expires_at = now + timedelta(
                 minutes=queue.reservation_timeout_minutes or 60
@@ -8512,6 +8816,20 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         elif not is_review_detail:
             annotations_qs = annotations_qs.filter(annotator=request.user)
         annotations = annotations_qs
+        # The votes on a pair are shown to the same people as scores are.
+        pairwise_votes = None
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            pairwise_votes = (
+                _submissions_for_queue_item(item)
+                .select_related("annotator")
+                .order_by("created_at", "id")
+            )
+            if viewing_annotator_id:
+                pairwise_votes = pairwise_votes.filter(
+                    annotator_id=viewing_annotator_id
+                )
+            elif not is_review_detail:
+                pairwise_votes = pairwise_votes.filter(annotator=request.user)
         review_comments = _visible_review_comments(
             item,
             request.user,
@@ -8542,8 +8860,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         notes_user_id = viewing_annotator_id or request.user.pk
         existing_notes = _existing_item_note_for_user(item, notes_user_id)
 
-        # Use assigned workload when the viewer has one. Managers without an
-        # assigned workload keep the full queue view for review/navigation.
+        # Use assigned workload when the viewer has one. Managers and default
+        # queue members without one keep the full queue view.
+        takes_unassigned = _can_take_unassigned_default_items(queue, request.user)
         progress_qs = scoped_items
         scoped_progress_qs = _queue_item_user_scope(
             progress_qs,
@@ -8553,7 +8872,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         if (
             viewing_annotator_id
             or scoped_progress_qs.exists()
-            or not _is_queue_manager(queue, request.user)
+            or not (takes_unassigned or _is_queue_manager(queue, request.user))
         ):
             progress_qs = scoped_progress_qs
         agg = progress_qs.aggregate(
@@ -8601,14 +8920,17 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         if (
             is_review_detail
             or _is_queue_manager(queue, request.user)
-            or (queue.auto_assign and not _queue_has_any_item_assignments(queue_id))
+            or (
+                (queue.auto_assign or takes_unassigned)
+                and not _queue_has_any_item_assignments(queue_id)
+            )
         ):
             annotatable_qs = scoped_items
         else:
             annotatable_qs = _queue_item_user_scope(
                 scoped_items,
                 request.user,
-                include_unassigned=False,
+                include_unassigned=takes_unassigned,
             )
         if not include_completed:
             annotatable_qs = annotatable_qs.filter(
@@ -8630,6 +8952,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 annotatable_qs,
                 request.user,
             )
+        if not is_review_detail and not include_completed:
+            annotatable_qs = _without_full_pairs(annotatable_qs, queue, request.user)
         next_item = (
             _queue_items_after_work_cursor(annotatable_qs, item)
             .values_list("id", flat=True)
@@ -8646,6 +8970,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             "queue": queue,
             "labels": labels,
             "annotations": annotations,
+            "pairwise_votes": pairwise_votes,
+            "pairwise_vote_refusal": pairwise_vote_refusal,
             "review_comments": review_comments,
             "review_threads": review_threads,
             "existing_notes": existing_notes,
@@ -8786,7 +9112,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                     f"User {uid} is not an annotator in this queue."
                 )
 
-        item_pks = list(items.values_list("pk", flat=True))
+        assigned_to_by_item = dict(items.values_list("pk", "assigned_to_id"))
+        item_pks = list(assigned_to_by_item)
 
         if action == "set":
             # Soft-delete existing assignments not in new set
@@ -8802,20 +9129,22 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             ).update(deleted=True)
         else:
             # add or set — create assignments
+            wanted = {(item_pk, uid) for item_pk in item_pks for uid in user_ids}
+            if action == "add":
+                # Round robin and load balancing set only assigned_to: that
+                # person gets a row too, or the step below would replace them.
+                wanted.update(pair for pair in assigned_to_by_item.items() if pair[1])
             existing = set(
                 QueueItemAssignment.objects.filter(
                     queue_item_id__in=item_pks,
-                    user_id__in=user_ids,
+                    user_id__in={uid for _, uid in wanted},
                     deleted=False,
                 ).values_list("queue_item_id", "user_id")
             )
-            to_create = []
-            for item_pk in item_pks:
-                for uid in user_ids:
-                    if (item_pk, uid) not in existing:
-                        to_create.append(
-                            QueueItemAssignment(queue_item_id=item_pk, user_id=uid)
-                        )
+            to_create = [
+                QueueItemAssignment(queue_item_id=item_pk, user_id=uid)
+                for item_pk, uid in wanted - existing
+            ]
             if to_create:
                 QueueItemAssignment.objects.bulk_create(
                     to_create, ignore_conflicts=True
@@ -9559,6 +9888,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 deleted=False,
             ).values_list("queue_item_id", "annotator_id"):
                 annotators_by_item.setdefault(qi_id, set()).add(annotator_id)
+        for qi_id, votes in _votes_for_queue_items(items).items():
+            annotators_by_item[qi_id] = {vote.annotator_id for vote in votes}
         blocked_pks = (
             set(
                 QueueItemReviewThread.objects.filter(
@@ -9778,7 +10109,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 QueueItemReviewComment.ACTION_APPROVE,
                 QueueItemReviewComment.ACTION_REQUEST_CHANGES,
             )
-            and _scores_for_queue_item(item).filter(annotator=request.user).exists()
+            and _submissions_for_queue_item(item)
+            .filter(annotator=request.user)
+            .exists()
         ):
             return self._gm.forbidden_response("You cannot review your own annotation.")
 
@@ -9855,7 +10188,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             return self._gm.bad_request("Feedback is required when requesting changes.")
         if review_action == QueueItemReviewComment.ACTION_COMMENT and not has_feedback:
             return self._gm.bad_request("Comment text is required.")
-        if not item_scores.exists():
+        if not _submissions_for_queue_item(item).exists():
             return self._gm.bad_request(
                 "Review requires at least one submitted annotation."
             )
@@ -10049,6 +10382,8 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
             )
         except QueueItem.DoesNotExist:
             return self._gm.not_found("Queue item not found.")
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            return self._gm.bad_request(PAIRWISE_VOTE_ONLY_ERROR)
 
         # Same status rule as submit, minus the skipped-item retry: an import
         # never reactivates a completed queue.
@@ -10490,6 +10825,9 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
+        serializer.refuse_items_for_pairwise_queue(  # type: ignore[attr-defined]  # AutomationRuleSerializer
+            instance.queue, serializer.validated_data
+        )
         # The limit applies when a rule is switched on, not to edits of one already on.
         if not instance.enabled and serializer.validated_data.get("enabled", False):
             check = automation_rule_entitlement_check(instance)
@@ -10515,6 +10853,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
     def perform_create(self, serializer):
         queue_id = self.kwargs.get("queue_id")
         queue = self._scoped_queues(self.request).get(pk=queue_id)
+        serializer.refuse_items_for_pairwise_queue(queue, serializer.validated_data)
         serializer.save(
             queue=queue,
             organization=queue.organization,
@@ -10610,6 +10949,7 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 rule,
                 user=request.user,
                 cap=AUTOMATION_RULE_MATCH_LIMIT,
+                run_now=True,
             )
             return self._gm.success_response(result)
 
@@ -10666,9 +11006,9 @@ class AutomationRuleViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelView
                 "status": "scheduled",
                 "workflow_id": workflow_id,
                 "message": (
-                    "Run scheduled. Automation rules support up to 10,000 matching "
-                    "items per run. If this rule exceeds that limit, nothing will "
-                    "be added and the completion email will explain how to retry."
+                    "Run scheduled. One run adds up to 10,000 new items. If more "
+                    "are waiting, the completion email will say so and the next "
+                    "run continues with them."
                 ),
             },
             status=status.HTTP_202_ACCEPTED,
@@ -10705,42 +11045,30 @@ def _parse_uuid_or_none(value):
         return None
 
 
-_EXPERIMENT_RESULT_ENRICHMENT_KEYS = frozenset(
-    {"example_id", "input", "output", "scores"}
-)
-_EXPERIMENT_RESULT_TRIGGER_KEYS = _EXPERIMENT_RESULT_ENRICHMENT_KEYS | frozenset(
-    {"run_id"}
-)
-_EXPERIMENT_RESULT_RESERVED_KEYS = _EXPERIMENT_RESULT_TRIGGER_KEYS | frozenset(
-    {"experiment_id"}
+_EXPERIMENT_RESULT_RESERVED_KEYS = frozenset(
+    {"example_id", "run_id", "experiment_id", "input", "output", "scores"}
 )
 
 
 def _strip_unverified_experiment_metadata(item_meta):
     """Drop unverified experiment-result fields while preserving opaque caller metadata.
 
-    Callers may attach opaque ``experiment_id`` / ``run_id`` binding metadata on
-    plain dataset rows without a backing ``ExperimentRunItem``. When an explicit
-    experiment-result payload (``kind="experiment_result"`` or any of
-    ``example_id`` / ``input`` / ``output`` / ``scores``) fails tenant-scoped
-    enrichment, strip all reserved experiment keys so unverified or cross-tenant
-    references are never persisted. Also drop a UUID ``run_id`` if it references
-    an existing ``ExperimentRun`` that did not resolve for this tenant/row.
+    Callers may attach their own metadata to plain dataset rows, also under the
+    reserved names. When a ``kind="experiment_result"`` payload fails
+    tenant-scoped enrichment, strip all reserved experiment keys. Otherwise drop
+    only a ``run_id`` or ``example_id`` of an existing record that did not
+    resolve for this tenant/row, so cross-tenant references are never persisted.
     """
     if not isinstance(item_meta, dict) or not item_meta:
         return {}
 
-    has_enrichment_payload = item_meta.get("kind") == "experiment_result" or any(
-        k in item_meta for k in _EXPERIMENT_RESULT_ENRICHMENT_KEYS
-    )
-    if has_enrichment_payload:
+    if item_meta.get("kind") == "experiment_result":
         cleaned = {
             k: v
             for k, v in item_meta.items()
             if k not in _EXPERIMENT_RESULT_RESERVED_KEYS
         }
-        if cleaned.get("kind") == "experiment_result":
-            cleaned.pop("kind", None)
+        cleaned.pop("kind", None)
         return cleaned
 
     cleaned = dict(item_meta)
@@ -10750,6 +11078,14 @@ def _strip_unverified_experiment_metadata(item_meta):
 
         if ExperimentRun.no_workspace_objects.filter(pk=run_uuid).exists():
             cleaned.pop("run_id", None)
+    example_uuid = _parse_uuid_or_none(cleaned.get("example_id"))
+    if example_uuid is not None:
+        from model_hub.models.dataset_versions import DatasetVersionItem
+
+        if DatasetVersionItem.no_workspace_objects.filter(
+            example_id=example_uuid
+        ).exists():
+            cleaned.pop("example_id", None)
     return cleaned
 
 
@@ -10765,9 +11101,9 @@ def _enrich_experiment_result_metadata(
     if row_pk is None or row_dataset_id is None:
         return None
 
-    has_explicit = (
-        any(k in item_meta for k in _EXPERIMENT_RESULT_TRIGGER_KEYS)
-        or item_meta.get("kind") == "experiment_result"
+    # ``input``, ``output`` and ``scores`` alone are the caller's own values.
+    has_explicit = item_meta.get("kind") == "experiment_result" or bool(
+        item_meta.get("example_id") or item_meta.get("run_id")
     )
     alias_example_id = orig_source_id if str(orig_source_id) != str(row_pk) else None
     requested_example_id = item_meta.get("example_id") or alias_example_id

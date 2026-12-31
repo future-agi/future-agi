@@ -9,7 +9,8 @@
  * The budgets reply lists what a budget can watch on the organization's plan and
  * says which saved budgets watch a name the plan counts nothing under. Those say
  * that they are not compared with the usage, or, when they were reached earlier
- * this month and still pause it, that they do and how to lift the pause.
+ * this month and still pause it, that they do and how to lift the pause. For a
+ * billing package whose reply says neither, the organization's plan decides.
  *
  * Where the installed billing package does not act on a total-spend budget,
  * or sends no budget e-mails to a budget that lists no recipients of its own,
@@ -24,7 +25,14 @@
 
 import EmptyState from "src/components/empty-state";
 import PropTypes from "prop-types";
-import React, { useState, useCallback, useId, useMemo } from "react";
+import React, {
+  useState,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+} from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Box,
@@ -53,7 +61,11 @@ import LoadFailedState from "src/components/load-failed-state";
 import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
+import { replayBlockProps } from "src/utils/replay-block";
 import { enqueueSnackbar } from "notistack";
+
+// The notices about budgets, on this page and in e-mails, link to this place.
+const BUDGETS_ANCHOR = "budgets";
 
 const ACTION_LABELS = {
   notify: { label: "Notify", color: "info", icon: "solar:bell-linear" },
@@ -73,12 +85,13 @@ const ACTION_LABELS = {
 // display_unit: credits, GB, requests, hits, tokens, minutes, events). A
 // total-spend threshold is in US dollars: budget enforcement compares it with
 // this billing period's usage charges so far, the Usage charges figure on the
-// Usage summary page, which includes Credits usage and leaves out the
+// Usage summary page, which includes AI Credits usage and leaves out the
 // platform fee and AI Gateway model spend paid with Future AGI credits.
 // The reply's own list is used where it has one. This one is for a billing
 // package that sends none, and names saved budgets under an older name.
+// "AI Credits" is the usage meter, not the $1 credits of the credit balance.
 const SCOPE_OPTIONS = [
-  { value: "ai_credits", label: "Credits", unit: "credits" },
+  { value: "ai_credits", label: "AI Credits", unit: "credits" },
   { value: "storage", label: "Storage", unit: "GB" },
   { value: "gateway_requests", label: "Gateway Requests", unit: "requests" },
   { value: "gateway_cache_hits", label: "Cache Hits", unit: "hits" },
@@ -96,6 +109,15 @@ const scopeOption = (scopes, scope) =>
     unit: "",
   };
 
+// For a billing package that sends no list and does not say what it counts:
+// meters the current plans record under other names. On a Team or Business
+// subscription a budget on one of them never sees that usage.
+const RETIRED_SCOPES = new Set(["ai_credits", "storage", "text_sim_tokens"]);
+// Then not offered on the current plans. Tracing events are recorded only for
+// an organization billed by events instead of by GB, which this page cannot
+// see, so a saved budget on them makes no claim.
+const NOT_OFFERED_SCOPES = new Set([...RETIRED_SCOPES, "tracing_events"]);
+
 // A scope that lists its actions offers only those.
 const canPause = (scope) => !scope.actions || scope.actions.includes("pause");
 
@@ -109,6 +131,39 @@ function thresholdText({ unit }, value) {
   const amount = Number(value);
   const unitText = amount === 1 ? unit.replace(/s$/, "") : unit;
   return `${amount.toLocaleString()}${unitText ? ` ${unitText}` : ""}`;
+}
+
+// The same usage, counted under one name or the other as the plan has it.
+const OTHER_NAME = {
+  text_sim_tokens: "simulate_text_tokens",
+  simulate_text_tokens: "text_sim_tokens",
+};
+
+// What a budget on this scope is compared with this month, as the Usage & Billing
+// page has it. Null where that is not known or nothing: a zero can also stand for
+// usage that is not charged.
+function usedThisMonth(usage, scope) {
+  if (!usage || usage.amounts_unavailable) return null;
+  if (scope === "total_spend") {
+    return usage.kept_data_not_measured?.length
+      ? null
+      : usage.total_estimated_cost || null;
+  }
+  const amounts = [scope, OTHER_NAME[scope]]
+    .map((name) => usage.dimensions?.find((d) => d.key === name))
+    .map((dimension) => dimension?.current_usage)
+    .filter((amount) => amount > 0);
+  // Both names after a change of plan: the parts can overlap.
+  return amounts.length === 1 ? amounts[0] : null;
+}
+
+function usedText(scope, used, threshold) {
+  const amount =
+    scope.unit !== "USD" && used < 1
+      ? `${used.toLocaleString(undefined, { maximumSignificantDigits: 2 })} ${scope.unit}`
+      : thresholdText(scope, used);
+  const reached = threshold > 0 && used >= threshold;
+  return `Used so far this month: ${amount}.${reached ? " This threshold is already reached." : ""}`;
 }
 
 const MONTHS = [
@@ -162,7 +217,29 @@ const EMPTY_BUDGET = {
   scope: "",
   threshold_value: "",
   action: "notify",
+  notify_slack_webhook: "",
 };
+
+const MAX_SLACK_ADDRESS_LENGTH = 200;
+const SLACK_ADDRESS_INVALID_TEXT =
+  "Enter the address of an incoming webhook in Slack. It starts with https://hooks.slack.com/";
+// The address lets anybody post to the channel, so no reply contains it.
+const SLACK_ADDRESS_KEPT_TEXT =
+  "An address that is saved is not shown here. Leave this empty to keep it.";
+
+// The server's own rule for where a notice may be sent.
+function isSlackAddress(address) {
+  try {
+    const { protocol, hostname } = new URL(address);
+    return (
+      protocol === "https:" &&
+      /(^|\.)hooks\.slack(-gov)?\.com$/.test(hostname) &&
+      address.length <= MAX_SLACK_ADDRESS_LENGTH
+    );
+  } catch {
+    return false;
+  }
+}
 
 // Every member sees the budget controls; changing a budget needs an
 // organization Owner or Admin, so below that they show disabled with this.
@@ -205,6 +282,12 @@ const pauseNotReliable = (scope) =>
   PAUSE_REFUSES[scope]
     ? `${PAUSE_NOT_OFFERED} While this budget is reached, ${PAUSE_REFUSES[scope]} are not stored. Change it to Notify or Warn to keep them.`
     : `${PAUSE_NOT_OFFERED} Don't rely on this budget to stop it.`;
+// What a budget on a retired meter says on a Team or Business subscription.
+const SCOPE_RETIRED =
+  "This budget no longer tracks usage on your plan. Use a Total Spend budget instead.";
+// Said in the budget dialog for the AI Credits scope.
+const AI_CREDITS_COUNTS =
+  "AI Credits are usage units, not the $1 credits in your credit balance.";
 // What a total-spend pause budget that fired in this billing period says
 // under its threshold line while total spend holds usage paused: every usage
 // check for the organization is refused. Raising the budget above the spend or
@@ -228,7 +311,21 @@ const TOTAL_SPEND_PAUSE = "pause-total_spend";
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
 // AI Gateway rail names it.
 const TOTAL_SPEND_COUNTS =
-  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, AI Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+
+// The spend limit is stored as budgets that are found by these names. Under
+// another name it would go on pausing usage, out of reach of its own card.
+const isSpendLimitName = (name) =>
+  name === "Spend limit (hard cap)" || name.startsWith("Spend alert ");
+
+function budgetNameHelp({ nameTooLong, isNameReserved, isSpendLimit }) {
+  if (isSpendLimit)
+    return "This is your monthly spend limit, so its name cannot change.";
+  if (nameTooLong) return `Use ${MAX_BUDGET_NAME_LENGTH} characters or fewer`;
+  return isNameReserved
+    ? "This name is kept for the monthly spend limit. Set that under Monthly Spend Limit."
+    : undefined;
+}
 
 const totalSpendNotEnforcedText = (action) =>
   action === "pause" ? TOTAL_SPEND_NOT_PAUSED : TOTAL_SPEND_NOT_RAISED;
@@ -272,12 +369,38 @@ BudgetWarning.propTypes = {
   children: PropTypes.node.isRequired,
 };
 
-export default function BudgetManager() {
+/**
+ * The budgets reply says what a budget can watch and whether a saved one is
+ * counted. These props decide it where the reply does not.
+ * `isPricingV2`: the organization is on the current plans, so a new budget
+ * offers only the meters those plans record. `isV2Subscription`: it pays for
+ * one of them. Total Spend is offered on a current plan only then: on the free
+ * plan, enforcement counts no spend for such a budget unless a Monthly Spend
+ * Limit is set too, and that limit is what covers spend there.
+ * `keepsOldFreePlan`: it is on the free plan it had before the current plans,
+ * whose usage is still recorded on the older meters, so those stay on offer.
+ */
+export default function BudgetManager({
+  isPricingV2 = false,
+  isV2Subscription = false,
+  keepsOldFreePlan = false,
+}) {
+  const offersOldMeters = !isPricingV2 || keepsOldFreePlan;
+  const planScopes = useMemo(
+    () =>
+      SCOPE_OPTIONS.filter(({ value }) =>
+        value === "total_spend"
+          ? !isPricingV2 || isV2Subscription
+          : offersOldMeters || !NOT_OFFERED_SCOPES.has(value),
+      ),
+    [isPricingV2, isV2Subscription, offersOldMeters],
+  );
   const { canEdit } = useGatewayAdmin();
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
   const thresholdErrorId = useId();
   const totalSpendCountsId = useId();
+  const usedId = useId();
   const actionNoteId = useId();
   const scopeLockedId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -304,12 +427,27 @@ export default function BudgetManager() {
     select: (res) => res.data?.result || {},
   });
   const budgets = reply && (reply.budgets || []);
-  const scopes = reply?.scopes?.length ? reply.scopes : SCOPE_OPTIONS;
+
+  // On a fresh page the browser looks for the place before it is there.
+  const sectionRef = useRef(null);
+  const isShown = Boolean(budgets);
+  useEffect(() => {
+    if (isShown && window.location.hash === `#${BUDGETS_ANCHOR}`)
+      sectionRef.current?.scrollIntoView?.({ block: "start" });
+  }, [isShown]);
+
+  const repliesWithScopes = reply?.scopes?.length > 0;
+  const scopes = repliesWithScopes ? reply.scopes : planScopes;
   // With the words of saved budgets on usage that is not offered any more.
   const knownScopes = [...scopes, ...(reply?.saved_scopes || [])];
+  // A paid current plan starts at Total Spend, everything else at the first.
+  const defaultScope =
+    !repliesWithScopes && !offersOldMeters && isV2Subscription
+      ? "total_spend"
+      : scopes[0].value;
   const newBudget = useMemo(
-    () => ({ ...draft, scope: draft.scope || scopes[0].value }),
-    [draft, scopes],
+    () => ({ ...draft, scope: draft.scope || defaultScope }),
+    [draft, defaultScope],
   );
 
   // The probe useDeploymentMode reads also says whether the installed billing
@@ -348,6 +486,15 @@ export default function BudgetManager() {
     select: (res) =>
       res?.data?.result?.banners?.some(({ id }) => id === TOTAL_SPEND_PAUSE) ===
       true,
+  });
+
+  // What is used already, asked for while the budget dialog is open.
+  const { data: usage } = useQuery({
+    queryKey: ["v2-usage-overview", "budget-dialog"],
+    queryFn: () => axios.get(endpoints.settings.v2.usageOverview),
+    select: (res) => res?.data?.result,
+    enabled: canEdit && dialogOpen,
+    meta: { errorHandled: true },
   });
 
   // A saved budget can end a pause, which the page's notices name.
@@ -425,6 +572,7 @@ export default function BudgetManager() {
         scope: budget.scope,
         threshold_value: String(budget.threshold_value),
         action: budget.action,
+        notify_slack_webhook: "",
       };
       setEditingId(budget.id);
       setNewBudget(shown);
@@ -442,6 +590,9 @@ export default function BudgetManager() {
   // strip grouping commas and surrounding spaces, and validate explicitly.
   const trimmedName = newBudget.name.trim();
   const nameTooLong = newBudget.name.length > MAX_BUDGET_NAME_LENGTH;
+  const isSpendLimit =
+    Boolean(editingId) && isSpendLimitName(openedBudget.name);
+  const isNameReserved = !isSpendLimit && isSpendLimitName(trimmedName);
   const thresholdNormalized = normalizeThresholdInput(
     newBudget.threshold_value,
   );
@@ -462,9 +613,13 @@ export default function BudgetManager() {
     : thresholdIsInvalid
       ? THRESHOLD_INVALID_TEXT
       : undefined;
+  const slackAddress = newBudget.notify_slack_webhook.trim();
+  const slackIsInvalid = slackAddress !== "" && !isSlackAddress(slackAddress);
   const canSubmit =
+    !slackIsInvalid &&
     Boolean(trimmedName) &&
     !nameTooLong &&
+    !isNameReserved &&
     Boolean(thresholdNormalized) &&
     !thresholdIsInvalid;
 
@@ -476,10 +631,12 @@ export default function BudgetManager() {
 
   const handleSave = useCallback(() => {
     if (!canEdit || !canSubmit) return;
+    const { notify_slack_webhook: _, ...typed } = newBudget;
     const payload = {
-      ...newBudget,
+      ...typed,
       name: trimmedName,
       threshold_value: thresholdNormalized,
+      ...(slackAddress && { notify_slack_webhook: slackAddress }),
     };
     if (editingId) {
       // Only what was changed here: somebody else may have changed the rest
@@ -499,6 +656,7 @@ export default function BudgetManager() {
     editingId,
     newBudget,
     openedBudget,
+    slackAddress,
     trimmedName,
     thresholdNormalized,
     updateMutation,
@@ -520,8 +678,16 @@ export default function BudgetManager() {
   else if (pauseWillCome)
     actionNote =
       scope.value === "sandbox_vcpu_hours" ? SANDBOX_PAUSE : PAUSE_IS_NOT_EXACT;
+  // Not for a scope that sees no usage of this plan, or only a part of it.
+  const used = scopes.some((s) => s.value === scope.value)
+    ? usedThisMonth(usage, scope.value)
+    : null;
   const thresholdDescribedBy =
-    [thresholdIsInvalid && thresholdErrorId, isTotalSpend && totalSpendCountsId]
+    [
+      thresholdIsInvalid && thresholdErrorId,
+      used != null && usedId,
+      isTotalSpend && totalSpendCountsId,
+    ]
       .filter(Boolean)
       .join(" ") || undefined;
 
@@ -538,7 +704,7 @@ export default function BudgetManager() {
   }
 
   return (
-    <Box>
+    <Box ref={sectionRef} id={BUDGETS_ANCHOR} sx={{ scrollMarginTop: 16 }}>
       <Stack
         direction="row"
         justifyContent="space-between"
@@ -554,17 +720,19 @@ export default function BudgetManager() {
               {BUDGET_EDIT_REASON}
             </Typography>
           )}
-          <Button
-            variant="outlined"
-            size="small"
-            startIcon={<Iconify icon="solar:add-linear" />}
-            onClick={handleOpenAdd}
-            disabled={!canEdit}
-            aria-describedby={describedBy}
-            sx={{ flexShrink: 0 }}
-          >
-            Add Budget
-          </Button>
+          {budgets && budgets.length > 0 && (
+            <Button
+              variant="outlined"
+              size="small"
+              startIcon={<Iconify icon="solar:add-linear" />}
+              onClick={handleOpenAdd}
+              disabled={!canEdit}
+              aria-describedby={describedBy}
+              sx={{ flexShrink: 0 }}
+            >
+              Add Budget
+            </Button>
+          )}
         </Stack>
       </Stack>
 
@@ -579,7 +747,7 @@ export default function BudgetManager() {
           <EmptyState
             icon="solar:shield-check-linear"
             title="No budgets yet"
-            description="No budgets set. Add a budget to get notified or pause usage when thresholds are reached."
+            description="Get notified or pause usage when spend thresholds are reached."
             action={
               <Button
                 variant="contained"
@@ -589,7 +757,7 @@ export default function BudgetManager() {
                 disabled={!canEdit}
                 aria-describedby={describedBy}
               >
-                Add budget
+                Add Budget
               </Button>
             }
             sx={{ pt: 6, pb: 6 }}
@@ -620,6 +788,13 @@ export default function BudgetManager() {
               !notCompared &&
               budget.action === "pause" &&
               !canPause(budgetScope);
+            // Where the reply does not say it, the plan does.
+            const isRetired =
+              !isOff &&
+              typeof budget.counted !== "boolean" &&
+              isPricingV2 &&
+              isV2Subscription &&
+              RETIRED_SCOPES.has(budget.scope);
             const spendSentence =
               !isOff && budget.scope === "total_spend" && totalSpendNotEnforced
                 ? totalSpendNotEnforcedText(budget.action)
@@ -704,6 +879,11 @@ export default function BudgetManager() {
                               ? NOT_COMPARED_BUT_PAUSING
                               : budgetNotCompared(budgetScope.label)}
                           </BudgetWarning>
+                        </Box>
+                      )}
+                      {isRetired && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>{SCOPE_RETIRED}</BudgetWarning>
                         </Box>
                       )}
                       {missed?.length > 0 && (
@@ -819,12 +999,13 @@ export default function BudgetManager() {
                 })
               }
               inputProps={{ maxLength: MAX_BUDGET_NAME_LENGTH }}
-              error={nameTooLong}
-              helperText={
-                nameTooLong
-                  ? `Use ${MAX_BUDGET_NAME_LENGTH} characters or fewer`
-                  : undefined
-              }
+              disabled={isSpendLimit}
+              error={nameTooLong || isNameReserved}
+              helperText={budgetNameHelp({
+                nameTooLong,
+                isNameReserved,
+                isSpendLimit,
+              })}
               placeholder="e.g., Monthly cap"
             />
             <FormControl fullWidth size="small">
@@ -894,6 +1075,31 @@ export default function BudgetManager() {
                 FormHelperTextProps={{ id: thresholdErrorId }}
                 inputProps={{ "aria-describedby": thresholdDescribedBy }}
               />
+              {used != null && (
+                <Typography
+                  id={usedId}
+                  variant="s1"
+                  component="p"
+                  color="text.secondary"
+                  mt={1}
+                >
+                  {usedText(
+                    scope,
+                    used,
+                    thresholdIsInvalid ? null : Number(thresholdNormalized),
+                  )}
+                </Typography>
+              )}
+              {newBudget.scope === "ai_credits" && (
+                <Typography
+                  variant="s1"
+                  component="p"
+                  color="text.secondary"
+                  mt={1}
+                >
+                  {AI_CREDITS_COUNTS}
+                </Typography>
+              )}
               {/* A total-spend budget says what it counts, whatever the
                   probe answers, and below that, when the probe says so, that
                   it is not enforced. */}
@@ -939,6 +1145,29 @@ export default function BudgetManager() {
                 <FormHelperText id={actionNoteId}>{actionNote}</FormHelperText>
               )}
             </FormControl>
+            <TextField
+              {...replayBlockProps()}
+              label="Slack webhook address"
+              fullWidth
+              size="small"
+              autoComplete="off"
+              value={newBudget.notify_slack_webhook}
+              onChange={(e) =>
+                setNewBudget({
+                  ...newBudget,
+                  notify_slack_webhook: e.target.value,
+                })
+              }
+              placeholder="https://hooks.slack.com/services/…"
+              error={slackIsInvalid}
+              helperText={
+                slackIsInvalid
+                  ? SLACK_ADDRESS_INVALID_TEXT
+                  : editingId
+                    ? SLACK_ADDRESS_KEPT_TEXT
+                    : "Optional. Notices of this budget are also sent there."
+              }
+            />
           </Stack>
         </DialogContent>
         <DialogActions>
@@ -995,3 +1224,9 @@ export default function BudgetManager() {
     </Box>
   );
 }
+
+BudgetManager.propTypes = {
+  isPricingV2: PropTypes.bool,
+  isV2Subscription: PropTypes.bool,
+  keepsOldFreePlan: PropTypes.bool,
+};

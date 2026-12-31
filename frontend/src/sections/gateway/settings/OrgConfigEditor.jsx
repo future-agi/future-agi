@@ -855,7 +855,34 @@ const ScopedOrgConfigEditor = ({
               >
                 <BudgetsConfigTab
                   budgets={budgetsForSave}
+                  savedBudgets={saved.budgets}
                   gatewayId={gatewayId}
+                  budgetKeyMatches={
+                    gatewayConfigQuery.data?.budget_key_matches ??
+                    initialConfig?.budget_key_matches
+                  }
+                  budgetKeyMatchesLoading={
+                    !(
+                      gatewayConfigQuery.data?.budget_key_matches ??
+                      initialConfig?.budget_key_matches
+                    ) &&
+                    Boolean(
+                      gatewayConfigQuery.isLoading ||
+                        gatewayConfigQuery.isPending,
+                    )
+                  }
+                  budgetKeyMatchesError={
+                    !(
+                      gatewayConfigQuery.data?.budget_key_matches ??
+                      initialConfig?.budget_key_matches
+                    ) && Boolean(gatewayConfigQuery.isError)
+                  }
+                  effectiveOrgBudget={
+                    draft.budgets === saved.budgets
+                      ? gatewayConfigQuery.data?.effective_org_budget ??
+                        initialConfig?.effective_org_budget
+                      : undefined
+                  }
                   waitingTags={gatewayConfigQuery.data?.waiting_tag_budgets}
                   admissionActive={admissionActive}
                   alertEntry={alertEntry}

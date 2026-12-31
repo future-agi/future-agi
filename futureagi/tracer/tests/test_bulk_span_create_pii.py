@@ -530,6 +530,36 @@ def test_redaction_off_stores_the_spans_as_sent(auth_client, project, trace):
         assert getattr(span, field) == sent[field], field
 
 
+def test_bulk_rows_apply_each_project_redaction_setting(
+    auth_client, project, trace, organization, workspace
+):
+    other_project = Project.objects.create(
+        name="Test Project Secondary",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="experiment",
+        metadata={"key": "value"},
+    )
+    _redaction(project, True)
+    _redaction(other_project, False)
+    other_trace = Trace.objects.create(project=other_project, name="other-trace")
+    redacted = _span(project, trace, "bulk-mixed-redacted")
+    kept = _span(other_project, other_trace, "bulk-mixed-kept")
+    sent_kept = copy.deepcopy(kept)
+
+    response = _post(auth_client, [redacted, kept])
+
+    assert response.status_code == 200, response.content
+    _assert_redacted(_stored("bulk-mixed-redacted"))
+    stored = _stored("bulk-mixed-kept")
+    assert stored.input == sent_kept["input"]
+    assert stored.output == sent_kept["output"]
+    assert stored.metadata == sent_kept["metadata"]
+    assert EMAIL in _stored_text(stored)
+    assert CARD in _stored_text(stored)
+
+
 def _otel_failure_response(auth_client, project, trace):
     """What ``create_otel_span`` returns when its scrub fails."""
     with mock.patch(
@@ -1488,7 +1518,9 @@ def test_the_cost_path_logs_and_caches_only_a_keyed_digest_of_the_model(
     # The miss is cached for the span's workspace, under the digest only.
     scope = f"{organization_id}:{project.workspace_id}"
     cached = cache.get(f"custom_model_pricing:v4:{scope}:{model_hash}")
-    assert cached == {"not_found": True}
+    generation = cache.get(f"custom_model_pricing:v4:{organization_id}:pattern_gen")
+    assert generation
+    assert cached == {"not_found": True, "gen": generation}
     assert cache.get(f"custom_model_pricing:v3:{scope}:{model_hash}") is None
     assert cache.get(f"custom_model_pricing:v2:{scope}:{model}") is None
     assert cache.get(f"custom_model_pricing:v2:{organization_id}:{unkeyed}") is None

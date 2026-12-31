@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: mapre
+version: 1.0.0
+name: MapRE
+description: Parcel map, property owner lookup, zoning, flood and retail voids for commercial real estate.
+vendor:
+  name: MapRE
+  domains:
+  - mapre.ai
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://mapre.ai/connect-ai?utm_source=mcp_registry&utm_medium=mcp_directory
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://mapre.ai/connect-ai?utm_source=mcp_registry&utm_medium=mcp_directory
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

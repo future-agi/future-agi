@@ -23,7 +23,9 @@ const detailValue = (label) => {
 
 describe("AgentFlowSection", () => {
   it("draws one node per agent and shows the first one's details", () => {
-    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    render(
+      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
+    );
     expect(screen.getByText("Agents · 4")).toBeInTheDocument();
     expect(screen.getAllByTestId("agent-flow-node")).toHaveLength(4);
     expect(nodeButton("Main")).toHaveAttribute("aria-pressed", "true");
@@ -52,7 +54,9 @@ describe("AgentFlowSection", () => {
   });
 
   it("shows another agent when its node is clicked", () => {
-    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    render(
+      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
+    );
     fireEvent.click(nodeButton("Data analyst"));
     expect(nodeButton("Data analyst")).toHaveAttribute("aria-pressed", "true");
     expect(nodeButton("Main")).toHaveAttribute("aria-pressed", "false");
@@ -67,7 +71,9 @@ describe("AgentFlowSection", () => {
   });
 
   it("follows a Hands off to link, including a hand-back to the coordinator", () => {
-    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    render(
+      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
+    );
     fireEvent.click(
       within(detailValue("Hands off to")).getByRole("button", {
         name: "Researcher",
@@ -84,7 +90,9 @@ describe("AgentFlowSection", () => {
   });
 
   it("says when an agent has no prompt and hands off to no one", () => {
-    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    render(
+      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
+    );
     fireEvent.click(nodeButton("Seat booking agent"));
     expect(detailValue("Prompt")).toHaveTextContent(
       "No prompt found in the code",
@@ -97,7 +105,7 @@ describe("AgentFlowSection", () => {
 
   it("notes missing hand-offs only when the reading says so", () => {
     const { unmount } = render(
-      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />,
+      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
     );
     expect(screen.queryByTestId("agent-flow-note")).toBeNull();
     unmount();
@@ -105,6 +113,7 @@ describe("AgentFlowSection", () => {
       <AgentFlowSection
         behaviour={BEHAVIOUR.map((u) => ({ ...u, transitions: [] }))}
         gaps={["flow_not_described"]}
+        flowEntry="main"
       />,
     );
     expect(screen.getByTestId("agent-flow-note")).toHaveTextContent(
@@ -120,6 +129,7 @@ describe("AgentFlowSection", () => {
           { id: "main", instructions: "One.", transitions: ["prompt_2"] },
           { id: "prompt_2", instructions: "Two.", transitions: [] },
         ]}
+        flowEntry="main"
       />,
     );
     expect(screen.getByText("Prompt chain")).toBeInTheDocument();
@@ -133,7 +143,9 @@ describe("AgentFlowSection", () => {
   });
 
   it("steps through agents, toggles layout direction, and expands fullscreen", async () => {
-    render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+    render(
+      <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
+    );
     expect(screen.getByText("Multi-agent")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Copy prompt" }),
@@ -172,7 +184,7 @@ describe("AgentFlowSection", () => {
       });
 
       const { unmount } = render(
-        <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />,
+        <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
       expect(writeText).toHaveBeenCalledWith(
@@ -191,7 +203,7 @@ describe("AgentFlowSection", () => {
         value: { writeText: vi.fn(() => Promise.reject(new Error("denied"))) },
       });
       const rejected = render(
-        <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />,
+        <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
       await new Promise((r) => setTimeout(r, 20));
@@ -205,7 +217,9 @@ describe("AgentFlowSection", () => {
         configurable: true,
         value: undefined,
       });
-      render(<AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} />);
+      render(
+        <AgentFlowSection behaviour={BEHAVIOUR} gaps={[]} flowEntry="main" />,
+      );
       fireEvent.click(screen.getByRole("button", { name: "Copy prompt" }));
       await new Promise((r) => setTimeout(r, 20));
       expect(
@@ -217,5 +231,84 @@ describe("AgentFlowSection", () => {
         value: original,
       });
     }
+  });
+
+  it("renders peer workers without a false Starts here or Coordinator badge", () => {
+    render(
+      <AgentFlowSection
+        behaviour={[
+          {
+            id: "billing",
+            instructions: "Handle billing.",
+            tools: ["issue_credit"],
+            transitions: [],
+          },
+          {
+            id: "technical",
+            instructions: "Resolve API and SDK incidents.",
+            tools: [],
+            transitions: [],
+          },
+          {
+            id: "account",
+            instructions: "Manage seats and permissions.",
+            tools: [],
+            transitions: [],
+          },
+        ]}
+        gaps={["flow_not_described"]}
+        flowEntry={null}
+      />,
+    );
+
+    expect(screen.queryByText("Starts here")).toBeNull();
+    expect(screen.queryByText("Coordinator")).toBeNull();
+    expect(nodeButton("Billing")).toHaveAccessibleName("Billing. No hand-offs");
+    expect(detailValue("Name")).toHaveTextContent("Billing");
+    expect(detailValue("Role")).toHaveTextContent("Agent");
+    expect(detailValue("Prompt")).toHaveTextContent("Handle billing.");
+    expect(screen.getByTestId("agent-flow-note")).toHaveTextContent(
+      "Entry point and hand-offs between these agents weren't found in the code.",
+    );
+  });
+
+  it("selects and badges the entry node even when it is not first in behaviour", () => {
+    render(
+      <AgentFlowSection
+        behaviour={[
+          {
+            id: "billing",
+            instructions: "Handle billing.",
+            tools: [],
+            transitions: [],
+          },
+          {
+            id: "supervisor",
+            instructions: null,
+            tools: [],
+            transitions: ["billing", "technical"],
+          },
+          {
+            id: "technical",
+            instructions: "Handle technical support.",
+            tools: [],
+            transitions: [],
+          },
+        ]}
+        gaps={[]}
+        flowEntry="supervisor"
+      />,
+    );
+
+    expect(nodeButton("Supervisor")).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(nodeButton("Supervisor")).getByText("Starts here"),
+    ).toBeInTheDocument();
+    expect(within(nodeButton("Billing")).queryByText("Starts here")).toBeNull();
+    expect(detailValue("Name")).toHaveTextContent("Supervisor");
+    expect(detailValue("Role")).toHaveTextContent(
+      "Coordinator · starts the conversation",
+    );
+    expect(screen.queryByTestId("agent-flow-note")).toBeNull();
   });
 });

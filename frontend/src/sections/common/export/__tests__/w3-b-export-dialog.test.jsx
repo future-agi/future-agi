@@ -236,6 +236,23 @@ describe("W3-6 B2 · dataset Download… dialog", () => {
     );
   });
 
+  it("saves the values as they are, and marks formulas once 'Safe for spreadsheets' is on", async () => {
+    world.rows = [{ ...row(0), ci: { cell_value: "=1+1" } }];
+    serveDataset();
+    renderWith(<DatasetExportDialog open onClose={() => {}} datasetId="DS" />);
+    await waitFor(() => expect(downloadButton()).toBeEnabled());
+    const box = within(dialog()).getByTestId("export-safe-spreadsheets");
+    expect(box.checked).toBe(false);
+
+    fireEvent.click(downloadButton());
+    expect(await blobText(saved[0])).toMatch(/(^|,)=1\+1(,|\r)/m);
+
+    fireEvent.click(box);
+    await waitFor(() => expect(downloadButton()).toBeEnabled());
+    fireEvent.click(downloadButton());
+    expect(await blobText(saved[1])).toMatch(/(^|,)'=1\+1(,|\r)/m);
+  });
+
   it("without a filter the default is All; splits are counted and a split with 0 rows is not listed", async () => {
     serveDataset();
     renderWith(<DatasetExportDialog open onClose={() => {}} datasetId="DS" />);

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: finhq
+version: 1.0.0
+name: FinHQ
+description: Earnings call transcripts, filings, financial models, guidance and earnings notes. Read only.
+vendor:
+  name: FinHQ
+  domains:
+  - finhq.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://finhq.ai/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://finhq.ai/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

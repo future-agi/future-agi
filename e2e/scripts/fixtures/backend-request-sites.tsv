@@ -11,10 +11,12 @@ demo/explore.demo.ts	factory context=browser	1	browser; not an API context
 demo/insights/live-topics.spec.ts	factory req=request	1	collector
 demo/insights/observe-why.spec.ts	factory req=request	1	collector
 demo/insights/support-traces.ts	factory req=request	1	collector
+demo/recorder/recorder.ts	factory context=browser	1	browser; not an API context
 demo/walkthrough.demo.ts	binding browser,request	1	collector + backend via backendRequestContext
 demo/walkthrough.demo.ts	factory context=browser	1	browser; not an API context
 demo/walkthrough.demo.ts	send request.fetch `${E2E.apiUrl}${S}${path}`	1	backendRequestContext
 flows/agents/call-log-eval-columns.spec.ts	factory req=request	1	collector
+flows/agents/environment-delete-live-list.spec.ts	factory secondContext=browser	1	browser; not an API context
 flows/agents/iterate-trace-in-playground.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
 flows/agents/mcp-archive-and-github-tools.spec.ts	attached page.request	1	collector
 flows/alerts/view-trace-scoping.spec.ts	factory req=request	1	collector
@@ -76,6 +78,9 @@ flows/dashboards/trace-star-annotation-widget.spec.ts	factory ingestion=request	
 flows/dashboards/trace-text-annotation-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/widget-y-axis.spec.ts	factory req=request	4	collector
 flows/dashboards/widget-y-axis.spec.ts	send req.post `${cfg.collectorUrl}/v1/traces`	1	reviewed first-hop expression
+flows/datasets/dataset-public-link.spec.ts	factory signedOut=browser	1	browser; not an API context
+flows/datasets/import-from-production-traces.spec.ts	factory req=request	1	collector
+flows/datasets/list-organize-persists.spec.ts	factory otherBrowser=browser	1	browser; not an API context
 flows/datasets/pdf-document-preview.parts.ts	attached context.request	1	managed storage
 flows/error-feed/escalation-settings-scope.spec.ts	factory req=request	1	collector
 flows/error-feed/slack-alert.spec.ts	factory req=request	1	collector + Slack mock :28081
@@ -94,6 +99,7 @@ flows/evals/eval-task.spec.ts	factory req=request	1	collector
 flows/evals/link-destinations.spec.ts	factory req=request	1	link canaries :28082/:28083
 flows/evals/link-destinations.spec.ts	send req.get `${url}/requests`	2	reviewed first-hop expression
 flows/evals/recalculate-task-result.spec.ts	factory req=request	1	collector
+flows/evals/task-evaluator-version.spec.ts	factory req=request	1	collector
 flows/evals/task-filter-submit.spec.ts	factory req=request	1	collector
 flows/evals/task-usage-trace-drawer.spec.ts	factory req=request	1	collector
 flows/evals/version-cleared-test-input.spec.ts	factory req=request	1	collector
@@ -116,6 +122,8 @@ flows/gateway/key-expiry-edit.spec.ts	factory gateway=request	1	gateway → mock
 flows/gateway/key-expiry-edit.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/key-replacement-settings.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-replacement-settings.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
+flows/gateway/key-rotate-and-expiry.spec.ts	factory gateway=request	1	gateway → mock-LLM
+flows/gateway/key-rotate-and-expiry.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/key-secret-rotation.spec.ts	factory gateway=request	1	gateway → mock-LLM
 flows/gateway/key-secret-rotation.spec.ts	send gateway.get '/v1/key'	1	reviewed first-hop expression
 flows/gateway/notification-channel-edit-and-test.spec.ts	factory accounts=request	1	ApiClient
@@ -167,6 +175,8 @@ flows/observe/catalog-user-parity.parts.ts	factory context=browser	1	browser; no
 flows/observe/catalog-user-parity.parts.ts	factory requestContext=request	1	collector
 flows/observe/copilot-agent-usage-timing.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/custom-date-picker-future-dates.spec.ts	factory req=request	1	collector
+flows/observe/downloads-tab-export.spec.ts	factory req=request	1	collector + ApiClient
+flows/observe/downloads-tab-export.spec.ts	send req.get link	1	managed storage
 flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
 flows/observe/input-output-search.spec.ts	factory req=request	1	collector
@@ -377,6 +387,7 @@ flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE_SESSION	1	bac
 flows/simulate/rl-weighted-reward.spec.ts	send request.post CREATE	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	binding page,actor,probe,request	1	backendRequestContext
 flows/simulate/rl-catalog-and-task-groups.spec.ts	send request.get TASK_GROUPS(releaseName	2	backendRequestContext
+flows/tasks/dataset-task-detail.spec.ts	factory req=request	1	collector
 flows/tasks/task-eval-cleared-mapping.spec.ts	factory req=request	1	collector
 flows/tasks/task-eval-version-badge.spec.ts	factory req=request	1	collector
 flows/simulate/rl-delete-training-runs.spec.ts	binding page,actor,probe,request	1	backendRequestContext

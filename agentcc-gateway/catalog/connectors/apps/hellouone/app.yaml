@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hellouone
+version: 1.0.0
+name: HellouOne
+description: Customer conversations, contacts, inboxes, agents, automations and reports of a HellouOne account.
+vendor:
+  name: HellouOne
+  domains:
+  - hellou.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://one.hellou.ai/docs/mcp.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://one.hellou.ai/docs/mcp.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

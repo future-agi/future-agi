@@ -42,10 +42,12 @@ import {
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
 import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
 import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
+import { WORKSPACE_COPY } from "./workspace/workspace.constants";
 import {
   readReturnToIssue,
   saveReturnToIssue,
 } from "./workspace/returnToIssue";
+import { useAuthContext } from "src/auth/hooks";
 import ReturnToTopicBanner from "./workspace/ReturnToTopicBanner";
 import { NEW_ENVIRONMENT } from "./workspace/returnToTopic";
 
@@ -105,13 +107,16 @@ const dropNewBuildParams = (q) => {
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
   const { canEdit } = useSimulationAccess();
+  const { role } = useAuthContext();
+  // Off for a role known to read only; a role not known yet holds nothing back.
+  const cannotBuild = Boolean(role) && !canEdit;
   const [importOpen, setImportOpen] = useState(false);
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const buildWay = params.get(BUILD_PARAM);
   const isCatalogueView = params.get("view") === CATALOGUE_VIEW_VALUE;
-  const drawerOpen = buildWay !== null || isCatalogueView;
+  const drawerOpen = (!cannotBuild && buildWay !== null) || isCatalogueView;
   // "My Environments 37": how many there are in all, read from whichever page
   // of the list loaded last. On Personas, where no list is shown, it loads the
   // first page itself.
@@ -223,7 +228,7 @@ export default function EnvironmentsHome() {
 
   // A link to the old Build tab opens the drawer over My Environments.
   useEffect(() => {
-    if (!opensBuild) return;
+    if (!opensBuild || cannotBuild) return;
     setParams(
       (current) => {
         const q = new URLSearchParams(current);
@@ -233,7 +238,7 @@ export default function EnvironmentsHome() {
       },
       { replace: true },
     );
-  }, [opensBuild, setParams]);
+  }, [opensBuild, cannotBuild, setParams]);
 
   const onTabChange = (next) => {
     // Keeps the event the old Personas menu item fired.
@@ -293,17 +298,26 @@ export default function EnvironmentsHome() {
               </Button>
             </ViewerLock>
             {!hideHeaderBuildButton && (
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                startIcon={
-                  <Iconify icon="solar:add-circle-linear" width={13} />
-                }
-                onClick={() => setBuildWay("")}
+              <ViewerLock
+                locked={cannotBuild}
+                title={WORKSPACE_COPY.viewer.create}
               >
-                Build environment
-              </Button>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={cannotBuild}
+                  startIcon={
+                    <Iconify icon="solar:add-circle-linear" width={13} />
+                  }
+                  onClick={() => {
+                    if (cannotBuild) return;
+                    setBuildWay("");
+                  }}
+                >
+                  Build environment
+                </Button>
+              </ViewerLock>
             )}
           </Stack>
         }

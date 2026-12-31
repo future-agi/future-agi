@@ -21,14 +21,12 @@ import {
   PageLink,
 } from "../components/frame";
 import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import WhyDisabled from "../components/WhyDisabled";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 import { useApiKeyDetail } from "./hooks/useApiKeys";
+import KeyLiveLimitsSection from "./KeyLiveLimitsSection";
 import SecretRotationSection from "./SecretRotationSection";
-import {
-  CONFIG_KEY_ROTATE_REASON,
-  canRotateSecret,
-  isConfigKey,
-} from "./secretRotation";
+import { canRotateSecret, rotateSecretRefusal } from "./secretRotation";
 import MetricStrip from "src/components/metric-strip";
 import CodeBlock from "src/components/code-block";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
@@ -38,6 +36,7 @@ import EventTime from "../components/EventTime";
 import CostTotal from "../components/CostTotal";
 import { overviewCost, perRequest, val } from "../utils/analyticsHelpers";
 import { formatPercent } from "../utils/formatters";
+import { isolatedPointMarkers } from "../utils/chartMarkers";
 import { DetailRow, DetailSection } from "../providers/ui/DetailRows";
 import FaIcon from "../providers/ui/FaIcon";
 import { copyText } from "../models/copyText";
@@ -48,6 +47,7 @@ import {
   KEY_STATUS,
   effectiveKeyStatus,
   keyDisplayName,
+  keyOwnerName,
   keyPrefixLabel,
   sentenceCase,
 } from "./key-format";
@@ -277,6 +277,11 @@ const KeyDetailDrawer = ({
         toolbar: { show: false },
       },
       colors: [theme.palette.primary.main],
+      markers: isolatedPointMarkers(
+        sparklineSeries,
+        [theme.palette.primary.main],
+        theme.palette.background.paper,
+      ),
       stroke: { curve: "smooth", width: 2 },
       fill: { type: "solid", opacity: 0.15 },
       tooltip: {
@@ -285,7 +290,7 @@ const KeyDetailDrawer = ({
         y: { formatter: (v) => (v != null ? v.toLocaleString() : "0") },
       },
     }),
-    [theme],
+    [theme, sparklineSeries],
   );
 
   const { data: guardrailPolicies } = useGuardrailPolicies();
@@ -303,9 +308,9 @@ const KeyDetailDrawer = ({
     ["active", "pending", "failed"].includes(effectiveStatus) &&
     !revokedLocally;
   const metadataRows = metadataRowsFor(keyData?.metadata);
-  // Secret rotation (TH-14033): who may revoke the key may rotate its secret
-  // and end its grace period.
-  const rotatable = live && canRotateSecret(keyData, canRevoke);
+  // Secret rotation (TH-14033): who may revoke the key may end its grace
+  // period and, unless it belongs to another person, rotate its secret.
+  const rotatable = live && canRotateSecret(keyData, canRevoke, userId);
   const logsHref = `${paths.dashboard.gateway.logs}?api_key_id=${encodeURIComponent(
     keyData?.gatewayKeyId || keyId || "",
   )}`;
@@ -351,16 +356,15 @@ const KeyDetailDrawer = ({
               </GatewayAdminOnly>
             )}
             {live && canRevoke(keyData) && (
-              <Button
-                variant="outlined"
-                onClick={() => rotatable && onRotateSecret?.(keyData)}
-                disabled={!rotatable}
-                title={
-                  isConfigKey(keyData) ? CONFIG_KEY_ROTATE_REASON : undefined
-                }
-              >
-                Rotate secret
-              </Button>
+              <WhyDisabled reason={rotateSecretRefusal(keyData, userId)}>
+                <Button
+                  variant="outlined"
+                  onClick={() => rotatable && onRotateSecret?.(keyData)}
+                  disabled={!rotatable}
+                >
+                  Rotate secret
+                </Button>
+              </WhyDisabled>
             )}
             <GatewayAdminOnly allowed={canRevoke(keyData)}>
               <Button
@@ -445,7 +449,9 @@ const KeyDetailDrawer = ({
               <DetailRow label="Key" mono>
                 {keyPrefixLabel(keyData.keyPrefix)}
               </DetailRow>
-              <DetailRow label="Owner">{keyData.owner || "—"}</DetailRow>
+              <DetailRow label="Owner">
+                {keyOwnerName(keyData) || "—"}
+              </DetailRow>
               <DetailRow label="Created">
                 <EventTime value={keyData.created_at} fallback="—" />
               </DetailRow>
@@ -497,6 +503,10 @@ const KeyDetailDrawer = ({
                 ))}
               </Box>
             </DetailSection>
+          )}
+
+          {live && (
+            <KeyLiveLimitsSection gatewayId={gatewayId} keyId={keyData.id} />
           )}
 
           <Divider />

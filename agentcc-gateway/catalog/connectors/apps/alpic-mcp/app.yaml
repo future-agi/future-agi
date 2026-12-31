@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: alpic-mcp
+version: 1.0.0
+name: Alpic
+description: Manage your projects, debug deployment, and check analytics for any MCP server you host with Alpic
+vendor:
+  name: Alpic
+  domains:
+  - alpic.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://alpic.ai
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://alpic.ai
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

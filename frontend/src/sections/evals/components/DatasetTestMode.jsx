@@ -748,6 +748,7 @@ const DatasetTestMode = React.forwardRef(
   (
     {
       templateId,
+      evalType,
       model = "turing_large",
       variables = [],
       codeParams = {},
@@ -770,6 +771,7 @@ const DatasetTestMode = React.forwardRef(
       // it with the version.
       onTestMappingChange,
       isComposite = false,
+      isSystemEval = false,
       compositeAdhocConfig = null,
       sourceColumns,
       extraColumns,
@@ -784,6 +786,11 @@ const DatasetTestMode = React.forwardRef(
     // When sourceColumns is provided (workbench mode), skip dataset fetching
     // and use the provided columns for variable mapping instead.
     const isWorkbenchMode = !!sourceColumns?.length;
+    // The server ranks a preview for every evaluator type it can score, but
+    // never for a built-in one, which every organization shares.
+    const canPromotePreview =
+      !isSystemEval &&
+      (isComposite || ["llm", "code", "agent"].includes(evalType));
 
     // Keep ref to templateId for imperative calls
     const templateIdRef = useRef(templateId);
@@ -1589,13 +1596,13 @@ const DatasetTestMode = React.forwardRef(
       [handleRunTest, selectedDatasetId, selectedDataset, allMapped, mapping],
     );
 
+    // No full height: an evaluator's parameters follow in the same scroll area.
     return (
       <Box
         sx={{
           display: "flex",
           flexDirection: "column",
           gap: 1.5,
-          height: "100%",
         }}
       >
         {/* Dataset selector — hidden when initialDatasetId or sourceColumns is provided */}
@@ -2094,7 +2101,7 @@ const DatasetTestMode = React.forwardRef(
         )}
 
         {/* Non-rankable preview notice & promote-to-ranked-run path */}
-        {!isWorkbenchMode && selectedDatasetId && (
+        {!isWorkbenchMode && selectedDatasetId && canPromotePreview && (
           <DatasetPreviewRankNotice
             datasetId={selectedDatasetId}
             datasetName={selectedDataset?.name || ""}
@@ -2104,6 +2111,9 @@ const DatasetTestMode = React.forwardRef(
             result={!isRunning ? result : null}
             mapping={columnNameMapping}
             columns={columns}
+            rowCount={totalRows}
+            // A code or composite evaluator is not priced by one judge model.
+            model={isComposite || evalType === "code" ? undefined : model}
             onPromoteToRankedRun={onPromoteToRankedRun}
           />
         )}
@@ -2133,6 +2143,7 @@ DatasetTestMode.displayName = "DatasetTestMode";
 
 DatasetTestMode.propTypes = {
   templateId: PropTypes.string,
+  evalType: PropTypes.string,
   variables: PropTypes.array,
   codeParams: PropTypes.object,
   runConfig: PropTypes.object,
@@ -2147,6 +2158,7 @@ DatasetTestMode.propTypes = {
   sourceColumns: PropTypes.array,
   extraColumns: PropTypes.array,
   isComposite: PropTypes.bool,
+  isSystemEval: PropTypes.bool,
   compositeAdhocConfig: PropTypes.object,
   useWorkingCopy: PropTypes.bool,
   unsavedDefinition: PropTypes.object,

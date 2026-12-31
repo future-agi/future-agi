@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,13 @@ type accountQuotaState struct {
 	tpmLimit                 int64
 	rpmResetAt               time.Time
 	tpmResetAt               time.Time
+	windows                  map[string]QuotaWindow
+	representativeWindow     string
+	planType                 string
+	overageStatus            string
+	usageSource              string
+	usageSyncedAt            time.Time
+	limitReset               *limitResetReading // nil when unknown; never changed in place
 	dailyTokensUsed          int64
 	dailyResetDay            string // YYYY-MM-DD (UTC)
 	monthlyUSDUsed           float64
@@ -84,6 +92,7 @@ func (q *QuotaTracker) getOrCreateLocked(accountID string, now time.Time) *accou
 		st = &accountQuotaState{
 			dailyResetDay:     now.UTC().Format("2006-01-02"),
 			monthlyResetMonth: now.UTC().Format("2006-01"),
+			windows:           make(map[string]QuotaWindow),
 		}
 		q.states[accountID] = st
 	}
@@ -345,6 +354,30 @@ func (q *QuotaTracker) SetCooldown(accountID string, d time.Duration, reason str
 	st.lastUpdatedAt = now
 }
 
+// ClearRest ends every rest of an account and of its models, as after a reset
+// of its limits.
+func (q *QuotaTracker) ClearRest(accountID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	st, ok := q.states[accountID]
+	if !ok {
+		return
+	}
+	st.cooldownUntil, st.cooldownReason = time.Time{}, ""
+	st.consecutiveFailures, st.accountFailures = 0, 0
+	st.models = nil
+}
+
+// usageSyncedAt is when the usage of accountID was last read, zero for never.
+func (q *QuotaTracker) usageSyncedAt(accountID string) time.Time {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	if st, ok := q.states[accountID]; ok {
+		return st.usageSyncedAt
+	}
+	return time.Time{}
+}
+
 // Delete removes tracked state for a deleted account.
 func (q *QuotaTracker) Delete(accountID string) {
 	q.mu.Lock()
@@ -424,8 +457,8 @@ func (q *QuotaTracker) IsCapped(acct *Account) bool {
 // hold is what keeps acct from taking a request for model now: a cap it has
 // reached (the daily token cap resets at the next UTC day, the monthly USD cap
 // at the next UTC month), or else its own rest or the model's. A resting hold
-// with no wait is an account whose calls in flight hold what is left of a cap
-// (Reserve).
+// with no wait is an account that Reserve refused, though its cap is not
+// reached here yet.
 func (q *QuotaTracker) hold(acct *Account, model string) AccountHold {
 	now := q.now().UTC()
 	snap := q.Snapshot(acct)
@@ -459,13 +492,20 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	st, ok := q.states[acct.ID]
 	store := q.store
 	var cp accountQuotaState
+	var windows []QuotaWindow
 	if ok {
 		cp = *st
+		// The struct copy still shares the live map, which every recorded answer
+		// writes: read it before the lock is released.
+		windows = cloneQuotaWindows(st.windows)
+		cp.windows = nil
 	}
 	q.mu.RUnlock()
 
+	limitReset := limitResetStatus(acct, cp.limitReset, cp.usageSyncedAt, windows, now)
 	if !ok && store == nil {
 		return QuotaSnapshot{
+			LimitReset:      limitReset,
 			RPMRemainingPct: 100,
 			TPMRemainingPct: 100,
 			HeadroomPct:     100,
@@ -524,7 +564,20 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	}
 	utilization := clampPct(100.0 - headroom)
 
+	dailyReset := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day()+1, 0, 0, 0, 0, time.UTC)
+	monthlyReset := time.Date(now.UTC().Year(), now.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	snap := QuotaSnapshot{
+		LimitReset:               limitReset,
+		RepresentativeWindow:     cp.representativeWindow,
+		PlanType:                 cp.planType,
+		OverageStatus:            cp.overageStatus,
+		UsageSource:              cp.usageSource,
+		UsageSyncedAt:            timePtr(cp.usageSyncedAt),
+		Windows:                  windows,
+		RPMResetAt:               timePtr(cp.rpmResetAt),
+		TPMResetAt:               timePtr(cp.tpmResetAt),
+		DailyResetAt:             &dailyReset,
+		MonthlyResetAt:           &monthlyReset,
 		RPMRemaining:             cp.rpmRemaining,
 		RPMLimit:                 cp.rpmLimit,
 		TPMRemaining:             cp.tpmRemaining,
@@ -560,6 +613,9 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 }
 
 func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) {
+	if st.windows == nil {
+		st.windows = make(map[string]QuotaWindow)
+	}
 	// OpenAI / standard x-ratelimit-* headers
 	if v, ok := parseHeaderInt64(h, "x-ratelimit-limit-requests"); ok {
 		st.rpmLimit = v
@@ -580,6 +636,100 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 		st.tpmResetAt = t
 	}
 
+	for _, spec := range []struct {
+		name, used, reset, resetAfter, limit, status, windowMin string
+		defaultWindowSec                                        int64
+		isFraction                                              bool
+	}{
+		{
+			name: "5h", used: "anthropic-ratelimit-unified-5h-utilization",
+			reset: "anthropic-ratelimit-unified-5h-reset", limit: "anthropic-ratelimit-unified-5h-limit",
+			status: "anthropic-ratelimit-unified-5h-status", defaultWindowSec: 18000, isFraction: true,
+		},
+		{
+			name: "7d", used: "anthropic-ratelimit-unified-7d-utilization",
+			reset: "anthropic-ratelimit-unified-7d-reset", limit: "anthropic-ratelimit-unified-7d-limit",
+			status: "anthropic-ratelimit-unified-7d-status", defaultWindowSec: 604800, isFraction: true,
+		},
+		{
+			name: "primary", used: "x-codex-primary-used-percent",
+			reset: "x-codex-primary-reset-at", resetAfter: "x-codex-primary-reset-after-seconds",
+			limit: "x-codex-primary-limit", windowMin: "x-codex-primary-window-minutes", isFraction: false,
+		},
+		{
+			name: "secondary", used: "x-codex-secondary-used-percent",
+			reset: "x-codex-secondary-reset-at", resetAfter: "x-codex-secondary-reset-after-seconds",
+			limit: "x-codex-secondary-limit", windowMin: "x-codex-secondary-window-minutes", isFraction: false,
+		},
+	} {
+		w, held := st.windows[spec.name]
+		w.UsageUnknown = w.UsageUnknown || !held
+		updated := false
+		if raw := strings.TrimSpace(h.Get(spec.used)); raw != "" {
+			if pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
+				if spec.isFraction && !strings.Contains(raw, "%") && pct <= 1.5 {
+					pct *= 100
+				}
+				w.UsedPct = clampPct(pct)
+				w.RemainingPct = round2(100 - clampPct(pct))
+				w.UsageUnknown = false
+				updated = true
+			}
+		}
+		if spec.reset != "" {
+			if t, ok := parseResetHeader(h.Get(spec.reset), now); ok {
+				w.ResetsAt = &t
+				if t.After(now) {
+					w.ResetAfterSec = int64(t.Sub(now).Seconds())
+				}
+				updated = true
+			}
+		}
+		if spec.resetAfter != "" {
+			if secs, ok := parseHeaderInt64(h, spec.resetAfter); ok && secs >= 0 {
+				w.ResetAfterSec = secs
+				if w.ResetsAt == nil && secs > 0 {
+					t := now.Add(time.Duration(secs) * time.Second)
+					w.ResetsAt = &t
+				}
+				updated = true
+			}
+		}
+		if spec.limit != "" {
+			if lim := strings.TrimSpace(h.Get(spec.limit)); lim != "" {
+				w.LimitName = lim
+				updated = true
+			}
+		}
+		if spec.status != "" {
+			if status := strings.TrimSpace(h.Get(spec.status)); status != "" {
+				w.Status = status
+				updated = true
+			}
+		}
+		if spec.windowMin != "" {
+			if mins, ok := parseHeaderInt64(h, spec.windowMin); ok && mins > 0 {
+				w.WindowSeconds = mins * 60
+				updated = true
+			}
+		}
+		if updated {
+			w.Name = spec.name
+			if w.WindowSeconds == 0 && spec.defaultWindowSec > 0 {
+				w.WindowSeconds = spec.defaultWindowSec
+			}
+			st.windows[spec.name] = w
+		}
+	}
+	if v := strings.TrimSpace(h.Get("anthropic-ratelimit-unified-representative-claim")); v != "" {
+		st.representativeWindow = v
+	}
+	if v := strings.TrimSpace(h.Get("anthropic-ratelimit-unified-overage-status")); v != "" {
+		st.overageStatus = v
+	}
+	if v := strings.TrimSpace(h.Get("x-codex-plan-type")); v != "" {
+		st.planType = v
+	}
 	// Anthropic anthropic-ratelimit-* headers
 	if v, ok := parseHeaderInt64(h, "anthropic-ratelimit-requests-limit"); ok {
 		st.rpmLimit = v
@@ -613,6 +763,14 @@ func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time
 	if !st.tpmResetAt.IsZero() && st.tpmResetAt.After(now) {
 		return minDuration(st.tpmResetAt.Sub(now), maxCooldownDuration)
 	}
+	for _, w := range cloneQuotaWindows(st.windows) {
+		if w.ResetsAt != nil && w.ResetsAt.After(now) {
+			return minDuration(w.ResetsAt.Sub(now), maxCooldownDuration)
+		}
+		if w.ResetsAt == nil && w.ResetAfterSec > 0 {
+			return minDuration(time.Duration(w.ResetAfterSec)*time.Second, maxCooldownDuration)
+		}
+	}
 	if failures < 1 {
 		failures = 1
 	}
@@ -622,6 +780,59 @@ func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time
 	}
 	d := baseCooldownDuration << shift
 	return minDuration(d, maxCooldownDuration)
+}
+
+// UsageProbeUpdate carries parsed rate-limit windows and metadata returned by
+// an active upstream usage probe so QuotaTracker can persist them across calls.
+// Replicas share it as JSON.
+type UsageProbeUpdate struct {
+	Windows       []QuotaWindow      `json:"windows,omitempty"`
+	PlanType      string             `json:"plan_type,omitempty"`
+	OverageStatus string             `json:"overage_status,omitempty"`
+	Source        string             `json:"source,omitempty"`
+	SyncedAt      time.Time          `json:"synced_at"`
+	LimitReset    *limitResetReading `json:"limit_reset,omitempty"`
+}
+
+// ApplyUsageProbe merges live usage probe windows and metadata into the
+// account's quota state so subsequent GET /{id}/usage and snapshot reads
+// reflect the refreshed values.
+func (q *QuotaTracker) ApplyUsageProbe(accountID string, upd UsageProbeUpdate) {
+	if accountID == "" {
+		return
+	}
+	now := upd.SyncedAt.UTC()
+	if now.IsZero() {
+		now = q.now().UTC()
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	st := q.getOrCreateLocked(accountID, now)
+	if st.windows == nil {
+		st.windows = make(map[string]QuotaWindow)
+	}
+	for _, w := range upd.Windows {
+		if strings.TrimSpace(w.Name) == "" {
+			continue
+		}
+		if held, ok := st.windows[w.Name]; ok && w.UsageUnknown && !held.UsageUnknown && held.ResetsAt != nil && held.ResetsAt.After(now) {
+			// The window that is known still runs.
+			w.UsedPct, w.RemainingPct, w.UsageUnknown = held.UsedPct, held.RemainingPct, false
+		}
+		st.windows[w.Name] = w
+	}
+	st.limitReset = upd.LimitReset
+	if upd.PlanType != "" {
+		st.planType = upd.PlanType
+	}
+	if upd.OverageStatus != "" {
+		st.overageStatus = upd.OverageStatus
+	}
+	if upd.Source != "" {
+		st.usageSource = upd.Source
+	}
+	st.usageSyncedAt = now
+	st.lastUpdatedAt = now
 }
 
 func parseHeaderInt64(h http.Header, key string) (int64, bool) {
@@ -691,4 +902,29 @@ func minDuration(a, b time.Duration) time.Duration {
 		return a
 	}
 	return b
+}
+
+func cloneQuotaWindows(in map[string]QuotaWindow) []QuotaWindow {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]QuotaWindow, 0, len(in))
+	for _, w := range in {
+		out = append(out, w)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name == out[j].Name {
+			return out[i].WindowSeconds < out[j].WindowSeconds
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	x := t
+	return &x
 }

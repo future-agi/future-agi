@@ -8,6 +8,7 @@ from uuid import UUID
 
 from django.db.models import Q
 
+from accounts.authentication import ViewerReadOnly
 from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.evals_metric import (
     EvalTemplate,
@@ -30,6 +31,7 @@ from model_hub.services.eval_version_impact_sample import (
 from model_hub.services.evaluator_comparison_identity import comparison_keys
 from model_hub.services.experiment_run_writes import RunWriteError
 from model_hub.services.persisted_run_comparison import _bindings, _plan
+from model_hub.services.result_row_order import in_dataset_order
 from model_hub.services.results_catalog import (
     ResultsReadError,
     bounded_list,
@@ -147,15 +149,20 @@ def _target_version(template, selector, organization, workspace):
 
 def _population(run, plan, *, include_outputs=False):
     example_ids = sorted({example for example, _ in plan})
-    stored = {
-        str(value)
-        for value in DatasetVersionItem.no_workspace_objects.filter(
+    examples = bounded_list(
+        DatasetVersionItem.no_workspace_objects.filter(
             dataset_version_id=run.dataset_version_id,
             example_id__in=example_ids,
             deleted=False,
-        ).values_list("example_id", flat=True)
+        ).only("example_id", "metadata", "legacy_row", "created_at"),
+        ("metadata",),
+    )
+    # The rows' numbers in the dataset, as the results name them.
+    row_numbers = {
+        str(example.example_id): place + 1
+        for example, place in in_dataset_order(run.dataset_version_id, examples)
     }
-    if stored != set(example_ids):
+    if set(row_numbers) != set(example_ids):
         raise ResultsReadError("Example not found in the immutable version", 404)
     fields = [
         "id",
@@ -178,7 +185,7 @@ def _population(run, plan, *, include_outputs=False):
     by_identity = {(str(item.example_id), item.trial_number): item for item in items}
     if not set(by_identity).issubset(plan):
         raise ResultsReadError("Recorded item is outside the pinned run plan")
-    return example_ids, by_identity
+    return row_numbers, by_identity
 
 
 def _build_preview_runner(
@@ -334,8 +341,7 @@ def _preview(
     )
     target_pin = {**before, **after}
     plan = _plan(run)
-    example_ids, items = _population(run, plan, include_outputs=sample_size is not None)
-    row_numbers = {value: index + 1 for index, value in enumerate(example_ids)}
+    row_numbers, items = _population(run, plan, include_outputs=sample_size is not None)
     sampled_result = None
     if sample_size is not None:
         active_evaluator = evaluator or _default_stored_evaluator(
@@ -344,7 +350,7 @@ def _preview(
         sampled_result = evaluate_impact_sample(
             plan=list(plan),
             items=items,
-            example_ids=example_ids,
+            example_ids=list(row_numbers),
             bindings=bindings,
             key=key,
             target_pin=target_pin,
@@ -354,7 +360,9 @@ def _preview(
             score_assessor=assessed_scores,
             score_passes=pinned_score_passes,
         )
-        flipped = sampled_result["flips"]
+        for score in sampled_result["sampled_scores"]:
+            score["row_number"] = row_numbers[score["example_id"]]
+        flipped = sorted(sampled_result["flips"], key=row_numbers.__getitem__)
         fail_to_pass = sampled_result["fail_to_pass"]
         pass_to_fail = sampled_result["pass_to_fail"]
         kept = sampled_result["kept"]
@@ -389,7 +397,7 @@ def _preview(
                 flips.add(identity[0])
                 fail_to_pass += int(new_pass)
                 pass_to_fail += int(not new_pass)
-        flipped = sorted(flips)
+        flipped = sorted(flips, key=row_numbers.__getitem__)
     message = None
     if sampled_result is not None:
         if uncomputed:
@@ -491,6 +499,12 @@ def version_impact(
         or workspace.organization_id != organization.id
     ):
         raise ResultsReadError("Eval template not found", 404)
+    # A sample runs the evaluator and is charged like any evaluation, so it needs
+    # the same role. The preview of stored scores stays open to every reader.
+    if (
+        run_sample or sample_size is not None
+    ) and not request.user.can_write_to_workspace(workspace):
+        raise ViewerReadOnly("run an evaluation sample")
     template = EvalTemplate.no_workspace_objects.filter(
         (
             Q(organization=organization, owner="user")

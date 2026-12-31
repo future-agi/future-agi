@@ -64,4 +64,19 @@ describe("ChatMarkdown", () => {
     expect(rel).toContain("noreferrer");
     expect(rel).toContain("nofollow");
   });
+
+  it("renders inline LaTeX arrows and math symbols without breaking code or prices", () => {
+    const text = [
+      "lookup_account $\\rightarrow$ verify_account_holder $\\rightarrow$ log_compliance_event $\\rightarrow$ escalate_ticket (#1)",
+      "",
+      "Budget: $100 to $200 ($\\pm$ $10), home is $HOME, code is `$\\rightarrow$`.",
+    ].join("\n");
+    const { container } = render(<ChatMarkdown text={text} />);
+    expect(container).toHaveTextContent(
+      "lookup_account → verify_account_holder → log_compliance_event → escalate_ticket (#1)",
+    );
+    expect(container).toHaveTextContent("Budget: $100 to $200 (± $10)");
+    expect(container).toHaveTextContent("home is $HOME");
+    expect(container.querySelector("code")).toHaveTextContent("$\\rightarrow$");
+  });
 });

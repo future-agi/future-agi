@@ -250,9 +250,15 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
             )
 
         assert response.status_code == 201, response.json()
+        assert response.json()["result"]["id"] == str(old_key.id)
         assert response.json()["result"]["allowed_ips"] == ["203.0.113.0/24"]
         assert response.json()["result"]["rotation"]["expiry_copied"] is True
-        assert gateway.create_key.call_args.kwargs["allowed_ips"] == ["203.0.113.0/24"]
+        old_key.refresh_from_db()
+        assert old_key.status == AgentccAPIKey.ACTIVE
+        gateway.create_key.assert_not_called()
+        assert gateway.import_keys.call_args.args[0][0]["allowed_ips"] == [
+            "203.0.113.0/24"
+        ]
 
     def test_an_admin_can_replace_a_key_without_its_limit(
         self, organization, workspace
@@ -268,11 +274,6 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
             metadata={"auth_allowed_ips": ["203.0.113.0/24"]},
         )
         gateway = MagicMock()
-        gateway.create_key.return_value = {
-            "id": "gw-unlimit-new",
-            "key": "sk-agentcc-replacement-secret",
-            "key_prefix": "sk-agentcc-re",
-        }
 
         with patch(
             "agentcc.services.auth_bridge.get_gateway_client", return_value=gateway
@@ -288,8 +289,10 @@ class TestAPIKeyAllowedIPsAndOwnershipRBAC:
                 format="json",
             )
 
+        # In-place rotation ignores override fields and keeps stored allowed_ips.
         assert response.status_code == 201, response.json()
-        assert response.json()["result"]["allowed_ips"] == []
+        assert response.json()["result"]["allowed_ips"] == ["203.0.113.0/24"]
+        gateway.create_key.assert_not_called()
 
     def test_sync_stores_the_limits_of_a_key_only_the_gateway_holds(self, organization):
         gateway = MagicMock()

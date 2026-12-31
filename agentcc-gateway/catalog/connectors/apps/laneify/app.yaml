@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: laneify
+version: 1.0.0
+name: Laneify
+description: Create, edit and check BPMN 2.0 process diagrams from your AI assistant.
+vendor:
+  name: Laneify
+  domains:
+  - laneify.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://laneify.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://laneify.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

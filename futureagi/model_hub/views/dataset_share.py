@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.models.workspace import Workspace
+from accounts.permissions import RefusesSupportSession
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
 from model_hub.serializers.dataset_share import (
     AccessRequestedResponseSerializer,
@@ -66,6 +67,16 @@ def _dataset(request, dataset_id, lock=False):
 
 class SharingView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        # PUT decides who can open a dataset and whether public links work, so
+        # a session started by support cannot send it. Reads stay open, and
+        # asking for access (POST) grants nothing.
+        if request is not None and request.method == "PUT":
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def handle_exception(self, exc):
         if isinstance(exc, sharing.SharingRefusal):

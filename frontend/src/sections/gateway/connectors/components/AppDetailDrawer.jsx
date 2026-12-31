@@ -35,6 +35,7 @@ import {
   READINESS_STATUS,
   appDocs,
   appAuthText,
+  appOneClickMode,
   authName,
   authType,
   catalogTools,
@@ -96,6 +97,7 @@ import {
   useUpdateConnectionScope,
 } from "../hooks/useConnectorCatalog";
 import {
+  defaultConnectionScope,
   isAppConnected,
   resolveConnectionScope,
   resolveOwnerLabel,
@@ -129,7 +131,12 @@ import ConnectForm from "./ConnectForm";
 import OwnOAuthApp from "./OwnOAuthApp";
 import HostText from "./HostText";
 import MCPOAuthApp from "./MCPOAuthApp";
-import { AdvancedDisclosure, AppStatusChip, TierBadge } from "./chips";
+import {
+  AdvancedDisclosure,
+  AppStatusChip,
+  DisclosureButton,
+  TierBadge,
+} from "./chips";
 import ConnectorSnippetPanel from "./ConnectorSnippetPanel";
 import SignInAccounts from "./SignInAccounts";
 import TryTool from "./TryTool";
@@ -735,7 +742,7 @@ function canTrySharedSignIn({
     signInServed(provider) &&
     server.enabled === true &&
     server.start?.state !== "unavailable" &&
-    !server.start?.reason &&
+    (server.start?.state === "ready" || !server.start?.reason) &&
     !provider.connect?.reason &&
     !server.cleanup_pending &&
     // An ambiguous shared setup may already have a grant. This inventory
@@ -829,6 +836,13 @@ export default function AppDetailDrawer({
   readyLabel = false,
   // { kind, url } from snippetBaseUrl: the address those snippets use.
   snippetBase,
+  onQuickConnect,
+  connectingAppId = null,
+  recentlyConnectedIds,
+  recentlyConnectedEntry = null,
+  onClearRecentlyConnected,
+  quickConnectInput = null,
+  onClearQuickConnectInput,
 }) {
   const [confirming, setConfirming] = useState(false);
   useEffect(() => {
@@ -967,6 +981,19 @@ export default function AppDetailDrawer({
   const [picked, setPicked] = useState(null);
   const [editingScope, setEditingScope] = useState(null);
   const [viewingServer, setViewingServer] = useState(null);
+  const [quickScope, setQuickScope] = useState(() =>
+    defaultConnectionScope(app?.id),
+  );
+  const [advancedOAuthOpen, setAdvancedOAuthOpen] = useState(false);
+  const [urlVarValues, setUrlVarValues] = useState({});
+  const [urlVarError, setUrlVarError] = useState(null);
+  const advancedOAuthId = useId();
+  useEffect(() => {
+    setQuickScope(defaultConnectionScope(app?.id));
+    setAdvancedOAuthOpen(false);
+    setUrlVarValues({});
+    setUrlVarError(null);
+  }, [app?.id]);
   const setupHeadingRef = useRef(null);
   const accessRef = useRef(null);
   if (picked && picked.appId !== app?.id) setPicked(null);
@@ -1142,7 +1169,7 @@ export default function AppDetailDrawer({
         })
       )
         return;
-      const record = { scope: startScope, checking: true };
+      const record = { scope: startScope, checking: true, at: Date.now() };
       setResumed(record);
       const done = () =>
         setResumed((current) =>
@@ -1223,10 +1250,8 @@ export default function AppDetailDrawer({
   const legacyStart =
     serverStartTarget(legacyTarget, serverId) ||
     (!configureOAuth && serverDisconnectTarget(legacyTarget, serverId));
-  const tryShared =
+  const sharedNotSignedIn =
     !blockedStart &&
-    !offeredUrl &&
-    !legacyStart &&
     configureOAuth &&
     canTrySharedSignIn({
       configured: hasMatchingSetup && !oauthSetup.isFetching,
@@ -1239,6 +1264,7 @@ export default function AppDetailDrawer({
       method: methodReadiness,
       setup: oauthSetup.data,
     });
+  const tryShared = !offeredUrl && !legacyStart && sharedNotSignedIn;
   const startServerId = serverId || appId;
   const startUrl =
     offeredStart ||
@@ -1257,6 +1283,29 @@ export default function AppDetailDrawer({
     savedAccount ||
     (ownRow?.status === "active" && status !== READINESS_STATUS.REAUTH) ||
     methodReadiness?.confirmed;
+  // Back from the vendor without finishing: once reads made since then show
+  // no working account and a sign-in that is ready, nothing is unknown. Drop
+  // the resume, so the drawer offers that sign-in as a reopened one does. A
+  // read still running or failed proves nothing and keeps the notice.
+  const readSinceResume = (read) =>
+    Boolean(read?.isSuccess) &&
+    !read.isFetching &&
+    read.dataUpdatedAt >= resumedHere?.at;
+  const noAccountSaved = shared
+    ? sharedNotSignedIn && readSinceResume(catalogRead)
+    : ownRow &&
+      ownRow.status !== "active" &&
+      ownRow.start?.state === "ready" &&
+      readSinceResume(catalogRead) &&
+      readSinceResume(ownRead);
+  if (
+    resumedHere &&
+    !checkingSignIn &&
+    startUrl &&
+    !requiresAccountAction &&
+    noAccountSaved
+  )
+    setResumed(null);
   const clientRefused = signInReturn?.reason === "client_refused";
   const returnStorageUnknown =
     signInReturn?.notice?.message === SIGN_IN_STORAGE_UNCHECKED;
@@ -1456,6 +1505,112 @@ export default function AppDetailDrawer({
     else onRecoveredSetup?.(eligibility);
   }, [appId, eligibility, eligibilityProblem, fresh, hold, onRecoveredSetup]);
   const pendingRemoval = Boolean(receipt) && !hold && !setUpAgain;
+  const oneClickMode = appOneClickMode(app);
+  const justQuickConnected = Boolean(
+    app?.id &&
+      (recentlyConnectedEntry || recentlyConnectedIds?.has(app.id)) &&
+      !server &&
+      status !== APP_STATUS.CONNECTED,
+  );
+  const quickConnectGatewaySynced =
+    recentlyConnectedEntry?.gatewaySynced !== false;
+
+  // Normalize any `requires_input` payload returned by quick-connect for this app.
+  const inputNextStep = String(
+    quickConnectInput?.next_step || quickConnectInput?.mode || "",
+  ).toLowerCase();
+  const inputReason = String(quickConnectInput?.reason || "").toLowerCase();
+  const inputMissingFields = Array.isArray(quickConnectInput?.missing_fields)
+    ? quickConnectInput.missing_fields
+    : [];
+  const providerUrlVars = Array.isArray(provider?.url_variables)
+    ? provider.url_variables
+    : [];
+  const rawUrlVarSpecs = Array.isArray(quickConnectInput?.url_variables)
+    ? quickConnectInput.url_variables
+    : inputNextStep === "url_variables" ||
+        inputReason.includes("url_variable") ||
+        (Array.isArray(quickConnectInput?.fields) &&
+          quickConnectInput.fields.some(
+            (f) => f?.in === "url_variable" || f?.kind === "url_variable",
+          ))
+      ? quickConnectInput?.fields ||
+        (inputMissingFields.length > 0 ? inputMissingFields : providerUrlVars)
+      : inputMissingFields.some((name) =>
+            providerUrlVars.some(
+              (spec) => (typeof spec === "string" ? spec : spec?.name) === name,
+            ),
+          )
+        ? inputMissingFields
+        : [];
+  const requiredUrlVariables = rawUrlVarSpecs
+    .map((item) => {
+      if (typeof item === "string") {
+        const match = providerUrlVars.find(
+          (spec) => typeof spec === "object" && spec?.name === item,
+        );
+        return {
+          name: item,
+          label: match?.label || item.replace(/[_-]+/g, " "),
+          description: match?.description || match?.help || "",
+          placeholder: match?.example || match?.placeholder || "",
+          required: match?.required !== false,
+        };
+      }
+      if (item && typeof item === "object" && item.name) {
+        return {
+          name: String(item.name),
+          label:
+            item.label || String(item.name).replace(/[_-]+/g, " "),
+          description: item.description || item.help || "",
+          placeholder: item.placeholder || item.example || "",
+          required: item.required !== false,
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+  const requiresApiKeyInput = Boolean(
+    quickConnectInput &&
+      requiredUrlVariables.length === 0 &&
+      (inputNextStep === "api_key" ||
+        inputReason.includes("api_key") ||
+        inputReason.includes("credential") ||
+        inputMissingFields.some((f) =>
+          ["api_key", "credential", "token", "secret"].includes(
+            String(f).toLowerCase(),
+          ),
+        )),
+  );
+  const requiresOwnOAuthInput = Boolean(
+    quickConnectInput &&
+      requiredUrlVariables.length === 0 &&
+      (inputNextStep === "own_oauth_app" ||
+        inputReason === "client_missing" ||
+        inputReason.includes("oauth_client") ||
+        inputMissingFields.some((f) =>
+          ["client_id", "client_secret", "oauth_client"].includes(
+            String(f).toLowerCase(),
+          ),
+        )),
+  );
+
+  // When 1-click quick-connect works (platform OAuth, DCR OAuth, Instant, or
+  // No-Auth), never dump normal users into MCPOAuthApp's 4-step wizard. Keep
+  // legacy configure_oauth fixtures without `one_click: true` intact.
+  const useDirectQuickConnect = Boolean(
+    app &&
+      !comingSoon &&
+      !server &&
+      !hold &&
+      !pendingRemoval &&
+      !justQuickConnected &&
+      canManage &&
+      canConnect &&
+      oneClickMode &&
+      typeof onQuickConnect === "function" &&
+      !(configureOAuth && app.one_click !== true),
+  );
   const selectedSetup = canManage && addable && !pendingRemoval;
   const writableSetup = selectedSetup && (!setupKnown || Boolean(server));
   const freshSetupNote =
@@ -1470,6 +1625,34 @@ export default function AppDetailDrawer({
     () => setEditingScope(null),
     [appId, currentOrganizationId, gatewayId],
   );
+  // Open the requested existing form automatically when quick-connect answers
+  // `requires_input` indicating api_key or own_oauth_app.
+  useEffect(() => {
+    if (!appId || !quickConnectInput || server) return;
+    if (requiresApiKeyInput && canManage) {
+      const keyCard = choices.find(
+        (card) => authType(card?.credential) === "api_key",
+      );
+      if (keyCard) setPicked({ appId, providerId: keyCard.id });
+      setEditingScope(editingKey);
+    } else if (requiresOwnOAuthInput && canManage) {
+      if (useDirectQuickConnect) {
+        setAdvancedOAuthOpen(true);
+      } else {
+        setEditingScope(editingKey);
+      }
+    }
+  }, [
+    appId,
+    canManage,
+    choices,
+    editingKey,
+    quickConnectInput,
+    requiresApiKeyInput,
+    requiresOwnOAuthInput,
+    server,
+    useDirectQuickConnect,
+  ]);
   useEffect(() => {
     if (editing) setupHeadingRef.current?.focus();
   }, [editing]);
@@ -1511,6 +1694,7 @@ export default function AppDetailDrawer({
     canConnect &&
     configureOAuth &&
     !pendingRemoval &&
+    !useDirectQuickConnect &&
     (server
       ? hasMatchingSetup && (canManageOrg || awaitingSync)
       : editing || (lateSavedSetup && awaitingSync));
@@ -1653,7 +1837,10 @@ export default function AppDetailDrawer({
       });
       // Only a confirmed "removed" outcome lets the list say connectors stay
       // on; an unconfirmed or unknown outcome resolves with nothing.
-      if (removed) onRemovalConfirmed?.();
+      if (removed) {
+        onClearRecentlyConnected?.(appId);
+        onRemovalConfirmed?.();
+      }
     } catch (err) {
       if (err?.message === REMOVAL_NOT_SENT)
         setNotice({ appId, message: REMOVAL_NOT_SENT, variant: "error" });
@@ -2004,6 +2191,21 @@ export default function AppDetailDrawer({
                     scope={resolveConnectionScope(app)}
                     ownerLabel={resolveOwnerLabel(app)}
                   />
+                  {readyLabel && (
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="primary"
+                      component={RouterLink}
+                      href={paths.dashboard.gateway.connectorDetail(app.id)}
+                      startIcon={
+                        <Iconify icon="solar:arrow-right-up-linear" width={13} />
+                      }
+                      data-testid={`drawer-open-managed-mcp-btn-${app.id}`}
+                    >
+                      Open MCP page
+                    </Button>
+                  )}
                   <Button
                     size="small"
                     variant="outlined"
@@ -2175,7 +2377,233 @@ export default function AppDetailDrawer({
                   />
                 </Box>
               )}
+            {quickConnectInput && !server && (
+              <Box
+                data-testid="drawer-requires-input-panel"
+                sx={{ display: "flex", flexDirection: "column", gap: 1.25 }}
+              >
+                {quickConnectInput.message && (
+                  <Alert
+                    severity="info"
+                    role="status"
+                    data-testid="drawer-requires-input-alert"
+                    onClose={
+                      onClearQuickConnectInput
+                        ? () => onClearQuickConnectInput(app.id)
+                        : undefined
+                    }
+                  >
+                    {quickConnectInput.message}
+                  </Alert>
+                )}
+                {requiredUrlVariables.length > 0 &&
+                  canManage &&
+                  typeof onQuickConnect === "function" && (
+                    <Box
+                      component="form"
+                      data-testid="drawer-url-variables-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        const cleaned = {};
+                        for (const field of requiredUrlVariables) {
+                          const raw = String(
+                            urlVarValues[field.name] ?? "",
+                          ).trim();
+                          if (field.required && !raw) {
+                            setUrlVarError(`Enter ${field.label}.`);
+                            return;
+                          }
+                          if (raw) cleaned[field.name] = raw;
+                        }
+                        setUrlVarError(null);
+                        onQuickConnect(app, {
+                          scope: quickScope,
+                          urlVariables: cleaned,
+                          ...(pickedCard?.id
+                            ? { providerId: pickedCard.id }
+                            : {}),
+                        });
+                      }}
+                      sx={{
+                        p: 1.75,
+                        borderRadius: 1.5,
+                        border: "1px solid",
+                        borderColor: "divider",
+                        bgcolor: "background.paper",
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 1.25,
+                      }}
+                    >
+                      <Typography
+                        component="h3"
+                        typography="s2"
+                        fontWeight="fontWeightMedium"
+                        color="text.primary"
+                      >
+                        Required connection details
+                      </Typography>
+                      {requiredUrlVariables.map((field) => (
+                        <TextField
+                          key={field.name}
+                          size="small"
+                          fullWidth
+                          required={field.required}
+                          label={field.label}
+                          placeholder={field.placeholder || undefined}
+                          helperText={field.description || undefined}
+                          value={urlVarValues[field.name] ?? ""}
+                          disabled={connectingAppId === app.id}
+                          inputProps={{
+                            "data-testid": `quick-connect-url-var-${field.name}`,
+                          }}
+                          onChange={(event) => {
+                            setUrlVarError(null);
+                            setUrlVarValues((prev) => ({
+                              ...prev,
+                              [field.name]: event.target.value,
+                            }));
+                          }}
+                        />
+                      ))}
+                      {urlVarError && (
+                        <Alert severity="error" role="alert">
+                          {urlVarError}
+                        </Alert>
+                      )}
+                      <Box
+                        sx={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 1,
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <Button
+                          type="submit"
+                          size="small"
+                          variant="contained"
+                          color="primary"
+                          disabled={connectingAppId === app.id}
+                          data-testid="quick-connect-url-var-submit"
+                          startIcon={
+                            connectingAppId === app.id ? (
+                              <CircularProgress size={13} color="inherit" />
+                            ) : undefined
+                          }
+                        >
+                          {connectingAppId === app.id
+                            ? "Connecting…"
+                            : `Continue with ${app.name}`}
+                        </Button>
+                      </Box>
+                    </Box>
+                  )}
+              </Box>
+            )}
+            {justQuickConnected && status !== APP_STATUS.CONNECTED && (
+              <Alert
+                severity={quickConnectGatewaySynced ? "success" : "info"}
+                data-testid="drawer-quick-connected-alert"
+              >
+                {quickConnectGatewaySynced
+                  ? `${app.name} is connected and ready for your agents.`
+                  : "Saved, waiting for gateway."}
+              </Alert>
+            )}
+            {useDirectQuickConnect && !editing && requiredUrlVariables.length === 0 && (
+              <Box
+                data-testid="drawer-quick-connect-panel"
+                sx={{
+                  p: 1.75,
+                  borderRadius: 1.5,
+                  border: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.paper",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 1.5,
+                }}
+              >
+                <ConnectionScopePicker
+                  value={quickScope}
+                  defaultScope={defaultConnectionScope(app.id)}
+                  disabled={connectingAppId === app.id}
+                  onChange={setQuickScope}
+                />
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 1,
+                  }}
+                >
+                  <Button
+                    size="medium"
+                    variant="contained"
+                    color="primary"
+                    disabled={connectingAppId === app.id}
+                    data-testid="drawer-quick-connect-btn"
+                    startIcon={
+                      connectingAppId === app.id ? (
+                        <CircularProgress size={14} color="inherit" />
+                      ) : oneClickMode === "instant" ||
+                        oneClickMode === "no_auth" ? (
+                        <Iconify icon="solar:bolt-linear" width={15} />
+                      ) : undefined
+                    }
+                    onClick={() =>
+                      onQuickConnect(app, {
+                        scope: quickScope,
+                        ...(pickedCard?.id
+                          ? { providerId: pickedCard.id }
+                          : {}),
+                      })
+                    }
+                  >
+                    {connectingAppId === app.id
+                      ? oneClickMode === "instant" || oneClickMode === "no_auth"
+                        ? "Enabling…"
+                        : "Connecting…"
+                      : oneClickMode === "instant"
+                        ? `Enable ${app.name} (Instant)`
+                        : oneClickMode === "no_auth"
+                          ? `Enable ${app.name}`
+                          : `Continue with ${app.name}`}
+                  </Button>
+                  <Typography typography="s3" color="text.secondary">
+                    {oneClickMode === "instant"
+                      ? "No API key needed · billed from wallet/credits"
+                      : oneClickMode === "no_auth"
+                        ? "Zero setup · connects immediately"
+                        : "1-click OAuth · no OAuth app setup required"}
+                  </Typography>
+                </Box>
+                {choices.some(
+                  (card) => authType(card?.credential) === "api_key",
+                ) && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    data-testid="drawer-switch-api-key-btn"
+                    onClick={() => {
+                      const keyCard = choices.find(
+                        (card) => authType(card?.credential) === "api_key",
+                      );
+                      if (keyCard) setPicked({ appId, providerId: keyCard.id });
+                      setEditingScope(editingKey);
+                    }}
+                    sx={{ alignSelf: "flex-start" }}
+                  >
+                    Or connect with your own API key
+                  </Button>
+                )}
+              </Box>
+            )}
             {writableSetup &&
+              !useDirectQuickConnect &&
               !editing &&
               !checkingSetup &&
               !setupReadFailed && (
@@ -2248,6 +2676,12 @@ export default function AppDetailDrawer({
                 appId={app.id}
                 appName={app.name}
                 baseUrl={snippetBase?.url}
+                // Adding an app names its virtual server after it.
+                virtualServer={
+                  overviewServer
+                    ? (overviewServer.virtual_server?.slug ?? null)
+                    : app.id
+                }
                 placeholder={snippetBase?.kind !== "configured"}
               />
             )}
@@ -2642,6 +3076,50 @@ export default function AppDetailDrawer({
           )}
           {oauthSignInReleased &&
             canConnect &&
+            useDirectQuickConnect &&
+            (ownApp.offer || configureOAuth) && (
+              <Box
+                data-testid="advanced-custom-oauth-disclosure"
+                sx={{
+                  border: "1px solid",
+                  borderColor: "divider",
+                  borderRadius: 1.5,
+                  p: 1.5,
+                  bgcolor: "background.paper",
+                }}
+              >
+                <DisclosureButton
+                  open={advancedOAuthOpen}
+                  controls={advancedOAuthId}
+                  onToggle={() => setAdvancedOAuthOpen((open) => !open)}
+                >
+                  Use your own OAuth app (Advanced)
+                </DisclosureButton>
+                {advancedOAuthOpen && (
+                  <Box id={advancedOAuthId} sx={{ mt: 1.5 }}>
+                    {ownApp.offer ? (
+                      <OwnOAuthApp app={app} ownApp={ownApp} />
+                    ) : (
+                      <MCPOAuthApp
+                        key={`adv-${currentOrganizationId}:${gatewayId}:${app.id}:${provider?.id}`}
+                        app={app}
+                        provider={provider}
+                        canManage={canManage}
+                        mcp={mcp}
+                        onDirtyChange={onOAuthDraft}
+                        setup={oauthSetup}
+                        viewerStatus={methodReadiness?.status}
+                        startAction={startAction}
+                        showAcknowledgedHost={!signInReturn && !resumedHere}
+                        showProviderHelp={!server?.accounts?.length}
+                      />
+                    )}
+                  </Box>
+                )}
+              </Box>
+            )}
+          {oauthSignInReleased &&
+            canConnect &&
             ownApp.offer &&
             editing &&
             (ownApp.offer.required || ownApp.current ? (
@@ -2907,4 +3385,11 @@ AppDetailDrawer.propTypes = {
   onOAuthDraft: PropTypes.func,
   onRequestSetupExit: PropTypes.func,
   onCategory: PropTypes.func.isRequired,
+  onQuickConnect: PropTypes.func,
+  connectingAppId: PropTypes.string,
+  recentlyConnectedIds: PropTypes.instanceOf(Set),
+  recentlyConnectedEntry: PropTypes.object,
+  onClearRecentlyConnected: PropTypes.func,
+  quickConnectInput: PropTypes.object,
+  onClearQuickConnectInput: PropTypes.func,
 };

@@ -1,10 +1,12 @@
 import logging
 import operator
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from functools import reduce
 from typing import TYPE_CHECKING, Any, TypedDict
 from uuid import UUID
 
+from django.contrib.postgres.fields import ArrayField
 from django.core.cache import cache
 from django.db.models import (
     BooleanField,
@@ -14,19 +16,22 @@ from django.db.models import (
     Exists,
     F,
     Func,
+    IntegerField,
     JSONField,
     OuterRef,
     Q,
     QuerySet,
     Subquery,
+    TextField,
     UUIDField,
     Value,
     When,
 )
+from django.db.models.expressions import OrderBy
 from django.db.models.fields.json import KT, KeyTransform
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Cast, Coalesce, Lower, NullIf
 
-from simulate.constants.agent_filters import AGENT_SOURCE_VALUES
+from simulate.constants.agent_filters import AGENT_SOURCE_VALUES, AGENT_SOURCES_BY_LABEL
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -268,13 +273,13 @@ def filter_agent_rows(
     return queryset
 
 
-def _first_listed_source_kinds(
+def _listed_environment_kinds(
     agents: QuerySet[AgentDefinition], *, workspace: Any, with_kinds: bool
-) -> dict[UUID, str | None]:
-    """The source kind of each agent's first listed environment; no entry without one.
+) -> list[tuple[UUID, str | None]]:
+    """The agent and source kind of each environment listed for ``agents``, oldest first.
 
-    The keys must equal ``_in_environment_exists`` and the kinds the first row of
-    ``_environments``, as ``annotate_agent_rows`` reads both;
+    The agents must equal ``_in_environment_exists`` and each agent's first kind the
+    first row of ``_environments``, as ``annotate_agent_rows`` reads both;
     ``test_environments_filter_matches_the_correlated_reading`` and
     ``test_source_filter_matches_the_correlated_reading`` pin them.
     """
@@ -322,17 +327,29 @@ def _first_listed_source_kinds(
         )
     )
     if not rows:
-        return {}
+        return []
     pending = pending_composition_keys(
         environment_jobs().filter(
             in_scope(workspace),
             organization_id__in={org_id for _, org_id, _, _, _ in rows},
         )
     )
+    return [
+        (agent_id, kind)
+        for job_id, org_id, workspace_id, agent_id, kind in rows
+        if (org_id, workspace_id, job_id) not in pending
+    ]
+
+
+def _first_listed_source_kinds(
+    agents: QuerySet[AgentDefinition], *, workspace: Any, with_kinds: bool
+) -> dict[UUID, str | None]:
+    """The source kind of each agent's first listed environment; no entry without one."""
     first_kinds: dict[UUID, str | None] = {}
-    for job_id, org_id, workspace_id, agent_id, kind in rows:
-        if (org_id, workspace_id, job_id) not in pending:
-            first_kinds.setdefault(agent_id, kind)
+    for agent_id, kind in _listed_environment_kinds(
+        agents, workspace=workspace, with_kinds=with_kinds
+    ):
+        first_kinds.setdefault(agent_id, kind)
     return first_kinds
 
 
@@ -347,6 +364,61 @@ def _first_kind_of(first_kinds: dict[UUID, str | None]) -> Case | Value:
         *(When(id__in=ids, then=Value(kind)) for kind, ids in by_kind.items()),
         default=Value(None),
         output_field=CharField(),
+    )
+
+
+def _with_source(
+    queryset: QuerySet[AgentDefinition], first_kinds: dict[UUID, str | None]
+) -> QuerySet[AgentDefinition]:
+    """Alias ``_f_source``, the source the list shows for each agent."""
+    from simulate.services.agent_versions import configured_connector_expression
+
+    stored_setups = AgentVersionSetup.no_workspace_objects.filter(
+        agent_version__agent_definition=OuterRef("pk"),
+        agent_version__deleted=False,
+        status=AgentVersionSetup.Status.STORED,
+    ).order_by("-agent_version__version_number")
+    version_source_kinds = (
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition=OuterRef("pk"),
+            agent_version__deleted=False,
+        )
+        .order_by("-agent_version__version_number")
+        .values("source_kind")
+    )
+    return queryset.alias(
+        _f_agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
+        _f_version_source_kind=Subquery(version_source_kinds[:1]),
+        _f_build_source_kind=Coalesce(
+            _first_kind_of(first_kinds),
+            Subquery(version_source_kinds[:1]),
+            output_field=CharField(),
+        ),
+    ).alias(
+        _f_source=Case(
+            When(_f_agent_kind="source", then=F("_f_build_source_kind")),
+            When(
+                _f_agent_kind__isnull=True,
+                _f_version_source_kind__in=[
+                    HarnessAgentVersionRuntime.SourceKind.GITHUB,
+                    HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+                ],
+                then=F("_f_version_source_kind"),
+            ),
+            When(
+                _f_version_source_kind__in=[
+                    HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
+                    HarnessAgentVersionRuntime.SourceKind.PHONE,
+                ],
+                then=F("_f_version_source_kind"),
+            ),
+            When(
+                Q(provider__isnull=True) | Q(provider=""),
+                then=F("_f_build_source_kind"),
+            ),
+            default=configured_connector_expression(),
+            output_field=CharField(),
+        )
     )
 
 
@@ -383,63 +455,98 @@ def filter_agent_queryset(
     elif environment_values == {"without"}:
         queryset = queryset.exclude(id__in=list(first_kinds))
     if values := source_filter:
-        from simulate.services.agent_versions import configured_connector_expression
-
-        stored_setups = AgentVersionSetup.no_workspace_objects.filter(
-            agent_version__agent_definition=OuterRef("pk"),
-            agent_version__deleted=False,
-            status=AgentVersionSetup.Status.STORED,
-        ).order_by("-agent_version__version_number")
-        version_source_kinds = (
-            HarnessAgentVersionRuntime.no_workspace_objects.filter(
-                agent_definition=OuterRef("pk"),
-                agent_version__deleted=False,
-            )
-            .order_by("-agent_version__version_number")
-            .values("source_kind")
-        )
         source_values = [
             item for value in values for item in AGENT_SOURCE_VALUES[value]
         ]
-        queryset = (
-            queryset.alias(
-                _f_agent_kind=Subquery(stored_setups.values("agent_kind")[:1]),
-                _f_version_source_kind=Subquery(version_source_kinds[:1]),
-                _f_build_source_kind=Coalesce(
-                    _first_kind_of(first_kinds),
-                    Subquery(version_source_kinds[:1]),
-                    output_field=CharField(),
-                ),
-            )
-            .alias(
-                _f_source=Case(
-                    When(_f_agent_kind="source", then=F("_f_build_source_kind")),
-                    When(
-                        _f_agent_kind__isnull=True,
-                        _f_version_source_kind__in=[
-                            HarnessAgentVersionRuntime.SourceKind.GITHUB,
-                            HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
-                        ],
-                        then=F("_f_version_source_kind"),
-                    ),
-                    When(
-                        _f_version_source_kind__in=[
-                            HarnessAgentVersionRuntime.SourceKind.LIVEKIT,
-                            HarnessAgentVersionRuntime.SourceKind.PHONE,
-                        ],
-                        then=F("_f_version_source_kind"),
-                    ),
-                    When(
-                        Q(provider__isnull=True) | Q(provider=""),
-                        then=F("_f_build_source_kind"),
-                    ),
-                    default=configured_connector_expression(),
-                    output_field=CharField(),
-                )
-            )
-            .filter(_f_source__in=source_values)
+        queryset = _with_source(queryset, first_kinds).filter(  # type: ignore[misc]
+            _f_source__in=source_values
         )
     return queryset
+
+
+def _environment_count_of(owners: Iterable[UUID]) -> Case | None:
+    by_count: dict[int, list[UUID]] = {}
+    for agent_id, count in Counter(owners).items():
+        by_count.setdefault(count, []).append(agent_id)
+    if not by_count:
+        return None
+    return Case(
+        *(When(id__in=ids, then=Value(count)) for count, ids in by_count.items()),
+        default=Value(0),
+        output_field=IntegerField(),
+    )
+
+
+def order_agent_queryset(
+    queryset: QuerySet[AgentDefinition],
+    ordering: str | None,
+    *,
+    workspace: Any,
+    first: Sequence[str] = (),
+) -> QuerySet[AgentDefinition]:
+    """Order ``queryset`` by one of ``AGENT_LIST_ORDERINGS`` as the list shows the column.
+
+    ``first`` holds the keys that rank above it. Agents with no value come last either
+    way, and equal ones keep the default order, so pages never repeat or drop a row.
+    """
+    name = (ordering or "").removeprefix("-")
+    descending = (ordering or "").startswith("-")
+    keys: tuple[Any, ...] = ()
+    if name in ("created_at", "updated_at"):
+        keys = (F(name),)
+    elif name == "agent_name":
+        keys = (NullIf(Lower("agent_name"), Value("")),)
+    elif name == "agent_type":
+        keys = (
+            NullIf(F("agent_type"), Value("")),
+            Case(When(inbound=True, then=Value(0)), default=Value(1)),
+        )
+    elif name == "latest_version":
+        keys = (
+            Subquery(
+                AgentVersion.objects.filter(
+                    agent_definition=OuterRef("pk"), deleted=False
+                )
+                .order_by("-version_number")
+                .values("version_number")[:1]
+            ),
+        )
+    elif name == "observe_project":
+        keys = (
+            Case(
+                When(_observed_q(), then=Lower("production_project__name")),
+                default=Value(None),
+                output_field=CharField(),
+            ),
+        )
+    elif name == "environment_count":
+        listed = _listed_environment_kinds(
+            queryset, workspace=workspace, with_kinds=False
+        )
+        count = _environment_count_of(agent_id for agent_id, _ in listed)
+        keys = () if count is None else (count,)
+    elif name == "source":
+        first_kinds = _first_listed_source_kinds(
+            queryset, workspace=workspace, with_kinds=True
+        )
+        queryset = _with_source(queryset, first_kinds)
+        keys = (
+            Func(
+                Value(
+                    list(AGENT_SOURCES_BY_LABEL), output_field=ArrayField(TextField())
+                ),
+                Cast("_f_source", TextField()),
+                function="ARRAY_POSITION",
+                output_field=IntegerField(),
+            ),
+        )
+    return queryset.order_by(
+        *first,
+        *(OrderBy(key, descending=descending, nulls_last=True) for key in keys),
+        "-updated_at",
+        "-created_at",
+        "-id",
+    )
 
 
 def public_benchmark_placeholder_ids(
@@ -976,11 +1083,8 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
 
     direct_counts: dict[UUID, int] = {}
     for av_id, job_rt_id in (
-        HostedHarnessJob.no_workspace_objects.filter(
-            agent_version_id__in=ids,
-            environment__isnull=True,
-            deleted=False,
-        )
+        environment_jobs()
+        .filter(agent_version_id__in=ids)
         .filter(Q(run_test_id__isnull=True) | Q(run_test__deleted=False))
         .values_list("agent_version_id", "run_test_id")
     ):
@@ -989,12 +1093,11 @@ def version_list_context(versions: list[AgentVersion]) -> dict[str, Any]:
             direct_counts[av_id] = direct_counts.get(av_id, 0) + 1
 
     if rt_to_version:
-        for linked_rt_id in HostedHarnessJob.no_workspace_objects.filter(
-            agent_version__isnull=True,
-            run_test_id__in=list(rt_to_version),
-            environment__isnull=True,
-            deleted=False,
-        ).values_list("run_test_id", flat=True):
+        for linked_rt_id in (
+            environment_jobs()
+            .filter(agent_version__isnull=True, run_test_id__in=list(rt_to_version))
+            .values_list("run_test_id", flat=True)
+        ):
             linked_vid = rt_to_version.get(linked_rt_id)
             if linked_vid is not None:
                 direct_counts[linked_vid] = direct_counts.get(linked_vid, 0) + 1

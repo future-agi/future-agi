@@ -36,7 +36,8 @@ from model_hub.serializers.ai_filter import (
     AIFilterRequestSerializer,
     AIFilterResponseSerializer,
 )
-from tfc.utils.api_contracts import validated_request
+from model_hub.throttles import PlatformFeatureLimited, SmartFilterThrottle
+from tfc.utils.api_contracts import read_only_post, validated_request
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
@@ -45,6 +46,7 @@ logger = structlog.get_logger(__name__)
 ERROR_RESPONSES = {
     400: ApiTextErrorResponseSerializer,
     422: ApiTextErrorResponseSerializer,
+    429: ApiTextErrorResponseSerializer,
     503: ApiTextErrorResponseSerializer,
     500: ApiTextErrorResponseSerializer,
 }
@@ -185,14 +187,28 @@ def _bounded_completion_content(llm, messages, *, deadline) -> str:
         raise _ai_filter_unavailable() from exc
 
 
-def _grounding_too_broad() -> SmartFilterGroundingError:
+def _grounding_too_broad(
+    *, public_message: str | None = None
+) -> SmartFilterGroundingError:
+    message = public_message or (
+        "AI value grounding needs a more specific value. Refine the query and retry."
+    )
     return SmartFilterGroundingError(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         code="ai_filter_grounding_too_broad",
+        public_message=message,
+    )
+
+
+def _grounding_too_many_values(field_name: str | None) -> SmartFilterGroundingError:
+    normalized_field = (field_name or "").strip()
+    if not normalized_field:
+        return _grounding_too_broad()
+    return _grounding_too_broad(
         public_message=(
-            "AI value grounding needs a more specific value. Refine the query "
-            "and retry."
-        ),
+            f"More than {SMART_FILTER_VALUE_LIMIT} values match for "
+            f"'{normalized_field}'. Use a more specific name and retry."
+        )
     )
 
 
@@ -334,6 +350,10 @@ def _normalize_grounding_search(search_query):
     return value
 
 
+# End-user fields the compiler filters but smart grounding does not read.
+_UNGROUNDED_END_USER_COLUMNS = frozenset({"user_id_hash"})
+
+
 def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
     """Whether a smart trace row can be answered: typed rows need no values,
     choice rows carry theirs, other rows only where a value reader exists."""
@@ -354,7 +374,10 @@ def _trace_row_groundable(field_schema: dict, metric_name: str) -> bool:
         return True
     return category == "system" and (
         metric_name in SYSTEM_FILTER_VALUE_METRICS
-        or metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+        or (
+            metric_name in ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
+            and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+        )
     )
 
 
@@ -434,7 +457,10 @@ def _fetch_trace_field_values(
     try:
         if metric_type == "system_metric":
             end_user_columns = ClickHouseFilterBuilder._ENDUSER_STRING_COLUMNS
-            if metric_name in end_user_columns:
+            if (
+                metric_name in end_user_columns
+                and metric_name not in _UNGROUNDED_END_USER_COLUMNS
+            ):
                 # The compiler filters these on the end-user dimension; ground
                 # them on the same column.
                 analytics = V2AnalyticsQueryService()
@@ -482,7 +508,7 @@ def _fetch_trace_field_values(
                     error_code=read.query_error_code,
                 )
                 if read.query_error_code == "sample_limit":
-                    raise _grounding_too_broad()
+                    raise _grounding_too_many_values(metric_name)
                 raise _grounding_unavailable()
             return list(read.values)
         elif metric_type == "custom_attribute":
@@ -515,6 +541,8 @@ def _fetch_trace_field_values(
                     error_code=read.metadata.query_error_code,
                 )
                 if read.metadata.query_error_code == "sample_limit":
+                    # AttributeReadSelector also sets sample_limit for incomplete
+                    # samples (skipped JSON lane, page/query/deadline caps).
                     raise _grounding_too_broad()
                 raise _grounding_unavailable()
 
@@ -534,7 +562,7 @@ def _fetch_trace_field_values(
                         seen.add(value)
                         values.append(value)
             if len(values) > SMART_FILTER_VALUE_LIMIT:
-                raise _grounding_too_broad()
+                raise _grounding_too_many_values(metric_name)
             return values
         else:
             raise _grounding_too_broad()
@@ -2112,7 +2140,7 @@ def _authorize_smart_property_schema(
     return normalized
 
 
-class AIFilterView(APIView):
+class AIFilterView(PlatformFeatureLimited, APIView):
     """
     POST /model-hub/ai-filter/
 
@@ -2145,6 +2173,7 @@ class AIFilterView(APIView):
 
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
+    platform_throttle = SmartFilterThrottle
 
     def dispatch(self, request, *args, **kwargs):
         """Own one wall from APIView dispatch through the finalized response."""
@@ -2171,6 +2200,8 @@ class AIFilterView(APIView):
             response.data = replacement.data
         return response
 
+    # The body carries the query and field schema; the handler only reads.
+    @read_only_post
     @validated_request(
         request_serializer=AIFilterRequestSerializer,
         responses={200: AIFilterResponseSerializer, **ERROR_RESPONSES},

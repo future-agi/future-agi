@@ -1,6 +1,5 @@
 from rest_framework import serializers
 
-from common.utils.page_limits import PageSizeIntegerField
 from model_hub.models.choices import (
     EXCLUDED_SCENARIO_SOURCES,
     DataTypeChoices,
@@ -70,7 +69,7 @@ class ScenarioFilterSerializer(serializers.Serializer):
     agent_definition_id = serializers.UUIDField(required=False, allow_null=True)
     agent_type = serializers.CharField(required=False, allow_null=True)
     page = serializers.IntegerField(required=False, default=1, min_value=1)
-    limit = PageSizeIntegerField(required=False, min_value=1)
+    limit = serializers.IntegerField(required=False, min_value=1)
 
 
 class ScenarioMultiDatasetFilterSerializer(serializers.Serializer):
@@ -309,6 +308,36 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                 "Prompt version not found or not accessible."
             ) from e
 
+    def _validate_agent_version(self, data):
+        """Accept only a version of the chosen agent in the caller's organization."""
+        version_id = data.get("agent_definition_version_id")
+        if not version_id:
+            return
+        request = self.context.get("request")
+        if not request:
+            raise serializers.ValidationError("Request context is required.")
+        from simulate.models import AgentVersion
+
+        agent_definition_id = data.get("agent_definition_id")
+        organization = request_organization(request)
+        if (
+            organization is None
+            or not agent_definition_id
+            or not AgentVersion.objects.filter(
+                id=version_id,
+                agent_definition_id=agent_definition_id,
+                deleted=False,
+                organization=organization,
+            ).exists()
+        ):
+            raise serializers.ValidationError(
+                {
+                    "agent_definition_version_id": (
+                        "Agent version not found or not accessible."
+                    )
+                }
+            )
+
     def validate(self, data):
         """Cross-field validation — absorbs Phase 0 checks 0.1.1 – 0.1.3."""
         kind = data.get("kind", Scenarios.ScenarioTypes.DATASET)
@@ -335,6 +364,8 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                     )
                 }
             )
+
+        self._validate_agent_version(data)
 
         if kind == Scenarios.ScenarioTypes.GRAPH:
             if not data.get("generate_graph") and not data.get("graph"):
@@ -395,6 +426,7 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
         if kind == Scenarios.ScenarioTypes.DATASET and data.get("dataset_id"):
             request = self.context.get("request")
             from model_hub.models.develop_dataset import Column, Dataset, Row
+            from model_hub.services.dataset_row_state import shown_rows
 
             organization = (
                 request_organization(request) if request is not None else None
@@ -412,8 +444,9 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
                 return data
 
             min_rows = ScenarioCreateRequestSerializer._no_of_rows_min()
-            row_count = Row.objects.filter(
-                dataset=source_dataset, deleted=False
+            # The scenario copies these rows: archived ones are left out.
+            row_count = shown_rows(
+                Row.objects.filter(dataset=source_dataset, deleted=False)
             ).count()
             if row_count < min_rows:
                 raise serializers.ValidationError(

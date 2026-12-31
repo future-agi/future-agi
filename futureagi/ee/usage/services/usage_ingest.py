@@ -8,8 +8,9 @@ Per item, in order, the first failure wins:
 1. schema (``$defs/Event``) -> ``malformed_event``;
 2. a version-5 id -> ``event_id_not_derived``;
 3. the credential allows ``source.system`` and ``product`` -> ``source_not_permitted``;
-4. an out-of-process credential is bound to ``org_id`` (and, for ``ee_daemon``,
-   ``workspace_id``) -> ``org_not_permitted``, before any org lookup;
+4. an out-of-process credential is bound to ``org_id`` (for ``ee_daemon``, to its
+   ``workspace_id`` or to the whole org) -> ``org_not_permitted``, before any org
+   lookup;
 5. the org exists -> ``unknown_org``;
 6. the workspace is in the org -> ``workspace_not_in_org``;
 7. the catalog (price-catalog-v1 section 1) knows the dimension and event type,
@@ -51,6 +52,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 
@@ -111,6 +113,66 @@ class CatalogMissing(APIException):
     status_code = 503
     default_detail = "The price catalog is unavailable."
     default_code = "unavailable"
+
+
+class EventTimestampOutOfWindow(APIException):
+    """Event ``occurred_at`` lies outside the allowed ingest window (HTTP 400)."""
+
+    status_code = 400
+    default_detail = "Event timestamp is outside the allowed ingest window."
+    default_code = "invalid_timestamp"
+
+    def __init__(self, reason: str, detail: str):
+        super().__init__(detail=detail, code=reason)
+        self.reason = reason
+        self.detail_message = detail
+
+
+def validate_event_timestamp(
+    occurred_at: datetime,
+    *,
+    received_at: datetime | None = None,
+    staff_override: bool = False,
+) -> tuple[str, str] | None:
+    """Validate ``occurred_at`` against the canonical ingest time window.
+
+    Enforces ``occurred_at <= received_at + 5 min`` and
+    ``received_at - occurred_at <= 35 days`` for both ``usage-event-v1`` and
+    service-credential ingest routes. Returns ``None`` when valid, or
+    ``(reason, detail)`` when out of window. Only an explicit
+    ``staff_override=True`` (for authorized staff backfills) bypasses the window.
+    """
+    if staff_override:
+        return None
+    if occurred_at.tzinfo is None:
+        return ("malformed_event", "occurred_at must be timezone-aware UTC")
+    now = received_at or timezone.now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    occurred_utc = occurred_at.astimezone(UTC)
+    now_utc = now.astimezone(UTC)
+    if occurred_utc > now_utc + FUTURE_BOUND:
+        return ("occurred_at_in_future", "more than 5 minutes ahead")
+    if now_utc - occurred_utc > LATENESS_WINDOW:
+        return ("beyond_lateness_window", "older than 35 days")
+    return None
+
+
+def require_event_timestamp_in_window(
+    occurred_at: datetime,
+    *,
+    received_at: datetime | None = None,
+    staff_override: bool = False,
+) -> None:
+    """Raise ``EventTimestampOutOfWindow`` (HTTP 400) when ``occurred_at`` is out of window."""
+    violation = validate_event_timestamp(
+        occurred_at,
+        received_at=received_at,
+        staff_override=staff_override,
+    )
+    if violation is not None:
+        reason, detail = violation
+        raise EventTimestampOutOfWindow(reason, detail)
 
 
 def derive_event_id(name: str) -> str:
@@ -235,7 +297,8 @@ def create_service_credential(
 ) -> tuple[Any, str]:
     """Create a credential; returns it and its token (shown once, never stored).
 
-    ``bindings`` is ``[(org, workspace_id or None), ...]``.
+    ``bindings`` is ``[(org, workspace_id or None), ...]``. None stands for every
+    workspace of the org, also those made later.
     Set ``auto_bind_orgs=True`` only for platform-level service credentials
     (never ``ee_daemon``) that should bind newly provisioned or funded
     organizations automatically.
@@ -250,7 +313,7 @@ def create_service_credential(
     systems_list = list(systems)
     if auto_bind_orgs and "ee_daemon" in systems_list:
         raise ValueError(
-            "ee_daemon credentials require explicit per-workspace bindings and "
+            "ee_daemon credentials require explicit bindings and "
             "cannot enable auto_bind_orgs."
         )
 
@@ -311,7 +374,7 @@ def bind_organization_to_auto_bind_credentials(org: Organization | None) -> int:
     """Bind ``org`` org-wide to every enabled platform ``auto_bind_orgs`` credential.
 
     Skips disabled credentials and any credential whose ``systems`` includes
-    ``ee_daemon`` (which requires explicit per-workspace bindings). Returns the
+    ``ee_daemon`` (which requires explicit bindings). Returns the
     number of newly created bindings.
     """
     if org is None:
@@ -366,7 +429,11 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
             raise _Refused("source_not_permitted", f"{system}/{product} is not allowed")
         bindings = credential.bindings.filter(organization_id=item["org_id"])
         if system == "ee_daemon":
-            bound = bindings.filter(workspace_id=item["workspace_id"]).exists()
+            # A credential of the whole org counts for each of its workspaces; that
+            # this is one of them is checked below.
+            bound = bindings.filter(
+                Q(workspace_id=item["workspace_id"]) | Q(workspace_id__isnull=True)
+            ).exists()
         else:
             bound = bindings.exists()
         if not bound:
@@ -428,10 +495,9 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
     )
     if display.adjusted() >= 10:
         raise _Refused("malformed_event", "quantity does not fit amount_display")
-    if occurred > received_at + FUTURE_BOUND:
-        raise _Refused("occurred_at_in_future", "more than 5 minutes ahead")
-    if received_at - occurred > LATENESS_WINDOW:
-        raise _Refused("beyond_lateness_window", "older than 35 days")
+    timestamp_violation = validate_event_timestamp(occurred, received_at=received_at)
+    if timestamp_violation is not None:
+        raise _Refused(*timestamp_violation)
     storage_event_id = derive_org_event_id(
         org.pk,
         source_system=system,

@@ -1440,23 +1440,6 @@ _ATTRIBUTE_KEYS = tuple(
         )
     )
 )
-# Trajectory READY-mode surface contract: simulation_recordings SQL reads only
-# these non-content metadata/link keys from ``attributes_extra``, never the
-# promoted LLM input/output payload keys compacted into ``trajectory_items``.
-TRAJECTORY_ATTRIBUTES_EXTRA_KEYS: tuple[str, ...] = _ATTRIBUTE_KEYS
-
-
-def assert_recording_attributes_not_promoted(promoted_keys: Iterable[str]) -> None:
-    """Verify none of the ``attributes_extra`` keys read by recording SQL are
-    compacted by trajectory promotion; fail closed with a non-retryable
-    ``TrajectoryHydrationUnavailable`` if any key ever overlaps."""
-    overlap = set(TRAJECTORY_ATTRIBUTES_EXTRA_KEYS).intersection(promoted_keys)
-    if overlap:
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        raise TrajectoryHydrationUnavailable("logical_recording_attributes_unsupported")
 
 
 # The containers decoded, by the alias suffix of their columns.
@@ -3204,12 +3187,18 @@ def withhold_trace_headers(
     evidence: TraceEvidence | None = None
     # A trace marked only in the resource attributes of its spans names
     # nothing in its row: one bounded probe of the page's traces finds it, and
-    # is asked only where nothing else starts the read.
+    # is asked only where nothing else starts the read. A trace that needs no
+    # verdict is left out of it: here the organization has no call that a mark
+    # on it could withhold from another row.
     if trace_keys and (
         spans_may_link_a_call(
             organization, list(zip(attributes, metadata, strict=True)), memo
         )
-        or read_resource_marked_traces(trace_keys, execute=execute, deadline=deadline)
+        or read_resource_marked_traces(
+            [key for key in trace_keys if key not in verdict_free],
+            execute=execute,
+            deadline=deadline,
+        )
     ):
         evidence = read_page_trace_evidence(
             list(zip(attributes, metadata, strict=True)),

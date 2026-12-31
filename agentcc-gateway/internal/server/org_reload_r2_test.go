@@ -2,9 +2,7 @@ package server
 
 import (
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -163,11 +161,9 @@ func TestOrgReloadSpeechFiltersRefuseAfterPolicyChange(t *testing.T) {
 	}
 }
 
-// A speech session whose binding is already behind the org's guardrail
-// config (the new revision is not published yet) is refused with a
-// retryable 503 before the vendor is dialled or the client upgraded, not
-// after the dial on its first frame.
-func TestOrgReloadSpeechBindBehindTheConfigIsRefusedBeforeTheDial(t *testing.T) {
+// A speech session keeps its published guardrail revision while a newer
+// configuration is waiting for its checks to build.
+func TestOrgReloadSpeechBindUsesPublishedRevisionWhileStoreIsNewer(t *testing.T) {
 	f := newSpeechFixture(t, "cartesia", "pre", "managed", "block", nil)
 	client, _, err := f.dial(t, "/cartesia/tts/websocket", nil)
 	if err != nil {
@@ -181,26 +177,13 @@ func TestOrgReloadSpeechBindBehindTheConfigIsRefusedBeforeTheDial(t *testing.T) 
 		"speech-test": {Enabled: true, Action: "warn"},
 	}}})
 	client, resp, err := f.dial(t, "/cartesia/tts/websocket", nil)
-	if client != nil {
-		_ = client.Close()
+	if err != nil || client == nil || resp == nil || resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("binding published revision failed: status=%v err=%v", resp, err)
 	}
-	if resp == nil {
-		t.Fatalf("no refusal response: %v", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, readErr := io.ReadAll(resp.Body)
-	if readErr != nil {
-		t.Fatal(readErr)
-	}
-	if err == nil || resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), `"code":"guardrail_config_updating"`) {
-		t.Fatalf("binding behind the config was not refused before the dial: status=%d body=%s err=%v", resp.StatusCode, body, err)
-	}
-	if resp.Header.Get("Retry-After") == "" || resp.Header.Get("x-should-retry") == "false" {
-		t.Fatalf("refusal before the dial is not marked retryable: %v", resp.Header)
-	}
+	_ = client.Close()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.dials != 1 {
-		t.Fatalf("provider dials=%d, want 1 (the first session only)", f.dials)
+	if f.dials != 2 {
+		t.Fatalf("provider dials=%d, want 2", f.dials)
 	}
 }

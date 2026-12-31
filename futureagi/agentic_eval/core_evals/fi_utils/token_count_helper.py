@@ -1,5 +1,5 @@
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -350,6 +350,32 @@ def usage_cost(
     )
 
 
+def combined_usage_cost(
+    costs: Iterable[tuple[str, Mapping[str, Any] | None]], **log_fields: Any
+) -> tuple[float, dict[str, str]]:
+    """``usage_cost`` for one event that bills several model objects, each given
+    with the name of the part of the work it did.
+
+    ``pricing_source: "unknown"`` makes older plans count 0 for the whole event,
+    so it is set only when no part has a known cost. Next to a known cost, the
+    parts without a price are logged and named in ``unpriced_parts``.
+    """
+    known = 0.0
+    unknown: dict[str, Mapping[str, Any]] = {}
+    for part, cost in costs:
+        if cost is not None and cost_is_unknown(cost):
+            unknown.setdefault(part, cost)
+        else:
+            known += known_total_cost(cost, part=part, **log_fields)
+    if not unknown:
+        return known, {}
+    if known <= 0:
+        return usage_cost(next(iter(unknown.values())), **log_fields)
+    parts = ",".join(sorted(unknown))
+    logger.warning("usage_cost_part_unknown", unpriced_parts=parts, **log_fields)
+    return known, {"unpriced_parts": parts}
+
+
 def calculate_total_cost(
     model_name: str,
     token_usage: dict,
@@ -358,6 +384,7 @@ def calculate_total_cost(
     custom_endpoint: bool = False,
     at: datetime | None = None,
     warn_missing: bool = True,
+    platform: bool = False,
 ) -> dict:
     """
     Calculate total cost for a model inference using pricing from AVAILABLE_MODELS.
@@ -389,6 +416,8 @@ def calculate_total_cost(
         warn_missing: Log a warning for a model that is not in the catalogue.
             A caller that prices many requests turns it off and reports the
             models once.
+        platform: The cost is charged for one of the platform's own AI
+            features, at the prices PLATFORM_AI_PRICES_AT keeps.
 
     Returns:
         Dict with keys:
@@ -400,6 +429,7 @@ def calculate_total_cost(
     from agentic_eval.core_evals.run_prompt.model_pricing import (
         _has_numeric_pricing,
         get_model_pricing,
+        platform_model_pricing,
     )
     from evaluations.decision_models import is_decision_model
 
@@ -416,7 +446,8 @@ def calculate_total_cost(
         # Try to get pricing from available_models.py. Placeholder entries with
         # no finite numeric rate (e.g. "Varies by deployment", "pay-per-token",
         # "N/A") are treated as missing so they never report verified $0.
-        pricing = get_model_pricing(model_name, at=at)
+        price_of = platform_model_pricing if platform else get_model_pricing
+        pricing = price_of(model_name, at=at)
         if isinstance(pricing, dict) and not _has_numeric_pricing(pricing):
             pricing = None
         pricing_source = "available_models"

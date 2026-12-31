@@ -61,10 +61,12 @@ from simulate.selectors.run_cost import run_cost_detail
 from simulate.selectors.runs import user_runs
 from simulate.serializers.agent_reading import clean_entry_options
 from simulate.serializers.harness_job import source_entry
+from simulate.services.agent_definition import mask_websocket_url
 from simulate.services.canonical_json import canonical_digest
 from simulate.services.connected_agent_config import (
     CONFIGURED_CONNECTORS,
     configured_runtime,
+    is_http_url,
 )
 from simulate.services.hosted_harness_conversation import serialize_conversation
 from simulate.services.prebuild_gate import (
@@ -140,6 +142,8 @@ _SOURCE_UPLOAD_MAX_BYTES = PREBUILD_MAX_BYTES
 _SOURCE_UPLOAD_MAX_FILES = PREBUILD_MAX_FILES
 # Multipart framing and one `paths` field per file, on top of the files themselves.
 _SOURCE_UPLOAD_FRAMING_BYTES = 8 * _MIB
+# An uploaded folder can keep its own source under these names, so they are stored.
+_UPLOAD_SKIP_DIRS = PREBUILD_SKIP_DIRS - {"build", "dist", "target", "site-packages"}
 
 
 def _receive_source_zip(request, store) -> Response:
@@ -905,7 +909,7 @@ def _build_runtime(
 
 
 def _refuse_unpaired_browser_build(runtime: Any, payload: dict[str, Any]) -> None:
-    """Refuse building an agent that needs a browser into an environment with no sites.
+    """Refuse building an agent that needs a browser/desktop into an environment missing it.
 
     The version's stored reading says what it needs; a version not read yet is left to the build.
     """
@@ -913,14 +917,18 @@ def _refuse_unpaired_browser_build(runtime: Any, payload: dict[str, Any]) -> Non
         browser_sites_at_pin,
         refuse_unpaired_browser_agent,
     )
-    from simulate.services.browser_surface import detect_surface_kind
+    from simulate.services.browser_surface import (
+        has_browser_runtime_environment,
+        has_desktop_runtime_environment,
+    )
 
     if runtime is None:
         return
     refuse_unpaired_browser_agent(
         runtime.agent_version_id,
         browser_sites_at_pin(payload),
-        desktop_enabled=detect_surface_kind(payload, is_payload=True) == "desktop",
+        desktop_enabled=has_desktop_runtime_environment(payload),
+        browser_enabled=has_browser_runtime_environment(payload),
     )
 
 
@@ -1241,7 +1249,10 @@ _DESIGN_REVIEW_READ_KEYS = ("status", "created_at", "approved_at")
 def _public_metadata(value):
     if isinstance(value, dict):
         public = {
-            key: _public_metadata(item)
+            # An HTTP chat agent's target is its endpoint URL, shown as its agent page does.
+            key: mask_websocket_url(item)
+            if key == "provider_target_id" and is_http_url(item)
+            else _public_metadata(item)
             for key, item in value.items()
             if key
             not in {
@@ -1260,10 +1271,9 @@ def _public_metadata(value):
             and not key.endswith("_object_key")
         }
         basis = value.get("source_review_basis")
-        if value.get("design_source_selection") and isinstance(
-            public.get("design"), dict
-        ):
-            public["design"].pop("documents", None)
+        design = public.get("design")
+        if value.get("design_source_selection") and isinstance(design, dict):
+            design.pop("documents", None)
         if isinstance(basis, dict) and isinstance(basis.get("revision"), int):
             public["source_review_basis"] = {
                 "revision": basis["revision"],
@@ -1407,10 +1417,15 @@ def _source_reviews_for_jobs(
 
 
 def _source_for_read(source: Any) -> Any:
-    """Return a job source payload with inline environment values omitted."""
+    """Return a job source payload with inline environment values omitted and a remote
+    agent's address shown as an agent page shows one."""
     if not isinstance(source, dict):
         return source
-    return {key: value for key, value in source.items() if key != "environment_values"}
+    return {
+        key: mask_websocket_url(value) if key == "endpoint" else value
+        for key, value in source.items()
+        if key != "environment_values"
+    }
 
 
 def _metadata_for_read(
@@ -2354,58 +2369,18 @@ def _public_prebuild_gate(gate: Mapping[str, Any] | None) -> dict[str, Any] | No
     }
 
 
-_KNOWN_AGENT_SERVICE_API_KEYS = frozenset(
+# Model keys v1.68.0 did not know: it only warned when an agent's code read one.
+_MODEL_KEYS_NEW_SINCE_1_68 = frozenset(
     {
-        "ARCADE_API_KEY",
-        "ARK_API_KEY",
-        "ASSEMBLYAI_API_KEY",
-        "BRAVE_API_KEY",
-        "BROWSERBASE_API_KEY",
         "CEREBRAS_API_KEY",
-        "CHUNKR_API_KEY",
-        "COMPOSIO_API_KEY",
-        "DASHSCOPE_API_KEY",
-        "DAYTONA_API_KEY",
         "DEEPSEEK_API_KEY",
-        "E2B_API_KEY",
-        "EXA_API_KEY",
-        "EXA_SEARCH_API_KEY",
-        "FAL_API_KEY",
-        "FIRECRAWL_API_KEY",
         "FIREWORKS_API_KEY",
-        "GLADIA_API_KEY",
-        "GOOGLE_GEMINI_API_KEY",
         "GOOGLE_GENERATIVE_AI_API_KEY",
-        "HUGGINGFACE_API_KEY",
-        "HUME_API_KEY",
-        "JINA_API_KEY",
-        "LANGCHAIN_API_KEY",
-        "LANGSMITH_API_KEY",
-        "LMNT_API_KEY",
-        "MEM0_API_KEY",
         "MOONSHOT_API_KEY",
-        "NEBIUS_API_KEY",
-        "NIM_API_KEY",
-        "NVIDIA_API_KEY",
         "OPENROUTER_API_KEY",
         "PERPLEXITY_API_KEY",
-        "PINECONE_API_KEY",
-        "PLAYHT_API_KEY",
-        "QDRANT_API_KEY",
-        "REPLICATE_API_KEY",
-        "RIME_API_KEY",
-        "SAMBANOVA_API_KEY",
-        "SERPAPI_API_KEY",
-        "SERPER_API_KEY",
-        "SONIOX_API_KEY",
-        "SPEECHMATICS_API_KEY",
-        "TAVILY_API_KEY",
         "TOGETHER_API_KEY",
-        "VOYAGE_API_KEY",
-        "WEAVIATE_API_KEY",
         "XAI_API_KEY",
-        "ZEP_API_KEY",
-        "ZHIPUAI_API_KEY",
     }
 )
 
@@ -2435,14 +2410,13 @@ def _merge_required_env_detectors(
     gate_required: AbstractSet[str],
     gate_optional: AbstractSet[str],
     verifiable: AbstractSet[str],
-    recognized_source_keys: AbstractSet[str],
     model_provider_keys: AbstractSet[str],
     family_aliases: AbstractSet[str],
 ) -> tuple[set[str], set[str], set[str], set[str], set[str]]:
     hard_source = source_required - source_nullable
     conditional_keys = ((source_optional | source_nullable) - hard_source) & verifiable
     effective_scan_required = scan_required - (conditional_keys - model_provider_keys)
-    merged_required = (source_required & recognized_source_keys) | (
+    merged_required = (source_required & verifiable) | (
         effective_scan_required - family_aliases
     )
     strict_model_keys = (
@@ -2515,9 +2489,6 @@ def _connector_credential_readiness(
     # another model key is already strictly required and the scan listed multiple
     # nullable selector alternatives); other scan names are always required.
     # Runner-reserved names are stripped so preflight never asks for platform keys.
-    recognized_source_keys = verifiable | (
-        _KNOWN_AGENT_SERVICE_API_KEYS - family_aliases
-    )
     safe_source_keys = set(filter_user_environment_names(source_api_keys))
     safe_optional_keys = set(filter_user_environment_names(optional_source_api_keys))
     safe_nullable_keys = set(filter_user_environment_names(nullable_source_api_keys))
@@ -2538,7 +2509,6 @@ def _connector_credential_readiness(
         gate_required=safe_gate_required,
         gate_optional=safe_gate_optional,
         verifiable=verifiable,
-        recognized_source_keys=recognized_source_keys,
         model_provider_keys=MODEL_PROVIDER_API_KEYS,
         family_aliases=family_aliases,
     )
@@ -5412,7 +5382,7 @@ def admit_hosted_job(
             # never built, with versioning on or off.
             _require_ready(connected_runtime)
         # Before anything is spent; a replay answers with its job.
-        browser_gate(connected_runtime)
+        browser_gate(connected_runtime, payload=payload)
         values_gate(connected_runtime)
         if (
             _credential_reuse_guard_enabled()
@@ -7215,7 +7185,6 @@ class HostedHarnessProvider:
                 status=status.HTTP_400_BAD_REQUEST,
             )
         from simulate.services.harness_usage import require_harness_call_usage
-        from simulate.services.run_limit_unit import refuse_limit_from_outdated_page
 
         try:
             require_harness_call_usage(environment)
@@ -7246,9 +7215,6 @@ class HostedHarnessProvider:
         created = False
         requeued = None
         try:
-            refuse_limit_from_outdated_page(
-                request, request.validated_data.get("max_credits")
-            )
             # Refused before a Run exists: its sandbox could not call back.
             base_url = _public_base_url(request)
             refuse_coding_agent_split(request, split)
@@ -8290,12 +8256,18 @@ class HostedHarnessProvider:
                 "named_suites": named_suites.get(one.scenario_key, []),
                 "quality_review": quality_reviews.get(one.scenario_key),
             }
+            draft_behavioural = getattr(one, "draft_behavioural_change", True)
             return _with_lifecycle(
                 row if drafted is None else {**row, "draft_change": one.draft_change},
                 lifecycle,
-                draft_sources=getattr(one, "draft_sources", None),
+                draft_sources=(
+                    getattr(one, "draft_sources", None)
+                    if draft_behavioural or getattr(one, "draft_sources_changed", False)
+                    else None
+                ),
                 draft_must_pass=getattr(one, "draft_must_pass", None),
                 draft_negative_controls=getattr(one, "draft_negative_controls", None),
+                draft_behavioural_change=draft_behavioural,
             )
 
         rows = grouped([row_of(one) for one in page], group_by)
@@ -9346,7 +9318,7 @@ class HostedHarnessProvider:
         filtered_pairs = [
             (uploaded, raw_path)
             for uploaded, raw_path in zip(files, paths, strict=True)
-            if not PREBUILD_SKIP_DIRS.intersection(
+            if not _UPLOAD_SKIP_DIRS.intersection(
                 str(raw_path or "").replace("\\", "/").split("/")
             )
         ]
@@ -10112,7 +10084,12 @@ def _narrow_by_lifecycle(
                 not wanted
                 or _matches(
                     in_draft_view()
-                    if one.draft_change in DRAFT_CHANGES
+                    if _draft_row_is_in_draft(
+                        getattr(one, "draft_change", None),
+                        behavioural_change=getattr(
+                            one, "draft_behavioural_change", True
+                        ),
+                    )
                     else lifecycle["views"].get(one.scenario_key) or in_draft_view(),
                     wanted,
                 )
@@ -10166,6 +10143,26 @@ def _suite_names_by_key(job, scenario_keys) -> dict[str, list[str]]:
     return names
 
 
+def _draft_row_is_in_draft(
+    draft_change: str | None,
+    *,
+    behavioural_change: bool = True,
+) -> bool:
+    """Whether a draft change invalidates an existing proof until re-validated and saved.
+
+    Added scenarios are always unproved; edits to existing scenarios only drop to
+    draft when behavioural/proof fields changed (not metadata-only edits such as
+    ``must_pass``, ``name``, or ``sources``).
+    """
+    from simulate.services.harness_scenario_lifecycle import DRAFT_CHANGES
+
+    if draft_change == "added":
+        return True
+    if draft_change in DRAFT_CHANGES:
+        return behavioural_change
+    return False
+
+
 def _effective_lifecycle_views(
     lifecycle: ListLifecycle,
     drafted: Any,
@@ -10184,14 +10181,25 @@ def _effective_lifecycle_views(
         key = row.scenario_key
         if key in archived_keys:
             continue
-        if getattr(row, "draft_change", None) in DRAFT_CHANGES:
+        draft_change = getattr(row, "draft_change", None)
+        if _draft_row_is_in_draft(
+            draft_change,
+            behavioural_change=getattr(row, "draft_behavioural_change", True),
+        ):
             draft_view = in_draft_view()
             draft_view["must_pass"] = bool(getattr(row, "draft_must_pass", False))
             effective_views[key] = draft_view
         else:
             existing_view = lifecycle["views"].get(key)
             if existing_view is not None:
-                effective_views[key] = existing_view
+                if draft_change in DRAFT_CHANGES:
+                    updated_view = cast("LifecycleView", dict(existing_view))
+                    updated_view["must_pass"] = bool(
+                        getattr(row, "draft_must_pass", False)
+                    )
+                    effective_views[key] = updated_view
+                else:
+                    effective_views[key] = existing_view
             else:
                 draft_view = in_draft_view()
                 draft_view["must_pass"] = bool(getattr(row, "draft_must_pass", False))
@@ -10206,6 +10214,7 @@ def _with_lifecycle(
     draft_sources: list[Any] | None = None,
     draft_must_pass: bool | None = None,
     draft_negative_controls: list[dict[str, Any]] | None = None,
+    draft_behavioural_change: bool = True,
 ) -> dict[str, Any]:
     from simulate.services.harness_scenario_lifecycle import (
         DRAFT_CHANGES,
@@ -10215,9 +10224,12 @@ def _with_lifecycle(
     if lifecycle is None:
         return {**row, "lifecycle": None}
     key = row["scenario_key"]
+    draft_change = row.get("draft_change")
     if key in lifecycle["archived_views"]:
         view = lifecycle["archived_views"][key]
-    elif row.get("draft_change") in DRAFT_CHANGES:
+    elif _draft_row_is_in_draft(
+        draft_change, behavioural_change=draft_behavioural_change
+    ):
         view = in_draft_view()
         if draft_must_pass is not None:
             view["must_pass"] = bool(draft_must_pass)
@@ -10234,7 +10246,21 @@ def _with_lifecycle(
     else:
         existing_view = lifecycle["views"].get(key)
         if existing_view is not None:
-            view = existing_view
+            if draft_change in DRAFT_CHANGES:
+                view = cast("LifecycleView", dict(existing_view))
+                if draft_must_pass is not None:
+                    view["must_pass"] = bool(draft_must_pass)
+                if draft_sources is not None:
+                    view["sources"] = (
+                        list(
+                            lifecycle["resolve_sources"]({key: draft_sources}).get(key)
+                            or []
+                        )
+                        if draft_sources
+                        else []
+                    )
+            else:
+                view = existing_view
         else:
             view = in_draft_view()
             if draft_must_pass is not None:
@@ -10324,7 +10350,9 @@ def _scenario_value_problem(field: str, value: Any) -> str | None:
             beds = ", ".join(sorted(SCENARIO_BACKGROUND_NOISE_BEDS))
             return f"background_noise must be a boolean or one of: {beds}"
     elif field == "tests":
-        if not isinstance(value, str) or not value.strip():
+        from simulate.services.harness_source_citations import visible_tests
+
+        if not isinstance(value, str) or not visible_tests(value).strip():
             return "tests must say what the scenario checks"
     return None
 

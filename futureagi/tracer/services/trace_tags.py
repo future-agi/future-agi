@@ -240,9 +240,11 @@ def _collector_tags(row):
     return tags
 
 
-def _saved_trace_tags(project_id, trace_ids) -> dict[str, list]:
-    """``{trace id: saved tags}`` of the traces with a live saved row; empty
-    while saved tags are off.
+def _saved_trace_tags(
+    project_id, trace_ids, *, entity_type: str = ENTITY_TRACE
+) -> dict[str, list]:
+    """``{trace id: saved tags}`` of the traces (or spans, with ``entity_type``)
+    with a live saved row; empty while saved tags are off.
 
     Raises ``SavedTagsError`` when the read fails: an edit that started from
     any other list would drop the saved tags.
@@ -250,7 +252,7 @@ def _saved_trace_tags(project_id, trace_ids) -> dict[str, list]:
     if not trace_ids or not saved_tags_enabled():
         return {}
     query, params = build_saved_tags_query(
-        project_id=project_id, entity_type=ENTITY_TRACE, entity_ids=trace_ids
+        project_id=project_id, entity_type=entity_type, entity_ids=trace_ids
     )
 
     def read():

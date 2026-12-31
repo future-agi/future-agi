@@ -120,10 +120,12 @@ export function mapWidgetMetricToAlertPrefill(metric) {
 
   if (rawType === "annotation_metric" || rawType === "annotationmetric") {
     notices.push(
-      "Feedback score alerts are not supported yet; choose a metric below.",
+      displayLabel
+        ? `Select the feedback label (${displayLabel}) to finish configuring this feedback score alert.`
+        : "Select a feedback label to finish configuring this feedback score alert.",
     );
     return {
-      metricType: "",
+      metricType: "annotation_score",
       metric: "",
       notices,
     };

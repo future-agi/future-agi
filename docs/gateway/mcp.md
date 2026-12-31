@@ -53,7 +53,7 @@ config-file server.
 
 An organization's servers are served while MCP is on for that
 organization (`mcp.enabled` in its config, which an Owner or Admin turns
-on from the MCP tools page). A server saved with `enabled: false` is not
+on in Connectors & MCP). A server saved with `enabled: false` is not
 connected.
 
 Two organizations can each add a server with the same id, such as
@@ -199,6 +199,20 @@ mcp:
     that time can hold its place for about half a minute longer.
   - `POST /-/reload` applies changed limits, except on a hosted gateway, which
     needs a restart.
+- **How long a tool call may take.** `timeout_ms` of a server bounds each of its calls.
+  Without it, `mcp.tool_call_timeout` counts for a server of the configuration file, and
+  30 seconds for a server of an organization.
+  - When neither is set, a call may go on after 30 seconds, up to 290, so that a tool can
+    make a report. Each such call holds a place of `server.max_in_flight`, so only a
+    quarter of these places are for them, and a 32nd for one organization: 16 of the
+    default 512, 32 of 1,024. With `server.max_in_flight_per_org` set, it is at most a
+    quarter of that. Each replica counts for itself.
+  - A call that finds no place ends at 30 seconds. The answer says how long the gateway
+    waited, that the tool's work may still be going on, and how many calls may take longer.
+  - With `mcp.tool_call_timeout` set, no call goes on. Reading a resource, getting a
+    prompt and a tool test in the platform never do.
+  - A shorter `server.write_timeout` or `server.max_request_timeout` ends the call 10 seconds
+    before that time.
 - **Upstream addresses.** An upstream on a loopback, private, link-local or
   cloud-metadata address is refused (`egress_refused`) unless
   `mcp.egress.private_allow` lists it. A cloud-metadata address is refused
@@ -261,9 +275,12 @@ Disabled feature APIs return `404` with `not_found`, before authentication where
 the route alone identifies the feature. Discovery and catalogue responses omit it.
 The Console reads runtime capabilities from `mcp-status.features` and fails closed:
 a capability the status does not report counts as off, and the Console never offers
-a disabled feature.
+a disabled feature. `client_oauth` there is on only when the platform's switch is on
+and the gateway serves the sign-in: `client_oauth_enabled` and `oauth.enabled`.
 
 Client OAuth still needs `mcp.oauth.enabled`, its issuer and public URL configured.
+The OAuth resource metadata then answers without a key, so that a client can read
+where to sign in.
 When client OAuth is OFF the gateway advertises no OAuth resource metadata and
 accepts no OAuth bearer grant at `/mcp`; MCP clients use personal gateway API keys.
 Static-credential apps, MCP servers, virtual servers, tool calls and the credential
@@ -324,6 +341,34 @@ turns it on. The backend reads the switch, not the gateway:
 It also needs `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED`. Turned off again, no new sign-in
 starts for an app that was set up this way; accounts that are connected go on working
 until they are disconnected. Set it where you set the Call log switches above.
+
+When an Owner or Admin removes such an app, its accounts stop working here at once. A
+few minutes later the vendor is asked to revoke them, where it offers that. A vendor
+that gives no answer is asked again once a day, for two weeks.
+
+With some vendors, Google among them, revoking one account ends everything that the person
+connected there. So this automatic request waits, the first one too, while the person who
+signed the old account in has another working account at the same vendor on this
+deployment, in any app and any organization. A shared account may have been signed in by
+any admin. So a removed shared account also waits for every working account of its
+organization at that vendor, and a removed personal account for the organization's shared
+ones. The accounts of your end users are not part of that. Until then the old account's
+tokens stay stored, encrypted, and no request uses them. Two people who signed in to one
+and the same vendor account cannot be told: for them, revoking one can still end the other.
+
+Only the automatic request waits. What somebody does here asks the vendor at once and can end
+the person's other accounts there: **Disconnect**, signing in again to the removed app with
+a personal account, a sign-in that finishes after it was cancelled, and ending an end user's
+account.
+
+The client that a vendor registered is one for the whole deployment: every organization
+signs in to that vendor with it. After the vendor revoked or changed it, an operator
+makes the deployment forget it with
+`python manage.py forget_upstream_client --issuer <issuer> --redirect <address>`, and the
+next sign-in registers a new one. **This reaches the accounts of every organization at
+that vendor.** If the client had a secret, all these people have to sign in again as soon
+as their present tokens end. If it had none, their accounts go on only while the vendor
+still knows the old client. The command says how many accounts there are.
 
 A sign-in works only when the deployment can finish it and use the account. If
 something is missing, the sign-in does not start and says so:

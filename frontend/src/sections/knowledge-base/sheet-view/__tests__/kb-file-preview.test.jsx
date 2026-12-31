@@ -95,6 +95,44 @@ describe("Knowledge Base file preview", () => {
     });
   });
 
+  it.each([
+    ["w8p3-beta.md", "md", "default.svg"],
+    ["notes.txt", "txt", "txt.svg"],
+    ["NOTES.TXT", "TXT", "txt.svg"],
+    ["policy.docx", "docx", "docx.svg"],
+    ["policy.rtf", "rtf", "rtf.svg"],
+    ["handbook.pdf", "pdf", "pdf.svg"],
+  ])(
+    "shows the list row's icon for %s in the preview header",
+    async (name, type, icon) => {
+      const row = render(<TitleCell value={name} data={{ id: "file-1" }} />);
+      const rowIcon = screen.getByAltText("document icon").getAttribute("src");
+      expect(rowIcon).toBe(`/icons/fileIcons/${icon}`);
+      row.unmount();
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => ({ ok: true, text: async () => "text" })),
+      );
+      try {
+        usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
+          name,
+          type,
+          url: "blob:https://app.test/icon",
+        });
+        render(<PdfPreviewDrawer />);
+        await waitFor(() =>
+          expect(screen.getByAltText("document icon")).toHaveAttribute(
+            "src",
+            rowIcon,
+          ),
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    },
+  );
+
   it("keeps private Word documents off third-party viewers and shows a local download card", () => {
     usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
       isPublic: false,
@@ -113,6 +151,45 @@ describe("Knowledge Base file preview", () => {
     ).toBeInTheDocument();
     expect(document.querySelector("iframe")).toBeNull();
     expect(document.body.innerHTML).not.toContain("officeapps.live.com");
+  });
+
+  it("treats a document as private when its visibility is omitted", () => {
+    usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
+      name: "policy.docx",
+      type: "docx",
+      url: "https://files.example.test/policy.docx",
+    });
+
+    const state = usePdfPreviewStore.getState().openPdfPreviewDrawer;
+    expect(state.isPublic).toBe(false);
+
+    render(<PdfPreviewDrawer />);
+
+    expect(
+      screen.getByText("Preview unavailable for this file type"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Download file").closest("button"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Load external content" }),
+    ).toBeNull();
+    expect(document.body.innerHTML).not.toContain("officeapps.live.com");
+  });
+
+  it("offers the external viewer for a document marked public", () => {
+    usePdfPreviewStore.getState().setOpenPreviewPdfDrawer({
+      isPublic: true,
+      name: "brochure.docx",
+      type: "docx",
+      url: "https://files.example.test/brochure.docx",
+    });
+
+    render(<PdfPreviewDrawer />);
+
+    expect(
+      screen.getByRole("button", { name: "Load external content" }),
+    ).toBeInTheDocument();
   });
 
   it("renders an image preview in the drawer and revokes blob URLs on close", () => {

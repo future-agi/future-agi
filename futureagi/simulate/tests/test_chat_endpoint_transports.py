@@ -233,6 +233,54 @@ def test_a_pinned_transport_decides_whether_the_url_is_reached(
         assert harness_fit.is_chat_endpoint_agent(version) is reached
 
 
+@pytest.mark.parametrize(
+    ("payload", "served"),
+    [
+        ({"connector": "http", "config": {"url": "https://a.example.com"}}, "http"),
+        (
+            {
+                "connector": "http",
+                "config": {"url": "https://a.example.com", "transport": "sse"},
+            },
+            "sse",
+        ),
+        (
+            {
+                "connector": "http",
+                "config": {"url": "wss://a.example.com", "transport": "websocket"},
+            },
+            "websocket",
+        ),
+        ({"connector": "vapi", "config": {"assistant_id": "a1"}}, None),
+    ],
+)
+def test_the_version_detail_says_how_a_chat_endpoint_is_talked_to(payload, served):
+    from simulate.serializers.response.agent_version import (
+        AgentVersionDetailResponseSerializer,
+    )
+
+    provider = "others" if payload["connector"] == "http" else payload["connector"]
+    version = SimpleNamespace(
+        id=uuid.uuid4(),
+        agent_definition=SimpleNamespace(
+            provider=provider,
+            agent_type="text" if provider == "others" else "voice",
+            websocket_url=payload["config"].get("url"),
+            model="",
+            description="",
+        ),
+    )
+    with patch(
+        "simulate.services.harness_releases.HarnessAgentVersionRuntime"
+    ) as runtimes:
+        runtimes.no_workspace_objects.filter.return_value.only.return_value.first.return_value = SimpleNamespace(
+            agent_payload=payload
+        )
+        assert (
+            AgentVersionDetailResponseSerializer().get_chat_transport(version) == served
+        )
+
+
 def _job(config):
     return HarnessJobCreateSerializer(
         data={
@@ -533,6 +581,70 @@ def test_connect_refuses_a_url_that_does_not_fit_the_transport(
     response = auth_client.post(CREATE, _connect_body(**changes), format="json")
     assert response.status_code == 400, response.content
     assert field in response.content.decode()
+
+
+HTTP_AGENT = {
+    "websocket_url": "https://agent.example.com/chat",
+    "chat_transport": None,
+}
+EDIT_ROUTES = [
+    ("put", "/simulate/agent-definitions/{}/edit/"),
+    ("patch", "/simulate/api/agent-definition-operations/{}/"),
+]
+
+
+def _edit_url(auth_client, connect, route, url):
+    created = auth_client.post(CREATE, _connect_body(**connect), format="json")
+    assert created.status_code == 201, created.content
+    agent = AgentDefinition.no_workspace_objects.get(id=created.json()["agent"]["id"])
+    method, path = route
+    response = getattr(auth_client, method)(
+        path.format(agent.id), {"websocket_url": url}, format="json"
+    )
+    agent.refresh_from_db()
+    return response, agent.websocket_url
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", EDIT_ROUTES)
+@pytest.mark.parametrize(
+    ("connect", "url"),
+    [
+        (HTTP_AGENT, "ws://agent.example.com/moved"),
+        (HTTP_AGENT, "wss://agent.example.com/moved"),
+        (HTTP_AGENT, "ftp://agent.example.com/moved"),
+        ({}, "https://agent.example.com/moved"),
+        ({}, "ftp://agent.example.com/moved"),
+        ({}, ""),
+    ],
+)
+def test_an_edit_refuses_a_url_that_does_not_fit_the_agent(
+    auth_client, organization, route, connect, url
+):
+    response, saved = _edit_url(auth_client, connect, route, url)
+
+    assert response.status_code == 400, response.content
+    assert "websocket_url" in response.content.decode()
+    assert saved == _connect_body(**connect)["websocket_url"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("route", EDIT_ROUTES)
+@pytest.mark.parametrize(
+    ("connect", "url"),
+    [
+        (HTTP_AGENT, "http://agent.example.com/moved"),
+        ({}, "ws://agent.example.com/moved"),
+        ({}, "wss://agent.example.com/moved"),
+    ],
+)
+def test_an_edit_saves_a_url_that_fits_the_agent(
+    auth_client, organization, route, connect, url
+):
+    response, saved = _edit_url(auth_client, connect, route, url)
+
+    assert response.status_code == 200, response.content
+    assert saved == url
 
 
 @pytest.mark.django_db
@@ -884,6 +996,54 @@ def test_the_default_websocket_frame_is_the_one_alk_sends(loopback):
     ]
     assert first["tools"] == [] and first["metadata"] == {}
     assert first["scenario_name"] is None and first["persona"] is None
+
+
+def test_a_websocket_is_closed_only_after_its_reader_let_go():
+    """A descriptor freed under a blocked reader goes to the next connection, and over TLS the
+    old reader then takes that connection's bytes: every second turn on wss:// failed."""
+    from simulate.services.chat_endpoint_check import _capped_session_class
+
+    class Stream:
+        def __init__(self):
+            self.woken = threading.Event()
+            self.reading = threading.Event()
+            self.read_at_close = None
+
+        def read(self, _max_bytes, _timeout=None):
+            self.reading.set()
+            self.woken.wait(5)
+            time.sleep(0.05)
+            self.reading.clear()
+            return b""
+
+        def write(self, _buffer, _timeout=None):
+            pass
+
+        def get_extra_info(self, _name):
+            return SimpleNamespace(shutdown=lambda _how: self.woken.set())
+
+        def close(self):
+            if self.read_at_close is None:
+                self.read_at_close = self.reading.is_set()
+            self.woken.set()
+
+    stream = Stream()
+    with _capped_session_class()(stream):
+        assert stream.reading.wait(5)
+    assert stream.read_at_close is False
+
+
+def test_a_stream_that_names_no_socket_still_closes():
+    from simulate.services.chat_endpoint_check import _DrainedStream
+
+    closed = []
+    stream = SimpleNamespace(
+        get_extra_info=lambda _name: None, close=lambda: closed.append(True)
+    )
+
+    _DrainedStream(stream).close()
+
+    assert closed == [True]
 
 
 def test_a_websocket_frame_over_the_cap_fails_the_turn(loopback):

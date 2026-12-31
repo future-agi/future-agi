@@ -28,6 +28,7 @@ from django.db.models import (
 from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Cast, Coalesce
 
+from simulate.constants.hosted_harness import DELETE_CANCEL_REASON
 from simulate.models import AgentDefinition, AgentVersion, HostedHarnessJob
 from tfc.utils.base_viewset import no_rows_q, withholds_workspace_rows
 
@@ -231,6 +232,17 @@ LIST_OWNER = Case(
 )
 
 
+def environment_agent_id(environment_id: Any) -> uuid.UUID | None:
+    """The agent ``LIST_OWNER`` names for one environment, deleted or not; when its test is
+    deleted, the agent that test was for."""
+    return (
+        with_metadata_agent(HostedHarnessJob._base_manager.filter(pk=environment_id))
+        .annotate(_owner=Coalesce(LIST_OWNER, F("run_test__agent_definition_id")))
+        .values_list("_owner", flat=True)
+        .first()
+    )
+
+
 def in_scope(workspace: Any) -> Q:
     """The tenant scope a request sees: exactly its workspace, or no workspace when it has none."""
     if workspace is None and withholds_workspace_rows():
@@ -322,10 +334,15 @@ def unversioned_under_outer_agent(queryset: _Jobs) -> _Jobs:
 
 
 def environment_jobs() -> QuerySet[HostedHarnessJob]:
-    """Every live environment, adaptations included; no run of one, in any tenant."""
+    """Every live environment, adaptations included; no run of one, in any tenant.
+
+    Excludes environments with a deferred delete in flight so a deleted environment
+    disappears from listings immediately while sandbox cleanup and billing still
+    settle against the underlying ``HostedHarnessJob`` row.
+    """
     return HostedHarnessJob.no_workspace_objects.filter(
         environment__isnull=True, deleted=False
-    )
+    ).exclude(cancel_reason=DELETE_CANCEL_REASON)
 
 
 def pending_adaptation_parent() -> Exists:

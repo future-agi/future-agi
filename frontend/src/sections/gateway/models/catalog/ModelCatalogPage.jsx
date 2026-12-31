@@ -461,7 +461,7 @@ export default function ModelCatalogPage() {
               <StackedRowCards
                 aria-label="Models"
                 rows={cardRows}
-                getId={(row) => row.id}
+                getId={(row) => row.rowKey || row.id}
                 onOpen={(row) => openModel({ data: row })}
                 renderTitle={(row) => (
                   <CompareModelCell data={row}>{row.name}</CompareModelCell>
@@ -500,7 +500,7 @@ export default function ModelCatalogPage() {
               loading={data.isLoading || !rows}
               columnDefs={columns}
               stateKey={CATALOG_LAYOUT_KEY}
-              getRowId={(p) => p.data.id}
+              getRowId={(p) => p.data.rowKey || p.data.id}
               rowHeight={ROW_HEIGHT}
               defaultColDef={CATALOG_COL_DEF}
               // Below 1280 px the columns run past the grid's right edge.

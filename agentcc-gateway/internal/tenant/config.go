@@ -253,6 +253,11 @@ type RoutingConfig struct {
 	MaxTotalAttempts *int                      `json:"max_total_attempts,omitempty"`
 	RetryBudget      *RetryBudgetConfig        `json:"retry_budget,omitempty"`
 
+	// ProviderRulesAllEndpoints extends ProviderLock and DataPolicy from chat
+	// completions and Messages to every call; read it through
+	// ProviderRulesOnAllEndpoints.
+	ProviderRulesAllEndpoints *bool `json:"provider_rules_all_endpoints,omitempty"`
+
 	// Rollout stages a candidate policy. Its Routing never carries a Rollout.
 	Rollout *RolloutConfig `json:"rollout,omitempty"`
 }
@@ -607,7 +612,7 @@ type GCSCacheConfig struct {
 
 // SemanticCacheConfig holds L2 semantic/vector cache settings.
 type SemanticCacheConfig struct {
-	Enabled    bool            `json:"enabled"`
+	Enabled    *bool           `json:"enabled,omitempty"`   // nil: the gateway's own setting applies
 	Backend    string          `json:"backend,omitempty"`   // "qdrant", "weaviate", "pinecone"
 	Threshold  float64         `json:"threshold,omitempty"` // accepted, has no effect
 	Dimensions int             `json:"dimensions,omitempty"`
@@ -1019,6 +1024,11 @@ type BudgetLevelConfig struct {
 	// budget from before tags were counted that way does not have it, and
 	// holds only requests with a metadata entry "tag:<name>", as it did.
 	RequestTags bool `json:"request_tags,omitempty"`
+
+	// PerModelAlone: the PerModel limits hold without a Limit beside them. Not
+	// set, they hold only beside one, as they always did (HoldsPerModelAlone).
+	// Video calls are held to them either way, as they always were.
+	PerModelAlone bool `json:"per_model_alone,omitempty"`
 }
 
 // CostTrackingConfig holds per-org cost tracking settings.
@@ -1073,10 +1083,12 @@ type AlertRuleFilter struct {
 
 // AlertChannelConfig configures an alert notification channel.
 type AlertChannelConfig struct {
-	Name    string            `json:"name"`
-	Type    string            `json:"type"` // "webhook", "slack", "teams", "log"
-	URL     string            `json:"url,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"` // "webhook", "slack", "teams", "google_chat", "pagerduty", "log"
+	URL           string            `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	SigningSecret string            `json:"signing_secret,omitempty"`
+	RoutingKey    string            `json:"routing_key,omitempty"`
 }
 
 // PrivacyConfig holds per-org PII redaction settings.

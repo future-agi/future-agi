@@ -12,28 +12,27 @@ import Typography from "@mui/material/Typography";
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
 import { GatewayStatusChip } from "../components/frame";
+import { extractQuotaWindows, formatAbsoluteReset } from "../utils/resetWindow";
+import { useLiveText } from "../utils/useLiveText";
+import QuotaWindowBar from "./QuotaWindowBar";
+import {
+  accountCapFacts,
+  accountCountdowns,
+  formatCooldown,
+  upstreamRateFacts,
+} from "./quotaFacts";
 
-function formatCooldown(cooldownUntil) {
-  if (!cooldownUntil) return null;
-  const remainingSec = Math.max(
-    0,
-    Math.ceil((new Date(cooldownUntil).getTime() - Date.now()) / 1000),
+// The stored sign-in is gone or was refused: only a new one helps.
+function needsNewSignIn(account) {
+  return (
+    Boolean(account?.needs_reconnect) || account?.status === "reauth_required"
   );
-  if (remainingSec <= 0) return "Recovering";
-  if (remainingSec < 60) return `429 cooldown · ${remainingSec}s`;
-  const mins = Math.floor(remainingSec / 60);
-  const secs = remainingSec % 60;
-  return `429 cooldown · ${mins}m ${secs}s`;
 }
 
+// Only the short-lived access token ran out. The gateway keeps the account in
+// use and renews the token with the next request or its half-hourly run.
 function isTokenExpired(account) {
-  if (
-    account?.needs_reconnect ||
-    account?.status === "reauth_required" ||
-    account?.status === "expired"
-  ) {
-    return true;
-  }
+  if (account?.status === "expired") return true;
   if (!account?.token_expires_at) return false;
   const diffMs = new Date(account.token_expires_at).getTime() - Date.now();
   return Number.isFinite(diffMs) && diffMs <= 0;
@@ -62,17 +61,39 @@ function getLiveHealth(account) {
     };
   }
   if (account?.status === "cooling") {
+    const { cooldown_until: until, cooldown_reason: reason } =
+      account.quota || {};
+    const resetTime = formatAbsoluteReset(until);
     return {
       label: "Rate-limited",
       color: "warning",
-      detail: formatCooldown(account?.quota?.cooldown_until) || "429 cooldown",
+      detail: resetTime
+        ? `${formatCooldown(until, reason)} (${resetTime})`
+        : "Cooldown",
+    };
+  }
+  if (needsNewSignIn(account)) {
+    return {
+      label: "Re-auth needed",
+      color: "error",
+      detail: "The saved sign-in no longer works. Reconnect to resume.",
     };
   }
   if (isTokenExpired(account)) {
     return {
-      label: "Re-auth needed",
-      color: "error",
-      detail: "OAuth token expired — reconnect to resume",
+      label: "Token expired",
+      color: "warning",
+      detail:
+        "The gateway renews it with the next request if the provider allows it. Select Refresh to renew it now.",
+    };
+  }
+  // The gateway gives every account a status; a row without one is the saved
+  // copy (agentcc/views/account_pools.py, source "persisted").
+  if (!account?.status) {
+    return {
+      label: "Status unknown",
+      color: "default",
+      detail: "The gateway has not reported this account's status.",
     };
   }
   return {
@@ -82,66 +103,71 @@ function getLiveHealth(account) {
   };
 }
 
-function formatCompact(n) {
-  const v = Number(n || 0);
-  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
-  if (v >= 1_000) return `${(v / 1_000).toFixed(1)}K`;
-  return String(v);
-}
+const NUM_SX = { display: "block", fontVariantNumeric: "tabular-nums" };
 
+// What limits the account, most binding first: the subscription's rolling
+// windows, else the provider's per-minute limits, else the caps set here. The
+// caps are listed under the first two as well, since they hold beside them.
 function QuotaAndCacheCell({ account }) {
+  useLiveText(() => accountCountdowns(account));
   const quota = account.quota || {};
-  const headroom = Math.max(
-    0,
-    Math.min(100, Math.round(quota.headroom_pct ?? 100)),
-  );
-  const utilization = Math.max(
-    0,
-    Math.min(100, Math.round(quota.utilization_pct ?? 100 - headroom)),
-  );
   const hitPct = Math.max(
     0,
     Math.min(100, Math.round(quota.cache_hit_rate_pct ?? 0)),
   );
-  const cooling = account.status === "cooling";
-  const cooldownText = cooling ? formatCooldown(quota.cooldown_until) : null;
-  const barColor = cooling
-    ? "warning"
-    : utilization >= 80
-      ? "error"
-      : utilization >= 55
-        ? "warning"
-        : "success";
+  const windows = extractQuotaWindows(quota);
+  const rates = windows.length ? [] : upstreamRateFacts(quota);
+  const caps = accountCapFacts(account);
+  const cooldownText =
+    account.status === "cooling"
+      ? formatCooldown(quota.cooldown_until, quota.cooldown_reason)
+      : null;
 
-  const hasConfiguredLimit =
-    quota.rpm_limit > 0 ||
-    quota.tpm_limit > 0 ||
-    Number(account.daily_token_cap || 0) > 0 ||
-    Number(account.monthly_usd_cap || 0) > 0;
+  const unlimited = !windows.length && !rates.length && !caps.length;
+  const headroom = quota.headroom_pct ?? 100;
+  const utilization = Math.max(
+    0,
+    Math.min(100, Math.round(quota.utilization_pct ?? 100 - headroom)),
+  );
+  let summary = null;
+  if (cooldownText) summary = cooldownText;
+  else if (unlimited && utilization > 0) summary = `${utilization}% quota used`;
+  else if (unlimited)
+    summary =
+      quota.total_requests > 0 ? "No cap configured" : "Awaiting live usage";
 
-  const quotaDetail =
-    cooldownText ||
-    (quota.rpm_limit > 0
-      ? `${quota.rpm_remaining}/${quota.rpm_limit} RPM`
-      : quota.tpm_limit > 0
-        ? `${formatCompact(quota.tpm_remaining)}/${formatCompact(quota.tpm_limit)} TPM`
-        : !hasConfiguredLimit && utilization === 0
-          ? "No limit set"
-          : `${utilization}% quota used`);
+  // With windows each one has its own bar; otherwise one bar shows the
+  // tightest limit.
+  const usedPct = Math.max(utilization, ...caps.map((cap) => cap.usedPct));
+  let barColor = "success";
+  if (cooldownText) barColor = "warning";
+  else if (usedPct >= 80) barColor = "error";
+  else if (usedPct >= 55) barColor = "warning";
 
-  const capParts = [];
-  if (Number(account.daily_token_cap) > 0) {
-    capParts.push(
-      `${Number(account.daily_token_cap).toLocaleString()} tokens/day`,
+  // Only the saved copy of an account comes without a status and a quota.
+  if (!account.status && !account.quota) {
+    const dailyCap = Number(account.daily_token_cap) || 0;
+    const monthlyCap = Number(account.monthly_usd_cap) || 0;
+    const capParts = [];
+    if (dailyCap > 0) capParts.push(`${dailyCap.toLocaleString()} tokens/day`);
+    if (monthlyCap > 0) capParts.push(`$${monthlyCap.toLocaleString()}/month`);
+    const capsSummary = capParts.join(" · ");
+    return (
+      <Stack sx={{ minWidth: 168 }}>
+        <Typography variant="s3" color="text.secondary">
+          Usage unknown
+        </Typography>
+        {capsSummary && (
+          <Typography variant="s3" color="text.secondary">
+            {capsSummary}
+          </Typography>
+        )}
+      </Stack>
     );
   }
-  if (Number(account.monthly_usd_cap) > 0) {
-    capParts.push(`$${Number(account.monthly_usd_cap).toLocaleString()}/month`);
-  }
-  const capsSummary = capParts.join(" · ");
 
   return (
-    <Box sx={{ minWidth: 168 }}>
+    <Box sx={{ minWidth: 168 }} data-testid={`pool-quota-cell-${account.id}`}>
       <Stack
         direction="row"
         justifyContent="space-between"
@@ -152,33 +178,52 @@ function QuotaAndCacheCell({ account }) {
           variant="s3"
           fontWeight="fontWeightMedium"
           color="text.primary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
+          sx={NUM_SX}
         >
           {hitPct}% cache hit
         </Typography>
-        <Typography
-          variant="s3"
-          color="text.secondary"
-          sx={{ fontVariantNumeric: "tabular-nums" }}
-        >
-          {quotaDetail}
-        </Typography>
+        {summary && (
+          <Tooltip
+            title={
+              (cooldownText && formatAbsoluteReset(quota.cooldown_until)) || ""
+            }
+          >
+            <Typography variant="s3" color="text.secondary" sx={NUM_SX}>
+              {summary}
+            </Typography>
+          </Tooltip>
+        )}
       </Stack>
-      <LinearProgress
-        variant="determinate"
-        value={cooling ? 100 : Math.max(4, utilization)}
-        color={barColor}
-        sx={{ mt: 0.5 }}
-      />
-      {capsSummary && (
-        <Typography
-          variant="s3"
-          color="text.secondary"
-          sx={{ display: "block", mt: 0.5, fontVariantNumeric: "tabular-nums" }}
-        >
-          {capsSummary}
-        </Typography>
+      {windows.length > 0 ? (
+        <Stack spacing={0.5} sx={{ mt: 0.5 }}>
+          {windows.map((item) => (
+            <QuotaWindowBar
+              key={item.id}
+              window={item}
+              testId={`pool-window-${account.id}-${item.id}`}
+            />
+          ))}
+        </Stack>
+      ) : (
+        <LinearProgress
+          variant="determinate"
+          value={cooldownText ? 100 : Math.max(4, usedPct)}
+          color={barColor}
+          aria-label="Quota used"
+          sx={{ mt: 0.5 }}
+        />
       )}
+      {[...rates, ...caps].map((fact) => (
+        <Tooltip key={fact.id} title={formatAbsoluteReset(fact.resetsAt) || ""}>
+          <Typography
+            variant="s3"
+            color="text.secondary"
+            sx={{ ...NUM_SX, mt: 0.5 }}
+          >
+            {fact.text}
+          </Typography>
+        </Tooltip>
+      ))}
     </Box>
   );
 }
@@ -189,6 +234,7 @@ export default function AccountPoolRow({
   account,
   mobile,
   busy,
+  refreshFailed = false,
   canMutate = true,
   canToggleScope = true,
   onToggleScope,
@@ -205,7 +251,9 @@ export default function AccountPoolRow({
   const isPaused = Boolean(account.paused || account.status === "paused");
   const scopeLabel = isWorkspace ? "Team pool" : "Only me";
   const health = getLiveHealth(account);
-  const needsReauth = health.label === "Re-auth needed";
+  // An expired token whose refresh just failed gets the way out as well.
+  const needsReauth =
+    needsNewSignIn(account) || (refreshFailed && isTokenExpired(account));
   const ownerName = account.owner_name || "";
   const ownerEmail = account.email || account.owner_email || "";
   const secondaryIdentity =
@@ -441,6 +489,7 @@ AccountPoolRow.propTypes = {
   account: PropTypes.object.isRequired,
   mobile: PropTypes.bool,
   busy: PropTypes.bool,
+  refreshFailed: PropTypes.bool,
   canMutate: PropTypes.bool,
   canToggleScope: PropTypes.bool,
   onToggleScope: PropTypes.func.isRequired,

@@ -1,6 +1,7 @@
 import math
 import uuid
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TypedDict
 
 import structlog
@@ -20,25 +21,11 @@ from simulate.selectors.call_transcripts import with_speakers
 from simulate.serializers import CallTranscriptSerializer
 from simulate.services.call_provider import public_provider_call_data
 from simulate.utils.stored_transcript_roles import get_displayable_transcript_roles
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 
 if TYPE_CHECKING:
     from model_hub.models.annotation_queues import AutomationRule
 
 logger = structlog.get_logger(__name__)
-
-# A source whose trajectory content cannot be read right now (items not yet
-# visible, an items query failure, content gone) is not a missing source: it
-# is raised (503 on a request path), never turned into the ``deleted``
-# sentinel or an empty cache entry.
-_TRAJECTORY_READ_ERRORS = (TrajectoryHydrationUnavailable, TrajectoryContentUnavailable)
-# Callers that use a source only for its identity and status, never its content
-# (the add path's batch reads, the score locators' span lookup): a trajectory
-# read error there keeps the fail-open.
-_IDENTITY_ONLY_CALLERS = frozenset({"add_items", "span_locators"})
 
 # The whole metadata of a default queue's item that nobody added: an answer in
 # the trace or session screen made it. Without an answer it is no work to do.
@@ -89,6 +76,16 @@ AUTOMATION_RULE_FILTER_ERROR_MESSAGE = (
     "Rule evaluation failed while applying filters. Check the selected fields "
     "and values, then try again."
 )
+AUTOMATION_RULE_TIME_LIMIT_ERROR = (
+    "This run reached its time limit, so nothing was added or sent. The next run "
+    "starts again. If this happens every time, narrow the filters or shorten the "
+    "time range."
+)
+AUTOMATION_RULE_CONTINUES_ERROR = (
+    "This run reached its time limit before it had read the whole project, so "
+    "nothing was added or sent yet. The next run, by schedule or with Run now, "
+    "goes on where this one stopped."
+)
 AUTOMATION_RULE_RUN_FAILED_ERROR = (
     "Rule run failed unexpectedly. Please retry; contact support if it persists."
 )
@@ -109,23 +106,33 @@ TRACE_IN_PROGRESS_ADD_ERROR = (
     "Trace is still in progress and can't be added to an annotation queue yet."
 )
 
-# A trace's root span is terminal (the trace is complete and addable) once its
-# status reaches OK / ERROR; any other value (e.g. UNSET) means still in progress.
+# Statuses that by themselves say a trace's root span has finished.
 _TERMINAL_SPAN_STATUSES = frozenset({"OK", "ERROR"})
 
 
-def _is_terminal_span_status(status):
-    return (status or "").upper() in _TERMINAL_SPAN_STATUSES
+def _is_finished_root_span(root_span):
+    """Whether a trace's root span has finished (the trace is complete, addable)."""
+    status = getattr(root_span, "status", None)
+    if (status or "").upper() in _TERMINAL_SPAN_STATUSES:
+        return True
+    # UNSET is the OpenTelemetry default, so a finished span may keep it. A span
+    # sent without an end can be stored as ending in 1970: compare with the start.
+    start_time = getattr(root_span, "start_time", None)
+    end_time = getattr(root_span, "end_time", None)
+    return bool(start_time and end_time and end_time > start_time)
 
 
 def _automation_rule_filter_error_message(exc):
     """Return a short public error while full exception details stay in logs."""
+    from model_hub.services.bulk_selection import read_ran_out_of_budget
     from tracer.services.clickhouse.query_builders.filters import (
         FilterTranslationError,
     )
 
     if isinstance(exc, FilterTranslationError):
         return "One or more filter conditions are unsupported or invalid."
+    if read_ran_out_of_budget(exc):
+        return AUTOMATION_RULE_TIME_LIMIT_ERROR
     message = str(exc).strip()
     if isinstance(exc, ValueError) and message and "\n" not in message:
         return message[:240]
@@ -193,8 +200,8 @@ def _trace_project_workspace_filter(workspace):
 def is_source_available_for_annotation(source_type, source_obj):
     """Return ``(is_available, reason)`` for a single queue add-item.
 
-    CH-native: a trace is in progress while its CH root span has not reached a
-    terminal status (OK / ERROR); otherwise it's addable. ``source_obj`` is the
+    CH-native: a trace is in progress until its CH root span has finished (see
+    :func:`_is_finished_root_span`); then it's addable. ``source_obj`` is the
     duck-typed :class:`_CHTraceSource` the resolver already built, so its
     ``root_span`` is in hand — no extra CH read. A source with no resolvable root
     never reaches here (the resolver returns ``None`` first); defensively, a
@@ -203,27 +210,33 @@ def is_source_available_for_annotation(source_type, source_obj):
     if source_type != QueueItemSourceType.TRACE.value:
         return True, None
     root_span = getattr(source_obj, "root_span", None)
-    if root_span is None or _is_terminal_span_status(
-        getattr(root_span, "status", None)
-    ):
+    if root_span is None or _is_finished_root_span(root_span):
         return True, None
     return False, TRACE_IN_PROGRESS_ADD_ERROR
 
 
 def filter_available_source_ids_for_annotation(
-    source_type, source_ids, *, organization=None, workspace=None, project_id=None
+    source_type,
+    source_ids,
+    *,
+    organization=None,
+    workspace=None,
+    project_id=None,
+    deadline=None,
 ):
     """Split resolved filter-mode trace IDs into available / unavailable.
 
     CH-native mirror of :func:`is_source_available_for_annotation` for the bulk
-    filter path: a trace is in progress while its CH root span is not terminal.
+    filter path: a trace is in progress until its CH root span has finished.
     Reads the roots LEAN in one batched call (OOM-safe) via
     :func:`_batch_ch_trace_roots`, scoped by ``project_id`` (the filter selection is
     per-project). A trace with no CH root reads as available (it was never resolvable
     as in-progress). FAIL OPEN on a CH error — a transient read must not silently
-    drop every add. ``organization`` / ``workspace`` are already applied upstream by
-    ``resolve_filtered_trace_ids``. Returns ``(available_ids, unavailable_count,
-    unavailable_message, previews_by_id)`` preserving input order. Never query PG.
+    drop every add; a caller with a ``deadline`` must check it again afterwards,
+    because a read stopped by it fails open too. ``organization`` / ``workspace``
+    are already applied upstream by ``resolve_filtered_trace_ids``. Returns
+    ``(available_ids, unavailable_count, unavailable_message, previews_by_id)``
+    preserving input order. Never query PG.
 
     ``previews_by_id`` ({trace_id: payload}) hands the caller the grid preview built
     from the roots this function already read, so the add path can persist
@@ -238,24 +251,21 @@ def filter_available_source_ids_for_annotation(
         ordered_ids,
         project_id=str(project_id) if project_id else None,
         caller="add_items",
+        deadline=deadline,
     )
 
     def _available(trace_id):
         root = roots_by_trace.get(trace_id)
         # No CH root → available (matches the single-add no-root branch); else
-        # addable only once the root span reaches a terminal status.
-        return root is None or _is_terminal_span_status(getattr(root, "status", None))
+        # addable only once the root span has finished.
+        return root is None or _is_finished_root_span(root)
 
     available_ids = [sid for sid in ordered_ids if _available(sid)]
     previews_by_id = {}
     for trace_id, root in roots_by_trace.items():
         if root is None:
             continue
-        payload = _trace_preview_payload(root)
-        # A root whose content could not be read is not persisted: the item
-        # keeps a NULL preview and the live read marks it.
-        if not _is_content_unavailable_payload(payload):
-            previews_by_id[trace_id] = payload
+        previews_by_id[trace_id] = _trace_preview_payload(root)
     unavailable_count = len(ordered_ids) - len(available_ids)
     if unavailable_count <= 0:
         return available_ids, 0, None, previews_by_id
@@ -420,14 +430,7 @@ def span_locators_for_queue_item(
     For ``observation_span`` items, prefers an already-resolved ``source_obj``
     and cached ``source_preview`` / ``metadata`` fields (zero extra queries),
     falling back to source resolution and a tenant-scoped Postgres lookup for
-    legacy items.
-
-    Only the span's identity is needed here, so the source resolution is an
-    identity-only read: a span whose trajectory content cannot be read is
-    still located from its project and trace ids, and a failed read falls back
-    as a ClickHouse error does. This lookup never fails the score write; a
-    caller that reads the span's content first (submit's SpanNotes target)
-    stays strict."""
+    legacy items. This lookup never fails the score write."""
     if item is None:
         return None, None
     tracer_project_id = getattr(
@@ -579,7 +582,7 @@ DEFAULT_QUEUE_ARCHIVED_MESSAGE = (
 
 
 class DefaultQueueArchived(Exception):
-    """The source's default queue is archived; only a queue manager restores it."""
+    """The source's default queue is archived and the caller may not restore it."""
 
     def __init__(self, queue=None):
         super().__init__(DEFAULT_QUEUE_ARCHIVED_MESSAGE)
@@ -645,7 +648,9 @@ def create_default_queue_atomic(
         return existing, False
 
 
-def resolve_default_queue_for_source(source_type, source_obj, organization, user):
+def resolve_default_queue_for_source(
+    source_type, source_obj, organization, user, *, request=None
+):
     """Return the active default ``AnnotationQueue`` for *source_obj*, creating
     one if neither an active nor an archived default exists for the scope.
 
@@ -653,11 +658,12 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     orphaned ``prototype_run`` not linked to a project) so callers can
     decide whether to attribute the score elsewhere or skip queue scoping.
 
-    Raises :class:`DefaultQueueArchived` when the scope's default queue is
-    archived: it is neither restored nor replaced here, because restoring
-    needs the queue configure check. Reusing an active default queue adds the
-    user as an annotator only; the creator of a new default queue is its
-    manager.
+    An archived default queue is restored when *request* comes from a
+    workspace writer: annotating a source brings its queue back. Without a
+    request (backfill commands), or for anyone else, it is neither restored
+    nor replaced and :class:`DefaultQueueArchived` is raised. Reusing or
+    restoring a default queue adds the user as an annotator only; the creator
+    of a new default queue is its manager.
 
     NOTE: this is the single source of truth for "what queue does an
     inline/auto-created score belong to". Score writes from
@@ -708,7 +714,9 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
         .first()
     )
     if archived:
-        raise DefaultQueueArchived(archived)
+        queue = _restore_default_queue_for_writer(archived, lookup, request)
+        _ensure_default_queue_annotator(queue, user)
+        return queue
 
     scope_obj = next(iter(lookup.values()))
     workspace = getattr(scope_obj, "workspace", None)
@@ -733,6 +741,40 @@ def resolve_default_queue_for_source(source_type, source_obj, organization, user
     else:
         _ensure_default_queue_annotator(queue, user)
     return queue
+
+
+def _restore_default_queue_for_writer(archived, lookup, request):
+    """Bring *archived* back for a workspace writer and return the active queue.
+
+    Raises :class:`DefaultQueueArchived` when there is no request or its user
+    may not restore the queue. The restore runs in a savepoint, so when
+    another default queue for *lookup* became active in the meantime, that
+    queue is returned and an outer transaction stays usable.
+    """
+    from django.db import IntegrityError, transaction
+
+    from model_hub.models.annotation_queues import AnnotationQueue
+    from model_hub.views.annotation_queues import (
+        _can_restore_default_queue,
+        _restore_archived_default_queue,
+    )
+
+    if request is None or not _can_restore_default_queue(archived, request):
+        raise DefaultQueueArchived(archived)
+    try:
+        with transaction.atomic():
+            _restore_archived_default_queue(archived)
+    except IntegrityError:
+        active = AnnotationQueue.objects.filter(
+            **lookup,
+            is_default=True,
+            deleted=False,
+            organization=archived.organization,
+        ).first()
+        if active is None:
+            raise DefaultQueueArchived(archived) from None
+        return active
+    return archived
 
 
 def _is_current_queue_scope_member(queue, user) -> bool:
@@ -887,12 +929,16 @@ def _ensure_default_queue_member_can_manage(queue, user):
         return existing
 
 
-def resolve_default_queue_item_for_source(source_type, source_obj, organization, user):
+def resolve_default_queue_item_for_source(
+    source_type, source_obj, organization, user, *, request=None
+):
     """Return a ``QueueItem`` on the source's default queue, creating both
     the queue and the item if they don't exist yet.
 
     Used by score writes to guarantee every Score has a ``queue_item``.
     Returns ``None`` when the source has no resolvable default-queue scope.
+    *request* lets a workspace writer bring an archived default queue back,
+    see :func:`resolve_default_queue_for_source`.
 
     *source_obj* may be either a Django model instance (uses ``.pk``) or
     a CH-loaded dataclass like :class:`CHSpan` (uses ``.id``); the FK
@@ -918,7 +964,7 @@ def resolve_default_queue_item_for_source(source_type, source_obj, organization,
         return None
 
     queue = resolve_default_queue_for_source(
-        source_type, source_obj, organization, user
+        source_type, source_obj, organization, user, request=request
     )
     if not queue:
         return None
@@ -1046,7 +1092,7 @@ def keep_added_items(queue, **sources):
         ).update(metadata={})
 
 
-def attach_unlinked_scores(item, label_ids, *, project_id=None):
+def attach_unlinked_scores(item, label_ids, *, project_id=None, annotator_id=None):
     """Put the live scores of ``item``'s source that belong to no item on it.
 
     These were given before the source had an item in its default queue, or
@@ -1054,7 +1100,8 @@ def attach_unlinked_scores(item, label_ids, *, project_id=None):
     item, so of several only the newest goes on it, and none where the item
     has one: a single clash would leave all of them unattached. ``project_id``
     limits it to scores of that tracer project (or of none), for a trace or
-    span id that has a copy in several.
+    span id that has a copy in several. ``annotator_id`` limits attachment to
+    that annotator's unlinked scores (e.g. before upserting their answer).
     """
     from model_hub.models.score import Score
 
@@ -1071,6 +1118,8 @@ def attach_unlinked_scores(item, label_ids, *, project_id=None):
         unlinked = unlinked.filter(
             Q(tracer_project_id=project_id) | Q(tracer_project_id__isnull=True)
         )
+    if annotator_id is not None:
+        unlinked = unlinked.filter(annotator_id=annotator_id)
     rows = list(
         unlinked.order_by("-updated_at", "-id").values_list(
             "pk", "label_id", "annotator_id"
@@ -1440,6 +1489,22 @@ def pinned_source_project_ids(
     )
 
 
+def source_read_project_ids(pinned_project_ids, *, organization=None, workspace=None):
+    """Projects a ClickHouse read of a bare trace / span id looks in.
+
+    The pin when there is one, else every project the caller can reach: another
+    tenant can hold a copy of the same id, and an unscoped read may answer with
+    that copy only. ``None`` (no limit) when the caller can reach more than
+    ``_MAX_SOURCE_SCOPE_PROJECTS``; callers compare the project they get back.
+    """
+    if pinned_project_ids is not None:
+        return pinned_project_ids
+    project_ids, over_cap = _org_workspace_project_scope(
+        organization=organization, workspace=workspace
+    )
+    return None if over_cap else project_ids
+
+
 def _tenant_scoped_project(project_id, *, organization=None, workspace=None):
     """Tenant gate for CH-resolved collector sources: return the PG ``Project`` for
     *project_id* iff accessible to the org/workspace, else ``None``. ``organization``
@@ -1474,8 +1539,8 @@ class _CHTraceSource:
     Exposes the soft id the add path stores (``.id`` / ``.pk`` = trace_id), the
     ``.project_id``, and the resolved ``.root_span`` (:class:`CHSpan`). Mirrors how a
     collector observation_span is duck-typed as a bare CHSpan. The in-progress guard
-    reads ``.root_span.status`` (terminal = addable) — the trace already resolved
-    from its CH root, so no extra read is needed.
+    reads the status and times of ``.root_span`` (finished = addable) — the trace
+    already resolved from its CH root, so no extra read is needed.
     """
 
     def __init__(self, trace_id, root_span):
@@ -1483,54 +1548,6 @@ class _CHTraceSource:
         self.pk = str(trace_id)
         self.root_span = root_span
         self.project_id = str(getattr(root_span, "project_id", "") or "") or None
-
-
-class _CHSpanIdentity:
-    """Duck-typed collector span carrying only its identity (``.id`` / ``.pk`` /
-    ``.trace_id`` / ``.project_id``), for an identity-only caller whose full
-    span read failed on its trajectory content (see :func:`_ch_span_identity`)."""
-
-    def __init__(self, span_id, *, trace_id, project_id):
-        self.id = str(span_id)
-        self.pk = str(span_id)
-        self.trace_id = trace_id
-        self.project_id = project_id
-
-
-def _ch_span_identity(span_id, *, project_ids):
-    """A CH span's identity, read with no content or trajectory pointer column,
-    so neither the trajectory read state nor the span's stored content can fail
-    it. The project is the one whose copy ``CHSpanReader.get`` returns across
-    *project_ids* (``newest_span_projects``: newest live version wins, same tie
-    break); the trace id is read in that project (a span id reused in two traces
-    of one project keeps one of them, not necessarily ``get``'s). Returns a
-    :class:`_CHSpanIdentity`, or ``None`` when no copy is live in scope or the
-    read fails (logged, as a failed :func:`_resolve_ch_source_object` read)."""
-    from clickhouse_connect.driver.exceptions import ClickHouseError
-    from clickhouse_driver.errors import Error as ClickHouseDriverError
-
-    from tracer.services.clickhouse.v2 import get_reader
-
-    sid = str(span_id)
-    try:
-        with get_reader() as reader:
-            pid = reader.newest_span_projects([sid], project_ids).get(sid)
-            if pid is None:
-                return None
-            scope = reader.scope_by_ids([sid], project_ids=[pid]).get(sid)
-    # Any ClickHouse answer from either driver, or a transport or deadline
-    # failure (TimeoutError is an OSError; a connection closed mid-response is
-    # a bare EOFError): no identity, the same fallback as a failed source read.
-    except (ClickHouseError, ClickHouseDriverError, OSError, EOFError) as exc:
-        logger.warning("ch_source_identity_error", source_id=sid, error=str(exc))
-        return None
-    if scope is None:
-        return None
-    return _CHSpanIdentity(
-        sid,
-        trace_id=getattr(scope, "trace_id", None),
-        project_id=getattr(scope, "project_id", None) or pid,
-    )
 
 
 def _resolve_ch_source_object(
@@ -1549,17 +1566,8 @@ def _resolve_ch_source_object(
 
     A ClickHouse read error is logged and resolves to ``None``, the answer for a
     missing source: the caller falls back (the score locators read Postgres) or
-    reports the source as not found. Two errors are raised instead: a read with
-    no tenant scope (``UnscopedSpanReadError``, a bug) and a trajectory read
-    error (``TrajectoryHydrationUnavailable`` / ``TrajectoryContentUnavailable``:
-    the content cannot be read, which is not a missing source; a view answers
-    503). The one exception is a span read for a *caller* in
-    ``_IDENTITY_ONLY_CALLERS``: it needs no content, so on a trajectory read
-    error the span is read again for its identity alone
-    (:func:`_ch_span_identity`, a :class:`_CHSpanIdentity`, through the same
-    tenant gate) and, when that fails too, resolves to ``None`` like any other
-    CH error. Every other caller gets the hydrated span, or the trajectory read
-    error.
+    reports the source as not found. A read with no tenant scope
+    (``UnscopedSpanReadError``, a bug) is raised instead.
 
     A trace / span id can exist in several projects (replays, re-imports, a shared
     provider account). The read is restricted to the caller's projects — or to
@@ -1586,18 +1594,6 @@ def _resolve_ch_source_object(
                 span = reader.get(str(source_id), project_ids=project_ids)
         except UnscopedSpanReadError:
             raise  # a missing tenant scope is a bug, never a missing span
-        except _TRAJECTORY_READ_ERRORS as exc:
-            if caller not in _IDENTITY_ONLY_CALLERS:
-                raise  # content not readable yet is a 503, never a missing span
-            # Only the span's identity is needed: its content cannot fail it.
-            logger.warning(
-                "ch_source_identity_content_unavailable",
-                source_type=source_type,
-                source_id=str(source_id),
-                caller=caller,
-                error_type=type(exc).__name__,
-            )
-            span = _ch_span_identity(source_id, project_ids=project_ids)
         except Exception as exc:  # narrow: any CH read failure → deny
             logger.warning(
                 "ch_source_resolve_error",
@@ -1793,8 +1789,7 @@ def _queue_item_source_project_ids(
 def _ch_span_for_item(span_id, *, project_ids=None):
     """Best-effort CH point-read for a render path (preview/content). Returns the
     :class:`CHSpan` or ``None`` (genuinely-gone span OR CH error). FAIL OPEN on the
-    render (None → ``deleted`` sentinel) but logs. A trajectory read error is
-    raised, never read as a gone span.
+    render (None → ``deleted`` sentinel) but logs.
 
     ``project_ids`` restricts the read to those projects; the newest copy wins."""
     if not span_id:
@@ -1807,8 +1802,6 @@ def _ch_span_for_item(span_id, *, project_ids=None):
             return reader.get(str(span_id), project_ids=project_ids)
     except UnscopedSpanReadError:
         raise  # a missing tenant scope is a bug, never a missing span
-    except _TRAJECTORY_READ_ERRORS:
-        raise  # content not readable yet is a 503, never a missing span
     except Exception as exc:
         logger.warning("ch_span_render_error", span_id=str(span_id), error=str(exc))
         return None
@@ -1863,8 +1856,6 @@ def _ch_root_span_for_trace(trace_id, *, project_ids=None):
             )
     except UnscopedSpanReadError:
         raise  # a missing tenant scope is a bug, never a missing span
-    except _TRAJECTORY_READ_ERRORS:
-        raise  # content not readable yet is a 503, never a missing trace
     except Exception as exc:
         logger.warning("ch_trace_render_error", trace_id=str(trace_id), error=str(exc))
         return None
@@ -1896,14 +1887,8 @@ def _ch_batch_read_failed(
     """Handle a failed :class:`CollectorSourceCache` batch read from inside its
     ``except`` block: re-raise it on a write path (``raise_on_error``), else log
     ``ch_bulk_resolve_failed`` with the traceback so the caller can FAIL OPEN.
-    A trajectory read error is re-raised as itself for every caller that
-    renders or exports the sources (an empty batch would show each of them as
-    ``deleted``; the API answers it 503); only the add path, which reads them
-    for identity and status alone, keeps the fail-open. Any other failed read
-    on the strict export path raises ``QueueExportSourceUnavailable``."""
-    identity_only = caller in _IDENTITY_ONLY_CALLERS
-    if isinstance(exc, _TRAJECTORY_READ_ERRORS) and not identity_only:
-        raise exc
+    Any failed read on the strict export path raises
+    ``QueueExportSourceUnavailable``."""
     if raise_on_error:
         if caller == "export":
             raise QueueExportSourceUnavailable(source_type) from exc
@@ -2000,7 +1985,12 @@ _CH_TRACE_ID_BATCH = 500
 
 
 def _batch_ch_trace_roots(
-    trace_ids, *, project_id=None, caller="render", raise_on_error=False
+    trace_ids,
+    *,
+    project_id=None,
+    caller="render",
+    raise_on_error=False,
+    deadline=None,
 ):
     """Batch CH read of each trace's root span for a render/availability path:
     ``{str(trace_id): CHSpan}`` over *trace_ids* (chunked, LEAN).
@@ -2017,6 +2007,7 @@ def _batch_ch_trace_roots(
     *project_id* is omitted the ``trace_ids`` are already tenant-scoped by the caller.
     CH error → ``{}`` (FAIL OPEN — the per-item branch then does its own point-read
     or renders the ``deleted`` sentinel), or re-raised with ``raise_on_error``.
+    No chunk starts after ``deadline`` (optional); running out is a read error too.
     Backs :class:`CollectorSourceCache` so a list page over CH traces does one read
     per chunk, not one per item."""
     if not trace_ids:
@@ -2029,6 +2020,8 @@ def _batch_ch_trace_roots(
     try:
         with get_reader() as reader:
             for start in range(0, len(ids), _CH_TRACE_ID_BATCH):
+                if deadline is not None:
+                    deadline.remaining_ms(floor_ms=1)
                 chunk = ids[start : start + _CH_TRACE_ID_BATCH]
                 for span in reader.roots_by_trace_ids(
                     chunk,
@@ -2199,7 +2192,7 @@ class CollectorSourceCache:
 
         ``raise_on_error`` re-raises a CH error from any of these reads (a write
         path); by default the failed kind resolves empty (FAIL OPEN)."""
-        item_list = list(items or [])
+        item_list = single_source_items(items)
         if not item_list:
             return cls()
 
@@ -2373,65 +2366,6 @@ class CollectorSourceCache:
         return self._sessions.get(str(session_id)) if session_id else None
 
 
-def render_source_cache(items):
-    """``(cache, unreadable)`` for a list page: a :class:`CollectorSourceCache`
-    over *items*, and ``{str(item.pk): error}`` for the items whose source
-    content cannot be read right now.
-
-    One batch read serves the page. A trajectory read error (an items_v1
-    span whose items are not visible yet, content that is gone) fails that
-    whole batch, so only then is each item read on its own: an item that
-    still fails is returned with its error and renders as unavailable (see
-    :func:`source_preview_unavailable`), and the rest of the page renders as
-    usual. One such item never fails the whole list."""
-    try:
-        return CollectorSourceCache.for_items(items), {}
-    except _TRAJECTORY_READ_ERRORS:
-        pass
-    spans, sessions, trace_roots = {}, {}, {}
-    unreadable = {}
-    for item in items or []:
-        try:
-            cache = CollectorSourceCache.for_items([item])
-        except _TRAJECTORY_READ_ERRORS as exc:
-            unreadable[str(item.pk)] = exc
-            continue
-        spans.update(cache._spans)
-        sessions.update(cache._sessions)
-        trace_roots.update(cache._trace_roots)
-    logger.warning(
-        "annotation_queue_source_content_unavailable",
-        count=len(unreadable),
-        item_ids=sorted(unreadable),
-    )
-    cache = CollectorSourceCache(
-        spans=spans, sessions=sessions, trace_roots=trace_roots
-    )
-    return cache, unreadable
-
-
-def source_preview_unavailable(item, error):
-    """Grid payload for an item whose source content cannot be read right now
-    (:func:`render_source_cache`): never the ``deleted`` sentinel and never a
-    preview of the content. ``content_pending`` is True when a retry can
-    help (items not visible yet), False when the content is gone."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-    )
-
-    pending = bool(getattr(error, "retryable", False))
-    return {
-        "type": item.source_type,
-        "error": (
-            "Content is not available yet. Refresh in a moment."
-            if pending
-            else "Full content unavailable."
-        ),
-        "content_pending": pending,
-        CONTENT_UNAVAILABLE_KEY: ["input", "output"],
-    }
-
-
 def dataset_row_matches_item_scope(item, row) -> bool:
     """Whether *row*'s dataset belongs to *item*'s organization and workspace."""
     try:
@@ -2489,7 +2423,7 @@ def dataset_cells_by_row(items):
     the UUID-vs-str lookup mismatch)."""
     row_ids = [
         str(item.dataset_row_id)
-        for item in items or []
+        for item in single_source_items(items)
         if getattr(item, "source_type", None) == QueueItemSourceType.DATASET_ROW.value
         and getattr(item, "dataset_row_id", None)
     ]
@@ -2936,28 +2870,6 @@ def _get_source_workspace(obj):
     return None
 
 
-def _content_unavailable_marker(ch_span):
-    """``{"content_unavailable": [...]}`` when a side of the hydrated CH span is
-    only its stored preview, else ``{}`` (inline spans are unchanged)."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-        content_unavailable_sides,
-    )
-
-    sides = content_unavailable_sides(ch_span)
-    return {CONTENT_UNAVAILABLE_KEY: sides} if sides else {}
-
-
-def _is_content_unavailable_payload(payload):
-    """A preview built from a side that is only the stored preview: never
-    persisted as ``QueueItem.source_preview`` (the live read re-checks it)."""
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_UNAVAILABLE_KEY,
-    )
-
-    return bool(isinstance(payload, dict) and payload.get(CONTENT_UNAVAILABLE_KEY))
-
-
 def source_belongs_to_item_organization(item, source):
     """Whether *source* is owned by the queue item's organization."""
     source_org = _get_source_organization(source)
@@ -2975,7 +2887,6 @@ def _trace_preview_payload(root_span):
         # CH has no response_time column; latency is the only signal.
         "latency_ms": root_span.latency_ms,
         "response_time_ms": root_span.latency_ms,
-        **_content_unavailable_marker(root_span),
     }
 
 
@@ -2992,7 +2903,6 @@ def _span_preview_payload(ch_span):
         # CH has no response_time column; latency is the only signal.
         "latency_ms": ch_span.latency_ms,
         "response_time_ms": ch_span.latency_ms,
-        **_content_unavailable_marker(ch_span),
     }
 
 
@@ -3025,14 +2935,9 @@ def preview_payload_for_source(source_type, source_obj):
     try:
         if source_type == QueueItemSourceType.TRACE.value:
             root_span = getattr(source_obj, "root_span", None)
-            payload = (
-                _trace_preview_payload(root_span) if root_span is not None else None
-            )
-            # A preview of content that could not be read is not persisted.
-            return None if _is_content_unavailable_payload(payload) else payload
+            return _trace_preview_payload(root_span) if root_span is not None else None
         if source_type == QueueItemSourceType.OBSERVATION_SPAN.value:
-            payload = _span_preview_payload(source_obj)
-            return None if _is_content_unavailable_payload(payload) else payload
+            return _span_preview_payload(source_obj)
         if source_type == QueueItemSourceType.TRACE_SESSION.value:
             return _session_preview_payload(
                 getattr(source_obj, "id", ""),
@@ -3046,18 +2951,59 @@ def preview_payload_for_source(source_type, source_obj):
     return None
 
 
-def _resolve_pairwise_sources(item, resolver):
+PAIRWISE_MODE = "pairwise"
+PAIRWISE_SOURCE_TYPE = "pairwise"
+PAIRWISE_SIDES = ("source_a", "source_b")
+# The vote on a pair, where a label is expected (agreement, export). No stored
+# label has this id; it is a UUID because label ids are UUIDs in the contract.
+PAIRWISE_CHOICE_LABEL = SimpleNamespace(
+    id=str(uuid.uuid5(uuid.NAMESPACE_URL, "annotation-queue/pairwise-choice")),
+    name="Preferred side",
+    type=PAIRWISE_MODE,
+)
+PAIRWISE_SINGLE_ITEM_ERROR = (
+    "This is a pairwise queue. Add two sources as a pair, not single items."
+)
+PAIRWISE_NO_LABELS_ERROR = "A pairwise queue takes votes on pairs and has no labels."
+PAIRWISE_VOTE_ONLY_ERROR = "This item is a pair. Vote A, B or tie on it."
+
+# What each Postgres source of a pair is loaded with, as the item list and the
+# export load the source of a single item.
+_PAIRWISE_PG_SELECT_RELATED: dict[str, tuple[str, ...]] = {
+    QueueItemSourceType.DATASET_ROW.value: ("dataset",),
+    QueueItemSourceType.PROTOTYPE_RUN.value: (),
+    QueueItemSourceType.CALL_EXECUTION.value: (
+        "test_execution__run_test__organization",
+    ),
+}
+
+
+def is_pairwise_queue(queue) -> bool:
+    return getattr(queue, "mode", None) == PAIRWISE_MODE
+
+
+def pairwise_side_items(item):
+    """The two sources of a pair as unsaved queue items, ``{side: item}``.
+
+    Kept on *item*, so what a page read or decided for a side (its source, its
+    recordings) is found again when that side is shown. ``None`` for a side
+    whose stored reference names no source.
+    """
     from model_hub.models.annotation_queues import QueueItem
 
-    content: dict[str, Any] = {"type": "pairwise"}
-    for side in ("source_a", "source_b"):
+    sides = getattr(item, "_pairwise_side_items", None)
+    if sides is not None:
+        return sides
+    loaded = getattr(getattr(item, "_state", None), "fields_cache", None) or {}
+    sides = {}
+    for side in PAIRWISE_SIDES:
         reference = getattr(item, side) or {}
         source_type = reference.get("source_type")
-        fk = get_fk_field_name(source_type)
-        if not fk or not isinstance(source_type, str) or not reference.get("source_id"):
-            content[side] = {"type": source_type, "deleted": True}
+        fk = get_fk_field_name(source_type) if isinstance(source_type, str) else None
+        if not fk or not reference.get("source_id"):
+            sides[side] = None
             continue
-        source_item = QueueItem(
+        side_item = QueueItem(  # type: ignore[misc]  # fk is set: source_type is a text
             queue_id=item.queue_id,
             organization_id=item.organization_id,
             workspace_id=item.workspace_id,
@@ -3065,8 +3011,115 @@ def _resolve_pairwise_sources(item, resolver):
             project_id=reference.get("project_id"),
             **{f"{fk}_id": reference["source_id"]},
         )
-        content[side] = resolver(source_item)
+        for relation in ("queue", "organization", "workspace"):
+            if relation in loaded:
+                side_item._state.fields_cache[relation] = loaded[relation]
+        sides[side] = side_item
+    item._pairwise_side_items = sides
+    return sides
+
+
+def single_source_items(items):
+    """*items* with every pair replaced by the items of its two sides, so a
+    page reads the sources of a pair together with all others."""
+    expanded, sides = [], []
+    for item in items or ():
+        if getattr(item, "source_type", None) != PAIRWISE_SOURCE_TYPE:
+            expanded.append(item)
+            continue
+        pair = [side for side in pairwise_side_items(item).values() if side is not None]
+        expanded.extend(pair)
+        sides.extend(pair)
+    _load_pairwise_pg_sources(sides)
+    return expanded
+
+
+def _load_pairwise_pg_sources(sides):
+    """Load the Postgres sources of pair sides, one query for each kind. A
+    source that is gone reads as ``None``, as an emptied reference does."""
+    wanted: dict[str, list[Any]] = {}
+    for side in sides:
+        if (
+            side.source_type in _PAIRWISE_PG_SELECT_RELATED
+            and get_fk_field_name(side.source_type) not in side._state.fields_cache
+        ):
+            wanted.setdefault(side.source_type, []).append(side)
+    for source_type, group in wanted.items():
+        fk = get_fk_field_name(source_type)
+        model = get_source_model(source_type)
+        rows = model._base_manager.filter(
+            pk__in={getattr(side, f"{fk}_id") for side in group}
+        ).select_related(*_PAIRWISE_PG_SELECT_RELATED[source_type])
+        found = {str(row.pk): row for row in rows}
+        for side in group:
+            side._state.fields_cache[fk] = found.get(str(getattr(side, f"{fk}_id")))
+
+
+def _side_source_cache(side, ch_cache):
+    """The page cache *side* reads from, or ``None`` (a read of its own) where
+    the page holds a copy of its id from another project: a trace or span id is
+    unique in its project only."""
+    if ch_cache is None or not side.project_id:
+        return ch_cache
+    source = ch_cache.trace_root(side.trace_id) or ch_cache.span(
+        side.observation_span_id
+    )
+    if source is not None and str(source.project_id) != str(side.project_id):
+        return None
+    return ch_cache
+
+
+def _resolve_pairwise_sources(item, resolver):
+    """``resolver`` applied to both sides of a pair, each with its reference."""
+    single_source_items([item])
+    content: dict[str, Any] = {"type": PAIRWISE_SOURCE_TYPE}
+    for side, side_item in pairwise_side_items(item).items():
+        reference = getattr(item, side) or {}
+        source_type = reference.get("source_type")
+        resolved = (
+            resolver(side_item)
+            if side_item is not None
+            else {"type": source_type, "deleted": True}
+        )
+        content[side] = {
+            **resolved,
+            "source_type": source_type,
+            "source_id": reference.get("source_id"),
+        }
     return content
+
+
+def listed_pairwise_preview(item, gate, *, ch_cache):
+    """The grid payload of a pair: each side as a list shows a single item of
+    that source, read from the page's cache and served by the page's *gate*."""
+
+    def side_preview(side):
+        cache = _side_source_cache(side, ch_cache)
+        preview = resolve_source_preview(side, ch_cache=cache)
+        if side.source_type not in _RECORDING_GATED_TYPES:
+            return preview
+        return gate.listed_preview(side, preview, ch_cache=cache)
+
+    return _resolve_pairwise_sources(item, side_preview)
+
+
+class PairwiseVoteScore:
+    """A vote on a pair with the fields an export reads from a score."""
+
+    label_id = PAIRWISE_CHOICE_LABEL.id
+    label = PAIRWISE_CHOICE_LABEL
+    score_source = "human"
+    value_history = None
+
+    def __init__(self, vote):
+        self.id = vote.pk
+        self.queue_item_id = vote.queue_item_id
+        self.value = vote.choice
+        self.notes = vote.comment
+        self.annotator_id = vote.annotator_id
+        self.annotator = vote.annotator
+        self.created_at = vote.created_at
+        self.updated_at = vote.updated_at
 
 
 def resolve_source_preview(item, *, ch_cache=None):
@@ -3076,8 +3129,13 @@ def resolve_source_preview(item, *, ch_cache=None):
     ``ch_cache`` (opt-in :class:`CollectorSourceCache`): when supplied, they read
     from the page-batched map instead of a per-item CH point-read. Single-item
     callers pass ``None`` and keep the per-item read."""
-    if item.source_type == "pairwise":
-        return _resolve_pairwise_sources(item, resolve_source_preview)
+    if item.source_type == PAIRWISE_SOURCE_TYPE:
+        return _resolve_pairwise_sources(
+            item,
+            lambda side: resolve_source_preview(
+                side, ch_cache=_side_source_cache(side, ch_cache)
+            ),
+        )
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
@@ -3273,6 +3331,12 @@ class SourceRecordingGate:
         preview through. Any other source type is served as it is."""
         from simulate.utils.recording_visibility import without_urls
 
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            served = dict(preview)
+            for side, side_item in self._sides(item):
+                if side in served:
+                    served[side] = self.preview(side_item, served[side])
+            return served
         if item.source_type in _RECORDING_GATED_TYPES:
             # Kept only where no serve of it withheld it.
             if item.id in self._kept_items and item.id not in self._withheld_items:
@@ -3282,12 +3346,24 @@ class SourceRecordingGate:
         served = without_urls(preview)
         return served if isinstance(served, dict) else {}
 
+    @staticmethod
+    def _sides(item):
+        """``(side, its item)`` for the sides of a pair that name a source."""
+        return [
+            (side, side_item)
+            for side, side_item in pairwise_side_items(item).items()
+            if side_item is not None
+        ]
+
     def _served_as_it_is(self, item):
         """Whether the text an export serves beside ``item``'s content is
         served as it is: for any source type but a span, a trace or a call,
         and for those only where :meth:`serve` (or :meth:`serve_call`)
         decided to serve its content as it is. An item that was also served
-        withheld is not kept."""
+        withheld is not kept. The text beside a pair quotes both its sides, so
+        it is served as it is only where both of them are."""
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            return all(self._served_as_it_is(side) for _, side in self._sides(item))
         if item.source_type not in _RECORDING_GATED_TYPES:
             return True
         return item.id in self._kept_items and item.id not in self._withheld_items
@@ -3308,7 +3384,12 @@ class SourceRecordingGate:
 
         if self._served_as_it_is(item):
             return values
-        urls = self._content_urls.get(item.id, frozenset()) | recording_urls_in(values)
+        read = [item]
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            read = [side for _, side in self._sides(item)]
+        urls = recording_urls_in(values).union(
+            *(self._content_urls.get(source.id, ()) for source in read)
+        )
         return _without_quoted_recordings(without_urls(values), frozenset(urls))
 
     def evals(self, item, values):
@@ -3459,7 +3540,7 @@ class SourceRecordingGate:
             trace_evidence_key,
         )
 
-        items = list(items or ())
+        items = single_source_items(items)
         self._prime_calls(items)
         wanted: dict = {}
         row_keys: set = set()
@@ -3919,8 +4000,19 @@ def resolve_source_content(
     shared by its items; without one the item gets a gate of its own. Raises
     :class:`SourceRecordingsUnavailable` where the gate reaches no verdict and
     was not built to withhold."""
-    if item.source_type == "pairwise":
-        return _resolve_pairwise_sources(item, resolve_source_content)
+    if item.source_type == PAIRWISE_SOURCE_TYPE:
+        # One gate for both sides, so the pair's own text (comments, review
+        # notes) is served as its sides are.
+        gate = recording_gate or SourceRecordingGate()
+        return _resolve_pairwise_sources(
+            item,
+            lambda side: resolve_source_content(
+                side,
+                ch_cache=_side_source_cache(side, ch_cache),
+                cell_cache=cell_cache,
+                recording_gate=gate,
+            ),
+        )
     try:
         if item.source_type == QueueItemSourceType.DATASET_ROW.value:
             row = item.dataset_row
@@ -4283,27 +4375,48 @@ def auto_assign_items(queue, items, *, deadline_check=None):
     _assignment_deadline_checkpoint(deadline_check)
 
 
+def _pairwise_agreement_rows(queue):
+    """The votes of a pairwise queue as the answers to one label: A, B or tie."""
+    from model_hub.models.annotation_queues import PairwiseAnnotation
+
+    votes = (
+        PairwiseAnnotation.objects.filter(
+            queue_item__queue=queue, queue_item__deleted=False, deleted=False
+        )
+        .order_by("queue_item_id", "annotator_id", "id")
+        .values_list("queue_item_id", "annotator_id", "choice")
+    )
+    label = PAIRWISE_CHOICE_LABEL
+    return [
+        (item_id, label.id, label.name, label.type, annotator_id, choice)
+        for item_id, annotator_id, choice in votes
+    ]
+
+
 def calculate_agreement(queue):
     """Calculate inter-annotator agreement metrics for a queue."""
     from collections import defaultdict
 
     from model_hub.models.score import Score
 
-    annotations = (
-        Score.objects.filter(queue_item__queue=queue, deleted=False)
-        .select_related("label")
-        # A stable row order keeps disagreement_items (and its first-20 cut)
-        # the same between reads; without it Postgres may reorder the rows.
-        .order_by("queue_item_id", "label_id", "annotator_id", "id")
-        .values_list(
-            "queue_item_id",
-            "label_id",
-            "label__name",
-            "label__type",
-            "annotator_id",
-            "value",
+    if is_pairwise_queue(queue):
+        annotations = _pairwise_agreement_rows(queue)
+    else:
+        annotations = (
+            Score.objects.filter(queue_item__queue=queue, deleted=False)
+            .select_related("label")
+            # A stable row order keeps disagreement_items (and its first-20 cut)
+            # the same between reads; without it Postgres may reorder the rows.
+            .order_by("queue_item_id", "label_id", "annotator_id", "id")
+            .values_list(
+                "queue_item_id",
+                "label_id",
+                "label__name",
+                "label__type",
+                "annotator_id",
+                "value",
+            )
         )
-    )
 
     # Group by (item, label) → list of (annotator, value)
     item_label_map = defaultdict(list)
@@ -4336,6 +4449,7 @@ def calculate_agreement(queue):
             "numeric",
             "star",
             "thumbs_up_down",
+            PAIRWISE_CHOICE_LABEL.type,
         }
         kappa = (
             _cohens_kappa(item_label_map, label_id)
@@ -4440,6 +4554,8 @@ def _annotator_pair_agreement(item_label_map):
     from collections import defaultdict
     from itertools import combinations
 
+    from accounts.models.user import User
+
     pair_data = defaultdict(lambda: {"agree": 0, "total": 0})
 
     for (_qi_id, _lid), entries in item_label_map.items():
@@ -4451,6 +4567,15 @@ def _annotator_pair_agreement(item_label_map):
             if _normalize_value(v1) == _normalize_value(v2):
                 pair_data[key]["agree"] += 1
 
+    # "None" stands for a score that has no person.
+    people = {person for pair in pair_data for person in pair} - {"None"}
+    names = {
+        str(pk): name or email
+        for pk, name, email in User.objects.filter(id__in=people).values_list(
+            "id", "name", "email"
+        )
+    }
+
     result = []
     for (a1, a2), data in pair_data.items():
         pct = data["agree"] / data["total"] if data["total"] > 0 else 0
@@ -4458,6 +4583,8 @@ def _annotator_pair_agreement(item_label_map):
             {
                 "annotator_1_id": a1,
                 "annotator_2_id": a2,
+                "annotator_1_name": names.get(a1),
+                "annotator_2_name": names.get(a2),
                 "agreement_pct": round(pct, 3),
                 "total_comparisons": data["total"],
             }
@@ -4839,10 +4966,10 @@ RULE_TRIGGER_INTERVALS = {
 # auto-assign + finalize work bounded enough to fit inside an HTTP timeout.
 RULE_RUN_SYNC_THRESHOLD = 500
 
-# Automation writes are intentionally bounded.  The ClickHouse bulk selector
-# can prove an exact prefix plus one sentinel up to this size; if the sentinel
-# exists we fail before creating any QueueItem so a run is never a silent
-# partial selection.
+# Automation writes are intentionally bounded. The limit counts the items one
+# run adds: matches that are already in the queue or outside the rule's sample
+# do not use it up. A run with more new items adds this many and reports
+# ``truncated``; the next run continues with the rest.
 AUTOMATION_RULE_MATCH_LIMIT = 10_000
 AUTOMATION_RULE_MATCH_LIMIT_ERROR = (
     "Automation rules support at most 10,000 matching items per run. "
@@ -4872,7 +4999,9 @@ def is_automation_rule_due(rule, now=None):
     from django.utils import timezone as tz
 
     now = now or tz.now()
-    return now - rule.last_triggered_at >= interval
+    # last_triggered_at is written when a run ends and the check comes once an
+    # hour, so a full interval is never over at the next check.
+    return now - rule.last_triggered_at >= interval - timedelta(minutes=30)
 
 
 def _organization_default_workspace(organization_id, *, using=None):
@@ -5118,17 +5247,23 @@ def automation_rule_entitlement_check(rule, *, cache=None):
     return check
 
 
-def _update_rule_stats(rule, added=0):
-    """Atomically bump trigger_count, routed_count + last_triggered_at on the rule."""
+def _update_rule_stats(rule, added=0, *, keep_watermark=False):
+    """Atomically bump trigger_count, routed_count + last_triggered_at on the rule.
+
+    ``keep_watermark`` leaves ``last_triggered_at`` as it is, so the rule stays
+    due and its next run reads the same window again.
+    """
     from django.db.models import F
     from django.utils import timezone as tz
 
     AutomationRule = type(rule)
-    AutomationRule.no_workspace_objects.filter(pk=rule.pk).update(
-        last_triggered_at=tz.now(),
-        trigger_count=F("trigger_count") + 1,
-        routed_count=F("routed_count") + added,
-    )
+    changes = {
+        "trigger_count": F("trigger_count") + 1,
+        "routed_count": F("routed_count") + added,
+    }
+    if not keep_watermark:
+        changes["last_triggered_at"] = tz.now()
+    AutomationRule.no_workspace_objects.filter(pk=rule.pk).update(**changes)
     rule.refresh_from_db(fields=["last_triggered_at", "trigger_count", "routed_count"])
 
 
@@ -5208,7 +5343,9 @@ def _finalize_automation_items(rule, created_items):
         auto_assign_items(queue, created_items)
         # Persist the assigned_to ids the helper just stamped on the
         # in-memory objects.
-        QueueItem.objects.bulk_update(created_items, ["assigned_to"])
+        QueueItem.objects.bulk_update(
+            created_items, ["assigned_to"], batch_size=_DEADLINE_BULK_BATCH_SIZE
+        )
     elif queue.auto_assign:
         member_ids = list(
             active_queue_annotators(queue)
@@ -5459,8 +5596,10 @@ def _filter_dataset_cells(cells, filter_type, filter_op, filter_value, column_ty
     return cells.none()
 
 
-def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
+def _dataset_rule_rows(rule, filters, dataset_id):
+    """The rows of a dataset that match a rule's filters, unordered."""
     from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.services.dataset_row_state import shown_rows
 
     queue = getattr(rule, "queue", None)
     workspace_id = getattr(queue, "workspace_id", None)
@@ -5480,7 +5619,7 @@ def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
             organization=rule.organization,
             deleted=False,
         )
-    rows = Row.objects.filter(dataset=dataset, deleted=False)
+    rows = shown_rows(Row.objects.filter(dataset=dataset, deleted=False))
     columns = {
         str(col.id): col
         for col in Column.objects.filter(dataset=dataset, deleted=False)
@@ -5527,16 +5666,120 @@ def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
         )
         rows = rows.filter(id__in=matching_cells.values_list("row_id", flat=True))
 
-    rows = rows.order_by("order", "id")
+    return rows
+
+
+def _resolve_dataset_rule_ids(rule, filters, dataset_id, cap):
+    rows = _dataset_rule_rows(rule, filters, dataset_id).order_by("order", "id")
     # Fetch one bounded sentinel row instead of counting the full filtered
     # queryset.  At or below the cap this is the exact total; above it the
-    # cap+1 value is sufficient for the caller's all-or-nothing overflow
-    # guard, without an unbounded COUNT(*) on a large dataset.
+    # cap+1 value is sufficient for the preview's ``truncated`` flag, without
+    # an unbounded COUNT(*) on a large dataset.
     candidate_ids = list(rows.values_list("id", flat=True)[: cap + 1])
     truncated = len(candidate_ids) > cap
     ids = candidate_ids[:cap]
     total_matching = len(ids) + (1 if truncated else 0)
     return total_matching, ids
+
+
+def _iter_keyset_pages(qs, sort_field, *extra, page_size, descending=False):
+    """Yield pages of ``(sort value, pk, *extra)`` rows under one read deadline."""
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+
+    deadline = ReadDeadline.start(
+        getattr(settings, "BULK_SELECTION_DEADLINE_MS", 30_000)
+    )
+    sign, after = ("-", "lt") if descending else ("", "gt")
+    qs = qs.order_by(f"{sign}{sort_field}", f"{sign}pk")
+    boundary = Q()
+    while True:
+        deadline.remaining_ms(floor_ms=1)
+        page = list(
+            qs.filter(boundary).values_list(sort_field, "pk", *extra)[:page_size]
+        )
+        if page:
+            yield page
+        if len(page) < page_size:
+            return
+        value, pk = page[-1][:2]
+        boundary = Q(**{f"{sort_field}__{after}": value}) | Q(
+            **{sort_field: value, f"pk__{after}": pk}
+        )
+
+
+def _queue_run_result(rule, batch, *, added, lost=0):
+    """One run's counts; ``lost`` items were added by someone else meanwhile."""
+    from model_hub.services.automation_destinations import rule_sampling_rate
+
+    result = {
+        "matched": batch.matched,
+        "added": added,
+        "duplicates": batch.duplicates + lost,
+    }
+    if rule_sampling_rate(rule) < 100:
+        result["sampled"] = batch.sampled
+    if batch.truncated:
+        result["truncated"] = True
+    return result
+
+
+def _preview_queue_run(rule, source_ids, total_matching):
+    """Dry-run counts, with the size of the sample when the rule takes one."""
+    from model_hub.services.automation_destinations import (
+        rule_sampling_rate,
+        sample_rule_ids,
+    )
+
+    result = _add_source_ids_to_queue(rule, source_ids, total_matching, dry_run=True)
+    if rule_sampling_rate(rule) < 100:
+        result["sampled"] = len(sample_rule_ids(rule, source_ids))
+    return result
+
+
+def _queued_source_ids(rule, source_ids, project_id):
+    """The ``source_ids`` that already have an item in the rule's queue."""
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
+
+    fk_field = get_fk_field_name(rule.source_type)
+    # Collector IDs are unique only within a project: dedup on (project, id)
+    # so another project's copy is neither a duplicate nor counted as created
+    # here.
+    identity = {f"{fk_field}_id__in": source_ids}
+    if fk_field in PROJECT_SCOPED_QUEUE_FKS:
+        identity["project_id"] = project_id
+    keep_added_items(rule.queue, **identity)
+    return {
+        str(source_id)
+        for source_id in QueueItem.objects.filter(
+            queue=rule.queue,
+            deleted=False,
+            **identity,
+        ).values_list(f"{fk_field}_id", flat=True)
+    }
+
+
+def _select_queue_batch(rule, pages, *, cap, project_id=None):
+    """At most ``cap`` sampled matches that are not in the rule's queue yet."""
+    from model_hub.services.automation_destinations import (
+        sample_rule_ids,
+        select_rule_batch,
+    )
+
+    def route_page(ids):
+        sampled = sample_rule_ids(rule, ids)
+        queued = _queued_source_ids(rule, sampled, project_id) if sampled else set()
+        return len(ids), sampled, [sid for sid in sampled if sid not in queued]
+
+    return select_rule_batch(rule, pages, route_page, cap=cap)
+
+
+def _add_batch_to_queue(rule, batch, project_id=None):
+    result = _add_source_ids_to_queue(
+        rule, batch.ids, len(batch.ids), project_id=project_id
+    )
+    return _queue_run_result(
+        rule, batch, added=result["added"], lost=result["duplicates"]
+    )
 
 
 def _add_source_ids_to_queue(
@@ -5556,9 +5799,8 @@ def _add_source_ids_to_queue(
             result["truncated"] = True
         return result
 
-    # The resolver returns at most ``cap`` ids plus an exact overflow signal.
-    # Refuse the entire run before any queue read/write when it cannot prove
-    # the full selection fits within the supported ceiling.
+    # A run passes its whole batch, which is already within the limit. Refuse
+    # an incomplete one before any queue read/write.
     if total_matching > len(source_ids):
         return {
             "matched": total_matching,
@@ -5568,24 +5810,10 @@ def _add_source_ids_to_queue(
             "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         }
 
-    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
+    from model_hub.models.annotation_queues import QueueItem
 
     candidate_ids = list(dict.fromkeys(source_ids))
-    # Collector IDs are unique only within a project: dedup on (project, id)
-    # so another project's copy is neither a duplicate nor counted as created
-    # here. Created rows are re-read by generated pk.
-    identity = {f"{fk_field}_id__in": candidate_ids}
-    if fk_field in PROJECT_SCOPED_QUEUE_FKS:
-        identity["project_id"] = project_id
-    keep_added_items(rule.queue, **identity)
-    existing_source_ids = {
-        str(source_id)
-        for source_id in QueueItem.objects.filter(
-            queue=rule.queue,
-            deleted=False,
-            **identity,
-        ).values_list(f"{fk_field}_id", flat=True)
-    }
+    existing_source_ids = _queued_source_ids(rule, candidate_ids, project_id)
 
     max_order = (
         QueueItem.objects.filter(queue=rule.queue, deleted=False)
@@ -5630,14 +5858,11 @@ def _add_source_ids_to_queue(
     duplicates = len(candidate_ids) - added
 
     _update_rule_stats(rule, added=added)
-    result = {
+    return {
         "matched": total_matching,
         "added": added,
         "duplicates": duplicates,
     }
-    if total_matching > len(candidate_ids):
-        result["truncated"] = True
-    return result
 
 
 AUTOMATION_RULE_DATASET_SCOPE_ERROR = (
@@ -5760,9 +5985,20 @@ def _evaluate_filter_mode_rule(
                 "error": AUTOMATION_RULE_DATASET_SCOPE_ERROR,
             }
         try:
-            total_matching, ids = _resolve_dataset_rule_ids(
-                rule, filters, dataset_id, cap
+            if dry_run:
+                total_matching, ids = _resolve_dataset_rule_ids(
+                    rule, filters, dataset_id, cap
+                )
+                return _preview_queue_run(rule, ids, total_matching)
+            pages = (
+                [str(row_id) for _, row_id in page]
+                for page in _iter_keyset_pages(
+                    _dataset_rule_rows(rule, filters, dataset_id),
+                    "order",
+                    page_size=cap,
+                )
             )
+            batch = _select_queue_batch(rule, pages, cap=cap)
         except Exception as exc:
             logger.warning(
                 "automation_rule_dataset_filter_mode_failed",
@@ -5777,7 +6013,7 @@ def _evaluate_filter_mode_rule(
                 "duplicates": 0,
                 "error": _automation_rule_filter_error_message(exc),
             }
-        return _add_source_ids_to_queue(rule, ids, total_matching, dry_run=dry_run)
+        return _add_batch_to_queue(rule, batch)
 
     # Custom queue scope is authoritative for trace/span/session/call_execution
     # too. Default queues are flexible and prefer the rule's selected scope.
@@ -5854,10 +6090,8 @@ def _evaluate_filter_mode_rule(
     resolver_kwargs = {
         "project_id": project_id,
         "filters": filters,
-        "exclude_ids": set(),
         "organization": rule.organization,
         "workspace": queue.workspace,
-        "cap": cap,
         "user": user,
     }
     if source_type in (
@@ -5872,8 +6106,25 @@ def _evaluate_filter_mode_rule(
             scope.get("remove_simulation_calls", False)
         )
 
+    # ``project_id`` here is a real project only for trace/span/session; for
+    # call_execution the same local holds an agent_definition_id (not a
+    # Project), so leave those items' project NULL — they aren't read through
+    # the project-scoped span path anyway.
+    item_project_id = (
+        project_id if source_type != QueueItemSourceType.CALL_EXECUTION.value else None
+    )
+    from model_hub.services.automation_destinations import iter_match_pages
+
     try:
-        result = resolver(**resolver_kwargs)
+        if dry_run:
+            result = resolver(**resolver_kwargs, exclude_ids=set(), cap=cap)
+            return _preview_queue_run(rule, result.ids, result.total_matching)
+        batch = _select_queue_batch(
+            rule,
+            iter_match_pages(resolver, cap=cap, **resolver_kwargs),
+            cap=cap,
+            project_id=item_project_id,
+        )
     except Exception as exc:
         logger.warning(
             "automation_rule_filter_mode_failed",
@@ -5889,21 +6140,7 @@ def _evaluate_filter_mode_rule(
             "error": _automation_rule_filter_error_message(exc),
         }
 
-    return _add_source_ids_to_queue(
-        rule,
-        result.ids,
-        result.total_matching,
-        dry_run=dry_run,
-        # ``project_id`` here is a real project only for trace/span/session; for
-        # call_execution the same local holds an agent_definition_id (not a
-        # Project), so leave those items' project NULL — they aren't read through
-        # the project-scoped span path anyway.
-        project_id=(
-            project_id
-            if source_type != QueueItemSourceType.CALL_EXECUTION.value
-            else None
-        ),
-    )
+    return _add_batch_to_queue(rule, batch, project_id=item_project_id)
 
 
 def evaluate_rule(
@@ -5913,9 +6150,13 @@ def evaluate_rule(
     cap: int = AUTOMATION_RULE_MATCH_LIMIT,
     *,
     entitlement_cache=None,
+    run_now: bool = False,
 ) -> dict[str, Any]:
     """Evaluate an automation rule and add matching items to the queue or destination.
     Returns dict with 'matched', 'added', 'duplicates' counts.
+
+    ``run_now`` is a run whose answer a page is waiting for: a webhook or tag
+    rule stops sooner and leaves the rest to a later run.
     """
     from django.db import transaction
 
@@ -5960,7 +6201,12 @@ def evaluate_rule(
                 }
             return dict(
                 _evaluate_rule_inner(
-                    current, dry_run, user, cap, entitlement_cache=entitlement_cache
+                    current,
+                    dry_run,
+                    user,
+                    cap,
+                    entitlement_cache=entitlement_cache,
+                    run_now=run_now,
                 )
             )
 
@@ -6045,9 +6291,9 @@ def filter_dataset_rows_to_workspace(qs, workspace):
     return qs.filter(workspace_q, dataset__deleted=False)
 
 
-def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
-    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
-
+def _evaluate_rule_inner(
+    rule, dry_run, user, cap, *, entitlement_cache=None, run_now=False
+):
     if rule.destination == "dataset":
         from model_hub.services.automation_destinations import (
             evaluate_dataset_rule,
@@ -6068,7 +6314,11 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
         return evaluate_dataset_rule(rule, actor, dry_run=dry_run, cap=cap)
 
     if rule.destination in ("webhook", "add_tags"):
-        from model_hub.services.automation_actions import evaluate_action_rule
+        from model_hub.services.automation_actions import (
+            RUN_BUDGET_SECONDS,
+            RUN_NOW_BUDGET_SECONDS,
+            evaluate_action_rule,
+        )
         from model_hub.services.automation_destinations import rule_actor
 
         check = automation_rule_entitlement_check(rule, cache=entitlement_cache)
@@ -6082,7 +6332,22 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
         actor = rule_actor(rule, user)
         if actor is None:
             return _automation_actor_refusal(rule)
-        return evaluate_action_rule(rule, actor, dry_run=dry_run, cap=cap)
+        return evaluate_action_rule(
+            rule,
+            actor,
+            dry_run=dry_run,
+            cap=cap,
+            budget_seconds=RUN_NOW_BUDGET_SECONDS if run_now else RUN_BUDGET_SECONDS,
+        )
+
+    # Only a rule that fills its queue gets here, and it adds single items.
+    if is_pairwise_queue(rule.queue):
+        return {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": PAIRWISE_SINGLE_ITEM_ERROR,
+        }
 
     model = get_source_model(rule.source_type)
     if not model:
@@ -6107,6 +6372,15 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
             "duplicates": 0,
             "error": "Invalid source_type",
         }
+    from model_hub.services.automation_destinations import rule_sampling_rate
+
+    if rule_sampling_rate(rule) <= 0:
+        # Nothing can be routed, so read nothing. The run still counts, as for
+        # the other destinations, or a scheduled rule would stay due.
+        if not dry_run:
+            _update_rule_stats(rule, added=0)
+        return {"matched": 0, "sampled": 0, "added": 0, "duplicates": 0}
+
     qs = model.objects.all()
     qs = qs.filter(tenant, deleted=False)
 
@@ -6138,12 +6412,8 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
     # reservation before async work starts, and treating that reservation as
     # a data watermark would skip the existing backlog.
     frequency = getattr(rule, "trigger_frequency", None)
-    if (
-        rule.last_triggered_at
-        and not dry_run
-        and frequency != AutomationRuleTriggerFrequency.MANUAL.value
-        and hasattr(model, "created_at")
-    ):
+    uses_watermark = frequency != AutomationRuleTriggerFrequency.MANUAL.value
+    if rule.last_triggered_at and not dry_run and uses_watermark:
         overlap = RULE_TRIGGER_INTERVALS.get(frequency or "", timedelta(minutes=5))
         qs = qs.filter(created_at__gte=rule.last_triggered_at - overlap)
 
@@ -6287,117 +6557,134 @@ def _evaluate_rule_inner(rule, dry_run, user, cap, *, entitlement_cache=None):
             ),
         }
 
-    # Capped match check — avoid an unbounded COUNT(*) on 10M+ row span tables.
-    # We only need to know "≥ cap" to set the truncated flag; the exact count
-    # for huge matches is not actionable here and was the primary timeout
-    # source on /preview (held under select_for_update for non-dry runs).
-    capped_candidates = list(qs[: cap + 1])
-    truncated = len(capped_candidates) > cap
-    candidates = capped_candidates[:cap]
-    matched = len(candidates) + (1 if truncated else 0)
+    return _run_condition_rule(
+        rule, qs, cap=cap, dry_run=dry_run, uses_watermark=uses_watermark
+    )
 
-    if dry_run:
-        result = {"matched": matched, "added": 0, "duplicates": 0}
-        if truncated:
-            result["truncated"] = True
-        return result
 
-    if truncated:
-        # Deterministic all-or-nothing semantics: never enqueue only the first
-        # page of a larger selection.  This check precedes every QueueItem
-        # query, bulk_create, rule watermark update, assignment, and email.
-        return {
-            "matched": matched,
-            "added": 0,
-            "duplicates": 0,
-            "truncated": True,
-            "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
+def _run_condition_rule(rule, qs, *, cap, dry_run, uses_watermark):
+    """Add one batch of the new, sampled matches of a ``conditions.rules`` rule."""
+    from model_hub.models.annotation_queues import PROJECT_SCOPED_QUEUE_FKS, QueueItem
+    from model_hub.services.automation_destinations import (
+        sample_rule_ids,
+        select_rule_batch,
+    )
+    from tracer.selectors.eval_tasks.continuous_candidates import (
+        ContinuousCandidateReadError,
+    )
+
+    fk_field = get_fk_field_name(rule.source_type)
+    # Collector IDs are unique only within a project: identity is
+    # (project, id) for them, as in add-items, and (None, id) otherwise.
+    # Duplicates are refused by the (queue, project, id) unique index;
+    # created rows are re-read by generated pk.
+    scoped = fk_field in PROJECT_SCOPED_QUEUE_FKS
+
+    def route_page(page):
+        project_ids = {
+            str(source_pk): project[0] if project else None
+            for _, source_pk, *project in page
         }
-
-    added = 0
-    duplicates = 0
-    max_order = (
-        QueueItem.objects.filter(queue=rule.queue, deleted=False)
-        .order_by("-order")
-        .values_list("order", flat=True)
-        .first()
-    ) or 0
-    if candidates:
-        # Collector IDs are unique only within a project: identity is
-        # (project, id) for them, as in add-items, and (None, id) otherwise.
-        # Duplicates are refused by the (queue, project, id) unique index;
-        # created rows are re-read by generated pk.
-        scoped = fk_field in PROJECT_SCOPED_QUEUE_FKS
-
-        def _identity(project_id, source_pk):
-            project = str(project_id) if scoped and project_id else None
-            return project, str(source_pk)
-
-        matched_sources = {f"{fk_field}_id__in": {obj.pk for obj in candidates}}
-        if scoped:
-            matched_sources["project_id__in"] = {
-                obj.project_id for obj in candidates if obj.project_id
-            }
-        keep_added_items(rule.queue, **matched_sources)
+        sampled = sample_rule_ids(rule, project_ids)
+        if not sampled:
+            return len(page), [], []
+        sources = {f"{fk_field}_id__in": sampled}
+        projects = {project_ids[pk] for pk in sampled if project_ids[pk]}
+        keep_added_items(
+            rule.queue,
+            **sources,
+            **({"project_id__in": projects} if scoped else {}),
+        )
         existing_keys = {
-            _identity(project_id, source_pk)
+            (str(project_id) if scoped and project_id else None, str(source_pk))
             for project_id, source_pk in QueueItem.objects.filter(
-                queue=rule.queue,
-                deleted=False,
-                **{f"{fk_field}_id__in": [obj.pk for obj in candidates]},
+                queue=rule.queue, deleted=False, **sources
             ).values_list("project_id", f"{fk_field}_id")
         }
+        candidates = [(project_ids[pk], pk) for pk in sampled]
+        unrouted = [
+            (project_id, pk)
+            for project_id, pk in candidates
+            if (str(project_id) if project_id else None, pk) not in existing_keys
+        ]
+        return len(page), candidates, unrouted
 
-        items_to_create = []
-        staged_keys = set()
-        for obj in candidates:
-            key = _identity(getattr(obj, "project_id", None), obj.pk)
-            if key in existing_keys or key in staged_keys:
-                duplicates += 1
-                continue
-            staged_keys.add(key)
-            max_order += 1
-            items_to_create.append(
-                QueueItem(
-                    queue=rule.queue,
-                    source_type=rule.source_type,
-                    organization=rule.organization,
-                    workspace=rule.queue.workspace,
-                    project_id=getattr(obj, "project_id", None),
-                    order=max_order,
-                    **{f"{fk_field}_id": obj.pk},
-                )
+    pages = _iter_keyset_pages(
+        qs,
+        "created_at",
+        *(["project_id"] if scoped else []),
+        page_size=cap,
+        descending=True,
+    )
+    try:
+        if dry_run:
+            # Capped match check — avoid an unbounded COUNT(*) on 10M+ row span
+            # tables. We only need to know "≥ cap" to set the truncated flag;
+            # the exact count for huge matches is not actionable here.
+            candidate_ids = list(qs.values_list("pk", flat=True)[: cap + 1])
+            return _preview_queue_run(rule, candidate_ids[:cap], len(candidate_ids))
+        batch = select_rule_batch(rule, pages, route_page, cap=cap)
+    except (ContinuousCandidateReadError, TimeoutError) as exc:
+        logger.warning(
+            "automation_rule_condition_selection_failed",
+            rule_id=str(rule.pk),
+            error_type=type(exc).__name__,
+        )
+        return {
+            "matched": 0,
+            "added": 0,
+            "duplicates": 0,
+            "error": _automation_rule_filter_error_message(exc),
+        }
+
+    created_items = []
+    if batch.ids:
+        max_order = (
+            QueueItem.objects.filter(queue=rule.queue, deleted=False)
+            .order_by("-order")
+            .values_list("order", flat=True)
+            .first()
+        ) or 0
+        items_to_create = [
+            QueueItem(
+                queue=rule.queue,
+                source_type=rule.source_type,
+                organization=rule.organization,
+                workspace=rule.queue.workspace,
+                project_id=project_id,
+                order=order,
+                **{f"{fk_field}_id": source_pk},
             )
-
-        added = 0
-        if items_to_create:
-            # ignore_conflicts so a concurrent evaluator that already wrote
-            # the same (queue, project, id) doesn't fail this run with
-            # IntegrityError. Re-read by generated pk so a lost race never
-            # inflates `added`.
-            QueueItem.objects.bulk_create(items_to_create, ignore_conflicts=True)
-            created_items = list(
-                QueueItem.objects.filter(
-                    queue=rule.queue,
-                    deleted=False,
-                    pk__in=[item.pk for item in items_to_create],
-                )
+            for order, (project_id, source_pk) in enumerate(batch.ids, max_order + 1)
+        ]
+        # ignore_conflicts so a concurrent evaluator that already wrote
+        # the same (queue, project, id) doesn't fail this run with
+        # IntegrityError. Re-read by generated pk so a lost race never
+        # inflates `added`.
+        QueueItem.objects.bulk_create(items_to_create, ignore_conflicts=True)
+        created_items = list(
+            QueueItem.objects.filter(
+                queue=rule.queue,
+                deleted=False,
+                pk__in=[item.pk for item in items_to_create],
             )
-            added = len(created_items)
-            duplicates += len(items_to_create) - added
-            # Wire automation-created items through the same finalize
-            # path manual adds use: auto-assign by load-balancing
-            # across queue annotators, and reactivate the queue if it
-            # was previously marked complete.
-            if created_items:
-                _finalize_automation_items(rule, created_items)
+        )
+        # Wire automation-created items through the same finalize
+        # path manual adds use: auto-assign by load-balancing
+        # across queue annotators, and reactivate the queue if it
+        # was previously marked complete.
+        if created_items:
+            _finalize_automation_items(rule, created_items)
 
-    _update_rule_stats(rule, added=added)
-
-    result = {"matched": matched, "added": added, "duplicates": duplicates}
-    if truncated:
-        result["truncated"] = True
-    return result
+    added = len(created_items)
+    # Moving the watermark past a batch that left matches behind would hide them
+    # from every later run. Hold it while batches still add items.
+    _update_rule_stats(
+        rule,
+        added=added,
+        keep_watermark=uses_watermark and batch.truncated and added > 0,
+    )
+    return _queue_run_result(rule, batch, added=added, lost=len(batch.ids) - added)
 
 
 def _op_to_lookup(django_field, op):
@@ -6561,6 +6848,9 @@ def send_rule_completion_email(
                 "matched": result.get("matched", 0),
                 "added": result.get("added", 0),
                 "duplicates": result.get("duplicates", 0),
+                "failed": result.get("failed", 0),
+                "waiting": result.get("deferred", 0),
+                "more_waiting": bool(result.get("truncated")),
                 "queue_url": queue_url,
                 "triggered_by_name": triggered_by_name,
                 "status": status,

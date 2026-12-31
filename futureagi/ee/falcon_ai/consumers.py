@@ -1234,7 +1234,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if not await self._ensure_workspace():
             return
         message_id = content.get("message_id")
-        feedback = content.get("feedback", "")
+        # A vote taken back arrives as null; the column stores "".
+        feedback = content.get("feedback") or ""
 
         if not message_id:
             await self.send_json(
@@ -1510,21 +1511,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             # Resolve skill from DB if skill_id provided
             skill = None
             if skill_id:
-                from django.db.models import Q
+                from ee.falcon_ai.views_skills import usable_skill
 
-                from ee.falcon_ai.models import Skill
-                from ee.falcon_ai.views_skills import models_workspace_filter
-
-                skills = Skill.no_workspace_objects.filter(
-                    Q(organization=self.organization)
-                    | Q(organization__isnull=True, is_builtin=True),
-                    id=skill_id,
-                    is_active=True,
+                skill = await database_sync_to_async(usable_skill)(
+                    self.organization, self.workspace, skill_id
                 )
-                # Same workspace scope as the skills REST endpoints.
-                if self.workspace:
-                    skills = skills.filter(models_workspace_filter(self.workspace))
-                skill = await database_sync_to_async(skills.first)()
 
             # If files attached or links fetched, enclose external content in a
             # per-turn random nonce block (sent to the LLM, not saved in DB).
@@ -1628,6 +1619,8 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 }
                 if has_outside_context:
                     run_kwargs["initial_outside_content"] = True
+                    # A "yes" or "no" inside a file answers nothing.
+                    run_kwargs["typed_message"] = user_message_content or ""
                 result = await agent.run(**run_kwargs)
             except asyncio.CancelledError:
                 if (
@@ -2643,16 +2636,20 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
             from agentic_eval.core_evals.run_prompt.model_pricing import (
                 platform_model_cost,
+                platform_price_instant,
             )
 
+            # PLATFORM_AI_PRICES_AT may hold our prices: token counts are priced
+            # at that instant, and the gateway's figure, at today's, is scaled.
             cost_result = calculate_total_cost(
                 model_used,
                 {"prompt_tokens": input_tokens, "completion_tokens": output_tokens},
+                at=platform_price_instant(),
             )
             gateway_cost_usd = float(gateway_cost_usd or 0)
             catalog_cost = cost_result.get("total_cost")
             if gateway_cost_usd > 0:
-                actual_cost_usd = gateway_cost_usd
+                actual_cost_usd = platform_model_cost(model_used, gateway_cost_usd)
                 pricing_source = "gateway"
             elif catalog_cost is not None:
                 actual_cost_usd = float(catalog_cost)
@@ -2671,9 +2668,6 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     output_tokens=output_tokens,
                     fallback_cost_usd=actual_cost_usd,
                 )
-            # Gateway and catalogue give today's price; PLATFORM_AI_PRICES_AT may
-            # hold ours.
-            actual_cost_usd = platform_model_cost(model_used, actual_cost_usd)
 
             config = BillingConfig.get()
             credits = config.calculate_ai_credits(actual_cost_usd)

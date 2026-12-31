@@ -222,6 +222,8 @@ type RedisStore struct {
 	cacheMu  sync.RWMutex
 	wsCache  map[string]wsCacheEntry
 
+	onRestCleared atomic.Pointer[func(accountID string)]
+
 	pubSubEnabled bool
 	closeOnce     sync.Once
 	subMu         sync.Mutex
@@ -311,7 +313,6 @@ func (s *RedisStore) userUnverifiedSetKey(ws, u string) string {
 	return s.prefix + "unverified:user:" + ws + ":" + u
 }
 func (s *RedisStore) invalidationChannel() string         { return s.prefix + "events:ws_changed" }
-func (s *RedisStore) refreshLeaderKey() string            { return s.prefix + "refresh_leader" }
 func (s *RedisStore) indexesBackfillMarkerKey() string    { return s.prefix + "schema:ws_indexes_v1" }
 func (s *RedisStore) policiesHashKey() string             { return s.prefix + "policies" }
 func (s *RedisStore) oauthConfigHashKey(ws string) string { return s.prefix + "oauth_cfg:" + ws }
@@ -351,7 +352,7 @@ func (s *RedisStore) runInvalidationSubscriber(ctx context.Context) {
 					break
 				}
 				if msg != nil {
-					s.invalidateWorkspace(strings.TrimSpace(msg.Payload))
+					s.receiveChange(msg.Payload)
 				}
 			}
 		}
@@ -747,8 +748,8 @@ func (s *RedisStore) ListWorkspaces(ctx context.Context) ([]string, error) {
 	return wss, nil
 }
 
-// TryAcquireRefreshLeader atomically elects a single leader replica for a
-// refresh window using Redis SET NX PX.
+// TryAcquireRefreshLeader atomically elects a single leader replica for ttl. The
+// leader renews its lease by asking again before that.
 func (s *RedisStore) TryAcquireRefreshLeader(ctx context.Context, ownerID string, ttl time.Duration) (bool, error) {
 	if strings.TrimSpace(ownerID) == "" {
 		return false, ErrInvalidInput
@@ -761,7 +762,7 @@ func (s *RedisStore) TryAcquireRefreshLeader(ctx context.Context, ownerID string
 		ctx, cancel = s.ctx()
 		defer cancel()
 	}
-	return s.rdb.SetNX(ctx, s.refreshLeaderKey(), ownerID, ttl).Result()
+	return s.AcquireLock(ctx, "refresh_leader", ownerID, ttl)
 }
 
 // List returns all accounts belonging to workspaceID (or all accounts when workspaceID == "").
@@ -1174,6 +1175,16 @@ func (s *RedisStore) PutOAuthClientConfig(workspaceID string, cfg StoredOAuthCli
 		return fmt.Errorf("storing oauth client config in redis: %w", err)
 	}
 	return nil
+}
+
+// DeleteOAuthClientConfig removes a persisted workspace OAuth client config from Redis.
+func (s *RedisStore) DeleteOAuthClientConfig(workspaceID, provider string) error {
+	if workspaceID == "" || provider == "" {
+		return ErrInvalidInput
+	}
+	ctx, cancel := s.ctx()
+	defer cancel()
+	return s.rdb.HDel(ctx, s.oauthConfigHashKey(workspaceID), provider).Err()
 }
 
 // ListOAuthClientConfigs returns all persisted workspace OAuth client configs from Redis.

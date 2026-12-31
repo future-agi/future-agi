@@ -6,12 +6,19 @@ import React, {
   useState,
 } from "react";
 import PropTypes from "prop-types";
+import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
 import { Helmet } from "react-helmet-async";
 
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { EMBED_STATUS, EmbeddedSurface } from "src/sections/omega/embed";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
 import { useConsolePaletteBridge } from "src/sections/common/CommandPalette/consoleBridge";
 import {
   badgeText,
@@ -33,11 +40,20 @@ import {
   consoleFrameAttributes,
   consoleOrigin,
 } from "./console-config";
-import { CONSOLE_LABEL, consoleGateCopy } from "./console-copy";
+import {
+  CONSOLE_LABEL,
+  CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID,
+  SIGN_IN_LABEL,
+  consoleExpiredSignInCopy,
+  consoleGateCopy,
+} from "./console-copy";
+import ConsoleReauthNotice from "./ConsoleReauthNotice";
 import ConsoleViewerPanel from "./ConsoleViewerPanel";
 import { createConsoleTelemetry } from "./console-telemetry";
 import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 import { useConsoleKey } from "./use-console-key";
+import { useConsoleReauth } from "./use-console-reauth";
+import { useConsoleSignInExpired } from "./useConsoleSignInExpired";
 import { useHostNavigateMessages } from "./use-host-navigate";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
 
@@ -82,6 +98,7 @@ export default function ConsoleFrame({
   const frame = useMemo(() => consoleFrameAttributes(src), [src]);
   const containerRef = useRef(null);
   const [status, setStatus] = useState(EMBED_STATUS.connecting);
+  const { expired: signInExpired } = useConsoleSignInExpired({ status });
   const key = useConsoleKey(mintAssertion ? { mintAssertion } : undefined);
   const { setFrameShown } = useConsoleChrome();
   const telemetry = useMemo(() => createConsoleTelemetry(), []);
@@ -95,22 +112,72 @@ export default function ConsoleFrame({
     ADMIN_ROLES.has(currentWorkspaceRole);
 
   const connected = status === EMBED_STATUS.connected;
-  const copy = useMemo(() => {
+  const reloadPage = useCallback(() => {
+    window.location.reload();
+  }, []);
+  const { onStatusChange: keyStatusChange, forgetFailure } = key;
+  const needsReauth = key.mintFailure === MINT_STATE.REAUTH;
+  const [opening, setOpening] = useState(0);
+  const [stepUpOpen, setStepUpOpen] = useState(false);
+  // An open Console asks for its next key in place and keeps what the person
+  // typed. One that never opened is loaded afresh.
+  const onConfirmed = useCallback(() => {
+    forgetFailure();
+    if (!connected) setOpening((n) => n + 1);
+  }, [connected, forgetFailure]);
+  const reauth = useConsoleReauth({
+    needed: needsReauth,
+    open: connected,
+    stepUpOpen,
+    mintAssertion: mintAssertion || fallbackMinter,
+    onConfirmed,
+  });
+  const words = useMemo(() => {
     // The no-answer panel names, for an admin, where this frame looked for
     // the Console.
-    const words = consoleGateCopy(key.mintFailure, { src, admin });
+    const gate = consoleGateCopy(key.mintFailure, { src, admin });
     // Waiting for the Console to confirm its key is still part of opening it,
     // so the pending panel keeps the same words.
-    return { ...words, checking: words.connecting };
+    return { ...gate, checking: gate.connecting };
   }, [key.mintFailure, src, admin]);
+  // Reconnect brings no key back while the person has to act first.
+  let nextStep = null;
+  if (needsReauth)
+    nextStep = { ...reauth.action, secondary: reauth.secondaryAction };
+  else if (key.mintFailure === MINT_STATE.SIGNED_OUT)
+    nextStep = { label: SIGN_IN_LABEL, onClick: reauth.signIn };
+  // An expired sign-in to this site goes first, since only a reload gets past
+  // it: the confirmation's words, strip and prompt wait until it's over.
+  let copy = words;
+  if (signInExpired) {
+    copy = consoleExpiredSignInCopy({ onReload: reloadPage });
+  } else if (nextStep) {
+    copy = {
+      ...words,
+      needsKey: needsReauth ? reauth.copy : words.needsKey,
+      action: (shown) =>
+        shown === EMBED_STATUS.needsKey ? nextStep : undefined,
+    };
+  }
 
-  const { onStatusChange: keyStatusChange } = key;
   const onStatusChange = useCallback(
     (next) => {
       setStatus(next);
       keyStatusChange(next);
     },
     [keyStatusChange],
+  );
+
+  const { report } = telemetry;
+  const onTelemetry = useCallback(
+    (message) => {
+      // The Console's own step-up renews the same sign-in.
+      if (message?.kind === "reauth" && message.state === "done") {
+        forgetFailure();
+      }
+      report(message);
+    },
+    [report, forgetFailure],
   );
 
   const onBadge = useCallback((count) => {
@@ -207,7 +274,35 @@ export default function ConsoleFrame({
       <Helmet defer={false}>
         <title>{title}</title>
       </Helmet>
+      {connected && signInExpired ? (
+        <Alert
+          severity="warning"
+          data-testid="omega-console-sign-in-expired"
+          sx={{ flexShrink: 0, minWidth: 0 }}
+          action={
+            <Button
+              size="small"
+              color="inherit"
+              onClick={reloadPage}
+              data-testid={CONSOLE_SIGN_IN_EXPIRED_RELOAD_TEST_ID}
+              sx={{ whiteSpace: "nowrap" }}
+            >
+              {SIGN_IN_EXPIRED_ACTION}
+            </Button>
+          }
+        >
+          {`${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`}
+        </Alert>
+      ) : null}
+      {needsReauth && connected && !signInExpired ? (
+        <ConsoleReauthNotice
+          text={reauth.copy.notice}
+          action={reauth.action}
+          secondaryAction={reauth.secondaryAction}
+        />
+      ) : null}
       <EmbeddedSurface
+        key={opening}
         src={src}
         expectedOrigin={expectedOrigin || undefined}
         getToken={key.getToken}
@@ -237,11 +332,13 @@ export default function ConsoleFrame({
         // Console, and an in-place reload is a new document to confirm.
         requireDoc
         onStatusChange={onStatusChange}
-        onTelemetry={telemetry.report}
+        onTelemetry={onTelemetry}
         onBadge={onBadge}
+        onStepUpOpenChange={setStepUpOpen}
         allow={frame.allow}
         sandbox={frame.sandbox}
       />
+      {signInExpired ? null : reauth.dialog}
     </Box>
   );
 }

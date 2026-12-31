@@ -13,23 +13,31 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/room"
 )
 
-// eventWeight is what a large event of a stream needs for each byte, as measured: five in
-// the gateway, while it is read, decoded and encoded again, and up to four in the
-// connection to the client.
-const eventWeight = 9
+// What a large event of a stream needs for each byte, as measured. Five are for the gateway,
+// while it is read, decoded and encoded again. Up to four more are for the connection to the
+// client, unless that has a bound (holder.eventWeight): then it takes only a small part of
+// a fixed size.
+const (
+	eventWeight      = 9
+	boundEventWeight = 5
+)
 
-// Events counts the events of one stream while they arrive. One of more than SmallText
-// bytes takes its part of the memory for answers, as a whole answer does (Read). For
-// smaller ones it only looks for their ends.
+// nearlyLarge is how much of an event a stream reads before it waits for memory. With one
+// byte more, a reader of lines doubles its buffer.
+const nearlyLarge = SmallText - 1
+
+// Events counts the events of one stream while they arrive. One of SmallText bytes or more
+// takes its part of the memory for answers, as a whole answer does (Read). For smaller ones
+// it only looks for their ends.
 type Events struct {
 	ends   func(p []byte) (ended, open int)
 	pause  func() (goOn func())
 	holder *holder
-	weight Weight
-	late   bool // the client gets nothing before the work on the last event has ended
-	open   int  // what has arrived of the next event
-	small  bool // a small event has ended, and no large one has begun since
-	holds  bool // a large event has taken memory since the last give-back of Next
+	weight Weight // zero until the first large event of a stream
+	late   bool   // the client gets nothing before the work on the last event has ended
+	open   int    // what has arrived of the next event
+	small  bool   // a small event has ended, and no large one has begun since
+	holds  bool   // a large event has taken memory since the last give-back of Next
 	begun  time.Time
 	waited time.Duration
 
@@ -60,7 +68,7 @@ func newEvents(ctx context.Context, ends func(p []byte) (ended, open int), pause
 	if h.memory == nil {
 		return nil
 	}
-	return &Events{ends: ends, pause: pause, holder: h, weight: Weight{Work: eventWeight, Sent: eventWeight}, begun: time.Now()}
+	return &Events{ends: ends, pause: pause, holder: h, begun: time.Now()}
 }
 
 // NewAnswerEvents is NewEvents for the text of resp when it brings one answer: the last of
@@ -108,10 +116,23 @@ func (e *Events) Next(ctx context.Context) error {
 		e.giveBack()
 		e.mu.Unlock()
 	}
+	if e.open == nearlyLarge && !e.late && !e.holds { // the part of the event before can be enough
+		return e.take(ctx, 2*SmallText, false) // for the buffer that the reader gets now
+	}
 	if e.open > SmallText {
 		return e.take(ctx, int64(e.open), false)
 	}
 	return nil
+}
+
+// UpTo is the part of p that the next read may fill, so that a stream waits (Next) before
+// the buffer of its reader grows for a large event. One that still holds the part of the
+// event before goes on in it.
+func (e *Events) UpTo(p []byte) []byte {
+	if e == nil || e.open >= nearlyLarge {
+		return p
+	}
+	return p[:min(len(p), nearlyLarge-e.open)]
 }
 
 // Arrived counts p, which has just arrived. A large event that ends in it gets the memory
@@ -142,6 +163,9 @@ func (e *Events) take(ctx context.Context, size int64, whole bool) error {
 	if !e.reads {
 		h.begin()
 		e.reads = true
+	}
+	if e.weight.Work == 0 {
+		e.weight = h.eventWeight()
 	}
 	work := min(e.weight.Work*size, h.memory.most)
 	if e.share != nil {

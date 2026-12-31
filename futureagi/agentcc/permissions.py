@@ -5,6 +5,7 @@ from rest_framework import status
 from rest_framework.exceptions import ErrorDetail, PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 
+from accounts.permissions import RefusesSupportSession
 from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
 from agentcc.services.gateway_client import (
     AGENTCC_ADMIN_TOKEN,
@@ -148,6 +149,21 @@ class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
             return permissions
         other = [p for p in permissions if not isinstance(p, IsAuthenticated)]
         return [IsAuthenticated(), GATEWAY_SETTINGS_WRITE_PERMISSION(), *other]
+
+
+class RefusesSupportWritesMixin(_PermissionMixinBase):
+    """A session support started for the user may read here, not write.
+
+    Every request other than a read also needs ``RefusesSupportSession``. API
+    keys and the person's own sign-in keep the access they have. List it first
+    in the view's bases.
+    """
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if getattr(getattr(self, "request", None), "method", "") not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
 
 def _manage_keys_denied(*, operator=False):

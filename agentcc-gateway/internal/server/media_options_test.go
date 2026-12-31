@@ -563,7 +563,7 @@ func TestSpeechRecordsTheInstructionsThatWereSent(t *testing.T) {
 			}
 		}
 	}
-	for option, want := range map[string]int{`"ab"`: 4, `{"a":1}`: 9, `null`: 2, `""`: 2} {
+	for option, want := range map[string]int{`"ab"`: 4, `{"a":1}`: 9, `{ "a" : 1 }`: 9, `null`: 2, `""`: 2} {
 		if got := (&models.SpeechRequest{Input: "hi", Options: models.MediaOptions{"instructions": json.RawMessage(option)}}).Characters(); got != want {
 			t.Errorf("instructions %s: %d characters, want %d", option, got, want)
 		}
@@ -655,8 +655,8 @@ func TestOwnMetadataAloneIsNoOption(t *testing.T) {
 func TestWhatIsLeftOutIsNamed(t *testing.T) {
 	const others = `"Stream":true,"say it":1,"Style":"vivid","seed":null,"x":{"a":1,"b":2,"a":3.50}`
 	for body, tc := range map[string]struct{ path, sent, left string }{
-		`{"model":"whisper-1","prompt":"a ferry",` + others + `}`:                               {"/v1/images/generations", `{"a":3.50,"b":2}`, "Stream,a field with another name"},
-		`{"model":"whisper-1","input":"good day","voice":"alloy","stream":true,` + others + `}`: {"/v1/audio/speech", `{"a":3.50,"b":2}`, "Stream,a field with another name,stream"},
+		`{"model":"whisper-1","prompt":"a ferry",` + others + `}`:                               {"/v1/images/generations", `{"b":2,"a":3.50}`, "Stream,a field with another name"},
+		`{"model":"whisper-1","input":"good day","voice":"alloy","stream":true,` + others + `}`: {"/v1/audio/speech", `{"b":2,"a":3.50}`, "Stream,a field with another name,stream"},
 	} {
 		vendor := &mediaVendor{}
 		srv := mediaAtOwnHost(t, vendor)
@@ -867,5 +867,21 @@ func TestChecksReadTheTextsOfMediaOptions(t *testing.T) {
 	g.do(t, path, instructed)
 	if calls.count() != 1 || strings.Contains(calls.bodies[0], "alice") || !strings.Contains(calls.bodies[0], `"instructions":"write to `) || !strings.Contains(calls.bodies[0], `"input":"good day"`) {
 		t.Errorf("an instruction that a check rewrites went out as %v", calls.bodies)
+	}
+}
+
+// The model that wrote an svg is in the recorded cost of its picture, and the client is told
+// what it used.
+func TestAnSVGCostsWhatItsAuthorUsed(t *testing.T) {
+	const picture = `{"created":7,"output_format":"svg","data":[{"b64_json":"cGlj"}],"usage":{"input_tokens":14,"output_tokens":1056,"total_tokens":1070,"output_tokens_details":{"image_tokens":1056,"text_tokens":0}}`
+	for answers, want := range map[string]string{
+		picture + `}`: "0.031750",
+		picture + `,"svg_usage":{"model":"gpt-5.5","input_tokens":2000,"output_tokens":3000,"reasoning_tokens":1000,"total_tokens":5000}}`: "0.131750",
+	} {
+		srv, seen := mediaServerAtOpenAIFor(t, "byok", &mediaVendor{answers: answers})
+		w := sendMedia(t, srv, "/v1/images/generations", map[string]any{"model": "gpt-image-2", "prompt": "a ferry"})
+		if w.Code != http.StatusOK || seen.cost != want || strings.Contains(w.Body.String(), `"svg_usage"`) != strings.Contains(answers, `"svg_usage"`) {
+			t.Errorf("status %d, cost %q, want %s: %s", w.Code, seen.cost, want, w.Body)
+		}
 	}
 }

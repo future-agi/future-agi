@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fixmyplant
+version: 1.0.0
+name: fixmyplant.io
+description: Identify plants, diagnose problems and get a watering schedule. Free tier; Pro metered9.99 a year..
+vendor:
+  name: fixmyplant.io
+  domains:
+  - fixmyplant.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://fixmyplant.io/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fixmyplant.io/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

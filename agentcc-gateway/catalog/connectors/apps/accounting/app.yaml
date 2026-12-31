@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: accounting
+version: 1.0.0
+name: Nossy
+description: 'Thai accounting: record bills, issue tax invoices and 50 Tawi, read VAT/PP.30, AR, AP, stock.'
+vendor:
+  name: Nossy
+  domains:
+  - nossy.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://nossy.ai/en/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://nossy.ai/en/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

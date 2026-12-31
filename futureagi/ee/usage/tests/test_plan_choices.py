@@ -82,8 +82,8 @@ class TestPlanChoices:
 
 
 class TestBillingMethodChoices:
-    def test_has_seven_values(self):
-        assert len(BillingMethodChoices) == 7
+    def test_has_eight_values(self):
+        assert len(BillingMethodChoices) == 8
 
     def test_default_is_card(self):
         assert BillingMethodChoices.CARD.value == "card"
@@ -95,6 +95,7 @@ class TestBillingMethodChoices:
             "invoice_30",
             "invoice_60",
             "wire",
+            "bank_transfer",
             "mercury_bank_transfer",
             "aws_marketplace",
             "gcp_marketplace",

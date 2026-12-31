@@ -491,24 +491,32 @@ func TestThePeriodicSyncWaitsForBothLists(t *testing.T) {
 // TestAControlPlaneThatDoesNotAnswerForOne sends every organization each time: a
 // load of all is brought forward, and nobody asks it for one again before that.
 func TestAControlPlaneThatDoesNotAnswerForOne(t *testing.T) {
+	const interval = 1200 * time.Millisecond
 	app := newSettingsApp(t)
 	app.predates = true
 	app.orgs = map[string]string{orgID(1): `{}`, orgID(2): `{}`}
 	s, _ := runningGateway(t, app)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		StartPeriodicSync(ctx, 1200*time.Millisecond, app.URL, "", s, nil)
-	}()
-	defer func() { cancel(); <-done }()
-	time.Sleep(110 * time.Millisecond) // a twelfth of the interval after the load
 	loads := app.loads.Load()
 	for n := 3; n <= 5; n++ {
 		s.MeetOrg(orgID(n), time.Now())
 	}
+	// Keep the early-load eligibility deterministic. The initial assertion runs
+	// prior to the periodic loop, so it cannot race with the load it requests.
+	s.settings.mu.Lock()
+	s.settings.loadedFrom = time.Now().Add(-(interval / 12))
+	s.settings.took = 0
+	s.settings.mu.Unlock()
+	if s.SettingsReady(orgID(3)) {
+		t.Fatalf("at first: SettingsReady(%q) = true, want false", orgID(3))
+	}
 	start := time.Now()
-	wantReady(t, s, "at first", map[string]bool{orgID(3): false})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		StartPeriodicSync(ctx, interval, app.URL, "", s, nil)
+	}()
+	defer func() { cancel(); <-done }()
 	eventually(t, "the early load", func() bool {
 		return s.SettingsReady(orgID(3)) && s.SettingsReady(orgID(4)) && s.SettingsReady(orgID(5))
 	})

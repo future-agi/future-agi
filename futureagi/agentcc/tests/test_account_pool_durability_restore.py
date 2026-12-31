@@ -467,3 +467,66 @@ def test_the_migration_empties_only_accounts_that_are_disconnected(organization)
             migration.empty_sign_ins(django_apps, schema_editor)
     assert _stored(organization, "acc-old") == [(True, {})]
     assert _stored(organization, "acc-live")[0][1]["access_token"] == "tok-first"
+
+
+@pytest.mark.django_db
+def test_admin_visits_restore_a_lost_account_once_under_its_saved_id(organization):
+    persist_account_record(
+        organization.id,
+        "acct_saved_1",
+        owner_user_id="owner-7",
+        provider="openai",
+        label="Team Codex",
+        scope="workspace_pool",
+        credentials={"access_token": "tok-saved", "refresh_token": "ref-saved"},
+        user_models=["my-model"],
+        paused=True,
+        oauth_provider="openai-codex",
+    )
+    on_gateway = {}
+    calls = []
+
+    class Gateway:
+        def account_pools_request(self, method, path, *, headers, json_body, **_kwargs):
+            calls.append((method, path, headers["X-Account-Pool-User-Id"]))
+            # As the gateway: only its restore route keeps an ID it is given.
+            restored = path == "/-/account-pools/restore"
+            account_id = json_body["id"] if restored else f"acct_new_{len(calls)}"
+            on_gateway[account_id] = json_body
+            return 200, {"id": account_id}
+
+    headers = {"X-Account-Pool-User-Id": "admin-1", "X-Account-Pool-Role": "admin"}
+    for _visit in range(2):
+        persistence.rehydrate_org_accounts_to_gateway(
+            Gateway(), organization.id, headers, existing_ids=set(on_gateway)
+        )
+
+    assert calls == [("POST", "/-/account-pools/restore", "admin-1")]
+    sent = on_gateway["acct_saved_1"]
+    assert (sent["owner_user_id"], sent["paused"]) == ("owner-7", True)
+    assert sent["user_models"] == ["my-model"]
+    assert sent["credentials"] == {
+        "access_token": "tok-saved",
+        "refresh_token": "ref-saved",
+    }
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("gateway_status", [403, 405, 503])
+def test_an_account_the_gateway_does_not_restore_is_not_counted(
+    organization, gateway_status
+):
+    persist_account_record(
+        organization.id,
+        "acct_saved_1",
+        provider="xai",
+        scope="workspace_pool",
+        credentials={"access_token": "tok-saved"},
+    )
+    client = SimpleNamespace(
+        account_pools_request=lambda *_args, **_kwargs: (gateway_status, {})
+    )
+
+    assert (
+        persistence.rehydrate_org_accounts_to_gateway(client, organization.id, {}) == 0
+    )

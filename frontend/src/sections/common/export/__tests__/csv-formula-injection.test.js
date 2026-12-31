@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { toCsv } from "../writers";
+import { sanitizeCsvFormula, toCsv } from "../writers";
 
 describe("CSV formula injection neutralization (OME-1854)", () => {
   it("neutralizes OWASP spreadsheet formula triggers (=, +, -, @, tab, CR, leading whitespace)", () => {
@@ -50,30 +50,46 @@ describe("CSV formula injection neutralization (OME-1854)", () => {
     expect(dataLine).toContain(",normal text");
   });
 
-  const written = (text) =>
-    toCsv([{ v: text }], ["v"]).slice("v\r\n".length, -"\r\n".length);
-
-  it.each(["-0.5", "+4915123456", "-3", "-.5", "-1e-3", "-5%", "+2.", "-"])(
-    "keeps %s, a number or a lone sign that a cell holds as text",
-    (text) => {
-      expect(written(text)).toBe(text);
-    },
-  );
-
-  it("keeps a number with thousands separators or a line break after it", () => {
-    expect(written("-1,234.50")).toBe('"-1,234.50"');
-    expect(written("-0.5\n")).toBe('"-0.5\n"');
+  it.each([
+    "-5",
+    "-1,234.50",
+    "+4915",
+    "-5%",
+    "-",
+    "+14155550100",
+    "+1 (415) 555-0100",
+    "@cf/meta/llama-3.1-8b",
+    "- Paris",
+    "- too long\n- too vague",
+  ])("leaves a number and plain text alone: %j", (text) => {
+    expect(sanitizeCsvFormula(text)).toBe(text);
   });
 
   it.each([
-    "- first point",
-    "-1+cmd|calc",
-    "+1 555 0100",
-    "-A1",
-    "--5",
-    "=5",
-    "@handle",
-  ])("still marks %s, which starts a formula", (text) => {
-    expect(written(text)).toBe(`'${text}`);
+    "=1+1",
+    "+1+1",
+    "-2+3",
+    "@SUM(1)",
+    "-cmd",
+    "- x|' /C calc'!A0",
+    '- HYPERLINK("https://example.com")',
+    "- 1=1",
+    "\t-5",
+    "\r-5",
+    "-٥",
+    "-5\n=1+1",
+  ])("still escapes what may be a formula: %j", (text) => {
+    expect(sanitizeCsvFormula(text)).toBe(`'${text}`);
+  });
+
+  it("writes headers and values as they are when told to", () => {
+    const rows = [{ a: "=1+1", b: "- a (b)", c: 'x, "y"' }];
+    const cols = [{ key: "a", label: "=A" }, "b", "c"];
+    expect(toCsv(rows, cols, { escapeFormulas: false })).toBe(
+      '=A,b,c\r\n=1+1,- a (b),"x, ""y"""\r\n',
+    );
+    expect(toCsv(rows, cols)).toBe(
+      '\'=A,b,c\r\n\'=1+1,\'- a (b),"x, ""y"""\r\n',
+    );
   });
 });

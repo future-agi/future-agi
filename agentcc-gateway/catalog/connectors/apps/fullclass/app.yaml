@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: fullclass
+version: 1.0.0
+name: FullClass
+description: 'Read-only studio reports from FullClass: upcoming classes, fill rates, bookings and revenue.'
+vendor:
+  name: FullClass
+  domains:
+  - fullclass.io
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://fullclass.io/features/ai-assistants.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://fullclass.io/features/ai-assistants.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

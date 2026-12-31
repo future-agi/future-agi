@@ -255,7 +255,7 @@ export default defineConfig({
         "img-src 'self' data: blob: http: https:",
         "font-src 'self' data: https://fonts.gstatic.com https://cdn.jsdelivr.net",
         "media-src 'self' data: blob: http: https:",
-        "connect-src 'self' http: https: ws: wss:",
+        "connect-src 'self' data: blob: http: https: ws: wss:",
         "worker-src 'self' blob:",
         "frame-src 'self' http://127.0.0.1:* http://localhost:* https://www.loom.com https://www.youtube.com https://app.arcade.software https://demo.arcade.software https://meetings.hubspot.com https://www.google.com https://www.recaptcha.net https://challenges.cloudflare.com https://js.stripe.com",
       ].join("; "),

@@ -2,8 +2,15 @@ import React from "react";
 import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import Chip from "@mui/material/Chip";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+
+import {
+  formatAbsoluteReset,
+  formatResetCountdown,
+} from "../utils/resetWindow";
+import { useLiveText } from "../utils/useLiveText";
 
 const STRATEGY_LABELS = {
   cache_sticky_balanced: "Cache-sticky balanced",
@@ -47,6 +54,10 @@ Fact.propTypes = {
 
 /** The outcome of one testConnectedModel run: reply plus routing evidence. */
 export default function ConnectedAccountTestResult({ result }) {
+  const resetCountdown = useLiveText(
+    () => formatResetCountdown(result?.resetsAt),
+    Boolean(result?.resetsAt),
+  );
   if (!result) return null;
   const routed = result.routedAccount;
   const routedText = routed
@@ -54,6 +65,10 @@ export default function ConnectedAccountTestResult({ result }) {
     : "—";
 
   if (result.status !== "ok") {
+    const countdown =
+      resetCountdown ||
+      (result.retryAfterSec > 0 ? `Retry in ${result.retryAfterSec}s` : null);
+    const resetTime = formatAbsoluteReset(result.resetsAt);
     return (
       <Stack spacing={1} data-testid="connected-test-error">
         <Alert
@@ -65,6 +80,27 @@ export default function ConnectedAccountTestResult({ result }) {
         >
           {result.error}
         </Alert>
+        {(result.errorType || countdown) && (
+          <Stack direction="row" alignItems="center" spacing={1}>
+            {result.errorType && (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={result.errorType}
+                data-testid="connected-test-error-type"
+              />
+            )}
+            {countdown && (
+              <Typography
+                typography="s3"
+                color="text.secondary"
+                data-testid="connected-test-reset"
+              >
+                {resetTime ? `${countdown} (${resetTime})` : countdown}
+              </Typography>
+            )}
+          </Stack>
+        )}
         {routed && (
           <Typography typography="s3" color="text.secondary">
             Tried account: {routedText}

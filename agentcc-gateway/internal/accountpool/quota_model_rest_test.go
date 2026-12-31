@@ -133,24 +133,38 @@ func TestHoldCountsTheAskedModelsRest(t *testing.T) {
 func TestAccountModelKey(t *testing.T) {
 	acct := &Account{Provider: "xai", Models: []string{"Grok-4.5", "xai/grok-4.6", "vendor/m", "*"}}
 	for asked, want := range map[string]string{
-		"grok-4.5":       "grok-4.5",
-		"GROK-4.5":       "grok-4.5",
-		"xai/grok-4.5":   "grok-4.5",
-		"xai/grok-4.6":   "grok-4.6",
-		"vendor/m":       "vendor/m",
-		"xai/vendor/m":   "vendor/m",
-		"grok-4.5:other": "",
-		"unknown":        "",
-		"*":              "",
-		"":               "",
+		"grok-4.5":            "grok-4.5",
+		"GROK-4.5":            "grok-4.5",
+		"xai/grok-4.5":        "grok-4.5",
+		"x-ai/grok-4.5":       "grok-4.5",
+		"xai/grok-4.6":        "grok-4.6",
+		"vendor/m":            "vendor/m",
+		"xai/vendor/m":        "vendor/m",
+		"openrouter/grok-4.5": "",
+		"vercel/grok-4.5":     "",
+		"grok-4.5:other":      "",
+		"unknown":             "",
+		"*":                   "",
+		"":                    "",
 	} {
 		if got := accountModelKey(acct, asked); got != want {
 			t.Errorf("key of %q = %q, want %q", asked, got, want)
 		}
 	}
 	for i := range 1000 {
-		if got := accountModelKey(acct, fmt.Sprintf("made-up-%d/grok-4.5", i)); got != "grok-4.5" {
+		if got := accountModelKey(acct, fmt.Sprintf("made-up-%d/grok-4.5", i)); got != "" {
 			t.Fatalf("a made-up prefix gives the key %q", got)
+		}
+	}
+	// An entry listed with its provider's prefix is found without it too.
+	router := &Account{Provider: "openrouter", Models: []string{"openrouter/auto", "anthropic/claude-sonnet-5.5"}}
+	for asked, want := range map[string]string{
+		"openrouter/auto": "auto", "auto": "auto", "OpenRouter/Auto": "auto",
+		"openrouter/anthropic/claude-sonnet-5.5": "anthropic/claude-sonnet-5.5",
+		"claude-sonnet-5.5":                      "", "xai/auto": "",
+	} {
+		if got := accountModelKey(router, asked); got != want {
+			t.Errorf("key of %q on OpenRouter = %q, want %q", asked, got, want)
 		}
 	}
 	// An exact entry wins over one that only matches without the prefix.

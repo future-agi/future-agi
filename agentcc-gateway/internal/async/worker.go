@@ -18,6 +18,10 @@ import (
 // DefaultResultTTL is the default time-to-live for completed job results.
 const DefaultResultTTL = 3600 * time.Second
 
+// MaxResultTTL is the longest time-to-live a request may ask for its job's
+// result: one year.
+const MaxResultTTL = 365 * 24 * time.Hour
+
 // DefaultMaxWorkers is the default number of concurrent async workers.
 const DefaultMaxWorkers = 10
 
@@ -105,6 +109,12 @@ func RoutingOptionsFromContext(ctx context.Context) *models.RoutingOptions {
 	}
 	routing, _ := ctx.Value(routingOptionsContextKey{}).(*models.RoutingOptions)
 	return cloneRoutingOptions(routing)
+}
+
+// withCallerOptions attaches to ctx what job keeps of its caller's request for
+// the provider call, the same for a job of either store.
+func withCallerOptions(ctx context.Context, job *Job) context.Context {
+	return WithRoutingOptions(WithCallerMetadataKeys(ctx, job.CallerMetadataKeys), job.Routing)
 }
 
 // Worker processes async jobs from a queue. It runs each job with the
@@ -475,7 +485,7 @@ func (w *Worker) processSharedJob(jobID string) {
 	if w.providerFn == nil {
 		callErr = models.ErrInternal("async worker has no provider executor")
 	} else {
-		resp, respMeta, callErr = w.providerFn(ctx, snap.Request, snap.Metadata)
+		resp, respMeta, callErr = w.providerFn(withCallerOptions(ctx, snap), snap.Request, snap.Metadata)
 	}
 
 	close(hbDone)
@@ -550,9 +560,7 @@ func (w *Worker) processJob(jobID string) {
 	if exec == nil {
 		err = models.ErrInternal("async job has no executor")
 	} else {
-		providerCtx := WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys)
-		providerCtx = WithRoutingOptions(providerCtx, snap.Routing)
-		result, err = exec(providerCtx)
+		result, err = exec(withCallerOptions(ctx, snap))
 	}
 	if err == nil && (result == nil || result.Response == nil) {
 		err = models.ErrInternal("no response from provider")

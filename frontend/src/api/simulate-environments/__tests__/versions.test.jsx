@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import PropTypes from "prop-types";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import * as epoch from "src/hooks/useEpochSocket";
 
 vi.mock("src/utils/axios", () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
@@ -75,6 +76,8 @@ const {
 const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
+const { myEnvironmentsListKey } = await import("../environments");
+const { agentKeys } = await import("src/api/agents/agentKeys");
 const { harnessScenariosListKey, useHarnessScenarios } = await import(
   "../scenariosHooks"
 );
@@ -697,6 +700,11 @@ describe("useMoveDefault", () => {
     harnessJobQuery("env-1").queryKey,
     harnessScenariosListKey("env-1"),
     sourceSummaryKey("env-1"),
+    myEnvironmentsListKey(),
+    agentKeys.allEnvironments,
+    agentKeys.details,
+    agentKeys.allVersionLists,
+    agentKeys.allVersionReads,
   ];
   const invalidated = (spy) => spy.mock.calls.map(([filters]) => filters);
 
@@ -1142,9 +1150,15 @@ describe("agent version checks", () => {
       // The landed check may have moved the default agent, whose bundle the
       // lock preview plans with.
       { queryKey: lockPreviewKey("env-1") },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
     rerender({ versions: passed });
-    expect(spy).toHaveBeenCalledTimes(4);
+    expect(spy).toHaveBeenCalledTimes(10);
   });
 
   const moving = (overrides) =>
@@ -1254,6 +1268,11 @@ describe("agent version actions", () => {
       // A prefix, so the run plan under it is asked again too.
       expect(invalidated(spy)).toEqual([
         { queryKey: environmentVersionsKey("env-1") },
+        { queryKey: agentKeys.details },
+        { queryKey: agentKeys.allEnvironments },
+        { queryKey: agentKeys.allVersionLists },
+        { queryKey: agentKeys.allVersionReads },
+        { queryKey: agentKeys.allBuildPreflights },
       ]);
       expect(client.getQueryState(planKey).isInvalidated).toBe(true);
     },
@@ -1273,6 +1292,11 @@ describe("agent version actions", () => {
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(invalidated(spy)).toEqual([
       { queryKey: environmentVersionsKey("env-1") },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
   });
 
@@ -1330,6 +1354,13 @@ describe("useCreateAgentVersion", () => {
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: ["harness-environment", "env-1"] },
       { queryKey: ["harness-job", "env-1"] },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.connected },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
   });
 
@@ -1377,6 +1408,13 @@ describe("useChangeCredentials", () => {
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: ["harness-environment", "env-1"] },
       { queryKey: ["harness-job", "env-1"] },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.connected },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
+      { queryKey: agentKeys.allBuildPreflights },
     ]);
   });
 
@@ -1527,6 +1565,44 @@ describe("nudges", () => {
     expect(intervalOf()).toBe(5000);
     client.setQueryData(nudgesKey("env-1"), [{ ...NUDGE, state: "queued" }]);
     expect(intervalOf()).toBe(5000);
+  });
+
+  it("polls an open card with the live socket connected, and leaves closed ones to updates", async () => {
+    const socket = vi.spyOn(epoch, "useEpochSocket").mockReturnValue({
+      connected: true,
+      workspaceConnected: true,
+    });
+    try {
+      // HarnessNudgeReuseSerializer (simulate/serializers/harness_environment.py):
+      // the check of a newer version ends in the card's facts alone.
+      const checking = {
+        ...NUDGE,
+        facts: {
+          ...NUDGE.facts,
+          first_build: true,
+          reuse: {
+            status: "checking",
+            runs_again_from: null,
+            steps_again: [],
+            reason: "reading_version",
+          },
+        },
+      };
+      axios.get.mockResolvedValue({ data: [checking] });
+      const { result, unmount } = renderHook(() => useNudges("env-1"), {
+        wrapper,
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(intervalOf()).toBe(30000);
+      // A question asked in the chat meanwhile turns queued_behind_input true.
+      client.setQueryData(nudgesKey("env-1"), [{ ...NUDGE, state: "queued" }]);
+      expect(intervalOf()).toBe(5000);
+      client.setQueryData(nudgesKey("env-1"), [{ ...NUDGE, state: "applied" }]);
+      expect(intervalOf()).toBe(false);
+      unmount();
+    } finally {
+      socket.mockRestore();
+    }
   });
 
   it("stops polling once the list is gone", async () => {
@@ -1811,6 +1887,9 @@ describe("drafts", () => {
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: sourceSummaryKey("env-1") },
       { queryKey: evidenceImportsKey("env-1") },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.details },
     ]);
   });
 
@@ -2035,6 +2114,11 @@ describe("drafts", () => {
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: sourceSummaryKey("env-1") },
+      { queryKey: myEnvironmentsListKey() },
+      { queryKey: agentKeys.allEnvironments },
+      { queryKey: agentKeys.details },
+      { queryKey: agentKeys.allVersionLists },
+      { queryKey: agentKeys.allVersionReads },
     ]);
   });
 

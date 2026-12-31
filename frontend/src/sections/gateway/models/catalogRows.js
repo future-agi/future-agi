@@ -289,25 +289,45 @@ export function managedVerdict(model, { now = Date.now() } = {}) {
 
 const providerLabel = (p) => p?.display_name || p?.name || p?.id || "";
 
+// Routers list models by their full catalog id ("anthropic/claude-..."), so
+// what they serve is known although no catalog vendor has their name.
+const ROUTER_PROVIDERS = new Set([
+  "openrouter",
+  "vercel",
+  "vercel-ai-gateway",
+  "api-route",
+]);
+
+const listedModelName = (entry) => {
+  if (typeof entry === "string") return entry.trim();
+  return String(entry?.id ?? entry?.name ?? entry?.model ?? "").trim();
+};
+
 // Catalog models the org's own providers serve: a provider whose id is a
 // catalog vendor ("openai") serves "<vendor>/<model>" for each model it
-// lists. A provider with any other id is not matched: the console does not
-// guess which catalog model its model names mean.
+// lists, and a router the catalog ids it lists. A provider with any other id
+// is not matched: the console does not guess which catalog model its model
+// names mean. A router's model is sent with the provider's id in front, so
+// the gateway uses the org's own key and not the usage balance.
 export function ownKeyRoutes(providers, catalogModels) {
   const ids = new Set(listOf(catalogModels).map((m) => m.id));
   const vendors = new Set(listOf(catalogModels).map((m) => m.vendor));
   const routes = new Map();
   listOf(providers).forEach((p) => {
     const pid = String(p?.id || p?.name || "");
-    if (!vendors.has(pid)) return;
-    listOf(p.models).forEach((m) => {
-      const id = `${pid}/${m}`;
-      if (!ids.has(id)) return;
+    const isVendor = vendors.has(pid);
+    const isRouter = ROUTER_PROVIDERS.has(pid.toLowerCase());
+    if (!isVendor && !isRouter) return;
+    listOf(p.models).forEach((entry) => {
+      const m = listedModelName(entry);
+      const byVendor = isVendor && ids.has(`${pid}/${m}`);
+      if (!byVendor && !(isRouter && m.includes("/") && ids.has(m))) return;
+      const id = byVendor ? `${pid}/${m}` : m;
       const list = routes.get(id) || [];
       list.push({
         providerId: pid,
         providerName: providerLabel(p),
-        sendAs: m,
+        sendAs: byVendor ? m : `${pid}/${m}`,
         pushed: p.pushed !== false,
         statusReason: p.pushed === false ? String(p.status_reason || "") : "",
       });
@@ -340,6 +360,38 @@ function accessOf(sold, own, providerAccessState) {
   return ACCESS.NONE;
 }
 
+const tokenPrice = (m) =>
+  [m.input_per_mtok, m.billed_input_per_mtok].find(isNumber) ?? Infinity;
+
+// One entry per model id. Two catalog sources can list the same model; the
+// one the balance can pay for wins, then the cheaper one, then the first
+// source by name. Every source stays findable in catalogProviders.
+function foldSources(models, { now } = {}) {
+  const byId = new Map();
+  models.forEach((m) => {
+    const group = byId.get(m.id);
+    if (group) group.push(m);
+    else byId.set(m.id, [m]);
+  });
+  return [...byId.values()].map((group) => {
+    const catalogProviders = [
+      ...new Set(group.map((m) => m.provider).filter(Boolean)),
+    ];
+    if (group.length === 1) return { model: group[0], catalogProviders };
+    const [best] = group
+      .map((m) => ({ m, sold: managedVerdict(m, { now }).sold }))
+      .sort((a, b) => {
+        if (a.sold !== b.sold) return a.sold ? -1 : 1;
+        const [pa, pb] = [tokenPrice(a.m), tokenPrice(b.m)];
+        if (pa !== pb) return pa < pb ? -1 : 1;
+        return String(a.m.provider || "").localeCompare(
+          String(b.m.provider || ""),
+        );
+      });
+    return { model: best.m, catalogProviders };
+  });
+}
+
 export function buildCatalogRows(
   models,
   { providers, managedStatus, logos, now, providerAccessState = "ready" } = {},
@@ -347,7 +399,7 @@ export function buildCatalogRows(
   const list = listOf(models);
   const own = ownKeyRoutes(providers, list);
   const offered = managedStatus?.available !== false;
-  return list.map((m) => {
+  return foldSources(list, { now }).map(({ model: m, catalogProviders }) => {
     const verdict = offered
       ? managedVerdict(m, { now })
       : {
@@ -366,6 +418,8 @@ export function buildCatalogRows(
     const inclusivePricing = verdict.sold && hasInclusivePrice(m);
     return {
       id: m.id,
+      rowKey: m.id,
+      catalogProviders,
       model: m,
       name: modelDisplayName(m),
       // "~perplexity" files under Perplexity, one vendor in the filter.
@@ -486,7 +540,15 @@ export function filterRows(rows, filters = {}) {
     if (caps.some((c) => !c.test(r.model))) return false;
     if (METADATA_FACETS.some(({ key, field }) => !metadataMatches(r.model, field, filters[key]))) return false;
     if (terms.length) {
-      const haystack = [r.id, r.name, r.vendor, r.vendorName, r.typeLabel]
+      const haystack = [
+        r.id,
+        r.name,
+        r.vendor,
+        r.vendorName,
+        r.typeLabel,
+        ...listOf(r.catalogProviders),
+        ...listOf(r.ownRoutes).map((o) => `${o.providerId} ${o.providerName}`),
+      ]
         .join(" ")
         .toLowerCase();
       if (!terms.every((t) => haystack.includes(t))) return false;

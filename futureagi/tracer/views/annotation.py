@@ -15,7 +15,8 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import APIKeyAuthentication
-from model_hub.models.choices import AnnotationTypeChoices
+from model_hub.models.annotation_queues import QueueItem
+from model_hub.models.choices import AnnotationTypeChoices, QueueItemSourceType
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
 from model_hub.utils.annotation_queue_helpers import (
@@ -26,6 +27,7 @@ from model_hub.views.scores import (
     _auto_complete_queue_items,
     _auto_create_queue_items_for_default_queues,
 )
+from tfc.routers import force_primary
 from tfc.utils.api_contracts import (
     hide_swagger_schema_for_actions,
     validated_request,
@@ -213,6 +215,68 @@ _SPAN_SCOPE_TOO_LARGE_ERROR = (
     "Span not found: this workspace has too many projects to look up spans"
     " recorded only by the collector"
 )
+
+
+_UNDER_REVIEW_ERROR = (
+    "This item is waiting for review. It can be edited after a "
+    "reviewer requests changes."
+)
+
+
+def _hold_spans_under_review(spans_by_pk: dict[str, Any], user) -> set[str]:
+    """The ids of the spans whose review keeps ``user`` from annotating them.
+
+    Bulk annotations belong to the default queue, so the review of a span's
+    item there counts. As in ``annotations/submit``, an item sent back to
+    another annotator takes nothing from the user, unless they review or manage
+    the queue. Otherwise open rework for the user lifts the lock, and so does
+    having no answer yet on an item that others answered.
+    The items are held until the transaction ends: a review that starts
+    meanwhile waits for the save.
+    """
+    from model_hub.views.annotation_queues import (
+        _has_open_rework_for_user,
+        _scores_for_queue_item,
+        _targeted_rework_denies_user,
+    )
+
+    under_review: set[str] = set()
+    items = (
+        QueueItem.no_workspace_objects.select_related("queue")
+        .select_for_update(of=("self",), no_key=True)
+        .filter(
+            source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
+            observation_span_id__in=list(spans_by_pk),
+            organization_id__in={
+                span.project.organization_id for span in spans_by_pk.values()
+            },
+            queue__is_default=True,
+            queue__deleted=False,
+            deleted=False,
+        )
+        .order_by("pk")
+    )
+    with force_primary():
+        for item in items:
+            span_id = str(item.observation_span_id)
+            # Another project's copy of the span has a review of its own.
+            project_id = item.project_id or item.queue.project_id
+            if project_id and project_id != spans_by_pk[span_id].project_id:
+                continue
+            if not item.queue.requires_review or item.review_status != "pending_review":
+                continue
+            # Ahead of the rules that lift the lock: neither applies to somebody
+            # the item was not sent back to.
+            if _targeted_rework_denies_user(item, user, allow_reviewer_override=True):
+                under_review.add(span_id)
+                continue
+            if _has_open_rework_for_user(item, user):
+                continue
+            answers = _scores_for_queue_item(item)
+            if answers.exists() and not answers.filter(annotator=user).exists():
+                continue
+            under_review.add(span_id)
+    return under_review
 
 
 def _newest_copy(rows):
@@ -690,13 +754,30 @@ class BulkAnnotationView(APIView):
                 prefetch_data["span_map"],
             )
 
+            # A span under review takes nothing of its records.
+            under_review = save_results["spans_under_review"]
+            errors = results["errors"] + [
+                {
+                    "record_index": idx,
+                    "span_id": record["observation_span_id"],
+                    "error": _UNDER_REVIEW_ERROR,
+                }
+                for idx, record in enumerate(records, start=1)
+                if record["observation_span_id"] in under_review
+            ]
+            warnings = [
+                warning
+                for warning in results["warnings"]
+                if warning["span_id"] not in under_review
+            ]
+
             # Format and return response
             return self._format_response(
                 annotations_created=save_results["annotations_created"],
                 annotations_updated=save_results["annotations_updated"],
                 notes_created=save_results["notes_created"],
-                errors=results["errors"],
-                warnings=results["warnings"],
+                errors=errors,
+                warnings=warnings,
             )
 
         except Exception as e:
@@ -1664,10 +1745,39 @@ class BulkAnnotationView(APIView):
         # default-review score instead of inserting duplicate NULL-queue rows.
         to_create = list(annotations_to_create)
         to_update = list(annotations_to_update)
-        all_pending = to_create + to_update
-        if all_pending:
-            # The revision writer before the answers, as every save takes them.
+        under_review: set[str] = set()
+        # Read spans from the prefetch, not score.observation_span: a lazy
+        # load would go to a replica that may not have a span exported
+        # moments ago, and a collector span has no Postgres row at all.
+        spans_by_pk = {str(span.pk): span for span in span_map.values()}
+        if to_create or to_update or notes_to_create:
+            # The revision writer, then the queue items, then the answers, as
+            # every save takes them.
             with cooperative_pg_response_writer(), transaction.atomic():
+                pending_span_ids = {
+                    str(score.observation_span_id) for score in to_create + to_update
+                } | {str(note.span_id) for note in notes_to_create}
+                under_review = _hold_spans_under_review(
+                    {span_id: spans_by_pk[span_id] for span_id in pending_span_ids},
+                    user,
+                )
+                if under_review:
+                    to_create = [
+                        score
+                        for score in to_create
+                        if str(score.observation_span_id) not in under_review
+                    ]
+                    to_update = [
+                        score
+                        for score in to_update
+                        if str(score.observation_span_id) not in under_review
+                    ]
+                    notes_to_create = [
+                        note
+                        for note in notes_to_create
+                        if str(note.span_id) not in under_review
+                    ]
+
                 if connection.vendor == "postgresql":
                     lock_keys = sorted(
                         {
@@ -1676,7 +1786,7 @@ class BulkAnnotationView(APIView):
                                 f"{score.observation_span_id}:"
                                 f"{score.label_id}:{score.annotator_id}"
                             )
-                            for score in all_pending
+                            for score in to_create + to_update
                         }
                     )
                     with connection.cursor() as cursor:
@@ -1783,18 +1893,14 @@ class BulkAnnotationView(APIView):
                     )
                     annotations_updated = len(to_update)
 
-        # Bulk create notes
-        if notes_to_create:
-            SpanNotes.objects.bulk_create(notes_to_create)
-            notes_created = len(notes_to_create)
+                # Bulk create notes
+                if notes_to_create:
+                    SpanNotes.objects.bulk_create(notes_to_create)
+                    notes_created = len(notes_to_create)
 
         # Auto-create queue items for default queues and auto-complete
         all_scores = list(to_create) + list(to_update)
         if all_scores:
-            # Read spans from the prefetch, not score.observation_span: a lazy
-            # load would go to a replica that may not have a span exported
-            # moments ago, and a collector span has no Postgres row at all.
-            spans_by_pk = {str(span.pk): span for span in span_map.values()}
             # Group scores by (source_type, source_obj) for batched queue operations
             source_groups = {}
             for score in all_scores:
@@ -1835,6 +1941,7 @@ class BulkAnnotationView(APIView):
             "annotations_created": annotations_created,
             "annotations_updated": annotations_updated,
             "notes_created": notes_created,
+            "spans_under_review": under_review,
         }
 
     def _format_response(

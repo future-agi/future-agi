@@ -170,6 +170,7 @@ def test_a_value_past_the_scrub_budget_is_hidden_on_its_own(monkeypatch) -> None
         ],
         "summary": {"total_spans": 3},
         "spans_truncated": True,
+        "trace_span_count": 1503,
     }
     result = shared_trace_projection.project_shared_trace_detail(detail, "proj-1")
 
@@ -180,6 +181,7 @@ def test_a_value_past_the_scrub_budget_is_hidden_on_its_own(monkeypatch) -> None
     assert spans[2] == {"id": "span-3", "input": "word " * 40, "output": "done"}
     assert result["summary"] == {"total_spans": 3}
     assert result["spans_truncated"] is True
+    assert result["trace_span_count"] == 1503
 
 
 def test_a_trace_of_a_thousand_spans_keeps_every_input_and_output(monkeypatch) -> None:
@@ -233,6 +235,15 @@ def test_a_value_past_the_mask_budget_is_hidden_on_its_own(monkeypatch) -> None:
     assert spans[2]["input"].startswith("<EMAIL> ")
 
 
+def test_masked_values_are_not_hidden_by_the_scrub_clock() -> None:
+    # Both clocks start with the projection: a value masked in the last second
+    # of the mask budget still has to pass the credential scrub.
+    assert (
+        shared_trace_projection.SHARED_SCRUB_MAX_SECONDS
+        > shared_trace_projection.SHARED_MASK_MAX_SECONDS
+    )
+
+
 def test_a_masking_error_hides_the_content_of_the_whole_page(monkeypatch) -> None:
     scrubber = shared_trace_projection.pii_scrubber
 
@@ -277,6 +288,22 @@ def test_flags_stay_flags_when_content_is_hidden(monkeypatch) -> None:
     assert result["observation_spans"][0]["annotation_unavailable"] is True
     span = result["observation_spans"][0]["observation_span"]
     assert span["input"] == "[hidden: io]"
+
+
+def test_feed_traces_tab_keeps_total_exact_flag_under_hide_io(monkeypatch) -> None:
+    monkeypatch.setattr(shared_trace_projection, "_policy_mode", lambda _pid: "hide_io")
+    payload = {
+        "traces": {
+            "traces": [{"id": "trace-1", "input": "private"}],
+            "total": 1,
+            "total_exact": False,
+        }
+    }
+    result = shared_trace_projection.project_shared_feed_payload(payload, "proj-1")
+
+    assert result["traces"]["total_exact"] is False
+    assert result["traces"]["total"] == 1
+    assert result["traces"]["traces"][0]["input"] == "[hidden: io]"
 
 
 def test_signed_url_query_params_vs_s3_presigned(monkeypatch) -> None:

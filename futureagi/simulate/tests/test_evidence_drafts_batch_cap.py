@@ -97,6 +97,7 @@ def test_start_next_batch_stops_after_one_batch_when_max_batches_is_one() -> Non
             "simulate.services.evidence_import.read_batch",
             side_effect=_mark_duplicate,
         ),
+        patch.object(evidence_drafts, "schedule_import_update") as import_update,
     ):
         result = evidence_drafts.start_next_batch(str(import_id), max_batches=1)
         assert len(on_commit_callbacks) == 1
@@ -105,6 +106,7 @@ def test_start_next_batch_stops_after_one_batch_when_max_batches_is_one() -> Non
     assert result is None
     assert read_calls == 1
     assert scheduled_continuations == [str(import_id)]
+    import_update.assert_called_once_with(import_id, evidence_import=imp)
 
 
 @pytest.mark.unit

@@ -44,9 +44,20 @@ describe("guardrail feedback on a matched request", () => {
     patch.mockResolvedValue({ data: { result: { id: "fb-1" } } });
   });
 
+  const mockFeedbackGet = (rows) => {
+    get.mockImplementation(async (_url, config) => {
+      const params = config?.params || {};
+      const result =
+        params.mine === "true"
+          ? rows.filter((row) => row.created_by === currentUser.current.id)
+          : rows;
+      return { data: { result } };
+    });
+  };
+
   it("loads this request's saved review and edits it in place", async () => {
     const user = userEvent.setup();
-    get.mockResolvedValue({ data: { result: [SAVED] } });
+    mockFeedbackGet([SAVED]);
     renderPage(
       <FeedbackWidget requestLogId="log-1" checkName="keyword-blocklist" />,
     );
@@ -57,7 +68,6 @@ describe("guardrail feedback on a matched request", () => {
     expect(config.params).toEqual({
       request_log_id: "log-1",
       check_name: "keyword-blocklist",
-      mine: "true",
     });
 
     await user.click(screen.getByRole("button", { name: "Edit" }));
@@ -74,7 +84,7 @@ describe("guardrail feedback on a matched request", () => {
 
   it("creates a review when there is none yet", async () => {
     const user = userEvent.setup();
-    get.mockResolvedValue({ data: { result: [] } });
+    mockFeedbackGet([]);
     renderPage(
       <FeedbackWidget requestLogId="log-2" checkName="pii-detection" />,
     );
@@ -92,21 +102,17 @@ describe("guardrail feedback on a matched request", () => {
 
   it("never labels a colleague's review as Your review and creates a new review instead of overwriting", async () => {
     const user = userEvent.setup();
-    get.mockResolvedValue({
-      data: {
-        result: [
-          {
-            id: "fb-colleague",
-            request_log: "log-1",
-            check_name: "keyword-blocklist",
-            feedback: "false_positive",
-            comment: "Colleague note",
-            created_by: "user-2",
-            created_by_email: "bob@acme.test",
-          },
-        ],
+    mockFeedbackGet([
+      {
+        id: "fb-colleague",
+        request_log: "log-1",
+        check_name: "keyword-blocklist",
+        feedback: "false_positive",
+        comment: "Colleague note",
+        created_by: "user-2",
+        created_by_email: "bob@acme.test",
       },
-    });
+    ]);
     renderPage(
       <FeedbackWidget requestLogId="log-1" checkName="keyword-blocklist" />,
     );
@@ -121,5 +127,40 @@ describe("guardrail feedback on a matched request", () => {
     await user.click(screen.getByRole("button", { name: "Save review" }));
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("shows the own review as editable and a colleague review as read-only", async () => {
+    const user = userEvent.setup();
+    mockFeedbackGet([
+      SAVED,
+      {
+        id: "fb-colleague",
+        request_log: "log-1",
+        check_name: "keyword-blocklist",
+        feedback: "false_negative",
+        comment: "Colleague note",
+        created_by: "user-2",
+        created_by_email: "bob@acme.test",
+      },
+    ]);
+    renderPage(
+      <FeedbackWidget requestLogId="log-1" checkName="keyword-blocklist" />,
+    );
+
+    expect(await screen.findByText("Your review")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+    const teamReviews = screen.getByTestId("team-guardrail-reviews");
+    expect(teamReviews).toHaveTextContent("False negative");
+    expect(teamReviews).toHaveTextContent("Colleague note");
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("button", { name: "Correct" }));
+    await user.click(screen.getByRole("button", { name: "Save review" }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0]).toEqual([
+      "/agentcc/guardrail-feedback/fb-1/",
+      { feedback: "correct", comment: SAVED.comment },
+    ]);
+    expect(post).not.toHaveBeenCalled();
   });
 });

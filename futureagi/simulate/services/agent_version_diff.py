@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from simulate.services.agent_definition import mask_websocket_url
+
 if TYPE_CHECKING:
+    from accounts.models.user import User
+    from accounts.models.workspace import Workspace
     from simulate.models import AgentDefinition, AgentVersion
 
 logger = structlog.get_logger(__name__)
@@ -116,6 +120,10 @@ def compute_parameter_diff(
         else:
             change_type = "modified"
 
+        if key == "websocket_url":
+            # Compared as stored, shown as the agent shows it: no password or token.
+            val_a, val_b = mask_websocket_url(val_a), mask_websocket_url(val_b)
+
         changes.append(
             {
                 "key": key,
@@ -132,8 +140,15 @@ def compute_performance_delta(
     version_a: AgentVersion,
     version_b: AgentVersion,
     include_template_evals: bool = True,
+    *,
+    workspace: Workspace | None = None,
+    user: User | None = None,
 ) -> dict[str, Any]:
-    """Calculate the difference in performance metrics between base and target versions."""
+    """Calculate the difference in performance metrics between base and target versions.
+
+    The per-template metrics cover the eval templates ``user`` may read from
+    ``workspace``; with neither, only the built-in ones.
+    """
     score_a = float(version_a.score) if version_a.score is not None else None
     score_b = float(version_b.score) if version_b.score is not None else None
     score_delta = (
@@ -162,35 +177,24 @@ def compute_performance_delta(
 
     if include_template_evals:
         try:
-            summary_a = _get_version_eval_summary(version_a)
-            summary_b = _get_version_eval_summary(version_b)
+            summary_a = _get_version_eval_summary(
+                version_a, workspace=workspace, user=user
+            )
+            summary_b = _get_version_eval_summary(
+                version_b, workspace=workspace, user=user
+            )
 
-            map_a = {
-                item.get("template_id"): item
-                for item in summary_a
-                if item.get("template_id")
-            }
-            map_b = {
-                item.get("template_id"): item
-                for item in summary_b
-                if item.get("template_id")
-            }
+            map_a = {item["id"]: item for item in summary_a if item.get("id")}
+            map_b = {item["id"]: item for item in summary_b if item.get("id")}
 
-            all_template_ids = set(map_a.keys()) | set(map_b.keys())
-            for t_id in all_template_ids:
+            # Base order first, then the templates only the target has.
+            for t_id in dict.fromkeys([*map_a, *map_b]):
                 item_a = map_a.get(t_id, {})
                 item_b = map_b.get(t_id, {})
-                name = (
-                    item_b.get("template_name")
-                    or item_a.get("template_name")
-                    or str(t_id)
-                )
+                name = item_b.get("name") or item_a.get("name") or str(t_id)
 
-                val_a = item_a.get("average_score")
-                val_b = item_b.get("average_score")
-
-                val_a_float = float(val_a) if val_a is not None else None
-                val_b_float = float(val_b) if val_b is not None else None
+                val_a_float = _template_average_score(item_a)
+                val_b_float = _template_average_score(item_b)
                 delta_val = (
                     round(val_b_float - val_a_float, 2)
                     if val_a_float is not None and val_b_float is not None
@@ -235,17 +239,41 @@ def compute_performance_delta(
     }
 
 
-def _get_version_eval_summary(version: AgentVersion) -> list[dict[str, Any]]:
-    """Helper to retrieve template eval summaries for a version."""
+def _template_average_score(summary: dict[str, Any]) -> float | None:
+    """A template summary's overall figure, from 0 to 100.
+
+    The pass rate of a Pass/Fail template and the average of a score one. None
+    when nothing is graded, and for a choices template, whose summary holds a
+    share per label and no single average.
+    """
+    output_type = summary.get("output_type")
+    if output_type == "Pass/Fail":
+        value = summary.get("total_pass_rate")
+    elif output_type == "score":
+        value = summary.get("total_avg")
+    else:
+        value = None
+    return float(value) if value is not None else None
+
+
+def _get_version_eval_summary(
+    version: AgentVersion,
+    *,
+    workspace: Workspace | None = None,
+    user: User | None = None,
+) -> list[dict[str, Any]]:
+    """Eval summaries of a version for the templates ``user`` may read."""
     try:
         from simulate.utils.eval_summary import (
             _build_template_statistics,
             _calculate_final_template_summaries,
             _get_completed_call_executions_for_agent_version,
-            _get_eval_config_for_agent_version,
+            _get_readable_eval_configs_for_agent_version,
         )
 
-        eval_configs = _get_eval_config_for_agent_version(version)
+        eval_configs = _get_readable_eval_configs_for_agent_version(
+            version, workspace=workspace, user=user
+        )
         if not eval_configs:
             return []
         call_executions = _get_completed_call_executions_for_agent_version(version)
@@ -313,8 +341,15 @@ def compare_agent_versions(
     version_a: AgentVersion,
     version_b: AgentVersion,
     include_template_evals: bool = True,
+    *,
+    workspace: Workspace | None = None,
+    user: User | None = None,
 ) -> dict[str, Any]:
-    """Perform a full comparison between base (version_a) and target (version_b)."""
+    """Perform a full comparison between base (version_a) and target (version_b).
+
+    ``workspace`` and ``user`` are the caller's, and set which eval templates the
+    performance delta covers.
+    """
     snap_a = version_a.configuration_snapshot or {}
     snap_b = version_b.configuration_snapshot or {}
 
@@ -329,7 +364,11 @@ def compare_agent_versions(
     )
     parameter_diffs = compute_parameter_diff(snap_a, snap_b)
     perf_delta = compute_performance_delta(
-        version_a, version_b, include_template_evals=include_template_evals
+        version_a,
+        version_b,
+        include_template_evals=include_template_evals,
+        workspace=workspace,
+        user=user,
     )
     summary = generate_change_summary(prompt_diff, parameter_diffs, perf_delta)
 

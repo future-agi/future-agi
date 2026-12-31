@@ -471,3 +471,60 @@ def test_a_support_session_for_an_admin_is_refused():
     assert response.json()["code"] == "support_session"
     assert response.data["detail"] == RefusesSupportSession.message
     assert _listed_ids(_session(admin).get(URL)) == held
+
+
+def _reader_ids(response) -> set[str]:
+    """The ids listed by the organization reader, which wraps its page in
+    ``result``."""
+    assert response.status_code == 200, response.content
+    return {row["id"] for row in response.json()["result"]["results"]}
+
+
+def test_organization_reader_refuses_a_workspace_bound_key():
+    organization, admin, held = _admin_with_events()
+    key = _admin_key(organization, admin)
+
+    response = _key_client(key).get(ORGANIZATION_READER_URL)
+
+    _assert_refused_without_events(response, held)
+    assert response.data["detail"] == RefusesWorkspaceBoundKey.message
+
+
+def test_organization_reader_lists_events_for_a_key_without_a_workspace():
+    organization, admin, held = _admin_with_events()
+    key = _admin_key(organization, admin)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
+
+    response = _key_client(key).get(ORGANIZATION_READER_URL)
+
+    assert _reader_ids(response) == held
+
+
+def test_organization_reader_lists_events_for_the_system_key():
+    # The system key's workspace is a default, not a limit.
+    organization, admin, held = _admin_with_events()
+    with mute_audit_signals():  # The key's workspace is setup, not a listed event.
+        key = make_key(organization, admin, key_type="system")
+    assert key.workspace_id is not None
+
+    response = _key_client(key).get(ORGANIZATION_READER_URL)
+
+    assert _reader_ids(response) == held
+
+
+def test_organization_reader_refuses_a_support_session():
+    # The Admin's own sign-in reads the events; a session support started for
+    # the Admin does not.
+    organization, admin, held = _admin_with_events()
+    _unrecorded_default_workspace(organization, admin)
+    access = start_sos_session(admin, source="test")["access"]
+    assert bearer_is_support_session(admin, access) is True
+    client = SignedInClient()
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+
+    response = client.get(ORGANIZATION_READER_URL)
+
+    _assert_refused_without_events(response, held)
+    assert response.json()["code"] == "support_session"
+    assert response.data["detail"] == RefusesSupportSession.message
+    assert _reader_ids(_session(admin).get(ORGANIZATION_READER_URL)) == held

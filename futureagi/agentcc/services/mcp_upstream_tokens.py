@@ -47,6 +47,7 @@ from django.utils import timezone
 from accounts.models import Organization, User
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_upstream_oauth import AgentccMCPUpstreamTokenAudit
+from agentcc.services import connector_org_app_oauth
 from agentcc.services import mcp_connect_clients as connect_clients
 from agentcc.services import mcp_shared_oauth as shared_account
 from agentcc.services import mcp_upstream_oauth as connect
@@ -206,7 +207,9 @@ def _microsoft_refusal(org, server_id, entry, row):
             row.oauth_client_id, origins=(row.origin, row.oauth_issuer)
         )
         if not microsoft.platform_allowed(entry, server_id=server_id):
-            connect_clients.issuing(org, server_id, entry, row.oauth_client_id)
+            connect_clients.issuing(
+                org, server_id, entry, row.oauth_client_id, issuer=row.oauth_issuer
+            )
     except ConnectorOAuthClientError:
         return TokenAnswer("needs_reauth", server_id)
     return None
@@ -525,14 +528,31 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
         if not microsoft.platform_allowed(entry, server_id=row.server_id):
             # Check the issuing id before discovery or refresh-token decryption.
             connect_clients.issuing(
-                row.organization, row.server_id, entry, row.oauth_client_id
+                row.organization,
+                row.server_id,
+                entry,
+                row.oauth_client_id,
+                issuer=row.oauth_issuer,
             )
-        meta = connect.authorization_server_metadata(row.oauth_issuer)
-        endpoint = connect.endpoint_of(
-            meta, "token_endpoint", row.oauth_issuer, required=True
-        )
-        auth_methods = meta.get("token_endpoint_auth_methods_supported")
         org_only = bool(row.oauth_org_only)
+        own_app = connector_org_app_oauth.signed_in_as_declared(
+            entry, row.oauth_issuer, row.oauth_client_id, org_only=org_only
+        )
+        if own_app:
+            # Such a vendor need not publish metadata: its record declares the
+            # endpoint, as at the sign-in.
+            declared = connector_org_app_oauth.declared(entry)
+            if declared is None or not connect_clients.signs_in_at(
+                entry, row.oauth_issuer
+            ):
+                return None
+            endpoint, auth_methods = declared.token_url, None
+        else:
+            meta = connect.authorization_server_metadata(row.oauth_issuer)
+            endpoint = connect.endpoint_of(
+                meta, "token_endpoint", row.oauth_issuer, required=True
+            )
+            auth_methods = meta.get("token_endpoint_auth_methods_supported")
         client, ref = connect_clients.issuing(
             row.organization,
             row.server_id,
@@ -567,9 +587,9 @@ def _refresh(row: AgentccMCPCredential, url: str) -> "RefreshResult | None":
     )
     if response is None:
         return RefreshResult()
-    # A server that signs in only with the organization's own OAuth app may
-    # name its own token type, as at its sign-in.
-    tokens = connect.parse_token_response(response)
+    # A server that signs in only with a client registered in advance may name
+    # its own token type, as at its sign-in.
+    tokens = connect.parse_token_response(response, any_token_type=own_app)
     if tokens is not None:
         return RefreshResult(tokens=tokens)
     logger.warning("mcp_upstream_refresh_refused", status=response.status)

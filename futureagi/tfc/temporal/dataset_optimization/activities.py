@@ -34,6 +34,7 @@ from simulate.utils.llm import check_optimizer_credentials, get_credentials_for_
 from tfc.temporal.common.evaluation_denials import terminal_evaluation_denial
 from tfc.temporal.common.heartbeat import Heartbeater
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.optimiser_limits import OptimiserSettingsError, count_optimiser_trials
 
 logger = structlog.get_logger(__name__)
 
@@ -91,61 +92,15 @@ def _compute_total_trials(optimizer_algorithm: str, config: Dict[str, Any]) -> i
     """
     Calculate total trials based on optimizer type and configuration.
 
-    Each optimizer has different loop structures:
-    - random_search: num_variations trials (simple iteration)
-    - metaprompt: num_rounds trials (iterative refinement)
-    - bayesian: n_trials trials (Optuna-driven search)
-    - protegi: Expansion-based with beam search (multiple evals per round)
-    - promptwizard: Mutation + refinement phases (multiple evals per iteration)
-    - gepa: max_metric_calls (evolutionary optimization)
+    Settings outside the allowed limits fail the run without retries: another
+    attempt would read the same stored configuration.
     """
-    optimizer_algorithm = optimizer_algorithm.lower()
-
-    if optimizer_algorithm == "random_search":
-        return int(config.get("num_variations", 3))
-
-    elif optimizer_algorithm == "metaprompt":
-        return int(config.get("num_rounds", 5))
-
-    elif optimizer_algorithm == "bayesian":
-        return int(config.get("n_trials", 10))
-
-    elif optimizer_algorithm == "protegi":
-        num_rounds = int(config.get("num_rounds", 3))
-        beam_size = int(config.get("beam_size", 3))
-        num_gradients = int(config.get("num_gradients", 4))
-        prompts_per_gradient = int(config.get("prompts_per_gradient", 1))
-
-        total = 0
-        current_beam = 1
-        for round_num in range(num_rounds):
-            expanded = current_beam * num_gradients * prompts_per_gradient
-            candidate_pool_size = current_beam + expanded
-            total += candidate_pool_size
-            current_beam = min(beam_size, candidate_pool_size)
-
-        return total
-
-    elif optimizer_algorithm == "promptwizard":
-        refine_iterations = int(config.get("refine_iterations", 2))
-        mutate_rounds = int(config.get("mutate_rounds", 3))
-        beam_size = int(config.get("beam_size", 1))
-        thinking_styles = 2
-
-        total = 0
-        for _ in range(refine_iterations):
-            mutated_count = mutate_rounds * thinking_styles
-            total += 1 + mutated_count
-            refined_count = beam_size
-            total += 1 + refined_count
-
-        return total
-
-    elif optimizer_algorithm == "gepa":
-        return int(config.get("max_metric_calls", 150))
-
-    else:
-        return 0
+    try:
+        return count_optimiser_trials(optimizer_algorithm, config)
+    except OptimiserSettingsError as exc:
+        raise ApplicationError(
+            str(exc), type="InvalidOptimiserSettings", non_retryable=True
+        ) from exc
 
 
 def _calc_best_from_trials(run: OptimizeDataset):
@@ -202,6 +157,12 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except OptimizeDataset.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            optimizer_algorithm = run.optimizer_algorithm
+            configuration = run.optimizer_config or {}
+
+            # Settings outside the limits fail the run before any work starts
+            total_trials = _compute_total_trials(optimizer_algorithm, configuration)
+
             # Update status if not already running
             if run.status != OptimizeDataset.StatusType.RUNNING:
                 run.mark_as_running()
@@ -212,11 +173,6 @@ async def setup_run_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             update_dataset_optimization_step(
                 steps, 1, status=DatasetOptimizationStep.Status.RUNNING
             )
-
-            optimizer_algorithm = run.optimizer_algorithm
-            configuration = run.optimizer_config or {}
-
-            total_trials = _compute_total_trials(optimizer_algorithm, configuration)
 
             # Check for existing trials (resume case)
             latest_trial = (
@@ -297,6 +253,10 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
             except OptimizeDataset.DoesNotExist:
                 raise ValueError(f"Run {run_id} does not exist")
 
+            total_trials = _compute_total_trials(
+                run.optimizer_algorithm, run.optimizer_config or {}
+            )
+
             steps = get_dataset_optimization_steps(run_id)
 
             # Update step 2 (baseline) to running
@@ -322,9 +282,6 @@ async def run_optimization_activity(input: Dict[str, Any]) -> Dict[str, Any]:
 
             # Calculate remaining trials
             completed = latest_trial.trial_number if latest_trial else -1
-            total_trials = _compute_total_trials(
-                run.optimizer_algorithm, run.optimizer_config or {}
-            )
             remaining = max(0, total_trials - max(0, completed))
 
             if remaining <= 0:
@@ -707,9 +664,10 @@ def _prepare_dataset_execution_data(column, dataset, user_eval_metrics, initial_
     This adapts the dataset structure to the format expected by FixYourAgent.optimize_from_execution.
     """
     from model_hub.models.develop_dataset import Cell, Column, Row
+    from model_hub.services.dataset_row_state import shown_rows
 
-    # Get rows and cells for the dataset
-    rows = Row.objects.filter(dataset=dataset).order_by("order")
+    # Get rows and cells for the dataset, without the archived rows
+    rows = shown_rows(Row.objects.filter(dataset=dataset)).order_by("order")
 
     # Build a mapping of column UUID -> column name for converting mappings
     column_id_to_name = {

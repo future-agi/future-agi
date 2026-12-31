@@ -35,7 +35,6 @@ import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 import ObserveToHub from "src/sections/insights-hub/ObserveToHub";
-import AddDataSheetMount from "src/sections/common/AddData/AddDataSheetMount";
 
 const DashboardLayout = lazyWithRetry(() => import("src/layouts/dashboard"));
 const EmptyContent = lazyWithRetry(
@@ -124,6 +123,9 @@ const MCPServerPage = lazyWithRetry(
 );
 const IntegrationDetailPage = lazyWithRetry(
   () => import("src/sections/settings/integrations/IntegrationDetail"),
+);
+const SlackForDeploymentsPage = lazyWithRetry(
+  () => import("src/sections/settings/integrations/SlackForDeploymentsPage"),
 );
 const WebhookEndpointPage = lazyWithRetry(
   () =>
@@ -267,6 +269,9 @@ const GatewayFallbacks = lazyWithRetry(
 const GatewayIntegrations = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayIntegrations"),
 );
+const GatewayManagedMcp = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayManagedMcp"),
+);
 const GatewayPolicies = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayPolicies"),
 );
@@ -372,6 +377,9 @@ const InsightsView = lazyWithRetry(
 );
 const ScoreAnalyticsView = lazyWithRetry(
   () => import("src/sections/projects/ScoreAnalytics/ScoreAnalyticsView"),
+);
+const DownloadsView = lazyWithRetry(
+  () => import("src/sections/projects/Downloads/DownloadsView"),
 );
 const AskPage = lazyWithRetry(
   () => import("src/sections/projects/LLMTracing/InstantEval/page/AskPage"),
@@ -535,9 +543,6 @@ const AlertMainView = lazyWithRetry(
 );
 
 // Workspace settings pages
-const WorkspaceUsage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceUsage"),
-);
 const WorkspaceMembers = lazyWithRetry(
   () =>
     import("src/pages/dashboard/settings/WorkspaceSettings/WorkspaceMembers"),
@@ -625,6 +630,19 @@ function LegacyFeedDetailRedirect() {
 function ModelDetailDefaultRedirect() {
   const { id } = useParams();
   return <Navigate to={`/dashboard/models/${id}/performance`} replace />;
+}
+
+// The older usage page of one workspace added up what calls took from a prepaid
+// balance. They take nothing from it any more, so it showed 0.
+function WorkspaceUsageRedirect() {
+  const { search, hash, state } = useLocation();
+  return (
+    <Navigate
+      replace
+      to={{ pathname: paths.dashboard.settings.usageSummary, search, hash }}
+      state={state}
+    />
+  );
 }
 
 function ConnectorCatalogAlias() {
@@ -864,7 +882,6 @@ const DashboardRoutes = () => {
             <Outlet />
           </Suspense>
         </DashboardLayout>
-        <AddDataSheetMount />
       </Suspense>
     </AuthGuard>
   );
@@ -926,9 +943,11 @@ export const dashboardRoutes = (
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ]}
         >
@@ -985,9 +1004,11 @@ export const dashboardRoutes = (
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ]}
         >
@@ -1076,6 +1097,22 @@ export const dashboardRoutes = (
       ),
     },
     {
+      path: "integrations/deployment-slack",
+      element: (
+        <RoleProtection
+          allowedRoles={[
+            "Owner",
+            "Admin",
+            "Member",
+            "workspace_admin",
+            "workspace_member",
+          ]}
+        >
+          <SlackForDeploymentsPage />
+        </RoleProtection>
+      ),
+    },
+    {
       path: "integrations/webhooks/:endpointId",
       element: (
         <RoleProtection
@@ -1099,9 +1136,11 @@ export const dashboardRoutes = (
             "Owner",
             "Admin",
             "Member",
+            "Operator",
             "Viewer",
             "workspace_admin",
             "workspace_member",
+            "workspace_operator",
             "workspace_viewer",
           ]}
         >
@@ -1254,6 +1293,7 @@ export const dashboardRoutes = (
                   allowedRoles={[
                     "workspace_admin",
                     "workspace_member",
+                    "workspace_operator",
                     "workspace_viewer",
                   ]}
                 >
@@ -1263,17 +1303,7 @@ export const dashboardRoutes = (
             },
             {
               path: "usage",
-              element: (
-                <WorkspaceRoleProtection
-                  allowedRoles={[
-                    "workspace_admin",
-                    "workspace_member",
-                    "workspace_viewer",
-                  ]}
-                >
-                  <WorkspaceUsage />
-                </WorkspaceRoleProtection>
-              ),
+              element: <WorkspaceUsageRedirect />,
             },
             {
               path: "members",
@@ -1632,6 +1662,10 @@ export const dashboardRoutes = (
         {
           path: "score-analytics",
           element: <ScoreAnalyticsView />,
+        },
+        {
+          path: "downloads",
+          element: <DownloadsView />,
         },
         {
           path: "llm-tracing",
@@ -2389,6 +2423,7 @@ export const dashboardRoutes = (
             { path: "providers/:tab", element: <GatewayProviders /> },
             { path: "accounts", element: <GatewayConnectedAccounts /> },
             { path: "connectors", element: <GatewayIntegrations /> },
+            { path: "connectors/:appId", element: <GatewayManagedMcp /> },
             { path: "integrations", element: <ConnectorCatalogAlias /> },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },

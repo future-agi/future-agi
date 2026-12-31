@@ -103,9 +103,10 @@ func (h *Handlers) setAgentccHeadersForProvider(w http.ResponseWriter, rc *model
 func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, includeEdgeCache bool) {
 	h.observeHook(hookSetAgentccHeaders, rc)
 	w.Header().Set("x-agentcc-provider", rc.Provider)
-	// Which key paid for the call: the org's own provider key (byok) or Future
-	// AGI credits (managed). A Console run labels itself from this header.
-	if mode := rc.Metadata["billing_mode"]; mode == billingBYOK || mode == billingManaged {
+	// Which key paid for the call: the org's own provider key (byok), a
+	// connected account (byos) or Future AGI credits (managed). A Console run
+	// labels itself from this header.
+	if mode := servedBillingMode(rc); mode != "" {
 		w.Header().Set("x-agentcc-billing-mode", mode)
 	}
 	if rc.ResolvedModel != "" {
@@ -150,9 +151,7 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 	if strategy, ok := rc.Metadata["routing_strategy"]; ok {
 		w.Header().Set("x-agentcc-routing-strategy", strategy)
 	}
-	if drops := rc.Metadata["translation_drops"]; drops != "" {
-		w.Header().Set("x-agentcc-translation-drops", drops)
-	}
+	setDropsHeader(w.Header(), rc.Metadata["translation_drops"])
 	if timeout, ok := rc.Metadata["timeout_ms"]; ok {
 		w.Header().Set("x-agentcc-timeout-ms", appliedTimeoutMs(provider, timeout))
 	}
@@ -169,9 +168,6 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 	}
 
 	// Managed models and auto routing.
-	if v := rc.Metadata["billing_mode"]; v != "" {
-		w.Header().Set("x-agentcc-billing-mode", v)
-	}
 	if v, ok := rc.Metadata["managed_credits_remaining"]; ok {
 		w.Header().Set("x-agentcc-managed-credits-remaining", v)
 	}
@@ -198,6 +194,20 @@ func (h *Handlers) setAgentccHeadersInternal(w http.ResponseWriter, rc *models.R
 
 	rc.ApplyResponseHeaders(w.Header())
 	setChargeEvidenceHeaders(w, rc)
+}
+
+// servedBillingMode is the billing mode the client is told. Metadata has byok
+// for every call the org pays its provider for, which the cost, credit and
+// budget rules read; a call on a connected account is byos here. A fallback hop
+// after the account's attempt keeps its own mode.
+func servedBillingMode(rc *models.RequestContext) string {
+	mode := rc.Metadata["billing_mode"]
+	if id := rc.Metadata["account_pool_id"]; mode == billingBYOK && id != "" {
+		if own, known := accountPoolOutcomeOwner(rc, id); own || !known {
+			return billingBYOS
+		}
+	}
+	return mode
 }
 
 func setAutoDiagnosticHeaders(h http.Header, rc *models.RequestContext) {

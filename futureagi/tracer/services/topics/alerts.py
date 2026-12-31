@@ -31,6 +31,7 @@ from typing import NamedTuple
 import structlog
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -934,11 +935,19 @@ def save_alert(
         project, topic, kind, lens=lens, measure=measure, threshold=threshold
     )
     slack = (slack_webhook_url or "").strip() or None
-    same = {"filters__kind": kind, "filters__lens": lens}
+    same = Q(filters__kind=kind, filters__lens=lens)
     if kind in MEASURE_KINDS:
         # Latency back above its line and resolution back above its goal are
         # two alerts: saving one leaves the other.
-        same["filters__measure"] = measure
+        on_measure = Q(filters__measure=measure)
+        if measure == DEFAULT_MEASURE:
+            # Rows saved before the measure was stored read as the default.
+            on_measure |= (
+                Q(filters__measure__isnull=True)
+                | Q(filters__measure=None)
+                | Q(filters__measure="")
+            )
+        same &= on_measure
     with transaction.atomic():
         # Two saves at once take turns on the project's settings row: the
         # second finds what the first made and changes it.
@@ -951,8 +960,8 @@ def save_alert(
                 project=project,
                 metric=metric,
                 metric_type__in=TOPIC_METRIC_TYPES,
-                **same,
             )
+            .filter(same)
             .order_by("created_at")
             .first()
         )
@@ -977,6 +986,9 @@ def save_alert(
             slack = saved_slack(project)
             if not slack:
                 raise NoDestination(NO_DESTINATION)
+        from tracer.utils.monitor import check_monitor_limit
+
+        check_monitor_limit(organization)
         monitor = UserAlertMonitor(
             name=_unique_name(project, label),
             metric_type=KIND_TO_METRIC[kind],

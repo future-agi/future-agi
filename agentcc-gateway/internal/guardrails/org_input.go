@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/answer"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 // InputRemediator is implemented by checks that intentionally rewrite content.
@@ -62,14 +65,16 @@ func remediatorFailureBlocks(g Guardrail, action Action, cr *CheckResult) bool {
 }
 
 // redactStandIn is part of a check that takes the place of one that cannot run:
-// with the action redact it counts as a check that rewrites, so its failure
-// follows fail_open.
+// for pii-detection, secret-detection, and keyword-blocklist with the action
+// redact, it counts as a check that rewrites and refuses the request regardless
+// of fail_open.
 type redactStandIn struct{}
 
 func (redactStandIn) MutatesInput() bool { return false }
 
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
-// extras, response choices and metadata. A shallow struct copy is insufficient:
+// extras, response choices and metadata. Only the text of the answer is the same
+// (ChatCompletionResponse.Clone). A shallow struct copy is insufficient:
 // a timed-out checker can outlive the pooled request context. The models' JSON
 // codecs preserve provider extras and non-function tools.
 func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
@@ -77,7 +82,7 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 		return &CheckInput{}, nil
 	}
 	rest := *input
-	rest.Request, rest.InspectionRequest = nil, nil
+	rest.Request, rest.InspectionRequest, rest.Response = nil, nil, nil
 	data, err := json.Marshal(&rest)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
@@ -95,13 +100,31 @@ func cloneCheckInput(input *CheckInput) (*CheckInput, error) {
 	if owned.InspectionRequest, err = input.InspectionRequest.Clone(); err != nil {
 		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
 	}
+	if owned.Response, err = input.Response.Clone(); err != nil {
+		return nil, fmt.Errorf("snapshot guardrail input: %w", err)
+	}
 	owned.Action = input.Action
+	owned.RewriteResponse = input.RewriteResponse
 	owned.InspectionOnly = input.InspectionOnly
+	owned.StreamRedact = input.StreamRedact
 	owned.SentFields = input.SentFields // no check writes into it
 	owned.Route = input.Route           // nor into this
 	owned.MessagesOnly = input.MessagesOnly
 	owned.postDiagnostics = input.postDiagnostics
+	owned.responseProjection = input.responseProjection
 	return &owned, nil
+}
+
+// cloneInTurn is cloneCheckInput in a turn of the answer (answer.CheckTurn).
+func cloneInTurn(ctx context.Context, input *CheckInput) (*CheckInput, error) {
+	defer answer.CheckTurn(ctx, 0)()
+	return cloneCheckInput(input)
+}
+
+// cloneResponseInTurn is cloneCheckResponse in a turn of the answer.
+func cloneResponseInTurn(ctx context.Context, response *models.ChatCompletionResponse) *models.ChatCompletionResponse {
+	defer answer.CheckTurn(ctx, 0)()
+	return cloneCheckResponse(response)
 }
 
 func (p *GuardrailPlugin) runOrgCheck(ctx context.Context, g Guardrail, input *CheckInput, timeout time.Duration, failOpen bool) *CheckResult {
@@ -121,15 +144,27 @@ func (p *GuardrailPlugin) runOrgCheckForRule(ctx context.Context, c orgCheck, in
 }
 
 func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail, input *CheckInput, action Action, applyThreshold bool, threshold float64, timeout time.Duration, failOpen bool) *CheckResult {
+	leave := answer.CheckTurn(ctx, 0)
+	defer leave() // when there is no copy
 	owned, err := cloneCheckInput(input)
 	if err != nil {
 		// No check ran. Apply the same explicit failure policy and record it.
 		return &CheckResult{Err: err, FailureAdmitted: failOpen, Message: "guardrail_unavailable: could not snapshot guardrail input"}
 	}
 	owned.Action = action
+	owned.RewriteResponse = input != nil && input.RewriteResponse
+	owned.InspectionOnly = input != nil && input.InspectionOnly
+	owned.StreamRedact = input != nil && input.StreamRedact
+	if input != nil {
+		owned.responseProjection = input.responseProjection
+	}
 	var beforeRequest, beforeResponse []byte
 	var before definitions
 	mutates := willMutateInput(g, action)
+	if input != nil && input.InspectionOnly && action != ActionBlock && mutates &&
+		input.responseProjection != nil && *input.responseProjection != nil && owned.Response != nil {
+		owned.Response.Choices = (*input.responseProjection).Choices
+	}
 	if mutates {
 		before = definitionsOf(owned.Request)
 		if owned.Request != nil {
@@ -139,8 +174,10 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 			beforeResponse, _ = json.Marshal(owned.Response.Choices)
 		}
 	}
+	leave()
 	cr := p.runGuardrailSafe(ctx, g, owned, timeout, failOpen)
 	if messages, descriptions := published(g, cr, applyThreshold, threshold); mutates && (messages || descriptions) {
+		defer answer.CheckTurn(ctx, 0)() // to compare the answer and take the rewrite over
 		// Only wire-backed content is remediated. Projections still report the
 		// attempted rewrite, but subsequent checks must see the original bytes.
 		rewroteWire := false
@@ -168,9 +205,13 @@ func (p *GuardrailPlugin) runOrgCheckWithPolicy(ctx context.Context, g Guardrail
 			after, _ := json.Marshal(owned.Response.Choices)
 			changed := !bytes.Equal(beforeResponse, after)
 			cr.InputRewritten = cr.InputRewritten || changed
-			if !input.InspectionOnly {
-				input.Response.Choices = owned.Response.Choices
-				if changed {
+			if changed {
+				if input.InspectionOnly && input.responseProjection != nil {
+					*input.responseProjection = mergeCheckResponseProjection(input.Response, *input.responseProjection, owned.Response)
+				} else {
+					input.Response.Choices = owned.Response.Choices
+				}
+				if !input.InspectionOnly {
 					rewroteWire = true
 				}
 			}

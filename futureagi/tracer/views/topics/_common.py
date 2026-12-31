@@ -177,13 +177,60 @@ def rate_limited(gm, message: str):
     )
 
 
-def credits_refused(gm, organization, project):
-    """Billing's refusal of a step that reads a few sessions, as Insights
-    refuses a preview; None when it may run or nothing is billed here."""
+def credits_refused(gm, organization, project, *, sample_size: int):
+    """Billing's refusal of a step that reads ``sample_size`` sessions, as
+    Insights refuses a preview; None when it may run or nothing is billed
+    here. Every caller says its own size: a default would refuse small steps
+    for the price of a large one."""
     from tracer.views import insights as insight_views
 
+    project_cap = None
+    project_used = 0.0
+    if insight_views._billing() is not None:
+        config = TopicConfig._base_manager.filter(
+            project_id=project.id, deleted=False
+        ).first()
+        project_cap = getattr(config, "credit_cap", None)
+        if project_cap is not None:
+            from ee.agenthub.topics.billing import month_to_date
+
+            project_used = month_to_date(project)
     return insight_views._credits_refused(
-        gm, organization, "preview", unit="sessions", project=project
+        gm,
+        organization,
+        "preview",
+        sample_size=sample_size,
+        unit="sessions",
+        project=project,
+        project_cap=project_cap,
+        project_used=project_used,
+    )
+
+
+def sample_refused(gm, organization, project, n_units: int):
+    """A refusal when the credits left, the project's own cap among them,
+    don't cover ``n_units`` sessions read with its reading model
+    (``credits_refused`` prices a few), else None. Nothing is refused where
+    nothing is billed."""
+    from tracer.views.insights import CREDIT_CHECK_UNAVAILABLE
+
+    try:
+        from ee.agenthub.topics import billing
+    except ImportError:
+        return None
+    try:
+        if not billing.cap_reached(organization, project, n_units=n_units):
+            return None
+    except billing.CreditCheckUnavailable:
+        return gm.custom_error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            CREDIT_CHECK_UNAVAILABLE,
+            code="credit_check_unavailable",
+        )
+    return gm.custom_error_response(
+        status.HTTP_402_PAYMENT_REQUIRED,
+        "The AI credits left don't cover this sample. Raise the limit or use Basic.",
+        code="credits_exhausted",
     )
 
 

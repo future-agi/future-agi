@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: leashgate
+version: 1.0.0
+name: Leashgate
+description: 'Firewall for AI agents: check risky actions, approve rules, see what agents did.'
+vendor:
+  name: Leashgate
+  domains:
+  - leashgate.com
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://leashgate.com/docs/integrations/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://leashgate.com/docs/integrations/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

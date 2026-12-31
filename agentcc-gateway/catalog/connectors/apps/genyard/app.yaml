@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: genyard
+version: 1.0.0
+name: Genyard
+description: Generate images, video, voice and text on GPU machines in Compute accounts your Organization owns.
+vendor:
+  name: Genyard
+  domains:
+  - genyard.ai
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://www.genyard.ai/docs/quickstart-agent/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.genyard.ai/docs/quickstart-agent/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

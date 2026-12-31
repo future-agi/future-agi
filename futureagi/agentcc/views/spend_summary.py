@@ -26,7 +26,6 @@ from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccAPIKey,
     AgentccOrgConfig,
-    AgentccRequestLog,
     AgentccRequestMetricBucket,
     AgentccSpendLedger,
 )
@@ -38,6 +37,7 @@ from agentcc.serializers.contracts import (
 )
 from agentcc.services.budget_validation import budget_key_identifiers
 from agentcc.services.request_tag_budgets import tag_budget_spend
+from agentcc.services.retention import spend_request_logs
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import workspace_q
@@ -234,11 +234,7 @@ class SpendSummaryView(APIView):
             period = request.validated_query_data.get("period", "monthly")
             start = _period_start(period)
 
-            logs = AgentccRequestLog.no_workspace_objects.filter(
-                started_at__gte=start,
-                deleted=False,
-                cache_hit=False,
-            )
+            logs = spend_request_logs().filter(started_at__gte=start, cache_hit=False)
             buckets = AgentccRequestMetricBucket.no_workspace_objects.filter(
                 bucket_start__gte=start,
                 deleted=False,
@@ -455,11 +451,19 @@ class SpendSummaryView(APIView):
                 if budgeted_key_ids:
                     per_key_id_totals: dict[str, dict[str, Decimal]] = {}
                     budgeted_org_ids = list(budgeted_key_ids)
+                    all_budgeted_key_ids = sorted(
+                        {
+                            ident
+                            for idents in budgeted_key_ids.values()
+                            for ident in idents
+                        }
+                    )
                     for qs in (logs, buckets, ledger):
                         for row in (
-                            qs.filter(organization_id__in=budgeted_org_ids)
-                            .exclude(api_key_id__isnull=True)
-                            .exclude(api_key_id="")
+                            qs.filter(
+                                organization_id__in=budgeted_org_ids,
+                                api_key_id__in=all_budgeted_key_ids,
+                            )
                             .values("organization_id", "api_key_id")
                             .annotate(total=cost_sum)
                             .filter(total__gt=0)
@@ -480,9 +484,9 @@ class SpendSummaryView(APIView):
             # Per-org, per-user spend (omitted for API-key-pair callers, which
             # are scoped strictly to their own key's spend).
             if scope_kind != "api_key":
-                for qs in (logs, ledger):
+                for user_qs in (logs, ledger):
                     for row in (
-                        qs.exclude(user_id__isnull=True)
+                        user_qs.exclude(user_id__isnull=True)
                         .exclude(user_id="")
                         .values("organization_id", "user_id")
                         .annotate(total=cost_sum)

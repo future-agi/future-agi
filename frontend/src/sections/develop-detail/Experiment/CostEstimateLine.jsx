@@ -31,18 +31,20 @@ import { useEngineCostInputs } from "./useEngineCostInputs";
 
 /**
  * options-truth L3 G3: the inputs every estimate surface reads (Review,
- * footer, Details): the rows that will run (a door's picked rows, else the
- * new rows when carry-over is on, else every row), the experiment's "At
- * most N at once" and the replay mode.
+ * footer, Details): the rows that will run (the rows the server counted as
+ * new when carry-over is on, else a door's picked rows, else every row), the
+ * experiment's "At most N at once" and the replay mode.
  */
 function useEstimateInputs(values) {
   const {
     datasetId,
     versions,
     savedVersions,
+    runsCurrentRows,
     exampleCount,
     rows: sampleRows,
     columns,
+    mappingColumns,
   } = useExperimentForm();
   // L5 G3: the engine's inputs (agent node models, custom model prices).
   const engine = useEngineCostInputs(values?.promptConfig);
@@ -53,19 +55,20 @@ function useEstimateInputs(values) {
     values,
     versions,
     savedVersions,
+    runsCurrentRows,
+    columns: mappingColumns,
     datasetId,
   });
   const picked = values?.rowIds?.length ?? 0;
-  const carry = picked
-    ? null
-    : carryOf({
-        values,
-        versions,
-        savedVersions,
-        history,
-        preview: carryPreview,
-      });
-  const rows = picked || (carry ? carry.toRun : exampleCount);
+  const carry = carryOf({
+    values,
+    versions,
+    savedVersions,
+    currentRows: runsCurrentRows,
+    history,
+    preview: carryPreview,
+  });
+  const rows = carry ? carry.rows : picked || exampleCount;
   return {
     history,
     carry,

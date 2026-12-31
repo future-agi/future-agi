@@ -32,7 +32,7 @@ describe("AnyAgentFrameworkPanel offers what the engine builds", () => {
       "framework-tile-langgraph-js",
     ]);
     expect(refusal()).toHaveTextContent(
-      "LangGraph (JS/TS): you can deploy this.",
+      /^This is a LangGraph \(JS\/TS\) project file\. To deploy the project, choose its folder or a \.tar\.gz of it\.$/,
     );
   });
 
@@ -93,6 +93,8 @@ describe("AnyAgentFrameworkPanel offers what the engine builds", () => {
   ])("knows %s", (_what, text) => {
     render(<AnyAgentFrameworkPanel />);
     paste(text);
-    expect(refusal()).toHaveTextContent("Omega: you can deploy this.");
+    expect(refusal()).toHaveTextContent(
+      /^This is an Omega project file\. To deploy the project, choose its folder or a \.tar\.gz of it\.$/,
+    );
   });
 });

@@ -86,7 +86,9 @@ from tfc.utils.client_ip import (  # noqa: F401 (re-exported for existing caller
     _PRIVATE_IPV4_NETWORKS,
     get_client_ip,
 )
+from tfc.utils.compose_secrets import FORMER_COMPOSE_SECRET_KEY
 from tfc.utils.error_codes import get_error_message
+from tfc.utils.path_redaction import redact_token_path
 
 logger = structlog.get_logger(__name__)
 security_logger = structlog.get_logger("saml2_auth.security")
@@ -132,7 +134,7 @@ ANNOTATION_QUEUE_ROLE_SCOPED_WRITE_PATHS = (
     ),
     re.compile(
         r"/model-hub/annotation-queues/[^/]+/items/[^/]+/"
-        r"(?:annotations/submit|complete|skip|release|review)/?$"
+        r"(?:annotations/submit|pairwise/submit|complete|skip|release|review)/?$"
     ),
     re.compile(r"/model-hub/annotation-queues/[^/]+/items/[^/]+/" r"discussion/?$"),
     re.compile(
@@ -702,6 +704,9 @@ class APIKeyAuthentication(BaseAuthentication):
                 enforce_org_2fa_for_request(
                     user, organization, request=request, has_2fa=saved["has_2fa"]
                 )
+                # The saved scope may come from a route that is open to a
+                # waitlisted organization, so every request checks its own route.
+                enforce_waitlist_gate(request, organization)
         else:
             organization = self._resolve_organization(request, user)
             org_revision = None
@@ -801,7 +806,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 reason="read_only" if workspace else "no_workspace",
                 user_id=str(user.id),
                 organization_id=str(organization.id),
-                path=request.path,
+                path=redact_token_path(request.path),
                 method=request.method,
             )
             if workspace is None and org_level >= Level.MEMBER:
@@ -841,7 +846,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 reason="not_an_organization_member",
                 user_id=str(user.id),
                 organization_id=str(organization.id),
-                path=request.path,
+                path=redact_token_path(request.path),
                 method=request.method,
             )
             raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
@@ -905,7 +910,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 "access_denied",
                 reason="no_organization",
                 user_id=str(user.id),
-                path=request.path,
+                path=redact_token_path(request.path),
                 method=request.method,
             )
             raise PermissionDenied(
@@ -1018,11 +1023,15 @@ class APIKeyAuthentication(BaseAuthentication):
             return None
 
         # 5. Legacy fallback: user.organization FK (for old accounts without membership records)
-        # Only use if user has no memberships at all (truly legacy account)
+        # Only use if user has no memberships at all (truly legacy account). A
+        # soft-deleted one in that organization counts, as it does in
+        # User.get_membership_level: that organization would refuse every
+        # request, the accept of a new invite to it included.
         if (
             user.organization
-            and not OrganizationMembership.no_workspace_objects.filter(
-                user=user
+            and not OrganizationMembership._base_manager.filter(
+                Q(deleted=False) | Q(organization_id=user.organization_id),
+                user=user,
             ).exists()
         ):
             logger.debug(
@@ -1746,19 +1755,23 @@ def generate_encrypted_message(key_value_pairs: dict) -> str:
     return encrypted.decode()
 
 
-def decrypt_message(encrypted_message: str) -> dict[str, Any]:
+def decrypt_message(
+    encrypted_message: str, *, secret_key: str | bytes | None = None
+) -> dict[str, Any]:
     """
     Decrypt an encrypted message back to the original key-value pairs.
 
     Args:
         encrypted_message (str): The encrypted message to decrypt
+        secret_key: The key it was encrypted under; settings.SECRET_KEY if None
 
     Returns:
         dict: Original key-value pairs
     """
     try:
         # Generate key from settings secret key
-        secret_key = settings.SECRET_KEY
+        if secret_key is None:
+            secret_key = settings.SECRET_KEY
         if isinstance(secret_key, bytes):
             secret_key_bytes = secret_key
         else:
@@ -1795,6 +1808,20 @@ def decrypt_message(encrypted_message: str) -> dict[str, Any]:
         raise e
     except Exception as ex:
         raise AuthenticationFailed("Invalid token format") from ex
+
+
+def decrypt_stored_message(encrypted_message: str) -> dict[str, Any]:
+    """
+    Decrypt a message this server keeps in its database.
+
+    A stored row outlives the SECRET_KEY of a Distributed install from v1.68 or
+    earlier that set none, so it is also read under the key used then. Never for
+    a token that a caller presents: use decrypt_message for those.
+    """
+    try:
+        return decrypt_message(encrypted_message)
+    except AuthenticationFailed:
+        return decrypt_message(encrypted_message, secret_key=FORMER_COMPOSE_SECRET_KEY)
 
 
 def _touch_live_token(rows, now, *, throttle):
@@ -2235,32 +2262,6 @@ class CacheUnavailable(APIException):
     default_code = "service_unavailable"
 
 
-class TraceContentUnavailable(APIException):
-    """A trajectory-store read that cannot be answered exactly right now
-    (a retryable ``TrajectoryHydrationUnavailable``): never a preview, never
-    a 500. Sent with ``Retry-After``."""
-
-    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    default_detail = "Trace data is temporarily unavailable. Please retry."
-    default_code = "service_unavailable"
-    # Seconds; DRF's handler sends it as ``Retry-After``.
-    wait: int | None = None
-
-
-class TraceContentUnsupported(APIException):
-    """A trajectory-store read that cannot be answered exactly at all (a
-    deterministic ``TrajectoryHydrationUnavailable``: a filter, sort or
-    attribute with no exact form over compacted trace content, or content
-    that is gone). No ``Retry-After``: the same request fails the same way."""
-
-    status_code = status.HTTP_503_SERVICE_UNAVAILABLE
-    default_detail = (
-        "This request cannot be answered exactly for this trace data. "
-        "Retrying will not help."
-    )
-    default_code = "trace_content_unsupported"
-
-
 def _database_unavailable_metadata(exc):
     """Allowlisted attribution only: never render exceptions or inspect locals."""
 
@@ -2330,35 +2331,8 @@ def _error_response(exc, context):
     from rest_framework.views import exception_handler
 
     from tfc.ee_gating import FeatureUnavailable
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryContentUnavailable,
-        TrajectoryHydrationUnavailable,
-    )
 
-    if isinstance(exc, TrajectoryContentUnavailable):
-        # The full content is gone (lost items, checksum mismatch, kill
-        # switch): a preview is never served in its place, and retrying the
-        # same request cannot help.
-        logger.warning(
-            "api_trajectory_content_unavailable",
-            surface=exc.surface,
-            span_count=len(exc.span_ids),
-        )
-        exc = TraceContentUnsupported()
-    elif isinstance(exc, TrajectoryHydrationUnavailable):
-        logger.warning(
-            "api_trajectory_read_unavailable",
-            error_code=exc.code,
-            retryable=exc.retryable,
-        )
-        retry_after = exc.retry_after_s
-        if retry_after is not None:
-            exc = TraceContentUnavailable()
-            # DRF sends ``wait`` as the Retry-After header.
-            exc.wait = retry_after
-        else:
-            exc = TraceContentUnsupported()
-    elif isinstance(exc, (OperationalError, InterfaceError)):
+    if isinstance(exc, (OperationalError, InterfaceError)):
         logger.warning(
             "api_database_unavailable", **_database_unavailable_metadata(exc)
         )

@@ -235,7 +235,21 @@ const BASE_TRACE_FILTER_FIELDS = [
   { value: "provider", label: "Provider", type: "string" },
   { value: "environment", label: "Environment", type: "string" },
   { value: "release", label: "Release", type: "string" },
-  { value: "tag", label: "Tag", type: "string" },
+  {
+    value: "tag",
+    label: "Tag",
+    type: "string",
+    // A trace holds a list of tags and the server matches whole tags in it, so
+    // it has no "starts with" or "ends with" for them.
+    operators: [
+      "in",
+      "not_in",
+      "contains",
+      "not_contains",
+      "is_null",
+      "is_not_null",
+    ],
+  },
 ];
 
 // Users discover custom attributes through the trace catalog, but these row
@@ -4762,14 +4776,15 @@ function ValuePicker({
   const isIdOnlyField =
     !hasStaticChoices &&
     isNativeIdField(propertyId, property?.apiColType || propertyCategory);
-  // A field whose values are read from the server once its list opens (not
-  // an ID, which takes typed values only, nor free text).
+  // Session values come from the curated trace_sessions catalog, so list them
+  // on open like Sessions' Session ID while keeping trace_id/span_id search-only.
+  const isSearchOnlyIdField = isIdOnlyField && propertyId !== "session";
   const listsValuesOnOpen =
     readsRemoteFilterValues(source) &&
     !hasStaticChoices &&
     !isSkillField &&
     !isSessionFreeTextField &&
-    !isIdOnlyField;
+    !isSearchOnlyIdField;
 
   // Backend search: every non-static cursor-backed vocabulary. A real
   // annotation, annotator, or dynamic eval value outside page one cannot be
@@ -4830,7 +4845,7 @@ function ValuePicker({
       !isSessionFreeTextField &&
       Boolean(anchorEl) &&
       !customSearchValueTooLong &&
-      (!isIdOnlyField || Boolean(debouncedSearch)),
+      (!isSearchOnlyIdField || Boolean(debouncedSearch)),
   });
   // `exhausted` is the authoritative terminal state. `limit_reached` remains
   // resumable when the hook validated an advancing signed cursor.
@@ -4944,7 +4959,7 @@ function ValuePicker({
     if (
       !search ||
       isSessionFreeTextField ||
-      isIdOnlyField ||
+      isSearchOnlyIdField ||
       searchesOwnValues
     )
       return options;
@@ -4956,7 +4971,7 @@ function ValuePicker({
     options,
     search,
     isSessionFreeTextField,
-    isIdOnlyField,
+    isSearchOnlyIdField,
     searchesOwnValues,
     customSearchValueTooLong,
   ]);
@@ -5039,11 +5054,20 @@ function ValuePicker({
         : matchValue.toLowerCase() === customSearchValue.toLowerCase(),
     ),
   );
+  // Native session filters bind against ClickHouse UUID columns; never offer
+  // `+ Specify` for display labels or while suggestions are still loading.
+  const isSessionUuidField =
+    metricType === "system_metric" &&
+    (filterValueMetricName === "session" ||
+      propertyId === "session_id" ||
+      propertyId === "trace_session_id");
   const showCustomValueRow = Boolean(
     property?.allowCustomValue !== false &&
+      !isLoading &&
       customSearchValue &&
       !customSearchValueTooLong &&
-      !searchMatchesExistingOption,
+      !searchMatchesExistingOption &&
+      (!isSessionUuidField || isUuid(customSearchValue)),
   );
 
   // What the closed trigger says while nothing is chosen. A closed Skills
@@ -6480,6 +6504,10 @@ const TraceFilterPanel = ({
   ValuePickerOverride,
   showAi = true,
   showQueryTab = true,
+  // The caller's own Expression mode, shown beside Basic and Query, and the
+  // mode the panel opens in (null keeps the last one).
+  expressionTab = null,
+  initialTab = null,
   categories: categoriesOverride,
   propertyFilter,
   operatorFilter,
@@ -6656,8 +6684,13 @@ const TraceFilterPanel = ({
   );
   const chooseTab = (tab) => {
     setActiveTab(tab);
-    rememberMode(modeMemoryKey, tab);
+    if (tab !== "expression") rememberMode(modeMemoryKey, tab);
   };
+  useEffect(() => {
+    if (open && initialTab) setActiveTab(initialTab);
+  }, [open, initialTab]);
+  const shownTab =
+    activeTab === "expression" && !expressionTab ? "basic" : activeTab;
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
@@ -6715,6 +6748,7 @@ const TraceFilterPanel = ({
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
+    limitMessage: aiLimitMessage,
     refusal: aiRefusal,
   } = useAIFilter(schemaAi ? schemaAi.schema : aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
@@ -7807,9 +7841,12 @@ const TraceFilterPanel = ({
                 variant="caption"
                 sx={{ fontSize: 11, color: "text.secondary", px: 0.5 }}
               >
-                {/* A request the server refused says what to change; only
-                    an outage or a timeout is "unavailable". */}
-                {aiRefusal || "AI unavailable, use filters below"}
+                {/* A rate limit says which budget ran out and how long to
+                    wait; a request the server refused says what to change;
+                    only an outage or a timeout is "unavailable". */}
+                {aiLimitMessage ||
+                  aiRefusal ||
+                  "AI unavailable, use filters below"}
               </Typography>
             )}
             {aiEmpty && !aiError && !aiLoading && (
@@ -7838,7 +7875,7 @@ const TraceFilterPanel = ({
         {/* Tabs */}
         {showQueryTab && (
           <Tabs
-            value={activeTab}
+            value={shownTab}
             onChange={(_, v) => {
               chooseTab(v);
               // The notices are about the last Query edit and the last Ask
@@ -7857,11 +7894,12 @@ const TraceFilterPanel = ({
           >
             <Tab value="basic" label="Basic" />
             <Tab value="query" label="Query" />
+            {expressionTab && <Tab value="expression" label="Expression" />}
           </Tabs>
         )}
 
         {/* Basic tab */}
-        {(activeTab === "basic" || !showQueryTab) && (
+        {(shownTab === "basic" || !showQueryTab) && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
             {rows.length >= 2 && (() => {
               const alwaysAndSet = new Set(alwaysAndFields || []);
@@ -8081,6 +8119,11 @@ const TraceFilterPanel = ({
           </Box>
         )}
 
+        {/* Expression tab — the caller's own content */}
+        {showQueryTab && shownTab === "expression" && (
+          <Box sx={{ px: 0.5, pt: 0.25 }}>{expressionTab}</Box>
+        )}
+
         {/* Query tab — inline token builder using same properties from dashboard API */}
         {showQueryTab && activeTab === "query" && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
@@ -8252,6 +8295,8 @@ TraceFilterPanel.propTypes = {
   ValuePickerOverride: PropTypes.elementType,
   showAi: PropTypes.bool,
   showQueryTab: PropTypes.bool,
+  expressionTab: PropTypes.node,
+  initialTab: PropTypes.oneOf(["basic", "query", "expression"]),
   categories: PropTypes.array,
   propertyFilter: PropTypes.func,
   operatorFilter: PropTypes.func,

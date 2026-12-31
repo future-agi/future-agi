@@ -7,9 +7,10 @@ import qrcode
 import structlog
 from django.conf import settings
 from django.core.cache import cache
+from django.db import transaction
 from django.utils import timezone
 
-from accounts.authentication import decrypt_message, generate_encrypted_message
+from accounts.authentication import decrypt_stored_message, generate_encrypted_message
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
     REFRESH_TOKEN_EXPIRATION_TIME_IN_SECONDS,
@@ -59,28 +60,30 @@ def confirm_totp_device(user, code):
     """Verify a TOTP code against the user's unconfirmed device.
     If valid: mark device as confirmed, generate recovery codes, return True.
     """
-    try:
-        device = UserTOTPDevice.objects.get(user=user, confirmed=False)
-    except UserTOTPDevice.DoesNotExist:
-        return False
+    with transaction.atomic():
+        try:
+            device = UserTOTPDevice.objects.select_for_update().get(
+                user=user, confirmed=False
+            )
+        except UserTOTPDevice.DoesNotExist:
+            return False
 
-    # Decrypt the secret
-    decrypted = decrypt_message(device.secret_encrypted)
-    secret = decrypted.get("secret")
-    if not secret:
-        return False
+        decrypted = decrypt_stored_message(device.secret_encrypted)
+        secret = decrypted.get("secret")
+        if not secret:
+            return False
 
-    # Verify the code
-    totp = pyotp.TOTP(secret)
-    if not totp.verify(code, valid_window=1):
-        return False
+        now = timezone.now()
+        totp = pyotp.TOTP(secret)
+        if not _consume_totp_step(device, totp, code, now=now):
+            return False
 
-    # Mark as confirmed (don't set last_used_at — that's for login verification only,
-    # and setting it here would trigger the replay-prevention window)
-    device.confirmed = True
-    device.save(update_fields=["confirmed", "updated_at"])
+        # Confirmation consumes the step but does not set last_used_at. That field
+        # records the time of the last login verification only.
+        device.confirmed = True
+        device.save(update_fields=["confirmed", "updated_at"])
 
-    return True
+        return True
 
 
 def _match_totp_step(
@@ -100,6 +103,24 @@ def _match_totp_step(
     return None
 
 
+def _consume_totp_step(device, totp: pyotp.TOTP, code: str, *, now) -> bool:
+    """Claim a matching TOTP counter step in the shared step cache."""
+    matched_step = _match_totp_step(totp, code, for_time=now, valid_window=1)
+    if matched_step is None:
+        return False
+
+    window_ttl = max(int(totp.interval) * 4, 120)
+    last_step_key = f"totp_last_step:{device.pk}"
+    last_step = cache.get(last_step_key)
+    if isinstance(last_step, int) and matched_step <= last_step:
+        return False
+    step_key = f"totp_used_step:{device.pk}:{matched_step}"
+    if not cache.add(step_key, 1, timeout=window_ttl):
+        return False
+    cache.set(last_step_key, matched_step, timeout=window_ttl)
+    return True
+
+
 def verify_totp_code(user, code):
     """Verify a TOTP code against the user's confirmed device.
     Used during login 2FA verification.
@@ -114,28 +135,14 @@ def verify_totp_code(user, code):
     if device.last_used_at and (now - device.last_used_at).total_seconds() < 30:
         return False
 
-    decrypted = decrypt_message(device.secret_encrypted)
+    decrypted = decrypt_stored_message(device.secret_encrypted)
     secret = decrypted.get("secret")
     if not secret:
         return False
 
     totp = pyotp.TOTP(secret)
-    matched_step = _match_totp_step(totp, code, for_time=now, valid_window=1)
-    if matched_step is None:
+    if not _consume_totp_step(device, totp, code, now=now):
         return False
-
-    # Prevent code reuse across the full valid_window (T-1, T, T+1) and
-    # concurrent submissions: each counter step can be consumed at most once,
-    # and steps must advance monotonically.
-    window_ttl = max(int(totp.interval) * 4, 120)
-    last_step_key = f"totp_last_step:{device.pk}"
-    last_step = cache.get(last_step_key)
-    if isinstance(last_step, int) and matched_step <= last_step:
-        return False
-    step_key = f"totp_used_step:{device.pk}:{matched_step}"
-    if not cache.add(step_key, 1, timeout=window_ttl):
-        return False
-    cache.set(last_step_key, matched_step, timeout=window_ttl)
 
     device.last_used_at = now
     device.save(update_fields=["last_used_at", "updated_at"])

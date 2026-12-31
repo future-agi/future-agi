@@ -27,14 +27,11 @@ import {
   extractLatencies,
 } from "src/components/CallLogsDetailDrawer/utils";
 import { getSpanAttributes } from "src/components/traceDetailDrawer/DrawerRightRenderer/getSpanData";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 import AttributesTable from "./AttributesTable";
 import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
 import ScenarioView from "./ScenarioView";
 import { isEmptyPersona } from "./persona.utils";
-import { passedByEvalId } from "src/components/traceDetail/evalVerdict";
 
 const TABS = {
   ANALYTICS: "analytics",
@@ -64,7 +61,7 @@ const VoiceRightPanel = ({
   initialEvalFocus = false,
 }) => {
   const { canEdit } = useObserveProjectPermissions();
-  const [currentTab, setCurrentTab] = useState(TABS.ANALYTICS);
+  const [chosenTab, setCurrentTab] = useState(TABS.ANALYTICS);
   const evalFocusSeededRef = useRef(false);
   useEffect(() => {
     if (!initialEvalFocus) {
@@ -91,18 +88,6 @@ const VoiceRightPanel = ({
       spans[0]
     );
   }, [data?.observation_span]);
-  // Sides of the call the backend could only serve as a stored preview. Only
-  // the root span's marker counts (child markers are not aggregated); the
-  // call-level marker is read too for older payloads. Informational only.
-  const unavailableSides = useMemo(
-    () => [
-      ...new Set([
-        ...knownUnavailableSides(observationSpan?.content_unavailable),
-        ...knownUnavailableSides(data?.content_unavailable),
-      ]),
-    ],
-    [observationSpan, data?.content_unavailable],
-  );
   // Voice detail can receive the trace-detail tree directly or its legacy
   // flattened root span. Prefer the additive rollup whenever either shape
   // supplies it; scalar eval outputs remain the compatibility fallback.
@@ -197,6 +182,11 @@ const VoiceRightPanel = ({
     }
     return t;
   }, [hasLogs, hasScenarioData, hideAnnotationTab]);
+  // The choice is kept while stepping between calls; a call without that tab
+  // (no scenario, no logs) shows its analytics instead of an empty panel.
+  const currentTab = tabs.some((tab) => tab.value === chosenTab)
+    ? chosenTab
+    : TABS.ANALYTICS;
 
   const analyticsProps = useMemo(() => {
     if (isSimulate) return simulateAnalyticsProps(data);
@@ -235,8 +225,14 @@ const VoiceRightPanel = ({
   //  - arrays of { name, score, reason, ... }
   // The shared EvalsTabView uses a canonical 0-100 score and eval_name
   // field so the trace drawer's traffic-light bucketing kicks in.
-  const passedById = useMemo(
-    () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
+  const servedById = useMemo(
+    () =>
+      new Map(
+        (isSimulate && Array.isArray(data?.evaluations)
+          ? data.evaluations
+          : []
+        ).map((one) => [String(one?.id), one]),
+      ),
     [isSimulate, data],
   );
   const isPreScaledObserveOutput = !isSimulate && Boolean(data?.eval_outputs);
@@ -252,6 +248,7 @@ const VoiceRightPanel = ({
 
     return rows.map(([id, e], i) => {
       const rawValue = e?.score ?? e?.output ?? e?.value;
+      const served = servedById.get(String(e?.id ?? id));
       let score = null;
       let scoreLabel;
       let scoreItems;
@@ -307,7 +304,10 @@ const VoiceRightPanel = ({
         score,
         score_label: scoreLabel,
         score_items: scoreItems,
-        passed: passedById[String(e?.id ?? id)],
+        passed: served?.passed,
+        required: served?.required,
+        optional: served?.optional,
+        passThreshold: served?.pass_threshold,
         explanation: e?.reason || e?.explanation || e?.skipped_reason,
         error: e?.error === true,
         skipped: e?.skipped === true || e?.status === "skipped",
@@ -343,7 +343,7 @@ const VoiceRightPanel = ({
         },
       };
     });
-  }, [evalRows, passedById, isPreScaledObserveOutput]);
+  }, [evalRows, servedById, isPreScaledObserveOutput]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {
@@ -396,12 +396,6 @@ const VoiceRightPanel = ({
         hiddenActionIds={hiddenActionIds}
         hideStatusChip={hideStatusChip}
       />
-
-      {unavailableSides.length > 0 && (
-        <Box sx={{ flexShrink: 0, px: 1.25, pb: 0.5 }}>
-          <ContentUnavailableChip sides={unavailableSides} subject="call" />
-        </Box>
-      )}
 
       <Stack
         direction="row"

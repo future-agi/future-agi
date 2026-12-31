@@ -36,6 +36,7 @@ import {
   getYAxisRangeWarning,
   getAutoYAxisBounds,
   getFittedYAxisBounds,
+  getTopSeriesIndices,
   getVisibleIndices,
   getSavedSeriesAxisSide,
   getSeriesAxisKey,
@@ -51,6 +52,7 @@ import {
   toAxisConfigPayload,
   getTableDateFormat,
 } from "../widgetUtils";
+import { buildWidgetTable } from "../widgetExportFormat";
 import { ALL_AGGREGATIONS } from "../constants";
 
 describe("axis config contract", () => {
@@ -2458,6 +2460,94 @@ describe("buildHorizontalBarRows", () => {
     expect(rows[1].total).toBe(10);
     expect(rows[1].segments).toHaveLength(1);
     expect(maxVal).toBe(100);
+  });
+
+  it("sizes a bar by the series' whole-window aggregate value when present", () => {
+    const traceCount = {
+      key: "traces",
+      name: "Traces",
+      metricName: "Traces",
+      aggregation: "count_distinct",
+      data: [
+        { x: 1, y: 2 },
+        { x: 2, y: 2 },
+        { x: 3, y: 2 },
+      ],
+    };
+    expect(buildHorizontalBarRows([traceCount]).maxVal).toBe(2);
+    expect(
+      buildHorizontalBarRows([{ ...traceCount, aggregateValue: 6 }]).maxVal,
+    ).toBe(6);
+  });
+
+  it("shows one whole-window value on the card, pie slice and bar from one response", () => {
+    const buckets = (value) =>
+      ["2026-07-09", "2026-07-10", "2026-07-11"].map((day) => ({
+        timestamp: `${day}T00:00:00Z`,
+        value,
+      }));
+    const { series } = getDashboardMetricSeriesState([
+      {
+        name: "Traces",
+        aggregation: "count_distinct",
+        query_complete: true,
+        query_status: "complete",
+        query_sampled: false,
+        series: [
+          { name: "gpt", data: buckets(2), aggregate_value: 6 },
+          { name: "claude", data: buckets(1), aggregate_value: 3 },
+        ],
+      },
+    ]);
+    const bucketMeans = series.map((s) =>
+      getSeriesScalar(s.data, s.aggregation),
+    );
+    expect(bucketMeans).toEqual([2, 1]);
+
+    // The helper the cards and sorts call (their render sites are covered in
+    // WidgetChart.test.jsx and WidgetEditorAggregateValue.test.jsx).
+    expect(
+      series.map((s) =>
+        getSeriesScalar(s.data, s.aggregation, s.aggregateValue),
+      ),
+    ).toEqual([6, 3]);
+    // Agg column of the preview table, CSV export and copy.
+    const { rows } = buildWidgetTable({
+      previewSeries: series,
+      aggColumnLabel: "Unique count",
+      isDistributionChart: false,
+      formatBucket: (x) => x,
+      getSeriesScalar,
+    });
+    expect(rows.map((r) => r[1])).toEqual([6, 3]);
+    // Pie slices.
+    expect(groupPieSeries(series)[0].slices).toEqual([
+      { name: "gpt", value: 6 },
+      { name: "claude", value: 3 },
+    ]);
+    // Horizontal bars.
+    expect(buildHorizontalBarRows(series).rows.map((r) => r.total)).toEqual([
+      6, 3,
+    ]);
+  });
+
+  it("picks the default visible series in the API's ranked order, without re-ranking", () => {
+    // The API sent each metric's series largest first. Later series carry
+    // larger values and sums, which a frontend re-rank would promote.
+    const at = (metricIndex, value) => ({
+      metricIndex,
+      aggregation: "count_distinct",
+      data: [{ x: 0, y: value }],
+      aggregateValue: value,
+    });
+    const series = [at(0, 1), at(0, 50), at(0, 90), at(1, 2), at(1, 80)];
+    // Each metric's next series in turn: metric 0 #1, metric 1 #1, metric 0 #2.
+    expect([...getTopSeriesIndices(series, 3)]).toEqual([0, 3, 1]);
+    // A single metric keeps plain response order (dataset reads too).
+    const single = [at(0, 1), at(0, 50), at(0, 90)].map(
+      ({ metricIndex: _m, ...s }) => ({ ...s, aggregateValue: undefined }),
+    );
+    expect([...getTopSeriesIndices(single, 2)]).toEqual([0, 1]);
   });
 
   it("stacks multiple ungrouped metrics into a single part-to-whole Total row", () => {

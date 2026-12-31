@@ -439,6 +439,15 @@ def claim_text_call_charge(call_execution) -> bool:
     return True
 
 
+def text_call_charge_claimed(call_execution) -> bool:
+    """Whether this attempt of a text call was already charged (its claim,
+    ``claim_text_call_charge``, is on the row as given)."""
+    metadata = call_execution.call_metadata or {}
+    return metadata.get("text_cost_charged_attempt") == _call_attempt_key(
+        call_execution
+    )
+
+
 @contextlib.contextmanager
 def text_call_emission_scope():
     """Record, for the code run inside it, which calls had their TEXT_CALL
@@ -856,6 +865,7 @@ from simulate.utils.processing_outcomes import (
     set_processing_skip_metadata,
 )
 from simulate.utils.recording_sources import RECORDING_KEYS
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import (
     accrue_run_eval_cost,
     eval_source,
@@ -979,7 +989,9 @@ def conversation_presence_signals(
     return message_count, has_agent_message, has_customer_message
 
 
-MAX_TOOL_CALLS_PER_EVALUATION = 25
+# High enough that every tool call of a long agent conversation gets a verdict; it
+# only stops a conversation that never ends.
+MAX_TOOL_CALLS_PER_EVALUATION = 1000
 MAX_TOOL_EVAL_CONTEXT_CHARS = 12_000
 MAX_TOOL_EVAL_NEIGHBOR_CALLS = 10
 
@@ -1811,7 +1823,13 @@ class TestExecutor:
             }
 
     def _saved_row_selection(self, run_test: RunTest) -> tuple[set[str], int]:
-        """The saved dataset rows a run can still run, and how many it skips."""
+        """The saved dataset rows a run can still run, and how many it skips.
+
+        Saved ids that never named a row of these scenarios select nothing, so the
+        run covers every row: scenarios hold copies of their dataset's rows, and
+        nothing checked the ids when they were saved. Only chosen rows that were
+        deleted since leave a selection with no row in it.
+        """
         raw_saved = run_test.dataset_row_ids or []
         if not raw_saved:
             return set(), 0
@@ -1821,7 +1839,7 @@ class TestExecutor:
         }
         row_ids = {row_id for row_id in saved_row_ids if _is_uuid(row_id)}
         if not row_ids:
-            return set(), len(saved_row_ids)
+            return set(), 0
         from simulate.models.scenarios import run_test_column_scope
 
         attached_dataset_ids = run_test.scenarios.filter(
@@ -1837,6 +1855,15 @@ class TestExecutor:
                 dataset__deleted=False,
             ).values_list("id", flat=True)
         }
+        if (
+            not available_row_ids
+            and not Row.all_objects.filter(
+                run_test_column_scope(run_test),
+                id__in=row_ids,
+                dataset_id__in=attached_dataset_ids,
+            ).exists()
+        ):
+            return set(), 0
         return available_row_ids, len(saved_row_ids) - len(available_row_ids)
 
     def _parse_dataset_scenario(self, scenario: Scenarios) -> list[str]:
@@ -4530,6 +4557,7 @@ class TestExecutor:
 
                 # Store cost information
                 call_execution.cost_cents = int(float(call_data.cost) * 100)
+                cost_breakdown: Any = {}
 
                 if call_data.cost_breakdown.get(self.system_voice_provider):
                     cost_breakdown = call_data.cost_breakdown.get(
@@ -4549,14 +4577,21 @@ class TestExecutor:
                     )
 
                 from simulate.services.voice_billing import (
-                    SYSTEM_ENGINE_COSTS_METADATA_KEY,
+                    clear_system_engine_costs,
+                    mark_system_engine_costs,
                 )
 
                 cost_meta = dict(call_execution.call_metadata or {})
                 if not is_outbound:
-                    cost_meta[SYSTEM_ENGINE_COSTS_METADATA_KEY] = True
+                    mark_system_engine_costs(
+                        cost_meta,
+                        stt=cost_breakdown.get("stt"),
+                        llm=cost_breakdown.get("llm"),
+                        tts=cost_breakdown.get("tts"),
+                        total=call_data.cost,
+                    )
                 else:
-                    cost_meta.pop(SYSTEM_ENGINE_COSTS_METADATA_KEY, None)
+                    clear_system_engine_costs(cost_meta)
                 call_execution.call_metadata = cost_meta
 
                 # Store analysis and evaluation data
@@ -6910,9 +6945,12 @@ class TestExecutor:
                     # Keep original value if not a special mapping
                     elif value in scenario_column_order_list:
                         metadata = call_execution.call_metadata or {}
-                        row_id = getattr(
-                            call_execution, "row_id", None
-                        ) or metadata.get("row_id")
+                        row_id = (
+                            None
+                            if is_detached_from_template_row(metadata, call_execution)
+                            else getattr(call_execution, "row_id", None)
+                            or metadata.get("row_id")
+                        )
                         if not row_id:
                             logger.warning(
                                 f"row_id not found in call_metadata for call_execution {call_execution.id}, "
@@ -7510,9 +7548,16 @@ class TestExecutor:
             agent = ToolEvalAgent()
 
             # Get API key and customer info from agent definition for customer call evaluation
-            agent_definition = test_execution.run_test.agent_definition
-            agent_type = agent_definition.agent_type
-            is_text_agent = agent_type == AgentDefinition.AgentTypeChoices.TEXT
+            agent_definition = (
+                getattr(test_execution, "agent_definition", None)
+                or test_execution.run_test.agent_definition
+            )
+            agent_type = agent_definition.agent_type if agent_definition else None
+            is_text_agent = (
+                agent_type == AgentDefinition.AgentTypeChoices.TEXT
+                or call_execution.simulation_call_type
+                == CallExecution.SimulationCallType.TEXT
+            )
 
             # Handle TEXT (chat) agents differently
             if livekit:
@@ -7933,7 +7978,7 @@ class TestExecutor:
                             else 0.0
                         )
                         delta_cost = max(0.0, cost_after - cost_before)
-                        tool_credits = ai_credits_for_usd(delta_cost)
+                        tool_credits = ai_credits_for_usd(delta_cost, organization.id)
                         if tool_credits:
                             accrue_run_eval_cost(test_execution.id, tool_credits)
                     except Exception:

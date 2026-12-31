@@ -88,19 +88,23 @@ Reproduce: `GOMAXPROCS=4 go test ./internal/server -run '^$' -bench '^BenchmarkC
 #    published tag: https://hub.docker.com/r/futureagi/agentcc-gateway/tags).
 #    The clone checks out the same tag, so the example config is that
 #    release's. The image reads its config from /app/config.yaml, so mount
-#    one: the example config serves OpenAI with your OPENAI_API_KEY.
+#    one: the example config serves OpenAI with your OPENAI_API_KEY. Callers
+#    send the key you give the gateway in AGENTCC_INTERNAL_API_KEY; print one
+#    with: openssl rand -hex 32
 VERSION=vX.Y.Z
 git clone --depth 1 --branch "$VERSION" https://github.com/future-agi/future-agi.git
 cd future-agi/agentcc-gateway
 docker run -p 8080:8080 \
   -e OPENAI_API_KEY=sk-... \
+  -e AGENTCC_INTERNAL_API_KEY=YOUR_GATEWAY_KEY \
   -v "$PWD/config.example.yaml:/app/config.yaml:ro" \
   "futureagi/agentcc-gateway:$VERSION"
-# The alternative is futureagi/agentcc-gateway:latest, which moves to each
-# new release.
+# Do not use futureagi/agentcc-gateway:latest for this: it stays on v1.68 and
+# does not move to new releases.
 
 # 2. Call any model through the OpenAI-compatible endpoint
 curl http://localhost:8080/v1/chat/completions \
+  -H "Authorization: Bearer YOUR_GATEWAY_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "gpt-4o",
@@ -115,6 +119,7 @@ git clone https://github.com/future-agi/future-agi.git
 cd future-agi/agentcc-gateway
 cp config.example.yaml config.yaml
 # Set OPENAI_API_KEY in your environment, or configure another provider in config.yaml.
+# Set AGENTCC_INTERNAL_API_KEY too: the key that callers send, as in the call above.
 go run ./cmd/agentcc --config config.yaml
 ```
 
@@ -299,7 +304,7 @@ is unchanged by these realtime readiness checks.
 | Deepgram `/v1/speak`      | Pre-stage: buffer `Speak.text` messages until `Flush`; `Clear`/`Close` discard pending text                                                                                                                                                                                                                                                                     |
 | Cartesia `/tts/websocket` | Pre-stage: accumulate `transcript` per `context_id` until `continue` is false (or omitted); checks see `request.model` as `cartesia/<model_id>` for each model the context's requests name (a request without `model_id` uses the last one named on the connection); a `cancel` without `transcript` discards only that context's pending text and is forwarded |
 | Deepgram `/v1/listen`     | Post-stage: suppress interim hypotheses; accumulate final alternatives per channel until `speech_final` or canonical `UtteranceEnd.channel`                                                                                                                                                                                                                     |
-| Cartesia `/stt/websocket` | Post-stage: suppress interim hypotheses; inspect the complete `is_final` transcript                                                                                                                                                                                                                                                                             |
+| Cartesia `/stt/websocket` | Post-stage: suppress interim hypotheses; hold `is_final` transcripts, checking each on arrival and the utterance (their text joined exactly as received) at `flush_done` or `done`, then release them followed by that event; `error` discards the held transcripts and is forwarded                                                                            |
 
 A blocking pre-stage check on transcription cannot inspect the incoming audio. A
 blocking post-stage check on synthesis cannot inspect the outgoing audio. These
@@ -335,7 +340,11 @@ shape, or a changing alternative count closes with 1008
 `realtime_guardrail_unsupported`. Duplicate JSON keys and case aliases of protected
 protocol keys are rejected before checking or forwarding the original bytes.
 Deepgram final alternatives are checked both individually and as word-separated
-utterances; cross-segment concatenation checks are retained too. Incomplete units are discarded on disconnect,
+utterances; cross-segment concatenation checks are retained too. A Cartesia
+transcription client receives its transcripts when it sends `finalize` or `close`; an
+utterance that never gets either stays held and counts towards the bounds above, also
+with only warning/log checks. A `flush_done`, `done` or `error` event that carries
+transcript text is an unsupported event shape. Incomplete units are discarded on disconnect,
 never flushed unchecked. These boundaries add latency: incremental transcripts and
 unapproved synthesis text are not streamed through. Checks are per completed unit,
 not across separate utterances/contexts, and do not claim to classify raw audio.
@@ -857,9 +866,9 @@ the path prefix.
 
 ### 💾 Response cache
 
-The exact tier keys an entry by the whole request, as the checks on the request left it, and by the caller's organization. A field the gateway does not know is in the key too, and so are a provider named in the model (`openai/gpt-4o`), the routing fields (`provider`, `models`, `route`, `plugins`, `transforms`), a provider lock (`x-agentcc-provider-lock`), the provider that a conditional route chose and the `fallback` section of `x-agentcc-config`. Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier` and `prompt_cache_key` are left out: they do not change what a provider answers. A caller's own key (`x-agentcc-cache-key`) replaces this key: the request is not mixed into it, so requests that send the same key share an entry even when they ask different things (except a `/v1/completions` request without `max_tokens`, see below). A cost cap can lower the output limit of a call (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's own limit for the model can also set one on a call that has none. The answer is then stored only when every choice ended with `stop`: the limit can have cut any other answer. Known limit: when an organization lowers its output limit for a model, longer answers stored before the change are served until they expire.
+The exact tier keys an entry by the whole request, as the checks on the request left it, and by the caller's organization. A field the gateway does not know is in the key too, and so are a provider named in the model (`openai/gpt-4o`, unless `gpt-4o` can only go to that provider too), the routing fields (`provider`, `models`, `route`, `plugins`, `transforms`), a provider lock (`x-agentcc-provider-lock`), the provider that a conditional route chose and the `fallback` section of `x-agentcc-config`. Only `stream`, `stream_options`, `user`, `metadata`, `safety_identifier`, `prompt_cache_key`, `prompt_cache_retention`, `store`, `trace_id`, `trace`, `request_id`, `x_request_id`, `conversation_id`, `tags`, `caller_ref`, `litellm_metadata` and a `service_tier` of `auto` or `default` are left out: they do not change what a provider answers. A caller's own key (`x-agentcc-cache-key`) replaces this key: the request is not mixed into it, so requests that send the same key share an entry even when they ask different things (except a `/v1/completions` request without `max_tokens`, see below). A cost cap can lower the output limit of a call (`x-agentcc-max-tokens-clamped`). A cost cap, a budget or the organization's own limit for the model can also set one on a call that has none. The answer is then stored only when every choice ended with `stop`: the limit can have cut any other answer. Known limit: when an organization lowers its output limit for a model, longer answers stored before the change are served until they expire.
 
-A self-hosted gateway can add a semantic tier in its config file (`cache.semantic`). It compares no meanings and calls no embedding model: it answers a prompt from a stored one only when the last user message has the same words in the same order and everything else in the request is equal. It ignores letter case ("US" and "us" match), runs of spaces (so the same code indented by two and by four spaces matches), and one `.`, `,`, `;` or `:` directly after a word. Every other character counts, `?` and `!` included. A message without a letter or a digit gets only an exact match. `cache.semantic.threshold` is still accepted and has no effect. The tier's backend and vector dimensions are settings of the whole gateway. An organization decides only whether it uses the tier, with `cache.semantic.enabled` in its own config: it is off until the organization turns it on. The other settings in that subsection are not applied.
+A self-hosted gateway can add a semantic tier in its config file (`cache.semantic`). It compares no meanings and calls no embedding model: it answers a prompt from a stored one only when the last user message has the same words in the same order and everything else in the request is equal. It ignores letter case ("US" and "us" match), runs of spaces (so the same code indented by two and by four spaces matches), one `.`, `,`, `;` or `:` directly after a word, and one `?` or `!` directly after the last word (`5!` and `n!` keep theirs). Every other character counts. A message without a letter or a digit gets only an exact match. `cache.semantic.threshold` is still accepted and has no effect; the gateway says so at start. The tier's backend and vector dimensions are gateway-wide settings, not settings an organization can change. An organization uses the tier like the exact one, unless its own `cache.semantic.enabled` is `false`.
 
 An organization's `cache.enabled` and `cache.default_ttl` govern both tiers when the gateway's `cache.enabled` is on. Disabling the org cache bypasses exact and semantic reads and writes. The resolved TTL applies to entries in both tiers: a per-request TTL overrides the org's default TTL, which overrides the gateway's default. Semantic entries are partitioned by organization too.
 
@@ -1014,6 +1023,7 @@ Prometheus scraping is self-hosted only: enable `prometheus.enabled` and send th
 | Error counter      | `agentcc_errors_total{model,provider,status_code,status_class}`                                                                                                                                                                                                                                                                       | Prometheus                                    | yes                             |
 | Rejected requests  | `agentcc_rejected_requests_total{reason,status_code,status_class}`: requests refused before the pipeline ran; `reason` is `key_gate` (no or unknown key, IP ACL, key scope), `access_group` or `route`. They count in the two counters above too, with an empty `model` and `provider` when the refusal came before the body was read | Prometheus                                    | yes (fixed reasons)             |
 | Control-plane sync | `agentcc_control_plane_sync_failures_total{kind=orgs\|keys}`, `agentcc_control_plane_sync_last_success_timestamp_seconds{kind}` (0 until the first good sync); alert on `time() - agentcc_control_plane_sync_last_success_timestamp_seconds`                                                                                          | Prometheus (with a control plane)             | yes                             |
+| Streams            | `agentcc_streams_waiting`, `agentcc_stream_turns_total{kind=open\|held\|overdue\|ended}`: streams take turns to relay, and `kind` says why it was the turn of one                                                                                                                                                                     | Prometheus                                    | yes                             |
 | Token usage        | `agentcc_tokens_input_total{model,provider}`, `agentcc_tokens_output_total{model,provider}`                                                                                                                                                                                                                                           | Prometheus                                    | yes                             |
 | Cost               | `agentcc_cost_microdollars_total{model,provider}`                                                                                                                                                                                                                                                                                     | Prometheus                                    | yes                             |
 | Cache hit/miss     | `agentcc_cache_hits_total{type=exact\|semantic}`, `agentcc_cache_misses_total`                                                                                                                                                                                                                                                        | Prometheus                                    | yes                             |
@@ -1064,6 +1074,8 @@ global allow list, when configured, and any nonempty organization allow list).
 Organization `allowed_providers` and `deny_providers` apply only when the
 organization's `provider_lock.enabled` is true. When they, or the organization's
 data policy, refuse one provider of a model, the call goes to another that lists it and that the rules allow.
+These two rules hold on chat completions and Messages. With the organization's
+`routing.provider_rules_all_endpoints: true` they hold on every call that reaches a provider.
 Global and organization `deny_providers` entries and existing provider eligibility checks still apply.
 An accepted chat lock identifies its provider in `x-agentcc-provider-locked`.
 
@@ -1130,7 +1142,7 @@ Combines with provider-key rotation (`POST /-/admin/providers/{id}/rotate` · `/
 
 | Target                         | Single-binary |                    Size |         HA          | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------ | :-----------: | ----------------------: | :-----------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 🐳 Docker                      |      ✅       |           30.8 MB image |          —          | `futureagi/agentcc-gateway:vX.Y.Z` on Docker Hub, one tag per release (also `vX.Y`, and `latest` for the newest; [all tags](https://hub.docker.com/r/futureagi/agentcc-gateway/tags)); mount a config at `/app/config.yaml`                                                                                                                                                                                                                                                                                                                                              |
+| 🐳 Docker                      |      ✅       |           30.8 MB image |          —          | `futureagi/agentcc-gateway:vX.Y.Z` on Docker Hub, one tag per release (also `vX.Y`; `latest` stays on v1.68; [all tags](https://hub.docker.com/r/futureagi/agentcc-gateway/tags)); mount a config at `/app/config.yaml`                                                                                                                                                                                                                                                                                                                                                  |
 | ☸️ Kubernetes (Helm)           |      ✅       |                       — | ✅ replicas + Redis | HPA-ready, rolling upgrades, PDBs, liveness/readiness probes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | ⚡ Bare metal                  |      ✅       |          28.6 MB binary |         ✅          | single binary + YAML config                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | ☁️ AWS                         |      ✅       |                       — |         ✅          | Fargate · EKS · EC2; SigV4 native for Bedrock                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
@@ -1207,10 +1219,13 @@ Response headers:
 Retry, failover and circuit-breaker status lists (`routing.retry.on_status_codes`, `routing.failover.on_status_codes`,
 `routing.circuit_breaker.on_status_codes`) match the status the client gets (a provider's 5xx is answered as 502) or
 the provider's own status, so `[503]` matches a provider outage and `[502]` still matches every provider 5xx.
-The failover list judges a provider's 4xx by that status alone; with no list set it is 401, 402, 403, 404, 429, 500, 502,
-503 and 504. The gateway's own 401, 402, 403 and 404, and a provider's 403 for content moderation, never fail over.
-`on_timeout` retries or fails over a provider timeout. A circuit breaker counts a provider timeout (504, or a
-provider's 408 or 504) as a failure whatever its list.
+A provider's 4xx that the gateway answers with 502, because it cannot read the error or does not know its type, matches
+`[502]` too. The failover list also counts a 4xx as 502 when the client gets its status from another form than the
+error object of the provider's API, such as a model server's `{"detail": ...}`. With no list set, the failover list is
+401, 402, 403, 404, 429, 500, 502, 503 and 504, and a provider's 403 for content moderation does not fail over. With a
+list that names 403 it does, and with one that names 502 when the client gets it as a 502, as inside a stream. The
+gateway's own 401, 402, 403 and 404 never fail over. `on_timeout` retries or fails over a provider timeout. A circuit
+breaker counts a provider timeout (504, or a provider's 408 or 504) as a failure whatever its list.
 
 ---
 
@@ -1248,10 +1263,9 @@ cache:
   default_ttl: 5m
   redis:
     address: "redis:6379"
-  semantic: # self-hosted tier, for each org that turns on its own cache.semantic.enabled
+  semantic: # self-hosted tier; an org uses it like the exact one unless its own cache.semantic.enabled is false
     enabled: true
     backend: qdrant
-    threshold: 0.85
     qdrant:
       url: "http://qdrant:6333"
       collection: "agentcc-cache"
@@ -1280,13 +1294,14 @@ See [`config.example.yaml`](./config.example.yaml) for the full reference. When 
 
 Many large bodies at once, such as long prompts or inline images, can use up the memory of a gateway. So the gateway limits the bytes of request bodies in progress, from the moment it accepts a request until it has answered (`server.max_in_flight_body_bytes`).
 
-- A body that does not fit waits up to 30 seconds for others to finish. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again.
-- When room comes free, the oldest waiting body is asked first. A smaller one behind it may go first while the oldest does not fit, and a new body that fits goes in at once, unless an older one has waited for a while. Such a body goes before the later ones of its organization. When its organization has room for it and only the whole limit is full, it goes before those of all organizations. A body that is already partly counted does not wait for older ones.
+- A body that does not fit waits for others to finish, for up to half of the time of its call. The time of a call is `server.max_request_timeout`, or its `x-agentcc-timeout` if that is shorter. So with the default of 300 seconds, a body waits up to 150 seconds. It can always wait 30 seconds, unless the time of the call is over before. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again.
+- After 30 seconds, a waiting body leaves the room to others: later ones go first, and a new one gets its place when all places are taken. So it gets in when there is room that no other body needs.
+- When room comes free, the oldest waiting body is asked first. A smaller one behind it may go first while the oldest does not fit, and a new body that fits goes in at once, unless an older one has waited for a while. Such a body goes before the later ones of its organization. When its organization has room for it and only the whole limit is full, it goes before those of all organizations. When it would take its own organization over its share, a small part of the limit is still for the bodies of others that stay inside theirs and have a known length. A body that is already partly counted does not wait for older ones.
 - Calls with a license token and delegated chat calls do not wait, because their body is read before the limit. They get room or the `503` at once. A chunked body waits at its start, and again for its list entries (see below); when a part between does not fit, it gets the `503` at once.
-- A long list of short entries takes more memory than its text, so such a body also counts for its entries: messages, content parts, tools, stop words, inputs, prompts, the documents of a rerank, search queries, tool outputs and the calls of a batch. It waits for the rest of this room like any other body. Messages of normal length need no more than their text. Objects with far more keys than a normal request has count for their keys in the same way.
+- A long list of short entries takes more memory than its text, so such a body also counts for its entries: messages, content parts, tools, stop words, inputs, prompts, the documents of a rerank, search queries, tool outputs and the calls of a batch. It waits for the rest of this room like any other body, but at most 30 seconds when it holds room already. Messages of normal length need no more than their text. Objects with far more keys than a normal request has count for their keys in the same way.
 - One body can count for at most five quarters of the limit. With more entries than that, it gets `413` `too_many_entries`. The message names the list, its number of entries and how many are possible, or says that objects have too many keys. This number depends on the memory of the gateway, on the list and on the guardrails of the caller. Send the entries in more than one request, or a batch as several smaller ones.
 - At most 128 bodies wait, one for each MiB of the limit, and at most a quarter of `server.max_in_flight`. One organization takes at most half of these places, rounded up, and so do the platform's own calls. The next ones get the `503` at once. A caller that hangs up over HTTP/1 keeps its place until its wait ends.
-- The wait counts toward `server.max_request_timeout` and the caller's `x-agentcc-timeout`, which can end it earlier: the call then gets `408` `request_timeout`, or the `503` if its body is chunked. It does not count toward `server.default_request_timeout` or a model's timeout: these start after the body is read. After the wait, a body that is not chunked gets the full `server.read_timeout`.
+- The wait counts toward `server.max_request_timeout` and the caller's `x-agentcc-timeout`, which can end it earlier: the call then gets `408` `request_timeout`, or the `503` if its body is chunked. It does not count toward `server.default_request_timeout` or a model's timeout: these start after the body is read. `server.read_timeout` stops during the wait, and a body gets all of it again after that.
 - A batch holds room from its submit until its last item has ended: for the requests that it keeps in memory, and for the items that run at once (`max_concurrency`). Its items need no room of their own.
 - Open batches hold at most half of the limit together, and those of one organization at most half of what one organization may hold. So the open batches of an organization use a part of its room. A batch larger than the part of its organization runs when that organization has no other batch open.
 - One batch never holds more than half of the limit. One that needs more for its list entries gets `413` `too_many_entries`: send it as several smaller batches. Only the text of a batch can be larger, on a gateway with little memory. Such a batch runs when no other batch is open.
@@ -1309,7 +1324,7 @@ The default follows the Go memory limit. The gateway keeps 240 MiB of it for its
 | 4 GiB container     | 256 MiB       | 96 MiB                   | 80 MiB                                     | 206 MiB                     |
 | 5 GiB and more      | 256 MiB       | 96 MiB                   | 80 MiB                                     | 256 MiB                     |
 
-**With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than the 30 seconds of the wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
+**With less than 4 GiB**, many large requests of one organization can still make the large requests of others wait. Some of them then get the `503`, above all when the provider takes longer than a body can wait. What helps: more memory, or a `server.max_org_in_flight_body_bytes` that is lower than "Most of one organization" in the table. If you use a response cache in memory, it also helps to make it smaller (`cache.max_size_bytes`) or to keep it in Redis (`cache.backend: redis`).
 
 Give the gateway more memory if it refuses bodies that you need, and raise `GOMEMLIMIT` with it where it is set. For more than 256 MiB, set the limit yourself, and give the gateway more CPU too. The values are in bytes. `server.max_in_flight_body_bytes: 0` turns both limits off, and list entries need no room then. An organization limit that you set yourself stays on then, as a fixed limit for each organization, and list entries count for it. The environment variables `AGENTCC_MAX_IN_FLIGHT_BODY_BYTES` and `AGENTCC_MAX_ORG_IN_FLIGHT_BODY_BYTES` override the config file. Bodies that wait in the request log or in an async job after the answer are not counted. The limit protects memory; the next section is about the CPU.
 
@@ -1319,10 +1334,11 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 
 - This is for bodies over 16 KiB of chat completions, completions, responses, messages, embeddings, batches, token counts, rerank, search, assistants, threads, vector stores and Google's `generateContent`, `countTokens` and `embedContent`. A smaller body never waits here.
 - The next turn goes to the organization whose bodies cost least so far. A body costs its size, or its time when it was slow. So one that sends many or large bodies waits longer than one that sends a few. After a pause, an organization starts level with the others.
-- A body waits up to 10 seconds. Then it gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
-- At most 512 bodies wait, and at most half of the most requests that the gateway takes at once: `server.max_in_flight` when you set it, else half as many again as its default. When all these places are taken, a body of an organization with fewer waiting bodies takes the place of the newest one of the organization with the most. That one, or the new body when nobody has two more, gets the `503` at once.
-- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than a quarter of a second lets the next one in.
-- An item of a batch waits until `server.max_request_timeout` and takes none of these places. The platform's own calls keep up to half of them.
+- A body waits for its turn until half of the time of its call is over, as a body that waits for room does (see [Request bodies in memory](#request-bodies-in-memory)). It can always wait 30 seconds for it, unless the time of the call is over before. So with the default timeout, both waits together take at most 180 seconds, and a long list of entries can take 30 more. After its wait, the body gets `503` `server_overloaded` with `Retry-After: 1`, and the caller can send it again. The wait counts toward `server.max_request_timeout` and `x-agentcc-timeout`.
+- At most 512 bodies wait, and at most half of the most requests that the gateway takes at once: `server.max_in_flight` when you set it, else half as many again as its default. When all these places are taken, a new body takes the place of one that has waited for 30 seconds or longer. When there is none, a body of an organization with at least two fewer waiting bodies takes the place of the newest one of the organization with the most. The one that loses its place gets the `503` at once, or the new body when there is no such place.
+- The turn is over when the body is decoded, before the guardrails and the provider call. A body that takes longer than five seconds lets the next one in.
+- A much smaller body does not wait for the end of a large one. When the smallest body at work has had its turn for a quarter of a second, one of at most a tenth of its size gets a turn beside it. At most two bodies have such a turn at once.
+- An item of a batch waits until `server.max_request_timeout` and takes none of these places. The platform's own calls keep up to half of them, except for those that have waited for 30 seconds.
 - Each gateway has its own line. When a gateway stops, the bodies that wait still get their turn within `server.shutdown_timeout`.
 
 `server.max_waiting_bodies: 0`, or a negative value, turns this off. The room for bodies and their list entries stays: it belongs to `server.max_in_flight_body_bytes`. The environment variable `AGENTCC_MAX_WAITING_BODIES` overrides the config file.
@@ -1332,7 +1348,7 @@ To decode a large body is work for the CPU. The gateway decodes only a few at on
 To decode, check and encode a large answer is work for the CPU too. The gateway works on as many large answers at once as it has CPUs. The others wait for their turn, in one line with the large request bodies.
 
 - The gateway refuses no answer because others wait, and an answer takes none of the places of `server.max_waiting_bodies`. That setting does not turn these turns off. The wait counts toward the time limit of the call, as the work on the answer does.
-- Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for half of its time, and then to the smallest.
+- Bodies and answers of an organization count together, and organizations take turns. Within one organization, the oldest gets about three quarters of the work. The rest goes to a request body that has waited for five seconds, and then to the smallest.
 - The gateway gives the turn back while it waits for a guardrail, for the provider or for the caller that reads the answer.
 - In a streamed answer, only an event of more than 64 KiB takes a turn, to be decoded.
 - Large answers of MCP tools and A2A agents take turns too, also when one comes or goes as an event of a stream.

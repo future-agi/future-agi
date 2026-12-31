@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: migoo
+version: 1.0.0
+name: Migoo
+description: AI video agent for generating product videos, marketing ads, and images from links or prompts.
+vendor:
+  name: Migoo
+  domains:
+  - migoo.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://migoo.ai/mcp-setup
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://migoo.ai/mcp-setup
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

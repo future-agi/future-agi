@@ -10,7 +10,7 @@ import pytest
 
 from model_hub.models.choices import SourceChoices
 from model_hub.models.dataset_imports import DatasetImportJob
-from model_hub.models.develop_dataset import Cell, Column
+from model_hub.models.develop_dataset import Cell, Column, Row
 from model_hub.tests.test_dataset_imports import URL
 from model_hub.tests.test_dataset_imports import actors as actors
 from model_hub.tests.test_dataset_imports_sessions import project_of, sessions_body
@@ -57,6 +57,11 @@ def observe(actors):
         for root in roots
         if root.id in selected
     }
+    # No session here is merged: each is stored under its own id alone.
+    reader.resolve_ids.side_effect = lambda table, ids: (
+        {sid: [sid] for sid in ids},
+        {sid: sid for sid in ids},
+    )
     # The preview's discovery read: id, trace_id, trace_session_id, name, start.
     reader._client.query.return_value.result_rows = [
         (root.id, root.trace_id, root.trace_session_id, "root", start) for root in roots
@@ -80,7 +85,11 @@ def observe(actors):
         export_reader.return_value.__enter__.return_value = reader
         source_reader.return_value.__enter__.return_value = reader
         yield SimpleNamespace(
-            project=project, named=named, unnamed=unnamed, run_id=run_id
+            project=project,
+            named=named,
+            unnamed=unnamed,
+            run_id=run_id,
+            reader=reader,
         )
 
 
@@ -159,3 +168,168 @@ def test_session_value_of_uuid_type_is_stored_as_its_string():
     )
     assert rows == [{"session_id": str(session)}]
     json.dumps(rows)
+
+
+# ---- One deduplication rule, whichever import added the session ---------------
+
+
+def _preview(actors, observe, **extra):
+    a, _, client, _, _ = actors
+    if not Column.no_workspace_objects.filter(
+        dataset=a["dataset"], name="session_id"
+    ).exists():
+        Column.no_workspace_objects.create(
+            dataset=a["dataset"],
+            name="session_id",
+            data_type="text",
+            source=SourceChoices.OTHERS.value,
+        )
+    body = {
+        **sessions_body(a, observe.project, [str(observe.named), str(observe.unnamed)]),
+        "dedupe": "source_session_id",
+        **extra,
+    }
+    response = client.post(URL, body, format="json")
+    assert response.status_code == 200, response.content
+    return body, response.json()["result"]
+
+
+def _hold(actor, *session_ids, traces=1):
+    """Rows the dataset already holds, ``traces`` per session id."""
+    start = Row.no_workspace_objects.filter(dataset=actor["dataset"]).count()
+    for index, session_id in enumerate(
+        sid for sid in session_ids for _ in range(traces)
+    ):
+        Row.no_workspace_objects.create(
+            dataset=actor["dataset"],
+            order=start + index,
+            metadata={
+                "source_trace_id": str(uuid.uuid4()),
+                "source_session_id": str(session_id),
+            },
+        )
+
+
+def _live_rows(actor):
+    return Row.no_workspace_objects.filter(dataset=actor["dataset"], deleted=False)
+
+
+def test_sessions_a_new_dataset_from_observe_holds_are_skipped(actors, observe):
+    a = actors[0]
+    # A new dataset from Observe sessions: one row per trace, each naming the
+    # session by its own id, never the id the trace sent.
+    _hold(a, observe.named, observe.unnamed, traces=2)
+
+    _, result = _preview(actors, observe)
+    assert result["summary"]["add"] == 0
+    assert result["summary"]["skip_duplicates"] == 2
+    assert result["items"] == []
+    assert result["skipped"] == [
+        {"temp_id": "0", "session_id": SENT},
+        {"temp_id": "1", "session_id": str(observe.unnamed)},
+    ]
+    assert _live_rows(a).count() == 4
+
+    # Deduplication turned off still adds them.
+    _, result = _preview(actors, observe, dedupe="none")
+    assert result["summary"]["add"] == 2
+    assert result["summary"]["skip_duplicates"] == 0
+    assert "skipped" not in result
+
+
+def test_sessions_added_twice_are_skipped_the_second_time(actors, observe):
+    from model_hub.services.dataset_imports import execute_import_job
+
+    a, _, client, _, _ = actors
+    body, result = _preview(actors, observe)
+    assert result["summary"]["add"] == 2
+    assert result["summary"]["skip_duplicates"] == 0
+    # A second preview taken before the first is committed.
+    _, stale = _preview(actors, observe)
+    response = client.post(
+        URL,
+        {
+            **body,
+            "op": "commit",
+            "preview_id": result["preview_id"],
+            "idempotency_key": str(uuid.uuid4()),
+            "temp_ids": [item["temp_id"] for item in result["items"]],
+        },
+        format="json",
+    )
+    assert response.status_code == 202, response.content
+    execute_import_job(response.json()["result"]["job_id"])
+
+    rows = list(_live_rows(a).order_by("order"))
+    # The row records the session's own id; the cell keeps the id that was sent.
+    assert [row.metadata["source_session_id"] for row in rows] == [
+        str(observe.named),
+        str(observe.unnamed),
+    ]
+    assert list(
+        Cell.no_workspace_objects.filter(
+            dataset=a["dataset"], column__name="session_id"
+        )
+        .order_by("row__order")
+        .values_list("value", flat=True)
+    ) == [SENT, str(observe.unnamed)]
+
+    _, again = _preview(actors, observe)
+    assert again["summary"]["add"] == 0
+    assert again["summary"]["skip_duplicates"] == 2
+
+    # The commit checks again: the stale preview adds nothing either.
+    response = client.post(
+        URL,
+        {
+            **body,
+            "op": "commit",
+            "preview_id": stale["preview_id"],
+            "idempotency_key": str(uuid.uuid4()),
+            "temp_ids": [item["temp_id"] for item in stale["items"]],
+        },
+        format="json",
+    )
+    assert response.status_code == 202, response.content
+    job_id = response.json()["result"]["job_id"]
+    assert execute_import_job(job_id)["skipped_duplicates"] == 2
+    assert _live_rows(a).count() == 2
+
+
+@pytest.mark.parametrize("form", ["sent", "own"])
+def test_a_row_written_under_either_id_of_a_session_is_matched(actors, observe, form):
+    a = actors[0]
+    # Rows from before both imports recorded the same id: Add rows wrote the id
+    # the trace sent, a new dataset from Observe wrote the session's own id.
+    _hold(a, SENT if form == "sent" else observe.named)
+
+    _, result = _preview(actors, observe)
+    assert result["skipped"] == [{"temp_id": "0", "session_id": SENT}]
+    # The session sent without an id is not in the dataset yet.
+    assert [item["session_id"] for item in result["items"]] == [str(observe.unnamed)]
+    assert result["summary"]["add"] == 1
+    assert result["summary"]["skip_duplicates"] == 1
+
+
+def test_a_session_sent_without_an_id_is_matched_by_its_own_id(actors, observe):
+    a = actors[0]
+    _hold(a, observe.unnamed)
+
+    _, result = _preview(actors, observe)
+    assert result["skipped"] == [{"temp_id": "1", "session_id": str(observe.unnamed)}]
+    assert [item["session_id"] for item in result["items"]] == [SENT]
+
+
+def test_a_merged_session_is_matched_by_an_id_its_older_spans_carry(actors, observe):
+    a = actors[0]
+    older = str(uuid.uuid4())
+    named = str(observe.named)
+    observe.reader.resolve_ids.side_effect = lambda table, ids: (
+        {sid: [sid] for sid in ids},
+        {**{sid: sid for sid in ids}, older: named},
+    )
+    _hold(a, older)
+
+    _, result = _preview(actors, observe)
+    assert result["skipped"] == [{"temp_id": "0", "session_id": SENT}]
+    assert result["summary"]["add"] == 1

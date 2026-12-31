@@ -5,17 +5,19 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from accounts.models.organization import Organization
 from agentcc.models.api_key import AgentccAPIKey
 
 _BUDGET_GROUPS = {"teams": "team", "users": "user", "keys": "key", "tags": "tag"}
 
 
-def active_org_keys(org) -> list[AgentccAPIKey]:
+def active_org_keys(org: Organization | None) -> list[AgentccAPIKey]:
+    """Return non-deleted gateway API keys belonging to ``org``."""
     if org is None:
         return []
     return list(
         AgentccAPIKey.no_workspace_objects.filter(
-            organization_id=getattr(org, "id", org),
+            organization=org,
             deleted=False,
         ).only("id", "gateway_key_id", "name", "key_prefix", "status")
     )
@@ -161,15 +163,17 @@ def budget_hard_limit_error(budgets: Any, stored: Any = None) -> str | None:
     return None
 
 
-def budget_keys_validation_error(org, budgets: Any, stored: Any = None) -> str | None:
+def budget_keys_validation_error(
+    org, budgets: Any, stored: Any = None, *, stored_budgets: Any = None
+) -> str | None:
     """Return an error string if a save adds or changes a budget of a gateway key
     that this organization does not have, or names a duplicate key name.
 
-    ``stored`` is the section the save starts from. An entry that it holds as it
-    is does not stop the save: its key was deleted or renamed since, or an older
-    release took the key's prefix. ``budget_keys_note`` says that it is not in
-    force."""
-    before = _budget_key_entries(stored)
+    ``stored`` (or ``stored_budgets``) is the section the save starts from. An
+    entry that it holds as it is does not stop the save: its key was deleted or
+    renamed since, or an older release took the key's prefix.
+    ``budget_keys_note`` says that it is not in force."""
+    before = _budget_key_entries(stored if stored is not None else stored_budgets)
     entries = _budget_key_entries(budgets)
     if not entries:
         return None

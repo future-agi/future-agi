@@ -177,6 +177,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	if !h.enforceQualifiedModelAccess(w, ctx, rc, orgCfg, callerModel) {
 		return
 	}
+	h.noteOnlyProvider(ctx, rc, orgCfg, chatReq.Model)
 
 	// The actual selected instance owns the credential, including a direct
 	// org-provider fallback or override with no billing metadata.
@@ -222,7 +223,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			if req.Suffix != "" {
 				selected.Messages = append(selected.Messages, textMessage("user", req.Suffix))
 			}
-			rc.SelectedGuardrailRequest = &selected
+			rc.SetSelectedGuardrailRequest(&selected)
 		} else {
 			rc.GuardrailInputUnsupported = "native completion prompt is not text; token IDs and unsupported input forms cannot be inspected"
 		}
@@ -479,8 +480,7 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 }
 
 func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider) {
-	sseWriter := streaming.NewSSEWriter(w)
-	if sseWriter == nil {
+	if _, ok := w.(http.Flusher); !ok {
 		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
 		return
 	}
@@ -587,9 +587,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	var held *heldStream
 	if holdsTheStream(rc) {
 		if held = newHeldStream(rc, w, &h.held); held != nil {
-			sseWriter = streaming.NewSSEWriter(held)
+			w = held
 		}
 	}
+	sseWriter := streaming.NewSSEWriter(w, inLine(ctx, rc, held))
 	sseWriter.WriteHeaders()
 
 	// Track the usage the upstream reports for post-plugin cost/credits
@@ -611,7 +612,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// keeps bodies.
 	capture := newStreamCapture(h.captureStreamContent || rc.Flags.AnswerReaders != 0)
 	if held != nil {
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 
 	// finalizeStream populates rc.Response with accumulated usage and runs
@@ -622,7 +623,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 	// before any output is no started one on chat: it is billed on what the
 	// upstream reported, and never on an estimate of its prompt.
 	finalizeStream := func(detach bool) *models.Usage {
-		sseWriter.Rest()
+		sseWriter.End()
 		lastUsage = streamed.atTier(lastUsage)
 		reported := lastUsage
 		if reported == nil {
@@ -642,9 +643,10 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 			Usage:            metered,
 			UpstreamProvider: streamed.provider,
 		}
-		capture.applyTo(rc.Response)
+		checks := checksContext(ctx, held, detach)
+		capture.giveTo(checks, rc.Response)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.recordAccountPoolOutcome(ctx, rc, nil)
 		return billedUsage(rc, metered)
 	}
@@ -872,7 +874,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 				if wantsFinalStreamChunk(rc) {
 					final := models.CompletionStreamChunkFromChat(*h.buildStreamingMetadataChunk(rc, streamID, streamCreated, metered))
 					if data, err := json.Marshal(final); err == nil {
-						if err := sseWriter.WriteRaw(data); err != nil {
+						if err := sseWriter.RelayRaw(data); err != nil {
 							slog.Warn("error writing final completion usage chunk",
 								"request_id", rc.RequestID,
 								"error", err,

@@ -75,6 +75,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	secretspkg "github.com/futureagi/agentcc-gateway/internal/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -610,6 +611,7 @@ func main() {
 		os.Exit(1)
 	}
 	if alertingPlugin != nil {
+		watchStoppedTraffic(alertingPlugin, redisClient, redisPrefix)
 		plugins = append(plugins, alertingPlugin)
 	}
 
@@ -666,6 +668,7 @@ func main() {
 			// Failed control-plane syncs and the time of the last good one.
 			metricsRegistry.SetCollector("control_plane_sync", tenant.ControlPlaneSyncMetrics)
 		}
+		metricsRegistry.SetCollector("streams", streaming.Metrics)
 		if redisDurability != nil {
 			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
 		}
@@ -731,6 +734,16 @@ func main() {
 			"Times an alert was not sent because too many were being sent; its rule tries again on the next request",
 			alertingPlugin.Dropped,
 		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alert_deliveries_total",
+			"Total alert channel deliveries that completed successfully",
+			alertingPlugin.Sent,
+		)
+		metricsRegistry.RegisterCounterFunc(
+			"agentcc_alert_delivery_failures_total",
+			"Total alert channel deliveries that failed",
+			alertingPlugin.Failed,
+		)
 	}
 	srv.SetEarlyHTTPListener(earlyHTTP)
 	// Channel tests send through the alerting plugin's own egress dialer, so
@@ -758,6 +771,7 @@ func main() {
 	}
 	if budgetPlugin != nil {
 		srv.SetBudgetLevelSpend(budgetPlugin.LevelSpend)
+		srv.SetBudgetLevelModelSpend(budgetPlugin.LevelModelSpend)
 		srv.SetTagBudgetSpend(budgetPlugin.TagSpend)
 		h := srv.Handlers()
 		budgetPlugin.SetAdmissionEstimator(orgAdmissionEstimator(
@@ -1843,12 +1857,19 @@ func buildAlertingPlugin(cfg *config.Config, tenantStore *tenant.Store) (*alertp
 	} else {
 		slog.Info("alerting enabled", "scope", "org", "node_rules", false)
 	}
-	plugin := alertplugin.New(alertManager, cfg.Alerting.Enabled, tenantStore, alertEgress)
-	// Without Redis this gateway is the only one, and counts every request.
-	if !cfg.Redis.Enabled {
+	return alertplugin.New(alertManager, cfg.Alerting.Enabled, tenantStore, alertEgress), nil
+}
+
+// watchStoppedTraffic checks the alert rules for too little traffic on a timer.
+// All gateways on client count together for them. Without Redis (nil) this gateway
+// is the only one, and counts every request. The shared counts have a circuit
+// breaker of their own, so they never refuse a call.
+func watchStoppedTraffic(plugin *alertplugin.Plugin, client *redisstate.Client, prefix string) {
+	if client == nil {
 		plugin.WatchQuiet(alertplugin.QuietInterval)
+		return
 	}
-	return plugin, nil
+	plugin.WatchShared(redisstate.NewAlertCounts(client.WithOwnBreaker(), prefix+"alerts:", alertplugin.SharedInterval))
 }
 
 // chainOrgInvalidators returns one org-config-change callback that runs each
@@ -1903,8 +1924,7 @@ func orgSectionsEnforced(plugins []pipeline.Plugin, cfg *config.Config) []string
 // stdout sink is written), cluster.redis_url (cluster membership is per node
 // and the URL is never read) and the ones config.UnappliedSettings names.
 // Those configs still start; the warning names the option, never its value (a
-// sink URL or a Redis URL can carry a credential). The ones that limit or
-// protect something never get here: config.Validate refuses them.
+// sink URL or a Redis URL can carry a credential).
 func warnUnbuiltOptions(cfg *config.Config) {
 	var unused []string
 	for i, sink := range cfg.Audit.Sinks {

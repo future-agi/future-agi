@@ -30,6 +30,7 @@ import LiveTopicDetail from "../LiveTopicDetail";
 import {
   captionRelease,
   chartPeriod,
+  didTip,
   leadAlert,
   silentChipTip,
   silentTip,
@@ -170,7 +171,7 @@ vi.mock("src/sections/projects/observeHandoff", async (importOriginal) => {
 vi.mock("../loop/LiveCloseLoop", () => ({
   default: (props) => {
     h.plan(props);
-    return <section aria-label="Close the loop" />;
+    return <section id="fix-plan" tabIndex={-1} aria-label="Close the loop" />;
   },
 }));
 // Three steps, as where Ask is denied and Create eval is left out.
@@ -739,6 +740,16 @@ describe("live topic page header", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The 3-step plan below",
     );
+  });
+
+  it("moves the focus to the fix plan card from its button", () => {
+    mount();
+    const card = screen.getByRole("region", { name: "Close the loop" });
+    const scroll = vi.fn();
+    card.scrollIntoView = scroll;
+    fireEvent.click(screen.getByRole("button", { name: "Fix plan" }));
+    expect(scroll).toHaveBeenCalledTimes(1);
+    expect(card).toHaveFocus();
   });
 
   it("names a saved explanation of a move for the better Why it improved", () => {
@@ -2405,6 +2416,22 @@ describe("live topic chart", () => {
     expect(h.chart.mock.calls.at(-1)[0].threshold).toBeNull();
   });
 
+  it("draws no alert line for another measure's alert", () => {
+    h.detail.mockReturnValue({
+      data: detail({
+        alert: {
+          id: "a1",
+          threshold: 0.85,
+          measure: "satisfied_share",
+          kind: "measure_below",
+          status: "on",
+        },
+      }),
+    });
+    mount();
+    expect(h.chart.mock.calls.at(-1)[0].threshold).toBeNull();
+  });
+
   it("draws any rate over time, not only the resolution rate", () => {
     h.detail.mockReturnValue({
       data: detail({
@@ -2788,7 +2815,7 @@ describe("live topic breakdown", () => {
     expect(pathname()).toBe("/dashboard/insights/p1/topics/short/s1");
   });
 
-  it("names the No errors chip from what users did", () => {
+  it("names the Few errors chip from what users did", () => {
     h.detail.mockReturnValue({
       data: detail({
         topic: { chips: ["silent_failure"], silent_failure: true },
@@ -2798,19 +2825,22 @@ describe("live topic breakdown", () => {
     });
     mount();
     expect(silentTip(signals, "sessions")).toBe(
-      "No errors in Error Feed, but 16% of users asked again",
+      "Few or no errors in Error Feed, but 16% of users asked again",
     );
-    expect(screen.getByText("No errors")).toBeVisible();
+    expect(screen.getByText("Few errors")).toBeVisible();
+    expect(didTip("sessions", true)).toBe(
+      "Read from behaviour in every session. Nobody was asked. Red = 5 points or more above the project average. Silent failure: few or no errors were logged, so mostly behaviour shows this problem.",
+    );
   });
 
-  // A Topics row's No errors chip says the same, from the list's read.
-  it("names a row's No errors chip from the signal the list names", () => {
+  // A Topics row's Few errors chip says the same, from the list's read.
+  it("names a row's Few errors chip from the signal the list names", () => {
     const silent = { signal: "reasked", rate: 0.38, project_rate: 0.1 };
     expect(silentChipTip(silent, "sessions")).toBe(
-      "No errors in Error Feed, but 38% of users asked again",
+      "Few or no errors in Error Feed, but 38% of users asked again",
     );
     expect(silentChipTip({ ...silent, signal: "left_mid" }, "calls")).toBe(
-      "No errors in Error Feed, but 38% of calls left mid-conversation",
+      "Few or no errors in Error Feed, but 38% of calls left mid-conversation",
     );
     expect(silentChipTip(null)).toBeUndefined();
   });

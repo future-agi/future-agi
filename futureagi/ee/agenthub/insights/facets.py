@@ -14,6 +14,7 @@ out."""
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
@@ -279,6 +280,21 @@ def _coerce_attribute(kind: str, value):
     return None if value is None else str(value)[:120]
 
 
+def _coerce_bool(value):
+    """Parse model booleans without Python's truthiness trap."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"true", "yes", "1"}:
+            return True
+        if normalized in {"false", "no", "0", "none", "null", ""}:
+            return False
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return math.isfinite(value) and value != 0
+    return False
+
+
 def normalise(raw: dict, attributes: list[dict]) -> dict:
     """Validated facets from a model reply; anything malformed is dropped."""
     raw = raw if isinstance(raw, dict) else {}
@@ -294,14 +310,18 @@ def normalise(raw: dict, attributes: list[dict]) -> dict:
     except (TypeError, ValueError):
         broke = None
     values = raw.get("attributes") if isinstance(raw.get("attributes"), dict) else {}
+    failure_mode = " ".join(str(raw.get("failure_mode", "none")).split())[:160]
+    # Only the word itself: ``backed`` goes by the words of 'No source shown'.
+    if re.fullmatch(r"\W*(?:none|null)\W*", failure_mode, re.IGNORECASE):
+        failure_mode = "none"
     return {
         "summary": " ".join(str(raw.get("summary", "")).split())[:600],
         "lens_answer": " ".join(str(raw.get("lens_answer", "")).split())[:400],
         "topic": " ".join(str(raw.get("topic", "")).split())[:80],
         "outcome": outcome if outcome in OUTCOMES else "unclear",
         "sentiment": sentiment,
-        "failure_present": bool(raw.get("failure_present")),
-        "failure_mode": " ".join(str(raw.get("failure_mode", "none")).split())[:160],
+        "failure_present": _coerce_bool(raw.get("failure_present")),
+        "failure_mode": failure_mode,
         "language": " ".join(str(raw.get("language", "")).split())[:40],
         "broke_at_turn": broke,
         "attributes": {
@@ -313,7 +333,7 @@ def normalise(raw: dict, attributes: list[dict]) -> dict:
 
 # How a model says there was nothing, asked to answer exactly 'none' in
 # English: other spellings, a few words more, or the conversation's language.
-_AROUND = r"[\s.,;:!?\"'()*。、，．-]*"
+_AROUND = r"[\s.,;:!?\"'`()*。、，．-]*"
 _NOTHING = (
     r"(?:none|nothing|no|nope|nil|null)(?: (?:\w+ )?(?:shown|found|seen|visible"
     r"|observed|identified|noted|detected|wrong))?",
@@ -344,11 +364,11 @@ def says_nothing(answer) -> bool:
 def answered(answer: str, lens_key: str) -> bool:
     """Whether a lens's answer says something: not blank, and not the word the
     lens asks for when there is nothing to say ('none', however the model
-    spells it or in which language; 'not applicable')."""
+    spells it or in which language; 'not applicable', quoted or not)."""
     words = lens_for(lens_key).exclude
     if "none" in words and says_nothing(answer):
         return False
-    said = str(answer or "").strip().lower().rstrip(".")
+    said = str(answer or "").strip().strip("'\"`.").strip().lower()
     return bool(said) and said not in words
 
 

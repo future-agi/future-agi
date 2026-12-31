@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: el7
+version: 1.0.0
+name: EL7.AI
+description: 'Financial market intelligence: news, macro, central banks, COT, stocks, earnings, gold and oil.'
+vendor:
+  name: EL7.AI
+  domains:
+  - el7.ai
+eeCategory: data
+group: other
+categories:
+- finance
+- data
+tags:
+- finance
+- payments
+docsUrl: https://el7.ai/en/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://el7.ai/en/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

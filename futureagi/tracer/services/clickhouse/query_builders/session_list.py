@@ -37,6 +37,7 @@ from tracer.services.clickhouse.query_builders.filters import (
     SkillEvidenceWindow,
     boolean_meta_presence_condition,
     build_annotation_value_predicate,
+    build_message_filter_predicate,
     build_numeric_filter_predicate,
     is_skill_filter,
     parse_boolean_meta_filter,
@@ -255,6 +256,11 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         "traces_count": "traces_count",
         "total_traces_count": "traces_count",
     }
+
+    # A duration filter compares whole seconds, as the session graph does
+    # (``session_duration``) and saved views expect: "equals 30" matches 30.4 s.
+    # The selected ``duration`` keeps its fraction for display and sorting.
+    _DURATION_FILTER_SQL = "dateDiff('second', min(start_time), max(end_time))"
 
     MESSAGE_FILTER_MAP: dict[str, str] = {
         "first_message": "first_message",
@@ -988,6 +994,12 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         session whose newest raw root is below a proved cutoff cannot move ahead
         of that cutoff after latest-version/tombstone replay.
         """
+
+        return True
+
+    @staticmethod
+    def filter_seed_can_skip_held_identities() -> bool:
+        """``build_filter_seed_page`` takes ``newer_seeds_are_held``."""
 
         return True
 
@@ -2771,6 +2783,7 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         limit: int,
         before_start_time: datetime | None = None,
         before_id: str | None = None,
+        newer_seeds_are_held: bool = False,
     ) -> tuple[str, dict[str, Any]]:
         """Seed a finite newest-first superset of session IDs.
 
@@ -2778,6 +2791,10 @@ class SessionListQueryBuilder(BaseQueryBuilder):
         Newer tombstones may create false-positive seeds, but cannot hide a
         live session; ``build_filter_match_query`` replays latest state before
         admitting any seed into the result.
+
+        ``newer_seeds_are_held`` says that the caller still holds every session
+        seeded above the keyset of this slice. Each session is then seeded once
+        per slice, at its newest root, instead of again at each older root.
         """
 
         if not self.supports_bounded_filter_scan():
@@ -2847,6 +2864,14 @@ class SessionListQueryBuilder(BaseQueryBuilder):
                 "%(filter_before_start_time_us)s, 'UTC') AND "
                 "toString({session_id}) < %(filter_before_session_id)s))"
             )
+        outer_predicates: list[str] = []
+        if seed_keyset_template and newer_seeds_are_held:
+            outer_predicates.append(
+                seed_keyset_template.format(
+                    start_time="start_time", session_id="session_id"
+                )
+            )
+            seed_keyset_template = ""
         # A session ranks by its oldest live root. Restrict raw roots before
         # taking their maximum so a held match remains reachable below a
         # continuation checkpoint, even when it also has a newer root.
@@ -2859,7 +2884,6 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             if seed_keyset_template
             else ""
         )
-        outer_predicates: list[str] = []
         if self._bounded_sampling_rate is not None:
             params["bounded_sampling_salt"] = str(self._bounded_sampling_salt)
             params["bounded_sampling_rate"] = float(self._bounded_sampling_rate)
@@ -4723,45 +4747,22 @@ class SessionListQueryBuilder(BaseQueryBuilder):
             ch_col = (
                 self.SESSION_FILTER_MAP.get(col_id) or self.MESSAGE_FILTER_MAP[col_id]
             )
+            if col_id == "duration" and not self._has_resolved_span_source():
+                # The sampling statements select whole seconds as ``duration``.
+                ch_col = self._DURATION_FILTER_SQL
 
             if col_id in self.MESSAGE_FILTER_MAP:
-                if filter_op in ("is_null", "is_not_null"):
-                    conditions.append(
-                        f"({ch_col} IS NULL OR {ch_col} = '')"
-                        if filter_op == "is_null"
-                        else f"({ch_col} IS NOT NULL AND {ch_col} != '')"
-                    )
-                    continue
-                if filter_op in ("equals", "not_equals"):
+                param_name = f"having_{param_counter + 1}"
+                condition = build_message_filter_predicate(
+                    ch_col,
+                    filter_op,
+                    filter_value,
+                    param_prefix=param_name,
+                    params=target_params,
+                )
+                conditions.append(condition)
+                if f"%({param_name})s" in condition:
                     param_counter += 1
-                    param_name = f"having_{param_counter}"
-                    op = "=" if filter_op == "equals" else "!="
-                    target_params[param_name] = filter_value
-                    conditions.append(f"{ch_col} {op} %({param_name})s")
-                    continue
-                if filter_op in (
-                    "contains",
-                    "not_contains",
-                    "starts_with",
-                    "ends_with",
-                ):
-                    from tracer.services.clickhouse.query_builders.filters import (
-                        build_literal_text_predicate,
-                    )
-
-                    param_counter += 1
-                    param_name = f"having_{param_counter}"
-                    target_params[param_name] = filter_value
-                    conditions.append(
-                        build_literal_text_predicate(
-                            ch_col,
-                            param_name,
-                            filter_op,
-                            case_insensitive=True,
-                        )
-                    )
-                    continue
-                conditions.append("0 = 1")
                 continue
 
             param_counter += 1

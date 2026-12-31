@@ -80,6 +80,7 @@ import {
   canCreateAlertFromWidget,
 } from "./widgetAlertPrefill";
 import { downloadDashboardJson } from "./dashboardExportImport";
+import { getAddToRowPlacement } from "./dashboardRows";
 import {
   DndContext,
   DragOverlay,
@@ -1379,19 +1380,12 @@ export default function DashboardDetailView() {
         return;
       }
       const row = rows[rowIdx];
-      if (!row || row.length >= 4) return;
+      const anchorWidgetId = row?.[row.length - 1]?.id;
+      const placement = getAddToRowPlacement(widgets, anchorWidgetId);
+      if (!placement) return;
 
       addingToRowRef.current = true;
       setIsAddingRow(true);
-
-      // Compute new widget width — redistribute evenly
-      const newCount = row.length + 1;
-      const perWidget = Math.floor(12 / newCount);
-      const remainder = 12 - perWidget * newCount;
-
-      // Compute position: just after the last widget in this row
-      const lastInRow = row[row.length - 1];
-      const lastPos = lastInRow?.position ?? 0;
 
       try {
         // Create a blank widget placed into this row
@@ -1401,40 +1395,33 @@ export default function DashboardDetailView() {
             name: "Untitled widget",
             query_config: {},
             chart_config: {},
-            width: perWidget,
-            height: row[0]?.height || DEFAULT_WIDGET_HEIGHT,
-            position: lastPos + 1,
+            ...placement.layout,
           },
         });
 
         const newWidgetId = res.data?.result?.id;
         if (!newWidgetId) return;
 
-        // Build updated order: redistribute widths for this row
-        const newOrder = [];
-        for (let ri = 0; ri < rows.length; ri++) {
-          for (let wi = 0; wi < rows[ri].length; wi++) {
-            const w = rows[ri][wi];
-            if (ri === rowIdx) {
-              const idx = wi;
-              newOrder.push({
-                id: w.id,
-                width: perWidget + (idx < remainder ? 1 : 0),
-              });
-            } else {
-              newOrder.push({ id: w.id, width: w.width || 12 });
-            }
-          }
-          // Insert new widget at end of target row
-          if (ri === rowIdx) {
-            newOrder.push({
-              id: newWidgetId,
-              width: perWidget + (row.length < remainder ? 1 : 0),
-            });
-          }
-        }
+        // Creating a widget advances the dashboard's updated_at, so the row is
+        // laid out from a fresh read: it holds the timestamp the reorder is
+        // checked against and any layout change made in another session.
+        const latest = await refetch();
+        const latestPlacement = latest.isSuccess
+          ? getAddToRowPlacement(
+              latest.data?.widgets?.filter((w) => w.id !== newWidgetId),
+              anchorWidgetId,
+            )
+          : null;
 
-        await reorderWidgets.mutateAsync({ dashboardId, order: newOrder });
+        // Without a fresh read, or when the row is gone or full, the widget
+        // stays where it was created and no other widget is written.
+        if (latestPlacement) {
+          await reorderWidgets.mutateAsync({
+            dashboardId,
+            order: latestPlacement.orderWith(newWidgetId),
+            expectedUpdatedAt: latest.data.updated_at,
+          });
+        }
 
         // Navigate to edit the new widget
         navigate(widgetEditorPath(dashboardId, newWidgetId, timeQuery));
@@ -1445,7 +1432,16 @@ export default function DashboardDetailView() {
         setIsAddingRow(false);
       }
     },
-    [dashboardId, rows, createWidget, reorderWidgets, navigate, timeQuery],
+    [
+      dashboardId,
+      widgets,
+      rows,
+      createWidget,
+      reorderWidgets,
+      refetch,
+      navigate,
+      timeQuery,
+    ],
   );
 
   // --- Render ---
@@ -1621,16 +1617,18 @@ export default function DashboardDetailView() {
               </IconButton>
             </span>
           </Tooltip>
-          <Tooltip title="Share dashboard">
-            <IconButton
-              size="small"
-              aria-label="Share dashboard"
-              onClick={() => setShareDialogOpen(true)}
-              sx={{ color: "text.secondary" }}
-            >
-              <Iconify icon="solar:share-linear" width={18} />
-            </IconButton>
-          </Tooltip>
+          {!isReadOnly && (
+            <Tooltip title="Share dashboard">
+              <IconButton
+                size="small"
+                aria-label="Share dashboard"
+                onClick={() => setShareDialogOpen(true)}
+                sx={{ color: "text.secondary" }}
+              >
+                <Iconify icon="solar:share-linear" width={18} />
+              </IconButton>
+            </Tooltip>
+          )}
           {!isReadOnly && (
             <Tooltip title="More options">
               <IconButton

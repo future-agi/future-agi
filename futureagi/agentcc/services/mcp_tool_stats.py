@@ -13,12 +13,19 @@ the error rate is dispatched failures divided by all attempts.
 
 import datetime
 
+import structlog
+from django.db import DatabaseError, transaction
 from django.db.models import Avg, Count, Max, Q
 from django.utils import timezone
 
 from agentcc.models import AgentccToolCall
+from tfc.temporal.common.db_limits import local_limits
+
+logger = structlog.get_logger(__name__)
 
 WINDOW_DAYS = 30
+# The Tools list waits this long for the counts at most.
+READ_LIMIT_MS = 3_000
 
 Outcome = AgentccToolCall.Outcome
 # Dispatched calls can fail with the tool's own error, a transport error, or
@@ -26,33 +33,55 @@ Outcome = AgentccToolCall.Outcome
 ERROR_OUTCOMES = (Outcome.IS_ERROR, Outcome.ERROR, Outcome.TIMEOUT)
 
 
-def with_tool_stats(organization, tools):
+def with_tool_stats(organization, tools, *, user_id=None):
     """``tools`` with ``stats`` set on each item, replacing any the gateway
-    sent. One grouped query for the whole list, none for an empty one."""
-    if not tools:
+    sent. ``user_id`` counts that person's calls alone, for a reader who sees
+    no others in the tool-call log. One grouped query for the whole list, none
+    for an empty one. A tool the gateway names without its server or upstream
+    name gets no ``stats``, and neither does any when the read fails or takes
+    longer than ``READ_LIMIT_MS``: not known is not zero."""
+    server_ids = {tool["server_id"] for tool in tools if tool.get("server_id")}
+    if not server_ids:
         return tools
-    since = timezone.now() - datetime.timedelta(days=WINDOW_DAYS)
-    usage = _usage(organization, since)
+    calls = AgentccToolCall.objects.filter(
+        organization=organization,
+        server_id__in=server_ids,
+        started_at__gte=timezone.now() - datetime.timedelta(days=WINDOW_DAYS),
+    )
+    if user_id is not None:
+        calls = calls.filter(user_id=user_id)
+    try:
+        with (
+            transaction.atomic(),
+            local_limits(statement_ms=READ_LIMIT_MS, lock_ms=READ_LIMIT_MS),
+        ):
+            usage = _usage(calls)
+    except DatabaseError as exc:
+        logger.warning(
+            "mcp_tool_stats_read_failed",
+            organization_id=str(organization.pk),
+            error_type=type(exc).__name__,
+        )
+        return tools
     return [
         {
             **tool,
-            "stats": usage.get((tool.get("server_id"), tool.get("upstream_name")))
-            or _stats(),
+            "stats": usage.get((tool["server_id"], tool["upstream_name"])) or _stats(),
         }
+        if tool.get("server_id") and tool.get("upstream_name")
+        else tool
         for tool in tools
     ]
 
 
-def _usage(organization, since):
-    """Per (server id, upstream name): the org's calls since ``since``.
+def _usage(calls):
+    """Per (server id, upstream name): the stats of ``calls``.
 
-    The organization and start-time filter is served by the tool-call
+    Their organization and start-time filter is served by the tool-call
     table's ``agentcc_tc_org_started_idx`` (organization, -started_at)."""
     denied = Q(outcome=Outcome.DENIED)
     rows = (
-        AgentccToolCall.objects.filter(organization=organization, started_at__gte=since)
-        .exclude(server_id="")
-        .exclude(upstream_tool="")
+        calls.exclude(upstream_tool="")
         .values("server_id", "upstream_tool")
         .annotate(
             call_count=Count("id"),

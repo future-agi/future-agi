@@ -2,6 +2,7 @@ package restmcp
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -56,6 +57,39 @@ func TestRepoCatalogCompiles(t *testing.T) {
 	if _, err := Compile(dir.Records); err != nil {
 		t.Fatalf("catalog/connectors' rest providers do not compile: %v", err)
 	}
+}
+
+// TestCompileSunset: a sunset app is compiled apart from the others. One that
+// the runtime cannot serve as declared, or whose path another app has, is left
+// out, and the rest stay.
+func TestCompileSunset(t *testing.T) {
+	cat := cn4Catalog(t)
+	for _, id := range []string{"gmail", "slack", "adyen"} {
+		cat.App(id).Providers[0].Lifecycle.Status = "sunset"
+	}
+	cat.App("slack").Providers[0].Transport.URL = "https://mcp.slack.example.com/mcp"
+	served, err := Compile(cat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := appNames(served); got != "google-calendar microsoft-outlook microsoft-teams" {
+		t.Errorf("Compile: %s", got)
+	}
+	if got := appNames(CompileSunset(cat, served)); got != "adyen gmail" {
+		t.Errorf("CompileSunset: %s, want adyen gmail", got)
+	}
+	if got := appNames(CompileSunset(cat, []*App{{Path: "/gmail/mcp"}})); got != "adyen" {
+		t.Errorf("CompileSunset with gmail's path taken: %s, want adyen", got)
+	}
+}
+
+func appNames(apps []*App) string {
+	ids := make([]string, len(apps))
+	for i, a := range apps {
+		ids[i] = a.ID
+	}
+	slices.Sort(ids)
+	return strings.Join(ids, " ")
 }
 
 // gmailCopy is the example Gmail app with its provider and tools, for tests that

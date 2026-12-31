@@ -21,6 +21,13 @@ import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { RouterLink } from "src/routes/components";
+import {
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+} from "src/sections/omega/shared";
+import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
+import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
 
@@ -469,6 +476,7 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
       : field === "template"
         ? caps?.templates
         : null;
+  const { needed } = useOmegaReauth();
   const [creating, setCreating] = useState(false);
   const [launchImage, setLaunchImage] = useState(null);
   const [sdkOpen, setSdkOpen] = useState(false);
@@ -699,8 +707,9 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
     confirmedOff &&
     answer.wire.status === 200 &&
     data?.facts?.marker === "deployment-off";
+  // An open form stays while Omega only waits for a confirmation.
   const usableDrawerList =
-    list.isSuccess &&
+    (list.isSuccess || (creating && isReauthNeeded(list.error))) &&
     (off
       ? hasConfirmedOffCaps && (listKnown || data.sandboxes === undefined)
       : listKnown);
@@ -888,17 +897,29 @@ function ListBody({ owner, snapshot, updatesAllowed = false }) {
           sx={{ mb: 2 }}
           data-testid="sandboxes-stale-banner"
           action={
-            <Button
-              size="small"
-              color="inherit"
-              onClick={() => list.refetch()}
-              data-testid="sandboxes-stale-retry"
-            >
-              Retry
-            </Button>
+            list.error?.signInExpired ? (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => window.location.reload()}
+              >
+                {SIGN_IN_EXPIRED_ACTION}
+              </Button>
+            ) : needed && isReauthNeeded(list.error) ? null : (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => list.refetch()}
+                data-testid="sandboxes-stale-retry"
+              >
+                Retry
+              </Button>
+            )
           }
         >
-          Could not refresh sandboxes. Showing the last loaded list.
+          {list.error?.signInExpired
+            ? `${SIGN_IN_EXPIRED_TITLE}. ${SIGN_IN_EXPIRED_DESCRIPTION}`
+            : "Could not refresh sandboxes. Showing the last loaded list."}
         </Alert>
       )}
       {hasBannerReason && (

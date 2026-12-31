@@ -14,7 +14,11 @@ import { ClosableDialog } from "src/components/custom-dialog";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 
 import { reloadReasonText } from "../reloadReason";
-import { chargedCardGone, useReloadSettings } from "../reloadSettings";
+import {
+  chargedCardGone,
+  earlierReloadOn,
+  useReloadSettings,
+} from "../reloadSettings";
 import { hasVisibleWallet } from "../useCentralBilling";
 import { useGatewayCreditSummary } from "./api";
 import AutoReloadForm from "./AutoReloadForm";
@@ -22,14 +26,19 @@ import {
   AUTO_RELOAD_NOT_RUNNING_TEXT,
   AUTO_RELOAD_UNAVAILABLE_TEXT,
   autoReloadUnavailable,
+  EARLIER_RELOAD_STATUS,
 } from "./autoReloadConsent";
 import CreditLedger from "./CreditLedger";
 import CreditStatement from "./CreditStatement";
 import TopUpDialog from "./TopUpDialog";
 import { CREDITS_ANCHOR } from "./links";
 import { lowBalanceStatus } from "./lowBalanceAlert";
+import { moneySign } from "src/sections/common/format/money";
 import { balanceTooltip, formatAmount, formatBalance } from "./format";
 import { useCheckoutReturn } from "./useCheckoutReturn";
+
+const CREDITS_TEXT =
+  "1 credit = $1. Pays for Future AGI models as you use them, and for platform usage above your monthly commitment when the month closes.";
 
 const GATEWAY_WARNINGS = {
   syncing:
@@ -37,7 +46,7 @@ const GATEWAY_WARNINGS = {
   unreachable:
     "The gateway's live balance could not be read. The balance shown is the ledger's, which is the record.",
   managed_models_disabled:
-    "The gateway serves no Future AGI models right now, so no credit is being spent.",
+    "The gateway serves no Future AGI models right now, so no credit is spent on them. Your credits still pay for platform usage.",
 };
 
 // At or below zero the gateway refuses Future AGI model calls (402
@@ -90,14 +99,25 @@ Figure.propTypes = {
 };
 
 // One line saying what the saved low-balance and auto-reload settings do,
-// read from the summary. Only `cardGone` is not in it: it does not ask for the
-// card a reload charges. Nothing here is a default.
-function autoReloadStatus(summary, cardGone) {
+// read from the summary. Two things are not in it and come from `answer`, cloud
+// billing's own: that the card a reload charges is gone, and a reload from
+// before these settings. Nothing here is a default.
+function autoReloadStatus(summary, answer) {
   const reload = summary.auto_reload || {};
+  const cardGone = reload.enabled === true && chargedCardGone(answer);
   if (autoReloadUnavailable(summary)) {
     return reload.enabled === true
       ? AUTO_RELOAD_NOT_RUNNING_TEXT
       : AUTO_RELOAD_UNAVAILABLE_TEXT;
+  }
+  if (earlierReloadOn(answer, reload.enabled === true)) {
+    // Its amount fills the balance up to a level, so no figure is named here.
+    return (
+      reloadReasonText(answer.idle_reason, {
+        enabled: true,
+        canTurnOn: false,
+      }) || EARLIER_RELOAD_STATUS
+    );
   }
   const reason = reloadReasonText(
     cardGone ? "payment_method_removed" : reload.disabled_reason,
@@ -108,7 +128,7 @@ function autoReloadStatus(summary, cardGone) {
     const amount = reload.amount_usd;
     const threshold = reload.threshold_usd;
     return amount != null && threshold != null
-      ? `Auto-reload on · adds ${formatAmount(amount)} when the balance falls below ${formatAmount(threshold)}`
+      ? `Auto-reload on · adds ${formatAmount(amount)} when the balance is at or below ${formatAmount(threshold)}`
       : "Auto-reload on";
   }
   return "Auto-reload off";
@@ -131,9 +151,12 @@ export default function GatewayCreditsSection({ variant = "full" }) {
   const { isCloud } = useDeploymentMode();
   const { data: summary, isError } = useGatewayCreditSummary();
   const { confirming } = useCheckoutReturn();
-  const reloadRuns =
-    summary?.auto_reload?.enabled === true && !autoReloadUnavailable(summary);
-  const { data: reload } = useReloadSettings({ enabled: reloadRuns });
+  // Also asked while the summary says off: an earlier reload may be on.
+  const reloadCanRun =
+    !autoReloadUnavailable(summary) &&
+    (summary?.auto_reload?.enabled === true ||
+      summary?.billing_available === true);
+  const { data: reload } = useReloadSettings({ enabled: reloadCanRun });
 
   if (isError || !hasVisibleWallet(summary, isCloud)) return null;
 
@@ -206,19 +229,40 @@ export default function GatewayCreditsSection({ variant = "full" }) {
     </>
   );
 
+  const ledgerNegative = moneySign(summary.available_usd) === -1;
+  const availableDisplay = ledgerNegative
+    ? formatBalance("0")
+    : formatBalance(summary.available_usd);
+  const gatewayNegative =
+    summary.gateway != null &&
+    moneySign(summary.gateway.available_usd) === -1;
+  const overdrawnDisplay = gatewayNegative
+    ? formatBalance(summary.gateway.available_usd).replace(/^-/, "")
+    : ledgerNegative
+      ? formatBalance(summary.available_usd).replace(/^-/, "")
+      : null;
+
   // The gateway's figure is the ledger's less what is still settling and
   // what requests in flight hold. Naming the settling amount (the Spent,
   // settling figure, to the digit) makes the caption add up to the headline.
+  // When the balance is negative, available credit is $0.00 and the deficit is
+  // stated explicitly instead of showing a contradictory negative "available".
   // The first clause keeps its own element: the e2e wallet walk
   // (e2e/lib/walk/wallet-read.ts) reads it exactly.
   const availableCaption = summary.gateway ? (
     <>
       <span>
-        {formatBalance(summary.gateway.available_usd)} available now, after{" "}
+        {gatewayNegative
+          ? formatBalance("0")
+          : formatBalance(summary.gateway.available_usd)}{" "}
+        available now
+        {overdrawnDisplay ? ` (${overdrawnDisplay} overdrawn)` : ""}, after{" "}
         {formatAmount(summary.gateway.held_usd)} held by requests in flight
       </span>
       {pending > 0 && <>, and {formatAmount(pending)} settling</>}
     </>
+  ) : overdrawnDisplay ? (
+    <span>{overdrawnDisplay} overdrawn</span>
   ) : undefined;
 
   const addCreditsButton = canBuy ? (
@@ -294,17 +338,17 @@ export default function GatewayCreditsSection({ variant = "full" }) {
             variant="subtitle2"
             fontWeight={600}
           >
-            AI Gateway credits
+            Credit balance
           </Typography>
           <Typography typography="s2" color="text.secondary">
-            Model credits at provider list price · 1 credit = $1
+            {CREDITS_TEXT}
           </Typography>
         </Box>
         {alerts}
         <Figure
           large
           label="Available"
-          value={formatBalance(summary.available_usd)}
+          value={availableDisplay}
           title={balanceTooltip(summary.available_usd)}
           caption={availableCaption}
         />
@@ -316,8 +360,7 @@ export default function GatewayCreditsSection({ variant = "full" }) {
           data-testid="auto-reload-status"
         >
           <Typography typography="s2" color="text.secondary">
-            {autoReloadStatus(summary, reloadRuns && chargedCardGone(reload))} ·{" "}
-            {lowBalanceStatus(summary)}
+            {autoReloadStatus(summary, reload)} · {lowBalanceStatus(summary)}
           </Typography>
           <Button
             size="small"
@@ -370,10 +413,10 @@ export default function GatewayCreditsSection({ variant = "full" }) {
               variant="subtitle1"
               fontWeight={600}
             >
-              AI Gateway credits
+              Credit balance
             </Typography>
             <Typography typography="s1" color="text.secondary">
-              Direct model credits at provider list price · 1 credit = $1.
+              {CREDITS_TEXT}
             </Typography>
           </Box>
           {addCreditsButton}
@@ -394,7 +437,7 @@ export default function GatewayCreditsSection({ variant = "full" }) {
             <Figure
               large
               label="Available"
-              value={formatBalance(summary.available_usd)}
+              value={availableDisplay}
               title={balanceTooltip(summary.available_usd)}
               caption={availableCaption}
             />

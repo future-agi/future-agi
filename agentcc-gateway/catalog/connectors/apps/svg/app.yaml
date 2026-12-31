@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: svg
+version: 1.0.0
+name: AMNT SVG
+description: Text or image to clean, editable SVG from metered.01. Free SVG library + agent search, no key.
+vendor:
+  name: AMNT SVG
+  domains:
+  - amnt.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://www.amnt.io/svg-generator
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.amnt.io/svg-generator
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

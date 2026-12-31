@@ -18,7 +18,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.authentication import viewer_denied
-from common.utils.page_limits import enforce_page_size
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.utils.workspace_scope import request_organization
 from simulate.constants.agent_filters import AGENT_OPTIONS_VIEW
 from simulate.models import AgentDefinition, AgentVersion, HarnessAgentVersionRuntime
@@ -71,6 +71,7 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    order_agent_queryset,
     public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
@@ -80,7 +81,7 @@ from simulate.services.agent_versions import (
     connect_kind,
     connected_payload,
     document_prompt,
-    endpoint_version,
+    edit_endpoint,
     manual_version,
     store_provider_document,
 )
@@ -113,9 +114,13 @@ from simulate.services.provider_profile import (
     profile_digest,
     reads_at_connect,
 )
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
-from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.services.voice_binding_writer import lock_request_agent
 from simulate.throttles import ChatEndpointCheckThrottle
 from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
@@ -260,10 +265,6 @@ def _refuse_environment_owned(agent, selection) -> None:
 
 def _text(value) -> str:
     return str(value or "").strip()
-
-
-def _endpoint_of(agent) -> tuple[str, str, str]:
-    return _text(agent.websocket_url), _text(agent.model), _text(agent.api_key)
 
 
 def _connected_kind(validated) -> str | None:
@@ -447,7 +448,7 @@ def soft_delete_agent_definition_and_versions(agent):
     agent.save(update_fields=["deleted", "deleted_at", "updated_at"])
 
 
-class AgentDefinitionView(APIView):
+class AgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to list agent definitions for an organization with pagination and search,
     and to bulk-delete agent definitions.
@@ -472,7 +473,6 @@ class AgentDefinitionView(APIView):
         Get paginated list of agent definitions for the user's organization.
         """
         try:
-            enforce_page_size(request.query_params.get("limit"))
             user_organization = request_organization(request)
 
             if not user_organization:
@@ -530,11 +530,15 @@ class AgentDefinitionView(APIView):
                         default=models.Value(1),
                         output_field=models.IntegerField(),
                     )
-                ).order_by("_pin_order", "-updated_at", "-created_at", "-id")
-            else:
-                agents = agents.order_by("-updated_at", "-created_at", "-id")
+                )
+            agents = order_agent_queryset(
+                agents,
+                validated.get("ordering"),
+                workspace=workspace,
+                first=("_pin_order",) if required_agent_id else (),
+            )
 
-            # The order is total (the last use, then creation, then id), so two
+            # The order is total (it ends in the last use, creation, then id), so two
             # requests at the same moment never repeat or drop a row. Paging is
             # by page number because clients ask for a page by number (the
             # agents grid sends ?page=N); an agent used between two page
@@ -604,7 +608,9 @@ class AgentDefinitionView(APIView):
             )
 
 
-class CreateAgentDefinitionView(APIView):
+class CreateAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to create a new agent definition.
     """
@@ -956,7 +962,7 @@ class CreateAgentDefinitionView(APIView):
         return agent, version
 
 
-class AgentDefinitionDetailView(APIView):
+class AgentDefinitionDetailView(CallersCreditUnitMixin, APIView):
     """
     API View to retrieve a specific agent definition with version history.
     """
@@ -1107,7 +1113,12 @@ class AgentRunsView(APIView):
         return Response({"results": runs}, status=status.HTTP_200_OK)
 
 
-class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+class AgentDefinitionOperationsViewSet(
+    RefusesSupportWritesMixin,
+    CallersCreditUnitMixin,
+    BaseModelViewSetMixinWithUserOrg,
+    ModelViewSet,
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = AgentDefinitionResponseSerializer
@@ -1362,7 +1373,9 @@ class AgentDefinitionOperationsViewSet(BaseModelViewSetMixinWithUserOrg, ModelVi
             return _provider_fetch_error_response(self._gm, e)
 
 
-class EditAgentDefinitionView(APIView):
+class EditAgentDefinitionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to edit an existing agent definition.
     """
@@ -1381,6 +1394,7 @@ class EditAgentDefinitionView(APIView):
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @primary_required
     def put(self, request, agent_id, *args, **kwargs):
@@ -1423,13 +1437,13 @@ class EditAgentDefinitionView(APIView):
                         agent.websocket_headers,
                     )
                 )
-                endpoint = _endpoint_of(agent)
-                with edit_binding(
+                with edit_endpoint(
                     agent,
                     validated,
                     request.data,
                     workspace=workspace,
                     selection=validated.get("source_version_id", CURRENT),
+                    user=request.user,
                 ):
                     columns = {
                         "agent_name",
@@ -1462,8 +1476,6 @@ class EditAgentDefinitionView(APIView):
                         agent.save(update_fields=[*changed_fields, "updated_at"])
                     elif constraints_updated:
                         agent.save(update_fields=["updated_at"])
-                if _endpoint_of(agent) != endpoint:
-                    endpoint_version(agent, user=request.user)
                 if validated.get("observability_enabled") is False:
                     set_agent_observability(
                         agent_definition=agent,
@@ -1549,7 +1561,7 @@ class EditAgentDefinitionView(APIView):
             )
 
 
-class DeleteAgentDefinitionView(APIView):
+class DeleteAgentDefinitionView(RefusesSupportWritesMixin, APIView):
     """
     API View to delete an agent definition (soft delete).
     """

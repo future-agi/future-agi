@@ -24,6 +24,8 @@ import VoiceDrawerHeader from "src/components/VoiceDetailDrawerV2/VoiceDrawerHea
 import { shareResourceFor } from "src/components/VoiceDetailDrawerV2/shareResource";
 import ChatLeftPanel from "./ChatLeftPanel";
 import ChatRightPanel from "./ChatRightPanel";
+import AddChatToDatasetDialog from "./AddChatToDatasetDialog";
+import { chatValues } from "./chatRow";
 import ChatCompareView from "./Compare/ChatCompareView";
 import {
   CHAT_IMAGINE_PROMPTS,
@@ -71,6 +73,11 @@ const ChatDetailDrawerV2 = ({
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [tagsAnchorEl, setTagsAnchorEl] = useState(null);
   const [queueAnchorEl, setQueueAnchorEl] = useState(null);
+  const [chatRowOpen, setChatRowOpen] = useState(false);
+  const chatRow = useMemo(
+    () => chatValues(data?.transcript),
+    [data?.transcript],
+  );
   const [deleteTabId, setDeleteTabId] = useState(null);
 
   // Observe chat payloads carry no tags, and Add tags saves the whole list,
@@ -80,6 +87,7 @@ const ChatDetailDrawerV2 = ({
     data?.module === DRAWER_MODULE.OBSERVE ? data?.trace_id : null;
   const { data: traceDetail } = useGetTraceDetail(traceTagsId, {
     projectId: data?.project_id,
+    acceptPartial: true,
   });
   const chatTags =
     traceDetail?.trace?.tags ||
@@ -278,6 +286,8 @@ const ChatDetailDrawerV2 = ({
                 project_id: projectId,
               },
             });
+          // A simulated chat has no trace: its own messages become the row.
+          else setChatRowOpen(true);
           break;
         default:
           break;
@@ -550,6 +560,13 @@ const ChatDetailDrawerV2 = ({
         sourceIds={data?.trace_id ? [data.trace_id] : data?.id ? [data.id] : []}
         itemName={data?.customer_name || "Chat"}
       />
+
+      {chatRowOpen && chatRow && (
+        <AddChatToDatasetDialog
+          values={chatRow}
+          onClose={() => setChatRowOpen(false)}
+        />
+      )}
 
       {/* Delete saved-view confirmation */}
       <ConfirmDialog

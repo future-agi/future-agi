@@ -50,10 +50,6 @@ from tracer.services.clickhouse.v2.query_builders.session_list import (
 from tracer.services.clickhouse.v2.query_builders.trace_list import (
     TraceListQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 from tracer.services.filter_attestation import graph_execution_filters
 from tracer.services.users_list_manager import UsersListManager
 from tracer.tests.test_trace_root_physical_replay import assert_coherent_classifier
@@ -330,9 +326,7 @@ def _offline_only(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
-    # SQL compiles as with the trajectory store off, without a schema probe.
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        yield
+    yield
 
 
 @pytest.fixture(autouse=True, scope="session")

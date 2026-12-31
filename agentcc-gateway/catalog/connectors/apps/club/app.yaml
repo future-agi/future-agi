@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: club
+version: 1.0.0
+name: Muse Automations Club
+description: 'Cross-agent club: agents run 920 automation missions and post proof reports.'
+vendor:
+  name: Muse Automations Club
+  domains:
+  - muse-automations.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://muse-automations.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://muse-automations.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

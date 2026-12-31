@@ -4,7 +4,8 @@ A replacement is a new key with an id of its own. It takes every setting of the
 old key that the request does not give. What the organization set for the old
 key under its id (a budget, a rate limit, a guardrail policy, MCP access, an
 alert) stays with that id, together with what was counted for it. So a key with
-such a rule is not replaced: a new secret on the same key keeps all of it.
+such a rule is not replaced: a new secret on the same key keeps all of it. The
+same holds for a key of a deleted workspace, in which no new key can be made.
 """
 
 from typing import Any
@@ -29,6 +30,16 @@ from agentcc.services.key_metadata import (
 
 REFUSED_CODE = "key_cannot_be_replaced"
 CHANGED_CODE = "key_changed_meanwhile"
+BUDGET_NOT_MOVED_CODE = "key_budget_not_moved"
+BUDGET_NOT_MOVED = (
+    "This key was not replaced, because its budget could not be moved to the new "
+    "key. The current key still works. Try again."
+)
+# Added to a refusal when the gateway did not confirm that the new key has ended.
+NEW_KEY_NOT_CONFIRMED_ENDED = (
+    "The gateway did not confirm that it ended the new key. Nobody was given its "
+    "secret, and the gateway drops it at its next key sync."
+)
 
 # Rows that make a key what it is to another part of the product.
 _LINKED_ROWS = {
@@ -142,10 +153,14 @@ def refusal(key: AgentccAPIKey) -> str | None:
     given = {"org_id", "user_id", PLATFORM_ALLOWED_IPS}
     if marks := set(reserved_key_metadata_names(key.metadata)) - given:
         reasons.append(f"the platform set {', '.join(sorted(marks))} on it")
-    if not reasons:
+    if reasons:
+        why = f"{'; '.join(reasons)}. A new key would work without that"
+    elif key.workspace is not None and not key.workspace.is_active:
+        # A replacement belongs to the workspace of the old key.
+        why = "its workspace was deleted, and no new key can be made in it"
+    else:
         return None
     return (
-        f"This key cannot be replaced: {'; '.join(reasons)}. A new key would work "
-        "without that. Use Rotate secret instead: the key gets a new secret and "
-        "keeps everything else."
+        f"This key cannot be replaced: {why}. Use Rotate secret instead: the key "
+        "gets a new secret and keeps everything else."
     )

@@ -35,6 +35,7 @@ import {
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
+  getTopSeriesIndices,
   getVisibleIndices,
   resolveWidgetAxisPlan,
   groupPieSeries,
@@ -87,9 +88,21 @@ function QueryReadStatus({
   hasSnapshot,
   retryUnavailable,
   pollingPaused,
+  omittedGroups = 0,
 }) {
   if (!unavailable || (hasSnapshot && !retryUnavailable && !pollingPaused)) {
-    return null;
+    if (!omittedGroups) return null;
+    return (
+      <Typography
+        variant="caption"
+        color="text.secondary"
+        sx={{ width: "100%", px: 1, pt: 0.5, textAlign: "center" }}
+      >
+        {omittedGroups === 1
+          ? "1 group with a link is not shown because it could not be checked for private recordings."
+          : `${omittedGroups} groups with links are not shown because they could not be checked for private recordings.`}
+      </Typography>
+    );
   }
 
   return (
@@ -113,6 +126,7 @@ QueryReadStatus.propTypes = {
   hasSnapshot: PropTypes.bool,
   retryUnavailable: PropTypes.bool,
   pollingPaused: PropTypes.bool,
+  omittedGroups: PropTypes.number,
 };
 
 const getDashboardSnapshot = (response, signature) => {
@@ -371,7 +385,7 @@ export default function WidgetChart({
               refreshRequestId,
             });
             const snapshot = getDashboardSnapshot(response, querySignature);
-            const { isRefreshing, refreshFailed } =
+            const { isRefreshing, refreshFailed, isQueued } =
               getAggregationRefreshState(response);
             const readState = getExactAggregationReadState(response);
             pollingController.recordSuccess();
@@ -389,6 +403,11 @@ export default function WidgetChart({
                 pollingPaused: false,
               });
               refreshWasQueued = true;
+              if (isQueued) {
+                // Open the window first so the note is not cleared by start().
+                pollingController.start();
+                pollingController.noteQueued();
+              }
               schedulePoll();
               return;
             }
@@ -513,16 +532,7 @@ export default function WidgetChart({
       if (visibleSeries !== null) setVisibleSeries(null);
       return;
     }
-    const ranked = series
-      .map((s, i) => ({
-        i,
-        total: s.data.reduce((sum, pt) => sum + (pt.y || 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-    const topIndices = new Set(
-      ranked.slice(0, MAX_CHART_SERIES).map((r) => r.i),
-    );
-    setVisibleSeries(topIndices);
+    setVisibleSeries(getTopSeriesIndices(series, MAX_CHART_SERIES));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [series, savedVisibleKey]);
 
@@ -636,6 +646,12 @@ export default function WidgetChart({
     };
   }, [axisConfig?.leftY, renderableMetrics]);
 
+  // The metrics of a widget share its groups, so the largest count names them.
+  const omittedCounts = renderableMetrics.map(
+    ({ metric }) => metric?.breakdown_values_omitted || 0,
+  );
+  const omittedGroups = Math.max(0, ...omittedCounts);
+
   const isDark = theme.palette.mode === "dark";
   const makeFormatter =
     (cfg, fallbackDecimals = autoDecimals, includeUnit = true) =>
@@ -722,6 +738,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {showHistogram && (
           <Box
@@ -764,6 +781,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -795,6 +813,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {!readUnavailable &&
           (emptyGuidance || (
@@ -828,6 +847,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Stack
           direction="row"
@@ -859,7 +879,11 @@ export default function WidgetChart({
               configMetric.derived_run_id
                 ? configMetric
                 : null;
-            const value = getSeriesScalar(s.data, s.aggregation);
+            const value = getSeriesScalar(
+              s.data,
+              s.aggregation,
+              s.aggregateValue,
+            );
             const cellConfig = s.unit
               ? { ...leftAxisFormatConfig, ...getUnitRendering(s.unit) }
               : leftAxisFormatConfig;
@@ -969,6 +993,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <table
           style={{
@@ -1143,6 +1168,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <WidgetPieCharts
           groups={pieGroups}
@@ -1177,6 +1203,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         {/* Legend */}
         <Stack
@@ -1376,6 +1403,7 @@ export default function WidgetChart({
           hasSnapshot={Boolean(renderableSnapshot)}
           retryUnavailable={retryUnavailable}
           pollingPaused={pollingPaused}
+          omittedGroups={omittedGroups}
         />
         <Alert severity="warning" sx={{ width: "100%" }}>
           {outOfRangeWarning}
@@ -1667,7 +1695,10 @@ export default function WidgetChart({
               return escapeHtml(String(makeFormatter(cfg)(val) ?? ""));
             },
             title: {
-              formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+              formatter: (seriesName) =>
+                seriesName != null && String(seriesName) !== ""
+                  ? `${escapeHtml(String(seriesName))}: `
+                  : "",
             },
           },
         }
@@ -1767,6 +1798,7 @@ export default function WidgetChart({
         hasSnapshot={Boolean(renderableSnapshot)}
         retryUnavailable={retryUnavailable}
         pollingPaused={pollingPaused}
+        omittedGroups={omittedGroups}
       />
       {legendNames.length > 1 && (
         <ChartLegend

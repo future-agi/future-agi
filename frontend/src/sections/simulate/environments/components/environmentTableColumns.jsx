@@ -62,7 +62,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
       header: "Last run",
       meta: { align: "right" },
       enableSorting: false,
-      size: 100,
+      size: 156,
       cell: LastRunCell,
     },
     {
@@ -122,6 +122,7 @@ export function buildEnvironmentColumns({ onRowActions }) {
             <IconButton
               size="small"
               aria-label="Row actions"
+              onMouseDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
                 onRowActions?.(env, e.currentTarget);

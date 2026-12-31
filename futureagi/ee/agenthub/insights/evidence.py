@@ -21,6 +21,10 @@ Document: ``{"manifest": {...}, "fields": {span alias: {field: text}}}``.
   URLs and URLs carrying a query string (signatures, tokens) never enter the
   text; a source cut short or not parseable has every URL inventoried. Trace
   content is data: it is kept verbatim, never interpreted.
+- A trace linked to a simulation call whose run keeps no recordings has no URL
+  at all, in its text or as media (``_withhold_recordings``). Nor has a trace
+  whose ``resource_attrs``, ``metadata`` or ``attributes_extra`` was cut short
+  or does not parse, since what it links to is unknown.
 - Reads are bounded and fail closed. A cap never drops anything silently:
   what it left out is recorded in ``manifest.limits`` and marked in the text.
 - ``chars`` in the manifest count UTF-16 code units (JavaScript string
@@ -58,31 +62,20 @@ from time import monotonic
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
+from tracer.services import simulation_recordings as recordings
 from tracer.services.clickhouse.read_budget import (
+    ReadDeadline,
     ReadDeadlineExceeded,
     is_clickhouse_query_error,
     is_read_budget_error,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import PhysicalSpanIdentity
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    ENCODING_ITEMS_V1,
-    TrajectoryHydrationUnavailable,
-    TrajectoryReadState,
-    content_unavailable_sides,
-    hydrate_span_dicts,
-    pinned_read_state,
-    trajectory_read_state,
-)
-from tracer.services.clickhouse.v2.trajectory_sql import (
-    INPUT_SIDE,
-    OUTPUT_SIDE,
-    SENTINEL_KEYS,
-    logical_length_sql,
-)
 
 SCHEMA = "insights-evidence/v1"
 UNIT_KINDS = ("trace", "session", "user")
 FIELD_ORDER = ("input", "output", "attributes", "events", "status_message", "metadata")
+# Where a span names its simulation call or carries the simulation mark.
+_RECORDING_LINK_SOURCES = ("resource_attrs", "metadata", "attributes_extra")
 
 _KIND_ALIASES = {"traces": "trace", "sessions": "session", "users": "user"}
 _STATUS_MESSAGE_CHARS = 65_536
@@ -2007,45 +2000,6 @@ class EvidenceQueryBuilder:
         )
         input_chars, output_chars = "input_length", "output_length"
         extra_bytes = "length(attributes_extra)"
-        try:
-            projects_pointers = trajectory_read_state().projects_pointers
-        except TrajectoryHydrationUnavailable as exc:
-            raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-        if projects_pointers:
-            # A compacted side's stored column is a preview and its promoted
-            # attribute left attributes_extra: charge both at the logical
-            # length the envelope records, as an inline row would be charged.
-            input_chars = logical_length_sql(INPUT_SIDE)
-            output_chars = logical_length_sql(OUTPUT_SIDE)
-            promoted = {
-                key: (
-                    f"payload_encoding = '{ENCODING_ITEMS_V1}' "
-                    f"AND JSONExtractString(attributes_extra, '{side.key_sentinel}') "
-                    f"= '{key}'"
-                )
-                for side, key in (
-                    (INPUT_SIDE, "input.value"),
-                    (OUTPUT_SIDE, "output.value"),
-                )
-            }
-            input_value, output_value = (
-                f"if({promoted[key]}, {logical_length_sql(side)}, {plain})"
-                for side, key, plain in (
-                    (INPUT_SIDE, "input.value", input_value),
-                    (OUTPUT_SIDE, "output.value", output_value),
-                )
-            )
-            # ``_cost_parts`` takes a promoted value (and its key) back out of
-            # ``extra_bytes``, which on such a row no longer holds them: add
-            # exactly that much, so the remainder is the stored attributes.
-            extra_bytes = "length(attributes_extra) + " + " + ".join(
-                f"if({promoted[key]}, {logical_length_sql(side)} + "
-                f"{_promoted_value_overhead(key)}, 0)"
-                for side, key in (
-                    (INPUT_SIDE, "input.value"),
-                    (OUTPUT_SIDE, "output.value"),
-                )
-            )
         key_bytes = " + ".join(
             f"arraySum(arrayMap(k -> length(k) + {overhead}, mapKeys({column})))"
             for column, overhead in (
@@ -2135,14 +2089,9 @@ class EvidenceQueryBuilder:
         as_of = self._as_of(params, keyword="  AND")
         inner = derived = outer = ""
         if heavy:
-            include_traj = trajectory_read_state().projects_pointers
-            inner = _CONTENT_HEAVY_TRAJ_INNER if include_traj else _CONTENT_HEAVY_INNER
-            derived = (
-                _CONTENT_HEAVY_DERIVED_TRAJ if include_traj else _CONTENT_HEAVY_DERIVED
-            )
-            outer = (
-                _CONTENT_HEAVY_OUTER_WITH_TRAJ if include_traj else _CONTENT_HEAVY_OUTER
-            )
+            inner = _CONTENT_HEAVY_INNER
+            derived = _CONTENT_HEAVY_DERIVED
+            outer = _CONTENT_HEAVY_OUTER
         return (
             f"""
             /* insights_evidence:content */
@@ -2193,6 +2142,7 @@ class EvidenceQueryBuilder:
                         argMax(status, _version) AS latest_status,
                         argMax(status_message, _version)
                             AS latest_status_message,{inner}
+                        argMax(resource_attrs, _version) AS latest_resource_attrs,
                         argMax(tuple(trace_session_id), _version).1
                             AS latest_trace_session_id,
                         argMax(tuple(end_user_id), _version).1 AS latest_end_user_id,
@@ -2241,43 +2191,6 @@ _CONTENT_HEAVY_INNER = """
                         argMax(attrs_number, _version) AS latest_attrs_number,
                         argMax(attrs_bool, _version) AS latest_attrs_bool,"""
 
-# With pointers, the content columns and the pointers come from ONE argMax
-# over a tuple (as in trace detail): two physical rows with an equal
-# _version (an items_v1 row and its inline copy) can never mix into a
-# preview labelled inline. Replaces _CONTENT_HEAVY_INNER in that case.
-_CONTENT_HEAVY_TRAJ_INNER = """
-                        argMax(
-                            tuple(
-                                input, output, span_events, attributes_extra,
-                                metadata, attrs_string, attrs_number, attrs_bool,
-                                input_item_hashes, output_item_hashes,
-                                tool_def_hashes, item_scope_id,
-                                payload_encoding, payload_envelope, created_at
-                            ),
-                            _version
-                        ) AS latest_content_tuple,
-                        tupleElement(latest_content_tuple, 1) AS latest_input,
-                        tupleElement(latest_content_tuple, 2) AS latest_output,
-                        tupleElement(latest_content_tuple, 3) AS latest_span_events,
-                        tupleElement(latest_content_tuple, 4)
-                            AS latest_attributes_extra,
-                        tupleElement(latest_content_tuple, 5) AS latest_metadata,
-                        tupleElement(latest_content_tuple, 6) AS latest_attrs_string,
-                        tupleElement(latest_content_tuple, 7) AS latest_attrs_number,
-                        tupleElement(latest_content_tuple, 8) AS latest_attrs_bool,
-                        tupleElement(latest_content_tuple, 9)
-                            AS latest_input_item_hashes,
-                        tupleElement(latest_content_tuple, 10)
-                            AS latest_output_item_hashes,
-                        tupleElement(latest_content_tuple, 11)
-                            AS latest_tool_def_hashes,
-                        tupleElement(latest_content_tuple, 12) AS latest_item_scope_id,
-                        tupleElement(latest_content_tuple, 13)
-                            AS latest_payload_encoding,
-                        tupleElement(latest_content_tuple, 14)
-                            AS latest_payload_envelope,
-                        tupleElement(latest_content_tuple, 15) AS latest_created_at,"""
-
 _CONTENT_HEAVY_DERIVED = f""",
                     {_extra_value_sql("latest_attributes_extra", "input.value")}
                         AS input_value_full,
@@ -2297,6 +2210,7 @@ _CONTENT_HEAVY_DERIVED = f""",
                         latest_attributes_extra
                     ) AS extra_rest,
                     toJSONString(latest_metadata) AS metadata_full,
+                    toJSONString(latest_resource_attrs) AS resource_attrs_full,
                     arraySort((k, v) -> (lengthUTF8(v), k),
                         mapKeys(latest_attrs_string), mapValues(latest_attrs_string))
                         AS attr_keys,
@@ -2306,45 +2220,6 @@ _CONTENT_HEAVY_DERIVED = f""",
                     arrayMap(v -> lengthUTF8(v), attr_values) AS attr_sizes,
                     arrayMap((total, own) -> total - own, arrayCumSum(attr_sizes),
                         attr_sizes) AS attr_before"""
-
-# With pointers, items_v1 rows also drop the four compaction sentinels from
-# ``extra_rest`` (they are not span data); every other row keeps its keys as
-# stored, a customer key that merely shares a sentinel's name included.
-_TRAJ_SENTINELS_SQL = ", ".join(f"'{key}'" for key in SENTINEL_KEYS)
-
-
-def _replace_once(text: str, old: str, new: str) -> str:
-    """``text`` with its single ``old`` replaced; raises at import when the
-    base SQL drifted, so the sentinel filter can never silently vanish."""
-    if text.count(old) != 1:
-        raise RuntimeError(f"evidence SQL anchor not found exactly once: {old!r}")
-    return text.replace(old, new, 1)
-
-
-_CONTENT_HEAVY_DERIVED_TRAJ = _replace_once(
-    _replace_once(
-        _CONTENT_HEAVY_DERIVED,
-        """                        (position(latest_attributes_extra, '"input.value"') > 0
-                         OR position(latest_attributes_extra, '"output.value"') > 0)""",
-        f"""                        (position(latest_attributes_extra, '"input.value"') > 0
-                         OR position(latest_attributes_extra, '"output.value"') > 0
-                         OR (latest_payload_encoding = '{ENCODING_ITEMS_V1}'
-                             AND position(latest_attributes_extra, '"__fi_promoted_') > 0))""",
-    ),
-    "kv -> kv.1 NOT IN ('input.value', 'output.value'),",
-    "kv -> kv.1 NOT IN ('input.value', 'output.value')\n"
-    f"                                    AND NOT (latest_payload_encoding = '{ENCODING_ITEMS_V1}'\n"
-    f"                                        AND kv.1 IN ({_TRAJ_SENTINELS_SQL})),",
-)
-
-_CONTENT_HEAVY_TRAJ_OUTER = """
-                latest_input_item_hashes AS input_item_hashes,
-                latest_output_item_hashes AS output_item_hashes,
-                latest_tool_def_hashes AS tool_def_hashes,
-                latest_item_scope_id AS item_scope_id,
-                latest_payload_encoding AS payload_encoding,
-                latest_payload_envelope AS payload_envelope,
-                latest_created_at AS created_at,"""
 
 _CONTENT_HEAVY_OUTER = """
                 substringUTF8(latest_input, 1, %(evidence_heavy_chars)s) AS input,
@@ -2370,6 +2245,9 @@ _CONTENT_HEAVY_OUTER = """
                 substringUTF8(metadata_full, 1, %(evidence_heavy_chars)s)
                     AS metadata_json,
                 lengthUTF8(metadata_full) AS metadata_chars,
+                substringUTF8(resource_attrs_full, 1, %(evidence_heavy_chars)s)
+                    AS resource_attrs_json,
+                lengthUTF8(resource_attrs_full) AS resource_attrs_chars,
                 mapFromArrays(attr_keys, arrayMap(
                     (v, before) -> substringUTF8(v, 1, toUInt64(greatest(
                         toInt64(%(evidence_heavy_chars)s) - toInt64(before), 0))),
@@ -2384,12 +2262,6 @@ _CONTENT_HEAVY_OUTER = """
                 arraySum(attr_sizes) AS attrs_string_chars,
                 latest_attrs_number AS attrs_number,
                 latest_attrs_bool AS attrs_bool,"""
-
-_CONTENT_HEAVY_OUTER_WITH_TRAJ = _CONTENT_HEAVY_OUTER.replace(
-    "lengthUTF8(latest_output) AS output_chars,",
-    f"lengthUTF8(latest_output) AS output_chars,{_CONTENT_HEAVY_TRAJ_OUTER}",
-    1,
-)
 
 
 class _Reader:
@@ -2442,6 +2314,39 @@ class _Reader:
         rows = list(result.data or [])
         if len(rows) > max_rows:
             raise EvidenceUnavailable("result_limit_exceeded")
+        return rows
+
+    def recording_evidence(
+        self,
+        sql: str,
+        params: dict[str, Any],
+        settings: dict[str, Any],
+        timeout_ms: int,
+    ) -> list[dict[str, Any]]:
+        """Run one statement of the recording evidence read
+        (``simulation_recordings.EvidenceExecute``) inside the unit's budget.
+
+        Its caps travel in its own ``SETTINGS`` clause, since application
+        reads drop the ones they are sent with. As ``evidence_execute`` does,
+        it refuses a client that drops that clause and a row read under
+        settings that may have hidden another. An error is raised as it is:
+        a cap overrun withholds the trace, any other is no verdict."""
+        client = getattr(self._analytics, "ch_client", None)
+        recordings._require_own_settings_honoured(client)
+        self.check()
+        cap_ms = min(self._limits.query_timeout_ms, timeout_ms, self.remaining_ms())
+        clause = recordings._settings_clause(settings)
+        result = self._analytics.execute_ch_query(
+            f"/* insights_evidence:recording */\n{sql}\n{clause}",
+            params,
+            timeout_ms=cap_ms,
+            settings=settings,
+            server_execution_cap_ms=cap_ms,
+        )
+        self.query_count += 1
+        rows = list(result.data or [])
+        for row in rows:
+            recordings._require_row_settings_safe(row, require_present=True)
         return rows
 
 
@@ -2573,8 +2478,16 @@ def build_unit_snapshot(
         plan.reasons.add("unit_read_cap")
     rows = _read_content(reader, builder, kept, full, status_only, partial, limits)
     _check_organization((row.get("org_id") for row in rows.values()), organization)
+    read = full | set(partial)
+    sources: dict[int, dict[str, _Source]] = {}
+    for node in kept:
+        reader.check()
+        sources[id(node)] = _span_sources(
+            rows[node.key], node, read_heavy=id(node) in read
+        )
+    _withhold_recordings(reader, organization, project, kept, sources)
 
-    document, sources = _assemble(
+    document, media_sources = _assemble(
         kind=kind,
         key=key,
         project=project,
@@ -2582,9 +2495,10 @@ def build_unit_snapshot(
         ordered=ordered,
         priority=kept,
         selected=selected,
-        full=full | set(partial),
+        full=read,
         partial=set(partial),
         rows=rows,
+        sources=sources,
         limits=limits,
         own_storage=own_storage or default_own_storage_predicate(),
         built_at=now or datetime.now(UTC),
@@ -2593,7 +2507,7 @@ def build_unit_snapshot(
     reader.check()
     return EvidenceSnapshot(
         document=document,
-        media_sources=sources,
+        media_sources=media_sources,
         query_count=reader.query_count,
         elapsed_ms=(monotonic() - reader.started) * 1000,
     )
@@ -2908,33 +2822,7 @@ def _read_content(
 ) -> dict[tuple[str, str], dict[str, Any]]:
     """Content rows in batches bounded by span count and by the chars each
     tier's read charges: full reads, status-only reads, scalar-only reads,
-    and a span read in part alone at its own cap.
-
-    One read-state snapshot covers every batch, so the SQL and its hydration
-    agree. Evidence fails closed: a hydration failure is
-    ``EvidenceUnavailable('trajectory_hydration_unavailable')`` and a span
-    whose full content is gone is ``EvidenceUnavailable(
-    'trajectory_items_missing')``; a preview is never evidence."""
-    try:
-        read_state = trajectory_read_state()
-    except TrajectoryHydrationUnavailable as exc:
-        raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-    with pinned_read_state(read_state):
-        return _read_content_batches(
-            reader, builder, kept, full, status_only, partial, limits, read_state
-        )
-
-
-def _read_content_batches(
-    reader: _Reader,
-    builder: EvidenceQueryBuilder,
-    kept: list[_Node],
-    full: set[int],
-    status_only: set[int],
-    partial: Mapping[int, int],
-    limits: EvidenceLimits,
-    read_state: TrajectoryReadState,
-) -> dict[tuple[str, str], dict[str, Any]]:
+    and a span read in part alone at its own cap."""
     tiers: list[tuple[list[_Node], int, int, Callable[[_Node], int]]] = [
         ([], limits.max_raw_field_chars, _STATUS_MESSAGE_CHARS, lambda n: n.raw_chars),
         ([], 0, _STATUS_MESSAGE_CHARS, lambda n: _STATUS_READ_CHARS + n.status_chars),
@@ -2980,52 +2868,6 @@ def _read_content_batches(
             builder.content_query(identities, heavy_chars=heavy, status_chars=status),
             max_rows=len(batch) + 1,
         )
-        if (
-            heavy > 0
-            and read_state.projects_pointers
-            and any(row.get("payload_encoding") == ENCODING_ITEMS_V1 for row in result)
-        ):
-            pre_vals = [(row.get("input"), row.get("output")) for row in result]
-            try:
-                hydrate_span_dicts(
-                    result,
-                    lambda q, p: reader.rows(
-                        (q, p), max_rows=len(set(p.get("traj_pairs") or ())) + 1
-                    ),
-                    project_id_fallback=builder.project_id,
-                    state=read_state,
-                    surface="insights_evidence",
-                )
-            except TrajectoryHydrationUnavailable as exc:
-                raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-            if any(content_unavailable_sides(row) for row in result):
-                raise EvidenceUnavailable("trajectory_items_missing")
-            for row, (pre_in, pre_out) in zip(result, pre_vals, strict=True):
-                if row.get("payload_encoding") == ENCODING_ITEMS_V1:
-                    raw_env = row.get("payload_envelope")
-                    try:
-                        parsed_env = (
-                            json.loads(raw_env)
-                            if isinstance(raw_env, str) and raw_env
-                            else (raw_env if isinstance(raw_env, dict) else {})
-                        )
-                    except (ValueError, TypeError):
-                        parsed_env = {}
-                    for field_name, env_key, pre_val in (
-                        ("input", "in", pre_in),
-                        ("output", "out", pre_out),
-                    ):
-                        # Only overwrite *_chars and re-slice sides that were
-                        # actually reconstructed from trajectory_items; an
-                        # un-extracted inline side (or missing-item fallback)
-                        # already carries its exact pre-truncation SQL length.
-                        if (
-                            parsed_env.get(env_key) is not None
-                            and row.get(field_name) != pre_val
-                        ):
-                            full_val = row.get(field_name) or ""
-                            row[f"{field_name}_chars"] = len(full_val)
-                            row[field_name] = full_val[:heavy]
         found = {(str(row["trace_id"]), str(row["id"])): row for row in result}
         if len(result) != len(batch) or set(found) != {node.key for node in batch}:
             raise EvidenceUnavailable("incomplete_content_replay")
@@ -3123,6 +2965,12 @@ def _span_sources(
     sources["events"] = _text_source(row, "span_events", "span_events_chars")
     sources["status_message"] = status
     sources["metadata"] = _text_source(row, "metadata_json", "metadata_chars")
+    # Not fields: kept only to decide the trace's recordings, which a link or
+    # a simulation mark in either can withhold (``_withhold_recordings``).
+    sources["resource_attrs"] = _text_source(
+        row, "resource_attrs_json", "resource_attrs_chars"
+    )
+    sources["attributes_extra"] = _Source(parsed, extra.chars, extra.truncated)
     return sources
 
 
@@ -3142,21 +2990,150 @@ def _same_payload(column: _Source, copy: _Source) -> bool:
     return False
 
 
+def _links_unreadable(sources: Mapping[str, _Source]) -> bool:
+    """Whether a value that can link the span to a simulation call, or mark
+    it as one, was cut by its read or is not JSON: what it names is then
+    unknown. A value left unread is not one: the trace's own evidence read
+    covers the whole of it."""
+    for name in _RECORDING_LINK_SOURCES:
+        source = sources.get(name)
+        if source is None or source.unread:
+            continue
+        value = source.value
+        if isinstance(value, str) and value.strip():
+            value = _parse_json(value)
+        if source.truncated or value is _UNPARSED:
+            return True
+    return False
+
+
+def _holds_url(sources: Mapping[str, _Source]) -> bool:
+    """Whether a field to render reads differently on a withheld trace, so
+    its recording verdict is needed."""
+    return any(
+        not recordings.served_alike_in_strict_mode({"value": source.value})
+        for name in FIELD_ORDER
+        if (source := sources.get(name)) is not None and not source.unread
+    )
+
+
+def _read_recording_evidence(
+    reader: _Reader,
+    spans: list[tuple[dict[str, Any], Any, Any]],
+    keys: list[recordings.TraceKey],
+    verdict_free: Iterable[recordings.TraceKey],
+) -> recordings.TraceEvidence:
+    """What every stored row of the traces names, read whole
+    (``read_trace_evidence``). A failed read is no verdict, so the unit is
+    unavailable; a server that never runs the read withholds every trace."""
+    try:
+        return recordings.read_page_trace_evidence(
+            spans,
+            keys,
+            verdict_free,
+            execute=reader.recording_evidence,
+            deadline=ReadDeadline.start(max(_DEADLINE_FLOOR_MS, reader.remaining_ms())),
+        )
+    except recordings.TraceEvidenceLaneDeclined:
+        return recordings.TraceEvidence(strict=dict.fromkeys(keys, "lane_declined"))
+    except recordings.TraceEvidenceUnavailable:
+        reader.check()
+        raise EvidenceUnavailable("recording_evidence_unavailable") from None
+
+
+def _withhold_recordings(
+    reader: _Reader,
+    organization: str,
+    project: str,
+    nodes: Sequence[_Node],
+    sources: dict[int, dict[str, _Source]],
+) -> None:
+    """Take every URL out of the fields of each trace whose recordings are
+    not kept, before any of it is rendered or listed as media.
+
+    A trace is decided whole (``TracePageRecordingGate``), by every stored
+    row of it: a child span that names no call, and one left out or not read
+    under the unit's caps, follow the call their trace is linked to. A trace
+    with a link this read could not see whole (``_links_unreadable``) is
+    withheld too. A unit with no URL to withhold asks nothing."""
+    keys = [recordings.trace_evidence_key(project, node.trace_id) for node in nodes]
+    undecided: set[recordings.TraceKey] = set()
+    unreadable: set[recordings.TraceKey] = set()
+    for node, key in zip(nodes, keys, strict=True):
+        reader.check()
+        if key not in undecided and _holds_url(sources[id(node)]):
+            undecided.add(key)
+        if key not in unreadable and _links_unreadable(sources[id(node)]):
+            unreadable.add(key)
+    if not undecided:
+        return
+
+    spans: list[tuple[dict[str, Any], Any, Any]] = []
+    for node in nodes:
+        held = {
+            name: source.value
+            for name, source in sources[id(node)].items()
+            if not source.unread
+        }
+        # One attributes object per span: the gate knows a span by it.
+        attributes = held.get("attributes", {})
+        spans.append((attributes, held.get("metadata"), held.get("resource_attrs")))
+    evidence = _read_recording_evidence(reader, spans, keys, set(keys) - undecided)
+    if unreadable:
+        strict = {**evidence.strict, **dict.fromkeys(unreadable, "links_unreadable")}
+        evidence = recordings.TraceEvidence(elements=evidence.elements, strict=strict)
+    try:
+        gate = recordings.TracePageRecordingGate(
+            organization,
+            [attributes for attributes, _, _ in spans],
+            keys,
+            span_metadata=[metadata for _, metadata, _ in spans],
+            span_resources=[resources for _, _, resources in spans],
+            evidence=evidence,
+        )
+    except recordings.RecordingLookupUnavailable:
+        raise EvidenceUnavailable("recording_lookup_unavailable") from None
+
+    for node, key, (attributes, _, _) in zip(nodes, keys, spans, strict=True):
+        reader.check()
+        if not gate.withholds_trace(key):
+            continue
+        resolved_sources: dict[str, _Source] = dict(sources[id(node)])
+        for name in FIELD_ORDER:
+            source = resolved_sources.get(name)
+            if source is None or source.unread:
+                continue
+            if name == "attributes":
+                value = _with_cuts(source.value, gate.attributes(attributes, key))
+            else:
+                payload = {"value": source.value}
+                value = gate.payload(payload, attributes, key)["value"]
+            resolved_sources[name] = replace(source, value=value)
+        sources[id(node)] = resolved_sources
+
+
+def _with_cuts(before: Mapping[str, Any], after: Mapping[str, Any]) -> dict[str, Any]:
+    """``after``, the attributes ``before`` as served, with the values that
+    were cut or did not parse still marked as such (``_RawText``)."""
+    served = dict(after)
+    for key, value in before.items():
+        if isinstance(value, _RawText) and isinstance(served.get(key), str):
+            served[key] = _raw_text(served[key], value.original)
+    return served
+
+
 def _render_span(
-    row: Mapping[str, Any],
-    node: _Node,
+    sources: Mapping[str, _Source],
     alias: str,
     media: _MediaRegistry,
     limits: EvidenceLimits,
     *,
-    read_heavy: bool,
     cut_reason: str = "source_cap",
 ) -> list[_Draft]:
     """The span's fields in field order (media aliases follow it), each cut
     to ``max_field_chars`` with what was cut recorded. A field cut by its
     read is recorded under ``cut_reason``: ``unit_read_cap`` for a span read
     in part to fit the unit's budget."""
-    sources = _span_sources(row, node, read_heavy=read_heavy)
     tool_names: dict[str, str] = {}
     drafts: list[_Draft] = []
     for name in FIELD_ORDER:
@@ -3231,6 +3208,7 @@ def _assemble(
     selected: set[int],
     full: set[int],
     rows: Mapping[tuple[str, str], Mapping[str, Any]],
+    sources: Mapping[int, Mapping[str, _Source]],
     limits: EvidenceLimits,
     own_storage: Callable[[str], bool],
     built_at: datetime,
@@ -3248,12 +3226,10 @@ def _assemble(
     for node in kept:  # depth-first, so media aliases follow span order
         check()
         drafts[id(node)] = _render_span(
-            rows[node.key],
-            node,
+            sources[id(node)],
             span_alias[id(node)],
             media,
             limits,
-            read_heavy=id(node) in full,
             cut_reason="unit_read_cap" if id(node) in partial else "source_cap",
         )
 

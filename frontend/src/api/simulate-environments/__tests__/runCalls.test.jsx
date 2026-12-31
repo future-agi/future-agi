@@ -397,7 +397,7 @@ describe("mapCallRow", () => {
     expect(live.evalResults.every((e) => e.removed === false)).toBe(true);
   });
 
-  it("preserves origin/dev source_scenario_key preference and Trial N formatting when liveViewEnabled is false", () => {
+  it("shows the scenario name and Trial N, without the attempt, when liveViewEnabled is false", () => {
     const legacyRow = mapCallRow(
       {
         id: "c-legacy",
@@ -411,8 +411,8 @@ describe("mapCallRow", () => {
       evalCols,
     );
 
-    expect(legacyRow.scenario).toBe("refund-double-charge · Trial 2");
-    expect(legacyRow.sourceScenario).toBe("refund-double-charge");
+    expect(legacyRow.scenario).toBe("Refund duplicate charge · Trial 2");
+    expect(legacyRow.sourceScenario).toBe("Refund duplicate charge");
     expect(legacyRow.sourceScenarioKey).toBe("refund-double-charge");
     expect(legacyRow.trialIndex).toBe(2);
     expect(legacyRow.attemptNumber).toBe(2);
@@ -430,11 +430,11 @@ describe("mapCallRow", () => {
       evalCols,
       { liveViewEnabled: false },
     );
-    expect(explicitOff.scenario).toBe("case-002 · Trial 1");
-    expect(explicitOff.sourceScenario).toBe("case-002");
+    expect(explicitOff.scenario).toBe("Update workspace seat count · Trial 1");
+    expect(explicitOff.sourceScenario).toBe("Update workspace seat count");
   });
 
-  it("prefers human scenario title over source_scenario_key and appends attempt > 1 when liveViewEnabled is true", () => {
+  it("appends attempt > 1 to the scenario name when liveViewEnabled is true", () => {
     const mapped = mapCallRow(
       {
         id: "c-trial",
@@ -1706,8 +1706,10 @@ describe("toScenarioRows", () => {
     expect(callTask.attemptNumber).toBe(2);
 
     const legacyCallTask = mapCallRow(scenarioData.results[0], []);
-    expect(legacyCallTask.scenario).toBe("case-004 · Trial 1");
-    expect(legacyCallTask.sourceScenario).toBe("case-004");
+    expect(legacyCallTask.scenario).toBe(
+      "Refuse expired refund request · Trial 1",
+    );
+    expect(legacyCallTask.sourceScenario).toBe("Refuse expired refund request");
   });
 });
 
@@ -1782,5 +1784,83 @@ describe("personaAttribution mapping", () => {
         status: "completed",
       }).personaAttribution,
     ).toBe("mapped");
+  });
+});
+
+describe("a call row's evaluation threshold and requirement", () => {
+  const cellsById = (evaluations) =>
+    Object.fromEntries(
+      mapCallRow(
+        { id: "c1", outcome: "failed", evaluations },
+        evaluations,
+      ).evalResults.map((cell) => [cell.id, cell]),
+    );
+
+  it("reads the threshold the server sent and shows none where it sent none", () => {
+    const cells = cellsById([
+      {
+        id: "ev-set",
+        name: "Task completion",
+        score: 0.65,
+        passed: false,
+        required: true,
+        optional: false,
+        pass_threshold: 0.7,
+      },
+      {
+        id: "ev-zero",
+        name: "Zero floor",
+        score: 0,
+        passed: true,
+        required: false,
+        optional: true,
+        pass_threshold: 0,
+      },
+      {
+        id: "ev-none",
+        name: "Pass or fail",
+        score: 1,
+        passed: true,
+        required: false,
+        optional: false,
+        pass_threshold: null,
+      },
+    ]);
+
+    expect(cells["ev-set"]).toMatchObject({
+      threshold: 0.7,
+      passThreshold: 0.7,
+      required: true,
+      optional: false,
+    });
+    expect(cells["ev-zero"]).toMatchObject({
+      threshold: 0,
+      passThreshold: 0,
+      required: false,
+      optional: true,
+    });
+    expect(cells["ev-none"]).toMatchObject({
+      threshold: 0.5,
+      passThreshold: null,
+      optional: false,
+    });
+  });
+
+  it("judges a score the server left without a verdict by the configured threshold", () => {
+    const cells = cellsById([
+      {
+        id: "ev-object",
+        name: "Policy",
+        type: "score",
+        value: { score: 0.65 },
+        score: null,
+        passed: null,
+        required: true,
+        optional: false,
+        pass_threshold: 0.8,
+      },
+    ]);
+
+    expect(cells["ev-object"]).toMatchObject({ score: 0.65, passed: false });
   });
 });

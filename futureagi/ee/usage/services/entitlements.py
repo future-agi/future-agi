@@ -21,7 +21,7 @@ from redis.exceptions import RedisError
 from ee.usage.deployment import DeploymentMode
 from ee.usage.schemas.events import CheckResult, UpgradeCTA
 from ee.usage.services.config import BillingConfig
-from ee.usage.services.emitter import get_request_redis as get_redis
+from ee.usage.services.emitter import get_request_redis
 from ee.usage.services.metering import get_cached_plan
 
 logger = structlog.get_logger(__name__)
@@ -35,6 +35,27 @@ CACHE_MISS = object()
 GRANDFATHERED_PLAN = "grandfathered"
 
 
+def _is_retention_window(feature: str) -> bool:
+    return feature.startswith("retention_") and feature.endswith("_days")
+
+
+def _longer_window(
+    plan_days: int | bool | None, kept_days: int | None
+) -> int | bool | None:
+    """The plan's retention window, or the grandfathered one when it is longer.
+
+    A grandfathered window is a floor: an organization that moves to a plan with
+    a longer window gets that window. -1 is unlimited.
+    """
+    if kept_days is None:
+        return plan_days
+    if plan_days is None:
+        return kept_days
+    if -1 in (plan_days, kept_days):
+        return -1
+    return max(plan_days, kept_days)
+
+
 def _cache_get(key: str) -> Any:
     """Best-effort Redis read.
 
@@ -43,7 +64,7 @@ def _cache_get(key: str) -> Any:
     turning feature-gated product actions into 500s.
     """
     try:
-        return get_redis().get(key)
+        return get_request_redis().get(key)
     except RedisError:
         logger.warning("entitlement_cache_read_failed", cache_key=key)
         return CACHE_MISS
@@ -52,7 +73,7 @@ def _cache_get(key: str) -> Any:
 def _cache_setex(key: str, ttl: int, value: str) -> None:
     """Best-effort Redis write; entitlement source of truth is DB/config."""
     try:
-        get_redis().setex(key, ttl, value)
+        get_request_redis().setex(key, ttl, value)
     except RedisError:
         logger.warning("entitlement_cache_write_failed", cache_key=key)
 
@@ -120,6 +141,7 @@ class Entitlements:
             .values("value_int", "value_bool")
             .first()
         )
+        kept_days: int | None = None
         if not override:
             override = (
                 rows.filter(
@@ -131,6 +153,9 @@ class Entitlements:
                 .values("value_int", "value_bool")
                 .first()
             )
+            if override and _is_retention_window(feature):
+                kept_days = override["value_int"]
+                override = None
         if override:
             val = (
                 override["value_int"]
@@ -179,6 +204,7 @@ class Entitlements:
                 if default["value_int"] is not None
                 else default["value_bool"]
             )
+            val = _longer_window(val, kept_days)
             if use_cache:
                 _cache_setex(
                     cache_key, CACHE_TTL, str(val) if val is not None else "__none__"
@@ -187,7 +213,7 @@ class Entitlements:
 
         # 4. billing.yaml fallback
         config = BillingConfig.get()
-        val = config.get_entitlement_default(feature, plan)
+        val = _longer_window(config.get_entitlement_default(feature, plan), kept_days)
         if use_cache:
             _cache_setex(
                 cache_key, CACHE_TTL, str(val) if val is not None else "__none__"
@@ -380,7 +406,7 @@ class Entitlements:
         changes, since every value cached against the old plan is now wrong.
         """
         try:
-            r = get_redis()
+            r = get_request_redis()
             if feature is not None:
                 r.delete(f"ent:{org_id}:{feature}")
                 return
@@ -418,7 +444,7 @@ def invalidate_plan_caches(org_id: str) -> None:
     for up to ``CACHE_TTL`` (5 min), so features the customer just paid for
     keep returning 402.
     """
-    get_redis().delete(f"plan:{org_id}", f"billing_status:{org_id}")
+    get_request_redis().delete(f"plan:{org_id}", f"billing_status:{org_id}")
     Entitlements.invalidate_cache(str(org_id))
 
 

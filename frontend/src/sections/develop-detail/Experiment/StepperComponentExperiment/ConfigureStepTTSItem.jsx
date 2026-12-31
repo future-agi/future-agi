@@ -11,7 +11,8 @@ import TemplateFormatSelector from "src/sections/workbench/createPrompt/Playgrou
 // A TTS / Image prompt item: the text to speak or draw and its models. No
 // tool block: a media run makes one generation per try and calls no tools
 // (options-truth L7b typed:add-tool), so none is offered. The template format
-// (Mustache by default, as in Run Prompt) decides how {{...}} is filled.
+// (Jinja until one is picked, as the server reads a card without a format)
+// decides how {{...}} is filled.
 const ConfigureStepTTSItem = ({
   index,
   field: _field,
@@ -42,7 +43,7 @@ const ConfigureStepTTSItem = ({
 
   const templateFormatField = `promptConfig.${index}.configuration.template_format`;
   const templateFormat =
-    useWatch({ control, name: templateFormatField }) || "mustache";
+    useWatch({ control, name: templateFormatField }) || "jinja";
 
   const allInvalidVariables = useMemo(() => {
     const invalids = [];

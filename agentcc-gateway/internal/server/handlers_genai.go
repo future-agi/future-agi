@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -255,7 +256,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		// the provider gets it with any rewrite of theirs.
 		passThrough := requestview.GeminiCountTokens(body, model)
 		call := func(ctx context.Context) ([]byte, int, http.Header, error) {
-			return gp.GenAICountTokens(ctx, model, passThrough.Body(), googleHeaders)
+			resp, code, hdrs, err := gp.GenAICountTokens(ctx, model, passThrough.Body(), googleHeaders)
+			if err == nil {
+				recordServedBy(rc, gp)
+			}
+			return resp, code, hdrs, err
 		}
 		if action == "countTokens" {
 			rc.PassThrough = passThrough
@@ -266,7 +271,11 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 			embed := requestview.GeminiEmbedContent(body, model)
 			rc.PassThrough = embed
 			call = func(ctx context.Context) ([]byte, int, http.Header, error) {
-				return gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
+				resp, code, hdrs, err := gp.EmbedContent(ctx, model, embed.Body(), googleHeaders)
+				if err == nil {
+					recordServedBy(rc, gp)
+				}
+				return resp, code, hdrs, err
 			}
 		}
 		h.handleGenAINativeOnlyWithOwnership(ctx, w, rc, h.isOrgOwnedProvider(rc, rc.Provider, gp), call)
@@ -292,7 +301,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
 			grReq.Model = model // Google's body has none: it stands in the address
-			rc.SelectedGuardrailRequest = grReq
+			rc.SetSelectedGuardrailRequest(grReq)
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
 			rc.GuardrailInputUnsupported = "GenAI input contains content without a complete text projection"
@@ -350,6 +359,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Stream = action == "streamGenerateContent"
 	canonicalReq.TranslatedFrom = "google"
 	h.tellsFirstForm(ctx, rc)
+	h.noteOnlyProvider(ctx, rc, orgCfg, upstreamModel)
 
 	switch action {
 	case "generateContent":
@@ -450,7 +460,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 
 	// A plugin answered instead of the provider — a cache hit.
 	if respBody == nil {
@@ -557,7 +567,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	defer closeStream()
 
 	var usage genaifmt.StreamUsageScanner
-	var outputChars int
+	var output genaiOutput
 	// The text the stream sends, for an output check that reads the answer.
 	answer := newSSEAnswer(rc.Flags.AnswerReaders != 0, newGenAIEvents)
 	// A stream that a blocking check on the answer reads is held until the
@@ -565,18 +575,19 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		answer.holdAll()
+		answer.holdAll(rc, &h.held)
 	}
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		closeStream()
-		applyGenAIStreamUsageWithEstimate(rc, &usage, outputChars)
-		answer.giveTo(rc)
+		applyGenAIStreamUsageWithEstimate(rc, &usage, output.answer+output.thoughts)
+		checks := checksContext(ctx, held, detach)
+		answer.giveTo(checks, rc)
 		held.beforeChecks(rc, answer.complete())
 		h.endNativeAttempt(nativeAttempt, nativeReason)
 		postComplete = true
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		h.afterNativeBilling(context.WithoutCancel(ctx), rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
@@ -623,7 +634,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(streamCallCtx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -665,7 +676,13 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 		}
 		// The usage is counted before any read error: tokens a cut-off event
 		// reported were still spent, and the request is priced for them.
-		usage.Write(ev.Raw)
+		var stated genaifmt.StatedOutput
+		if refusedEvent(readErr) {
+			usage.Skip(ev.Raw)
+		} else {
+			stated = usage.Write(ev.Raw)
+		}
+		output.counted(stated)
 		if readErr != nil && readErr != io.EOF {
 			// The event the error cut off is not forwarded: run into the error
 			// chunk, it would hide that chunk from the client's parser.
@@ -695,8 +712,12 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 			}
 			answer.read(ev)
 			ttft.Write(ev.Raw)
-			if upstreamErr == nil {
-				outputChars += genaiEventOutputChars(ev.Data())
+			if upstreamErr == nil && !stated.All {
+				answerChars, thoughtChars := genaiEventOutputChars(ev.Data())
+				output.answer += answerChars
+				if !stated.Thoughts {
+					output.thoughts += thoughtChars
+				}
 			}
 			var out []byte
 			if upstreamErr != nil {
@@ -717,7 +738,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 					finalize(true)
 					return
 				}
-				flushes.Sent()
+				flushes.Sent(len(out))
 			}
 		}
 		if readErr == io.EOF {
@@ -768,33 +789,57 @@ func applyGenAIUsage(rc *models.RequestContext, respBody []byte) {
 	rc.Response.Usage.ServerToolUse = grounding
 }
 
+// refusedEvent reports that err ends a stream because its event is too large to decode.
+func refusedEvent(err error) bool {
+	return errors.Is(err, answer.ErrTooManyEntries) || errors.Is(err, streaming.ErrEventTooLarge)
+}
+
+// genaiOutput is how many characters of output a GenAI stream relayed since it last
+// stated a count of them. They are estimated.
+type genaiOutput struct{ answer, thoughts int }
+
+// counted leaves out what the stream has now stated a count of.
+func (o *genaiOutput) counted(stated genaifmt.StatedOutput) {
+	if stated.All {
+		o.answer = 0
+	}
+	if stated.Thoughts {
+		o.thoughts = 0
+	}
+}
+
 // genaiEventOutputChars counts output characters carried by a single GenAI SSE
-// data payload so a stream that never emits usageMetadata can still be priced
-// with the same visible-text estimator as chat.
-func genaiEventOutputChars(data []byte) int {
-	if len(data) == 0 {
-		return 0
+// data payload, so that output without a count can still be priced with the
+// same visible-text estimator as chat.
+func genaiEventOutputChars(data []byte) (answer, thoughts int) {
+	if !bytes.Contains(data, []byte(`"text"`)) && !bytes.Contains(data, []byte(`"functionCall"`)) {
+		return 0, 0 // a picture
 	}
 	var ev struct {
 		Candidates []struct {
 			Content struct {
 				Parts []struct {
 					Text         string          `json:"text"`
+					Thought      bool            `json:"thought"`
 					FunctionCall json.RawMessage `json:"functionCall"`
 				} `json:"parts"`
 			} `json:"content"`
 		} `json:"candidates"`
 	}
 	if json.Unmarshal(data, &ev) != nil {
-		return 0
+		return 0, 0
 	}
-	total := 0
 	for _, c := range ev.Candidates {
 		for _, p := range c.Content.Parts {
-			total += len(p.Text) + len(p.FunctionCall)
+			answer += len(p.FunctionCall)
+			if p.Thought {
+				thoughts += len(p.Text)
+			} else {
+				answer += len(p.Text)
+			}
 		}
 	}
-	return total
+	return answer, thoughts
 }
 
 // applyGenAIStreamUsage moves collected counts onto rc. Left nil when the
@@ -803,21 +848,18 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 	applyGenAIStreamUsageWithEstimate(rc, usage, 0)
 }
 
-// applyGenAIStreamUsageWithEstimate moves collected counts onto rc, falling
-// back to the same usage estimate as chat when the stream relayed output
-// characters without ever receiving usageMetadata.
+// applyGenAIStreamUsageWithEstimate moves collected counts onto rc. The outputChars
+// characters that the stream relayed after its last output count are estimated as in chat
+// and added, and so is an input that it did not state.
 func applyGenAIStreamUsageWithEstimate(rc *models.RequestContext, usage *genaifmt.StreamUsageScanner, outputChars int) {
 	if model := usage.Model(); model != "" {
 		rc.ResolvedModel = model
 	}
 	metered := usage.UsageEvidence()
-	if metered == nil && outputChars > 0 {
-		if rc.Request != nil {
-			metered = billing.EstimateUsage(rc.SentRequest(), outputChars)
-		} else {
-			completion := (outputChars + 3) / 4
-			metered = models.NewUsage(nil, &completion)
-			metered.Estimated = true
+	if outputChars > 0 {
+		metered = billing.AddLaterOutput(metered, outputChars)
+		if rc.Request != nil && !metered.HasPromptTokens() {
+			metered = billing.CompleteUsage(metered, billing.EstimateUsage(rc.SentRequest(), 0))
 		}
 		rc.Metadata["usage_estimated"] = "true"
 	}
@@ -856,6 +898,18 @@ func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.Requ
 		return
 	}
 	h.setAgentccHeaders(w, rc)
+	if rc.IsStream {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(out)
+		_, _ = w.Write([]byte("\n\n"))
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	w.Write(out)
@@ -919,7 +973,7 @@ func (h *Handlers) handleGenAINativeOnlyWithOwnership(ctx context.Context, w htt
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
-	h.recordAccountPoolOutcome(ctx, rc, nil)
+	h.recordAccountPoolStatusOutcome(ctx, rc, statusCode, nil)
 	if respBody == nil {
 		writeGenAIErrorFromError(w, models.ErrInternal("no response from provider"))
 		return
@@ -1171,22 +1225,23 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	var held *heldStream
 	if holdsTheStream(rc) {
 		held = newHeldStream(rc, w, &h.held)
-		capture.holdAll()
+		capture.holdAll(rc, &h.held)
 	}
 	chunkCh, usageCh := teeStreamUsage(ctx, rawChunkCh, capture, append(prefixes, *first)...)
 
 	var failure *models.APIError   // the provider's, which can tell what the call used
 	var flushes *streaming.Flusher // the client's, once the stream has started
 	finalize := func(detach bool) {
-		flushes.Rest()
+		flushes.End()
 		applyCanonicalStreamUsage(rc, usageCh)
 		if failure != nil {
 			applyStreamFailureEvidence(rc, "", failure.BillingEvidence)
 		}
 		// After the usage: the tee has finished writing the capture.
-		giveChecksTheStreamedAnswer(rc, capture)
+		checks := checksContext(ctx, held, detach)
+		giveChecksTheStreamedAnswer(checks, rc, capture)
 		held.beforeChecks(rc, capture.complete())
-		h.engine.RunPostPlugins(checksContext(ctx, held, detach), rc)
+		h.engine.RunPostPlugins(checks, rc)
 		var outcomeErr error
 		if len(rc.Errors) > 0 {
 			outcomeErr = rc.Errors[len(rc.Errors)-1]
@@ -1223,7 +1278,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		finalize(true)
 		return
 	}
-	flushes = streaming.NewFlusher(flusher)
+	flushes = streaming.NewFlusher(flusher, inLine(ctx, rc, held))
 	flusher = flushes
 	flusher.Flush()
 
@@ -1267,7 +1322,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 		if _, writeErr := w.Write(event); writeErr != nil {
 			return writeErr
 		}
-		flushes.Sent()
+		flushes.Sent(len(event))
 		return nil
 	}
 	for {

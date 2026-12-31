@@ -582,8 +582,34 @@ def test_basic_mode_is_an_explicit_persistent_policy(auth_client, observe_projec
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
     put(auth_client, observe_project, reading_mode="model")
     assert TopicConfig.objects.get(project=observe_project).basic_only is False
+    # Sessions read basic while no model answered leave the choice as it is.
+    TopicConfig.objects.filter(project=observe_project).update(reading_mode="basic")
+    read = get(auth_client, observe_project).json()["result"]
+    assert (read["reading_mode"], read["basic_only"]) == ("basic", False)
     put(auth_client, observe_project, reading_mode="basic")
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
     bad = put(auth_client, observe_project, reading_mode="unknown")
     assert bad.status_code == 400
     assert TopicConfig.objects.get(project=observe_project).basic_only is True
+
+
+def test_switching_basic_to_ai_defaults_to_the_project_credit_cap(
+    auth_client, observe_project
+):
+    saved = put(auth_client, observe_project, reading_mode="model")
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.basic_only is False
+    assert config.credit_cap == 5000
+
+
+def test_switching_basic_to_ai_honors_an_explicit_organization_limit(
+    auth_client, observe_project
+):
+    saved = put(auth_client, observe_project, reading_mode="model", credit_cap=None)
+
+    assert saved.status_code == status.HTTP_200_OK, saved.content
+    config = TopicConfig.objects.get(project=observe_project)
+    assert config.basic_only is False
+    assert config.credit_cap is None

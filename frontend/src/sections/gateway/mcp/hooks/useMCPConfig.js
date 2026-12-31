@@ -141,7 +141,7 @@ export function useUpdateMCPGuardrails() {
     ({ gatewayId, config, base }) =>
       postForResult(endpoints.gateway.updateMcpGuardrails(gatewayId), {
         config,
-        base,
+        ...(base !== undefined ? { base } : {}),
       }).catch(rethrowGuardrailsChanged),
     (queryClient) => refreshGatewayConfig(queryClient, ["agentcc-mcp-status"]),
   );

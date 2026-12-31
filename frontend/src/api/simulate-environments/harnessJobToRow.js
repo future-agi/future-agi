@@ -4,6 +4,7 @@ import {
   upstreamUpdateFromApi,
 } from "src/api/harness/publicBenchmarks.adapters";
 import { environmentName, HARNESS_STAGE, terminalStages } from "./harnessJob";
+import { runStateFor } from "./runLifecycle";
 import {
   AWAITING_APPROVAL_STAGE,
   AWAITING_USER_INPUT_STAGE,
@@ -75,6 +76,7 @@ export const stageToStatus = (stage) => {
   if (stage === HARNESS_STAGE.COMPLETED) return ENV_STATUS.READY;
   if (stage === HARNESS_STAGE.FAILED) return ENV_STATUS.FAILED;
   if (stage === HARNESS_STAGE.CANCELED) return ENV_STATUS.CANCELLED;
+  if (stage === HARNESS_STAGE.CANCELLING) return ENV_STATUS.CANCELLING;
   if (FINALIZING_STAGES.has(stage)) return ENV_STATUS.FINALIZING;
   if (stage === HARNESS_STAGE.RUNNING) return ENV_STATUS.RUNNING;
   return ENV_STATUS.BUILDING;
@@ -84,15 +86,22 @@ export const stageToStatus = (stage) => {
 // as Ready here for the same reason stageToStatus says so.
 const LIST_STATUS_COMPLETED = "completed";
 
-const TERMINAL_OR_RUNNING_STATUSES = new Set([
+const TERMINAL_STATUSES = new Set([
   LIST_STATUS_COMPLETED,
   ENV_STATUS.READY,
   ENV_STATUS.FAILED,
   ENV_STATUS.CANCELLED,
+]);
+
+const TERMINAL_OR_RUNNING_STATUSES = new Set([
+  ...TERMINAL_STATUSES,
   ENV_STATUS.RUNNING,
 ]);
 
 export const envStatusFor = (stage, status) => {
+  if (stage === HARNESS_STAGE.CANCELLING && !TERMINAL_STATUSES.has(status)) {
+    return ENV_STATUS.CANCELLING;
+  }
   if (
     SOURCE_LED_STAGES.has(stage) &&
     !TERMINAL_OR_RUNNING_STATUSES.has(status)
@@ -265,12 +274,26 @@ const sent = (obj, key) =>
   obj && Object.hasOwn(obj, key) ? obj[key] : NOT_PROVIDED;
 
 // The last run's pass rate as its run page and the Runs list read it
-// (`graded_pass_rate`), not the receipt-based `pass_rate`.
-const lastRunOf = (run) => {
+// (`graded_pass_rate`), not the receipt-based `pass_rate`, along with its
+// lifecycle status (`status`, `runState`) and the newest completed run's rate
+// so a stopping/cancelled/running run never wipes completed history to a dash.
+const lastRunOf = (run, lastCompletedRun = null) => {
   if (!run) return null;
+  const runState =
+    runStateFor(run.status, run.stop, null, run.status_reason) ?? null;
+  const lastCompleted =
+    lastCompletedRun && lastCompletedRun.graded_pass_rate != null
+      ? {
+          rate: lastCompletedRun.graded_pass_rate,
+          ordinal: lastCompletedRun.run_number ?? null,
+        }
+      : null;
   return {
     rate: run.graded_pass_rate ?? null,
     ordinal: run.run_number ?? null,
+    status: run.status ?? null,
+    runState,
+    lastCompleted,
   };
 };
 
@@ -285,7 +308,9 @@ export function harnessEnvToRow(item) {
   const adapting = item?.source_kind === "adaptation_run";
   const designing = item?.status === DESIGN_STATE.DESIGNING;
   const rawStatus =
-    adapting && item?.stage !== HARNESS_STAGE.CANCELED
+    adapting &&
+    item?.stage !== HARNESS_STAGE.CANCELED &&
+    item?.stage !== HARNESS_STAGE.CANCELLING
       ? item?.status
       : envStatusFor(item?.stage, item?.status);
   const updatedAt = item?.last_updated ?? item?.created_at ?? null;
@@ -326,7 +351,7 @@ export function harnessEnvToRow(item) {
     lastRun:
       sent(item, "last_run") === NOT_PROVIDED
         ? NOT_PROVIDED
-        : lastRunOf(item.last_run),
+        : lastRunOf(item.last_run, item.last_completed_run),
     benchmarkRelease: benchmarkReleaseFromApi(item?.benchmark_release),
     upstreamUpdate: upstreamUpdateFromApi(item?.upstream_update),
   };

@@ -770,8 +770,9 @@ CAPABILITY_FLAG_KEYS = {
     "run_limits",
     "metrics_enabled",
     "coding_agent_attempts_enabled",
-    "voice_provider_import_enabled",
+    # The kinds of "already running" sources this server can run.
     "experiment_run_sources",
+    "voice_provider_import_enabled",
 }
 CAPABILITY_FEATURE_KEYS = {
     "display_name",
@@ -825,11 +826,17 @@ def test_capabilities_answer_a_marked_caller_with_flags_only(
     assert body["experiment_run_sources"]["workspace_id"] is None
     seated_sources = unmarked.json()["experiment_run_sources"]
     assert seated_sources["workspace_id"] == str(team.id)
-    for kind in ("prompt", "http", "traces", "voice"):
+    from model_hub.services.voice_experiment_source import CALLS_NOT_PLACED
+
+    for kind in ("prompt", "http", "traces"):
         assert seated_sources["sources"][kind] == {
             "available": True,
             "reason": None,
         }, kind
+    assert seated_sources["sources"]["voice"] == {
+        "available": False,
+        "reason": CALLS_NOT_PLACED,
+    }
 
 
 def _account_rows():

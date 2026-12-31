@@ -1618,7 +1618,7 @@ function ScopedTopic({
   const alertLine =
     alertOn(data.alert) &&
     data.alert.kind === "measure_below" &&
-    (data.alert.measure ?? measure) === measure &&
+    data.alert.measure === measure &&
     Number.isFinite(data.alert.threshold)
       ? {
           value: data.alert.threshold,

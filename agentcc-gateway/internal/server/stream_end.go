@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
@@ -15,16 +16,48 @@ import (
 // keepsAlive reports whether an upstream sent ev only to keep the connection
 // open: such an event (common.KeepsAlive), or comments. A relayed stream has not
 // begun with it, and does not end with it.
+func keepsAliveToken(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "ping", "keepalive", "heartbeat":
+		return true
+	default:
+		return false
+	}
+}
+
 func keepsAlive(ev streaming.Event) bool {
+	if ev.TextDelta {
+		return false
+	}
 	for line := range bytes.Lines(ev.Raw) {
-		field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
-		switch string(field) {
-		case "data", "", "event", "id", "retry": // "" is an empty line or a comment
-		default:
-			return common.KeepsAlive(ev.Name, line) // bytes that are no events
+		if !eventLine(line) {
+			return common.KeepsAlive(ev.Name, line)
+		}
+	}
+	if keepsAliveToken(ev.Name) {
+		return true
+	}
+	data := bytes.TrimSpace(ev.Data())
+	if ev.Name == "" && len(data) > 0 && data[0] == '{' {
+		var frame struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &frame) == nil && keepsAliveToken(frame.Type) {
+			return true
 		}
 	}
 	return common.KeepsAlive(ev.Name, ev.Data())
+}
+
+// eventLine reports whether line is one of an event stream. Bytes that are no events
+// have others.
+func eventLine(line []byte) bool {
+	field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
+	switch string(field) {
+	case "data", "", "event", "id", "retry": // "" is an empty line or a comment
+		return true
+	}
+	return false
 }
 
 // errServerShutdown is the cancellation cause applied to active request
@@ -79,6 +112,10 @@ func anthropicTerminalEvent(name string, data []byte) bool {
 // genaiTerminalEvent reports whether a GenAI SSE chunk carries a terminal
 // finish reason or prompt block reason.
 func genaiTerminalEvent(data []byte) bool {
+	// Most chunks of a stream have neither, and are not read as JSON for it.
+	if !bytes.Contains(data, []byte(`"finishReason"`)) && !bytes.Contains(data, []byte(`"blockReason"`)) {
+		return false
+	}
 	var chunk struct {
 		Candidates []struct {
 			FinishReason string `json:"finishReason"`

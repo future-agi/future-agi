@@ -161,7 +161,7 @@ describe("what a budget can watch", () => {
     await addBudget();
 
     const names = choices(await openMenu(0));
-    expect(names).toContain("Credits");
+    expect(names).toContain("AI Credits");
     expect(names).toContain("Total Spend");
   });
 });
@@ -198,7 +198,7 @@ describe("a budget the server refuses", () => {
 
 describe("a saved budget", () => {
   const NOT_COMPARED =
-    'Your plan counts no usage under the name "Credits", so what you have used is not compared with this limit. Delete this budget and add one from the current list.';
+    'Your plan counts no usage under the name "AI Credits", so what you have used is not compared with this limit. Delete this budget and add one from the current list.';
 
   it("says that it is not compared when the plan counts nothing under its name", async () => {
     mount({

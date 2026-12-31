@@ -148,6 +148,15 @@ func validateConfig(cfg map[string]interface{}) error {
 func (g *PIIGuardrail) Name() string            { return "pii-detection" }
 func (g *PIIGuardrail) Stage() guardrails.Stage { return guardrails.StagePre }
 
+// ChecksRequestOnly marks that Check never reads the InspectionRequest.
+func (g *PIIGuardrail) ChecksRequestOnly() {}
+
+// ComputesOnly marks that Check only computes.
+func (g *PIIGuardrail) ComputesOnly() bool { return true }
+
+// ChecksMessageTexts marks that Check also reads each message of an answer by itself.
+func (g *PIIGuardrail) ChecksMessageTexts() {}
+
 // MutatesInput tells the dynamic scheduler to run remediation before parallel
 // readers and publish only a completed check's private copy.
 func (g *PIIGuardrail) MutatesInput() bool { return g.remediation != RemediationBlock }
@@ -245,7 +254,22 @@ func (g *PIIGuardrail) Check(ctx context.Context, input *guardrails.CheckInput) 
 					Err:     err,
 				}
 			}
-			allDetections = g.checkContent(ctx, &input.Response.Choices[i].Message, allDetections, g.remediation)
+			responseRem := g.remediation
+			if input.RewriteResponse {
+				responseRem = rem
+			}
+			choice := &input.Response.Choices[i]
+			beforeMessage, _ := json.Marshal(choice.Message)
+			allDetections = g.checkContent(ctx, &choice.Message, allDetections, responseRem)
+			for _, call := range choice.Message.FunctionCalls() {
+				allDetections = g.checkArguments(ctx, call, allDetections, responseRem)
+			}
+			if input.RewriteResponse {
+				afterMessage, _ := json.Marshal(choice.Message)
+				if string(beforeMessage) != string(afterMessage) {
+					choice.Logprobs = nil
+				}
+			}
 		}
 	}
 	if err := ctx.Err(); err != nil {

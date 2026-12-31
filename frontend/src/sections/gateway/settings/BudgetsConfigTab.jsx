@@ -19,7 +19,12 @@ import { paths } from "src/routes/paths";
 import { CARD_QUERY } from "../components/useCardLayout";
 import { useAvailableModels } from "../hooks/useAvailableModels";
 import { useApiKeys } from "../keys/hooks/useApiKeys";
-import { ORG_DIALOG_KEYS, budgetRows } from "../budgets/budgetLevels";
+import {
+  ORG_DIALOG_KEYS,
+  budgetRows,
+  effectiveOrgLimit,
+  entryAction,
+} from "../budgets/budgetLevels";
 import {
   ALERT_PERCENT_ERROR,
   isOrgAlertEntryValid,
@@ -95,8 +100,8 @@ const SectionHeading = ({ children, id }) => (
 // ---------------------------------------------------------------------------
 // The org budget saved from Budgets > Set budget (read here, edited there)
 // ---------------------------------------------------------------------------
-const DialogOrgBudgets = ({ budgets }) => {
-  const rows = budgetRows(budgets).filter((r) =>
+const DialogOrgBudgets = ({ budgets, effectiveOrgBudget = undefined }) => {
+  const rows = budgetRows(budgets, { effectiveOrgBudget }).filter((r) =>
     ORG_DIALOG_KEYS.includes(r.level),
   );
   return (
@@ -144,6 +149,8 @@ const DialogOrgBudgets = ({ budgets }) => {
 // ---------------------------------------------------------------------------
 const BudgetsConfigTab = ({
   budgets,
+  // The budgets as they are saved, without what is typed since.
+  savedBudgets = undefined,
   costTracking,
   onBudgetsChange,
   onCostTrackingChange,
@@ -152,6 +159,10 @@ const BudgetsConfigTab = ({
   admissionActive: loadedAdmissionActive = false,
   apiKeys: apiKeysProp,
   gatewayId,
+  budgetKeyMatches = undefined,
+  budgetKeyMatchesLoading = false,
+  budgetKeyMatchesError = false,
+  effectiveOrgBudget = undefined,
   // The config read's waiting_tag_budgets.
   waitingTags = undefined,
   // What is typed and not added yet (typedEntries.js), kept by the editor.
@@ -160,8 +171,14 @@ const BudgetsConfigTab = ({
 }) => {
   const [requestRemoval, confirmation] = useConfirmRemoval("Save and activate");
   const availableModels = useAvailableModels();
-  const { data: fetchedApiKeys = [] } = useApiKeys(gatewayId);
+  const {
+    data: fetchedApiKeys = [],
+    isLoading: fetchedApiKeysLoading = false,
+    isError: fetchedApiKeysError = false,
+  } = useApiKeys(gatewayId);
   const apiKeys = apiKeysProp ?? fetchedApiKeys;
+  const apiKeysLoading = apiKeysProp === undefined && fetchedApiKeysLoading;
+  const apiKeysError = apiKeysProp === undefined && fetchedApiKeysError;
   const budgetConfig = budgets || {};
   // Active admission caps keep budgets on. Org Config also says whether the
   // config loaded now has them, for a draft taken before it arrived.
@@ -186,18 +203,31 @@ const BudgetsConfigTab = ({
   } = orgBudgetAlert(budgetConfig, alertEntry);
   const alertNumber = Number(alertPercent);
 
+  // An organization limit stored without a flag or an action only warns.
+  const storedHardLimit = budgetConfig.hard_limit ?? budgetConfig.hardLimit;
+  const storedOrgAction =
+    entryAction(budgetConfig) ||
+    entryAction(budgetConfig.organization ?? budgetConfig.org);
+  const hasOrgLimit =
+    effectiveOrgLimit(budgetConfig) > 0 || Number(budgetConfig.orgLimit) > 0;
+  const hardLimitShown =
+    storedHardLimit ??
+    (storedOrgAction ? storedOrgAction === "block" : !hasOrgLimit);
+
   const updateBudget = (key, value) => {
     if (key === "enabled" && value === false && admissionActive) return;
-    // The Hard limit switch shows ON when no flag is stored, but the gateway
-    // reads a missing hard_limit as warn-only. Save the value it shows.
-    const shownHardLimit =
-      key !== "enabled" &&
+    // A first limit saves the ON that the switch shows. A limit stored without
+    // a flag only warns, and an edit of it keeps that: the explicit false also
+    // holds while the field is cleared and typed again.
+    const hardLimit =
+      key === "org_limit" &&
       !dialogOrgBudget &&
-      budgetConfig.hard_limit === undefined &&
-      budgetConfig.hardLimit === undefined
-        ? { hard_limit: true }
+      storedHardLimit == null &&
+      !storedOrgAction &&
+      (hasOrgLimit || value > 0)
+        ? { hard_limit: !hasOrgLimit }
         : {};
-    onBudgetsChange({ ...budgetConfig, ...shownHardLimit, [key]: value });
+    onBudgetsChange({ ...budgetConfig, ...hardLimit, [key]: value });
   };
 
   const handleAlertInput = (e) => {
@@ -320,7 +350,12 @@ const BudgetsConfigTab = ({
                 Open Budgets page
               </Button>
             </Stack>
-            {dialogOrgBudget && <DialogOrgBudgets budgets={budgetConfig} />}
+            {dialogOrgBudget && (
+              <DialogOrgBudgets
+                budgets={budgetConfig}
+                effectiveOrgBudget={effectiveOrgBudget}
+              />
+            )}
             <Stack
               direction="row"
               spacing={2}
@@ -404,9 +439,7 @@ const BudgetsConfigTab = ({
                 control={
                   <Switch
                     size="small"
-                    checked={
-                      budgetConfig.hard_limit ?? budgetConfig.hardLimit ?? true
-                    }
+                    checked={hardLimitShown}
                     onChange={(e) =>
                       updateBudget("hard_limit", e.target.checked)
                     }
@@ -428,8 +461,22 @@ const BudgetsConfigTab = ({
               <BudgetScopeSection
                 {...scope}
                 entries={budgetConfig[scope.levelKey]}
+                saved={savedBudgets?.[scope.levelKey]}
                 onUpdate={(v) => updateBudget(scope.levelKey, v)}
                 apiKeys={scope.levelKey === "keys" ? apiKeys : undefined}
+                apiKeysLoading={
+                  scope.levelKey === "keys" ? apiKeysLoading : false
+                }
+                apiKeysError={scope.levelKey === "keys" ? apiKeysError : false}
+                budgetKeyMatches={
+                  scope.levelKey === "keys" ? budgetKeyMatches : undefined
+                }
+                budgetKeyMatchesLoading={
+                  scope.levelKey === "keys" ? budgetKeyMatchesLoading : false
+                }
+                budgetKeyMatchesError={
+                  scope.levelKey === "keys" ? budgetKeyMatchesError : false
+                }
                 waiting={scope.levelKey === "tags" ? waitingTags : undefined}
                 typed={typed}
                 onType={type}

@@ -4,7 +4,14 @@
 // no Run an experiment here action) when the publish switch is turned off.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import {
   QueryClient,
   QueryClientProvider,
@@ -26,7 +33,8 @@ vi.mock("../sdkRunner", async (importOriginal) => {
 
 import WaitingForResultsPanel from "../WaitingForResultsPanel";
 
-const { store, navigate } = vi.hoisted(() => ({
+const { store, navigate, downloadText } = vi.hoisted(() => ({
+  downloadText: vi.fn(),
   store: {},
   navigate: vi.fn(),
 }));
@@ -82,7 +90,13 @@ vi.mock("src/sections/common/ux/CopyButton", () => ({
   ),
 }));
 vi.mock("src/sections/common/RunSources/ScriptBlock", () => ({
-  default: ({ text }) => <pre>{text}</pre>,
+  default: ({ text }) => (
+    <pre>
+      {text}
+      <button type="button" data-testid="copy-command" data-value={text} />
+    </pre>
+  ),
+  downloadText,
 }));
 /* eslint-enable react/prop-types */
 
@@ -169,8 +183,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("WaitingForResultsPanel script command guidance", () => {
-  it("renders the script commands and published install line by default with no Run an experiment here action", async () => {
+describe("WaitingForResultsPanel command guidance", () => {
+  it("renders the fagi command and its install line by default, with no Run an experiment here action", async () => {
     render(
       <QueryClientProvider client={client}>
         <WaitingForResultsPanel launched={store.launched} onDone={vi.fn()} />
@@ -179,13 +193,32 @@ describe("WaitingForResultsPanel script command guidance", () => {
     await tick();
 
     expect(screen.queryByTestId("run-command-unavailable")).toBeNull();
-    expect(screen.getByTestId("run-command-line").textContent).toContain(
-      "python run_and_upload.py --agent",
+    expect(screen.getByTestId("run-command-line").textContent).toBe(
+      `fagi eval run --dataset-id dataset-1 --run-id ${RUN} agent.py:target`,
     );
-    expect(
-      screen.getByTestId("run-install-line").querySelector("code")?.textContent,
-    ).toBe("pip install -U futureagi fi-instrumentation-otel requests");
-    expect(document.body.textContent).not.toMatch(/isn't on PyPI yet|\bPyPI\b/i);
+    expect(screen.getByTestId("run-install-line").textContent).toBe(
+      "npm i -g @future-agi/cli",
+    );
+    expect(screen.getByTestId("run-python-install-line").textContent).toBe(
+      "pip install -U futureagi",
+    );
+    // files are offered, and the full script waits in a closed section
+    expect(screen.getByTestId("run-download-script")).toBeEnabled();
+    expect(screen.getByTestId("run-download-notebook")).toBeEnabled();
+    expect(document.body.textContent).not.toContain("run_and_upload");
+    fireEvent.click(screen.getByTestId("run-standalone-toggle"));
+    expect(screen.getByTestId("run-standalone-install").textContent).toBe(
+      "pip install -U futureagi fi-instrumentation-otel requests",
+    );
+    expect(screen.getByTestId("run-standalone-command").textContent).toContain(
+      `python run_and_upload.py --agent agent.py:agent --run ${RUN}`,
+    );
+    expect(screen.getByTestId("resume-command-line").textContent).toContain(
+      `--rows failed --run ${RUN}`,
+    );
+    expect(document.body.textContent).not.toMatch(
+      /isn't on PyPI yet|\bPyPI\b/i,
+    );
     expect(
       screen.queryByRole("button", { name: /Run an experiment here/i }),
     ).toBeNull();
@@ -217,5 +250,90 @@ describe("WaitingForResultsPanel script command guidance", () => {
       within(block).getByRole("link", { name: "How Your code works" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
+  });
+
+  const show = async (r4, run = {}) => {
+    store.launched = {
+      ...store.launched,
+      runs: [{ ...store.launched.runs[0], ...run }],
+      r4: [r4],
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <WaitingForResultsPanel launched={store.launched} onDone={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await tick();
+  };
+  const copied = () =>
+    screen.getAllByTestId("copy-command").map((b) => b.dataset.value);
+
+  it("prints a CI run's workflow, its files and the lines that name the run", async () => {
+    await show({
+      entryId: "langchain",
+      kind: "code",
+      mode: "ci",
+      slot: { ci: { trigger: "push", threshold: 0.7 } },
+      config: { ...CODE_LOCAL, execution: { mode: "ci" } },
+    });
+    const yaml = copied().find((v) => v.startsWith("# .github/workflows/"));
+    expect(yaml).toContain("--fail-under 0.7");
+    expect(yaml).toContain("fagi eval run --json --dataset-id dataset-1");
+    expect(document.body.textContent).toContain("branches: [main]");
+    expect(screen.getByTestId("ci-setup-commands").textContent).toContain(
+      `gh variable set FI_RUN_ID --body ${RUN}`,
+    );
+    expect(screen.getByTestId("ci-setup-download").textContent).toBe(
+      "Download agent.py",
+    );
+    expect(copied().every(Boolean)).toBe(true);
+  });
+
+  it("starts a local harness run with its runner, which holds this run's ids", async () => {
+    await show({
+      entryId: "claude_code",
+      kind: "harness",
+      mode: "local",
+      config: {
+        kind: "harness",
+        harness: { id: "claude_code" },
+        execution: { mode: "local" },
+        limits: { tries: 1 },
+      },
+    });
+    expect(screen.getByTestId("run-command-line").textContent).toBe(
+      `python run_harness_and_upload.py --workdir . --run ${RUN}`,
+    );
+    expect(screen.getByTestId("run-upload-command").textContent).toBe(
+      `fagi experiments upload --file results.jsonl --run-id ${RUN} --wait`,
+    );
+    expect(screen.getByTestId("persisted-run-status")).toBeInTheDocument();
+    expect(screen.getByTestId("open-experiment")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("run-harness-download"));
+    const [fileName, file] = downloadText.mock.lastCall;
+    expect(fileName).toBe("run_harness_and_upload.py");
+    expect(file).toContain('DATASET_ID = "dataset-1"');
+    expect(file).toContain('EXPERIMENT_ID = "experiment-1"');
+    expect(file).toContain(`RUN_ID = "${RUN}"`);
+  });
+
+  it("prints the upload line of a run that waits for results", async () => {
+    await show(null);
+    expect(screen.getByTestId("run-upload-command").textContent).toContain(
+      `--run-id ${RUN}`,
+    );
+  });
+
+  it("holds the CI workflow with guidance when the publish switch is off", async () => {
+    gate.published = false;
+    await show({
+      entryId: "langchain",
+      kind: "code",
+      mode: "ci",
+      config: { ...CODE_LOCAL, execution: { mode: "ci" } },
+    });
+    expect(screen.getByTestId("run-command-unavailable")).toBeInTheDocument();
+    expect(screen.queryByTestId("ci-how-to-run")).toBeNull();
+    expect(screen.queryAllByTestId("copy-command")).toEqual([]);
   });
 });

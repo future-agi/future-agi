@@ -2,6 +2,7 @@ from django.utils import timezone
 from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
+from accounts.models.organization_membership import OrganizationMembership
 from agentcc.models import AgentccAPIKey
 from agentcc.services.key_metadata import (
     PLATFORM_ALLOWED_IPS,
@@ -12,6 +13,7 @@ from agentcc.services.key_metadata import (
 )
 from agentcc.validators import validate_safe_agentcc_name
 from tfc.utils.api_serializers import StrictInputSerializer
+from tfc.utils.serializer_fields import JsonValueField
 
 
 def _validate_key_metadata(value):
@@ -80,11 +82,42 @@ def _validate_access_patterns(value, *, field_label: str) -> list[str]:
     return list(dict.fromkeys(cleaned))
 
 
+def _validate_key_expiry(value):
+    # A key past its expiry authenticates nothing: the gateway refuses to
+    # create one, and a stored key would stop at once.
+    if value is not None and value <= timezone.now():
+        raise serializers.ValidationError("Expiry must be in the future.")
+    return value
+
+
+def key_user_membership(user_id, organization_id):
+    """The active membership of a key's person in the key's organization."""
+    return OrganizationMembership.no_workspace_objects.filter(
+        user_id=user_id, organization_id=organization_id, is_active=True
+    )
+
+
 class AgentccAPIKeySerializer(serializers.ModelSerializer):
+    # The name of the person the key belongs to, for reading only. ``owner`` is
+    # a free label the gateway takes as a request's user, so it is not filled in
+    # from here. Someone outside the organization (support, a person who left)
+    # is not named, and no address is shown.
+    user_name = serializers.SerializerMethodField()
     # Whether the secret the last rotation replaced still authenticates. The
     # previous secret's hash is never returned.
     previous_secret_active = serializers.SerializerMethodField()
     allowed_ips = serializers.SerializerMethodField()
+
+    def get_user_name(self, instance) -> str:
+        if instance.user_id is None:
+            return ""
+        # The key list reads this for all its keys in one query.
+        in_organization = getattr(instance, "user_in_organization", None)
+        if in_organization is None:
+            in_organization = key_user_membership(
+                instance.user_id, instance.organization_id
+            ).exists()
+        return instance.user.name if in_organization else ""
 
     def get_previous_secret_active(self, instance):
         return instance.status == AgentccAPIKey.ACTIVE and (
@@ -120,6 +153,7 @@ class AgentccAPIKeySerializer(serializers.ModelSerializer):
             "id",
             "project",
             "user",
+            "user_name",
             "gateway_key_id",
             "key_prefix",
             "name",
@@ -162,6 +196,7 @@ class AgentccAPIKeyListItemSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     project = serializers.UUIDField(allow_null=True)
     user = serializers.UUIDField(allow_null=True)
+    user_name = serializers.CharField(allow_blank=True)
     gateway_key_id = serializers.CharField(max_length=255)
     key_prefix = serializers.CharField(max_length=20, allow_blank=True)
     name = serializers.CharField(max_length=255)
@@ -203,11 +238,13 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         child=serializers.CharField(trim_whitespace=False), required=False
     )
     allowed_ips = serializers.ListField(child=serializers.CharField(), required=False)
-    metadata = serializers.DictField(required=False)
+    metadata = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
     metadata_enforcement = serializers.ChoiceField(
         choices=AgentccAPIKey.METADATA_ENFORCEMENT_CHOICES, required=False
     )
-    # null removes the expiry.
+    # Null removes the expiry; left out, the stored one stays.
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
     def validate_name(self, value):
@@ -229,9 +266,7 @@ class AgentccAPIKeyUpdateSerializer(StrictInputSerializer):
         return _validate_access_patterns(value, field_label="Provider")
 
     def validate_expires_at(self, value):
-        if value is not None and value <= timezone.now():
-            raise serializers.ValidationError("Expiry must be in the future.")
-        return value
+        return _validate_key_expiry(value)
 
 
 class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
@@ -259,7 +294,9 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
         required=False,
         default="off",
     )
-    expires_at = serializers.DateTimeField(required=False, allow_null=True)
+    expires_at = serializers.DateTimeField(
+        required=False, allow_null=True, default=None
+    )
     log_content = serializers.CharField(
         max_length=64, required=False, allow_blank=True, allow_null=True
     )
@@ -294,9 +331,7 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
         return _validate_access_patterns(value, field_label="Provider")
 
     def validate_expires_at(self, value):
-        if value is not None and value <= timezone.now():
-            raise serializers.ValidationError("expires_at must be in the future.")
-        return value
+        return _validate_key_expiry(value)
 
     def validate(self, attrs):
         if attrs.get("revoke_rotated_key") and not attrs.get("rotates_key_id"):
@@ -304,6 +339,24 @@ class AgentccAPIKeyCreateSerializer(StrictInputSerializer):
                 {"revoke_rotated_key": "revoke_rotated_key requires rotates_key_id."}
             )
         return attrs
+
+
+class AgentccAPIKeyRotationSerializer(serializers.Serializer):
+    """The two fields that make a create request a rotation of ``rotates_key_id``.
+
+    The page sends its copy of the key's settings beside them. Those are not
+    read: the key keeps its stored settings.
+    """
+
+    rotates_key_id = serializers.UUIDField()
+    revoke_rotated_key = serializers.BooleanField()
+
+    def validate_revoke_rotated_key(self, value):
+        if not value:
+            raise serializers.ValidationError(
+                "Rotating a key ends its old secret, so this must be true."
+            )
+        return value
 
 
 class AgentccAPIKeyRotateSecretSerializer(StrictInputSerializer):
@@ -413,3 +466,30 @@ class AgentccAPIKeyEndGracePeriodResponseSerializer(serializers.Serializer):
 class AgentccAPIKeyDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = AgentccAPIKeyDetailSerializer()
+
+
+class AgentccAPIKeyLimitsResultSerializer(serializers.Serializer):
+    """Gateway usage and limit snapshot for one API key."""
+
+    object = serializers.CharField(required=False, allow_blank=True)
+    key_id = serializers.CharField(required=False, allow_blank=True)
+    rate_limits = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    budgets = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+        required=False,
+    )
+    credits = serializers.DictField(
+        child=JsonValueField(allow_null=True), required=False
+    )
+    account_pools = serializers.ListField(
+        child=serializers.DictField(child=JsonValueField(allow_null=True)),
+        required=False,
+    )
+    resets_at = serializers.CharField(required=False, allow_blank=True, allow_null=True)
+
+
+class AgentccAPIKeyLimitsResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AgentccAPIKeyLimitsResultSerializer()

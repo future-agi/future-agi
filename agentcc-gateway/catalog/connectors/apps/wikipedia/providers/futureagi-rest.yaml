@@ -1,0 +1,51 @@
+schema: connector-manifest/v1#provider
+app: wikipedia
+id: futureagi-rest
+version: 1.0.0
+kind: rest
+hostKind: vendor_saas
+publisher: futureagi
+vendorStatus:
+  label: unknown
+transport:
+  kind: http
+  url: https://{connectorsHost}/wikipedia/mcp
+  variant: streamable
+hosted: true
+trusted: false
+accountModes:
+- agent
+auth:
+  kind: none
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing:
+  model: vendor_plan
+upstream:
+  spec:
+    url: https://api.apis.guru/v2/specs/wikimedia.org/1.0.0/swagger.json
+    format: swagger-2
+    sha256: 1cf742858d8d483ddc57f63ba628c983acfa5a9883421a23cd1b449cfa3991bc
+    licence: Vendor API specification at wikipedia.org
+quality:
+  tier: listed
+  owner: connectors
+lifecycle:
+  status: active
+sources:
+- fact: upstream.spec
+  url: https://api.apis.guru/v2/specs/wikimedia.org/1.0.0/swagger.json
+  fetchedAt: '2026-12-30'
+x-omega:
+  ee: exclude
+  oss: exclude
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+    - connect
+    - list_tools
+    - invoke

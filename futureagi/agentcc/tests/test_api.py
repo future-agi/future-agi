@@ -370,6 +370,8 @@ class TestAgentccGatewayAPI:
         )
         assert no_mcp.status_code == status.HTTP_400_BAD_REQUEST
         assert no_mcp.json()["code"] == "mcp_off_for_organization"
+        mock_client.mcp_test_tool.assert_not_called()
+        mock_client.mcp_call_tool.assert_not_called()
 
     @patch("agentcc.views.gateway.get_gateway_client")
     def test_gateway_batch_submit_requires_an_organization(
@@ -1734,6 +1736,38 @@ class TestAgentccRequestLogAPI:
         response = auth_client.get("/agentcc/request-logs/")
         assert response.status_code == status.HTTP_200_OK
 
+    def test_list_request_logs_says_what_the_checks_did(
+        self, auth_client, gateway_id, organization, workspace
+    ):
+        """Guardrails > Logs reads why a request matched from the list."""
+        checks = [
+            {
+                "name": "keyword-blocklist",
+                "action": "redact",
+                "outcome": "redacted",
+                "message": "Redacted blocklist matches (2 found)",
+            }
+        ]
+        for request_id, results in (("req-redacted", checks), ("req-old", None)):
+            AgentccRequestLog.objects.create(
+                organization=organization,
+                workspace=workspace,
+                request_id=request_id,
+                model="gpt-4",
+                provider="openai",
+                status_code=200,
+                latency_ms=10,
+                guardrail_triggered=True,
+                guardrail_results=results,
+            )
+        response = auth_client.get("/agentcc/request-logs/?guardrail_triggered=true")
+        assert response.status_code == status.HTTP_200_OK
+        rows = {
+            row["request_id"]: row["guardrail_results"]
+            for row in response.json()["results"]
+        }
+        assert rows == {"req-redacted": checks, "req-old": None}
+
     def test_filter_by_model(self, auth_client, gateway_id, organization, workspace):
         AgentccRequestLog.objects.create(
             organization=organization,
@@ -1814,18 +1848,18 @@ class TestWebhookAPI:
         ).exists()
 
     def test_webhook_missing_gateway_id(self, api_client):
-        # No ``AGENTCC_WEBHOOK_SECRET`` configured → always 400.
+        # No ``AGENTCC_WEBHOOK_SECRET`` configured → always 503.
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", ""):
             response = api_client.post(
                 "/agentcc/webhook/logs/",
                 {"logs": []},
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     def test_webhook_invalid_gateway_id(self, api_client, db):
         # Current webhook view ignores ``gateway_id``; an unknown one still
-        # reaches ingestion path. Without a shared secret it returns 400.
+        # reaches ingestion path. Without a configured secret it returns 503.
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", ""):
             response = api_client.post(
                 "/agentcc/webhook/logs/",
@@ -1835,7 +1869,7 @@ class TestWebhookAPI:
                 },
                 format="json",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
 
     def test_webhook_empty_logs(self, api_client, gateway_id):
         with patch("agentcc.views.webhook.AGENTCC_WEBHOOK_SECRET", "test-secret"):
@@ -1879,7 +1913,7 @@ class TestWebhookAPI:
                 {"gateway_id": str(gateway_id), "logs": []},
                 format="json",
             )
-            assert response.status_code == status.HTTP_400_BAD_REQUEST
+            assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
             # With correct secret — should succeed
             response = api_client.post(

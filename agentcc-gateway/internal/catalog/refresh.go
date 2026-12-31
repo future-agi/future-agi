@@ -51,7 +51,7 @@ func (src Source) Kind() string {
 		return src.CatalogSource
 	case src.Type == SourceOpenRouter:
 		return SourceOpenRouter
-	case src.Type == SourceVercel:
+	case config.IsVercel(src.Type):
 		return SourceVercel
 	default:
 		return SourceOpenAICompatible

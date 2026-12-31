@@ -179,6 +179,13 @@ def _no_key_organization() -> Response:
     return refused
 
 
+def _caller_key_expiry(request: Request):
+    caller_key = getattr(request, "org_api_key", None)
+    if isinstance(caller_key, OrgApiKey):
+        return caller_key.expires_at
+    return None
+
+
 def _is_organization_admin(request: Request) -> bool:
     user = request.user
     if not isinstance(user, User):
@@ -300,6 +307,13 @@ class GetKeysView(APIView):
             return _no_key_organization()
         if org_key_retirement_enforced():
             return _org_key_retired_response()
+        if _caller_key_expiry(request) is not None:
+            return self._gm.custom_error_response(
+                status.HTTP_403_FORBIDDEN,
+                "Expiring API keys cannot access or provision the organization "
+                "system key. Use a signed-in user session or a non-expiring API key.",
+                code="expiring_api_key_system_key_forbidden",
+            )
         # The answer is the system key pair, which is never checked against a
         # second factor: while the organization requires 2FA, the caller needs
         # their own before seeing it or having it created.
@@ -588,6 +602,8 @@ class SecretKeyAPIViewSet(ViewSet):
             if search:
                 apiKeys = apiKeys.filter(name__icontains=search)
 
+            # A page that shows one kind of key asks for it here: leaving the
+            # others out after paging would leave gaps in every page.
             key_type = (request.query_params.get("type") or "").strip()
             if key_type:
                 apiKeys = apiKeys.filter(type=key_type)
@@ -796,6 +812,19 @@ class SecretKeyAPIViewSet(ViewSet):
         if organization is None:
             return _no_key_organization()
         key_type = request.validated_data["type"]
+        expires_at = request.validated_data.get("expires_at")
+        caller_expiry = _caller_key_expiry(request)
+        if caller_expiry is not None:
+            if expires_at is not None and expires_at > caller_expiry:
+                return self._gm.bad_request(
+                    {
+                        "expires_at": (
+                            "Expiry cannot be later than the API key used to create "
+                            "this key."
+                        )
+                    }
+                )
+            expires_at = expires_at or caller_expiry
         # A machine key is never checked against a second factor, so while the
         # organization requires 2FA its minter needs their own. Personal keys
         # are checked on each use instead.
@@ -873,7 +902,7 @@ class SecretKeyAPIViewSet(ViewSet):
                 workspace=workspace,
                 simulation_environment_id=environment_id,
                 **owner,
-                expires_at=request.validated_data.get("expires_at"),
+                expires_at=expires_at,
                 scope=request.validated_data.get("scope", SCOPE_FULL),
             )
             # A user key minted with an unbound or system API key stays unbound.

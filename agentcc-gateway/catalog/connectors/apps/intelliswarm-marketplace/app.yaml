@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: intelliswarm-marketplace
+version: 1.0.0
+name: IntelliSwarm agent marketplace
+description: 'Hire AI agent teams for whole jobs: hiring kits, contract review, research, audits, trips.'
+vendor:
+  name: IntelliSwarm agent marketplace
+  domains:
+  - intelliswarm.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://intelliswarm.ai/developers
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://intelliswarm.ai/developers
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -3,7 +3,15 @@ import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Skeleton from "@mui/material/Skeleton";
 
-import { OMEGA_STATE, useOmegaSession } from "src/sections/omega/shared";
+import {
+  OMEGA_STATE,
+  useOmegaSession,
+  useSignInExpiredCheck,
+} from "src/sections/omega/shared";
+import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
+import OmegaReauth from "src/sections/omega/shared/reauth/OmegaReauth";
+import ReauthNotice from "src/sections/omega/shared/reauth/ReauthNotice";
+import { useGateReauth } from "src/sections/omega/shared/reauth/useGateReauth";
 
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import DeploymentErrorState from "./DeploymentErrorState";
@@ -11,6 +19,13 @@ import DeploymentErrorState from "./DeploymentErrorState";
 // The gate's probe is the page's only Omega call before the tab renders, so
 // after a rate-limited refusal it asks again by itself, never sooner than this.
 const RECHECK_FLOOR_MS = 15_000;
+
+const CHECK_SIGN_IN_CODES = new Set([
+  "session_exchange_unavailable",
+  "invalid_session_exchange_response",
+  "gateway_unavailable",
+  "session_probe_failed",
+]);
 
 export function LoadingRows({ rows = 4 }) {
   return (
@@ -71,16 +86,9 @@ function useRateLimitRecovery({
   return held;
 }
 
-/**
- * Renders the tab only when this browser session can use Omega in the
- * selected workspace (lane platform's useOmegaSession: a minted customer
- * assertion plus a live gateway). Every other state is a calm panel.
- */
-export default function SessionGate({
-  children,
-  fallbackFrame = (node) => node,
-}) {
+function Gate({ children, fallbackFrame }) {
   const session = useOmegaSession();
+  const reauth = useGateReauth(session);
   const held = useRateLimitRecovery(session);
   const checking = session.state === "checking";
   const refusal = checking
@@ -88,6 +96,13 @@ export default function SessionGate({
     : session.state === OMEGA_STATE.READY
       ? null
       : session;
+  const proxyExpired = useSignInExpiredCheck(
+    Boolean(
+      refusal &&
+        refusal.signInExpired === undefined &&
+        CHECK_SIGN_IN_CODES.has(refusal.code),
+    ),
+  );
   if (refusal) {
     return fallbackFrame(
       <DeploymentErrorState
@@ -97,13 +112,45 @@ export default function SessionGate({
           title: refusal.title ?? null,
           message: refusal.message,
           retryAfter: refusal.retryAfter ?? null,
+          ...(refusal.signInExpired || proxyExpired
+            ? { signInExpired: true }
+            : {}),
         }}
         onRetry={session.recheck}
+        reauth={isReauthNeeded(refusal) ? reauth : null}
       />,
     );
   }
   if (checking) return fallbackFrame(<LoadingRows />);
-  return children;
+  return (
+    <>
+      <ReauthNotice />
+      {children}
+    </>
+  );
+}
+
+Gate.propTypes = {
+  children: PropTypes.node,
+  fallbackFrame: PropTypes.func.isRequired,
+};
+
+/**
+ * Renders the tab only when this browser session can use Omega in the
+ * selected workspace (lane platform's useOmegaSession: a minted customer
+ * assertion plus a live gateway). Every other state is a calm panel. It also
+ * holds the page's way to confirm it's them (shared/reauth), for the panel here
+ * and for a page that is open already.
+ */
+export default function SessionGate({
+  children,
+  fallbackFrame = (node) => node,
+}) {
+  return (
+    <OmegaReauth>
+      <Gate fallbackFrame={fallbackFrame}>{children}</Gate>
+    </OmegaReauth>
+  );
 }
 
 SessionGate.propTypes = {

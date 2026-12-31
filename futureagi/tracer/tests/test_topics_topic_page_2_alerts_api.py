@@ -3,7 +3,7 @@
 
 An alert is an Observe alert monitor with a topic metric type, so it is also
 listed in Observe › Alerts with its type's label. A second alert for the same
-topic, grouping and condition updates the first. An alert on a hidden or
+topic, grouping, condition and measure updates the first. An alert on a hidden or
 merged topic can't be added or turned back on, and reads as disabled as soon
 as the topic is hidden, without waiting for the hourly check. Project-wide
 drop, growth and new-topic alerts carry no topic. Viewers may read but not
@@ -14,15 +14,18 @@ The live value the rows show is stubbed.
 
 from __future__ import annotations
 
+import json
 import threading
 import uuid
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from django.db import connection
 from django.utils import timezone
 from rest_framework import status
 
+from tfc.ee_gating import FeatureUnavailable
 from tracer.models.monitor import UserAlertMonitor
 from tracer.models.topics import TopicConfig, TopicStatus
 from tracer.services.topics import alerts
@@ -35,6 +38,14 @@ pytestmark = pytest.mark.django_db
 
 ALERTS = "/tracer/topics/alerts/"
 SLACK = "https://hooks.slack.com/services/T000/B000/topics-fixture"
+SAME_CONDITION = json.loads(
+    (
+        Path(__file__).resolve().parents[3]
+        / "api_contracts"
+        / "topics"
+        / "alert-same-condition-cases.json"
+    ).read_text()
+)
 
 
 @pytest.fixture(autouse=True)
@@ -161,6 +172,148 @@ def test_a_second_alert_for_the_same_condition_updates_the_first(
     # No webhook on the second call keeps the saved one.
     assert monitor.slack_webhook_url == SLACK
     assert monitor.name.endswith("below 80%")
+
+
+def _at_plan_limit(monkeypatch) -> list[int]:
+    """Refuse every monitor create; returns the counts the check was asked with."""
+    asked: list[int] = []
+
+    def refuse(resource, *, org_id, current_count):
+        asked.append(current_count)
+        raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+    monkeypatch.setattr("tfc.ee_gating.check_ee_can_create", refuse)
+    return asked
+
+
+def test_new_topic_alert_refused_at_plan_limit(
+    auth_client, organization, observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    before = UserAlertMonitor.no_workspace_objects.filter(
+        organization=organization
+    ).count()
+    asked = _at_plan_limit(monkeypatch)
+
+    response = create(auth_client, observe_project, topic_id=str(refunds.id))
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.content
+    assert asked == [before]
+    assert (
+        UserAlertMonitor.no_workspace_objects.filter(organization=organization).count()
+        == before
+    )
+
+
+def test_existing_topic_alert_updates_at_plan_limit(
+    auth_client, observe_project, monkeypatch
+):
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first = create(auth_client, observe_project, topic_id=str(refunds.id))
+    asked = _at_plan_limit(monkeypatch)
+
+    second = create(
+        auth_client, observe_project, topic_id=str(refunds.id), threshold=0.8
+    )
+
+    assert second.status_code == status.HTTP_200_OK, second.content
+    assert (
+        second.json()["result"]["alert"]["id"] == first.json()["result"]["alert"]["id"]
+    )
+    assert asked == []
+    monitor = UserAlertMonitor.objects.get(project=observe_project)
+    assert monitor.critical_threshold_value == 0.8
+
+
+def test_an_alert_on_another_measure_is_a_second_alert(auth_client, observe_project):
+    """Regression guard: the lookup already keyed on the stored measure, so
+    this passes without the legacy-row change; it pins the measure_below case
+    beside the measure_above one below."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first = create(auth_client, observe_project, topic_id=str(refunds.id))
+    second = create(
+        auth_client,
+        observe_project,
+        topic_id=str(refunds.id),
+        measure="satisfied_share",
+        threshold=0.6,
+    )
+
+    assert second.status_code == status.HTTP_200_OK, second.content
+    first_id = first.json()["result"]["alert"]["id"]
+    assert second.json()["result"]["alert"]["id"] != first_id
+    assert UserAlertMonitor.objects.filter(project=observe_project).count() == 2
+    kept = UserAlertMonitor.objects.get(id=first_id)
+    assert kept.filters["measure"] == "resolution_rate"
+    assert kept.critical_threshold_value == 0.85
+    rows = listed(auth_client, observe_project, topic_id=str(refunds.id)).json()
+    assert sorted(row["measure"] for row in rows["result"]["alerts"]) == [
+        "resolution_rate",
+        "satisfied_share",
+    ]
+
+
+@pytest.mark.parametrize(
+    "stored", ["missing", None, ""], ids=["no key", "null", "empty"]
+)
+def test_an_alert_saved_without_a_measure_is_updated_on_the_default_one(
+    auth_client, observe_project, stored
+):
+    """A row saved before the measure was stored: matching on the stored
+    measure alone missed it and added a second alert on the default one."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    first = create(auth_client, observe_project, topic_id=str(refunds.id))
+    old = UserAlertMonitor.objects.get(id=first.json()["result"]["alert"]["id"])
+    old.filters = {k: v for k, v in old.filters.items() if k != "measure"}
+    if stored != "missing":
+        old.filters["measure"] = stored
+    old.save()
+
+    again = create(
+        auth_client, observe_project, topic_id=str(refunds.id), threshold=0.8
+    )
+
+    assert again.status_code == status.HTTP_200_OK, again.content
+    assert again.json()["result"]["alert"]["id"] == str(old.id)
+    monitors = UserAlertMonitor.objects.filter(project=observe_project)
+    assert monitors.count() == 1
+    assert monitors.get().filters["measure"] == "resolution_rate"
+
+
+@pytest.mark.parametrize(
+    "case", SAME_CONDITION["cases"], ids=[c["name"] for c in SAME_CONDITION["cases"]]
+)
+def test_when_a_save_updates_the_saved_alert(observe_project, case):
+    """The frontend's sameTopicAlert and trackedAlerts read the same cases."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+
+    def save(spec, on_topic):
+        return alerts.save_alert(
+            observe_project,
+            organization=observe_project.organization,
+            workspace=observe_project.workspace,
+            user=None,
+            topic=refunds if on_topic else None,
+            lens=spec["lens"],
+            kind=spec["kind"],
+            measure=spec["measure"],
+            threshold=0.5,
+            slack_webhook_url=SLACK,
+        )
+
+    saved = save(case["saved"], case["saved"]["topic"])
+    if case.get("stored_without_measure"):
+        saved.filters = {k: v for k, v in saved.filters.items() if k != "measure"}
+        saved.save()
+
+    again = save(case["save"], True)
+
+    assert (again.id == saved.id) is case["updates"]
 
 
 def test_an_alert_on_another_measure_leaves_the_first(auth_client, observe_project):
@@ -431,6 +584,32 @@ def test_bad_alerts_are_refused(auth_client, observe_project, body):
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
 
 
+@pytest.mark.parametrize(
+    ("body", "details"),
+    [
+        (
+            {"slack_webhook_url": "https://example.com/hook"},
+            {"slack_webhook_url": ["Enter a valid Slack incoming-webhook URL."]},
+        ),
+        (
+            {"slack_webhook_url": None, "emails": ["someone"]},
+            {"emails": ["0: Enter a valid email address."]},
+        ),
+    ],
+)
+def test_an_alert_names_the_refused_destination(
+    auth_client, observe_project, body, details
+):
+    """The Watch after release dialog reads the refused field from here."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+
+    response = create(auth_client, observe_project, topic_id=str(refunds.id), **body)
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    assert response.json()["details"] == details
+
+
 def test_a_new_alert_needs_somewhere_to_send(auth_client, observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refund status")
@@ -514,6 +693,144 @@ def test_the_alert_is_listed_in_observe_alerts(auth_client, observe_project):
     assert response.status_code == status.HTTP_200_OK, response.content
     rows = {row["id"]: row for row in response.json()["result"]["table"]}
     assert rows[alert_id]["metric_type"] == "Topic measure"
+
+
+OBSERVE = "/tracer/user-alerts/"
+
+
+@pytest.fixture
+def watched(auth_client, observe_project):
+    """A topic and the id of the alert its page saved."""
+    live(observe_project)
+    refunds = topic(observe_project, "Refund status")
+    response = create(
+        auth_client,
+        observe_project,
+        topic_id=str(refunds.id),
+        emails=["owner@example.com"],
+    )
+    return refunds, response.json()["result"]["alert"]["id"]
+
+
+def test_observe_reads_what_the_alert_watches(auth_client, observe_project, watched):
+    """The fields the web page's topic link and condition are made from."""
+    refunds, alert_id = watched
+
+    details = auth_client.get(f"{OBSERVE}{alert_id}/details/").json()["result"]
+
+    assert details["metric_type"] == "topic_measure"
+    assert details["metric"] == str(refunds.id)
+    assert details["project"] == str(observe_project.id)
+    assert details["critical_threshold_value"] == 0.85
+    assert details["warning_threshold_value"] is None
+    assert details["filters"] == {
+        "lens": "want",
+        "measure": "resolution_rate",
+        "kind": "measure_below",
+        "auto_name": True,
+    }
+    # Its chart is drawn on the topic page only.
+    assert auth_client.get(f"{OBSERVE}{alert_id}/graph/").status_code == 400
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"is_mute": True},
+        {"name": "Refunds went wrong"},
+        {"notification_emails": ["other@example.com"]},
+    ],
+)
+def test_observe_can_mute_rename_and_resend(auth_client, watched, body):
+    refunds, alert_id = watched
+
+    response = auth_client.patch(f"{OBSERVE}{alert_id}/", body, format="json")
+
+    assert response.status_code == status.HTTP_200_OK, response.content
+    monitor = UserAlertMonitor.objects.get(id=alert_id)
+    [(field, value)] = body.items()
+    assert getattr(monitor, field) == value
+    # Still the same condition on the same topic.
+    assert (monitor.metric, monitor.metric_type) == (str(refunds.id), "topic_measure")
+    assert monitor.filters["kind"] == "measure_below"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"metric_type": "topic_measure", "filters": {}},
+        {"filters": {}},
+        {"critical_threshold_value": 85},
+        {"threshold_operator": "greater_than"},
+        {"metric": str(uuid.uuid4())},
+    ],
+)
+def test_observe_cannot_break_the_condition(auth_client, watched, body):
+    refunds, alert_id = watched
+
+    response = auth_client.patch(f"{OBSERVE}{alert_id}/", body, format="json")
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+    monitor = UserAlertMonitor.objects.get(id=alert_id)
+    assert monitor.metric == str(refunds.id)
+    assert monitor.filters["kind"] == "measure_below"
+    assert monitor.critical_threshold_value == 0.85
+
+
+@pytest.mark.parametrize("metric_type", alerts.TOPIC_METRIC_TYPES)
+def test_observe_adds_no_topic_alert_without_a_topic(
+    auth_client, observe_project, watched, metric_type
+):
+    """One with no topic and no condition would look on and never send."""
+    _, alert_id = watched
+    form = {
+        "metric_type": metric_type,
+        "threshold_type": "static",
+        "threshold_operator": "less_than",
+        "critical_threshold_value": 0.85,
+        "alert_frequency": 60,
+        "filters": {},
+        "notification_emails": ["owner@example.com"],
+    }
+
+    new = auth_client.post(
+        OBSERVE,
+        {**form, "name": "New", "project": str(observe_project.id)},
+        format="json",
+    )
+    copy = auth_client.post(
+        f"{OBSERVE}duplicate/",
+        {"id": alert_id, "name": "Copy", "definition": form},
+        format="json",
+    )
+
+    assert (new.status_code, copy.status_code) == (400, 400), copy.content
+    assert UserAlertMonitor.objects.filter(project=observe_project).count() == 1
+    options = auth_client.get(
+        f"{OBSERVE}metric-options/", {"project_id": str(observe_project.id)}
+    ).json()["result"]
+    offered = {option["metric_type"] for option in options}
+    assert metric_type not in offered
+    assert "count_of_errors" in offered
+
+
+def test_a_mute_and_a_delete_in_observe_reach_the_topic(
+    auth_client, observe_project, watched
+):
+    refunds, alert_id = watched
+    muted = auth_client.post(
+        f"{OBSERVE}bulk-mute/", {"ids": [alert_id], "is_mute": True}, format="json"
+    )
+    assert muted.status_code == status.HTTP_200_OK, muted.content
+    [row] = listed(auth_client, observe_project, topic_id=str(refunds.id)).json()[
+        "result"
+    ]["alerts"]
+    assert row["status"] == "muted"
+
+    gone = auth_client.delete(OBSERVE, {"ids": [alert_id]}, format="json")
+    assert gone.status_code == status.HTTP_200_OK, gone.content
+    rows = listed(auth_client, observe_project, topic_id=str(refunds.id))
+    assert rows.json()["result"]["alerts"] == []
 
 
 def test_alert_for_topic_prefers_below_then_above_then_growth(observe_project):

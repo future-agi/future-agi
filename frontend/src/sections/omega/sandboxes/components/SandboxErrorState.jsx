@@ -1,15 +1,24 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 
 import {
   OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
   isCustomerSafe,
   isSignInUnconfirmed,
   refusalEntry,
 } from "src/sections/omega/shared";
-import { defaultMessage } from "src/sections/omega/shared/omegaStates";
+import {
+  defaultMessage,
+  isReauthNeeded,
+} from "src/sections/omega/shared/omegaStates";
+import ReauthButtons from "src/sections/omega/shared/reauth/ReauthButtons";
+import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
 
 import {
   OFF_SERVICE_ANSWER,
@@ -197,12 +206,37 @@ const signInCopy = (error, action) => ({
  */
 export function errorCopy(
   error,
-  { notFoundTitle = "Sandbox not found", canEdit = false } = {},
+  { notFoundTitle = "Sandbox not found", canEdit = false, needed = false } = {},
 ) {
+  if (error?.signInExpired) {
+    return {
+      icon: "lock",
+      title: SIGN_IN_EXPIRED_TITLE,
+      description: SIGN_IN_EXPIRED_DESCRIPTION,
+      reload: true,
+      reloadLabel: SIGN_IN_EXPIRED_ACTION,
+    };
+  }
   const state = error?.state;
   const message = error?.message || null;
   if (state === OMEGA_STATE.SIGNED_OUT) {
-    return { icon: "lock", title: "You're signed out", description: message };
+    return {
+      icon: "lock",
+      title: "You're signed out",
+      description: message,
+      signIn: true,
+    };
+  }
+  // Still signed in, but Omega wants a recent check that it's them. The way to
+  // confirm is the strip above the page, which shows only while `needed`.
+  if (isReauthNeeded(error)) {
+    return {
+      icon: "lock",
+      title: "This page needs a recent sign-in check",
+      ...(needed
+        ? { description: "Use the button at the top of the page." }
+        : { description: defaultMessage(OMEGA_STATE.REAUTH), retry: true }),
+    };
   }
   // EE refused the delegated Future AGI session for this route family (its
   // host-assertion route cap), which is a deployment gap, not the user's role.
@@ -296,10 +330,12 @@ export default function SandboxErrorState({
   action,
   compact,
   canEdit,
+  reauth,
 }) {
   // Sandboxes off with no data to say who may edit settings: the role decides.
   const mayEdit = useCanEditSandboxSettings(canEdit);
-  const copy = errorCopy(error, { notFoundTitle, canEdit: mayEdit });
+  const { needed, signIn } = useOmegaReauth();
+  const copy = errorCopy(error, { notFoundTitle, canEdit: mayEdit, needed });
   if (copy.off && !action) {
     return (
       <SandboxesOffState
@@ -318,18 +354,44 @@ export default function SandboxErrorState({
       testId="sandbox-error-state"
       compact={compact}
       icon={copy.icon}
-      title={copy.title}
-      description={copy.description}
+      title={reauth ? reauth.copy.title : copy.title}
+      description={reauth ? reauth.copy.body : copy.description}
       action={
         action ||
-        (copy.reload ? (
+        (reauth ? (
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              gap: 1,
+            }}
+          >
+            <ReauthButtons
+              action={reauth.action}
+              secondaryAction={reauth.secondaryAction}
+              testId="omega-reauth"
+              isPrimary
+            />
+          </Box>
+        ) : copy.signIn && signIn ? (
+          <Button
+            size="small"
+            variant="contained"
+            color="primary"
+            onClick={signIn}
+            data-testid="sandbox-sign-in"
+          >
+            Sign in
+          </Button>
+        ) : copy.reload ? (
           <Button
             size="small"
             variant="outlined"
             color="inherit"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {copy.reloadLabel || "Reload"}
           </Button>
         ) : copy.retry && onRetry ? (
           <Button
@@ -357,4 +419,10 @@ SandboxErrorState.propTypes = {
    * unset when no data says, and then the reader's role decides.
    */
   canEdit: PropTypes.bool,
+  /** The gate's: the words and the buttons to confirm with (useGateReauth). */
+  reauth: PropTypes.shape({
+    copy: PropTypes.object.isRequired,
+    action: PropTypes.object.isRequired,
+    secondaryAction: PropTypes.object,
+  }),
 };

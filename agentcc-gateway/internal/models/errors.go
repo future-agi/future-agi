@@ -48,11 +48,12 @@ type ErrorDetail struct {
 
 // APIError is an error that carries HTTP status and OpenAI error details.
 type APIError struct {
-	Status  int
-	Type    string
-	Code    string
-	Message string
-	Param   *string
+	UpstreamHeaders http.Header `json:"-"`
+	Status          int
+	Type            string
+	Code            string
+	Message         string
+	Param           *string
 	// Metadata is written as error.metadata: the PaymentMeta of a payment
 	// or limit refusal (error-402-v1).
 	Metadata any
@@ -77,11 +78,11 @@ type APIError struct {
 	// relay's handshake refusals: those carry the provider's answer only in
 	// Code (provider_<status>, or the provider's error type or RPC status),
 	// from which routing's UpstreamStatus reads a status when this is 0.
-	// Status is what the client gets (an upstream 5xx is a 502); retry and
-	// circuit breaker status lists match either one, and a failover list
-	// judges a provider's 4xx by that status alone
-	// (routing.MatchesFailoverStatus). Never written to the client, except
-	// as x-agentcc-upstream-status when UpstreamStatusVisible is set.
+	// Status is what the client gets (an upstream 5xx is a 502); retry,
+	// circuit breaker and failover status lists match either one, the last
+	// with exceptions (routing.MatchesFailoverStatus). Never written to the
+	// client, except as x-agentcc-upstream-status when UpstreamStatusVisible
+	// is set.
 	UpstreamStatus int
 	// ProviderStatus is the HTTP status of the provider's own error answer
 	// that an adapter parsed into this error (the adapters' parse*Error);
@@ -102,6 +103,12 @@ type APIError struct {
 	// code and message, that its moderation flagged the input. Failover
 	// reads it. Never written to the client.
 	ContentModerated bool `json:"-"`
+	// FailoverAs502 is set when an adapter read a provider's refusal from another
+	// form than the error object of its API. The client gets the provider's 4xx,
+	// and to failover it is also the 502 of an answer that nobody can read: another
+	// provider or model may take the request. Retry and circuit breaker lists do
+	// not read it. Never written to the client.
+	FailoverAs502 bool `json:"-"`
 	// SyntheticType/SyntheticCode mark adapter-filled defaults when the
 	// provider omitted error.type or error.code in its JSON body.
 	SyntheticType bool `json:"-"`

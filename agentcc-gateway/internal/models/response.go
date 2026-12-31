@@ -44,11 +44,7 @@ func (r *ChatCompletionResponse) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*r = ChatCompletionResponse(a)
-	extra, err := captureExtra(data, reflect.TypeFor[ChatCompletionResponse]())
-	if err != nil {
-		return err
-	}
-	r.Extra = extra
+	r.Extra = captureExtra(data, reflect.TypeFor[ChatCompletionResponse]())
 	return nil
 }
 
@@ -67,6 +63,11 @@ type Choice struct {
 	FinishReason       string           `json:"finish_reason"`
 	NativeFinishReason string           `json:"native_finish_reason,omitempty"`
 	Logprobs           *json.RawMessage `json:"logprobs,omitempty"`
+
+	// MessageTexts are the texts of the messages whose text Message has as one, in
+	// their order, for an answer of the Responses API that has more than one. Only
+	// the checks on the answer read them: they are never logged or sent.
+	MessageTexts []string `json:"-"`
 }
 
 // MarshalJSON guarantees the assistant message always carries a "content" key.
@@ -220,10 +221,7 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	u.usageDecoded = true
 	u.promptReported = prompt != nil && *prompt >= 0
 	u.completionReported = completion != nil && *completion >= 0
-	extra, err := captureExtra(data, reflect.TypeFor[Usage](), "cache_creation_input_tokens", "cache_creation")
-	if err != nil {
-		return err
-	}
+	extra := captureExtra(data, reflect.TypeFor[Usage](), "cache_creation_input_tokens", "cache_creation")
 	// The vendor's cost keys also stay in Extra exactly as sent, the way
 	// every other key the struct does not model does, so a reader of the
 	// usage extras (the cost plugin's reported-cost readers) sees the
@@ -469,11 +467,7 @@ func (c *StreamChunk) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*c = StreamChunk(a)
-	extra, err := captureExtra(data, reflect.TypeFor[StreamChunk]())
-	if err != nil {
-		return err
-	}
-	c.Extra = extra
+	c.Extra = captureExtra(data, reflect.TypeFor[StreamChunk]())
 	return nil
 }
 
@@ -611,6 +605,10 @@ type EnrichedModelObject struct {
 	Mode              string                `json:"mode,omitempty"`
 	Deprecated        bool                  `json:"deprecated,omitempty"`
 	FallbackProviders []string              `json:"fallback_providers,omitempty"`
+	// BillingMode identifies the billing path for this model (for example, "byos").
+	BillingMode string `json:"billing_mode,omitempty"`
+	// AccountPool marks models supplied by a connected account pool.
+	AccountPool bool `json:"account_pool,omitempty"`
 }
 
 // ModelPricingAPI is the API representation of model pricing (per million tokens).
@@ -721,11 +719,7 @@ func (c *CacheCreation) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &a); err != nil {
 		return err
 	}
-	var err error
-	a.extra, err = captureExtra(data, reflect.TypeFor[CacheCreation](), "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
-	if err != nil {
-		return err
-	}
+	a.extra = captureExtra(data, reflect.TypeFor[CacheCreation](), "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
 	*c = CacheCreation(a)
 	return nil
 }

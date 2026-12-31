@@ -2,17 +2,19 @@
 
 Every read and write is scoped to the caller's organization and workspace: a
 tag or an experiment outside it answers 404, as one that does not exist.
-Writes need workspace write access. An error's sentence is the response's
-`result`, which the page shows as it is.
+Writes need workspace write access, and a session started by support cannot
+make them. An error's sentence is the response's `result`, which the page shows
+as it is.
 """
 
 from typing import Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.experiments import ExperimentsTable
 from model_hub.models.workspace_tags import (
     TAG_COLORS,
@@ -118,9 +120,19 @@ def _one(request, tag):
     return _result(tag, _experiment_counts(request, [tag]).get(tag.id, 0))
 
 
-class WorkspaceTagsView(APIView):
+class TagsView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        # A session started by support reads tags but never changes them.
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
+
+class WorkspaceTagsView(TagsView):
     @validated_request(
         query_serializer=TagQuerySerializer,
         responses={200: TagListResponseSerializer},
@@ -186,9 +198,7 @@ class WorkspaceTagsView(APIView):
         return _gm.success_response(_one(request, tag))
 
 
-class WorkspaceTagDetailView(APIView):
-    permission_classes = [IsAuthenticated]
-
+class WorkspaceTagDetailView(TagsView):
     @validated_request(
         request_serializer=TagUpdateSerializer,
         responses={200: TagResponseSerializer},
@@ -258,9 +268,7 @@ class WorkspaceTagDetailView(APIView):
         return _gm.success_response({"id": str(tag_id)})
 
 
-class ExperimentTagsView(APIView):
-    permission_classes = [IsAuthenticated]
-
+class ExperimentTagsView(TagsView):
     @validated_request(
         request_serializer=ExperimentTagsSerializer,
         responses={200: ExperimentTagsResponseSerializer},

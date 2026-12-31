@@ -19,6 +19,10 @@ class VapiPermanentCallDataFetchError(
     """The final VAPI call read cannot be retried."""
 
 
+class CallNotPlacedError(RuntimeError):
+    """An outbound call failed before the provider dialled, so it can be retried."""
+
+
 class VapiApiError(Exception):
     """Raised when a VAPI API call returns a non-success status code."""
 

@@ -33,6 +33,7 @@ from agentcc.services.metered_requests import (
 )
 from agentcc.services.metered_requests import COST_CAME_FIRST as _COST_CAME_FIRST
 from agentcc.services.notification_filters import entry_is_error as _entry_is_error
+from agentcc.services.request_log_facts import entry_facts, with_facts
 from agentcc.services.request_metrics import request_id_of, settles_request
 from model_hub.services.credit_ledger_port import (
     CODE_CREDITS_INSUFFICIENT,
@@ -1080,22 +1081,30 @@ def ingest_request_logs(logs):
     return ingested
 
 
-def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
+# What the gateway leaves out of a batch it delivers later from its spool. A row
+# refused for one of these would be stored, and metered, a second time from there.
+_UNSPOOLED_FIELDS = ("request_body", "response_body", "request_headers")
+
+
+def _save_request_logs(
+    org, objects: list[AgentccRequestLog]
+) -> tuple[set[uuid.UUID], set[uuid.UUID]]:
     """Save a batch of request logs; a row the database refuses drops alone.
 
     The batch is saved in one insert. If the database refuses a value in it
     (a field longer than its column, a number out of range, an unsupported
-    character in JSON), the rows are saved one at a time instead, and only the
-    refused rows are left out. The log names the database error by its class
-    and SQLSTATE code, never the values. Callers read back which rows were
-    saved.
+    character in JSON), the rows are saved one at a time instead. A refused row
+    is saved without its bodies and request headers, and left out only when it
+    is refused again. The log names the database error by its class and SQLSTATE
+    code, never the values. Returns the ids of the rows left out, and of those
+    that lost their content. Callers read back which rows were saved.
     """
     try:
         with transaction.atomic():
             AgentccRequestLog.no_workspace_objects.bulk_create(
                 objects, ignore_conflicts=True
             )
-        return
+        return set(), set()
     except DataError as exc:
         logger.warning(
             "request_log_batch_refused_saving_rows_one_by_one",
@@ -1104,18 +1113,43 @@ def _save_request_logs(org, objects: list[AgentccRequestLog]) -> None:
             **_database_error_fields(exc),
         )
 
+    left_out: set[uuid.UUID] = set()
+    without_content: set[uuid.UUID] = set()
     for obj in objects:
-        try:
-            with transaction.atomic():
-                AgentccRequestLog.no_workspace_objects.bulk_create(
-                    [obj], ignore_conflicts=True
-                )
-        except DataError as exc:
+        refusal = _refusal_of_row(obj)
+        if refusal and any(
+            getattr(obj, field) is not None for field in _UNSPOOLED_FIELDS
+        ):
+            logger.warning(
+                "request_log_row_refused_saving_without_content",
+                org_id=str(org.id),
+                **_database_error_fields(refusal),
+            )
+            for field in _UNSPOOLED_FIELDS:
+                setattr(obj, field, None)
+            refusal = _refusal_of_row(obj)
+            if not refusal:
+                without_content.add(obj.id)
+        if refusal:
             logger.warning(
                 "request_log_row_refused",
                 org_id=str(org.id),
-                **_database_error_fields(exc),
+                **_database_error_fields(refusal),
             )
+            left_out.add(obj.id)
+    return left_out, without_content
+
+
+def _refusal_of_row(obj: AgentccRequestLog) -> DataError | None:
+    """Save one row; the error when the database refuses a value in it."""
+    try:
+        with transaction.atomic():
+            AgentccRequestLog.no_workspace_objects.bulk_create(
+                [obj], ignore_conflicts=True
+            )
+    except DataError as exc:
+        return exc
+    return None
 
 
 def _database_error_fields(exc: Exception) -> dict[str, str | None]:
@@ -1148,44 +1182,47 @@ def _normalize_storage_mode(mode: Any) -> str:
 
 
 def stored_logs_before_the_price(org_id: Any) -> bool:
-    """Whether this organization was there before stored logs had a price, and has
-    bought no plan since on which they have one."""
+    """Return True when ``org_id`` stored gateway logs before storage pricing
+    and has not moved to a plan that bills storage."""
     if not org_id:
         return False
-    try:
-        from ee.cloud.billing.existing_companies import stores_logs_as_before
-    except ImportError:
-        return False
-    return bool(stores_logs_as_before(str(org_id)))
+    from tfc.ee_gating import org_stores_logs_as_before
+
+    return org_stores_logs_as_before(str(org_id))
 
 
-def _default_log_storage_mode(org_id: Any = None) -> str:
-    """The mode for an organization that never chose one.
+def _default_log_storage_mode_with_origin(org_id: Any = None) -> tuple[str, bool]:
+    """Resolve ``(mode, stored_without_choice)`` when no explicit mode is saved.
 
     On Future AGI Cloud, stored gateway logs are billed per GB, so an
-    organization stores nothing until it turns storage on: ``"off"``. One that
-    was there before storage had a price goes on storing: the storage price goes
-    by the saved mode, and it has saved none, so it still pays nothing. A
-    self-hosted install (no ``ee.usage``, or a deployment that is not Cloud)
-    never bills storage, keeps the logs on the operator's own database and has
-    no screen to change the mode, so it keeps storing them as it did before
-    modes existed. Any error while detecting the deployment answers ``"off"``.
+    organization stores nothing until it turns storage on (``"off"``), unless
+    it is a verified pre-storage-pricing organization (``"raw_050"``,
+    ``stored_without_choice=True``). A self-hosted install never bills storage
+    and keeps storing logs. Any error while detecting the deployment or legacy
+    status fails closed to ``("off", False)``.
     """
     try:
         from ee.usage.deployment import DeploymentMode
     except ImportError:
-        return "raw_050"
+        return "raw_050", False
     try:
-        if DeploymentMode.is_cloud() and not stored_logs_before_the_price(org_id):
-            return "off"
-        return "raw_050"
-    except Exception:
+        if not DeploymentMode.is_cloud():
+            return "raw_050", False
+        if stored_logs_before_the_price(org_id):
+            return "raw_050", True
+        return "off", False
+    except Exception:  # noqa: BLE001 - fail closed on deployment or legacy status lookup error
         logger.warning("gateway_log_storage_default_detection_failed", exc_info=True)
-        return "off"
+        return "off", False
 
 
-def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
-    """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100').
+def _default_log_storage_mode(org_id: Any = None) -> str:
+    """Return the default Gateway Log Storage mode for an org with no choice."""
+    return _default_log_storage_mode_with_origin(org_id)[0]
+
+
+def _resolve_gateway_log_storage(org) -> tuple[str, bool]:
+    """Resolve ``(storage_mode, stored_without_choice)`` in one lookup pass.
 
     Resolution order:
     1. ``OrganizationRetentionPolicy`` (when the retention model is installed).
@@ -1193,16 +1230,12 @@ def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
        (``gateway_log_storage_mode``: 0 = off, 1 = raw_050, 2 = observe_100;
        or boolean ``gateway_log_storage_enabled``).
     3. Active ``AgentccOrgConfig.privacy['gateway_log_storage_mode']``.
-    4. No explicit choice: ``_default_log_storage_mode()`` (``"off"`` on Cloud,
-       unless the organization was there before stored logs had a price and has
-       bought no plan since).
-    5. Fails closed to ``"off"`` on any unexpected lookup error so a DB/lookup
-       fault never persists ZDR payloads.
-
-    ``not_chosen`` is returned in place of step 4.
+    4. No explicit choice: ``_default_log_storage_mode_with_origin(org.id)``.
+    5. Fails closed to ``("off", False)`` on any unexpected lookup error so a
+       DB fault never persists ZDR payloads or waives billing.
     """
     if org is None:
-        return "off"
+        return "off", False
     try:
         retention_policy_cls: Any = None
         try:
@@ -1223,7 +1256,7 @@ def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
                 .first()
             )
             if mode is not None:
-                return _normalize_storage_mode(mode)
+                return _normalize_storage_mode(mode), False
 
         entitlement_model: Any = None
         try:
@@ -1255,14 +1288,14 @@ def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
                 )
             if ent is not None:
                 if ent.value_bool is False or ent.value_int == 0:
-                    return "off"
+                    return "off", False
                 if ent.value_int == 2:
-                    return "observe_100"
+                    return "observe_100", False
                 if ent.value_int == 1 or (
                     ent.value_int is None and ent.value_bool is True
                 ):
-                    return "raw_050"
-                return "off"
+                    return "raw_050", False
+                return "off", False
 
         from agentcc.models.org_config import AgentccOrgConfig
 
@@ -1280,30 +1313,20 @@ def _gateway_log_storage_mode(org, *, not_chosen: str | None = None) -> str:
                 "gateway_log_storage_mode"
             ) or active_privacy.get("gatewayLogStorageMode")
             if raw_mode is not None:
-                return _normalize_storage_mode(raw_mode)
+                return _normalize_storage_mode(raw_mode), False
 
-        if not_chosen is not None:
-            return not_chosen
-        return _default_log_storage_mode(org.id)
+        return _default_log_storage_mode_with_origin(org.id)
     except Exception:  # noqa: BLE001 - fail closed to off so ZDR is never bypassed on lookup fault
         logger.exception(
             "gateway_log_storage_mode_lookup_failed",
             org_id=str(getattr(org, "id", "")),
         )
-        return "off"
+        return "off", False
 
 
-def _stores_without_a_choice(org) -> bool:
-    """Whether the logs of this organization, which are stored, are so only because they
-    were before storage had a price. Then they are no paid storage, also when it chooses
-    a mode later in the month. When that cannot be read they are not reported either."""
-    try:
-        return stored_logs_before_the_price(org.id) and (
-            _gateway_log_storage_mode(org, not_chosen="nothing") in ("nothing", "off")
-        )
-    except Exception:  # noqa: BLE001 - nobody pays for a choice that could not be read
-        logger.exception("gateway_log_storage_choice_unread", org_id=str(org.id))
-        return True
+def _gateway_log_storage_mode(org) -> str:
+    """Resolve the organization's Gateway Log Storage mode ('off', 'raw_050', 'observe_100')."""
+    return _resolve_gateway_log_storage(org)[0]
 
 
 def _entry_marked_zdr_off(entry) -> bool:
@@ -1387,14 +1410,16 @@ def _stored_payload_bytes(obj: AgentccRequestLog) -> int:
 
     Measured after truncation and header masking, as the row is saved: the
     request and response bodies, headers, metadata, guardrail results and
-    error message. The fixed-size columns are not counted.
+    error message. The fixed-size columns are not counted, and neither are the
+    gateway's own facts about the request, which are kept in metadata only
+    because they have no column: they never raise what a request's log costs.
     """
     return (
         _json_bytes(obj.request_body)
         + _json_bytes(obj.response_body)
         + _json_bytes(obj.request_headers)
         + _json_bytes(obj.response_headers)
-        + _json_bytes(obj.metadata)
+        + _json_bytes(with_facts(obj.metadata or {}, {}))
         + _json_bytes(obj.guardrail_results)
         + len((obj.error_message or "").encode("utf-8"))
     )
@@ -1494,7 +1519,7 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
     # reader counts refusals by metadata.error_code.
     if entry.get("error_code") in BUDGET_ERROR_CODES:
         metadata["error_code"] = entry["error_code"]
-    stored_metadata = _sanitize_entry_metadata(metadata)
+    stored_metadata = with_facts(_sanitize_entry_metadata(metadata), entry_facts(entry))
     if waits_for_cost(entry):
         stored_metadata[COST_PENDING] = True
 
@@ -1534,14 +1559,16 @@ def _request_log_row(org, entry, unpriced_models: set[str]) -> AgentccRequestLog
         guardrail_results=entry.get("guardrail_results"),
         **_v2_columns(entry, metadata),
     )
-    # A v2 value that does not fit its column is shortened or left
-    # out, so it never drops the row (and its metering) as a whole.
-    _fit_to_columns(row, _V2_FIT_FIELDS)
+    # A value that does not fit its column is shortened or left out, so it
+    # never drops the row as a whole.
+    _fit_to_columns(row, _FITTED_FIELDS)
     return row
 
 
 def _ingest_org_logs(org, logs):
-    storage_mode = _gateway_log_storage_mode(org)
+    from agentcc.services import request_metrics
+
+    storage_mode, stored_without_choice = _resolve_gateway_log_storage(org)
     if storage_mode == "off":
         return _ingest_unstored_logs(org, logs)
 
@@ -1566,58 +1593,71 @@ def _ingest_org_logs(org, logs):
 
     _warn_unpriced_models(org, unpriced_models)
 
+    # A saved row marks its request as seen: when the gateway sends the batch
+    # again, it is not metered. So what the metering has to read is read first,
+    # and an error until the rows are committed leaves none of them behind.
+    metering_keys = _non_billed_platform_key_ids(o.api_key_id for o in objects)
+    bytes_are_paid = (
+        bool(objects) and storage_mode in STORED_LOG_MODES and not stored_without_choice
+    )
+
+    unstored = []
     if objects:
-        _save_request_logs(org, objects)
-        # The gateway resends a batch whose response it did not get in time, so a
-        # batch can hold rows saved already. The unique request ID skips those;
-        # only the rows saved now go on to webhooks and metering.
-        saved_ids = set(
-            AgentccRequestLog.no_workspace_objects.filter(
-                id__in=[obj.id for obj in objects]
-            ).values_list("id", flat=True)
-        )
-        saved_ids |= _complete_rows_whose_cost_came_first(
-            org, [o for o in objects if o.id not in saved_ids]
-        )
-        entries = [
-            e for o, e in zip(objects, entries, strict=True) if o.id in saved_ids
+        with transaction.atomic():
+            left_out, without_content = _save_request_logs(org, objects)
+            # A row left out leaves nothing that tells that its request comes
+            # again, so it is remembered like a request whose log is not stored.
+            unstored = request_metrics.first_sighting(
+                org,
+                [e for o, e in zip(objects, entries, strict=True) if o.id in left_out],
+            )
+            # So is one saved without its content: it may have been counted while
+            # storage was off, or come again when it is.
+            bare = [
+                e
+                for o, e in zip(objects, entries, strict=True)
+                if o.id in without_content
+            ]
+            new = set(map(request_id_of, request_metrics.first_sighting(org, bare)))
+            counted_before = set(map(request_id_of, bare)) - new
+            # The gateway resends a batch whose response it did not get in time, so
+            # a batch can hold rows saved already. The unique request ID skips
+            # those; only the rows saved now go on to webhooks and metering.
+            saved_ids = set(
+                # The primary: a row that a replica does not have yet is not metered.
+                AgentccRequestLog.no_workspace_objects.using("default")
+                .filter(id__in=[obj.id for obj in objects])
+                .values_list("id", flat=True)
+            )
+            saved_ids |= _complete_rows_whose_cost_came_first(
+                org,
+                [o for o in objects if o.id not in saved_ids and o.id not in left_out],
+            )
+        new_pairs = [
+            (o, e)
+            for o, e in zip(objects, entries, strict=True)
+            if o.id in saved_ids and request_id_of(e) not in counted_before
         ]
-        objects = [o for o in objects if o.id in saved_ids]
-        if objects:
-            try:
-                _save_request_attempts(org, objects, entries)
-            except Exception:  # noqa: BLE001 - attempt storage must not drop logs or metering
-                logger.exception(
-                    "request_attempt_ingestion_failed",
-                    org_id=str(org.id),
-                    log_count=len(objects),
-                )
+        objects = [o for o, _ in new_pairs]
+        entries = [e for _, e in new_pairs]
 
-    # A call that waits for held credit is reported once, by its first refusal.
-    reported = [e for e in entries if not _is_refused_credit_repeat(e)]
-    if reported:
-        # One read of the batch's key names, shared by webhooks and alerts.
-        keys = _EntryKeys(org, reported)
-        try:
-            _dispatch_webhook_events(org, reported, keys)
-        except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
-            logger.exception("webhook_dispatch_failed", org_id=str(org.id))
-
-        try:
-            _send_email_alerts(org, reported, keys)
-        except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
-            logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
-
+    # Metered before anything else is done with the saved rows: a process that
+    # ends in between loses the usage of the batch.
+    #
     # RL metering keys, org platform BYOK keys, and gateway-stamped
     # platform-funded keys are platform traffic: never billed as gateway
     # requests or stored log bytes.
-    metering_keys = _non_billed_platform_key_ids(o.api_key_id for o in objects)
     billed_pairs = [
         (o, e)
         for o, e in zip(objects, entries, strict=True)
         if o.api_key_id not in metering_keys and not _is_platform_funded_entry(e)
     ]
-    billed_entries = [e for _, e in billed_pairs]
+    billed_entries = [e for _, e in billed_pairs] + [
+        e
+        for e in unstored
+        if (_entry_key_id(e) or "") not in metering_keys
+        and not _is_platform_funded_entry(e)
+    ]
     # The row of a refused try stays in the log, but its text is not paid storage.
     stored_bytes = (
         sum(
@@ -1625,16 +1665,28 @@ def _ingest_org_logs(org, logs):
             for o, e in billed_pairs
             if not _refused_by_usage_limit(e) and not _is_refused_credit_repeat(e)
         )
-        if storage_mode in STORED_LOG_MODES and not _stores_without_a_choice(org)
+        if bytes_are_paid
         else 0
     )
     _meter_requests(
         org,
         entries=billed_entries,
-        logged=entries,
+        logged=entries + unstored,
         stored_bytes=stored_bytes,
         storage_mode=storage_mode,
     )
+
+    if objects:
+        try:
+            _save_request_attempts(org, objects, entries)
+        except Exception:  # noqa: BLE001 - attempt storage must not drop logs or metering
+            logger.exception(
+                "request_attempt_ingestion_failed",
+                org_id=str(org.id),
+                log_count=len(objects),
+            )
+
+    _notify(org, entries)
 
     if entries:
         try:
@@ -1711,7 +1763,8 @@ def _save_late_costs(org, entries) -> None:
 
 def _set_late_cost(org, late: AgentccRequestLog) -> bool:
     """Set the values of ``late`` on its request's row, which waits no longer;
-    whether there is one."""
+    whether there is one. The row keeps the facts of its request's own entry."""
+    late_metadata = with_facts(late.metadata, {})
     with transaction.atomic():
         return bool(
             AgentccRequestLog.no_workspace_objects.filter(
@@ -1720,7 +1773,7 @@ def _set_late_cost(org, late: AgentccRequestLog) -> bool:
                 **{field: getattr(late, field) for field in _LATE_COST_FIELDS},
                 metadata=models.Func(
                     models.F("metadata"),
-                    models.Value(late.metadata, output_field=models.JSONField()),
+                    models.Value(late_metadata, output_field=models.JSONField()),
                     template=f"(%(expressions)s) - '{COST_PENDING}'::text",
                     arg_joiner=" || ",
                 ),
@@ -1749,7 +1802,7 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
             obj.id, obj.created_at = row.id, row.created_at
             for field in _LATE_COST_FIELDS:
                 setattr(obj, field, getattr(row, field))
-            obj.metadata = {**obj.metadata, **row.metadata}
+            obj.metadata = {**obj.metadata, **with_facts(row.metadata, {})}
             del obj.metadata[_COST_CAME_FIRST]
             obj.metadata.pop(COST_PENDING, None)
             obj.save(force_update=True)
@@ -1757,32 +1810,44 @@ def _complete_rows_whose_cost_came_first(org, objects) -> set[uuid.UUID]:
     return completed
 
 
+def _notify(org, entries):
+    """Send the batch's webhooks and email alerts; never raises."""
+    # A call that waits for held credit is reported once, by its first refusal.
+    entries = [e for e in entries if not _is_refused_credit_repeat(e)]
+    if not entries:
+        return
+    # One read of the batch's key names, shared by webhooks and alerts.
+    keys = _EntryKeys(org, entries)
+    try:
+        _dispatch_webhook_events(org, entries, keys)
+    except Exception:  # noqa: BLE001 - webhook delivery failure must not break ingestion
+        logger.exception("webhook_dispatch_failed", org_id=str(org.id))
+
+    try:
+        _send_email_alerts(org, entries, keys)
+    except Exception:  # noqa: BLE001 - email alert failure must not break ingestion
+        logger.exception("email_alert_dispatch_failed", org_id=str(org.id))
+
+
 def _ingest_unstored_logs(org, logs):
     """Gateway log storage is off: keep no row, only the per-minute request counters.
 
-    Nothing is stored, sent to webhooks or alerted on, and no session is
-    created. The requests are still metered (without log-storage bytes) and
-    counted in the analytics aggregates, and their keys are still marked used.
-    A resent batch is counted once.
+    No request log is stored and no session is created. Webhooks and email
+    alerts are still sent, without the error text, which can quote the request.
+    The requests are still metered (without log-storage bytes) and counted in
+    the analytics aggregates, and their keys are still marked used. A resent
+    batch is counted and notified once.
     """
     from agentcc.services import request_metrics
 
-    entries = request_metrics.first_sighting(
-        org, [e for e in logs if isinstance(e, dict)]
-    )
-    unpriced_models: set[str] = set()
-    request_metrics.record_unstored_requests(
-        org,
-        entries,
-        parse_datetime=_parse_datetime,
-        compute_cost=lambda e: _compute_cost(e, unpriced_models),
-        key_id_of=lambda e: _entry_key_id(e) or "",
-    )
-    _warn_unpriced_models(org, unpriced_models)
-    entries = [e for e in entries if not settles_request(e)]
+    entries = [e for e in logs if isinstance(e, dict)]
+    # Read before the requests are marked as seen: an error after that, and the
+    # resent batch would not be metered.
     metering_keys = _non_billed_platform_key_ids(
         _entry_key_id(e) or "" for e in entries
     )
+    seen_now = request_metrics.first_sighting(org, entries)
+    entries = [e for e in seen_now if not settles_request(e)]
     billed_entries = [
         e
         for e in entries
@@ -1796,6 +1861,16 @@ def _ingest_unstored_logs(org, logs):
         stored_bytes=0,
         storage_mode="off",
     )
+    _notify(org, [{**entry, "error_message": ""} for entry in entries])
+    unpriced_models: set[str] = set()
+    request_metrics.record_unstored_requests(
+        org,
+        seen_now,
+        parse_datetime=_parse_datetime,
+        compute_cost=lambda e: _compute_cost(e, unpriced_models),
+        key_id_of=lambda e: _entry_key_id(e) or "",
+    )
+    _warn_unpriced_models(org, unpriced_models)
     api_key_ids = {
         key_id
         for entry in entries
@@ -1922,13 +1997,14 @@ def _meter_requests(org, *, entries, logged, stored_bytes, storage_mode):
                     **own_id(),
                 )
             )
-        emit_gateway_log_bytes(
-            org_id=str(org.id),
-            stored_bytes=stored_bytes,
-            storage_mode=storage_mode,
-            rows=sum(1 for e in entries if not _refused_by_usage_limit(e)),
-            **own_id(),
-        )
+        if stored_bytes > 0:
+            emit_gateway_log_bytes(
+                org_id=str(org.id),
+                stored_bytes=stored_bytes,
+                storage_mode=storage_mode,
+                rows=sum(1 for e in entries if not _refused_by_usage_limit(e)),
+                **own_id(),
+            )
         if any(_refused_by_usage_limit(e) for e in entries):
             # The gateway reads limits that expire after an hour, and only
             # counted usage renews them. An organization that is refused has none.
@@ -2114,6 +2190,7 @@ _SHORTENED_COLUMNS = frozenset(
         "provider",
         "resolved_model",
         "routing_strategy",
+        "user_id",
         "app_title",
         "app_referer",
         "end_user",
@@ -2185,10 +2262,15 @@ def _fits(field, value):
     return True
 
 
-# The request log fields that ingestion fits to their columns: the error and
-# log entry v2 columns. The other fields keep their earlier handling.
-_V2_FIT_FIELDS = frozenset(
+# The request log fields that ingestion fits to their columns. The request and
+# key ids are not among them: a cut id would be the id of something else.
+_FITTED_FIELDS = frozenset(
     {
+        "model",
+        "provider",
+        "resolved_model",
+        "routing_strategy",
+        "user_id",
         "error_code",
         "error_source",
         "error_category",

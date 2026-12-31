@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
 const (
@@ -31,7 +33,7 @@ const (
 	// Official Anthropic Claude public OAuth2 PKCE S256 client defaults.
 	DefaultAnthropicOAuthClientID    = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 	AnthropicOAuthAuthURL            = "https://claude.ai/oauth/authorize"
-	AnthropicOAuthTokenURL           = "https://console.anthropic.com/v1/oauth/token"
+	AnthropicOAuthTokenURL           = "https://platform.claude.com/v1/oauth/token"
 	AnthropicOAuthDefaultRedirectURI = "https://console.anthropic.com/oauth/code/callback"
 	AnthropicOAuthBetaHeader         = "oauth-2025-04-20"
 
@@ -210,7 +212,7 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			TokenURL:           AnthropicOAuthTokenURL,
 			DefaultClientID:    AnthropicOAuthClientID(),
 			DefaultRedirectURI: AnthropicOAuthDefaultRedirectURI,
-			DefaultScopes:      []string{"org:create_api_key", "user:profile", "user:inference"},
+			DefaultScopes:      []string{"org:create_api_key", "user:profile", "user:inference", "user:mcp_servers", "user:sessions:claude_code", "user:file_upload"},
 			SupportsPKCE:       true,
 			SupportsDevice:     false,
 		},
@@ -246,7 +248,7 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			DeviceAuthURL:   GitHubOAuthDeviceURL,
 			VerificationURI: GitHubOAuthVerificationURI,
 			DefaultClientID: GitHubOAuthClientID(),
-			DefaultScopes:   []string{"read:user"},
+			DefaultScopes:   []string{"read:user", "models:read"},
 			DefaultFlow:     "device_code",
 			SupportsPKCE:    true,
 			SupportsDevice:  true,
@@ -278,26 +280,6 @@ func BuiltinOAuthProviders() map[string]OAuthProviderSpec {
 			DefaultFlow:     "device_code",
 			SupportsPKCE:    false,
 			SupportsDevice:  true,
-		},
-		"devin-oauth": {
-			ID:             "devin-oauth",
-			DisplayName:    "Devin / Cognition OAuth2",
-			TargetProvider: "devin",
-			AuthURL:        "https://app.devin.ai/oauth/authorize",
-			TokenURL:       "https://app.devin.ai/oauth/token",
-			DefaultScopes:  []string{"openid", "profile", "offline_access"},
-			SupportsPKCE:   true,
-			SupportsDevice: false,
-		},
-		"meta-oauth": {
-			ID:             "meta-oauth",
-			DisplayName:    "Meta Llama OAuth2",
-			TargetProvider: "meta",
-			AuthURL:        "https://llama.developer.meta.com/oauth/authorize",
-			TokenURL:       "https://llama.developer.meta.com/oauth/token",
-			DefaultScopes:  []string{"openid", "offline_access"},
-			SupportsPKCE:   true,
-			SupportsDevice: false,
 		},
 		"openrouter-oauth": {
 			ID:             "openrouter-oauth",
@@ -361,10 +343,6 @@ func NormalizeOAuthProviderID(raw string) string {
 		return "xai-oauth"
 	case "kimi", "moonshot":
 		return "kimi-oauth"
-	case "devin", "cognition":
-		return "devin-oauth"
-	case "meta", "llama":
-		return "meta-oauth"
 	case "openrouter":
 		return "openrouter-oauth"
 	case "azure":
@@ -439,6 +417,8 @@ type OAuthCallbackResult struct {
 	Provider    string              `json:"provider"`
 	State       string              `json:"state"`
 	Credentials *CredentialMaterial `json:"credentials,omitempty"`
+	// ModelsSync is "pending" when the account's models are still being read.
+	ModelsSync string `json:"models_sync,omitempty"`
 }
 
 type oauthPendingState struct {
@@ -480,6 +460,24 @@ type oauthTokenResponse struct {
 	ResourceURL  string `json:"resource_url"`
 	Error        string `json:"error"`
 	ErrorDesc    string `json:"error_description"`
+	// Scope is what was granted. It is not part of the token, so one of another
+	// form must not fail the sign-in.
+	Scope json.RawMessage `json:"scope"`
+}
+
+// keepGrantedScopes makes the scopes of p those that the provider granted, when
+// it names them, instead of those that were asked for. GitHub's stay as asked:
+// Copilot falls back to GitHub Models by them, and GitHub leaves out of its
+// answer a scope that it does not know.
+func (tok *oauthTokenResponse) keepGrantedScopes(p *oauthPendingState) {
+	var text string
+	if json.Unmarshal(tok.Scope, &text) != nil || p.Provider == "github-models" {
+		return
+	}
+	granted := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == ',' })
+	if len(granted) > 0 && validateOAuthScopes(granted) == nil {
+		p.Scopes = granted
+	}
 }
 
 type deviceAuthResponse struct {
@@ -809,7 +807,7 @@ func (m *OAuthManager) StartAuthorizationWithContext(ctx context.Context, caller
 			clientID = defaultAnthropicClientID
 		}
 		isOfficialAnthropicPublic := clientID == defaultAnthropicClientID && clientSecret == ""
-		if isOfficialAnthropicPublic && redirectURI == "" {
+		if isOfficialAnthropicPublic {
 			redirectURI = AnthropicOAuthDefaultRedirectURI
 		}
 		if redirectURI == AnthropicOAuthDefaultRedirectURI && isOfficialAnthropicPublic {
@@ -1008,18 +1006,18 @@ func (m *OAuthManager) startDeviceAuthorization(
 		deviceCode = strings.TrimSpace(dResp.DeviceAuthID)
 	}
 	if deviceCode == "" {
-		return nil, fmt.Errorf("%w: empty device_code returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: empty device_code returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	verificationURI := strings.TrimSpace(dResp.VerificationURI)
 	if verificationURI == "" {
 		verificationURI = strings.TrimSpace(spec.VerificationURI)
 	}
 	if !isSafeOAuthURL(verificationURI) {
-		return nil, fmt.Errorf("%w: unsafe verification_uri returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: unsafe verification_uri returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	verificationURIComplete := strings.TrimSpace(dResp.VerificationURIComplete)
 	if verificationURIComplete != "" && !isSafeOAuthURL(verificationURIComplete) {
-		return nil, fmt.Errorf("%w: unsafe verification_uri_complete returned", ErrOAuthExchangeFailed)
+		return nil, fmt.Errorf("%w: unsafe verification_uri_complete returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	expiresIn := dResp.ExpiresIn
 	if expiresIn <= 0 {
@@ -1580,6 +1578,7 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "agentcc-gateway/oauth")
 
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
@@ -1649,12 +1648,13 @@ func (m *OAuthManager) pollDeviceAuthorization(ctx context.Context, caller Calle
 		return nil, CredentialMaterial{}, fmt.Errorf("%w: status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, tok.Error)
 	}
 	if strings.TrimSpace(tok.AccessToken) == "" {
-		return nil, CredentialMaterial{}, fmt.Errorf("%w: empty token returned", ErrOAuthExchangeFailed)
+		return nil, CredentialMaterial{}, fmt.Errorf("%w: empty token returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	if !consumedFallback && !m.consumePendingIfPresent(caller, state, now) {
 		return nil, CredentialMaterial{}, ErrInvalidOAuthState
 	}
 
+	tok.keepGrantedScopes(pending)
 	resourceURL := normalizeQwenResourceURL(tok.ResourceURL)
 	mat := CredentialMaterial{
 		AccessToken:  tok.AccessToken,
@@ -1767,6 +1767,7 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		return CredentialMaterial{}, fmt.Errorf("%w: status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, tok.Error)
 	}
 
+	tok.keepGrantedScopes(p)
 	resourceURL := strings.TrimSpace(tok.ResourceURL)
 	if resourceURL != "" && !isAllowedQwenResourceURL(resourceURL) {
 		resourceURL = ""
@@ -1785,7 +1786,7 @@ func (m *OAuthManager) exchangeCode(ctx context.Context, p *oauthPendingState, c
 		mat.APIKey = tok.Key
 	}
 	if mat.ActiveSecret() == "" {
-		return CredentialMaterial{}, fmt.Errorf("%w: empty token returned", ErrOAuthExchangeFailed)
+		return CredentialMaterial{}, fmt.Errorf("%w: empty token returned (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
 	if tok.ExpiresIn > 0 {
 		exp := m.now().Add(time.Duration(tok.ExpiresIn) * time.Second)
@@ -1906,6 +1907,7 @@ func (m *OAuthManager) refreshWithLoader(
 	loadLatest func() (CredentialMaterial, error),
 	persist func(CredentialMaterial) error,
 ) (CredentialMaterial, error) {
+	models.LeaveBodyLine(ctx) // the token endpoint can be slow
 	m.refreshMu.Lock()
 	if call, inFlight := m.refreshGroup[accountID]; inFlight {
 		m.refreshMu.Unlock()
@@ -1983,7 +1985,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 		switch mat.TokenURL {
 		case OpenAICodexTokenURL:
 			clientID = OpenAICodexClientID()
-		case AnthropicOAuthTokenURL:
+		case AnthropicOAuthTokenURL, "https://console.anthropic.com/v1/oauth/token":
 			clientID = AnthropicOAuthClientID()
 		case XAIOAuthTokenURL:
 			clientID = XAIOAuthClientID()
@@ -1997,7 +1999,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 	}
 	var req *http.Request
 	var err error
-	if mat.TokenURL == AnthropicOAuthTokenURL {
+	if isAnthropicOAuthTokenURL(mat.TokenURL) {
 		bodyMap := map[string]string{
 			"grant_type":    "refresh_token",
 			"refresh_token": mat.RefreshToken,
@@ -2005,6 +2007,7 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 		if clientID != "" {
 			bodyMap["client_id"] = clientID
 		}
+		bodyMap["scope"] = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
 		if mat.ClientSecret != "" {
 			bodyMap["client_secret"] = mat.ClientSecret
 		}
@@ -2041,6 +2044,29 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 		return CredentialMaterial{}, fmt.Errorf("%w: refresh request failed", ErrOAuthExchangeFailed)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusTemporaryRedirect || resp.StatusCode == http.StatusPermanentRedirect {
+		loc := strings.TrimSpace(resp.Header.Get("Location"))
+		from, ferr := url.Parse(mat.TokenURL)
+		to, terr := url.Parse(loc)
+		allowedMigration := strings.EqualFold(from.Hostname(), "console.anthropic.com") && strings.EqualFold(to.Hostname(), "platform.claude.com")
+		if ferr != nil || terr != nil || from.Hostname() == "" || !allowedMigration || !isSafeOAuthURL(loc) {
+			return CredentialMaterial{}, fmt.Errorf("%w: unsafe refresh redirect", ErrOAuthExchangeFailed)
+		}
+		resp.Body.Close()
+		req2 := req.Clone(ctx)
+		req2.URL = to
+		req2.Host = to.Host
+		if req.GetBody != nil {
+			if body, berr := req.GetBody(); berr == nil {
+				req2.Body = body
+			}
+		}
+		resp, err = m.httpClient.Do(req2)
+		if err != nil {
+			return CredentialMaterial{}, fmt.Errorf("%w: refresh redirect failed", ErrOAuthExchangeFailed)
+		}
+		defer resp.Body.Close()
+	}
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		return CredentialMaterial{}, fmt.Errorf("%w: unexpected refresh redirect (status %d)", ErrOAuthExchangeFailed, resp.StatusCode)
 	}
@@ -2053,7 +2079,27 @@ func (m *OAuthManager) refreshToken(ctx context.Context, mat CredentialMaterial)
 
 	var tok oauthTokenResponse
 	if err := json.Unmarshal(body, &tok); err != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || tok.AccessToken == "" {
-		return CredentialMaterial{}, fmt.Errorf("%w: refresh status %d", ErrOAuthExchangeFailed, resp.StatusCode)
+		detail := strings.TrimSpace(tok.Error)
+		desc := strings.TrimSpace(tok.ErrorDesc)
+		if detail == "" || desc == "" {
+			var rawDetail struct {
+				Error       string `json:"error"`
+				Description string `json:"error_description"`
+			}
+			_ = json.Unmarshal(body, &rawDetail)
+			if detail == "" {
+				detail = strings.TrimSpace(rawDetail.Error)
+			}
+			if desc == "" {
+				desc = strings.TrimSpace(rawDetail.Description)
+			}
+		}
+		if detail != "" && desc != "" && !strings.Contains(detail, desc) {
+			detail += ": " + desc
+		} else if detail == "" {
+			detail = desc
+		}
+		return CredentialMaterial{}, fmt.Errorf("%w: refresh status %d (%s)", ErrOAuthExchangeFailed, resp.StatusCode, detail)
 	}
 
 	updated := mat
@@ -2095,4 +2141,12 @@ func (m *OAuthManager) evictExpiredLocked(now time.Time) {
 			delete(m.pending, k)
 		}
 	}
+}
+
+func isAnthropicOAuthTokenURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Path, "/v1/oauth/token") && (strings.EqualFold(u.Hostname(), "platform.claude.com") || strings.EqualFold(u.Hostname(), "console.anthropic.com"))
 }

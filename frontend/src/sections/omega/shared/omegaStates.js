@@ -9,6 +9,8 @@ export const OMEGA_STATE = Object.freeze({
   READY: "ready",
   /** The FutureAGI session is gone; the host's login flow takes over. */
   SIGNED_OUT: "signed-out",
+  /** Still signed in, but the last password or passkey check is too old for Omega (use shared/reauth). */
+  REAUTH: "reauth",
   /** Signed in, but this role/workspace may not use Omega (viewers, foreign scope, unmapped identity, operator route). */
   REFUSED: "refused",
   /** Omega is not reachable or not configured here (delegation off, gateway or EE down). */
@@ -33,6 +35,7 @@ export class OmegaError extends Error {
     message = null,
     retryAfter = null,
     detail = null,
+    signInExpired = false,
   }) {
     super(message || defaultMessage(state));
     this.name = "OmegaError";
@@ -47,6 +50,8 @@ export class OmegaError extends Error {
     this.title = title;
     /** Seconds the server asked the caller to wait before retrying, or null. */
     this.retryAfter = retryAfter;
+    /** True when a follow-up check found a sign-in proxy intercepting the site. */
+    this.signInExpired = Boolean(signInExpired);
   }
 }
 
@@ -54,6 +59,8 @@ export function defaultMessage(state) {
   switch (state) {
     case OMEGA_STATE.SIGNED_OUT:
       return "Your Future AGI session has ended. Sign in again to continue.";
+    case OMEGA_STATE.REAUTH:
+      return "Future AGI needs a recent check that it's you before it can go on.";
     case OMEGA_STATE.REFUSED:
       return "Your access in this workspace doesn't include this. Ask a workspace owner or admin if you need access.";
     case OMEGA_STATE.UNAVAILABLE:
@@ -73,6 +80,17 @@ export function defaultMessage(state) {
 export function isSignInUnconfirmed(error) {
   return error?.state === OMEGA_STATE.REFUSED && error?.status === 401;
 }
+
+/** Omega wants a recent check that it's this person, who is still signed in. */
+export const isReauthNeeded = (error) => error?.state === OMEGA_STATE.REAUTH;
+
+/**
+ * The error of a query that a panel shows in place of its data. Rows that are
+ * on screen stay there while Omega only waits for a confirmation: the page's
+ * strip (reauth/ReauthNotice.jsx) says so above them.
+ */
+export const errorToShow = (query) =>
+  query.data != null && isReauthNeeded(query.error) ? null : query.error;
 
 /** Map a gateway/EE HTTP status to a state. Mint failures are mapped in sessionAssertion.js. */
 export function stateForStatus(status) {

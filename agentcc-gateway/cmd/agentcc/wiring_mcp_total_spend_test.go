@@ -47,9 +47,10 @@ func (c *ownToolClient) CallTool(context.Context, string, json.RawMessage, mcp.C
 // calls use no credits. Without a quota URL no pause is read.
 func TestReachedSpendLimitStopsToolsOnOwnMCPServers(t *testing.T) {
 	t.Setenv("AGENTCC_MCP_STATE_KEYS", mcpTestStateKey)
+	month := time.Now().UTC().Format("2006-01") // a pause heard before holds in its own month
 	pauses := map[string]string{
-		"pause:org-limit:total_spend":     "2026-12",
-		"pause:org-credits:managed_spend": "2026-12",
+		"pause:org-limit:total_spend":     month,
+		"pause:org-credits:managed_spend": month,
 	}
 	address := startTestRedis(t, map[int]map[string]string{0: pauses, 4: pauses})
 	shared, err := redisstate.NewClient(redisstate.Config{Address: address, Password: quotaTestPassword, DB: 4})
@@ -112,6 +113,13 @@ func TestReachedSpendLimitStopsToolsOnOwnMCPServers(t *testing.T) {
 			}
 			if err := d.startServerWiring(); err != nil {
 				t.Fatal(err)
+			}
+			if tc.code != "" {
+				// A call waits only spendPauseWait for the answer, and the first question also
+				// opens the connection. Once the pause is heard, it holds for a slow answer too.
+				waitFor(t, "the pause to be heard", 5*spendPauseLimit, func() bool {
+					return srv.MCP().Deps().SpendPause(&mcp.CallContext{Principal: mcp.Principal{OrgID: tc.org}}) != nil
+				})
 			}
 
 			answer, err := srv.MCP().AdminTestTool(httptest.NewRequest(http.MethodPost, "/-/mcp/test", nil), tc.org, "", "shop__search", json.RawMessage(`{}`))
@@ -277,15 +285,22 @@ func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T)
 		t.Fatal(err)
 	}
 	var tools sync.WaitGroup
-	for i := range 40 * runtime.GOMAXPROCS(0) { // go-redis opens 10 connections for each CPU
+	defer tools.Wait()
+	call := func(i int) {
 		tools.Go(func() {
 			if refusal := deps.SpendPause(&mcp.CallContext{Principal: mcp.Principal{OrgID: fmt.Sprint("org-", i)}}); refusal != nil {
 				t.Errorf("a call to an own tool is refused: %+v", refusal)
 			}
 		})
 	}
-	defer tools.Wait()
-	time.Sleep(spendPauseWait) // the questions are under way, and go on
+	// One question can take the whole line. The other calls come while the first question
+	// is held, so that they need a second one.
+	call(0)
+	waitFor(t, "the first question", 5*time.Second, func() bool { return asked.Load() >= 1 })
+	for i := range 40*runtime.GOMAXPROCS(0) - 1 { // go-redis opens 10 connections for each CPU
+		call(i + 1)
+	}
+	waitFor(t, "the second question", 5*time.Second, func() bool { return asked.Load() >= spendPauseAsks })
 	for i := range 5 {
 		began := time.Now()
 		result := quota.ProcessRequest(t.Context(), &models.RequestContext{Metadata: map[string]string{tenant.MetadataKeyOrgID: "org-1"}})

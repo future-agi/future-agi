@@ -4,6 +4,7 @@ import structlog
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.node import Node
@@ -47,7 +48,7 @@ class CodeNodeTestRunView(PlatformFeatureLimited, APIView):
     Viewers cannot test-run; runs are rate limited and capped per organization.
     """
 
-    permission_classes = [IsAuthenticated, IsNotViewer]
+    permission_classes = [IsAuthenticated, IsNotViewer, RefusesSupportSession]
     platform_throttle = CodeTestRunThrottle
     viewer_denied_action = "test-run code"
     _gm = GeneralMethods()

@@ -82,7 +82,11 @@ from agentcc.auto_reload_terms import (
 from agentcc.contracts.gateway_admin import contract_default
 from agentcc.managed_credit_schema import NullableGatewayCreditInspector
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.permissions import IsAdminToken, IsOrgGatewayAdmin
+from agentcc.permissions import (
+    IsAdminToken,
+    IsOrgGatewayAdmin,
+    RefusesSupportWritesMixin,
+)
 from agentcc.serializers.managed_credits import (
     CREDIT_KINDS,
     CSV_DESCRIPTION,
@@ -125,6 +129,7 @@ from agentcc.services.auto_reload_consent import (
 from agentcc.services.gateway_admin import credits as gateway_credits
 from agentcc.services.gateway_client import GatewayClientError
 from agentcc.services.managed_credit_entries import credit_entries, credit_entries_page
+from tfc.ee_gating import wallet_after_current_month
 from tfc.logging.checkout_format import SESSION_ID as CHECKOUT_SESSION_ID
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -593,6 +598,13 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         or balance.credit_total_micros > 0
         or balance.balance_micros > 0
     )
+    freeze = ledger.freeze_reason(org)
+    available_micros = balance.balance_micros
+    exhausted = _balance_exhausted(org)
+    adjusted = wallet_after_current_month(org, available_micros, frozen=bool(freeze))
+    if adjusted is not None:
+        available_micros, month_exhausted = adjusted
+        exhausted = bool(exhausted or month_exhausted)
     return {
         # The gateway answered its credits route (even if its account is syncing):
         # some provider is managed: true. 404 managed_models_disabled, the
@@ -602,9 +614,9 @@ def credit_summary(ledger: ModuleType, org: Organization) -> dict:
         "wallet_enabled": wallet_enabled,
         "granted_usd": usd(balance.credit_total_micros),
         "settled_spend_usd": usd(balance.settled_spend_micros),
-        "available_usd": usd(balance.balance_micros),
-        "balance_exhausted": _balance_exhausted(org),
-        "freeze_reason": ledger.freeze_reason(org),
+        "available_usd": usd(available_micros),
+        "balance_exhausted": exhausted,
+        "freeze_reason": freeze,
         "gateway": gateway,
         "gateway_warning": warning,
         "pending_settlement_usd": pending,
@@ -649,6 +661,24 @@ def credit_statement(
         # spend is negative: the largest first
         .order_by("billed", "model", "usage_estimated")
     )
+    usage_debit_agg = during.filter(kind=ledger.Kind.USAGE_DEBIT).aggregate(
+        count=Count("id"),
+        total=Sum("amount_micros"),
+    )
+    usage_debit_micros = usage_debit_agg["total"] or 0
+    usage_debit_count = usage_debit_agg["count"] or 0
+    accounted = (
+        sum(credits.values())
+        + sum(line["billed"] for line in spend)
+        + usage_debit_micros
+    )
+    other_micros = change - accounted
+    usage = (
+        during.filter(kind=ledger.Kind.USAGE_DEBIT)
+        .values_list("dimension")
+        .annotate(total=Sum("amount_micros"))
+        .order_by("total", "dimension")
+    )
     return {
         "month": f"{year:04d}-{month:02d}",
         "currency": CURRENCY,
@@ -663,11 +693,17 @@ def credit_statement(
             }
             for line in spend
         ],
+        "platform_usage_usd": usd(-usage_debit_micros),
+        "platform_usage_count": usage_debit_count,
+        "other_adjustments_usd": usd(other_micros),
+        "usage_by_dimension": [(dimension, usd(total)) for dimension, total in usage],
         "closing_balance": usd(opening + change),
     }
 
 
 def statement_csv_rows(statement: dict) -> list[list]:
+    """Spend and platform usage have a minus, so all lines before the closing
+    balance add up to it."""
     rows = [["opening_balance", "", "", statement["opening_balance"], ""]]
     for kind, amount in statement["credits_by_kind"].items():
         rows.append(["credit", kind, "", amount, ""])
@@ -677,10 +713,26 @@ def statement_csv_rows(statement: dict) -> list[list]:
                 "spend",
                 line["model"],
                 line["count"],
-                line["spend_usd"],
+                -line["spend_usd"],
                 "true" if line["estimated"] else "false",
             ]
         )
+    platform_usage = statement.get("platform_usage_usd")
+    if platform_usage and Decimal(str(platform_usage)) != Decimal("0"):
+        rows.append(
+            [
+                "platform_usage",
+                "platform_usage",
+                statement.get("platform_usage_count") or "",
+                platform_usage,
+                "",
+            ]
+        )
+    other_adj = statement.get("other_adjustments_usd")
+    if other_adj and Decimal(str(other_adj)) != Decimal("0"):
+        rows.append(["other_adjustments", "", "", other_adj, ""])
+    for dimension, amount in statement.get("usage_by_dimension", []):
+        rows.append(["usage_debit", dimension, "", amount, ""])
     rows.append(["closing_balance", "", "", statement["closing_balance"], ""])
     return [[csv_cell(cell) for cell in row] for row in rows]
 
@@ -705,7 +757,13 @@ def _allowed_checkout_redirect_hosts(request) -> set[str]:
             hosts.add(req_host)
     except Exception:  # noqa: BLE001, S110 - boundary exception handling
         pass
-    for attr in ("FRONTEND_URL", "BASE_URL", "APP_URL", "SITE_URL"):
+    for attr in (
+        "FRONTEND_URL",
+        "FRONTEND_BASE_URL",
+        "BASE_URL",
+        "APP_URL",
+        "SITE_URL",
+    ):
         val = getattr(django_settings, attr, None)
         if isinstance(val, str) and val.strip():
             parsed = urlparse(val.strip())
@@ -1081,7 +1139,7 @@ def _dependency_errors(operation):
     return wrapped
 
 
-class _ManagedCreditsView(APIView):
+class _ManagedCreditsView(RefusesSupportWritesMixin, APIView):
     # Balances and entries are an org Owner's or Admin's (billing-ledger-read-v1).
     permission_classes = [IsAuthenticated, IsOrgGatewayAdmin]
     _gm = GeneralMethods()
@@ -1451,22 +1509,37 @@ class ManagedCreditGrantView(_StaffView):
 
         Returns 201 when written, or 200 when the idempotency key repeats an
         earlier grant of the same amount. Debt is repaid first, then any
-        remainder becomes promotional credit; debt_repaid_usd reports the
-        repayment recorded on this entry (also on an idempotent replay).
+        remainder fills the requested bucket (promo, commit, or topup);
+        debt_repaid_usd reports the repayment recorded on this entry (also on
+        an idempotent replay).
         """
         data = request.validated_data
         org = self._target(data.get("org_id"))
         ledger = _ledger()
         amount = micros(data["amount_usd"])
+        bucket_name = data.get("bucket", "promo")
+        expires_at = data.get("expires_at")
         try:
-            entry, created = ledger.grant(
-                org,
-                amount,
-                idempotency_key=data["idempotency_key"],
-                actor=self._actor(),
-                note=data["note"],
-                staff_authorized=True,
-            )
+            if bucket_name == "topup":
+                entry, created = ledger.adjust(
+                    org,
+                    amount,
+                    idempotency_key=data["idempotency_key"],
+                    reason=data["note"],
+                    actor=self._actor(),
+                    bucket=ledger.Bucket.PURCHASED,
+                )
+            else:
+                entry, created = ledger.grant(
+                    org,
+                    amount,
+                    idempotency_key=data["idempotency_key"],
+                    actor=self._actor(),
+                    note=data["note"],
+                    bucket=ledger.Bucket(bucket_name),
+                    expires_at=expires_at,
+                    staff_authorized=True,
+                )
         except ledger.ManagedCreditError as exc:
             raise _ledger_refusal(ledger, exc) from None
         _replay_must_match(entry, created, amount)  # type: ignore[arg-type]

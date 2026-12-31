@@ -32,5 +32,5 @@ export function resultsSelectionView(view, ids) {
 export function datasetSelectionFilter(ids) {
   const rows = uniqueIds(ids);
   const label = selectedRowsText(rows.length);
-  return { filters: [rowIdsFilter(rows, { label })], search: "", label };
+  return { filters: [rowIdsFilter(rows)], search: "", label };
 }

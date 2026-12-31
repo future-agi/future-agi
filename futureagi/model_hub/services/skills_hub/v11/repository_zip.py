@@ -27,6 +27,7 @@ from model_hub.services.skills_hub.packages import (
     decode_text_file,
     file_sha256,
     is_ignored_path,
+    is_nested_skill_md,
     manifest_digest,
 )
 from model_hub.services.skills_hub.types import FileInput
@@ -223,7 +224,10 @@ def _license(notices: list[dict], checks: dict) -> dict:
 
 
 def parse_repository_zip(raw: bytes, *, path: str) -> dict:
-    """Return discovery or one complete bundle; a bad selected member blocks it."""
+    """Return discovery or one bundle; a bad selected member blocks it.
+
+    A nested SKILL.md is left out of the bundle and noted in its checks.
+    """
     if not validate_repository_path(path):
         raise SkillsHubError(
             "github_source_invalid",
@@ -259,6 +263,11 @@ def parse_repository_zip(raw: bytes, *, path: str) -> dict:
                 for name, entry in members.items()
                 if name.startswith(prefix) and not is_ignored_path(name)
             }
+            nested = sorted(
+                name for name in selected if is_nested_skill_md(name[len(prefix) :])
+            )
+            for name in nested:
+                del selected[name]
             if len(selected) > limits.MAX_FILES:
                 raise _invalid("too_many_files")
             budget = [0]
@@ -312,6 +321,16 @@ def parse_repository_zip(raw: bytes, *, path: str) -> dict:
                     status=422,
                     detail=checks,
                 )
+            for name in nested:
+                checks["items"].append(
+                    {
+                        "code": "ignored_nested",
+                        "severity": "info",
+                        "path": name[len(prefix) :],
+                        "message": "Not imported: a skill keeps one SKILL.md, at its root.",
+                    }
+                )
+            checks["summary"]["infos"] += len(nested)
             root_text = next(
                 file["content"] for file in files if file["path"] == "SKILL.md"
             )

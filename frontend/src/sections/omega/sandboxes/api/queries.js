@@ -91,6 +91,7 @@ export function isTransient(error) {
  * did not answer properly: it may answer next time, and a read changes nothing.
  */
 const retry = (count, error) =>
+  !error?.signInExpired &&
   !isRouteRefusedByGateway(error) &&
   (isTransient(error) || isSandboxMachineDown(error)) &&
   count < (error.status === 401 ? 1 : 2);

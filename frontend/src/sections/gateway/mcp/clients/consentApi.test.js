@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { returnToClient } from "./consentApi";
+import { consentError, returnToClient } from "./consentApi";
 vi.mock("src/utils/axios", () => ({ default: {} }));
 const assign = vi.fn();
 beforeEach(() => {
@@ -47,4 +47,27 @@ it.each([
 ])("refuses a nonmatching or unsafe callback (%s)", (target, registered) => {
   expect(() => returnToClient(target, registered)).toThrow();
   expect(assign).not.toHaveBeenCalled();
+});
+// What src/utils/axios rejects with when the server sent no error body.
+it("keeps the page's own words when the server gave no reason", () => {
+  expect(
+    consentError(
+      {
+        message: "Network Error",
+        statusCode: undefined,
+        transportCode: "ERR_NETWORK",
+      },
+      "Could not load.",
+    ),
+  ).toBe("Could not load.");
+  expect(
+    consentError(
+      {
+        message: "Request failed with status code 404",
+        statusCode: 404,
+        transportCode: "ERR_BAD_REQUEST",
+      },
+      "Could not load.",
+    ),
+  ).toMatch(/expired or was already used/);
 });

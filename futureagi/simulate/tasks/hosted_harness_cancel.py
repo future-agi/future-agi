@@ -184,7 +184,7 @@ def retry_hosted_harness_phone_hangup(job_id: str) -> dict:
     )
     from simulate.services.phone_telephony import cleanup_hosted_phone_rooms
 
-    job = HostedHarnessJob.no_workspace_objects.get(id=job_id)
+    job = HostedHarnessJob._base_manager.get(id=job_id)
     if job.cancel_confirmed_by in (
         Confirmation.SANDBOX_ABSENT,
         Confirmation.PROVIDER_CALL_ENDED,

@@ -13,8 +13,9 @@ Endpoints covered:
 - DELETE custom_models/delete/           - Delete models
 """
 
+import socket
 import uuid
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import requests
@@ -34,7 +35,12 @@ from agentic_eval.core_evals.run_prompt.available_models import (
 from model_hub.models.ai_model import AIModel
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.metric import Metric
-from model_hub.utils.custom_model_credentials import API_KEY_REQUIRED
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_IS_JSON_TEXT,
+    API_KEY_REQUIRED,
+    CREDENTIALS_NOT_AN_OBJECT,
+    OPENAI_BASE_URL_MISSPELLED,
+)
 from model_hub.views import custom_model as custom_model_views
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import (
@@ -175,6 +181,8 @@ class CustomModelsAPITestCase(APITestCase):
         workspace=None,
         deleted=False,
         key_config=None,
+        match_pattern="",
+        match_priority=0,
     ):
         """Helper method to create a custom model."""
         org = organization or self.organization
@@ -191,6 +199,8 @@ class CustomModelsAPITestCase(APITestCase):
             user=user or self.user,
             key_config=key_config or {"key": "test-api-key"},
             deleted=deleted,
+            match_pattern=match_pattern,
+            match_priority=match_priority,
         )
 
     def create_metric_for_custom_model(self, custom_model, metric_name="test-metric"):
@@ -301,6 +311,84 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         # model2 created last, should be first
         self.assertEqual(response.data["results"][0]["id"], str(model2.id))
         self.assertEqual(response.data["results"][1]["id"], str(model1.id))
+
+    def test_list_custom_models_page_shape(self, mock_volume):
+        """AI Providers reads `limit` rows a page until `next` is empty.
+
+        frontend/src/api/model/__tests__/customModelPages.js copies this shape.
+        """
+        for number in range(11):
+            self.create_custom_model(user_model_id=f"model-{number}")
+
+        default = self.client.get(f"{BASE_URL}/custom-models/").data
+        self.assertEqual(len(default["results"]), 10)
+
+        first = self.client.get(f"{BASE_URL}/custom-models/?page=1&limit=6").data
+        second = self.client.get(f"{BASE_URL}/custom-models/?page=2&limit=6").data
+
+        self.assertEqual(
+            {key: value for key, value in first.items() if key != "results"},
+            {
+                "count": 11,
+                "next": "http://testserver/model-hub/custom-models/?limit=6&page=2",
+                "previous": None,
+                "total_pages": 2,
+                "current_page": 1,
+            },
+        )
+        self.assertIsNone(second["next"])
+        self.assertEqual(
+            [row["user_model_id"] for row in first["results"] + second["results"]],
+            [f"model-{number}" for number in range(10, -1, -1)],
+        )
+        self.assertEqual(
+            set(first["results"][0]),
+            {
+                "id",
+                "created_at",
+                "user_model_id",
+                "match_pattern",
+                "match_priority",
+                "deleted",
+                "provider",
+                "input_token_cost",
+                "output_token_cost",
+                "config_json",
+                "user",
+                "updated_at",
+                "read_only",
+                "volume",
+                "total_count",
+            },
+        )
+
+    @patch("model_hub.views.custom_model.validate_model_working", return_value=True)
+    def test_model_without_a_configuration_gets_one_from_the_card(
+        self, mock_validate, mock_volume
+    ):
+        """An older row with no stored configuration: the card's Add sends the
+        same edit as its Edit."""
+        model = self.create_custom_model(user_model_id="older-model")
+        CustomAIModel.objects.filter(pk=model.pk).update(key_config=None)
+        row = self.client.get(f"{BASE_URL}/custom-models/").data["results"][0]
+        self.assertIsNone(row["config_json"])
+        self.assertFalse(row["read_only"])
+
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {
+                "id": row["id"],
+                "model_name": row["user_model_id"],
+                "input_token_cost": row["input_token_cost"],
+                "output_token_cost": row["output_token_cost"],
+                "config_json": {"key": "new-api-key"},
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self.client.get(f"{BASE_URL}/custom-models/").data["results"][0]
+        self.assertEqual(set(row["config_json"]), {"key"})
 
     def test_list_custom_models_sort_order_asc(self, mock_volume):
         """Test sorting by user_model_id ascending."""
@@ -890,6 +978,122 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_refuses_json_text_as_the_api_key(self, mock_validate):
+        """Mistyped JSON sent as the key is refused before any provider call.
+
+        Its api_base is only text inside the key, so the check would send a
+        private server's key to the provider's own address. The first is what
+        the page sent for pasted credentials with a comma too many.
+        """
+        for key in (
+            '{"key":"synthetic","api_base":"http://private-host/v1",}',
+            ' {"key":"synthetic","api_base":"http://private-host/v1"}',
+            '["synthetic"]',
+        ):
+            with self.subTest(key=key):
+                response = self.client.post(
+                    f"{BASE_URL}/custom_models/create/",
+                    {
+                        "model_provider": "openai",
+                        "model_name": "mistyped-model",
+                        "input_token_cost": 0,
+                        "output_token_cost": 0,
+                        "config_json": {"key": key},
+                    },
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["message"], API_KEY_IS_JSON_TEXT)
+        mock_validate.assert_not_called()
+        self.assertFalse(
+            CustomAIModel.objects.filter(user_model_id="mistyped-model").exists()
+        )
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_create_says_when_the_credentials_are_no_json_object(self, mock_validate):
+        """The page sent unreadable AWS and Azure credentials as one text."""
+        text = (
+            '{"aws_access_key_id":"a","aws_secret_access_key":"b",'
+            '"aws_region_name":"us-east-1",}'
+        )
+        for provider in ("bedrock", "sagemaker", "azure", "openai", "custom"):
+            with self.subTest(provider=provider):
+                response = self.client.post(
+                    f"{BASE_URL}/custom_models/create/",
+                    {
+                        "model_provider": provider,
+                        "model_name": "anthropic.synthetic-model",
+                        "input_token_cost": 0,
+                        "output_token_cost": 0,
+                        "config_json": text,
+                    },
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["message"], CREDENTIALS_NOT_AN_OBJECT)
+        mock_validate.assert_not_called()
+
+    def _create_own_endpoint(self, address):
+        """Create through the real check, with ``address`` as the host's IP.
+
+        The payload is the one the Configure Custom Model form sends. Returns
+        the response and the mocked connection pool."""
+        answer = MagicMock(status=200, headers={})
+        answer.read1.side_effect = [
+            b'{"choices":[{"message":{"role":"assistant","content":"Sunny."}}]}',
+            b"",
+        ]
+        with (
+            patch(
+                "tfc.utils.ssrf_guard.socket.getaddrinfo",
+                return_value=[
+                    (socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))
+                ],
+            ),
+            patch("model_hub.services.custom_endpoint._open_pinned_pool") as open_pool,
+        ):
+            open_pool.return_value.request.return_value = answer
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/create/",
+                {
+                    "model_provider": "custom",
+                    "model_name": "own-endpoint-model",
+                    "input_token_cost": 1,
+                    "output_token_cost": 2,
+                    "config_json": {
+                        "headers": {},
+                        "api_base": "http://llm.example/v1/chat/completions",
+                        "custom_provider": True,
+                    },
+                },
+                format="json",
+            )
+        return response, open_pool
+
+    def test_create_own_endpoint_on_a_public_address(self):
+        response, open_pool = self._create_own_endpoint("93.184.216.34")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(
+            open_pool.return_value.request.call_args.args,
+            ("POST", "/v1/chat/completions"),
+        )
+        self.assertTrue(
+            CustomAIModel.objects.filter(user_model_id="own-endpoint-model").exists()
+        )
+
+    def test_create_own_endpoint_on_a_private_address_says_why_not(self):
+        response, open_pool = self._create_own_endpoint("10.20.30.40")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("must be a public address", response.data["message"])
+        self.assertNotIn("llm.example", response.data["message"])
+        self.assertNotIn("10.20.30.40", response.data["message"])
+        open_pool.assert_not_called()
 
     @patch("model_hub.utils.utils.post_custom_endpoint")
     def test_create_custom_provider_base_url_404_asks_for_full_endpoint(
@@ -1554,6 +1758,74 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
         self.assertEqual(model.input_token_cost, 0.02)
 
     @patch("model_hub.views.custom_model.validate_model_working")
+    def test_patch_edit_refuses_json_text_as_the_api_key(self, mock_validate):
+        """A mistyped JSON is not saved over the working key."""
+        model = self.create_custom_model(user_model_id="keeps-its-key")
+        original_key_config = model.key_config.copy()
+        text = '{"key":"synthetic","api_base":"http://private-host/v1",}'
+
+        for change in ({"key": text}, {"config_json": {"key": text}}):
+            with self.subTest(change=change):
+                response = self.client.patch(
+                    f"{BASE_URL}/custom_models/edit/",
+                    {"id": str(model.id), **change},
+                    format="json",
+                )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertEqual(response.data["message"], API_KEY_IS_JSON_TEXT)
+        mock_validate.assert_not_called()
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.key_config, original_key_config)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
+    def test_an_openai_address_named_apibase_is_refused(self, mock_validate):
+        """An OpenAI call reads ``api_base``; ``apiBase`` would be dropped and
+        the private server's key sent to OpenAI's own address. The answer is the
+        same whether or not the deployment allows private addresses."""
+        model = self.create_custom_model(user_model_id="keeps-its-address")
+        original_key_config = model.key_config.copy()
+        config = {"key": "synthetic", "apiBase": "http://private-host/v1"}
+
+        for private_allowed in (True, False):
+            with (
+                self.subTest(private_allowed=private_allowed),
+                patch(
+                    "model_hub.utils.custom_model_credentials"
+                    ".private_model_endpoints_allowed",
+                    return_value=private_allowed,
+                ),
+            ):
+                created = self.client.post(
+                    f"{BASE_URL}/custom_models/create/",
+                    {
+                        "model_provider": "openai",
+                        "model_name": "misspelled-address",
+                        "input_token_cost": 0,
+                        "output_token_cost": 0,
+                        "config_json": config,
+                    },
+                    format="json",
+                )
+                edited = self.client.patch(
+                    f"{BASE_URL}/custom_models/edit/",
+                    {"id": str(model.id), "config_json": config},
+                    format="json",
+                )
+
+                for response in (created, edited):
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                    self.assertEqual(
+                        response.data["message"], OPENAI_BASE_URL_MISSPELLED
+                    )
+        mock_validate.assert_not_called()
+        self.assertFalse(
+            CustomAIModel.objects.filter(user_model_id="misspelled-address").exists()
+        )
+        saved_model = CustomAIModel.objects.get(id=model.id)
+        self.assertEqual(saved_model.key_config, original_key_config)
+
+    @patch("model_hub.views.custom_model.validate_model_working")
     def test_patch_edit_model_partial_cost_update_preserves_existing_fields(
         self, mock_validate
     ):
@@ -1878,6 +2150,315 @@ class TestDeleteCustomModelView(CustomModelsAPITestCase):
         self.assertEqual(response.data["count"], 0)
 
 
+# The bodies the Add Model form of Settings > AI Providers sends, as captured by
+# frontend/src/pages/dashboard/settings/__tests__/AddCustomModal.patterns.test.jsx,
+# and the configuration a person then pastes into the model's card to change it.
+_AWS_CONFIG = {
+    "aws_access_key_id": "synthetic-access-key-id",
+    "aws_secret_access_key": "synthetic-secret-access-key",
+    "aws_region_name": "us-east-1",
+}
+SETTINGS_PAGE_MODELS = {
+    "openai": (
+        "openai",
+        "gpt-4o",
+        {"key": "synthetic-openai-key", "api_base": ""},
+        {"key": "synthetic-new-openai-key"},
+    ),
+    "openai_compatible": (
+        "openai",
+        "local-llama",
+        {
+            "key": "synthetic-openai-key",
+            "api_base": "https://llm.example.test/v1",
+        },
+        {
+            "key": "synthetic-new-openai-key",
+            "api_base": "https://llm.example.test/v1",
+        },
+    ),
+    "bedrock": (
+        "bedrock",
+        "anthropic.claude-3-5-sonnet-20240620-v1:0",
+        _AWS_CONFIG,
+        {**_AWS_CONFIG, "aws_region_name": "eu-west-1"},
+    ),
+    "sagemaker": (
+        "sagemaker",
+        "my-endpoint",
+        _AWS_CONFIG,
+        {**_AWS_CONFIG, "aws_region_name": "eu-west-1"},
+    ),
+    "vertex_ai": (
+        "vertex_ai",
+        "gemini-2.0-flash",
+        {**VERTEX_SERVICE_ACCOUNT, "location": "us-central1"},
+        {**VERTEX_SERVICE_ACCOUNT, "location": "europe-west4"},
+    ),
+    "azure_foundry": (
+        "azure",
+        "my-deployment",
+        {
+            "api_base": "https://my-resource.services.ai.azure.com",
+            "api_key": "synthetic-azure-key",
+            "azure_endpoint_type": "foundry",
+        },
+        {
+            "api_base": "https://my-resource.services.ai.azure.com",
+            "api_key": "synthetic-new-azure-key",
+            "azure_endpoint_type": "foundry",
+        },
+    ),
+    "azure_legacy": (
+        "azure",
+        "my-deployment",
+        {
+            "api_base": "https://my-resource.openai.azure.com",
+            "api_version": "2024-06-01",
+            "api_key": "synthetic-azure-key",
+            "azure_endpoint_type": "legacy",
+        },
+        {
+            "api_base": "https://my-resource.openai.azure.com",
+            "api_version": "2024-10-21",
+            "api_key": "synthetic-azure-key",
+            "azure_endpoint_type": "legacy",
+        },
+    ),
+    "custom": (
+        "custom",
+        "my-custom-model",
+        {
+            "headers": {"x_api_key": "synthetic-header-key"},
+            "api_base": "https://my-host.example.test/v1/chat/completions",
+            "custom_provider": True,
+        },
+        {
+            "headers": {"x_api_key": "synthetic-new-header-key"},
+            "api_base": "https://my-host.example.test/v1/chat/completions",
+            "custom_provider": True,
+        },
+    ),
+}
+
+
+@patch("model_hub.views.custom_model.validate_model_working", return_value="ok")
+class TestSettingsPageCustomModelFlow(CustomModelsAPITestCase):
+    """What Settings > AI Providers does with a custom model, from its own
+    requests: create, list, change prices, change the configuration, delete."""
+
+    def _only_row(self):
+        response = self.client.get(f"{BASE_URL}/custom-models/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)
+        return response.data["results"][0]
+
+    def _follow(self, kind):
+        provider, name, config, new_config = SETTINGS_PAGE_MODELS[kind]
+        create = {
+            "model_name": name,
+            "model_provider": provider,
+            "input_token_cost": 0,
+            "output_token_cost": 1.5,
+            "config_json": config,
+        }
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", create, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        row = self._only_row()
+        self.assertTrue(row["user_model_id"].endswith(name))
+        self.assertEqual(row["provider"], provider)
+        self.assertEqual((row["input_token_cost"], row["output_token_cost"]), (0, 1.5))
+        self.assertFalse(row["read_only"])
+        self.assertNotIn("synthetic", str(row["config_json"].values()))
+        # Created without a pattern: the model prices its own name only.
+        self.assertEqual((row["match_pattern"], row["match_priority"]), ("", 0))
+
+        # Edit prices > Save prices.
+        prices = {"id": row["id"], "input_token_cost": 2, "output_token_cost": 5}
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/", prices, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        row = self._only_row()
+        self.assertEqual((row["input_token_cost"], row["output_token_cost"]), (2, 5))
+        response = self.client.get(f"{BASE_URL}/custom_models/{row['id']}/prices/")
+        self.assertEqual(
+            [
+                (price["input_token_cost"], price["output_token_cost"])
+                for price in response.data["result"]
+            ],
+            [(0, 1.5), (2, 5)],
+        )
+
+        # The pencil on the card's configuration > Save.
+        change = {
+            "model_name": row["user_model_id"],
+            "input_token_cost": row["input_token_cost"],
+            "output_token_cost": row["output_token_cost"],
+            "id": row["id"],
+            "config_json": new_config,
+        }
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/", change, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        saved = CustomAIModel.no_workspace_objects.get(id=row["id"])
+        self.assertEqual(saved.actual_json, new_config)
+        self.assertEqual(saved.user_model_id, row["user_model_id"])
+        self.assertEqual((saved.input_token_cost, saved.output_token_cost), (2, 5))
+        self.assertEqual(saved.price_history.count(), 2)
+
+        # The bin > Delete, after which the name is free again.
+        response = self.client.delete(
+            f"{BASE_URL}/custom_models/delete/", {"ids": [row["id"]]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        response = self.client.get(f"{BASE_URL}/custom-models/")
+        self.assertEqual(response.data["count"], 0)
+        response = self.client.post(
+            f"{BASE_URL}/custom_models/create/", create, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+    def test_openai(self, _mock_validate):
+        self._follow("openai")
+
+    def test_openai_compatible_server(self, _mock_validate):
+        self._follow("openai_compatible")
+
+    def test_bedrock(self, _mock_validate):
+        self._follow("bedrock")
+
+    def test_sagemaker(self, _mock_validate):
+        self._follow("sagemaker")
+
+    def test_vertex_ai(self, _mock_validate):
+        self._follow("vertex_ai")
+
+    def test_azure_foundry(self, _mock_validate):
+        self._follow("azure_foundry")
+
+    def test_azure_legacy(self, _mock_validate):
+        self._follow("azure_legacy")
+
+    def test_configure_custom_model(self, _mock_validate):
+        self._follow("custom")
+
+    def test_model_saved_without_a_workspace_is_listed_read_only(self, _mock_validate):
+        """The card of such an old row offers no change: every one is refused."""
+        model = self.create_custom_model(user_model_id="old-org-model")
+        CustomAIModel.no_workspace_objects.filter(id=model.id).update(workspace=None)
+
+        row = self._only_row()
+        self.assertTrue(row["read_only"])
+        self.assertIsNone(row["config_json"])
+        response = self.client.patch(
+            f"{BASE_URL}/custom_models/edit/",
+            {"id": row["id"], "input_token_cost": 2},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        response = self.client.delete(
+            f"{BASE_URL}/custom_models/delete/", {"ids": [row["id"]]}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+@patch("model_hub.views.custom_model.validate_model_working", return_value=True)
+class TestCustomModelMatchPattern(CustomModelsAPITestCase):
+    """The create and edit forms send match_pattern and match_priority."""
+
+    def create(self, **extra):
+        return self.client.post(
+            f"{BASE_URL}/custom_models/create/",
+            {
+                "model_provider": "openai",
+                "model_name": extra.pop("model_name", "acme-model-1"),
+                "input_token_cost": 1,
+                "output_token_cost": 2,
+                "config_json": {"key": "sk-test"},
+                **extra,
+            },
+            format="json",
+        )
+
+    def test_create_accepts_and_saves_the_pattern(self, _validate):
+        response = self.create(match_pattern="", match_priority=0)
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        response = self.create(
+            model_name="acme-model-2", match_pattern="acme-*", match_priority=7
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model = CustomAIModel.objects.get(id=response.data["result"]["data"]["id"])
+        self.assertEqual((model.match_pattern, model.match_priority), ("acme-*", 7))
+
+    def test_edit_saves_the_pattern_and_a_price_edit_keeps_it(self, _validate):
+        model = self.create_custom_model(user_model_id="acme-model-1")
+        url = f"{BASE_URL}/custom_models/edit/"
+
+        response = self.client.patch(
+            url,
+            {
+                "id": str(model.id),
+                "input_token_cost": 3,
+                "match_pattern": "acme-*",
+                "match_priority": 3,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model.refresh_from_db()
+        self.assertEqual((model.match_pattern, model.match_priority), ("acme-*", 3))
+
+        response = self.client.patch(
+            url, {"id": str(model.id), "input_token_cost": 4}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model.refresh_from_db()
+        self.assertEqual((model.match_pattern, model.match_priority), ("acme-*", 3))
+
+    def test_invalid_patterns_are_refused(self, _validate):
+        for index, pattern in enumerate(["a b", "a?", "[x]", "*", "*-mini"]):
+            response = self.create(
+                model_name=f"bad-pattern-{index}", match_pattern=pattern
+            )
+            self.assertEqual(response.status_code, 400, pattern)
+            self.assertIn(
+                "Start with a literal prefix",
+                str(response.data["details"]["match_pattern"]),
+                pattern,
+            )
+        self.assertEqual(self.create(match_pattern="acme-*").status_code, 200)
+
+    def test_too_long_pattern_gives_one_error(self, _validate):
+        response = self.create(match_pattern="a" * 201)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(response.data["details"]["match_pattern"]), 1)
+
+    def test_read_endpoints_return_the_pattern(self, _validate):
+        model = self.create_custom_model(
+            user_model_id="acme-model-1", match_pattern="acme-*", match_priority=5
+        )
+
+        listed = self.client.get(f"{BASE_URL}/custom-models/").data["results"][0]
+        edit = self.client.get(f"{BASE_URL}/custom_models/edit/?id={model.id}")
+
+        self.assertEqual(
+            (listed["match_pattern"], listed["match_priority"]), ("acme-*", 5)
+        )
+        self.assertEqual(
+            (
+                edit.data["result"]["match_pattern"],
+                edit.data["result"]["match_priority"],
+            ),
+            ("acme-*", 5),
+        )
+
+
 class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
     """Pricing cached at span ingest must follow model writes (issue #2635)."""
 
@@ -2106,6 +2687,77 @@ class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
         self.assertEqual(self.cost("pricing-cache-model"), 0.75)
+
+    def test_pattern_row_create_and_delete_clear_cached_names(self):
+        self.assertEqual(self.cost("acme-model-2"), 0)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            model = self.create_custom_model(
+                user_model_id="acme-model-1",
+                input_token_cost=0.5,
+                match_pattern="acme-*",
+            )
+        self.assertEqual(self.cost("acme-model-2"), 0.5)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                f"{BASE_URL}/custom_models/delete/",
+                {"ids": [str(model.id)]},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.cost("acme-model-2"), 0)
+
+    def test_adding_price_to_a_pattern_row_clears_cached_names(self):
+        model = self.create_custom_model(
+            user_model_id="acme-model-1", input_token_cost=0.5, match_pattern="acme-*"
+        )
+        self.assertEqual(self.cost("acme-model-2"), 0.5)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"{BASE_URL}/custom_models/{model.id}/prices/",
+                {
+                    "effective_from": timezone.now().isoformat(),
+                    "input_token_cost": 0.75,
+                    "output_token_cost": 0.1,
+                },
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+
+        self.assertEqual(self.cost("acme-model-2"), 0.75)
+
+    def edit_pattern_after_warming(self, new_pattern):
+        model = self.create_custom_model(
+            user_model_id="acme-model-1", input_token_cost=0.5, match_pattern="acme-*"
+        )
+        self.assertEqual(self.cost("acme-model-2"), 0.5)
+
+        with (
+            patch("model_hub.views.custom_model.validate_model_working"),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.client.patch(
+                f"{BASE_URL}/custom_models/edit/",
+                {"id": str(model.id), "match_pattern": new_pattern},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        model.refresh_from_db()
+        self.assertEqual(model.match_pattern, new_pattern)
+
+    def test_removing_a_pattern_clears_cached_names_it_covered(self):
+        self.edit_pattern_after_warming("")
+
+        self.assertEqual(self.cost("acme-model-2"), 0)
+        self.assertEqual(self.cost("acme-model-1"), 0.5)
+
+    def test_narrowing_a_pattern_clears_cached_names_it_no_longer_covers(self):
+        self.edit_pattern_after_warming("acme-model-1-*")
+
+        self.assertEqual(self.cost("acme-model-2"), 0)
+        self.assertEqual(self.cost("acme-model-1-mini"), 0.5)
 
 
 # =============================================================================

@@ -33,6 +33,8 @@ import {
   useAccountPoolAnalytics,
 } from "./hooks/useAccountPoolAnalytics";
 import { extractPoolError, useAccountPools } from "./hooks/useAccountPools";
+import { useRefreshAccountLimits } from "./hooks/useRefreshAccountLimits";
+import LiveQuotaSummaryPanel from "./LiveQuotaSummaryPanel";
 
 const NUM_SX = { fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" };
 
@@ -157,10 +159,10 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
             rows.map((row, idx) => {
               const rowId =
                 kind === "user"
-                  ? row.user_id || row.id || String(idx)
+                  ? row.user_id || String(idx)
                   : kind === "api_key"
-                    ? row.api_key_id || row.id || String(idx)
-                    : row.account_pool_id || row.id || String(idx);
+                    ? row.api_key_id || String(idx)
+                    : row.account_pool_id || String(idx);
               const primaryLabel =
                 kind === "user"
                   ? row.name ||
@@ -205,15 +207,14 @@ function AttributionTable({ rows, kind, selectedAccountId, allAccountIdsCsv }) {
               const logsHref = buildGatewayLogsHref({
                 accountPoolId:
                   kind === "account"
-                    ? row.account_pool_id || row.id
+                    ? row.account_pool_id
                     : aggregateAccountFilter(
                         row,
                         selectedAccountId,
                         allAccountIdsCsv,
                       ),
-                userId: kind === "user" ? row.user_id || row.id : undefined,
-                apiKeyId:
-                  kind === "api_key" ? row.api_key_id || row.id : undefined,
+                userId: kind === "user" ? row.user_id : undefined,
+                apiKeyId: kind === "api_key" ? row.api_key_id : undefined,
               });
 
               return (
@@ -296,10 +297,12 @@ AttributionTable.propTypes = {
   allAccountIdsCsv: PropTypes.string,
 };
 
+// A recent log names its user and key only by id; their names are in the
+// by_user and by_api_key rows of the same answer.
 function RecentLogsTable({ logs, users, apiKeys, selectedAccountId }) {
-  // A call names its user and key by id; the tables beside it know the names.
   const userNames = new Map(users.map((row) => [row.user_id, row.name]));
   const keyNames = new Map(apiKeys.map((row) => [row.api_key_id, row.name]));
+
   return (
     <TableContainer sx={{ overflowX: "auto" }}>
       <Table size="small" data-testid="account-analytics-table-recent">
@@ -331,11 +334,9 @@ function RecentLogsTable({ logs, users, apiKeys, selectedAccountId }) {
             </TableRow>
           ) : (
             logs.map((entry, idx) => {
-              const id = entry.id || entry.request_id || String(idx);
-              const isError =
-                Boolean(entry.is_error) ||
-                (Number(entry.status_code) >= 400 &&
-                  Number(entry.status_code) < 600);
+              const id = entry.id || String(idx);
+              // 0 when the log has no status: neither a success nor an error.
+              const statusCode = Number(entry.status_code) || 0;
               const logsHref = buildGatewayLogsHref({
                 accountPoolId: entry.account_pool_id || selectedAccountId,
                 logId: entry.id || undefined,
@@ -389,14 +390,14 @@ function RecentLogsTable({ logs, users, apiKeys, selectedAccountId }) {
                   </TableCell>
                   <TableCell>
                     <GatewayStatusChip
-                      tone={isError ? "error" : "healthy"}
-                      label={
-                        entry.status_code
-                          ? String(entry.status_code)
-                          : isError
-                            ? "Error"
-                            : "OK"
+                      tone={
+                        statusCode >= 400
+                          ? "error"
+                          : statusCode
+                            ? "healthy"
+                            : "neutral"
                       }
+                      label={statusCode ? String(statusCode) : "No status"}
                     />
                   </TableCell>
                   <TableCell align="right">
@@ -437,6 +438,8 @@ export default function AccountPoolsAnalyticsTab({
   const [subTab, setSubTab] = useState("user");
 
   const poolsQuery = useAccountPools();
+  const { refreshing: refreshingLimits, refresh: refreshLimits } =
+    useRefreshAccountLimits();
   const analyticsQuery = useAccountPoolAnalytics({
     range,
     scope,
@@ -460,15 +463,11 @@ export default function AccountPoolsAnalyticsTab({
       }
     }
     for (const row of data?.by_account || []) {
-      const id = String(row.account_pool_id || row.id || "");
+      const id = String(row.account_pool_id || "");
       if (id && !map.has(id)) {
         map.set(id, {
           id,
-          label:
-            row.label ||
-            row.account_label ||
-            row.provider ||
-            "Connected account",
+          label: row.label || row.provider || "Connected account",
         });
       }
     }
@@ -488,6 +487,16 @@ export default function AccountPoolsAnalyticsTab({
         .filter(Boolean)
         .join(","),
     [data?.by_account],
+  );
+
+  // API keys are listed under Providers; this page is about sign-ins.
+  const limitAccounts = (
+    Array.isArray(poolsQuery.data?.accounts) ? poolsQuery.data.accounts : []
+  ).filter(
+    (account) =>
+      account?.id &&
+      account.auth_type !== "api_key" &&
+      (!selectedAccountId || String(account.id) === selectedAccountId),
   );
 
   const openLogsHref = buildGatewayLogsHref({
@@ -587,6 +596,12 @@ export default function AccountPoolsAnalyticsTab({
           </Button>
         </Stack>
       </Stack>
+
+      <LiveQuotaSummaryPanel
+        accounts={limitAccounts}
+        refreshing={refreshingLimits}
+        onRefreshUsage={() => refreshLimits(limitAccounts)}
+      />
 
       {/* Error state */}
       {analyticsQuery.isError && (

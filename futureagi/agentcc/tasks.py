@@ -46,7 +46,7 @@ def maintain_webhook_events_task() -> dict[str, int]:
 
 @shared_task(name="agentcc.purge_expired_request_logs")
 def purge_expired_request_logs_task() -> dict[str, dict[str, int]]:
-    """Delete gateway request logs past each org's effective retention window."""
+    """Mark gateway request logs past the window each org chose deleted."""
     from agentcc.services.retention import purge_expired_request_logs
 
     return purge_expired_request_logs()

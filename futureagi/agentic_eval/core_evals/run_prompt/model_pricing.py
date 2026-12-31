@@ -7,6 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from agentic_eval.core_evals.run_prompt import available_models as _available_models
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from tfc.utils.model_price_key import claude_price_key
 
@@ -353,7 +354,10 @@ def get_model_info(model_name: str) -> dict | None:
         Full model configuration dict or None if not found
     """
     # By its exact name only, so that no other name finds a retired model.
-    for model in _RETIRED_MODELS:
+    retired_models: list[dict[str, Any]] = list(
+        getattr(_available_models, "RETIRED_MODELS", ())
+    )
+    for model in retired_models:
         if model["model_name"] == model_name:
             return model
     return _resolve_model_info(model_name, AVAILABLE_MODELS)
@@ -430,14 +434,6 @@ except ImportError:
     _EE_ONLY_PRICING_MODELS: list[dict[str, Any]] = []
 else:
     _EE_ONLY_PRICING_MODELS = EE_ONLY_PRICING_MODELS
-
-
-try:
-    from agentic_eval.core_evals.run_prompt.available_models import RETIRED_MODELS
-except ImportError:  # a catalogue put in place of the real one may have none
-    _RETIRED_MODELS: list[dict[str, Any]] = []
-else:
-    _RETIRED_MODELS = RETIRED_MODELS
 
 
 # A known price does not add a model to the list available for inference.
@@ -956,7 +952,15 @@ def get_model_pricing(model_name: str, at: datetime | None = None) -> dict | Non
     resolved_name, catalogue_pricing = resolved
     if instant < TOKEN_PRICES_FROM and resolved_name in _PRICES_BEFORE:
         return dict(_PRICES_BEFORE[resolved_name])
-    pricing = catalogue_pricing.copy()  # Return a copy to prevent mutations
+    return _dated_pricing(model_name, resolved_name, catalogue_pricing, instant)
+
+
+def _dated_pricing(
+    model_name: str, resolved_name: str, catalogue_pricing: dict, instant: datetime
+) -> dict:
+    """A new dict: ``catalogue_pricing`` with the per-1M token prices of the
+    schedule row in force at ``instant``, where ``model_name`` takes one."""
+    pricing = catalogue_pricing.copy()  # The cached catalogue dict never changes
     schedule_key = _schedule_key(model_name, resolved_name)
     rates = _row_in_force(schedule_key, instant) if schedule_key is not None else None
     if rates is not None:
@@ -981,14 +985,66 @@ def platform_price_instant(at: datetime | None = None) -> datetime | None:
     return at if held is None else min(_pricing_instant(at), held)
 
 
-def platform_model_cost(model_name: str, gateway_cost: float) -> float:
-    """``gateway_cost``, what the gateway says a call just made cost, at the
-    rates of ``platform_price_instant``: the gateway prices at those of now."""
-    held = platform_price_instant()
-    if held is None:
+# Input and output price per 1M tokens that the platform's own AI features charge
+# for these catalogue entries where PLATFORM_AI_PRICES_AT is set. The catalogue
+# has their newer list price without a date; here it counts from the day below.
+_PLATFORM_RATES = {
+    "gpt-6.2-astra": (4.0, 20.0),
+    "mistral/mistral-large-latest": (0.5, 1.5),
+}
+_PLATFORM_RATES_END = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def _with_platform_rates(pricing: dict, resolved_name: str, instant: datetime) -> dict:
+    """``pricing``, the caller's own dict, with the rates above where they count."""
+    rates = _PLATFORM_RATES.get(resolved_name)
+    if rates is not None and instant < _PLATFORM_RATES_END:
+        pricing["input_per_1M_tokens"], pricing["output_per_1M_tokens"] = rates
+    return pricing
+
+
+def platform_model_pricing(model_name: str, at: datetime | None = None) -> dict | None:
+    """``get_model_pricing`` at the rates the platform's own AI features charge
+    for usage at ``at`` (None is the clock)."""
+    from django.conf import settings
+
+    instant = platform_price_instant(at)
+    pricing = get_model_pricing(model_name, at=instant)
+    if pricing is None or getattr(settings, "PLATFORM_AI_PRICES_AT", None) is None:
+        return pricing
+    resolved = _catalogue_pricing(model_name)
+    if resolved is None:
+        return pricing
+    return _with_platform_rates(pricing, resolved[0], _pricing_instant(instant))
+
+
+def platform_model_cost(
+    model_name: str, gateway_cost: float, at: datetime | None = None
+) -> float:
+    """``gateway_cost``, what the gateway said a call at ``at`` (None is a call
+    just made) cost, at the rates of ``platform_model_pricing``: the gateway
+    prices at those of the schedule.
+
+    Token prices are compared, whatever the instants: the gateway charges by
+    the token also where the catalogue's older pricing was per character.
+    """
+    from django.conf import settings
+
+    from evaluations.decision_models import is_decision_model
+
+    held = getattr(settings, "PLATFORM_AI_PRICES_AT", None)
+    if held is None or is_decision_model(model_name):
         return gateway_cost
-    then, now = get_model_pricing(model_name, at=held), get_model_pricing(model_name)
-    if not then or not now or then == now:
+    resolved = _catalogue_pricing(model_name)
+    if resolved is None:
+        return gateway_cost
+    instant = _pricing_instant(at)
+    held = min(instant, held)
+    now = _dated_pricing(model_name, *resolved, instant)
+    then = _with_platform_rates(
+        _dated_pricing(model_name, *resolved, held), resolved[0], held
+    )
+    if then == now:
         return gateway_cost
     # A call's token mix is not known here. One step moves all rates alike
     # (tests check); if a later one does not, take the lowest.

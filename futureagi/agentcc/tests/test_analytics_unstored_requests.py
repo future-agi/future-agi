@@ -14,6 +14,7 @@ from agentcc.services.analytics import (
     get_latency_stats,
     get_model_comparison,
     get_overview_kpis,
+    get_usage_timeseries,
 )
 
 T0 = datetime(2026, 11, 9, 9, 0, tzinfo=UTC)
@@ -73,6 +74,23 @@ def _by_name(result, field):
     return {row["name"]: row[field] for row in result["breakdown"]}
 
 
+class TestUsage:
+    def test_a_group_has_one_series_for_stored_and_counted_requests(self, org):
+        for model in ("gpt-4o", ""):
+            _log(org, model=model)
+            _counter(org, model=model, request_count=2)
+        _counter(org, model="counted", request_count=3)
+
+        groups = _read(get_usage_timeseries, org, "hour", "model")["groups"]
+
+        assert {
+            name: sum(row["request_count"] for row in series)
+            for name, series in groups.items()
+        } == {"gpt-4o": 3, "unknown": 3, "counted": 3}
+        fields = {tuple(sorted(row)) for series in groups.values() for row in series}
+        assert len(fields) == 1
+
+
 class TestCost:
     def test_adds_the_counters_to_the_totals_and_to_their_model(self, org):
         _log(org, cost=Decimal("1.25"), total_tokens=10)
@@ -120,6 +138,15 @@ class TestCost:
         result = _read(get_cost_breakdown, org, "api_key_id", organization_id=org.id)
 
         assert _by_name(result, "request_count") == {"Support bot": 2}
+
+    def test_a_key_is_listed_although_none_of_its_requests_is_stored(self, org):
+        _log(org, api_key_id="key-1", cost=Decimal("1"))
+        _counter(org, api_key_id="key-1", request_count=1, cost=Decimal("0.5"))
+        _counter(org, api_key_id="gw-key", request_count=2, cost=Decimal("3"))
+
+        result = _read(get_cost_breakdown, org, "api_key_id")
+
+        assert _by_name(result, "request_count") == {"gw-key": 2, "key-1": 2}
 
     @pytest.mark.parametrize("group_by", ["user_id", "billing_mode", "application"])
     def test_what_the_counters_do_not_hold_is_unknown(self, org, group_by):

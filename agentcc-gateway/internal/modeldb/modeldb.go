@@ -75,6 +75,13 @@ type ModelDB struct {
 	// byVendor are the databases of ServedBy, nil when no price in the config is
 	// for one vendor only.
 	byVendor map[string]*ModelDB
+
+	// prepaid makes the lookups by provider answer what a prepaid key pays
+	// (ForPrepaidKeys).
+	prepaid bool
+	// tableVendor is "gemini" or "vertex_ai" on a view for a connection with
+	// that price table (OnTable).
+	tableVendor string
 }
 
 var (
@@ -132,7 +139,19 @@ func (db *ModelDB) WithoutManaged() *ModelDB {
 	if db == nil || db.own == nil {
 		return db
 	}
-	return db.own
+	return db.own.OnTable(db.tableVendor)
+}
+
+// OnTable is db for a connection whose price table is table, so that lookups
+// that are given no table know where the connection goes (connectionRow).
+func (db *ModelDB) OnTable(table string) *ModelDB {
+	vendor := providerVendor(table)
+	if db == nil || (vendor != "gemini" && vendor != "vertex_ai") {
+		return db
+	}
+	view := *db
+	view.tableVendor = vendor
+	return &view
 }
 
 // WithListPrices is db for a call on a customer's own key to a provider that db
@@ -413,7 +432,14 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 	if db.priceOverridden[model] && !strings.Contains(model, "/") {
 		return model
 	}
-	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
+	if db.prepaid {
+		if db.models[model] != nil && !strings.Contains(model, "/") {
+			return model
+		}
+	} else if row, ok := db.geminiRow(model, provider, table); ok {
+		return row
+	}
+	for _, name := range db.priceNames(provider, table) {
 		if name == "" {
 			continue
 		}
@@ -422,6 +448,16 @@ func (db *ModelDB) PriceKey(model, provider, table string) string {
 		}
 	}
 	return model
+}
+
+// priceNames are the names that the price table can have provider's own entries
+// under, some of them empty.
+func (db *ModelDB) priceNames(provider, table string) []string {
+	names := []string{provider, table, tableProviderNames[provider]}
+	if db.prepaid {
+		return names
+	}
+	return append(names, DBPrefix(provider))
 }
 
 // tableProviderNames spells a provider the way the price table keys it, where
@@ -490,7 +526,7 @@ func (db *ModelDB) pricingForProviderAt(model, provider, table string, at time.T
 	}
 	// The serving provider's own entry for the alternate spelling wins over a
 	// bare one, as an operator's provider price must.
-	for _, name := range []string{provider, table, tableProviderNames[provider], DBPrefix(provider)} {
+	for _, name := range db.priceNames(provider, table) {
 		if name == "" {
 			continue
 		}

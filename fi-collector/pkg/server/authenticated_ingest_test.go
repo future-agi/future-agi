@@ -183,6 +183,12 @@ func TestAuthenticatedBusyRefusalsKeepAcceptedCall(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("accepted RPC failed: %v", err)
 	}
+	// The slot is given back on a goroutine of its own, which can run after the
+	// client has its answer.
+	waitFor(t, "the accepted call to give back its in-flight slot", func() bool {
+		return s.grpcStreams.TryAcquire(1)
+	})
+	s.grpcStreams.Release(1)
 	if err := exportRaw(conn, ctx, body); err != nil {
 		t.Fatalf("same connection after recovery: %v", err)
 	}

@@ -1,11 +1,23 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import { useLocation } from "react-router-dom";
 
-import { OMEGA_STATE, isSignInUnconfirmed } from "src/sections/omega/shared";
-import { defaultMessage } from "src/sections/omega/shared/omegaStates";
+import {
+  OMEGA_STATE,
+  SIGN_IN_EXPIRED_ACTION,
+  SIGN_IN_EXPIRED_DESCRIPTION,
+  SIGN_IN_EXPIRED_TITLE,
+  isSignInUnconfirmed,
+} from "src/sections/omega/shared";
+import {
+  defaultMessage,
+  isReauthNeeded,
+} from "src/sections/omega/shared/omegaStates";
+import ReauthButtons from "src/sections/omega/shared/reauth/ReauthButtons";
+import { useOmegaReauth } from "src/sections/omega/shared/reauth/reauthContext";
 import { paths } from "src/routes/paths";
 
 import { useCanManageDeployments } from "../../code/manageRole";
@@ -80,8 +92,21 @@ const signInCopy = (error, action) => ({
 
 export function errorCopy(
   error,
-  { notFoundTitle = "Deployment not found", canManage = false } = {},
+  {
+    notFoundTitle = "Deployment not found",
+    canManage = false,
+    needed = false,
+  } = {},
 ) {
+  if (error?.signInExpired) {
+    return {
+      icon: "lock",
+      title: SIGN_IN_EXPIRED_TITLE,
+      description: SIGN_IN_EXPIRED_DESCRIPTION,
+      reload: true,
+      reloadLabel: SIGN_IN_EXPIRED_ACTION,
+    };
+  }
   const state = error?.state;
   const code = error?.code;
   const message = error?.message || null;
@@ -103,6 +128,17 @@ export function errorCopy(
   // sessionAssertion.js). Keep this separate from role and route refusals so
   // the page finishes on a sign-in action, back to this page, never a skeleton.
   if (state === OMEGA_STATE.SIGNED_OUT) return SESSION_ENDED;
+  // Still signed in, but Omega wants a recent check that it's them. The way to
+  // confirm is the strip above the page, which shows only while `needed`.
+  if (isReauthNeeded(error)) {
+    return {
+      icon: "lock",
+      title: "This page needs a recent sign-in check",
+      ...(needed
+        ? { description: "Use the button at the top of the page." }
+        : { description: defaultMessage(OMEGA_STATE.REAUTH), retry: true }),
+    };
+  }
   // EE refused the delegated Future AGI session for this route family (its
   // host-assertion route cap): a gap in this Omega deployment, not the role.
   if (
@@ -195,10 +231,12 @@ export default function DeploymentErrorState({
   notFoundTitle,
   action,
   compact,
+  reauth,
 }) {
   const location = useLocation();
   const canManage = useCanManageDeployments();
-  const copy = errorCopy(error, { notFoundTitle, canManage });
+  const { needed, signIn } = useOmegaReauth();
+  const copy = errorCopy(error, { notFoundTitle, canManage, needed });
   const returnTo = `${location.pathname}${location.search}${location.hash}`;
   const signInHref = `${paths.auth.jwt.login}?returnTo=${encodeURIComponent(returnTo)}`;
   return (
@@ -206,15 +244,34 @@ export default function DeploymentErrorState({
       testId="deployment-error-state"
       compact={compact}
       icon={copy.icon}
-      title={copy.title}
-      description={copy.description}
+      title={reauth ? reauth.copy.title : copy.title}
+      description={reauth ? reauth.copy.body : copy.description}
       hint={copy.hint}
       action={
         action ||
-        (copy.signIn ? (
+        (reauth ? (
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              gap: 1,
+            }}
+          >
+            <ReauthButtons
+              action={reauth.action}
+              secondaryAction={reauth.secondaryAction}
+              testId="omega-reauth"
+              isPrimary
+            />
+          </Box>
+        ) : copy.signIn ? (
           <Button
-            component="a"
-            href={signInHref}
+            // The page's owner signs out first: the sign-in page sends whoever
+            // is still signed in straight back.
+            {...(signIn
+              ? { onClick: signIn }
+              : { component: "a", href: signInHref })}
             size="small"
             variant="contained"
             color="primary"
@@ -242,7 +299,7 @@ export default function DeploymentErrorState({
             color="inherit"
             onClick={() => window.location.reload()}
           >
-            Reload
+            {copy.reloadLabel || "Reload"}
           </Button>
         ) : copy.retry && onRetry ? (
           <Button
@@ -265,4 +322,10 @@ DeploymentErrorState.propTypes = {
   notFoundTitle: PropTypes.string,
   action: PropTypes.node,
   compact: PropTypes.bool,
+  /** The gate's: the words and the buttons to confirm with (useGateReauth). */
+  reauth: PropTypes.shape({
+    copy: PropTypes.object.isRequired,
+    action: PropTypes.object.isRequired,
+    secondaryAction: PropTypes.object,
+  }),
 };

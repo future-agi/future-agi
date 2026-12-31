@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: data-reaktor
+version: 1.0.0
+name: Data Reaktor
+description: Find people inside target companies, score warm intro paths, and draft openers. Never sends.
+vendor:
+  name: Data Reaktor
+  domains:
+  - datareaktor.ai
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://www.datareaktor.ai/agents?utm_source=mcpdir-official-registry&utm_medium=directory&utm_campaign=gtm-w1-2026-10
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.datareaktor.ai/agents?utm_source=mcpdir-official-registry&utm_medium=directory&utm_campaign=gtm-w1-2026-10
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

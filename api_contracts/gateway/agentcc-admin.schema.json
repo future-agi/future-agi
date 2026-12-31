@@ -1191,6 +1191,10 @@
         },
         "retry_budget": {
           "$ref": "#/$defs/RetryBudgetConfig"
+        },
+        "provider_rules_all_endpoints": {
+          "type": "boolean",
+          "description": "The reach of provider_lock and data_policy for the candidate. Without it, the candidate has the reach of the routing it is staged on."
         }
       }
     },
@@ -1327,6 +1331,10 @@
         },
         "retry_budget": {
           "$ref": "#/$defs/RetryBudgetConfig"
+        },
+        "provider_rules_all_endpoints": {
+          "type": "boolean",
+          "description": "Where provider_lock and data_policy hold. True: on every call that reaches a provider. False or absent: on chat completions and Messages."
         },
         "rollout": {
           "$ref": "#/$defs/RolloutConfig"
@@ -1755,6 +1763,10 @@
         "request_tags": {
           "type": "boolean",
           "description": "On a tag budget: it holds every request that carries the tag, in x-agentcc-tags or in its metadata. Set when the budget is saved. A tag budget from before requests were counted that way does not have it: it counts them, and holds only requests with a metadata entry named tag:<name>."
+        },
+        "per_model_alone": {
+          "type": "boolean",
+          "description": "True: the per_model limits hold also when the budget has no limit of its own (limit is 0 or absent). False or absent: they hold only beside one; without it the spend is counted and no call is refused, except video calls, which these limits always held. A tag budget with request_tags holds them without this field."
         }
       }
     },
@@ -2079,6 +2091,12 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "signing_secret": {
+          "type": "string"
+        },
+        "routing_key": {
+          "type": "string"
         }
       }
     },
@@ -3235,6 +3253,7 @@
       "required": [
         "enabled",
         "org_enabled",
+        "access_default",
         "servers",
         "sessions",
         "tools",
@@ -3247,6 +3266,10 @@
         },
         "org_enabled": {
           "type": "boolean"
+        },
+        "access_default": {
+          "type": "string",
+          "enum": ["deny", "allow"]
         },
         "servers": {
           "type": "array",

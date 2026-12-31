@@ -1,4 +1,5 @@
 import io
+import json
 import zipfile
 from dataclasses import replace
 from datetime import timedelta
@@ -31,6 +32,8 @@ from model_hub.services.skills_hub.v12.imports import (
 )
 
 pytestmark = pytest.mark.django_db
+
+LANGFUSE_LOCK = "langfuse-skills.lock"
 
 
 def uploads(files):
@@ -135,6 +138,7 @@ def test_changed_upload_fingerprint_and_rights_refused(principal, make_skill_fil
         ("nested.zip", b"PK\x03\x04bad"),
         ("../escape", b"bad"),
         ("sub/SKILL.md", b"nested"),
+        ("sub/skill.md", b"nested"),
     ],
 )
 def test_rejected_member_blocks_surviving_bundle(
@@ -149,6 +153,105 @@ def test_rejected_member_blocks_surviving_bundle(
         accept(principal, plan)
     assert error.value.code == "import_invalid"
     assert HubSkill._base_manager.count() == 0
+
+
+def langfuse_lock(**overrides):
+    entry = {
+        "path": "help-desk",
+        "name": "help-desk",
+        "selector": {"label": "production"},
+        "version": 3,
+        **overrides,
+    }
+    return json.dumps({"lockVersion": 1, "skills": [entry]}).encode()
+
+
+def preview_both_layouts(principal, entries):
+    """Retained inventories of one tree, sent as loose files and as one ZIP."""
+    inventories = []
+    for raw in (entries, archive(entries)):
+        plan = preview_import(principal=principal, uploads=raw)
+        retained = get_import_plan(principal=principal, plan_id=plan.pk)
+        inventories.append(retained.inventory)
+    return inventories
+
+
+def lock_notes(item):
+    checks = item["checks"]["items"]
+    return [row["message"] for row in checks if row["code"] == "langfuse_lock"]
+
+
+def test_langfuse_lock_is_metadata_in_loose_and_zip_previews(
+    principal, make_skill_files
+):
+    entries = [(f"skills/{LANGFUSE_LOCK}", langfuse_lock())]
+    for name in ("billing", "help-desk"):
+        skill_md = make_skill_files(name=name)[0]["content"].encode()
+        entries.append((f"skills/{name}/SKILL.md", skill_md))
+    loose, zipped = preview_both_layouts(principal, entries)
+    for inventory in (loose, zipped):
+        assert inventory["rejected"] == []
+        notes = {item["name"]: lock_notes(item) for item in inventory["items"]}
+        assert notes == {
+            "billing": ["Langfuse lock entry missing for this path."],
+            "help-desk": ["Langfuse lock matched (v3). File contents unverified."],
+        }
+        for item in inventory["items"]:
+            assert item["blockers"] == []
+            assert [file["path"] for file in item["files"]] == ["SKILL.md"]
+            # These three name the upload itself, so they differ by layout.
+            for field in ("key", "filename", "upload_source"):
+                item.pop(field)
+    assert loose == zipped
+
+
+@pytest.mark.parametrize(
+    "lock,note",
+    [
+        (
+            langfuse_lock(selector={"version": 2}),
+            "Langfuse lock mismatch. Check the skill name and pinned version.",
+        ),
+        (langfuse_lock(version=0), "Langfuse lockfile invalid."),
+        (b'{"lockVersion": 2, "skills": []}', "Langfuse lockfile invalid."),
+        (b"{", "Langfuse lockfile invalid."),
+    ],
+)
+def test_unusable_langfuse_lock_is_noted_without_blocking(
+    principal, make_skill_files, lock, note
+):
+    skill_md = make_skill_files()[0]["content"].encode()
+    entries = [(LANGFUSE_LOCK, lock), ("help-desk/SKILL.md", skill_md)]
+    for inventory in preview_both_layouts(principal, entries):
+        (item,) = inventory["items"]
+        assert inventory["rejected"] == item["blockers"] == []
+        assert lock_notes(item) == [note]
+
+
+@pytest.mark.parametrize(
+    "path,lock,reason,notes",
+    [
+        # An undecodable lock above the skill is both noted and rejected.
+        (
+            f"skills/{LANGFUSE_LOCK}",
+            b"\xff",
+            "file_not_text",
+            ["Langfuse lockfile invalid."],
+        ),
+        # A lock that is not above a skill is an ordinary unassigned file.
+        (f"docs/{LANGFUSE_LOCK}", langfuse_lock(), "unassigned_member", []),
+    ],
+)
+def test_undecodable_or_misplaced_langfuse_lock_blocks_import(
+    principal, make_skill_files, path, lock, reason, notes
+):
+    skill_md = make_skill_files()[0]["content"].encode()
+    entries = [(path, lock), ("skills/help-desk/SKILL.md", skill_md)]
+    for inventory in preview_both_layouts(principal, entries):
+        (item,) = inventory["items"]
+        finding = {"path": path, "reason": reason, "source": item["upload_source"]}
+        assert inventory["rejected"] == item["blockers"] == [finding]
+        assert lock_notes(item) == notes
 
 
 def test_private_owner_scope_and_wrong_kind_plans(

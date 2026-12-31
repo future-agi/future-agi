@@ -1,0 +1,30 @@
+schema: connector-manifest/v1#app
+id: cloudflare-auditlogs
+version: 1.0.0
+name: Cloudflare Audit Logs
+description: Query Cloudflare account audit logs and security events via remote MCP.
+vendor:
+  name: Cloudflare
+  domains:
+  - cloudflare.com
+eeCategory: developer
+group: other
+categories:
+- developer
+- security
+- cloud
+tags:
+- cloudflare
+- audit
+- security
+docsUrl: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://developers.cloudflare.com/agents/model-context-protocol/mcp-servers-for-cloudflare/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

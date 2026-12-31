@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lekta
+version: 1.0.0
+name: 'Lekta: AI readability audit'
+description: Audits how AI answer engines read a page and grades it A+ to F across four measured layers.
+vendor:
+  name: 'Lekta: AI readability audit'
+  domains:
+  - lekta.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://lekta.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://lekta.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

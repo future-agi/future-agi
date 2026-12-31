@@ -120,22 +120,23 @@ type AutoTries struct {
 // RequestContext carries request state through the plugin pipeline.
 // Allocated from a sync.Pool and returned after the request completes.
 type RequestContext struct {
-	CallerMetadata map[string]json.RawMessage
-	RequestID      string
-	TraceID        string
-	StartTime      time.Time
-	Model          string
-	ResolvedModel  string
-	Provider       string
-	Request        *ChatCompletionRequest
-	Response       *ChatCompletionResponse
-	IsStream       bool
-	Metadata       map[string]string
-	SessionID      string
-	UserID         string
-	Flags          RequestFlags
-	Timings        map[string]time.Duration
-	Errors         []error
+	CallerMetadata  map[string]json.RawMessage
+	RequestID       string
+	TraceID         string
+	StartTime       time.Time
+	Model           string
+	ResolvedModel   string
+	Provider        string
+	Request         *ChatCompletionRequest
+	Response        *ChatCompletionResponse
+	IsStream        bool
+	Metadata        map[string]string
+	SessionID       string
+	UserID          string
+	Flags           RequestFlags
+	Timings         map[string]time.Duration
+	Errors          []error
+	UpstreamHeaders http.Header `json:"-"`
 
 	// RoutedModel is the model a routing override sent the request to in
 	// place of Model, the model the caller named: a routing.targets entry's
@@ -174,11 +175,6 @@ type RequestContext struct {
 	// ChatRoute is the serving attempt's translation route. Cache hits use it
 	// to recompute omitted settings for the request being answered.
 	ChatRoute ChatRoute
-
-	// ServedPriceTable is the price-table name of the provider instance that
-	// served the request, set by the server where retries and failover can
-	// switch instances; nil when not set.
-	ServedPriceTable *string
 
 	// FallbackModel and fallback admission tracking fields used by pre-plugin
 	// fallback resolution and provider admission.
@@ -238,10 +234,10 @@ type RequestContext struct {
 	GuardrailRequest  *ChatCompletionRequest
 	GuardrailResponse *ChatCompletionResponse
 
-	// SelectedGuardrailRequest is a complete, inspection-only view for selected
-	// key policies. It must not replace legacy org/static inspection views or the
-	// typed request forwarded to the provider (completions, embeddings, speech).
-	SelectedGuardrailRequest *ChatCompletionRequest `json:"-"`
+	// selectedGuardrailRequest is what SelectedGuardrailRequest returns, after it has
+	// run selectedGuardrailWork: what makes the view, then what waits for it.
+	selectedGuardrailRequest *ChatCompletionRequest
+	selectedGuardrailWork    []func()
 	// SelectedGuardrailResponse holds complete native output without expanding
 	// the legacy response used by org/static checks, accounting and observers.
 	SelectedGuardrailResponse *ChatCompletionResponse `json:"-"`
@@ -258,7 +254,8 @@ type RequestContext struct {
 	// working projection and remediation order.
 	GuardrailInspectionOnly bool
 	// Unsupported reasons describe route capabilities, never client content.
-	// Selected-key checks must not treat token IDs or binary output as empty text.
+	// Selected-key checks must not treat token IDs or binary output as empty text. The
+	// one for the input is known after SelectedGuardrailRequest.
 	GuardrailInputUnsupported  string
 	GuardrailOutputUnsupported string
 
@@ -456,6 +453,7 @@ type MessagesThinkingIntent struct {
 	AskedLow             bool
 	SentThinking         bool
 	NonGemini3Level      string
+	SentEffort           bool // output_config.effort
 	FirstHadThinkingDrop bool
 	DirectOffModel       string
 }
@@ -653,6 +651,52 @@ func (rc *RequestContext) KeyHasNoPolicy() bool {
 	return ok && held.HasNoKeyPolicy(orgID, keyID)
 }
 
+// SelectedGuardrailRequest is a complete, inspection-only view for selected key
+// policies, or nil. It must not replace the inspection views of an organization's checks
+// and the config file's rules, or the typed request forwarded to the provider
+// (completions, embeddings, speech). The first call makes the view, on a route that
+// leaves that to its first reader (MakeSelectedGuardrailRequest). So that call is on the
+// request's goroutine only.
+func (rc *RequestContext) SelectedGuardrailRequest() *ChatCompletionRequest {
+	if work := rc.selectedGuardrailWork; len(work) > 0 {
+		rc.selectedGuardrailWork = nil // work may read the view too
+		for _, run := range work {
+			run()
+		}
+	}
+	return rc.selectedGuardrailRequest
+}
+
+// SetSelectedGuardrailRequest sets what SelectedGuardrailRequest returns.
+func (rc *RequestContext) SetSelectedGuardrailRequest(req *ChatCompletionRequest) {
+	rc.selectedGuardrailRequest = req
+}
+
+// MakeSelectedGuardrailRequest leaves the view to its first reader: set runs then, once,
+// and calls SetSelectedGuardrailRequest, or says in GuardrailInputUnsupported why there
+// is no view.
+func (rc *RequestContext) MakeSelectedGuardrailRequest(set func()) {
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, set)
+}
+
+// AfterSelectedGuardrailRequest runs f, which reads or replaces the view: at once, or
+// right after the view is made when that is left to its first reader. f never runs when
+// nothing reads the view.
+func (rc *RequestContext) AfterSelectedGuardrailRequest(f func()) {
+	if len(rc.selectedGuardrailWork) == 0 {
+		f()
+		return
+	}
+	rc.selectedGuardrailWork = append(rc.selectedGuardrailWork, f)
+}
+
+// EndSelectedGuardrailRequest ends the wait for a first reader: the request has passed
+// its checks and goes to the provider. A view that nothing has read is not made any more,
+// and what it would be made from is not kept during the call.
+func (rc *RequestContext) EndSelectedGuardrailRequest() {
+	rc.selectedGuardrailWork = nil
+}
+
 // WithheldAnswerError is the error a post-plugin recorded when it withheld
 // the answer (a guardrail's post-stage block drops rc.Response and records
 // its 403 content_blocked on rc), or nil when no answer was withheld. Call it
@@ -720,7 +764,6 @@ func (rc *RequestContext) Release() {
 	rc.RulesRead = ""
 	rc.SecondModelRefusal = nil
 	rc.ChatRoute = ""
-	rc.ServedPriceTable = nil
 	rc.FallbackModel = ""
 	rc.FallbackCandidates = nil
 	rc.FallbackRefusal = nil
@@ -739,7 +782,8 @@ func (rc *RequestContext) Release() {
 	rc.MessagesThinkingIntent = MessagesThinkingIntent{}
 	rc.GuardrailRequest = nil
 	rc.GuardrailResponse = nil
-	rc.SelectedGuardrailRequest = nil
+	rc.selectedGuardrailRequest = nil
+	rc.selectedGuardrailWork = nil
 	rc.SelectedGuardrailResponse = nil
 	rc.Inspection = nil
 	rc.asked = askedFields{}
@@ -832,6 +876,7 @@ func (rc *RequestContext) Release() {
 		delete(rc.Timings, k)
 	}
 	rc.Errors = rc.Errors[:0]
+	rc.UpstreamHeaders = nil
 
 	requestContextPool.Put(rc)
 }
@@ -1464,4 +1509,76 @@ func RedactForContext(ctx context.Context, message string, extra ...string) stri
 	all = append(all, ctxSecrets...)
 	all = append(all, extra...)
 	return RedactSecrets(message, all...)
+}
+
+type upstreamHeaderObserverKey struct{}
+
+func CopyRateLimitHeaders(h http.Header) http.Header {
+	if len(h) == 0 {
+		return nil
+	}
+	var out http.Header
+	for k, vals := range h {
+		lk := strings.ToLower(k)
+		if lk != "retry-after" && !strings.HasPrefix(lk, "x-ratelimit-") && !strings.HasPrefix(lk, "anthropic-ratelimit-") && !strings.HasPrefix(lk, "x-codex-") {
+			continue
+		}
+		if len(vals) == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(http.Header)
+		}
+		out[http.CanonicalHeaderKey(k)] = append([]string(nil), vals...)
+	}
+	return out
+}
+func WithUpstreamHeaderObserver(ctx context.Context, fn func(http.Header)) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, upstreamHeaderObserverKey{}, fn)
+}
+func ObserveUpstreamHeaders(ctx context.Context, h http.Header) {
+	if ctx == nil || len(h) == 0 {
+		return
+	}
+	fn, _ := ctx.Value(upstreamHeaderObserverKey{}).(func(http.Header))
+	if fn == nil {
+		return
+	}
+	if filtered := CopyRateLimitHeaders(h); len(filtered) > 0 {
+		fn(filtered)
+	}
+}
+func (rc *RequestContext) RecordUpstreamHeaders(h http.Header) {
+	if rc == nil {
+		return
+	}
+	filtered := CopyRateLimitHeaders(h)
+	if len(filtered) == 0 {
+		return
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if rc.UpstreamHeaders == nil {
+		rc.UpstreamHeaders = make(http.Header)
+	}
+	for k, vals := range filtered {
+		rc.UpstreamHeaders[k] = append([]string(nil), vals...)
+	}
+}
+func (rc *RequestContext) SnapshotUpstreamHeaders() http.Header {
+	if rc == nil {
+		return nil
+	}
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	if len(rc.UpstreamHeaders) == 0 {
+		return nil
+	}
+	return rc.UpstreamHeaders.Clone()
 }

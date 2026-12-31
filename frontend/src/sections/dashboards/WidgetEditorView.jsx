@@ -157,6 +157,7 @@ import {
   getSuggestedUnitConfig,
   getUnitRendering,
   getYAxisRangeWarning,
+  getTopSeriesIndices,
   getVisibleIndices,
   getSavedSeriesAxisSide,
   setSavedSeriesAxisSide,
@@ -4366,17 +4367,7 @@ function WidgetEditorBody() {
       if (visibleSeries !== null) setVisibleSeries(null);
       return;
     }
-    // Rank series by total value, select top 10
-    const ranked = previewSeries
-      .map((s, i) => ({
-        i,
-        total: s.data.reduce((sum, pt) => sum + (pt.y || 0), 0),
-      }))
-      .sort((a, b) => b.total - a.total);
-    const topIndices = new Set(
-      ranked.slice(0, MAX_CHART_SERIES).map((r) => r.i),
-    );
-    setVisibleSeries(topIndices);
+    setVisibleSeries(getTopSeriesIndices(previewSeries, MAX_CHART_SERIES));
   }, [previewSeries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Derive ApexCharts type and stacking from our chartType
@@ -4926,7 +4917,10 @@ function WidgetEditorBody() {
                   ? "-"
                   : escapeHtml(String(formatVal(val) ?? "")),
               title: {
-                formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+                formatter: (seriesName) =>
+                  seriesName != null && String(seriesName) !== ""
+                    ? `${escapeHtml(String(seriesName))}: `
+                    : "",
               },
             },
           }
@@ -6345,7 +6339,11 @@ function WidgetEditorBody() {
                         {chartSeries.map((s, i) => {
                           // Honour the metric's own aggregation and unit, so
                           // this matches the saved widget exactly.
-                          const value = getSeriesScalar(s.data, s.aggregation);
+                          const value = getSeriesScalar(
+                            s.data,
+                            s.aggregation,
+                            s.aggregateValue,
+                          );
                           const cellConfig = s.unit
                             ? {
                                 ...leftAxisFormatConfig,
@@ -6856,10 +6854,12 @@ function WidgetEditorBody() {
                     const avgA = getSeriesScalar(
                       previewSeries[a].data,
                       previewSeries[a].aggregation,
+                      previewSeries[a].aggregateValue,
                     );
                     const avgB = getSeriesScalar(
                       previewSeries[b].data,
                       previewSeries[b].aggregation,
+                      previewSeries[b].aggregateValue,
                     );
                     const scoreA =
                       avgA == null ? Number.NEGATIVE_INFINITY : avgA;
@@ -7040,7 +7040,11 @@ function WidgetEditorBody() {
                             const s = previewSeries[si];
                             const checked =
                               visibleSeries === null || visibleSeries.has(si);
-                            const avg = getSeriesScalar(s.data, s.aggregation);
+                            const avg = getSeriesScalar(
+                              s.data,
+                              s.aggregation,
+                              s.aggregateValue,
+                            );
                             const color = getSeriesColor(
                               s.name,
                               seriesColorMap,

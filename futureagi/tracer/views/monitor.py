@@ -31,6 +31,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.permissions import RefusesSupportWritesMixin
 from common.utils.page_limits import clamp_page_size
 from model_hub.utils.workspace_scope import request_organization
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
@@ -44,11 +45,11 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.monitor import (
-    UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE,
-    UNSUPPORTED_ALERT_METRIC_TYPES,
+    MONITOR_DELIVERY_CREDENTIAL_FIELDS,
     MonitorMetricTypeChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
+    mask_delivery_credential,
 )
 from tracer.models.project import Project
 from tracer.permissions.metrics import MonitorWritePermission
@@ -74,12 +75,14 @@ from tracer.serializers.monitor import (
     UserAlertMonitorSerializer,
     UserAlertMonitorThresholdPreviewResponseSerializer,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
+from tracer.services.feedback_score_alerts import alert_labels, label_options
 from tracer.utils.helper import get_sort_query
-from tracer.utils.monitor import MonitorConfigError, uses_choice_threshold
+from tracer.utils.monitor import (
+    TOPIC_METRIC_TYPES,
+    MonitorConfigError,
+    check_monitor_limit,
+    uses_choice_threshold,
+)
 from tracer.utils.monitor_graphs import (
     MONITOR_GRAPH_METADATA_PG_TIMEOUT_CAP_MS,
     MonitorGraphUnavailable,
@@ -172,7 +175,26 @@ def _monitor_list_status(monitor) -> str:
     return "triggered" if monitor.has_unresolved_logs else "healthy"
 
 
-class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
+def _unchanged_destinations(definition, original) -> dict[str, str]:
+    """The stored destination secrets a copy keeps: those ``definition`` leaves
+    out or repeats masked. An empty value means the copy does not send there.
+    The Dynatrace token only goes along to the address it was saved for."""
+    kept = {}
+    for field in MONITOR_DELIVERY_CREDENTIAL_FIELDS:
+        stored = getattr(original, field)
+        sent = definition.get(field)
+        if stored and (sent is None or sent == mask_delivery_credential(stored)):
+            kept[field] = stored
+    address = str(definition.get("dynatrace_environment_url") or "").strip()
+    stored_address = original.dynatrace_environment_url or ""
+    if address.rstrip("/") != stored_address.rstrip("/"):
+        kept.pop("dynatrace_api_token", None)
+    return kept
+
+
+class UserAlertMonitorView(
+    RefusesSupportWritesMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, MonitorWritePermission]
     serializer_class = UserAlertMonitorSerializer
@@ -739,6 +761,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "no_of_alerts": monitor_obj.no_of_alerts,
                     "last_triggered": monitor_obj.last_triggered,
                     "is_mute": monitor_obj.is_mute,
+                    "threshold_type": monitor_dict["threshold_type"],
+                    "threshold_rule": monitor_dict["threshold_rule"],
                     "trends": trend_data,
                 }
                 table_data.append(result)
@@ -769,20 +793,10 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         },
     )
     def create(self, request, *args, **kwargs):
-        from tfc.ee_gating import EEResource, check_ee_can_create
-        from tracer.models.monitor import UserAlertMonitor
-
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
-        current_count = UserAlertMonitor.no_workspace_objects.filter(
-            organization=org, deleted=False
-        ).count()
-        check_ee_can_create(
-            EEResource.MONITORS,
-            org_id=str(org.id),
-            current_count=current_count,
-        )
+        check_monitor_limit(org)
 
         try:
             data = request.data.copy()
@@ -837,6 +851,7 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         responses={
             200: UserAlertMonitorDuplicateResponseSerializer,
             400: ApiErrorResponseSerializer,
+            402: UserAlertMonitorEntitlementResponseSerializer,
             404: ApiErrorResponseSerializer,
             500: ApiErrorResponseSerializer,
         },
@@ -848,17 +863,15 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         org = request_organization(request)
         if org is None:
             return self._gm.forbidden_response("Organization context is required.")
+        # A copy is one more alert, so the plan's number of alerts counts here
+        # as it does for a new one.
+        check_monitor_limit(org)
         try:
             monitor = self._base_monitor_queryset().get(
                 id=data["id"],
             )
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
-
-        if monitor.metric_type in UNSUPPORTED_ALERT_METRIC_TYPES:
-            return self._gm.bad_request(
-                {"metric_type": UNSUPPORTED_ALERT_METRIC_TYPE_MESSAGE}
-            )
 
         new_name = data["name"]
         if (
@@ -871,6 +884,16 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         ):
             return self._gm.bad_request(
                 {"name": f"An alert with the name '{new_name}' already exists."}
+            )
+
+        duplicate_log = {
+            "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
+            "type": "INFO",
+        }
+        if "definition" in data:
+            return self._duplicate_with_definition(
+                request, org, monitor, data["definition"], new_name, duplicate_log
             )
 
         try:
@@ -912,6 +935,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             auto_threshold_time_window=monitor.auto_threshold_time_window,
             # A copy reads its thresholds in the meaning the original's are in.
             threshold_rule=monitor.threshold_rule,
+            anomaly_std_multiplier=monitor.anomaly_std_multiplier,
+            anomaly_history_periods=monitor.anomaly_history_periods,
             notification_emails=monitor.notification_emails,
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
@@ -921,14 +946,50 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
-            logs=[
-                {
-                    "timestamp": timezone.now().strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                    "message": f"Monitor {new_name} has been duplicated from {monitor.name}",
-                    "type": "INFO",
-                }
-            ],
+            logs=[duplicate_log],
         )
+        return self._gm.success_response(
+            {
+                "id": str(duplicated_monitor.id),
+                "message": f"{duplicated_monitor.name} duplicated successfully",
+            }
+        )
+
+    def _duplicate_with_definition(
+        self,
+        request,
+        org,
+        source: UserAlertMonitor,
+        definition: dict,
+        new_name: str,
+        duplicate_log: dict,
+    ):
+        """Save an edited copy; a secret that is masked, blank or left out
+        resolves from ``source``."""
+        payload = {
+            # The form shows no field for these two.
+            "anomaly_std_multiplier": source.anomaly_std_multiplier,
+            "anomaly_history_periods": source.anomaly_history_periods,
+            **definition,
+            **_unchanged_destinations(definition, source),
+            "name": new_name,
+            "project": source.project_id,
+            "organization": org.id,
+            "workspace": source.workspace_id,
+            "created_by": request.user.id,
+            "is_mute": False,
+        }
+        try:
+            serializer = self.get_serializer(data=payload)
+            serializer.context["secret_source"] = source
+            if not serializer.is_valid():
+                return self._gm.bad_request(serializer.errors)
+            duplicated_monitor = serializer.save(logs=[duplicate_log])
+        except Exception:
+            logger.exception("user_alert_monitor_duplicate_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to duplicate alert. Please try again."
+            )
         return self._gm.success_response(
             {
                 "id": str(duplicated_monitor.id),
@@ -969,8 +1030,22 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 not in {
                     MonitorMetricTypeChoices.EVALUATION_METRICS.value,
                     MonitorMetricTypeChoices.DERIVED_METRIC.value,
-                    *UNSUPPORTED_ALERT_METRIC_TYPES,
+                    MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    # Added on a topic page, never from this list.
+                    *TOPIC_METRIC_TYPES,
                 }
+            ]
+            # A feedback score alert watches one label, so each label is an
+            # option of its own: its id is the alert's ``metric``.
+            label_choices = [
+                {
+                    "id": str(label.id),
+                    "name": label.name,
+                    "metric_type": MonitorMetricTypeChoices.ANNOTATION_SCORE.value,
+                    "output_type": label.type,
+                    "choices": label_options(label),
+                }
+                for label in alert_labels(project, org)
             ]
 
             eval_options = [
@@ -992,7 +1067,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
             ]
 
-            return self._gm.success_response(system_options + eval_options)
+            return self._gm.success_response(
+                system_options + eval_options + label_choices
+            )
         except Exception as e:
             logger.error(f"Failed to get monitor metric options: {e}", exc_info=True)
             return self._gm.bad_request(get_error_message("FAILED_TO_GET_MONITOR"))
@@ -1022,6 +1099,13 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     if getattr(request, "workspace", None):
                         data["workspace"] = request.workspace.id
                     data["created_by"] = request.user.id
+                    # A preview never delivers; a duplicate's form holds masked
+                    # destinations that only its save can resolve.
+                    for field in (
+                        *MONITOR_DELIVERY_CREDENTIAL_FIELDS,
+                        "dynatrace_environment_url",
+                    ):
+                        data.pop(field, None)
                 serializer = self.get_serializer(instance, data=data)
                 if not serializer.is_valid():
                     return self._gm.bad_request(serializer.errors)
@@ -1043,8 +1127,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor preview is temporarily unavailable. Please retry.",
                 code="monitor_preview_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            raise
         except Exception:  # noqa: BLE001 - request boundary; return sanitized 500
             logger.exception("monitor_threshold_preview_failed")
             return self._gm.internal_server_error_response("Failed to preview monitor")
@@ -1164,11 +1246,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # A monitor filter over trace content that cannot be answered
-            # exactly: the global handler answers the typed 503 (with
-            # Retry-After only when retrying can help), never a 500.
-            raise
         except Exception as e:
             logger.error(
                 f"Failed to get monitor preview graph data: {e}", exc_info=True
@@ -1254,9 +1331,6 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 "Monitor graph data is temporarily unavailable. Please retry.",
                 code="monitor_graph_unavailable",
             )
-        except (TrajectoryContentUnavailable, TrajectoryHydrationUnavailable):
-            # The same typed 503 as the preview graph.
-            raise
         except Exception as e:
             # CH/query failures are server-side; 400 would mask them as client bugs.
             logger.error(f"Failed to get monitor graph data: {e}", exc_info=True)

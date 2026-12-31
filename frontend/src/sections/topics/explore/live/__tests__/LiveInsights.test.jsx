@@ -1327,7 +1327,7 @@ describe("Where the money goes", () => {
   });
 });
 
-describe("Struggles with no error", () => {
+describe("Struggles with few errors", () => {
   const silentItems = [
     {
       topic_id: "promo",
@@ -1371,7 +1371,7 @@ describe("Struggles with no error", () => {
     const promo = screen.getByRole("button", {
       name: "Promo code not working: 38% re-asked, 0% with an error",
     });
-    expect(within(promo).getByText("No errors")).toBeVisible();
+    expect(within(promo).getByText("Few errors")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Signal: Re-asked" }));
     expect(screen.queryByRole("menuitem", { name: "Left early" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Left mid-way" }));

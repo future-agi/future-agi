@@ -90,6 +90,15 @@ func (*triggerRouteControl) SigningKey(context.Context, ct.Binding) ([]byte, err
 func (*triggerRouteControl) Organizations(context.Context) ([]string, error) {
 	return []string{"org-a"}, nil
 }
+func (c *triggerRouteControl) ConnectedApps(_ context.Context, _ *http.Request, org string) ([]ct.ConnectedApp, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	if org != "org-a" {
+		return []ct.ConnectedApp{}, nil
+	}
+	return []ct.ConnectedApp{{ConnectorID: "connection", Title: "Fixture", Events: []ct.AppEvent{{EventDescriptor: ct.EventDescriptor{Event: "issue.created"}, Delivery: "webhook"}}}}, nil
+}
 func (*triggerRouteControl) AdminScope(_ context.Context, r *http.Request, org, agent, connector string) (ct.Scope, error) {
 	// A control-plane double, not a production trust rule for actor headers.
 	if org != "org-a" || (agent != "" && agent != "agent-a") || (connector != "" && connector != "connection") || r.Header.Get("X-Test-Actor") != "actor-a" {
@@ -451,6 +460,28 @@ func TestTriggerWorkspaceRoutes(t *testing.T) {
 	got = triggerRouteCall(srv, "GET", "/-/orgs/org-a/connectors/connection/trigger-events", "", true)
 	if got.Code != 503 || strings.Contains(got.Body.String(), "private") {
 		t.Fatalf("outage=%d %s", got.Code, got.Body)
+	}
+}
+func TestTriggerRouteListsEveryConnectedApp(t *testing.T) {
+	srv, _, control, _ := triggerRouteFixture(t, true)
+	path := "/-/orgs/org-a/connectors/-/trigger-events"
+	got := triggerRouteCall(srv, "GET", path, "", true)
+	if got.Code != 200 || strings.TrimSpace(got.Body.String()) != `[{"connectorId":"connection","title":"Fixture","events":[{"event":"issue.created","description":"","delivery":"webhook"}]}]` {
+		t.Fatalf("list=%d %s", got.Code, got.Body)
+	}
+	if got = triggerRouteCall(srv, "GET", path, "", false); got.Code != 401 {
+		t.Fatalf("without the admin credential=%d %s", got.Code, got.Body)
+	}
+	if got = triggerRouteCall(srv, "GET", strings.Replace(path, "org-a", "org-b", 1), "", true); got.Code != 200 || strings.TrimSpace(got.Body.String()) != "[]" {
+		t.Fatalf("org without an app=%d %s", got.Code, got.Body)
+	}
+	// "-" is every app in this list only: no trigger can be made for it.
+	if got = triggerRouteCall(srv, "POST", "/-/orgs/org-a/agents/agent-a/triggers", `{"connectorId":"-","event":"issue.created"}`, true); got.Code != 404 {
+		t.Fatalf("create for every app=%d %s", got.Code, got.Body)
+	}
+	control.err = &ct.Error{Status: 503, Code: "trigger_unavailable"}
+	if got = triggerRouteCall(srv, "GET", path, "", true); got.Code != 503 {
+		t.Fatalf("settings not loaded=%d %s", got.Code, got.Body)
 	}
 }
 func TestTriggerRouteErrorsNeverExposeDiagnostics(t *testing.T) {

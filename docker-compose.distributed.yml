@@ -168,7 +168,6 @@ x-backend-env: &backend-env
   AGENTCC_HARNESS_API_KEY: ${AGENTCC_HARNESS_API_KEY:-}
   AGENTCC_BASE_URL: ${AGENTCC_BASE_URL:-}
   AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
-  AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
   RECAPTCHA_ENABLED: ${RECAPTCHA_ENABLED:-false}
   RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:-}
   MAILGUN_API_KEY: ${MAILGUN_API_KEY:-}
@@ -243,13 +242,14 @@ x-backend-env: &backend-env
   REDIS_HOST: redis
   REDIS_PORT: 6379
   REDIS_URL: redis://redis:6379/0
+  # Dedicated billing/gateway Redis URL (e.g. redis://redis:6379/6 when
+  # agentcc-gateway runs with AGENTCC_REDIS_DB=6) so Temporal settlement drain
+  # and revocation checks read the gateway's Redis DB rather than DB 0.
+  AGENTCC_BILLING_REDIS_URL: ${AGENTCC_BILLING_REDIS_URL:-}
+  AGENTCC_BILLING_REDIS_REQUIRED: ${AGENTCC_BILLING_REDIS_REQUIRED:-}
   REDIS_CACHE_URL: redis://redis:6379/1
   REDIS_LOCK_URL: redis://redis:6379/2
   REDIS_STATE_URL: redis://redis:6379/2
-  # The trajectory seen store's own Redis, as a redis:// or rediss:// URL with
-  # its database: the Redis of the collector's FI_TRAJECTORY_SEEN_REDIS_ADDR.
-  # Empty: the store shares the collector's Redis.
-  FI_TRAJECTORY_SEEN_REDIS_URL: ${FI_TRAJECTORY_SEEN_REDIS_URL:-}
 
   # Django Channels layer (live updates) on the shared Redis; no broker service.
   CHANNEL_LAYER_BACKEND: redis
@@ -327,7 +327,7 @@ services:
   postgres-schema-bootstrap:
     <<: &backend-bootstrap
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
       # x-release-please-end
       working_dir: /app/backend
       restart: "no"
@@ -469,11 +469,16 @@ services:
 
   frontend:
     # x-release-please-start-version
-    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.0}
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.68.2}
     # x-release-please-end
+    # Every interface while the bind is unset; the installer and deploy/setup.sh
+    # write 127.0.0.1 for a new install.
     ports:
-      - "${FI_UI_BIND-127.0.0.1}:${FRONTEND_PORT:-3000}:8080"
+      - "${FI_UI_BIND-}:${FRONTEND_PORT:-3000}:8080"
     environment:
+      # The container port published above. UI images v1.60 to v1.68, which a
+      # FRONTEND_VERSION in .env can still select, listen on 80 without it.
+      FRONTEND_HTTP_PORT: "8080"
       # The API as browsers reach it: the backend's published port unless set.
       # Override per deployment (e.g. https://api.example.com for split-domain).
       VITE_HOST_API: ${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}
@@ -504,7 +509,7 @@ services:
 
   backend:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
     # x-release-please-end
     ports:
       - "${BACKEND_PORT:-8000}:80"
@@ -562,7 +567,7 @@ services:
 
   worker:
     # x-release-please-start-version
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
     # x-release-please-end
     env_file:
       - path: .env
@@ -600,7 +605,7 @@ services:
   worker-default:
     <<: &queue-worker
       # x-release-please-start-version
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.0}
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.68.2}
       # x-release-please-end
       profiles: ["workers", "all", "full"]
       env_file:
@@ -721,7 +726,7 @@ services:
     # instead of requiring the var — avoids breaking every compose command when
     # SIMULATION_RUNNER_VERSION is unset.
     # x-release-please-start-version
-    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.68.0}
+    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.68.2}
     # x-release-please-end
     environment:
       <<: *backend-env
@@ -786,10 +791,11 @@ services:
   # the shipped example via AGENTCC_CONFIG_PATH).
   agentcc-gateway:
     # x-release-please-start-version
-    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.0}
+    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.68.2}
     # x-release-please-end
+    # As FI_UI_BIND on the frontend above.
     ports:
-      - "${FI_GATEWAY_BIND-127.0.0.1}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
+      - "${FI_GATEWAY_BIND-}:${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
       - path: .env
         required: false
@@ -797,7 +803,6 @@ services:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
-      AGENTCC_MCP_DJANGO_SECRET: ${AGENTCC_MCP_DJANGO_SECRET:-}
       # Serve admin endpoints (/-/*) on an internal-only port (not published to
       # the host) so only services on the Compose network can reach them. Set
       # AGENTCC_ADMIN_LISTEN_ADDR= (empty) and AGENTCC_ADMIN_URL=http://agentcc-gateway:8080
@@ -835,7 +840,7 @@ services:
 
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.68.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.2}
     # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
@@ -913,7 +918,7 @@ services:
   # must list both networks: [default, executor].
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.0}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.2}
     # x-release-please-end
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
@@ -938,6 +943,7 @@ services:
     environment:
       # The backends send it (x-backend-env); without it every run is refused.
       CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
+      CODE_EXECUTOR_ALLOW_NETWORK: ${CODE_EXECUTOR_ALLOW_NETWORK:-}
       CODE_EXECUTOR_EGRESS_PORTS: ${CODE_EXECUTOR_EGRESS_PORTS:-80,443}
       CODE_EXECUTOR_INTERNAL_CIDRS: ${CODE_EXECUTOR_INTERNAL_CIDRS:-}
       CODE_EVAL_EXTRA_MODULES: ${CODE_EVAL_EXTRA_MODULES:-}
@@ -1246,15 +1252,6 @@ services:
       FI_HTTP_ADDR: ":4318"
       FI_ADMIN_ADDR: ":9464"
       FI_DEAD_LETTER_FILE: /var/lib/fi-collector/dead_letter.jsonl
-      # Trajectory store dedup (off, canary, on). Off in this release: the
-      # collector refuses to start otherwise.
-      FI_TRAJECTORY_DEDUP_MODE: ${FI_TRAJECTORY_DEDUP_MODE:-off}
-      # The seen store's own Redis, read only with dedup on. Empty: the store
-      # shares FI_AUTH_REDIS_ADDR. Set the backend's
-      # FI_TRAJECTORY_SEEN_REDIS_URL to the same Redis.
-      FI_TRAJECTORY_SEEN_REDIS_ADDR: ${FI_TRAJECTORY_SEEN_REDIS_ADDR:-}
-      FI_TRAJECTORY_SEEN_REDIS_PASSWORD: ${FI_TRAJECTORY_SEEN_REDIS_PASSWORD:-}
-      FI_TRAJECTORY_SEEN_REDIS_TLS: ${FI_TRAJECTORY_SEEN_REDIS_TLS:-false}
     volumes:
       - fi-collector-data:/var/lib/fi-collector
     depends_on:

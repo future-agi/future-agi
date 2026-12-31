@@ -79,6 +79,7 @@ def no_clickhouse():
         patch.object(feed, "_fetch_success_trace_pass_reel", return_value=[]),
         patch.object(feed, "_cluster_highlight_terms", return_value=[]),
         patch.object(feed, "_fetch_events_over_time_with_passing", return_value=[]),
+        patch.object(feed, "_users_by_day", return_value={}),
         patch.object(feed, "_users_affected_in_window", return_value=0),
         patch.object(feed, "_project_scope_total", return_value=10),
         # The recording gate's probe of the issue's traces: no span of them
@@ -435,6 +436,69 @@ def test_session_eval_issue_scores_agree_across_tabs(session_eval_issue, no_clic
     assert score.value == "0.60"
     assert meta.eval_score == pytest.approx(0.6)
     assert [t.label for t in trends] == ["Eval A"]
+
+
+ROOTLESS_TRACE = str(uuid.uuid4())
+
+
+def _members_with_rootless(trace_ids, *_args, include_unavailable=False, **_kwargs):
+    """``_resolve_member_traces`` stand-in: ``ROOTLESS_TRACE`` has no CH root
+    span, so a legacy issue lists no row for it."""
+    return {
+        str(t): feed._CHTraceShim(str(t), None)
+        for t in trace_ids
+        if include_unavailable or str(t) != ROOTLESS_TRACE
+    }
+
+
+def test_traces_tab_and_sidebar_score_a_rootless_member_alike(scope, no_clickhouse):
+    """A legacy member with no root span gets no Traces tab row, but its eval
+    still counts in the issue-wide score on the tab and in the sidebar."""
+    cluster = scope["cluster"]
+    project_id = str(cluster.project_id)
+    ErrorClusterTraces.objects.create(cluster=cluster, trace_id=ROOTLESS_TRACE)
+    _trace_eval(scope["local_config"], 0.6, LOCAL_REASON)
+    _trace_eval(scope["local_config"], 0.2, LOCAL_REASON, trace_id=ROOTLESS_TRACE)
+
+    with patch.object(
+        feed, "_resolve_member_traces", side_effect=_members_with_rootless
+    ):
+        tab = feed.get_traces_tab(CLUSTER_ID, [project_id])
+        sidebar = feed.get_sidebar(CLUSTER_ID, [project_id])
+
+    assert [row.id for row in tab.traces] == [SHARED_TRACE]
+    assert tab.aggregates.total_traces == 1
+    assert tab.aggregates.avg_score == pytest.approx(0.4)
+    assert sidebar.ai_metadata.eval_score == tab.aggregates.avg_score
+
+
+def test_traces_tab_and_sidebar_score_a_traceless_session_alike(
+    session_eval_issue, no_clickhouse
+):
+    """A session member with no trace gets no Traces tab row, but its
+    session-target eval still counts on the tab and in the sidebar."""
+    cluster = session_eval_issue
+    project_id = str(cluster.project_id)
+    traceless_session = str(uuid.uuid4())
+    config_a = cluster.eval_config
+    _session_eval(config_a, traceless_session, 0.2, "A-reason")
+    ErrorClusterTraces.objects.create(
+        cluster=cluster, trace_session_id=traceless_session
+    )
+
+    with (
+        patch.object(
+            feed, "_session_traces_map", return_value={SESSION_ID: [REP_TRACE]}
+        ),
+        patch.object(feed, "_fetch_latest_trace_id_batch", return_value={}),
+    ):
+        tab = feed.get_traces_tab(cluster.cluster_id, [project_id])
+        sidebar = feed.get_sidebar(cluster.cluster_id, [project_id])
+
+    assert [row.id for row in tab.traces] == [REP_TRACE]
+    assert tab.aggregates.total_traces == 1
+    assert tab.aggregates.avg_score == pytest.approx(0.4)
+    assert sidebar.ai_metadata.eval_score == tab.aggregates.avg_score
 
 
 def test_eval_reads_without_a_project_return_nothing(both_evals):

@@ -111,6 +111,7 @@ type Metering struct {
 	pg                 *pgxpool.Pool
 	log                *slog.Logger
 	allowanceOverrides map[string]int64
+	now                func() time.Time // dates a check; its month is the counters' month
 
 	failOpenLoggedAt atomic.Int64  // unix nanoseconds of the last fail-open log line
 	failOpenUnlogged atomic.Uint64 // fail-open checks not yet reported in a log line
@@ -147,7 +148,7 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 		log.Warn("metering lua script load failed, the first quota check loads it", "err", err)
 	}
 
-	return &Metering{rdb: rdb, pg: pgRead, log: log, allowanceOverrides: loadEnvAllowanceOverrides()}
+	return &Metering{rdb: rdb, pg: pgRead, log: log, allowanceOverrides: loadEnvAllowanceOverrides(), now: time.Now}
 }
 
 // CheckUsage checks if an org can perform a billable action. A nil Metering
@@ -158,6 +159,13 @@ func NewMetering(rdb *redis.Client, pgRead *pgxpool.Pool, log *slog.Logger) *Met
 // can be read. When PostgreSQL cannot answer the plan or allowance lookup on a
 // cache miss, the action is refused with Unavailable set.
 func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amount int64) CheckResult {
+	return m.checkUsage(ctx, orgID, eventType, amount, nil)
+}
+
+// checkUsage is CheckUsage. With a non-nil held, a check against the
+// collector's own byte counter also reserves the amount and sets held; it is
+// set too when the script's reply was lost, as Redis may have run it.
+func (m *Metering) checkUsage(ctx context.Context, orgID, eventType string, amount int64, held **IngestReservation) CheckResult {
 	if m == nil {
 		return CheckResult{Allowed: true}
 	}
@@ -193,6 +201,14 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 		allowance, hasAllowance, allowErr := m.resolveHardCapAllowance(
 			ctx, orgID, plan, dimension, overrideRaw, oErr == nil && overrideRaw != "",
 		)
+		hasLifetime := lifetimeExistsCmd.Val() > 0
+		if allowErr == nil && hasLifetime && hasAllowance && allowance >= 0 {
+			// An organization from before Pricing V2 has monthly allowances, so
+			// its usage since it joined does not count against them.
+			var monthly bool
+			monthly, allowErr = m.isFromBeforePricingV2(ctx, orgID)
+			hasLifetime = !monthly
+		}
 		if allowErr != nil {
 			if isCounterStoreError(allowErr) {
 				return m.failOpen("allowance", orgID, dimension, allowErr)
@@ -201,14 +217,24 @@ func (m *Metering) CheckUsage(ctx context.Context, orgID, eventType string, amou
 			return quotaUnavailable(dimension)
 		}
 		if hasAllowance && allowance >= 0 {
-			now := time.Now().UTC()
-			usageKey := ResolveUsageKey(orgID, dimension, now, lifetimeExistsCmd.Val() > 0)
+			now := m.now().UTC()
+			usageKey := ResolveUsageKey(orgID, dimension, now, hasLifetime)
 
 			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
-			result, err := checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
-				fmt.Sprintf("%d", allowance),
-				fmt.Sprintf("%d", amount),
-			).Int64()
+			var result int64
+			var err error
+			if held != nil && usageKey == ObserveIngestKey(orgID, now) {
+				r := newIngestReservation(m.rdb, usageKey, amount)
+				result, err = r.reserve(quotaCtx, now, allowance, amount)
+				if err != nil || result != -1 {
+					*held = r
+				}
+			} else {
+				result, err = checkQuota.Run(quotaCtx, m.rdb, []string{usageKey},
+					fmt.Sprintf("%d", allowance),
+					fmt.Sprintf("%d", amount),
+				).Int64()
+			}
 			cancel()
 			if err != nil {
 				return m.failOpen("quota script", orgID, dimension, err)
@@ -373,12 +399,14 @@ func (m *Metering) getCachedTracingBillingMode(ctx context.Context, orgID string
 	return mode, nil
 }
 
+const observeIngestKeyPrefix = "obsbytes:"
+
 // ObserveIngestKey returns the collector-owned monthly Redis byte-counter key
 // read by CheckIngestBytes and incremented with INCRBY by UsageEmitter.
 // It is intentionally distinct from usage:{org}:observe_ingest_gb:{period},
 // which the billing consumer updates in floating-point GB with INCRBYFLOAT.
 func ObserveIngestKey(orgID string, at time.Time) string {
-	return fmt.Sprintf("obsbytes:%s:%s", orgID, at.UTC().Format("2006-01"))
+	return fmt.Sprintf("%s%s:%s", observeIngestKeyPrefix, orgID, at.UTC().Format("2006-01"))
 }
 
 // MonthlyUsageKey returns the UTC monthly Redis counter key shared with Python

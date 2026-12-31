@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: costheta
+version: 1.0.0
+name: costheta
+description: Verifiable physical randomness from cosmic-ray detections. Free beacon, paid signed decisions.
+vendor:
+  name: costheta
+  domains:
+  - costheta.dev
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://costheta.dev
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://costheta.dev
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -36,7 +36,12 @@ export default function AnnotationsPageLayout({
         <AnnotationsTabs />
       </Box>
 
-      {toolbar && <ListToolbar sx={{ px: 3 }}>{toolbar}</ListToolbar>}
+      {/* On a phone the controls go on more lines instead of being crushed. */}
+      {toolbar && (
+        <ListToolbar useFlexGap sx={{ px: 3, flexWrap: "wrap" }}>
+          {toolbar}
+        </ListToolbar>
+      )}
 
       <Box
         sx={{

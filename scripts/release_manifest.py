@@ -349,16 +349,187 @@ def _to_map(items: list[str]) -> dict[str, Path]:
     }
 
 
+_CANDIDATE_IMAGES = ("deploy-host", "console", "edge")
+_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _candidate_hex(value: Any, label: str) -> str:
+    return _hex(value, _H40, label)
+
+
+def _candidate_digest(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not _DIGEST.fullmatch(value):
+        raise ManifestError(f"invalid {label}: {value!r}")
+    return value
+
+
+def _candidate_status(value: Any, label: str) -> None:
+    if value not in (True, "passed", "pass", "green", "success"):
+        raise ManifestError(f"{label} is not passing")
+
+
+def verify_candidate_set(candidate: dict[str, Any]) -> dict[str, Any]:
+    """Validate candidate image provenance without contacting a registry.
+
+    A candidate is deliberately evidence only: each hosted image must have a
+    digest, FA and EE source revision, a successful EE CI result for that exact
+    revision, and a successful smoke result.  The three image names are fixed so
+    a missing or misspelled image cannot silently pass.
+    """
+    if not isinstance(candidate, dict):
+        raise ManifestError("candidate set must be an object")
+    images = candidate.get("images")
+    if isinstance(images, dict):
+        images = [
+            dict(value, name=name) if isinstance(value, dict) else value
+            for name, value in images.items()
+        ]
+    if not isinstance(images, list):
+        raise ManifestError("candidate set requires an images list or object")
+    by_name: dict[str, dict[str, Any]] = {}
+    for image in images:
+        if not isinstance(image, dict):
+            raise ManifestError("each candidate image must be an object")
+        name = image.get("name")
+        if name in by_name:
+            raise ManifestError(f"duplicate candidate image: {name!r}")
+        if name not in _CANDIDATE_IMAGES:
+            raise ManifestError(f"unknown candidate image: {name!r}")
+        by_name[name] = image
+    missing = [name for name in _CANDIDATE_IMAGES if name not in by_name]
+    if missing:
+        raise ManifestError("missing candidate image(s): " + ", ".join(missing))
+
+    candidate_fa = candidate.get("fa_revision")
+    if candidate_fa is not None:
+        _candidate_hex(candidate_fa, "fa_revision")
+    candidate_ee = candidate.get("ee_revision")
+    if candidate_ee is not None:
+        _candidate_hex(candidate_ee, "ee_revision")
+    expected_digests = candidate.get("digests", {})
+    if expected_digests is not None and not isinstance(expected_digests, dict):
+        raise ManifestError("digests must be an object when provided")
+    common_ci = candidate.get("ee_ci")
+    if common_ci is not None and not isinstance(common_ci, dict):
+        raise ManifestError("ee_ci must be an object when provided")
+    common_smoke = candidate.get("smoke")
+    if common_smoke is not None and not isinstance(common_smoke, dict):
+        raise ManifestError("smoke must be an object when provided")
+    checked: list[dict[str, Any]] = []
+    for name in _CANDIDATE_IMAGES:
+        image = by_name[name]
+        digest = _candidate_digest(
+            image.get("digest", image.get("registry_digest")), f"{name} digest"
+        )
+        source = image.get("source")
+        if source is not None and not isinstance(source, dict):
+            raise ManifestError(f"{name} source must be an object")
+        source = source or {}
+        expected = image.get("expected_digest", image.get("published_digest"))
+        if expected is None and isinstance(expected_digests, dict):
+            expected = expected_digests.get(name)
+        if expected is not None and digest != _candidate_digest(
+            expected, f"{name} expected digest"
+        ):
+            raise ManifestError(f"{name} digest does not match expected digest")
+        fa = image.get(
+            "fa_revision",
+            image.get(
+                "fa_sha", source.get("fa_revision", source.get("fa_sha", candidate_fa))
+            ),
+        )
+        ee = image.get(
+            "ee_revision",
+            image.get(
+                "ee_sha", source.get("ee_revision", source.get("ee_sha", candidate_ee))
+            ),
+        )
+        _candidate_hex(fa, f"{name} fa_revision")
+        _candidate_hex(ee, f"{name} ee_revision")
+        if candidate_fa is not None and fa != candidate_fa:
+            raise ManifestError(
+                f"{name} fa_revision differs from candidate fa_revision"
+            )
+        if candidate_ee is not None and ee != candidate_ee:
+            raise ManifestError(
+                f"{name} ee_revision differs from candidate ee_revision"
+            )
+        ci = image.get("ee_ci", common_ci)
+        if not isinstance(ci, dict):
+            raise ManifestError(f"{name} requires ee_ci result")
+        ci_commit = ci.get("commit", ci.get("revision", ci.get("sha")))
+        _candidate_hex(ci_commit, f"{name} ee_ci commit")
+        if ci_commit != ee:
+            raise ManifestError(
+                f"{name} EE CI result is for {ci_commit}, expected {ee}"
+            )
+        _candidate_status(
+            ci.get("status", ci.get("conclusion", ci.get("passed"))), f"{name} EE CI"
+        )
+        smoke = image.get("smoke", common_smoke)
+        if not isinstance(smoke, dict):
+            raise ManifestError(f"{name} requires smoke result")
+        smoke_value = smoke.get("status", smoke.get("conclusion", smoke.get("passed")))
+        if smoke_value is False:
+            raise ManifestError(f"{name} smoke is not passing")
+        _candidate_status(smoke_value, f"{name} smoke")
+        checked.append(
+            {
+                "name": name,
+                "digest": digest,
+                "fa_revision": fa,
+                "ee_revision": ee,
+                "ee_ci": {"commit": ci_commit, "status": "passed"},
+                "smoke": {"status": "passed"},
+            }
+        )
+    fa_values = {item["fa_revision"] for item in checked}
+    ee_values = {item["ee_revision"] for item in checked}
+    if len(fa_values) != 1 or len(ee_values) != 1:
+        raise ManifestError("candidate images must use one FA and one EE revision")
+    return {
+        "schema_version": 1,
+        "evidence": "candidate",
+        "promotion": False,
+        "fa_revision": candidate_fa or checked[0]["fa_revision"],
+        "ee_revision": candidate_ee or checked[0]["ee_revision"],
+        "images": checked,
+    }
+
+
+def write_candidate_attestation(
+    candidate: dict[str, Any], output: Path
+) -> dict[str, Any]:
+    """Validate and write a deterministic, explicitly non-promotion attestation."""
+    attestation = verify_candidate_set(candidate)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(
+        json.dumps(attestation, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return attestation
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    for f in "--release --spec --verify --render-md --render-html".split():
+    for (
+        f
+    ) in "--release --spec --verify --render-md --render-html --candidate-set".split():
         ap.add_argument(f)
     for f in "--entry --repo-dir --public-repo-dir --bundle".split():
         ap.add_argument(f, action="append", default=[])
     ap.add_argument("-o", "--output")
     ap.add_argument("--require-public-tags", action="store_true")
+    ap.add_argument("--attestation", help="write a candidate-evidence attestation")
     a = ap.parse_args(argv)
     try:
+        if a.candidate_set:
+            candidate = json.loads(Path(a.candidate_set).read_text(encoding="utf-8"))
+            destination = a.attestation or a.output
+            if destination:
+                write_candidate_attestation(candidate, Path(destination))
+            else:
+                verify_candidate_set(candidate)
+            return 0
         if a.verify:
             d = json.loads(Path(a.verify).read_text(encoding="utf-8"))
             verify_manifest(

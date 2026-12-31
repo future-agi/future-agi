@@ -2,11 +2,18 @@ package budget
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
@@ -38,6 +45,10 @@ func newModelSpendRedisStub() *modelSpendRedisStub {
 
 func (s *modelSpendRedisStub) bucket(org, level, key, period string) string {
 	return org + "|" + level + "|" + key + "|" + period
+}
+
+func (s *modelSpendRedisStub) GetSpends(org string, levels []budgetpkg.SpendLevel) []budgetpkg.SpendReading {
+	return readEach(s.GetSpend, org, levels)
 }
 
 func (s *modelSpendRedisStub) Available() bool { return true }
@@ -133,9 +144,10 @@ func TestOrgPerModelLimitMatchesCustomConnectionAcrossLevels(t *testing.T) {
 			for _, sp := range spellings {
 				t.Run(lc.name+"/"+sp.name, func(t *testing.T) {
 					cfg := lc.makeCfg(&tenant.BudgetLevelConfig{
-						Limit:    ownLimit,
-						Action:   tenant.BudgetActionBlock,
-						PerModel: map[string]float64{sp.limitKey: 5},
+						Limit:         ownLimit,
+						Action:        tenant.BudgetActionBlock,
+						PerModel:      map[string]float64{sp.limitKey: 5},
+						PerModelAlone: ownLimit == 0,
 					})
 					p := New(nil, testPricing(), false, testTenantStoreWithProviders(orgID, cfg, sp.providers...))
 					mk := func() *models.RequestContext {
@@ -537,4 +549,259 @@ func TestOrgPerModelLimitLateBookingWithCustomConnection(t *testing.T) {
 			t.Fatalf("call to %q admitted after late booking spent $6 of $5 limit", callModel)
 		}
 	}
+}
+
+type aliasRecordingHoldBackend struct {
+	*modelSpendRedisStub
+	mu          sync.Mutex
+	lastAliases []string
+	modelHolds  map[string]map[string]float64
+	holdModels  map[string]string
+}
+
+func newAliasRecordingHoldBackend() *aliasRecordingHoldBackend {
+	return &aliasRecordingHoldBackend{
+		modelSpendRedisStub: newModelSpendRedisStub(),
+		modelHolds:          make(map[string]map[string]float64),
+		holdModels:          make(map[string]string),
+	}
+}
+
+func (b *aliasRecordingHoldBackend) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, _ time.Duration, admitLone bool, modelAliases ...string) (float64, bool, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lastAliases = append([]string(nil), modelAliases...)
+	bucket := b.bucket(org, level, key, period)
+
+	b.modelSpendRedisStub.mu.Lock()
+	spentMap := b.modelSpendRedisStub.models[bucket]
+	modelSpent := spentMap[model]
+	for _, alias := range modelAliases {
+		if alias != "" && alias != model {
+			modelSpent += spentMap[alias]
+		}
+	}
+	b.modelSpendRedisStub.mu.Unlock()
+
+	var modelHeld float64
+	for hid, amt := range b.modelHolds[bucket] {
+		if hid == holdID {
+			continue
+		}
+		hm := b.holdModels[bucket+"|"+hid]
+		if hm == model || slices.Contains(modelAliases, hm) {
+			modelHeld += amt
+		}
+	}
+	if model != "" && modelLimit > 0 {
+		refused := modelSpent+modelHeld+amount > modelLimit+1e-9
+		if admitLone {
+			refused = modelSpent >= modelLimit-1e-9 || (modelHeld > 0 && modelSpent+modelHeld+amount > modelLimit+1e-9)
+		}
+		if refused {
+			return -1, false, true
+		}
+	}
+	if b.modelHolds[bucket] == nil {
+		b.modelHolds[bucket] = make(map[string]float64)
+	}
+	b.modelHolds[bucket][holdID] = amount
+	b.holdModels[bucket+"|"+holdID] = model
+	return modelSpent + modelHeld + amount, true, true
+}
+
+func (b *aliasRecordingHoldBackend) ReleaseHold(org, level, key, period, _, holdID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	bucket := b.bucket(org, level, key, period)
+	delete(b.modelHolds[bucket], holdID)
+	delete(b.holdModels, bucket+"|"+holdID)
+	return true
+}
+
+func TestOrgPerModelLimitReserveHoldAliases(t *testing.T) {
+	const orgID = "org-hold-aliases"
+	cases := []struct {
+		name      string
+		providers []string
+		limitKey  string
+		callModel string
+		want      []string
+	}{
+		{"known providers only sends zero aliases", []string{"openai", "openrouter"}, "m1", "openai/m1", nil},
+		{"single custom provider passes bounded alias", []string{"openai", "my-connection"}, "m1", "m1", []string{"my-connection/m1"}},
+		{"mixed-case custom provider passes configured and lowercase aliases", []string{"My-Connection"}, "m1", "m1", []string{"My-Connection/m1", "my-connection/m1"}},
+		{"bedrock ARN sends zero aliases", []string{"my-bedrock"}, "my-bedrock/arn:aws:bedrock:us-east-1:123:inference-profile/x", "my-bedrock/arn:aws:bedrock:us-east-1:123:inference-profile/x", nil},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := newAliasRecordingHoldBackend()
+			cfg := &tenant.BudgetsConfig{
+				Enabled:       true,
+				DefaultPeriod: "monthly",
+				Keys: map[string]*tenant.BudgetLevelConfig{
+					"k1": {Limit: 100, Action: tenant.BudgetActionBlock, PerModel: map[string]float64{tc.limitKey: 5}},
+				},
+			}
+			p := New(nil, testPricing(), false, testTenantStoreWithProviders(orgID, cfg, tc.providers...))
+			p.SetRedisBudget(backend)
+			p.SetAdmissionEstimator(func(_ context.Context, _ *models.RequestContext, _ Attempt) CallEstimate {
+				return CallEstimate{State: Estimated, USD: 0.6}
+			})
+			rc := makeRC(tc.callModel, tc.providers[0], map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_name": "k1"})
+			if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
+				t.Fatalf("ProcessRequest refused: %v", res.Error)
+			}
+			rc.RunFinalizers()
+			if !slices.Equal(backend.lastAliases, tc.want) {
+				t.Fatalf("ReserveHold aliases = %v, want %v", backend.lastAliases, tc.want)
+			}
+		})
+	}
+}
+
+func TestOrgPerModelLimitMultiReplicaLegacySpendRealRedis(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+	client, err := redisstate.NewClient(redisstate.Config{Address: addr})
+	if err != nil {
+		t.Fatalf("redis client: %v", err)
+	}
+	defer client.Close()
+
+	newReplica := func(orgID string, bs *redisstate.BudgetStore, strict bool, providers ...string) *Plugin {
+		cfg := &tenant.BudgetsConfig{
+			Enabled:           true,
+			DefaultPeriod:     "monthly",
+			AdmissionEstimate: strict,
+			Keys: map[string]*tenant.BudgetLevelConfig{
+				"k1": {Limit: 100, Action: tenant.BudgetActionBlock, PerModel: map[string]float64{"m1": 5.0}},
+			},
+		}
+		p := New(nil, testPricing(), false, testTenantStoreWithProviders(orgID, cfg, providers...))
+		p.SetRedisBudget(bs)
+		p.SetAdmissionEstimator(func(_ context.Context, _ *models.RequestContext, _ Attempt) CallEstimate {
+			return CallEstimate{State: Estimated, USD: 0.6}
+		})
+		return p
+	}
+
+	runTwoReplicas := func(t *testing.T, r1, r2 *Plugin, orgID, m1, m2 string) int32 {
+		t.Helper()
+		start := make(chan struct{})
+		release := make(chan struct{})
+		var checked, finished sync.WaitGroup
+		var admitted atomic.Int32
+		reqs := []struct {
+			p     *Plugin
+			model string
+		}{{r1, m1}, {r2, m2}}
+		for _, item := range reqs {
+			checked.Add(1)
+			finished.Add(1)
+			go func(p *Plugin, model string) {
+				defer finished.Done()
+				rc := makeRC(model, "my-connection", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_name": "k1"})
+				<-start
+				res := p.ProcessRequest(context.Background(), rc)
+				if res.Error == nil {
+					admitted.Add(1)
+				}
+				checked.Done()
+				<-release
+				if res.Error == nil {
+					rc.RunFinalizers()
+				}
+			}(item.p, item.model)
+		}
+		close(start)
+		checked.Wait()
+		got := admitted.Load()
+		close(release)
+		finished.Wait()
+		return got
+	}
+
+	cases := []struct {
+		name      string
+		providers []string
+		seed      map[string]float64
+		m1, m2    string
+		strict    bool
+	}{
+		{"canonical calls against legacy spend (default)", []string{"my-connection"}, map[string]float64{"my-connection/m1": 4.0}, "m1", "m1", false},
+		{"canonical calls against legacy spend (strict)", []string{"my-connection"}, map[string]float64{"my-connection/m1": 4.0}, "m1", "m1", true},
+		{"mixed canonical and custom calls against split spend", []string{"my-connection"}, map[string]float64{"my-connection/m1": 2.5, "m1": 1.5}, "m1", "my-connection/m1", false},
+		{"mixed-case custom provider against lowercase legacy spend", []string{"My-Connection"}, map[string]float64{"my-connection/m1": 4.0}, "m1", "m1", false},
+	}
+
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prefix := fmt.Sprintf("test:custom_mr:%d:%d:", i, time.Now().UnixNano())
+			bs1 := redisstate.NewBudgetStore(client, prefix)
+			bs2 := redisstate.NewBudgetStore(client, prefix)
+			const orgID = "org-mr-redis"
+			for model, cost := range tc.seed {
+				if _, ok := bs1.RecordSpend(orgID, "key", "k1", "monthly", model, cost); !ok {
+					t.Fatalf("seed %s failed", model)
+				}
+			}
+			r1 := newReplica(orgID, bs1, tc.strict, tc.providers...)
+			r2 := newReplica(orgID, bs2, tc.strict, tc.providers...)
+			if got := runTwoReplicas(t, r1, r2, orgID, tc.m1, tc.m2); got != 1 {
+				t.Fatalf("admitted %d concurrent $0.60 calls with $4.00 seeded spend under $5.00 limit, want 1", got)
+			}
+		})
+	}
+
+	t.Run("HoldAttempt fallback across two replicas enforces legacy spend", func(t *testing.T) {
+		prefix := fmt.Sprintf("test:custom_mr_hop:%d:", time.Now().UnixNano())
+		bs1 := redisstate.NewBudgetStore(client, prefix)
+		bs2 := redisstate.NewBudgetStore(client, prefix)
+		const orgID = "org-mr-hop"
+		if _, ok := bs1.RecordSpend(orgID, "key", "k1", "monthly", "my-connection/m1", 4.0); !ok {
+			t.Fatal("seed legacy spend failed")
+		}
+		r1 := newReplica(orgID, bs1, false, "my-connection")
+		r2 := newReplica(orgID, bs2, false, "my-connection")
+
+		rc1 := makeRC("primary", "openai", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_name": "k1"})
+		rc2 := makeRC("primary", "openai", map[string]string{tenant.MetadataKeyOrgID: orgID, "auth_key_name": "k1"})
+		if res := r1.ProcessRequest(context.Background(), rc1); res.Error != nil {
+			t.Fatalf("primary r1 refused: %v", res.Error)
+		}
+		defer rc1.RunFinalizers()
+		if res := r2.ProcessRequest(context.Background(), rc2); res.Error != nil {
+			t.Fatalf("primary r2 refused: %v", res.Error)
+		}
+		defer rc2.RunFinalizers()
+
+		rc1.FallbackModel = "my-connection/m1"
+		rc2.FallbackModel = "m1"
+		start := make(chan struct{})
+		var admitted atomic.Int32
+		var wg sync.WaitGroup
+		for _, pair := range []struct {
+			p     *Plugin
+			rc    *models.RequestContext
+			model string
+		}{{r1, rc1, "my-connection/m1"}, {r2, rc2, "m1"}} {
+			wg.Add(1)
+			go func(p *Plugin, rc *models.RequestContext, model string) {
+				defer wg.Done()
+				<-start
+				if err := p.HoldAttempt(context.Background(), rc, models.AttemptModelFallback, "my-connection", model); err == nil {
+					admitted.Add(1)
+				}
+			}(pair.p, pair.rc, pair.model)
+		}
+		close(start)
+		wg.Wait()
+		if got := admitted.Load(); got != 1 {
+			t.Fatalf("admitted %d concurrent fallback HoldAttempt calls against $4.00 legacy spend under $5.00 limit, want 1", got)
+		}
+	})
 }

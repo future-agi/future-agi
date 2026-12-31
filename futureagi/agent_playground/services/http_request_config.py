@@ -19,16 +19,18 @@ when the node runs.
 from __future__ import annotations
 
 import copy
-import re
 from typing import Any
 
 import jsonschema
 from django.core.exceptions import ValidationError
 
-HTTP_REQUEST_TEMPLATE_NAME = "http_request"
+from agent_playground.utils.jsonschema import validate as validate_jsonschema
+from agent_playground.utils.placeholders import (
+    is_single_placeholder,
+    iter_placeholders,
+)
 
-HTTP_VARIABLE_PATTERN = re.compile(r"\{\{\s*(?P<placeholder>.*?)\s*\}\}")
-_SINGLE_REFERENCE_PATTERN = re.compile(r"^\s*\{\{\s*[^{}\s][^{}]*?\s*\}\}\s*$")
+HTTP_REQUEST_TEMPLATE_NAME = "http_request"
 
 # Header names whose values are credentials. Compared case-insensitively.
 CREDENTIAL_HEADER_NAMES = frozenset(
@@ -66,7 +68,7 @@ def is_credential_reference(value: Any) -> bool:
     """True when ``value`` is empty or exactly one ``{{variable}}`` reference."""
     if value is None or value == "":
         return True
-    return isinstance(value, str) and bool(_SINGLE_REFERENCE_PATTERN.match(value))
+    return isinstance(value, str) and is_single_placeholder(value)
 
 
 def _check_credentials(config: dict[str, Any]) -> None:
@@ -102,7 +104,7 @@ def validate_http_request_config(config: Any, *, complete: bool) -> None:
     if not complete:
         schema = _draft_schema(schema)
     try:
-        jsonschema.validate(instance=config, schema=schema)
+        validate_jsonschema(config, schema)
     except jsonschema.ValidationError as e:
         location = ".".join(str(part) for part in e.absolute_path)
         prefix = f"Invalid config at '{location}'" if location else "Invalid config"
@@ -146,8 +148,8 @@ def extract_http_variables(config: dict[str, Any]) -> list[str]:
     seen: set[str] = set()
     variables: list[str] = []
     for text in text_parts:
-        for match in HTTP_VARIABLE_PATTERN.finditer(text):
-            name = match.group("placeholder").strip()
+        for placeholder in iter_placeholders(text):
+            name = placeholder.name
             if name and name not in seen:
                 seen.add(name)
                 variables.append(name)

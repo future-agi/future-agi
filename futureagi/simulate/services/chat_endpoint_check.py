@@ -16,11 +16,14 @@ chunk (or frame by frame) and checks both limits on each one, newline or not.
 from __future__ import annotations
 
 import codecs
+import contextlib
 import functools
 import json
 import queue
 import re
 import secrets
+import socket
+import threading
 import time
 import zlib
 from collections.abc import Callable, Iterator, Mapping
@@ -409,6 +412,32 @@ class _HttpConversation:
         return NOT_SUPPORTED
 
 
+class _DrainedStream:
+    """A socket closed only after its reader has let go of it. httpx-ws closes it under its
+    reader thread; over TLS that thread then reads whichever connection reuses the descriptor,
+    which broke the next turn's handshake."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+        self._reading = threading.Lock()
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        with self._reading:
+            data: bytes = self._stream.read(max_bytes, timeout)
+            return data
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._stream.write(buffer, timeout)
+
+    def close(self) -> None:
+        raw = self._stream.get_extra_info("socket")
+        if raw is not None:
+            with contextlib.suppress(OSError):
+                raw.shutdown(socket.SHUT_RDWR)
+        with self._reading:
+            self._stream.close()
+
+
 @functools.cache
 def _capped_session_class():
     """httpx-ws's session, counting what its reader takes off the socket during a turn and
@@ -418,6 +447,9 @@ def _capped_session_class():
     class CappedSession(WebSocketSession):
         wire_bytes = 0
         over_cap = False
+
+        def __init__(self, stream: Any, **options: Any) -> None:
+            super().__init__(_DrainedStream(stream), **options)
 
         def _read_stream(self, max_bytes: int) -> bytes:
             data: bytes = super()._read_stream(max_bytes)

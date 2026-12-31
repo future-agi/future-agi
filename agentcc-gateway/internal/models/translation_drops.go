@@ -17,6 +17,9 @@ type chatParam struct {
 
 // chatParams holds these settings in the order in which they are reported.
 var chatParams = []chatParam{
+	// 1 is what a model does without them.
+	{"temperature", func(r *ChatCompletionRequest) bool { return r.Temperature != nil && *r.Temperature != 1 }},
+	{"top_p", func(r *ChatCompletionRequest) bool { return r.TopP != nil && *r.TopP != 1 }},
 	{"stop", func(r *ChatCompletionRequest) bool { return responsesStopSet(r.Stop) }},
 	{"seed", func(r *ChatCompletionRequest) bool { return r.Seed != nil }},
 	{"logprobs", func(r *ChatCompletionRequest) bool { return r.Logprobs != nil && *r.Logprobs }},
@@ -107,7 +110,7 @@ var omittedParams = map[ChatRoute]map[string]bool{
 	RouteResponses: names("stop", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias", "n",
 		"prediction", "web_search_options", "data_sources", "user_security_context", "is_error", "image", "cache_control"),
 	RouteChat: names("is_error", "image", "cache_control"),
-	RouteMessages: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
+	RouteMessages: names("temperature", "top_p", "json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier", "input_audio", "functions", "is_error", "image", "cache_control"),
 	RouteMiniMax: names("json_schema", "n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "response_format", "thinking_budget", "verbosity", "service_tier", "input_audio", "functions", "is_error", "image", "cache_control"),
@@ -119,7 +122,7 @@ var omittedParams = map[ChatRoute]map[string]bool{
 	RouteCohere: names("n", "top_k", "min_p", "repetition_penalty", "reasoning", "seed", "logprobs", "top_logprobs", "frequency_penalty", "presence_penalty", "logit_bias",
 		"prediction", "web_search_options", "json_schema", "reasoning_effort", "thinking", "thinking_budget", "verbosity", "service_tier",
 		"parallel_tool_calls", "functions", "is_error", "input_audio", "file", "image", "cache_control", "custom_tools"),
-	RouteAccount: names("n", "functions", "custom_tools"),
+	RouteAccount: names("n", "functions", "file", "custom_tools"),
 }
 
 // someSent holds the settings on a route's list of which the provider takes some
@@ -170,12 +173,14 @@ func OmittedParams(route ChatRoute, req *ChatCompletionRequest) []string {
 		}
 		left := omitted[param.name] && param.set(req)
 		switch param.name { // these depend on the route and on the form
+		case "temperature", "top_p": // on the model
+			left = left && !ClaudeTakesSampling(req.Model)
 		case "is_error":
 			left = left && !takesErrorMark(route, req)
 		case "image":
 			left = left && partsLeft(route, req, "image_url") > 0
 		case "file", "input_audio":
-			left = left || partsLeft(route, req, param.name) > 0
+			left = left || partsLeft(route, req, param.name) > 0 || param.name == "file" && fileLinksLeft(route, req)
 		case "cache_control":
 			left = left && leavesCacheMarks(route, req)
 		}

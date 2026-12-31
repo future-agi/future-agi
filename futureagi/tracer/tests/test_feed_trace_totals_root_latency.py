@@ -3,7 +3,7 @@
 Error Feed trace rows, latency percentiles, and single-trace fallbacks all read
 through ``CHSpanReader.totals_by_trace_ids``. Latency comes from the newest
 live root span (matching the Observe trace list), while prompt and completion
-tokens stay summed across all live spans of the trace.
+tokens are summed over the newest version of each live span of the trace.
 """
 
 from __future__ import annotations
@@ -43,6 +43,8 @@ def _span_row(
     latency_ms: int | None = 1000,
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
+    cost: float = 0.0,
+    observation_type: str = "llm",
     created_at=None,
     deleted: bool = False,
 ) -> dict:
@@ -54,7 +56,7 @@ def _span_row(
         "org_id": org_id,
         "parent_span_id": parent_span_id,
         "name": "root" if not parent_span_id else "child",
-        "observation_type": "llm",
+        "observation_type": observation_type,
         "status": "ok",
         "start_time": now,
         "end_time": now + timedelta(milliseconds=latency_ms or 0),
@@ -62,6 +64,7 @@ def _span_row(
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "total_tokens": prompt_tokens + completion_tokens,
+        "cost": cost,
         "created_at": now,
         "updated_at": now,
         "deleted": deleted,
@@ -420,7 +423,7 @@ def test_feed_rows_and_aggregates_match_trace_list_single_version(ch_seed):
         ]
     )
 
-    rows, total = feed._fetch_trace_rows(
+    rows, total, _ = feed._fetch_trace_rows(
         cluster_id, pid, limit=50, offset=0, organization=org
     )
     agg = feed._fetch_traces_aggregates(cluster_id, pid)
@@ -475,7 +478,7 @@ def test_feed_rows_and_aggregates_match_trace_list_multi_version():
             version_from_created_at=True,
         )
 
-        rows, total = feed._fetch_trace_rows(
+        rows, total, _ = feed._fetch_trace_rows(
             cluster_id, pid, limit=50, offset=0, organization=org
         )
         agg = feed._fetch_traces_aggregates(cluster_id, pid)
@@ -485,6 +488,71 @@ def test_feed_rows_and_aggregates_match_trace_list_multi_version():
         assert rows[0].latency_ms == 2000
         assert agg.p50_latency == 2000
         assert rows[0].latency_ms == list_latencies[tid]
+    finally:
+        truncate_ch_spans()
+
+
+def test_feed_row_tokens_and_cost_count_each_span_once():
+    tid = str(uuid.uuid4())
+    root_id = str(uuid.uuid4())
+    child_id = str(uuid.uuid4())
+    deleted_id = str(uuid.uuid4())
+    cluster_id = f"E-SPAN-VER-{uuid.uuid4().hex[:6]}"
+    org, project = _make_project_and_cluster(cluster_id, tid)
+    ids = {"trace_id": tid, "project_id": str(project.id), "org_id": str(org.id)}
+    t0 = timezone.now() - timedelta(minutes=5)
+    t1 = t0 + timedelta(seconds=10)
+    first = {"prompt_tokens": 10, "completion_tokens": 5, "cost": 0.1}
+    updated = {"prompt_tokens": 20, "completion_tokens": 8, "cost": 0.2}
+
+    try:
+        # Each second version has another type, so it has another sorting key
+        # and stays stored beside the first whatever merges run.
+        seed_ch_spans(
+            [
+                _span_row(span_id=root_id, **ids, **first, created_at=t0),
+                _span_row(
+                    span_id=child_id,
+                    parent_span_id=root_id,
+                    **ids,
+                    **first,
+                    created_at=t0,
+                ),
+                _span_row(
+                    span_id=child_id,
+                    parent_span_id=root_id,
+                    observation_type="tool",
+                    **ids,
+                    **updated,
+                    created_at=t1,
+                ),
+                _span_row(
+                    span_id=deleted_id,
+                    parent_span_id=root_id,
+                    **ids,
+                    **first,
+                    created_at=t0,
+                ),
+                _span_row(
+                    span_id=deleted_id,
+                    parent_span_id=root_id,
+                    observation_type="tool",
+                    **ids,
+                    **first,
+                    created_at=t1,
+                    deleted=True,
+                ),
+            ],
+            version_from_created_at=True,
+        )
+
+        rows, total, _ = feed._fetch_trace_rows(
+            cluster_id, str(project.id), limit=50, offset=0, organization=org
+        )
+
+        assert total == 1
+        assert rows[0].tokens == 43
+        assert rows[0].cost == pytest.approx(0.3)
     finally:
         truncate_ch_spans()
 

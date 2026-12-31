@@ -33,7 +33,7 @@ def insert_embeddings_task(
         embedding_manager = EmbeddingManager()
         embedding_manager.db_client.create_table(table_name)
 
-        query = Q()
+        query = Q(row__deleted=False)
 
         if cell_id is not None:
             query &= Q(id=cell_id)

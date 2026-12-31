@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: contentin-linkedin
+version: 1.0.0
+name: ContentIn for Agents
+description: Give AI agents your LinkedIn voice, material, best posts and ICP-scored leads. You confirm posts.
+vendor:
+  name: ContentIn for Agents
+  domains:
+  - contentin.io
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://contentin.io/linkedin-for-ai-agents/
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://contentin.io/linkedin-for-ai-agents/
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

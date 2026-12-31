@@ -731,10 +731,12 @@ class TestAlertEventPipeline:
         issue.severity_source = "llm"
         issue.save(update_fields=["priority", "severity_source"])
         events.record_issue_event(cluster=issue, before=before, source_key="grade:1")
-        for key in ("publish:1", "grade:1"):
-            events._queue_event(
-                ErrorFeedIssueEvent.no_workspace_objects.get(source_key=key)
-            )
+        assert not ErrorFeedIssueEvent.no_workspace_objects.filter(
+            source_key="publish:1"
+        ).exists()
+        events._queue_event(
+            ErrorFeedIssueEvent.no_workspace_objects.get(source_key="grade:1")
+        )
 
         delivery = ErrorFeedAlertDelivery.no_workspace_objects.get(rule=critical)
         assert delivery.event.source_key == "grade:1"
@@ -1021,7 +1023,7 @@ class TestCentralAlertAPI:
         from tracer.models.monitor import UserAlertMonitor
 
         monkeypatch.setattr(
-            "tracer.views.alerts.check_ee_can_create", lambda *args, **kwargs: None
+            "tfc.ee_gating.check_ee_can_create", lambda *args, **kwargs: None
         )
         created = auth_client.post(
             "/tracer/alerts/",
@@ -1052,6 +1054,48 @@ class TestCentralAlertAPI:
         removed = auth_client.delete(f"/tracer/alerts/metric/{alert_id}/")
         assert removed.status_code == status.HTTP_200_OK
         assert not UserAlertMonitor.no_workspace_objects.filter(pk=alert_id).exists()
+
+    def test_metric_kind_refused_at_plan_limit_counts_whole_org(
+        self, auth_client, organization, user, observe_project
+    ):
+        from tfc.ee_gating import FeatureUnavailable
+        from tracer.models.monitor import UserAlertMonitor
+        from tracer.tests.test_monitor import (
+            create_other_workspace_project_and_monitor,
+        )
+
+        create_other_workspace_project_and_monitor(organization, user)
+        observed_counts = []
+
+        def _enforce_limit(resource, *, org_id, current_count):
+            observed_counts.append(current_count)
+            if current_count >= 1:
+                raise FeatureUnavailable("monitors", detail="Monitor limit reached.")
+
+        with patch("tfc.ee_gating.check_ee_can_create", side_effect=_enforce_limit):
+            response = auth_client.post(
+                "/tracer/alerts/",
+                {
+                    "kind": "metric",
+                    "name": "Limit metric alert",
+                    "project": str(observe_project.id),
+                    "metric_type": "span_response_time",
+                    "threshold_type": "static",
+                    "threshold_operator": "greater_than",
+                    "critical_threshold_value": 1,
+                    "notification_emails": ["alerts@example.com"],
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+        assert observed_counts == [1]
+        assert (
+            UserAlertMonitor.no_workspace_objects.filter(
+                organization=organization
+            ).count()
+            == 1
+        )
 
     def test_error_feed_options_return_only_workspace_projects(
         self, monkeypatch, auth_client, observe_project

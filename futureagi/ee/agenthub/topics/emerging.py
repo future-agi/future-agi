@@ -40,6 +40,7 @@ from tracer.services.topics import night, store
 logger = structlog.get_logger(__name__)
 
 MAP_ONLY_LENS = "did"
+SHORT = "short"
 WEEK = timedelta(days=7)
 DAILY_DAYS = 14
 MIN_GROUP = 20
@@ -317,13 +318,15 @@ def _close(item, centre: np.ndarray) -> bool:
     )
 
 
-def _name(inside, outside, context: str, model_allowed: bool) -> tuple[str, str]:
+def _name(
+    inside, outside, context: str, model_allowed: bool, spend=None
+) -> tuple[str, str]:
     if not model_allowed:
         return keyword_name(inside, outside), ""
     from ee.agenthub.insights.llm import Spend
     from ee.agenthub.topics import naming
 
-    spend = Spend()
+    spend = spend or Spend()
     name, description, _ = naming.name_group(
         inside, outside, context=context, spend=spend
     )
@@ -397,6 +400,7 @@ def _store_item(
 
 def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     """C5 for one lens: the review items written or updated tonight."""
+    from ee.agenthub.insights.llm import Spend
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig, TopicReviewItem, TopicReviewState
 
@@ -423,6 +427,8 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
     if len(pool) * scale < threshold:
         return []
     facts = [fact for fact, _ in pool]
+    from ee.agenthub.topics import billing
+
     matrix = np.stack([vector for _, vector in pool])
 
     from ee.agenthub.insights import clustering
@@ -438,6 +444,16 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
 
     floor = _min_sim(model)
     prior_pool, prior_scale = _pool(project, lens, prior, model)
+    if model_allowed:
+        try:
+            model_allowed = not billing.cap_reached(
+                project.organization, project, n_units=min(len(facts), 50)
+            )
+        except billing.CreditCheckUnavailable:
+            logger.warning(
+                "topics_emerging_credit_check_unavailable", project_id=str(project.id)
+            )
+            model_allowed = False
     # Last week's unsorted units, each given to the nearest cluster when it
     # is close enough: the growth test's k0 and the first week of the bars.
     prior_members: list[list] = [[] for _ in clusters]
@@ -464,6 +480,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
         ).exclude(centroid=[])
     )
     written = []
+    total_spend = Spend()
     for cluster in clusters:
         k1, k0, centre = cluster["k1"], cluster["k0"], cluster["centre"]
         if k1 < threshold or k1 <= k0 or cluster["q"] >= Q_THRESHOLD:
@@ -518,7 +535,9 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
             if model_allowed and is_word_list(
                 existing.proposed_name, existing.description
             ):
-                name, description = _name(inside, outside, context, model_allowed)
+                name, description = _name(
+                    inside, outside, context, model_allowed, total_spend
+                )
                 name = " ".join(str(name or "").split())[:255]
                 if name and not is_leftover(name) and not is_word_list(name):
                     fields.update(proposed_name=name, description=description or "")
@@ -529,7 +548,7 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
                 decided[decided.index(existing)] = item
                 written.append(item)
             continue
-        name, description = _name(inside, outside, context, model_allowed)
+        name, description = _name(inside, outside, context, model_allowed, total_spend)
         name = " ".join(str(name or "").split())[:255]
         if not name or is_leftover(name):
             continue
@@ -552,4 +571,14 @@ def find_emerging(project_id, lens: str, *, model_allowed: bool = True) -> list:
         clusters=len(clusters),
         written=len(written),
     )
+    if total_spend.cost_usd > 0:
+        from ee.agenthub.topics import billing
+
+        billing.charge_units(
+            project.organization,
+            project,
+            min(len(facts) + len(prior_pool), 50),
+            total_spend,
+            f"emerging:{project.id}:{lens}:{week[0].date().isoformat()}",
+        )
     return written

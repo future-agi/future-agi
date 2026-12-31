@@ -68,10 +68,16 @@ type Server struct {
 	clientsMu             sync.RWMutex
 	depth                 *DepthTracker
 	toolTimeout           time.Duration
+	long                  *longCalls // nil: no call goes on after toolTimeout
 	longestCall           time.Duration
 	serverInfo            Implementation
 	sseClients            map[string]chan []byte // session ID → SSE channel
 	sseMu                 sync.RWMutex
+	legacySSE             map[string]*legacySSESession
+	legacySSEByKey        map[string]int
+	legacySSEByOrg        map[string]int
+	streamsByKey          map[string]int // open GET streams of sessions (admitStream)
+	streamsByOrg          map[string]int
 	guard                 ToolCallGuard    // optional static pre/post tool call guardrail
 	orgGuardFactory       OrgGuardFactory  // optional per-org input/output guardrail builder
 	orgRateCounters       sync.Map         // "<org>\x00<tool>" → *orgToolRateCounter
@@ -96,7 +102,9 @@ type ServerConfig struct {
 	// Named selections only; never disable shared tenant isolation. Restart to change.
 	VirtualServersEnabled bool
 	MaxAgentDepth         int
-	ToolCallTimeout       time.Duration
+	ToolCallTimeout       time.Duration // 0: nobody set it (longCalls)
+	LongCalls             int           // calls that may take longer than defaultToolTimeout at once
+	LongCallsOfOrg        int           // and those of one organization
 	MaxRequestTimeout     time.Duration // the longest a call may last (CallOptions.Longest)
 	SessionTTL            time.Duration
 	Separator             string
@@ -123,8 +131,12 @@ func (s *Server) SetKeyAuth(auth KeyAuthenticator) {
 
 // NewServer creates a new MCP server handler.
 func NewServer(cfg ServerConfig) *Server {
+	var long *longCalls
 	if cfg.ToolCallTimeout <= 0 {
-		cfg.ToolCallTimeout = 30 * time.Second
+		cfg.ToolCallTimeout = defaultToolTimeout
+		if cfg.LongCallsOfOrg > 0 {
+			long = newLongCalls(cfg.LongCalls, cfg.LongCallsOfOrg)
+		}
 	}
 	if cfg.Separator == "" {
 		cfg.Separator = "_"
@@ -145,12 +157,16 @@ func NewServer(cfg ServerConfig) *Server {
 		clients:               make(map[string]*Client),
 		depth:                 NewDepthTracker(cfg.MaxAgentDepth),
 		toolTimeout:           cfg.ToolCallTimeout,
+		long:                  long,
 		longestCall:           cfg.MaxRequestTimeout,
 		serverInfo: Implementation{
 			Name:    "agentcc-gateway",
 			Version: "1.0.0",
 		},
-		sseClients: make(map[string]chan []byte),
+		sseClients:     make(map[string]chan []byte),
+		legacySSE:      make(map[string]*legacySSESession),
+		legacySSEByKey: make(map[string]int),
+		legacySSEByOrg: make(map[string]int),
 	}
 }
 
@@ -249,6 +265,9 @@ func (s *Server) closeResources() {
 	for id, ch := range s.sseClients {
 		close(ch)
 		delete(s.sseClients, id)
+	}
+	for id, sess := range s.legacySSE {
+		s.removeLegacySSESessionLocked(id, sess)
 	}
 	s.sseMu.Unlock()
 }

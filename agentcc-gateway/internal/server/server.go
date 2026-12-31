@@ -121,6 +121,7 @@ type Server struct {
 	managed                ManagedSettings
 	mcp                    *mcp.Server // nil when MCP is disabled (routes_mcp.go)
 	closeMCP               func()
+	mcpClientSignIn        bool // MCP clients can sign in with OAuth (routes_mcp_oauth.go)
 	a2aServer              *a2a.Server
 	redisClient            *redisstate.Client
 	stateRedisClient       *redisstate.Client
@@ -163,7 +164,8 @@ type Server struct {
 
 	// budgetLevelSpend reads what a budget level has spent, for GET /v1/key
 	// (key_budget_spend.go); nil on a gateway without the budget plugin.
-	budgetLevelSpend func(orgID, level, key, period string) (usd float64, known bool)
+	budgetLevelSpend      func(orgID, level, key, period string) (usd float64, known bool)
+	budgetLevelModelSpend func(orgID, level, key, period, model string) (usd float64, known bool)
 	// tagBudgetSpend reads what a tag budget has spent, for the Budgets page
 	// (admin_tag_budgets.go).
 	tagBudgetSpend func(orgID, key, period string) (usd float64, known bool, since time.Time)
@@ -682,6 +684,9 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		for k, v := range metadata {
 			rc.Metadata[k] = v
 		}
+		// The submitting request handed its pooled-account quota reservation to
+		// this job, which holds it until it ends, however it ends.
+		defer handlers.releaseAccountPoolReservation(rc)
 		stripEdgeRevalidation(rc.Metadata)
 		if keyID, subOrgID, keyHash, ok := async.SubmitterFromContext(ctx); ok && authKeyStore != nil {
 			ident := (&auth.APIKey{
@@ -752,11 +757,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			provider = p
 		}
 		// The submit checked the org's rules as they were then. They can have
-		// changed since, and the provider was resolved again.
-		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
-			return nil, nil, apiErr
+		// changed since, and the provider was resolved again: rules that the
+		// org extends to every endpoint hold here too.
+		if orgCfg.ProviderRulesOnAllEndpoints() {
+			if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
+				return nil, nil, apiErr
+			}
 		}
 		handlers.noteEndedModel(rc, orgCfg, rc.Provider, rc.Request.Model)
+		handlers.noteOnlyProvider(ctx, rc, orgCfg, rc.Request.Model)
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
@@ -1116,6 +1125,12 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		rs.register(s, router)
 	}
 	router.adminTarget = nil
+	// The internal service listener serves the main router, and managed
+	// eligibility is the one /-/ route its credential may call, so that route
+	// stays here too, for that credential only.
+	if adminRouter != router && cfg.Security.InternalListenAddr != "" {
+		router.Handle("POST", "/-/orgs/{org_id}/managed/eligibility", s.handleInternalManagedEligibility)
+	}
 	if s.mcp != nil {
 		s.mcp.SetSearchEmbeddingRoute(&mcpSearchEmbeddingRoute{handlers: handlers, admit: searchAdmission(redisClient)})
 	}
@@ -1292,7 +1307,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// path and method under it, exactly as it gates /v1. The native Google
 	// API and the speech vendors' relayed APIs are always served (their
 	// routes above), so they are always gated.
-	keyGatedRoots := append([]string{middleware.GenAIRoot, "/agentcc/account-pools"}, middleware.SpeechRelayRoots()...)
+	keyGatedRoots := append([]string{middleware.GenAIRoot, middleware.GenAIV1AlphaRoot, "/agentcc/account-pools"}, middleware.SpeechRelayRoots()...)
 	if cfg.MCP.Enabled {
 		keyGatedRoots = append(keyGatedRoots, mcpEndpoint(cfg))
 	}
@@ -1349,6 +1364,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	// Bound total and per-org in-flight request body bytes after key auth has
 	// resolved the org identity and before any middleware reads r.Body.
 	handler = s.bodyBudget.Limit(cfg.Server.ReadTimeout, sessionStreams.match)(handler)
+	handler = middleware.WaitForHalfOfTheTime(handler)
 	// One ceiling, server.max_request_timeout, on every route, chat
 	// completions included. The MCP endpoint and its OAuth metadata are the
 	// exception: the GET stream sets its own write deadline on every write,
@@ -1430,6 +1446,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		IdleTimeout:       cfg.Server.IdleTimeout,
 		// 0 leaves net/http's default (1MB).
 		MaxHeaderBytes: cfg.Server.MaxHeaderBytes,
+		ConnContext:    answer.ToClient,
 	}
 	if cfg.Server.TLS.Enabled {
 		s.certs = newCertReloader(cfg.Server.TLS.CertFile, cfg.Server.TLS.KeyFile, cfg.Server.TLS.ReloadInterval)
@@ -1442,6 +1459,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			WriteTimeout:      cfg.Server.WriteTimeout,
 			IdleTimeout:       cfg.Server.IdleTimeout,
 			MaxHeaderBytes:    cfg.Server.MaxHeaderBytes,
+			ConnContext:       answer.ToClient,
 			TLSConfig:         serverTLSConfig(minVersion, s.certs.GetCertificate),
 		}
 	}
@@ -1506,6 +1524,9 @@ func (s *Server) Start() (err error) {
 	}
 	if s.videoWorker != nil {
 		s.videoWorker.Start()
+	}
+	if s.accountPoolMgr != nil {
+		s.accountPoolMgr.EnableUsageProbes()
 	}
 	s.ready.Store(true)
 	s.keyScopes.start()
@@ -2030,6 +2051,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"enabled":                 cfg.MCP.Enabled,
 			"virtual_servers_enabled": cfg.MCP.VirtualServersEnabled,
 			"catalog_enabled":         cfg.MCP.CatalogEnabled,
+			"upstream_oauth_enabled":  cfg.MCP.UpstreamOAuthEnabled,
+			"client_oauth_enabled":    s.mcpClientSignIn, // served, not only switched on
+			"k2_apps_enabled":         cfg.MCP.K2AppsEnabled,
 			"managed_servers_count":   len(cfg.MCP.ManagedServers),
 		},
 		"tools": map[string]interface{}{

@@ -108,10 +108,29 @@ describe("getDefaultTaskValues time window", () => {
 
   it("does not set savedHistoricalWindow on a continuous task", () => {
     const v = getDefaultTaskValues(
-      task(["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"], {}, "continuous"),
+      task(
+        ["2025-12-23T04:35:34.252Z", "2026-12-24T00:00:00.000Z"],
+        {},
+        "continuous",
+      ),
       null,
     );
     expect(v.savedHistoricalWindow).toBeUndefined();
+  });
+});
+
+describe("getDefaultTaskValues weekly spend limit", () => {
+  it.each([
+    ["5.000000", 5],
+    ["0.250000", 0.25],
+    [null, null],
+    [undefined, null],
+  ])("maps the API value %j to the form value %j", (apiValue, formValue) => {
+    const v = getDefaultTaskValues(
+      { ...task(null, {}, "continuous"), weekly_spend_limit_usd: apiValue },
+      null,
+    );
+    expect(v.weekly_spend_limit_usd).toBe(formValue);
   });
 });
 

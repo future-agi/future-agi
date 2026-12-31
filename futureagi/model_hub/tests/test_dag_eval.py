@@ -20,6 +20,7 @@ from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.evaluation import Evaluation
 from model_hub.serializers.dag_eval import DagPathsResponseSerializer
+from model_hub.services.dag_eval_adapter import DecisionTreeEvaluator
 from tfc.middleware.workspace_context import clear_workspace_context
 
 JUDGE = "model_hub.views.utils.evals.run_eval_func"
@@ -88,6 +89,43 @@ def created(api, **kwargs):
     response = create(api, **kwargs)
     assert response.status_code == 200, response.content
     return response.json()["result"]["id"]
+
+
+def test_decision_tree_evaluator_is_registered_and_adapts_tree_result(monkeypatch):
+    """Dataset/playground setup resolves DAGs through the model-hub adapter."""
+
+    class _Calls:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def execute(self, dag, *, output, values, threshold):
+            assert dag == {"nodes": []}
+            assert output == "answer"
+            assert values == {"topic": "billing"}
+            assert threshold == 0.5
+            return {
+                "value": 1,
+                "passed": True,
+                "score": 1,
+                "reason": "Path: yes (1.00)",
+                "latency_ms": 3,
+                "path": [],
+                "path_key": "leaf",
+                "path_label": "yes",
+                "leaf": {"id": "leaf", "label": "yes", "score": 1},
+            }
+
+    monkeypatch.setattr("model_hub.services.dag_eval_runs.TreeCalls", _Calls)
+    evaluator = DecisionTreeEvaluator(
+        dag={"nodes": []},
+        organization_id=None,
+        workspace_id=None,
+        tree_name="tree",
+    )
+    result = evaluator.run(output="answer", topic="billing")
+    assert result.eval_results[0]["data"]["result"] == 1
+    assert result.eval_results[0]["failure"] is False
+    assert result.eval_results[0]["metrics"] == [{"id": "score", "value": 1}]
 
 
 def seed_dataset(organization, workspace, user, replies):

@@ -13,7 +13,9 @@ import (
 
 // DefaultFailoverStatusCodes are HTTP status codes that trigger failover. The
 // 401 to 404 are a provider that refuses the key, credit, access or model
-// (MatchesFailoverStatus): another provider or model can still answer.
+// (MatchesFailoverStatus): another provider or model can still answer. A 403 for
+// content moderation is about the input, so this list does not cover it
+// (isModerationRefusal): that takes a list that somebody wrote.
 var DefaultFailoverStatusCodes = []int{401, 402, 403, 404, 429, 500, 502, 503, 504}
 
 // Failover handles automatic provider failover on errors.
@@ -182,10 +184,8 @@ func BudgetHopError(rc *models.RequestContext, err error) error {
 }
 
 // NewFailover creates a failover handler with optional retry and circuit breaker.
+// With no cfg.OnStatusCodes, the default list applies (DefaultFailoverStatusCodes).
 func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cbReg *CircuitBreakerRegistry) *Failover {
-	if len(cfg.OnStatusCodes) == 0 {
-		cfg.OnStatusCodes = DefaultFailoverStatusCodes
-	}
 	if cfg.MaxAttempts <= 0 {
 		cfg.MaxAttempts = 3
 	}
@@ -314,7 +314,11 @@ func (f *Failover) ShouldFailover(err error) bool {
 		return false
 	}
 
-	if MatchesFailoverStatus(f.cfg.OnStatusCodes, err) {
+	codes := f.cfg.OnStatusCodes
+	if len(codes) == 0 && !isModerationRefusal(err) {
+		codes = DefaultFailoverStatusCodes
+	}
+	if MatchesFailoverStatus(codes, err) {
 		return true
 	}
 	return f.cfg.OnTimeout && isProviderTimeout(err)

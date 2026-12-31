@@ -362,6 +362,67 @@ class ImageInitTests(unittest.TestCase):
             self.run_code("javascript", "function evaluate() { return 1 + 2; }"), 3
         )
 
+    def test_the_jail_accepts_iface_no_lo_and_hides_executor_sources(self):
+        dockerfile = (EXECUTOR / "Dockerfile.base").read_text(encoding="utf-8")
+        self.assertIn("ARG NSJAIL_REF=3.4", dockerfile)
+        self.assertIn(
+            "ARG NSJAIL_COMMIT=079d70dda4aa1edd9512cfd25ff1e47e316dc355",
+            dockerfile,
+        )
+        name = self.start("server.py", "egress_guard.py", "egress_runtime.py")
+        help_result = subprocess.run(
+            ["docker", "exec", name, "nsjail", "--help"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertIn("--iface_no_lo", help_result.stdout + help_result.stderr)
+        # Each run below starts a container of the same name.
+        self.doCleanups()
+
+        # Nothing listens in a run's network: with lo up the answer is ECONNREFUSED.
+        python = (
+            "import errno, os, socket\n"
+            "def evaluate():\n"
+            "    try:\n"
+            "        with open('/sandbox/server.py', encoding='utf-8') as source:\n"
+            "            visible = bool(source.read())\n"
+            "    except OSError:\n"
+            "        visible = False\n"
+            "    with socket.socket() as probe:\n"
+            "        probe.settimeout(2)\n"
+            "        code = probe.connect_ex(('127.0.0.1', 80))\n"
+            "    return {\n"
+            "        'visible': visible,\n"
+            "        'config': os.listdir('/sandbox/config'),\n"
+            "        'loopback': errno.errorcode.get(code, code),\n"
+            "        'value': 2 + 2,\n"
+            "    }\n"
+        )
+        javascript = (
+            "function evaluate() {\n"
+            "  let visible;\n"
+            "  try {\n"
+            "    visible = Boolean(\n"
+            "      require('fs').readFileSync('/sandbox/server.py', 'utf8')\n"
+            "    );\n"
+            "  }\n"
+            "  catch (_) { visible = false; }\n"
+            "  const config = require('fs').readdirSync('/sandbox/config');\n"
+            "  return {visible: visible, config: config, value: 2 + 2};\n"
+            "}\n"
+        )
+        hidden = {"visible": False, "config": [], "value": 4}
+        for language, code, expected in (
+            ("python", python, {**hidden, "loopback": "ENETUNREACH"}),
+            ("javascript", javascript, hidden),
+        ):
+            with self.subTest(language=language):
+                self.assertEqual(self.run_code(language, code), expected)
+            # Outside the subtest, so that a failed or skipped one cleans up as well.
+            self.doCleanups()
+
     def test_a_javascript_run_can_load_the_modules_of_node(self):
         code = (
             "const crypto = require('crypto');\n"
@@ -522,6 +583,59 @@ class ImageInitTests(unittest.TestCase):
             )
         self.assertEqual(answer.get("status"), "success", answer)
         return answer.get("data")
+
+    def test_a_python_run_uses_the_packages_of_the_app_image(self):
+        """The packages Python code evals commonly import, each used in a run of its
+        own under the run's address-space and process limits. No run needs a network."""
+        runs = {
+            "jsonschema": "import jsonschema\n"
+            "    jsonschema.validate({'a': 1}, {'required': ['a']})\n    return 'ok'",
+            "yaml": "import yaml\n    return yaml.safe_load('a: ok')['a']",
+            "pydantic": "import pydantic\n"
+            "    Row = pydantic.create_model('Row', a=(str, ...))\n"
+            "    return Row(a='ok').a",
+            "bs4": "import bs4\n"
+            "    return bs4.BeautifulSoup('<b>ok</b>', 'lxml').b.text",
+            "lxml": "import lxml.etree\n    return lxml.etree.fromstring('<a>ok</a>').text",
+            "json_repair": "import json_repair\n    return json_repair.loads('{a: \"ok\"')['a']",
+            "orjson": "import orjson\n    return orjson.loads(orjson.dumps('ok'))",
+            "tenacity": "import tenacity\n"
+            "    return tenacity.Retrying(stop=tenacity.stop_after_attempt(1))(lambda: 'ok')",
+            "sqlparse": "import sqlparse\n    return sqlparse.format('ok')",
+            "sqlglot": "import sqlglot\n    return sqlglot.parse_one('select ok').selects[0].name",
+            "openai": "import openai\n    openai.OpenAI(api_key='synthetic')\n    return 'ok'",
+            "anthropic": "import anthropic\n"
+            "    anthropic.Anthropic(api_key='synthetic')\n    return 'ok'",
+            # Its encodings are downloaded on first use.
+            "tiktoken": "import tiktoken\n"
+            "    return 'ok' if tiktoken.list_encoding_names() else 'none'",
+        }
+        name = self.start("server.py", "egress_guard.py", "egress_runtime.py")
+        for package, code in runs.items():
+            body = {
+                "code": f"def evaluate(**kwargs):\n    {code}\n",
+                "language": "python",
+                "timeout": 30,
+            }
+            with self.subTest(package=package):
+                ran = subprocess.run(
+                    ["docker", "exec", "-i", name, "python3", "-I", "-c", EXECUTE_CLIENT],
+                    input=self.TOKEN + "\n" + json.dumps(body),
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                self.assertEqual(ran.returncode, 0, ran.stderr + self.logs(name))
+                answer = json.loads(ran.stdout)
+                if str(answer.get("data")).startswith(SANDBOX_HOST_REFUSAL):
+                    self.skipTest(
+                        "nsjail cannot create namespaces on this host: " + answer["data"]
+                    )
+                self.assertEqual(answer.get("status"), "success", answer)
+                # A string the eval returns is its reason.
+                self.assertEqual(
+                    answer.get("data"), {"result": 1.0, "reason": "ok"}, answer
+                )
 
     def test_missing_extra_modules_makes_health_503_and_logs_boot_error(self):
         """CODE_EVAL_EXTRA_MODULES passes through executor-init to gunicorn/server.py

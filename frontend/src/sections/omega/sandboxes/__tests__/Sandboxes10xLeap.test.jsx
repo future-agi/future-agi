@@ -67,16 +67,16 @@ beforeEach(() => {
 
 describe("Transparent sandbox pricing & competitor savings", () => {
   it("matches sealed omega-ee rates and calculates exact savings vs Modal & E2B/Daytona", () => {
-    expect(OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.048);
-    expect(OMEGA_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.015);
-    expect(hourlyComputeUsd(2, 4096)).toBeCloseTo(0.156, 6);
+    expect(OMEGA_SANDBOX_RATES.cpuUsdPerVcpuHour).toBe(0.03);
+    expect(OMEGA_SANDBOX_RATES.ramUsdPerGibHour).toBe(0.008);
+    expect(hourlyComputeUsd(2, 4096)).toBeCloseTo(0.092, 6);
 
     const cmp = compareSandboxRates(2, 4096);
-    expect(cmp.omegaHourly).toBeCloseTo(0.156, 6);
+    expect(cmp.omegaHourly).toBeCloseTo(0.092, 6);
     expect(cmp.modalHourly).toBeCloseTo(0.238, 6);
     expect(cmp.e2bDaytonaHourly).toBeCloseTo(0.1656, 6);
-    expect(cmp.savingsVsModalPct).toBeCloseTo(34.5, 1);
-    expect(cmp.savingsVsE2bDaytonaPct).toBeCloseTo(5.8, 1);
+    expect(cmp.savingsVsModalPct).toBeCloseTo(61.3, 1);
+    expect(cmp.savingsVsE2bDaytonaPct).toBeCloseTo(44.4, 1);
     expect(formatUsd(0)).toBe("$0.00");
     expect(formatUsd(0.0004)).toBe("$0.0004");
   });
@@ -99,7 +99,7 @@ describe("Transparent sandbox pricing & competitor savings", () => {
       Date.now(),
     );
     expect(active.accruing).toBe(true);
-    expect(active.accruedUsd).toBeGreaterThanOrEqual(0.155);
+    expect(active.accruedUsd).toBeGreaterThanOrEqual(0.0919);
   });
 });
 
@@ -336,6 +336,12 @@ describe("Sandboxes 10x Leap UI integration", () => {
     const mintBtn = await screen.findByTestId("mint-preview-web");
     fireEvent.click(mintBtn);
     expect(await screen.findByText("Open preview")).toBeInTheDocument();
+    // Session replay keeps only an empty box for the preview link.
+    expect(
+      screen
+        .getByText("Open preview")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
 
     fireEvent.click(screen.getByTestId("sandbox-fork"));
     await waitFor(() =>

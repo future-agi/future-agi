@@ -225,7 +225,7 @@ export const harnessJobQuery = (
 export const useHarnessJob = (envId, { enabled } = {}) => {
   const queryClient = useQueryClient();
   const isEnabled = Boolean(envId) && (enabled ?? true);
-  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+  const { connected, fallbackRefetchInterval } = useEnvironmentStatusSocket({
     enabled: isEnabled,
     dedupeKey: harnessJobKeys.detail(envId),
     matches: (event) => {
@@ -250,6 +250,14 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
       refetchInterval: (query) => {
         if (isJobNotFound(query.state.error)) return false;
         const baseMs = jobRefetchInterval(query.state.data);
+        // A waiting build moves up the queue when other jobs leave it, and their
+        // updates never name this one, so it is polled with the socket up too.
+        if (
+          connected &&
+          query.state.data?.status?.capacity_queue?.state ===
+            "waiting_for_capacity"
+        )
+          return baseMs;
         return fallbackRefetchInterval(query, {
           active: baseMs !== false,
           baseMs: baseMs || MIN_FALLBACK_POLL_MS,
@@ -264,7 +272,11 @@ export const useHarnessJob = (envId, { enabled } = {}) => {
 // when the job poll crosses `validating_scenarios` (sections appear) or reaches
 // a terminal stage (results appear) — the detail endpoint carries no live
 // progress of its own (§7), so the ["harness-job", id] poll stays the heartbeat.
-export const harnessEnvironmentKey = (envId) => ["harness-environment", envId];
+export const HARNESS_ENVIRONMENTS_KEY = ["harness-environment"];
+export const harnessEnvironmentKey = (envId) => [
+  ...HARNESS_ENVIRONMENTS_KEY,
+  envId,
+];
 
 export const harnessEnvironmentQuery = (envId, { enabled = true } = {}) => ({
   queryKey: harnessEnvironmentKey(envId),
@@ -515,6 +527,10 @@ const withEarlyDetail = (env, detailEnv) => {
   EARLY_DETAIL_FIELDS.forEach((key) => {
     if (detailEnv[key] != null) early[key] = detailEnv[key];
   });
+  // Under "auto" the channel is a default until the build has read the agent.
+  if (detailEnv.connector && detailEnv.connector !== "auto") {
+    early.surface = detailEnv.surface;
+  }
   if (env.counts == null && detailEnv.counts != null) {
     early.counts = detailEnv.counts;
   }

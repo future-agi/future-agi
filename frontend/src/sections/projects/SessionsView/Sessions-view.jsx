@@ -11,7 +11,10 @@ import {
 } from "src/api/project/saved-views";
 import ConflictDialog from "src/components/observe-tabs/ConflictDialog";
 import { useLoadedSavedView } from "../LLMTracing/useLoadedSavedView";
-import { hydrateStoredFilterList } from "src/api/contracts/filter-contract";
+import {
+  ATTRIBUTE_KEY_BUDGET,
+  hydrateStoredFilterList,
+} from "src/api/contracts/filter-contract";
 
 const USER_DETAIL_TAB_TYPE = "user_detail";
 import React, {
@@ -27,6 +30,7 @@ import React, {
 import { useParams, useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
 import { Helmet } from "react-helmet-async";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { useUrlState } from "src/routes/hooks/use-url-state";
@@ -394,21 +398,26 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     navigate(url);
   }, [toolbarProjectId, userScopeFilter, extraFilters, dateFilter, navigate]);
 
-  // Combine canonical filter arrays. Both sources already use the API shape.
-  const finalFilters = useMemo(() => {
-    const base = [...userScopeFilter, ...validatedFilters];
-    if (!extraFilters.length) return base;
-    return [...base, ...extraFilters];
-  }, [userScopeFilter, validatedFilters, extraFilters]);
+  // Base filters shared with both the grid and CompareGraphPair; graphs receive
+  // extraFilters / compareExtraFilters separately and merge them once.
+  const primaryBaseFilters = useMemo(
+    () => [...userScopeFilter, ...validatedFilters],
+    [userScopeFilter, validatedFilters],
+  );
 
-  const compareFinalFilters = useMemo(() => {
-    const base = [
+  const compareBaseFilters = useMemo(
+    () => [
       ...userScopeFilter,
-      ...validatedFilters.filter((f) => !isCreatedAtFilter(f)),
-    ];
-    if (!compareExtraFilters.length) return base;
-    return [...base, ...compareExtraFilters];
-  }, [userScopeFilter, validatedFilters, compareExtraFilters]);
+      ...validatedFilters.filter((filter) => !isCreatedAtFilter(filter)),
+    ],
+    [userScopeFilter, validatedFilters],
+  );
+
+  // Combine canonical filter arrays for consumers that take a single merged list.
+  const finalFilters = useMemo(() => {
+    if (!extraFilters.length) return primaryBaseFilters;
+    return [...primaryBaseFilters, ...extraFilters];
+  }, [primaryBaseFilters, extraFilters]);
 
   // --- Instant eval / Insights ---
   // Both ask about exactly the sessions the grid shows (Session-grid sends
@@ -1054,10 +1063,17 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
     const idsFromNodes = nodes
       .map((n) => n.data?.session_id || n.data?.id)
       .filter(Boolean);
-    const toggled =
-      Array.isArray(ssState.toggledNodes) && ssState.toggledNodes.length > 0
-        ? ssState.toggledNodes
-        : idsFromNodes;
+    // Under select-all toggledNodes are the rows left out, so an empty list
+    // must stay empty rather than fall back to the loaded rows.
+    let toggled = idsFromNodes;
+    if (ssState.selectAll) {
+      toggled = ssState.toggledNodes || [];
+    } else if (
+      Array.isArray(ssState.toggledNodes) &&
+      ssState.toggledNodes.length > 0
+    ) {
+      toggled = ssState.toggledNodes;
+    }
     useSessionsGridStore.setState({
       toggledNodes: toggled,
       selectAll: !!ssState.selectAll,
@@ -1143,11 +1159,13 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         setEvidenceAnchor(event?.currentTarget || null);
       } else if (action === REPLAY_ACTION_ID) {
         if (!observeId) return;
+        // Select-all sends the grid's filters; ids are then the rows left out.
         const replayData = {
           project_id: observeId,
           replay_type: REPLAY_MODULES.SESSIONS,
-          ids: toggledNodes,
+          ids: (toggledNodes || []).filter(Boolean),
           select_all: selectAll,
+          ...(selectAll ? { filters: toBackendFilters(finalFilters) } : {}),
         };
         createReplaySessions(replayData, {
           onSuccess: (data) => {
@@ -1155,8 +1173,11 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
             setReplayType(REPLAY_TYPES.NEW_GROUP);
             setOpenReplaySessionDrawer(REPLAY_MODULES?.SESSIONS, true);
           },
-          onError: () => {
-            enqueueSnackbar("Failed to start replay", { variant: "error" });
+          onError: (error) => {
+            enqueueSnackbar(
+              getSafeActionErrorMessage(error, "Failed to start replay"),
+              { variant: "error" },
+            );
           },
         });
       } else if (action === "annotation-queue") {
@@ -1174,6 +1195,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
       observeId,
       toggledNodes,
       selectAll,
+      finalFilters,
       sessionFilterSelectionMode,
       createReplaySessions,
       setCreatedReplay,
@@ -1636,14 +1658,14 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
               defaultMetric="latency"
               primaryGraphLabel="Session Metrics"
               trafficLabel="sessions"
-              primaryFilters={finalFilters}
+              primaryFilters={primaryBaseFilters}
               primaryExtraFilters={extraFilters}
               primaryDateFilter={dateFilter}
               onPrimaryDateFilterChange={(update) => {
                 startObserveDateRangeTimer();
                 setDateFilter(update);
               }}
-              compareFilters={compareFinalFilters}
+              compareFilters={compareBaseFilters}
               compareExtraFilters={compareExtraFilters}
               compareDateFilter={compareDateFilter}
               onCompareDateFilterChange={setCompareDateFilter}
@@ -1658,6 +1680,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
 
       <SelectAllBanner
         visible={Boolean(observeId) && selectAll && !sessionFilterSelectionMode}
+        everyPageSelected
         visibleCount={
           getLiveSessionGridApi(sessionGridApiRef)?.getDisplayedRowCount?.() ||
           0
@@ -1731,6 +1754,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
         onRemoveColumns={handleRemoveCustomColumns}
         onAttributeSearchChange={setCustomAttributeSearch}
         inventoryControlProps={inventoryControlProps}
+        attributeKeyBudget={ATTRIBUTE_KEY_BUDGET}
       />
 
       <ConflictDialog
@@ -1744,6 +1768,7 @@ const SessionsView = ({ mode = "project", userIdForUserMode = null }) => {
           refreshSavedViews();
         }}
       />
+
     </>
   );
 };

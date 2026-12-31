@@ -441,8 +441,9 @@ def _one_pass(
     store, assign, embed, project, config, lens, requested, version, now, final=True
 ):
     """One re-sort of the lens at ``version``; returns how many units moved
-    to another topic. Unless it is the ``final`` pass, it stops early when
-    the lens's version moves under it (the next pass starts over)."""
+    to another topic. Unless it is the ``final`` pass, it stops before it
+    writes a centroid when the lens's version has moved: the next pass starts
+    from the lens as it is then."""
     from tracer.models.topics import Topic, TopicCentroid
 
     unit = getattr(config, "unit", None) or "sessions"
@@ -870,6 +871,18 @@ def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -
         )
     if not sessions:
         return {}
+    from ee.agenthub.topics import billing
+
+    try:
+        if billing.cap_reached(
+            project.organization, project, n_units=min(len(sessions), BATCH)
+        ):
+            return {}
+    except billing.CreditCheckUnavailable:
+        logger.warning(
+            "topics_resort_credit_check_unavailable", project_id=str(project.pk)
+        )
+        return {}
     spend = Spend()
     claimed: dict = claim.claims(
         choose.question_of(lenses[0]),
@@ -885,6 +898,13 @@ def _claims(store, project, config, lens: str, facts, rules: _Rules, p: _Pass) -
         lens=lens,
         sessions=len(sessions),
         cost_usd=round(spend.cost_usd, 6),
+    )
+    billing.charge_units(
+        project.organization,
+        project,
+        min(len(sessions), BATCH),
+        spend,
+        f"resort:{project.id}:{lens}:{p.version}",
     )
     return claimed
 
@@ -993,6 +1013,8 @@ def _assign_pass(store, assign, embed, project, config, lens, p: _Pass) -> int:
         norms = np.linalg.norm(matrix, axis=1, keepdims=True)
         matrix = matrix / np.where(norms == 0, 1, norms)
         with transaction.atomic():
+            # The project before the units and their topics, as a person's
+            # change takes them: neither waits for what the other holds.
             store.lock_project(project)
             # The topics being sorted stay locked for the batch: an undo or a
             # removal waits for it, and one that landed before it takes

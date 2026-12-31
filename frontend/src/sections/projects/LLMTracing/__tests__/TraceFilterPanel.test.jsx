@@ -164,6 +164,8 @@ describe("property catalog rollout fallback", () => {
 const parseQueryMock = vi.fn();
 // The schema the panel last passed to useAIFilter.
 const aiFilterSchemaRef = vi.hoisted(() => ({ current: undefined }));
+// The error state the mocked useAIFilter reports.
+const aiFilterStateRef = vi.hoisted(() => ({ current: {} }));
 const dashboardFilterValuesMock = vi.hoisted(() => vi.fn());
 const exactAttributePropertiesMock = vi.hoisted(() => vi.fn());
 const propertyCatalogMock = vi.hoisted(() => vi.fn());
@@ -447,6 +449,7 @@ vi.mock("src/hooks/use-ai-filter", () => ({
       parseQuery: parseQueryMock,
       loading: false,
       error: null,
+      ...aiFilterStateRef.current,
     };
   },
 }));
@@ -1923,6 +1926,28 @@ describe("TraceFilterPanel AI apply: additive, empty, single-call", () => {
     document.body.removeChild(anchorEl);
   });
 
+  it("shows the server's limit sentence instead of 'AI unavailable' on a throttled 429", () => {
+    const sentence =
+      "Your workspace used its smart filter limit. Try again in 30 seconds.";
+    aiFilterStateRef.current = {
+      error: sentence,
+      limitMessage: sentence,
+      refusal: null,
+    };
+    try {
+      const { anchorEl } = renderPanel({ properties });
+
+      expect(screen.getByText(sentence)).toBeInTheDocument();
+      expect(
+        screen.queryByText("AI unavailable, use filters below"),
+      ).not.toBeInTheDocument();
+
+      document.body.removeChild(anchorEl);
+    } finally {
+      aiFilterStateRef.current = {};
+    }
+  });
+
   it("clears the empty-result caption when the user edits the query", async () => {
     parseQueryMock.mockResolvedValue([]);
     const { anchorEl } = renderPanel({ properties });
@@ -2656,6 +2681,22 @@ describe("getTraceFilterFields (TH-4571)", () => {
     // are not required; structural equality is what consumers rely on).
     expect(fromNull).toEqual(fromUndefined);
     expect(fromNull).toEqual(fromUnknown);
+  });
+
+  it("offers for Tag only the operators the server has for a tag", () => {
+    for (const tab of ["trace", "spans", null]) {
+      const property = toStaticFilterProperty(
+        getTraceFilterFields(tab).find((field) => field.value === "tag"),
+      );
+      expect(property.operators).toEqual([
+        "in",
+        "not_in",
+        "contains",
+        "not_contains",
+        "is_null",
+        "is_not_null",
+      ]);
+    }
   });
 
   it("uses canonical voice-call fields without remapping global OTel status", () => {
@@ -7817,6 +7858,128 @@ describe("filter-value picker bounded-read UX", () => {
         { timeout: 1_500 },
       );
       document.body.removeChild(anchorEl);
+    },
+  );
+
+  it("loads retained Session values on open in Basic mode and selects the canonical UUID", async () => {
+    const sessionUuid = "08cf98ec-fee1-5a21-bd18-fd4bc300cf39";
+    dashboardFilterValuesMock.mockImplementation((request) => ({
+      ...defaultDashboardFilterValues(),
+      data: request.enabled
+        ? [{ value: sessionUuid, label: "sess-custom-rag-1" }]
+        : [],
+    }));
+    const sessionProperty = {
+      id: "session",
+      name: "Session",
+      category: "system",
+      type: "string",
+      apiColType: "SYSTEM_METRIC",
+    };
+    const { anchorEl, onApply } = renderPanel({
+      currentFilters: [
+        {
+          field: "session",
+          fieldName: "Session",
+          fieldCategory: "system",
+          fieldType: "string",
+          apiColType: "SYSTEM_METRIC",
+          operator: "in",
+          value: [],
+        },
+      ],
+      properties: [sessionProperty],
+      projectId: "project-observe",
+      source: "traces",
+    });
+
+    try {
+      fireEvent.click(
+        document.querySelector('[data-filter-value-trigger="session"]'),
+      );
+
+      expect(dashboardFilterValuesMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          propertyId: "system_attribute:traces:session",
+          metricName: "session",
+          metricType: "system_metric",
+          pageSize: FILTER_VALUE_PAGE_SIZE,
+          search: "",
+          source: "traces",
+          enabled: true,
+        }),
+      );
+      expect(
+        await screen.findByText("sess-custom-rag-1"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(
+          "No retained values found — type to search, or add an exact value",
+        ),
+      ).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByText("sess-custom-rag-1"));
+      await waitFor(() => expect(onApply).toHaveBeenCalled());
+      expect(
+        buildApiFilterFromPanelRow(onApply.mock.calls.at(-1)[0][0]),
+      ).toMatchObject({
+        column_id: "session",
+        filter_config: {
+          col_type: "SYSTEM_METRIC",
+          filter_type: "text",
+          filter_op: "in",
+          filter_value: [sessionUuid],
+        },
+      });
+    } finally {
+      document.body.removeChild(anchorEl);
+    }
+  });
+
+  it.each(["trace_id", "span_id"])(
+    "keeps %s search-before-fetch when opened in Basic mode",
+    (idField) => {
+      const idProperty = {
+        id: idField,
+        name: idField,
+        category: "system",
+        type: "string",
+        apiColType: "SYSTEM_METRIC",
+      };
+      const { anchorEl } = renderPanel({
+        currentFilters: [
+          {
+            field: idField,
+            fieldName: idField,
+            fieldCategory: "system",
+            fieldType: "string",
+            apiColType: "SYSTEM_METRIC",
+            operator: "in",
+            value: [],
+          },
+        ],
+        properties: [idProperty],
+        projectId: "project-observe",
+        source: "traces",
+      });
+
+      try {
+        fireEvent.click(
+          document.querySelector(`[data-filter-value-trigger="${idField}"]`),
+        );
+
+        expect(dashboardFilterValuesMock).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            metricName: idField,
+            metricType: "system_metric",
+            search: "",
+            source: "traces",
+            enabled: false,
+          }),
+        );
+      } finally {
+        document.body.removeChild(anchorEl);
+      }
     },
   );
 

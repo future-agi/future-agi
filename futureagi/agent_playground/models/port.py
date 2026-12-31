@@ -2,6 +2,7 @@ import uuid
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+import jsonschema
 from django.core.exceptions import ValidationError
 from django.db import models
 
@@ -12,6 +13,10 @@ from agent_playground.models.choices import (
     PortMode,
 )
 from agent_playground.models.node import Node
+from agent_playground.utils.jsonschema import (
+    check_schema,
+    reject_external_references,
+)
 from tfc.utils.base_model import BaseModel
 
 
@@ -176,6 +181,19 @@ class Port(BaseModel):
     def __str__(self):
         return f"{self.node.name}.{self.key} ({self.direction})"
 
+    def _validate_data_schema(self) -> None:
+        try:
+            check_schema(self.data_schema)
+        except (
+            jsonschema.SchemaError,
+            AttributeError,
+            TypeError,
+            ValueError,
+            RecursionError,
+        ) as e:
+            message = getattr(e, "message", str(e))
+            raise ValidationError(f"Invalid data_schema: {message}") from e
+
     def _validate_display_name_chars(self) -> None:
         """Reject output port display_names containing reserved characters.
 
@@ -192,6 +210,7 @@ class Port(BaseModel):
 
     def clean(self):
         super().clean()
+        self._validate_data_schema()
         self._validate_display_name_chars()
         self._validate_ref_port()
         self._validate_subgraph_port_key()
@@ -199,6 +218,20 @@ class Port(BaseModel):
 
     def save(self, *args, **kwargs):
         skip_validation = kwargs.pop("skip_validation", False)
-        if not skip_validation:
+        update_fields = kwargs.get("update_fields")
+        if skip_validation:
+            if update_fields is None or "data_schema" in update_fields:
+                try:
+                    reject_external_references(self.data_schema)
+                except (
+                    jsonschema.SchemaError,
+                    AttributeError,
+                    TypeError,
+                    ValueError,
+                    RecursionError,
+                ) as e:
+                    message = getattr(e, "message", str(e))
+                    raise ValidationError(f"Invalid data_schema: {message}") from e
+        else:
             self.clean()
         super().save(*args, **kwargs)

@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: hookbird
+version: 1.0.0
+name: Hookbird
+description: 'Make social content from your agent: hooks, AI UGC videos, competitor ads, posts to 30+ networks.'
+vendor:
+  name: Hookbird
+  domains:
+  - hookbird.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://hookbird.ai/agents
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://hookbird.ai/agents
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -1494,15 +1494,19 @@ class TestPromptTemplateDataSerializer:
                 }
             ]
         }
-        for fmt in ("text", "json", "json_schema"):
+        for fmt in ("text", "json", "json_object"):
             data = {**base, "response_format": fmt}
             s = PromptTemplateDataSerializer(data=data)
             assert s.is_valid(), s.errors
+            assert s.validated_data["response_format"] == fmt
 
-        data = {**base, "response_format": "xml"}
-        s = PromptTemplateDataSerializer(data=data)
-        assert not s.is_valid()
-        assert "response_format" in s.errors
+        # "string" is sent to the model as JSON, and "json_schema" says nothing
+        # without its schema.
+        for fmt in ("xml", "string", "json_schema"):
+            data = {**base, "response_format": fmt}
+            s = PromptTemplateDataSerializer(data=data)
+            assert not s.is_valid()
+            assert "response_format" in s.errors
 
     def test_response_format_rejects_uuid_string(self):
         """Test that response_format rejects UUID strings (not supported for execution)."""

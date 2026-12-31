@@ -34,6 +34,7 @@ from simulate.models.hosted_harness import (
     HostedHarnessScenario,
 )
 from simulate.models.scenarios import Scenarios
+from simulate.selectors.live_run_status import is_machine_scenario_name
 from simulate.services.harness_scenarios import (
     AuthoredPick,
     authored_candidates,
@@ -286,7 +287,7 @@ def _numeric_score(normalized: str | None, pass_fail: bool) -> float | None:
 
 
 def _safe_float(text: str | None) -> float | None:
-    """``_safe_json_float``."""
+    """``safe_json_float``."""
     return (
         float(text) if text is not None and _JSON_NUMBER_TEXT.fullmatch(text) else None
     )
@@ -826,7 +827,7 @@ class _Judge:
 # entry, keyed and separated by control characters that JSON text escapes.
 _ENTRIES_START, _ENTRY_SEPARATOR, _KEY_SEPARATOR = "\x1d", "\x1e", "\x1f"
 _SCAN_BATCH_SIZE = 1000
-_LIVE_ROW_CACHE_VERSION = "simulate:v3:live-scan:v1"
+_LIVE_ROW_CACHE_VERSION = "simulate:v3:live-scan:v2"
 _LIVE_ROW_CACHE_TIMEOUT = 5 * 60
 logger = logging.getLogger(__name__)
 _VERSION_SCAN_SQL = """
@@ -899,7 +900,8 @@ SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   ELSE ce.eval_outputs::text END,
   ce.ended_reason, ce.error_message,
   (ce.eval_outputs IS NULL OR ce.eval_outputs = '{{}}'::jsonb),
-  NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''), s.name,
+  NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''),
+  s.name, s.scenario_type, s.dataset_id,
   ce.ce_xmin::text || ':' || ce.ce_cmin::text || ':' || ce.ce_ctid::text
     || ':' || s.xmin::text || ':' || s.cmin::text || ':' || s.ctid::text,
   {scoring}
@@ -987,6 +989,15 @@ _SCENARIO_FIELDS = (
     "instruction",
     "persona_name",
 )
+
+
+def _keeps_own_name(name: str, scenario_type: str, dataset_id: Any) -> bool:
+    return bool(
+        scenario_type != Scenarios.ScenarioTypes.DATASET
+        and dataset_id is None
+        and name
+        and not is_machine_scenario_name(name)
+    )
 
 
 def _level(value: str | None) -> str:
@@ -1159,6 +1170,8 @@ def _scan_rows_from_db(
                     scenario_use_case,
                     scenario_goal,
                     scenario_name,
+                    scenario_type,
+                    scenario_dataset_id,
                     row_version,
                 ),
                 scoring_state,
@@ -1235,6 +1248,7 @@ def _scan_rows_from_db(
                     ),
                     "result_persona_name": UNGROUPED,
                     "result_scenario_name": "",
+                    "result_shown_scenario": scenario_name,
                     "result_situation": "",
                     # Twin: the same fields in ``_call_values``; change both.
                     "result_scenario_ref": str(
@@ -1280,7 +1294,10 @@ def _scan_rows_from_db(
                         scenario_key,
                         metadata_goals,
                         row_id,
-                        (scenario_use_case, scenario_goal, scenario_name),
+                        (scenario_use_case, scenario_goal),
+                        _keeps_own_name(
+                            scenario_name, scenario_type, scenario_dataset_id
+                        ),
                     )
                 )
                 rows.append(row)
@@ -1329,7 +1346,8 @@ def _scan_rows_from_db(
 
     # Rows still without a goal, with their dataset row and scenario fallbacks.
     pending_goals = []
-    for (row, _, scenario_key, metadata_goals, row_id, fallbacks), scenario in picks:
+    for entry, scenario in picks:
+        row, _, scenario_key, metadata_goals, row_id, fallbacks, own_name = entry
         key = member_key(scenario_key, scenario)
         values = (
             _member_values(members[key])
@@ -1351,26 +1369,18 @@ def _scan_rows_from_db(
             # Twin: the same fields in ``run_calls_queryset``; change both.
             row["result_persona_name"] = _level(values["persona_name"])
             row["result_scenario_name"] = values["name"] or ""
+            if not own_name:
+                row["result_shown_scenario"] = (
+                    _not_empty(values["name"])
+                    or values.get("scenario_key", key)
+                    or row["result_shown_scenario"]
+                )
             row["result_situation"] = values["instruction"] or ""
         # Twin: ``result_goal``'s Coalesce in run_results_v3_queries; change both.
         meta_use_case, meta_call_cat, meta_scen_cat, has_visual, *meta_tail = (
             metadata_goals
         )
-        visual_name = (
-            next(
-                (
-                    v
-                    for v in (
-                        None if values is None else _not_empty(values["name"]),
-                        _not_empty(fallbacks[2]),
-                    )
-                    if v is not None
-                ),
-                None,
-            )
-            if has_visual
-            else None
-        )
+        visual_name = _not_empty(row["result_shown_scenario"]) if has_visual else None
         row["result_goal"] = next(
             (
                 value
@@ -1407,7 +1417,7 @@ def _scan_rows_from_db(
         dataset_goal = cells["use_case"] if "use_case" in cells else cells.get("goal")
         row["result_goal"] = next(
             (value for value in (dataset_goal, *fallbacks) if value is not None),
-            None,
+            row["result_shown_scenario"],
         )
     return rows, row_versions, cell_row_id_by_call
 

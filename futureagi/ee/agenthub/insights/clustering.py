@@ -160,7 +160,13 @@ def name_cluster(
         'saying what belongs here and what does not"}. If the statements share '
         f'no clear theme, use the name "{MIXED}".'
     )
-    raw = chat_json(_NAME_SYSTEM, prompt, tier=THINKING, max_tokens=300, spend=spend)
+    raw = chat_json(
+        _NAME_SYSTEM,
+        prompt,
+        tier=THINKING,
+        max_tokens=300 + THINKING_TOKENS,
+        spend=spend,
+    )
     # A reply that isn't an object names nothing: the cluster is "Unnamed"
     # rather than a crash that retries the whole discovery at model cost.
     raw = raw if isinstance(raw, dict) else {}
@@ -226,7 +232,11 @@ def organise(subs: list[Node], context: str, spend: Spend) -> list[Node]:
         'sentence", "children": ["<id>", ...]}]}.'
     )
     raw = chat_json(
-        _ORGANISE_SYSTEM, prompt, tier=THINKING, max_tokens=1500, spend=spend
+        _ORGANISE_SYSTEM,
+        prompt,
+        tier=THINKING,
+        max_tokens=1500 + THINKING_TOKENS,
+        spend=spend,
     )
     by_id = {s.id: s for s in subs}
     tops: list[Node] = []

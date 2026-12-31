@@ -143,25 +143,26 @@ describe("a payment the bank wants confirmed", () => {
   });
 
   const bankNotice = () => screen.queryByTestId("bank-payment-notice");
+  const asksWith = (url) =>
+    waitFor(() =>
+      expect(
+        // The window that closes still hides the page.
+        within(bankNotice()).getByRole("link", { hidden: true }),
+      ).toHaveAttribute("href", url),
+    );
 
   it("shows the way to the bank again after its page was left", async () => {
-    const location = at("?upgrade=success&session_id=cs_1");
+    at("?upgrade=success&session_id=cs_1");
     mockPut.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
     await renderPlans("developer");
-    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
-    // The browser shows this page again as it was left.
+    await asksWith(INVOICE_URL);
     expect(bankNotice()).toHaveTextContent("nothing is charged");
     cleanup();
 
-    // Or it is opened anew.
+    // Opened anew.
     at("");
     await renderPlans("developer");
-    expect(bankNotice()).toHaveTextContent(
-      "Your bank still asks you to confirm a payment",
-    );
-    expect(
-      screen.getByRole("link", { name: "Go to the payment" }),
-    ).toHaveAttribute("href", INVOICE_URL);
+    await asksWith(INVOICE_URL);
   });
 
   it("says nothing of the bank once the plan is there", async () => {
@@ -306,12 +307,11 @@ describe("a payment the bank wants confirmed", () => {
 
   it("stays for an add-on when a colleague changed the plan before it", async () => {
     // This page was read on Team. The server answers with the plan of now.
-    const location = at("");
+    at("");
     answerAdd(waiting({ hosted_invoice_url: INVOICE_URL }));
     await renderPlans("team");
     await addSecurityPack();
-    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
-    // The browser shows this page again as it was left.
+    await asksWith(INVOICE_URL);
     expect(bankNotice()).toBeInTheDocument();
     cleanup();
 
@@ -321,11 +321,11 @@ describe("a payment the bank wants confirmed", () => {
   });
 
   it("lets the person close the notice about an add-on", async () => {
-    const location = at("");
+    at("");
     answerAdd(waiting({ hosted_invoice_url: INVOICE_URL }));
     await renderPlans("business");
     await addSecurityPack();
-    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+    await asksWith(INVOICE_URL);
 
     // Once the window of the add-on is gone.
     fireEvent.click(
@@ -338,14 +338,52 @@ describe("a payment the bank wants confirmed", () => {
     expect(bankNotice()).not.toBeInTheDocument();
   });
 
-  it("opens the confirmation page on return from the card page", async () => {
+  it("says why the bank asks, and stays on the page, on return from the card page", async () => {
     const location = at("?upgrade=success&session_id=cs_1");
     mockPut.mockResolvedValue(waiting({ hosted_invoice_url: INVOICE_URL }));
     await renderPlans("developer");
 
-    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+    await asksWith(INVOICE_URL);
+    expect(bankNotice()).toHaveTextContent(
+      "Your bank wants you to confirm the payment for your plan",
+    );
+    expect(bankNotice()).toHaveTextContent("You are not charged twice");
+    expect(location.href).not.toBe(INVOICE_URL);
     expect(messages()).toEqual([]);
   });
+
+  it.each([
+    ["is not known", () => {}],
+    [
+      "was chosen more than half an hour ago",
+      () =>
+        savePurchase({
+          plan: "business",
+          interval: "monthly",
+          before: "team",
+          savedAt: Date.now() - 31 * 60_000,
+        }),
+    ],
+  ])(
+    "says why the bank asks to a company that pays already, when the plan %s",
+    async (_name, prepare) => {
+      prepare();
+      at("?upgrade=success&session_id=cs_1");
+      // The server names the plan that runs, not the one that waits.
+      mockPut.mockResolvedValue(
+        waiting({ checkout_url: INVOICE_URL, plan: "team" }),
+      );
+      await renderPlans("team");
+      await asksWith(INVOICE_URL);
+      cleanup();
+
+      // Opened anew.
+      at("");
+      await renderPlans("team");
+      await asksWith(INVOICE_URL);
+      expect(messages()).toEqual([]);
+    },
+  );
 
   it("passes on the server's message when there is no such page", async () => {
     at("?upgrade=success&session_id=cs_1");
@@ -359,13 +397,36 @@ describe("a payment the bank wants confirmed", () => {
     );
   });
 
-  it("opens the confirmation page for an add-on", async () => {
+  it("closes the window and says why the bank asks, for a bigger plan", async () => {
+    const location = at("");
+    mockPost.mockResolvedValue(waiting({ checkout_url: INVOICE_URL }));
+    await renderPlans("team");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Upgrade to Business" }),
+    );
+    const confirm = await screen.findByRole("button", {
+      name: "Confirm upgrade",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    await asksWith(INVOICE_URL);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(location.href).not.toBe(INVOICE_URL);
+    expect(messages()).toEqual([]);
+  });
+
+  it("says why the bank asks, for an add-on", async () => {
     const location = at("");
     answerAdd(waiting({ checkout_url: INVOICE_URL }));
     await renderPlans("business");
     await addSecurityPack();
 
-    await waitFor(() => expect(location.href).toBe(INVOICE_URL));
+    await asksWith(INVOICE_URL);
+    expect(bankNotice()).toHaveTextContent(
+      "Your bank wants you to confirm the payment for your add-on",
+    );
+    expect(location.href).not.toBe(INVOICE_URL);
     expect(messages()).toEqual([]);
   });
 
@@ -375,6 +436,161 @@ describe("a payment the bank wants confirmed", () => {
     await addSecurityPack();
 
     await waitFor(() => expect(messages()).toEqual([ASKS]));
+  });
+});
+
+describe("a plan that the company has already", () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
+  });
+
+  const chooseBusiness = async (answer) => {
+    mockPost.mockImplementation((url) =>
+      String(url).includes("preview")
+        ? Promise.resolve({ data: { result: {} } })
+        : answer(),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Upgrade to Business" }),
+    );
+    const confirm = await screen.findByRole("button", {
+      name: "Confirm upgrade",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+  };
+  const unchanged = () =>
+    Promise.resolve({
+      data: { result: { action: "unchanged", plan: "business" } },
+    });
+
+  // A colleague has bought it since this page was read.
+  it("says so, and that nothing was charged", async () => {
+    at("");
+    await renderPlans("team");
+    await chooseBusiness(unchanged);
+
+    await waitFor(() =>
+      expect(enqueueSnackbar.mock.calls).toEqual([
+        [
+          "Your company already has this plan. You were not charged.",
+          { variant: "info" },
+        ],
+      ]),
+    );
+  });
+
+  // The first try can be the one that was charged.
+  it("says nothing about a charge after a try without an answer", async () => {
+    at("");
+    await renderPlans("team");
+    await chooseBusiness(() => Promise.reject({ statusCode: 503 }));
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await chooseBusiness(unchanged);
+
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    expect(messages().join(" ")).not.toContain("not charged");
+  });
+
+  // The page was loaded again while the first try was on its way: it can have been
+  // charged since. A refusal of a later try tells nothing about it.
+  it.each([
+    ["", []],
+    [
+      ", also when another try is refused in between",
+      [
+        () =>
+          Promise.reject({
+            statusCode: 409,
+            result: "Another billing change is in progress.",
+          }),
+      ],
+    ],
+  ])(
+    "says nothing about a charge while an earlier try has no answer%s",
+    async (_name, between) => {
+      at("");
+      for (const answer of [() => new Promise(() => {}), ...between]) {
+        await renderPlans("team");
+        await chooseBusiness(answer);
+        await waitFor(() =>
+          expect(
+            mockPost.mock.calls.filter(([url]) => url.includes("upgrade")),
+          ).not.toHaveLength(0),
+        );
+        cleanup();
+        mockPost.mockClear();
+      }
+      enqueueSnackbar.mockClear();
+      await renderPlans("team");
+      await chooseBusiness(unchanged);
+
+      await waitFor(() =>
+        expect(messages()).toEqual(["Your company has this plan now."]),
+      );
+    },
+  );
+
+  it("says so again when it is asked again, as nothing was charged here", async () => {
+    at("");
+    await renderPlans("team");
+    await chooseBusiness(unchanged);
+    await waitFor(() => expect(messages()).toHaveLength(1));
+    cleanup();
+    await renderPlans("team");
+
+    await chooseBusiness(unchanged);
+
+    await waitFor(() => expect(messages()).toHaveLength(2));
+    expect(messages()[1]).toBe(
+      "Your company already has this plan. You were not charged.",
+    );
+  });
+
+  // The page still shows the plan from before the change.
+  it("says nothing about a charge after a change that went through", async () => {
+    at("");
+    await renderPlans("team");
+    await chooseBusiness(() =>
+      Promise.resolve({
+        data: { result: { action: "updated", plan: "business" } },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    await chooseBusiness(unchanged);
+
+    await waitFor(() =>
+      expect(messages()).toEqual([
+        "Plan updated successfully!",
+        "Your company has this plan now.",
+      ]),
+    );
+  });
+
+  // Paid in the other tab, after the notice was closed and the page loaded again.
+  it("says nothing about a charge after the bank has asked", async () => {
+    at("");
+    await renderPlans("team");
+    await chooseBusiness(() =>
+      Promise.resolve(waiting({ checkout_url: INVOICE_URL })),
+    );
+    const notice = await screen.findByTestId("bank-payment-notice");
+    fireEvent.click(
+      await within(notice).findByRole("button", { name: "Close" }),
+    );
+    cleanup();
+    await renderPlans("team");
+
+    await chooseBusiness(unchanged);
+
+    await waitFor(() =>
+      expect(messages()).toEqual(["Your company has this plan now."]),
+    );
   });
 });
 
@@ -397,14 +613,46 @@ describe("a payment that went through", () => {
     );
   });
 
-  it("names the add-on, not the plan under it", async () => {
+  it("names the add-on, not the plan under it, and the amount", async () => {
     answerAdd({
       data: { result: { action: "added", plan: "business" } },
     });
     await renderPlans("business");
     await addSecurityPack();
     await waitFor(() =>
-      expect(messages()).toEqual(["Security Pack add-on activated!"]),
+      expect(messages()).toEqual([
+        "Security Pack added. Charged today: $1.00.",
+      ]),
     );
+  });
+
+  it("names no amount when the plan had the add-on already", async () => {
+    answerAdd({
+      data: { result: { action: "unchanged", plan: "business" } },
+    });
+    await renderPlans("business");
+    await addSecurityPack();
+    await waitFor(() =>
+      expect(messages()).toEqual(["Your plan already has the Security Pack."]),
+    );
+  });
+
+  it("passes on that nothing was changed when the card page could not be opened", async () => {
+    const reason =
+      "The page for your card could not be opened, so nothing was changed or charged. Please try again in a moment.";
+    mockPost.mockImplementation((url) =>
+      String(url).includes("preview")
+        ? Promise.resolve({ data: { result: {} } })
+        : Promise.reject({ statusCode: 503, result: reason }),
+    );
+    await renderPlans("developer");
+    fireEvent.click(screen.getByRole("button", { name: "Upgrade to Team" }));
+    const confirm = await screen.findByRole("button", {
+      name: "Confirm upgrade",
+    });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+
+    await waitFor(() => expect(messages()).toEqual([reason]));
   });
 });

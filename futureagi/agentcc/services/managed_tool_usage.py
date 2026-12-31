@@ -18,6 +18,7 @@ from __future__ import annotations
 import base64
 import binascii
 import copy
+import importlib
 import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -38,10 +39,12 @@ from agentcc.org_config_defaults import default_cost_tracking_config
 from agentcc.services.config_push import (
     lock_org_payload,
     push_org_config,
+    stored_managed_tools,
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
 from agentcc.services.org_config_writer import lock_org
+from tfc.ee_gating import is_oss
 from tfc.utils.audit import log_audit
 
 if TYPE_CHECKING:
@@ -127,9 +130,26 @@ class GatewayPushError(RuntimeError):
 
 
 def is_booked(idempotency_keys: Iterable[str]) -> set[str]:
-    """Return the subset of ``idempotency_keys`` already booked in the ledger."""
-    del idempotency_keys
-    return set()
+    """Return idempotency keys durably booked by the settlement ledger."""
+    keys = [str(key) for key in idempotency_keys if key]
+    if not keys:
+        return set()
+    lookup = None
+    if not is_oss():
+        try:
+            module = importlib.import_module("ee.usage.services.tool_credit_settlement")
+            lookup = getattr(module, "booked_tool_settlement_keys", None)
+        except ImportError:
+            lookup = None
+    if callable(lookup):
+        return set(lookup(keys))
+    return set(
+        AgentccToolCall.objects.filter(
+            event_id__in=keys,
+            billing_mode=AgentccToolCall.BillingMode.MANAGED,
+            evidence__settlement_booked=True,
+        ).values_list("event_id", flat=True)
+    )
 
 
 @dataclass(frozen=True)
@@ -357,17 +377,6 @@ def usage_page(
     return Page(rows=rows, next_cursor=next_cursor)
 
 
-def _read_tools_section(config: AgentccOrgConfig | None) -> dict[str, object]:
-    if config is None:
-        return {}
-    tools_attr = getattr(config, "tools", None)
-    if isinstance(tools_attr, dict) and "managed" in tools_attr:
-        return tools_attr
-    if isinstance(config.tool_policy, dict):
-        return config.tool_policy
-    return {}
-
-
 def settings_for(
     org: Organization | None, workspace: Workspace | None
 ) -> ManagedToolSettings:
@@ -377,8 +386,7 @@ def settings_for(
     config = AgentccOrgConfig.no_workspace_objects.filter(
         organization=org, is_active=True, deleted=False
     ).first()
-    tools_section = _read_tools_section(config)
-    managed = tools_section.get("managed")
+    managed = stored_managed_tools(config) if config is not None else None
     org_enabled_raw = managed.get("enabled") if isinstance(managed, dict) else None
     org_enabled = org_enabled_raw if isinstance(org_enabled_raw, bool) else True
     workspaces_map = managed.get("workspaces") if isinstance(managed, dict) else None
@@ -442,7 +450,9 @@ def apply_settings_change(
 ) -> AgentccOrgConfig:
     """Persist ``change`` as a new active ``AgentccOrgConfig`` version and audit it.
 
-    Raises ``OrgConfigRejected`` when the gateway cannot accept the result."""
+    Raises ``OrgConfigRejected``, keeping the active version, when the gateway
+    cannot accept the new one. The new version is pushed once it is committed.
+    """
     if org is None or workspace is None or workspace.organization_id != org.pk:
         raise UsageQueryError("workspace", "Workspace not found in organization.")
 

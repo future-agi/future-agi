@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: campmate
+version: 1.0.0
+name: CampMate
+description: Find kids' camps, school days off and family events in metro Atlanta. Read only, no sign-in.
+vendor:
+  name: CampMate
+  domains:
+  - campmate.io
+eeCategory: productivity
+group: other
+categories:
+- productivity
+- automation
+tags:
+- productivity
+- mcp
+docsUrl: https://campmate.io/connect
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://campmate.io/connect
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

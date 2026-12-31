@@ -27,6 +27,12 @@ vi.mock("src/contexts/OrganizationContext", () => ({
     isReady: true,
   }),
 }));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => ({
+    currentWorkspaceRole: "workspace_member",
+    isReady: true,
+  }),
+}));
 
 vi.mock("react-router-dom", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -65,6 +71,7 @@ let mockKeys = [KEY];
 vi.mock("../hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: mockKeys, isLoading: false, error: null }),
   useSyncApiKeys: () => mutation(),
+  useApiKeyLimits: () => ({ data: undefined, refetch: vi.fn() }),
   useApiKeyDetail: () => ({ data: KEY, isLoading: false }),
   useRevokeApiKey: () => mutation(),
   useRotateApiKey: () => mutation(),

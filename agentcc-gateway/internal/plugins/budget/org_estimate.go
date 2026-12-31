@@ -42,11 +42,19 @@ func (e CallEstimate) strict(admit bool) bool { return admit && e.State == Estim
 // Attempt is the call to estimate. Provider and Model are what it is sent to;
 // an empty Model is the one the request names.
 type Attempt struct {
+	// DenseText counts the prompt by tokenizer.EstimateDenseTokens, for
+	// budgets.admission_estimate. Other budgets count about four characters to a
+	// token whatever the text is.
+	DenseText       bool
 	Kind            models.AttemptKind
 	Provider, Model string
-	// FullOutput counts the output up to the request's own limit; without it
-	// an estimate counts no more than a request with no limit is held for.
+	// FullOutput counts the output up to the request's own limit, or up to the
+	// model's when it names none; without it an estimate counts no more than a
+	// request with no limit is held for.
 	FullOutput bool
+	// NamedOutput counts the whole limit that the request names, and one that names
+	// none as without it.
+	NamedOutput bool
 }
 
 // Estimator is what the gateway knows of the cost of rc's attempt before it is

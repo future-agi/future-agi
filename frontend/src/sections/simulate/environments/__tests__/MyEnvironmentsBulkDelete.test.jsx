@@ -4,6 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { enqueueSnackbar } from "notistack";
 import { render } from "src/utils/test-utils";
+import useSimulationAccess from "../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../workspace/workspace.constants";
 
 vi.mock("notistack", async (importOriginal) => {
   const actual = await importOriginal();
@@ -21,6 +23,12 @@ vi.mock("src/api/simulate-environments/harnessEnvironments", () => ({
 
 const { listHarnessEnvironments, deleteHarnessEnvironment } = await import(
   "src/api/simulate-environments/harnessEnvironments"
+);
+const { harnessEnvironmentKey } = await import(
+  "src/api/simulate-environments/environment"
+);
+const { harnessJobKeys } = await import(
+  "src/api/simulate-environments/harnessJobKeys"
 );
 const { default: MyEnvironmentsTab } = await import("../MyEnvironmentsTab");
 
@@ -86,6 +94,11 @@ const rowFor = (name) => screen.getByText(name).closest('[role="row"]');
 
 describe("MyEnvironmentsTab bulk selection and delete", () => {
   beforeEach(() => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: true,
+      canEdit: true,
+      canRun: true,
+    });
     vi.mocked(enqueueSnackbar).mockReset();
     listHarnessEnvironments.mockReset();
     listHarnessEnvironments.mockResolvedValue(ENV_PAGE);
@@ -157,6 +170,41 @@ describe("MyEnvironmentsTab bulk selection and delete", () => {
     expect(screen.getByText(/1 selected/i)).toBeInTheDocument();
   });
 
+  it("drops the cached detail and job of the deleted environments only", async () => {
+    const user = userEvent.setup();
+    deleteHarnessEnvironment.mockImplementation((id) =>
+      id === "env-1"
+        ? Promise.reject(new Error("Environment is locked"))
+        : Promise.resolve(undefined),
+    );
+    const client = renderTab();
+    const cachedKeys = (id) => [
+      harnessEnvironmentKey(id),
+      harnessJobKeys.detail(id),
+    ];
+    ["env-1", "env-2", "env-3"]
+      .flatMap(cachedKeys)
+      .forEach((key) => client.setQueryData(key, { seeded: true }));
+    await screen.findByText("Support Voice Env");
+
+    await user.click(within(rowFor("Support Voice Env")).getByRole("checkbox"));
+    await user.click(within(rowFor("Billing Chat Env")).getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: /^Delete$/i }));
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: /^Delete$/i }));
+
+    await waitFor(() =>
+      cachedKeys("env-2").forEach((key) =>
+        expect(client.getQueryData(key)).toBeUndefined(),
+      ),
+    );
+    ["env-1", "env-3"]
+      .flatMap(cachedKeys)
+      .forEach((key) =>
+        expect(client.getQueryData(key)).toEqual({ seeded: true }),
+      );
+  });
+
   it("clears selection when filters change", async () => {
     const user = userEvent.setup();
     renderTab();
@@ -171,5 +219,27 @@ describe("MyEnvironmentsTab bulk selection and delete", () => {
     await waitFor(() => {
       expect(screen.queryByText(/selected/i)).not.toBeInTheDocument();
     });
+  });
+
+  it("disables bulk Delete with a viewer tooltip for Viewers", async () => {
+    vi.mocked(useSimulationAccess).mockReturnValue({
+      canCreate: false,
+      canEdit: false,
+      canRun: false,
+    });
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByText("Support Voice Env");
+
+    await user.click(within(rowFor("Support Voice Env")).getByRole("checkbox"));
+    expect(screen.getByText(/1 selected/i)).toBeInTheDocument();
+
+    const deleteButton = screen.getByRole("button", { name: /^Delete$/i });
+    expect(deleteButton).toBeDisabled();
+    expect(
+      screen.getByLabelText(`Delete: ${WORKSPACE_COPY.viewer.delete}`),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(deleteHarnessEnvironment).not.toHaveBeenCalled();
   });
 });

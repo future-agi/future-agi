@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -73,11 +74,131 @@ func (r *ChatCompletionRequest) cloneJSON() (*ChatCompletionRequest, error) {
 	return &out, nil
 }
 
+// Clone is a copy of the answer for a check: the answer as encoding and decoding it
+// gives it. A content that is one text can be long, so the copy has the same bytes
+// (encodedText): nobody writes into a content, a new one takes its place. All other
+// fields share no memory with the answer. They go through JSON, so a new field cannot be
+// forgotten here. Choice.MessageTexts, which no JSON has, are copied too.
+func (r *ChatCompletionResponse) Clone() (*ChatCompletionResponse, error) {
+	if r == nil {
+		return nil, nil
+	}
+	rest, texts := *r, make([]json.RawMessage, len(r.Choices))
+	if !hasField(r.Extra, "choices") {
+		rest.Choices = slices.Clone(r.Choices)
+		for i := range rest.Choices {
+			content := &rest.Choices[i].Message.Content
+			if len(*content) == 0 || (*content)[0] != '"' {
+				continue
+			}
+			var err error
+			if texts[i], err = encodedText(*content); err != nil {
+				return nil, err
+			}
+			*content = nil
+		}
+	}
+	data, err := json.Marshal(&rest)
+	if err != nil {
+		return nil, err
+	}
+	var out ChatCompletionResponse
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, err
+	}
+	for i := range min(len(out.Choices), len(r.Choices)) {
+		if texts[i] != nil {
+			out.Choices[i].Message.Content = texts[i]
+		}
+		out.Choices[i].MessageTexts = slices.Clone(r.Choices[i].MessageTexts)
+	}
+	return &out, nil
+}
+
+// encodedText is content, which begins like a text, with the bytes that encoding gives it.
+// That is content itself when encoding changes nothing, without room to append to it.
+func encodedText(content json.RawMessage) (json.RawMessage, error) {
+	if isEncodedText(content) {
+		return slices.Clip(content), nil
+	}
+	return json.Marshal(content)
+}
+
+// isEncodedText says whether content is one JSON text that encoding does not change. It
+// reads a long text much faster than JSON does.
+func isEncodedText(content []byte) bool {
+	if len(content) == 0 || content[0] != '"' {
+		return false
+	}
+	for i := 1; i < len(content); i++ {
+		c := content[i]
+		if !lookAt[c] {
+			continue
+		}
+		switch c {
+		case '"':
+			return i == len(content)-1
+		case '\\':
+			n := escapeLen(content[i+1:])
+			if n == 0 {
+				return false
+			}
+			i += n
+		case 0xE2: // encoding escapes U+2028 and U+2029
+			if i+2 < len(content) && content[i+1] == 0x80 && content[i+2]&^1 == 0xA8 {
+				return false
+			}
+		default: // a control character is an error, and encoding escapes the others
+			return false
+		}
+	}
+	return false
+}
+
+// lookAt has the bytes that a JSON text cannot always have as they are.
+var lookAt = func() (at [256]bool) {
+	for c := range 0x20 {
+		at[c] = true
+	}
+	for _, c := range []byte("\"\\<>&\xE2") {
+		at[c] = true
+	}
+	return at
+}()
+
+// escapeLen is the length of the escape that rest begins with, without its backslash; 0
+// when it is none.
+func escapeLen(rest []byte) int {
+	if len(rest) == 0 {
+		return 0
+	}
+	switch rest[0] {
+	case 'b', 'f', 'n', 'r', 't', '\\', '/', '"':
+		return 1
+	case 'u':
+		if len(rest) < 5 {
+			return 0
+		}
+		for _, c := range rest[1:5] {
+			if (c < '0' || c > '9') && (c|0x20 < 'a' || c|0x20 > 'f') {
+				return 0
+			}
+		}
+		return 5
+	}
+	return 0
+}
+
 // extraMessages says whether an extra field takes the place of the messages
 // when the request is encoded.
 func (r *ChatCompletionRequest) extraMessages() bool {
-	for name := range r.Extra {
-		if strings.EqualFold(name, "messages") {
+	return hasField(r.Extra, "messages")
+}
+
+// hasField says whether extra has a field that decoding takes for the one of this name.
+func hasField(extra map[string]json.RawMessage, field string) bool {
+	for name := range extra {
+		if strings.EqualFold(name, field) {
 			return true
 		}
 	}

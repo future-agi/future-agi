@@ -352,6 +352,55 @@ def test_public_v1_api_key_read_vs_write_scope_and_workspace_isolation(monkeypat
     assert ar_list.json()["data"] == []
 
 
+@pytest.mark.parametrize("role", [OrganizationRoles.ADMIN, OrganizationRoles.MEMBER])
+def test_public_price_write_keeps_organization_models_read_only(role):
+    """In a workspace, the public route follows the app: an organization-level
+    custom model can be read, and only the workspace's own models get prices."""
+    org, ws, user, _project = _make_tenant("prices", role=role)
+
+    def custom_model(name):
+        return CustomAIModel.no_workspace_objects.create(
+            organization=org,
+            workspace=ws,
+            user_model_id=name,
+            provider="openai",
+            input_token_cost=1.0,
+            output_token_cost=2.0,
+        )
+
+    own, shared = custom_model("own-model"), custom_model("shared-model")
+    CustomAIModel.no_workspace_objects.filter(pk=shared.pk).update(workspace=None)
+    client = _api_key_client(*_mint_api_key(org, user, scope="full", workspace=ws))
+
+    def add_price(name):
+        return client.post(
+            "/tracer/public/v1/model-prices/",
+            {
+                "model_name": name,
+                "input_price_per_million": 5,
+                "output_price_per_million": 6,
+            },
+            format="json",
+        )
+
+    read = client.get(f"/tracer/public/v1/model-prices/{shared.id}/")
+    assert read.status_code == status.HTTP_200_OK, read.content
+
+    refused = add_price("shared-model")
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert refused.json()["code"] == "permission_denied"
+    assert refused.json()["message"] == (
+        "Organization-level custom models are read-only within a workspace."
+    )
+    shared.refresh_from_db()
+    assert shared.price_history.count() == 1
+    assert (shared.input_token_cost, shared.output_token_cost) == (1.0, 2.0)
+
+    added = add_price("own-model")
+    assert added.status_code == status.HTTP_201_CREATED, added.content
+    assert own.price_history.count() == 2
+
+
 def test_trace_bookmark_patch_and_cross_org_isolation():
     org_a, ws_a, user_a, project_a = _make_tenant("bm-a")
     _org_b, _ws_b, _user_b, project_b = _make_tenant("bm-b")
@@ -699,6 +748,197 @@ def test_public_list_that_runs_out_of_time_suggests_a_shorter_range(monkeypatch)
 
     assert resp.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, resp.content
     assert public_query.READ_TOO_LONG_MESSAGE in resp.content.decode()
+
+
+def test_public_queue_add_names_missing_and_unfinished_traces(monkeypatch):
+    from django.utils import timezone
+
+    from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+    from model_hub.utils.annotation_queue_helpers import (
+        TRACE_IN_PROGRESS_ADD_ERROR,
+        _CHTraceSource,
+    )
+    from model_hub.views import annotation_queues as app_queues
+
+    org, ws, user, project = _make_tenant("queue-add")
+    client = _api_key_client(*_mint_api_key(org, user, scope="full", workspace=ws))
+    queue = AnnotationQueue.no_workspace_objects.create(
+        name="public-add",
+        organization=org,
+        workspace=ws,
+        project=project,
+        created_by=user,
+    )
+    finished, running, missing = (str(uuid.uuid4()) for _ in range(3))
+    sources = {
+        ("trace", trace_id): _CHTraceSource(
+            trace_id,
+            SimpleNamespace(
+                name="root",
+                input="",
+                output="",
+                latency_ms=1,
+                status=span_status,
+                start_time=timezone.now(),
+                # Neither root has an end, so only the status tells them apart.
+                end_time=None,
+                project_id=project.id,
+            ),
+        )
+        for trace_id, span_status in ((finished, "OK"), (running, "UNSET"))
+    }
+    # The ClickHouse read; everything after it is the shipped code.
+    monkeypatch.setattr(
+        app_queues, "resolve_source_objects_bulk", lambda *_args, **_kwargs: sources
+    )
+
+    def add(*trace_ids):
+        resp = client.post(
+            f"/tracer/public/v1/projects/{project.id}/annotation-queues/"
+            f"{queue.id}/items/",
+            {"items": [{"object_type": "trace", "object_id": i} for i in trace_ids]},
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.content
+        return resp.json()
+
+    not_found = [{"object_type": "trace", "object_id": missing}]
+    unavailable = [
+        {
+            "object_type": "trace",
+            "object_id": running,
+            "reason": TRACE_IN_PROGRESS_ADD_ERROR,
+        }
+    ]
+
+    # Requests that add nothing still name every object.
+    assert add(missing) == {
+        "added": 0,
+        "unchanged": 0,
+        "not_found": not_found,
+        "unavailable": [],
+    }
+    assert add(running) == {
+        "added": 0,
+        "unchanged": 0,
+        "not_found": [],
+        "unavailable": unavailable,
+    }
+    assert add(finished, missing, running) == {
+        "added": 1,
+        "unchanged": 0,
+        "not_found": not_found,
+        "unavailable": unavailable,
+    }
+    added = QueueItem.no_workspace_objects.filter(queue=queue, deleted=False)
+    assert [str(item.trace_id) for item in added] == [finished]
+
+
+def test_public_model_price_post_refuses_org_level_model_from_workspace_key():
+    from model_hub.models.custom_models import CustomAIModelPrice
+    from model_hub.views.custom_model import ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE
+
+    org, ws, member, _project = _make_tenant("mp", role=OrganizationRoles.MEMBER)
+    other_org, _other_ws, _other_user, _other_project = _make_tenant("mp-other")
+    org_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=None,
+        user_model_id="org-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    ws_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=ws,
+        user_model_id="ws-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    other_org_model = CustomAIModel.no_workspace_objects.create(
+        organization=other_org,
+        workspace=None,
+        user_model_id="other-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    key, secret = _mint_api_key(org, member, scope="full", workspace=ws)
+    client = _api_key_client(key, secret)
+
+    def _post(name):
+        return client.post(
+            "/tracer/public/v1/model-prices/",
+            {
+                "model_name": name,
+                "input_price_per_million": 0,
+                "output_price_per_million": 0,
+            },
+            format="json",
+        )
+
+    def _price_rows(model):
+        return CustomAIModelPrice.objects.filter(custom_model=model).count()
+
+    org_rows = _price_rows(org_model)
+    other_org_rows = _price_rows(other_org_model)
+    ws_rows = _price_rows(ws_model)
+
+    refused = _post("org-gpt")
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.content
+    assert ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE in refused.content.decode()
+    assert _price_rows(org_model) == org_rows
+    org_model.refresh_from_db()
+    assert (org_model.input_token_cost, org_model.output_token_cost) == (1.0, 2.0)
+
+    cross_org = _post("other-gpt")
+    assert cross_org.status_code == status.HTTP_404_NOT_FOUND, cross_org.content
+    assert _price_rows(other_org_model) == other_org_rows
+
+    allowed = _post("ws-gpt")
+    assert allowed.status_code == status.HTTP_201_CREATED, allowed.content
+    assert _price_rows(ws_model) == ws_rows + 1
+
+    listed = client.get("/tracer/public/v1/model-prices/")
+    assert listed.status_code == status.HTTP_200_OK, listed.content
+    names = {row["model_name"] for row in listed.json()["data"]}
+    assert {"org-gpt", "ws-gpt"} <= names
+    assert "other-gpt" not in names
+
+
+def test_public_model_price_post_refuses_org_level_model_from_unbound_admin_key():
+    from model_hub.models.custom_models import CustomAIModelPrice
+    from model_hub.views.custom_model import ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE
+
+    org, _ws, admin, _project = _make_tenant("mp-admin", role=OrganizationRoles.ADMIN)
+    org_model = CustomAIModel.no_workspace_objects.create(
+        organization=org,
+        workspace=None,
+        user_model_id="org-gpt",
+        provider="custom",
+        input_token_cost=1.0,
+        output_token_cost=2.0,
+    )
+    # No workspace bound: the key falls back to its user's default workspace.
+    key, secret = _mint_api_key(org, admin, scope="full")
+    assert key.workspace_id is None
+    client = _api_key_client(key, secret)
+    rows = CustomAIModelPrice.objects.filter(custom_model=org_model).count()
+
+    resp = client.post(
+        "/tracer/public/v1/model-prices/",
+        {
+            "model_name": "org-gpt",
+            "input_price_per_million": 0,
+            "output_price_per_million": 0,
+        },
+        format="json",
+    )
+
+    assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.content
+    assert ORG_LEVEL_CUSTOM_MODEL_READ_ONLY_MESSAGE in resp.content.decode()
+    assert CustomAIModelPrice.objects.filter(custom_model=org_model).count() == rows
 
 
 @pytest.fixture

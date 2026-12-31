@@ -6,6 +6,7 @@ does something new each time keeps the transport error, because its callers read
 GatewayClientError as "nothing was made".
 """
 
+import hashlib
 import json
 import socket
 import struct
@@ -178,12 +179,7 @@ def test_a_rotation_returns_the_new_secret_when_the_revoke_of_the_old_key_breaks
         name="old",
         key_hash="b" * 64,
     )
-    secret = "sk-agentcc-" + "n" * 32
     gateway.breaks = breaks
-    gateway.whole[("POST", "/-/keys")] = (
-        200,
-        {"id": "gw-new", "key": secret, "key_prefix": secret[:14]},
-    )
 
     with patch(
         "agentcc.services.auth_bridge.get_gateway_client", return_value=gateway.client
@@ -198,14 +194,18 @@ def test_a_rotation_returns_the_new_secret_when_the_revoke_of_the_old_key_breaks
             format="json",
         )
 
-    assert ("DELETE", "/-/keys/gw-old") in gateway.requests
-    source.refresh_from_db()
-    assert source.status == AgentccAPIKey.REVOKED
+    assert gateway.requests == [("POST", "/-/keys/sync")]
     # The secret is only ever returned here.
     assert response.status_code == 201, response.json()
     result = response.json()["result"]
-    assert result["key"] == secret
+    assert result["id"] == str(source.pk)
+    assert result["key"].startswith("sk-agentcc-")
+    assert result["rotation"]["gateway_revocation_confirmed"] is False
     assert "gateway could not be reached" in result["rotation"]["warning"]
+    source.refresh_from_db()
+    assert source.status == AgentccAPIKey.ACTIVE
+    assert source.key_hash == hashlib.sha256(result["key"].encode()).hexdigest()
+    assert source.previous_key_hash == ""
 
 
 @pytest.mark.django_db

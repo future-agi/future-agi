@@ -5,6 +5,7 @@ import uuid
 
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
 from django.core import signing
+from django.core.cache import cache
 from django.utils.crypto import constant_time_compare
 from django.utils.http import base36_to_int
 
@@ -49,22 +50,32 @@ class InviteTokenGenerator(PasswordResetTokenGenerator):
         generator = _ElsewhereTokenGenerator(self.key_salt, offer)
         return f"{FROM_ELSEWHERE}{offer.pk.hex}-{generator.make_token(user)}"
 
-    def _check_token_from_elsewhere(self, user, token):
+    def offer_from_elsewhere(self, user, token):
+        """The pending offer that such a token names, or None.
+
+        It does not check the token: ``check_token`` does.
+        """
         from accounts.models.organization_invite import OrganizationInvite
 
-        named, _, raw_token = token.removeprefix(FROM_ELSEWHERE).partition("-")
+        if not token.startswith(FROM_ELSEWHERE):
+            return None
+        named = token.removeprefix(FROM_ELSEWHERE).partition("-")[0]
         try:
             offer_id = uuid.UUID(hex=named)
         except ValueError:
-            return False
-        offer = (
+            return None
+        return (
             OrganizationInvite.pending_for(user)
             .filter(pk=offer_id)
             .exclude(organization_id=user.organization_id)
             .first()
         )
+
+    def _check_token_from_elsewhere(self, user, token):
+        offer = self.offer_from_elsewhere(user, token)
         if offer is None:
             return False
+        raw_token = token.removeprefix(FROM_ELSEWHERE).partition("-")[2]
         return _ElsewhereTokenGenerator(self.key_salt, offer)._check_token(
             user, raw_token
         )
@@ -152,6 +163,19 @@ def make_existing_user_invite_token(user, offer) -> str:
         "u": str(user.pk),
     }
     return signing.dumps(payload, salt=EXISTING_USER_INVITE_TOKEN_SALT, compress=True)
+
+
+def _accept_link_sent_key(offer) -> str:
+    return f"existing_user_invite_link_sent:{offer.pk}"
+
+
+def record_accept_link_sent(offer) -> None:
+    """Remember, for as long as the link lasts, that its email has gone out."""
+    cache.set(_accept_link_sent_key(offer), True, INVITE_TOKEN_TIMEOUT_SECONDS)
+
+
+def accept_link_was_sent(offer) -> bool:
+    return bool(cache.get(_accept_link_sent_key(offer)))
 
 
 def parse_existing_user_invite_token(token: str) -> dict[str, str] | None:

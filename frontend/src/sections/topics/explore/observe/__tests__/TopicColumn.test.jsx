@@ -228,9 +228,9 @@ describe("a page of the Trace list", () => {
   const SESSION = "5b0e6a5e-6f0a-5c1e-9d0c-3a7b6f2f7e11";
   // Two turns of one session, named by the customer, and a trace in none.
   const rows = [
-    { trace_id: "t1", trace_session_id: SESSION, "session.id": "wc-9035" },
-    { trace_id: "t2", trace_session_id: SESSION, "session.id": "wc-9035" },
-    { trace_id: "t3", trace_session_id: null },
+    { trace_id: "t1", session_id: SESSION, "session.id": "wc-9035" },
+    { trace_id: "t2", session_id: SESSION, "session.id": "wc-9035" },
+    { trace_id: "t3", session_id: null },
   ];
   const cells = (unit) => (
     <>

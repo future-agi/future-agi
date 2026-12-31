@@ -13,6 +13,7 @@ from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 from accounts.permissions import RefusesSupportSession
 from agentcc.models.webhook import AgentccWebhook, AgentccWebhookEvent
 from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.request_log_scope import limit_webhook_deliveries
 from agentcc.serializers.webhook import (
     WEBHOOK_NAME_TAKEN,
     AgentccWebhookEventSerializer,
@@ -32,7 +33,10 @@ from agentcc.services.webhook_credential_storage import (
     WebhookCredentialStorageError,
 )
 from agentcc.services.webhook_delivery import (
+    REDIRECT_STATUSES,
+    WEBHOOK_REDIRECTED,
     fixed_webhook_error,
+    post_to_webhook,
     retry_webhook_event,
     shown_delivery_error,
 )
@@ -193,13 +197,11 @@ class AgentccWebhookViewSet(
                 unresolvable_message=WEBHOOK_UNRESOLVABLE_URL_ERROR,
             )
             try:
-                resp = http.post(
-                    instance.url,
-                    data=body,
-                    headers=headers,
-                    timeout=5,
+                status_code = post_to_webhook(
+                    http, instance.url, body, headers, timeout=5
                 )
-                delivered = 200 <= resp.status_code < 300
+                delivered = 200 <= status_code < 300
+                error = WEBHOOK_REDIRECTED if status_code in REDIRECT_STATUSES else ""
                 AgentccWebhookEvent.objects.create(
                     organization=instance.organization,
                     webhook=instance,
@@ -212,14 +214,16 @@ class AgentccWebhookViewSet(
                     ),
                     attempts=1,
                     last_attempt_at=timezone.now(),
-                    last_response_code=resp.status_code,
+                    last_response_code=status_code,
+                    last_error=error,
                 )
-                return self._gm.success_response(
-                    {
-                        "status_code": resp.status_code,
-                        "success": delivered,
-                    }
-                )
+                result: dict[str, object] = {
+                    "status_code": status_code,
+                    "success": delivered,
+                }
+                if error:
+                    result["error"] = error
+                return self._gm.success_response(result)
             except (http_requests.RequestException, ConnectionError, ValueError) as e:
                 fixed_err = fixed_webhook_error(e)
                 AgentccWebhookEvent.objects.create(
@@ -268,7 +272,8 @@ class AgentccWebhookEventViewSet(
         return permissions
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        # Read by those who read the request's log (request_log_scope.py).
+        qs = limit_webhook_deliveries(super().get_queryset(), self.request)
         webhook_id = self.request.query_params.get("webhook_id")
         if webhook_id:
             qs = qs.filter(webhook_id=webhook_id)

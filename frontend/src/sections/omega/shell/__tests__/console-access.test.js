@@ -19,9 +19,9 @@ const ROLE_TO_ACCESS = {
   refused: CONSOLE_ACCESS.VIEWER,
 };
 
-// The rule as Django runs it, read from its source: the levels each `if` names,
-// one entry for each side of an `or`, and the role it returns, then the refusal
-// for everything else.
+// The rule as Django runs it, read from its source: each `if`, its level
+// pairs (one, or several joined by `or`) and the role it returns, then the
+// refusal for everything else.
 function djangoRule() {
   const file = path.resolve(
     process.cwd(),
@@ -33,23 +33,20 @@ function djangoRule() {
       source,
     )?.[1];
   if (!body) throw new Error("delegation_role not found");
-  const rules = [];
-  const pattern = /\bif ([^:]+):\s*\n\s*return "(\w+)"/g;
-  const side =
-    /^\(?\s*org_level == (\d+)(?: and workspace_level (?:== (\d+)|in \(([\d, ]+)\)))?\s*\)?$/;
-  let match;
-  while ((match = pattern.exec(body))) {
-    for (const condition of match[1].split(/\s+or\s+/)) {
-      const levels = side.exec(condition.trim());
-      if (!levels) throw new Error(`cannot read "${condition}"`);
-      const ws = levels[2] ?? levels[3];
-      rules.push({
-        org: Number(levels[1]),
-        ws: ws ? ws.split(",").map((v) => Number(v.trim())) : null,
-        role: match[2],
-      });
-    }
+  const branches = [...body.matchAll(/if ([^:]+):\s*\n\s*return "(\w+)"/g)];
+  // A branch this reader cannot follow must fail here, not go unchecked.
+  if (branches.length !== body.match(/return "/g)?.length) {
+    throw new Error("unread branch in delegation_role");
   }
+  const pair =
+    /org_level == (\d+)(?: and workspace_level (?:== (\d+)|in \(([\d, ]+)\)))?/g;
+  const rules = branches.flatMap(([, condition, role]) =>
+    [...condition.matchAll(pair)].map(([, org, one, many]) => ({
+      org: Number(org),
+      ws: (one ?? many)?.split(",").map(Number) ?? null,
+      role,
+    })),
+  );
   if (!/raise ValueError/.test(body)) throw new Error("no refusal branch");
   return (org, ws) =>
     rules.find((rule) => rule.org === org && (!rule.ws || rule.ws.includes(ws)))

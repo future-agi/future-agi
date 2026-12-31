@@ -70,6 +70,9 @@ ERROR_RESPONSES = {
 }
 ENABLE_UNAVAILABLE = "topics_enable_unavailable"
 UNIT_LOCKED = "topics_unit_locked"
+# A project that switches from Basic readings to AI gets a project-local cap
+# unless the request explicitly chooses the organization's limit with null.
+DEFAULT_AI_CREDIT_CAP = 5000.0
 # A grouping switched back on whose sort could not start: it is off again.
 SORT_NOT_RESUMED = (
     "Settings saved, but the grouping couldn't be switched back on. Try again shortly."
@@ -449,6 +452,7 @@ def _config_item(
         "naming_language": config.naming_language,
         "reading_model": getattr(config, "reading_model", "") or "fast",
         "reading_mode": getattr(config, "reading_mode", "") or "model",
+        "basic_only": bool(config.basic_only),
         "agent_description": config.agent_description,
         "coverage": _coverage(project),
         "backfill": _backfill(config),
@@ -572,6 +576,25 @@ class TopicConfigView(TopicsLicenseRequired, APIView):
                 )
             fields = {"updated_at"}
             resumed: dict[str, dict] = {}
+            # Basic mode is deliberately uncapped at the project level.  Give
+            # the first switch to AI a bounded project cap when the caller did
+            # not provide one.  Checking key presence preserves an explicit
+            # ``credit_cap: null`` as the organization's-limit choice.
+            switching_basic_to_ai = (
+                "reading_mode" in data
+                and data["reading_mode"] == "model"
+                and (
+                    getattr(config, "reading_mode", None) == "basic"
+                    or bool(config.basic_only)
+                )
+            )
+            if (
+                switching_basic_to_ai
+                and "credit_cap" not in data
+                and getattr(config, "credit_cap", None) is None
+            ):
+                config.credit_cap = DEFAULT_AI_CREDIT_CAP
+                fields.add("credit_cap")
             if "reading_mode" in data:
                 config.basic_only = data["reading_mode"] == "basic"
                 fields.add("basic_only")

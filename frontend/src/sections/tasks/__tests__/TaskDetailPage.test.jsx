@@ -93,7 +93,7 @@ vi.mock("../components/TaskHeader", () => ({
 }));
 
 vi.mock("../components/TaskConfigPanel", () => ({
-  default: ({ control, getValues, setValue }) => {
+  default: function MockTaskConfigPanel({ control, getValues, setValue }) {
     const watchedFilters = useWatch({ control, name: "filters" });
     const watchedEvals = useWatch({ control, name: "evalsDetails" });
     return (
@@ -113,6 +113,10 @@ vi.mock("../components/TaskConfigPanel", () => ({
             <input
               data-testid="test-sampling-rate"
               {...control.register("samplingRate")}
+            />
+            <input
+              data-testid="test-spend-limit"
+              {...control.register("weekly_spend_limit_usd")}
             />
           </>
         )}
@@ -166,6 +170,73 @@ vi.mock("../components/TaskConfigPanel", () => ({
           }}
         >
           stage eval draft
+        </button>
+        <button
+          type="button"
+          data-testid="stage-pin-version"
+          onClick={() => {
+            const current = getValues?.("evalsDetails") || [];
+            const first = current[0] || { id: "eval-1" };
+            const pinnedVersionId = "00000000-0000-4000-8000-0000000009a1";
+            setValue?.(
+              "evalsDetails",
+              [
+                {
+                  ...first,
+                  pinned_version: pinnedVersionId,
+                  pinned_version_number: "1",
+                  pendingUpdate: {
+                    eval_template: "tpl-1",
+                    name: first.name || "Eval 1",
+                    model: "gpt-4o",
+                    mapping: first.mapping || { text: "input.value" },
+                    config: {
+                      mapping: first.mapping || { text: "input.value" },
+                    },
+                    error_localizer: false,
+                    pinned_version: pinnedVersionId,
+                  },
+                },
+                ...current.slice(1),
+              ],
+              { shouldDirty: true },
+            );
+          }}
+        >
+          stage pin version
+        </button>
+        <button
+          type="button"
+          data-testid="stage-clear-pin-version"
+          onClick={() => {
+            const current = getValues?.("evalsDetails") || [];
+            const first = current[0] || { id: "eval-1" };
+            setValue?.(
+              "evalsDetails",
+              [
+                {
+                  ...first,
+                  pinned_version: null,
+                  pinned_version_number: null,
+                  pendingUpdate: {
+                    eval_template: "tpl-1",
+                    name: first.name || "Eval 1",
+                    model: "gpt-4o",
+                    mapping: first.mapping || { text: "input.value" },
+                    config: {
+                      mapping: first.mapping || { text: "input.value" },
+                    },
+                    error_localizer: false,
+                    pinned_version: null,
+                  },
+                },
+                ...current.slice(1),
+              ],
+              { shouldDirty: true },
+            );
+          }}
+        >
+          stage clear pin version
         </button>
         <span data-testid="test-filters">{JSON.stringify(watchedFilters)}</span>
         <span data-testid="test-evals">{JSON.stringify(watchedEvals)}</span>
@@ -486,6 +557,105 @@ describe("TaskDetailPage", () => {
     expect(confirmDialogMock).toHaveBeenLastCalledWith(
       expect.objectContaining({ confirmText: "Run task" }),
     );
+  });
+
+  describe("weekly spend limit", () => {
+    const saveAndConfirm = async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+      await screen.findByText("Update Task");
+      await act(async () =>
+        confirmDialogMock.mock.calls.at(-1)[0].onConfirm("edit"),
+      );
+      await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+      return axiosPatchMock.mock.calls[0][1];
+    };
+
+    const renderWithLimit = (limit) => {
+      useGetTaskData.mockReturnValue({
+        data: loadedTask({
+          evals_applied: [{ id: "eval-1" }],
+          weekly_spend_limit_usd: limit,
+        }),
+        isLoading: false,
+        isError: false,
+      });
+      renderTaskDetail("task-1");
+    };
+
+    it("shows the saved limit and sends an edited one as decimal text", async () => {
+      renderWithLimit("5.000000");
+      const input = screen.getByTestId("test-spend-limit");
+      expect(input.value).toBe("5");
+
+      fireEvent.change(input, { target: { value: "10" } });
+      const body = await saveAndConfirm();
+      expect(body.weekly_spend_limit_usd).toBe("10");
+    });
+
+    it("sends null when the user clears the limit", async () => {
+      renderWithLimit("5.000000");
+      fireEvent.change(screen.getByTestId("test-spend-limit"), {
+        target: { value: "" },
+      });
+      const body = await saveAndConfirm();
+      expect(body).toHaveProperty("weekly_spend_limit_usd", null);
+    });
+
+    it("keeps the saved limit when an unrelated field is saved", async () => {
+      renderWithLimit("5.000000");
+      fireEvent.change(screen.getByTestId("test-name"), {
+        target: { value: "Renamed" },
+      });
+      const body = await saveAndConfirm();
+      expect(body.weekly_spend_limit_usd).toBe("5");
+    });
+
+    it("omits the limit for a task that has none", async () => {
+      renderWithLimit(null);
+      fireEvent.change(screen.getByTestId("test-name"), {
+        target: { value: "Renamed" },
+      });
+      const body = await saveAndConfirm();
+      expect(body).not.toHaveProperty("weekly_spend_limit_usd");
+    });
+
+    it("copies the saved limit when the task is duplicated", async () => {
+      useGetTaskData.mockReturnValue({
+        data: loadedTask({
+          name: "Limited Task",
+          run_type: "historical",
+          row_type: "spans",
+          spans_limit: 50,
+          sampling_rate: 100,
+          evals_applied: [{ id: "eval-2" }],
+          filters_applied: { project_id: "project-1" },
+          weekly_spend_limit_usd: "5.000000",
+        }),
+        isLoading: false,
+        isError: false,
+      });
+      renderTaskDetail("task-1");
+
+      fireEvent.click(screen.getByRole("button", { name: /actions/i }));
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: /duplicate/i }),
+      );
+      fireEvent.click(await screen.findByRole("button", { name: /^create$/i }));
+
+      await waitFor(() => {
+        expect(axiosPostMock).toHaveBeenCalledWith("/tracer/eval-task/", {
+          name: "Limited Task-duplicate",
+          project: "project-1",
+          run_type: "historical",
+          row_type: "spans",
+          spans_limit: 50,
+          sampling_rate: 100,
+          evals: ["eval-2"],
+          filters: { project_id: "project-1" },
+          weekly_spend_limit_usd: "5",
+        });
+      });
+    });
   });
 
   it("opens the confirm dialog as a re-run when it comes from the header", async () => {
@@ -1395,6 +1565,116 @@ describe("TaskDetailPage", () => {
     await waitFor(() => {
       const evals = JSON.parse(screen.getByTestId("test-evals").textContent);
       expect(evals[0]?.pendingUpdate).toBeUndefined();
+    });
+  });
+
+  it("forwards pinned_version in eval_config_updates on Save when pinning a version", async () => {
+    const pinnedVersionId = "00000000-0000-4000-8000-0000000009a1";
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "paused",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+            pinned_version: null,
+            pinned_version_number: null,
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByTestId("stage-pin-version"));
+
+    expect(axiosPatchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [url, body] = axiosPatchMock.mock.calls[0];
+    expect(url).toBe("/tracer/eval-task/update_eval_task/");
+    expect(body.eval_config_updates).toEqual([
+      {
+        id: "eval-1",
+        eval_template: "tpl-1",
+        name: "Eval 1",
+        model: "gpt-4o",
+        mapping: { text: "input.value" },
+        config: { mapping: { text: "input.value" } },
+        error_localizer: false,
+        pinned_version: pinnedVersionId,
+      },
+    ]);
+
+    await waitFor(() => {
+      const evals = JSON.parse(screen.getByTestId("test-evals").textContent);
+      expect(evals[0]?.pendingUpdate).toBeUndefined();
+      expect(evals[0]?.pinned_version).toBe(pinnedVersionId);
+    });
+  });
+
+  it("forwards pinned_version: null in eval_config_updates on Save when clearing to Default version", async () => {
+    const pinnedVersionId = "00000000-0000-4000-8000-0000000009a1";
+    useGetTaskData.mockReturnValue({
+      data: loadedTask({
+        status: "paused",
+        evals_applied: [
+          {
+            id: "eval-1",
+            name: "Eval 1",
+            mapping: { text: "input.value" },
+            pinned_version: pinnedVersionId,
+            pinned_version_number: 1,
+          },
+        ],
+      }),
+      isLoading: false,
+      isError: false,
+    });
+
+    renderTaskDetail("task-1");
+    fireEvent.click(screen.getByTestId("stage-clear-pin-version"));
+
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await screen.findByText("Update Task");
+
+    const { onConfirm } = confirmDialogMock.mock.calls.at(-1)[0];
+    await act(async () => {
+      onConfirm("edit_rerun");
+    });
+
+    await waitFor(() => expect(axiosPatchMock).toHaveBeenCalledOnce());
+    const [url, body] = axiosPatchMock.mock.calls[0];
+    expect(url).toBe("/tracer/eval-task/update_eval_task/");
+    expect(body.eval_config_updates).toHaveLength(1);
+    expect(body.eval_config_updates[0]).toEqual({
+      id: "eval-1",
+      eval_template: "tpl-1",
+      name: "Eval 1",
+      model: "gpt-4o",
+      mapping: { text: "input.value" },
+      config: { mapping: { text: "input.value" } },
+      error_localizer: false,
+      pinned_version: null,
+    });
+    expect(Object.hasOwn(body.eval_config_updates[0], "pinned_version")).toBe(
+      true,
+    );
+
+    await waitFor(() => {
+      const evals = JSON.parse(screen.getByTestId("test-evals").textContent);
+      expect(evals[0]?.pendingUpdate).toBeUndefined();
+      expect(evals[0]?.pinned_version).toBeNull();
     });
   });
 

@@ -122,10 +122,10 @@ def managed_transport(monkeypatch, request):
     return configure
 
 
-def evaluate():
+def evaluate(model="gpt-4o-mini"):
     evaluator = AgentEvaluator(
         rule_prompt="Check that two plus two is four.",
-        model="gpt-4o-mini",
+        model=model,
         agent_mode="quick",
         output_type="Pass/Fail",
     )
@@ -167,6 +167,15 @@ def test_usable_first_answer_makes_no_structured_recovery_call(
     sleep.assert_not_awaited()
 
 
+def test_unusable_first_answer_gets_exactly_one_recovery_call(managed_transport):
+    calls, _ = managed_transport([TRUNCATED, TRUNCATED, VALID])
+    _, result, error, _ = evaluate()
+    assert len(calls) == 2
+    assert not calls[1].get("tools")
+    assert result is None
+    assert error.code == "invalid_output"
+
+
 @pytest.mark.parametrize("held", [True, False], ids=["held", "current"])
 @pytest.mark.parametrize(
     ("responses", "code"),
@@ -194,6 +203,53 @@ def test_the_gateways_cost_is_held_by_the_model_that_served(
     assert evaluator.cost["total_cost"] == pytest.approx(0.01 if held else 0.02)
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["held", "current"])
+def test_an_answer_without_a_gateway_cost_is_priced_from_its_tokens(
+    managed_transport, monkeypatch, settings, held
+):
+    """1M input tokens of Gemini 3.7 Flash after its price step of 1 January
+    2027; PLATFORM_AI_PRICES_AT keeps the price of the evaluation."""
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    settings.PLATFORM_AI_PRICES_AT = (
+        datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC) if held else None
+    )
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 1, 2, tzinfo=UTC)
+    )
+    managed_transport(
+        [VALID], usage={"prompt_tokens": 1_000_000, "completion_tokens": 0}
+    )
+    evaluator, _, error, _ = evaluate(model="gemini-3.7-flash")
+    assert error is None
+    assert evaluator.cost["pricing_source"] == "available_models"
+    assert evaluator.cost["total_cost"] == pytest.approx(0.75 if held else 1.5)
+
+
+@pytest.mark.parametrize(
+    ("responses", "code"),
+    [([VALID], None), ([TRUNCATED, 400], "upstream_rejected")],
+    ids=["graded", "failed"],
+)
+def test_a_model_that_leaves_per_character_pricing_keeps_the_runs_outcome(
+    managed_transport, monkeypatch, settings, responses, code
+):
+    """Held at a date when the serving model priced by the character, a run made
+    after its token prices begin ends as it did, at the gateway's cost."""
+    from agentic_eval.core_evals.run_prompt import model_pricing
+
+    settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
+    monkeypatch.setattr(
+        model_pricing, "_utcnow", lambda: datetime(2027, 2, 2, tzinfo=UTC)
+    )
+    managed_transport(
+        responses, model="gemini-2.5-pro", agentcc_metadata={"cost": 0.02}
+    )
+    evaluator, _, error, _ = evaluate()
+    assert getattr(error, "code", None) == code
+    assert evaluator.cost["total_cost"] == pytest.approx(0.02)
+
+
 def test_a_refused_run_without_a_model_keeps_its_reason(managed_transport, settings):
     """No model chosen and no answer yet: the price lookup has no name."""
     settings.PLATFORM_AI_PRICES_AT = datetime(2026, 12, 31, 23, 59, 59, tzinfo=UTC)
@@ -206,15 +262,6 @@ def test_a_refused_run_without_a_model_keeps_its_reason(managed_transport, setti
     with pytest.raises(ValueError, match="Provider rejected request") as failed:
         evaluator.run()
     assert failed.value.code == "upstream_rejected"
-
-
-def test_unusable_first_answer_gets_exactly_one_recovery_call(managed_transport):
-    calls, _ = managed_transport([TRUNCATED, TRUNCATED, VALID])
-    _, result, error, _ = evaluate()
-    assert len(calls) == 2
-    assert not calls[1].get("tools")
-    assert result is None
-    assert error.code == "invalid_output"
 
 
 @pytest.mark.parametrize("failure", TRANSIENT_FAILURES)

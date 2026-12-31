@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: converly
+version: 1.0.0
+name: Converly
+description: Set up and manage conversion tracking by chatting with your AI assistant.
+vendor:
+  name: Converly
+  domains:
+  - converly.io
+eeCategory: communication
+group: other
+categories:
+- communication
+- productivity
+tags:
+- messaging
+- meetings
+docsUrl: https://converly.io/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://converly.io/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

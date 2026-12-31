@@ -577,7 +577,7 @@ function heldCheckText(text, result) {
     return text;
   }
   const unit = unitOf(result);
-  const held = heldRange(band.lo, band.hi, unit);
+  const held = heldRange(band.lo, band.hi, unit, seriesValues(result));
   return text.replace(BARE_RANGE, rangeText(held.lo, held.hi, unit));
 }
 
@@ -774,27 +774,36 @@ function inUnit(value, unit, write) {
   return `${sign}${size}`;
 }
 
-// Units whose values are never below zero; a rate is never above 100.
-const NON_NEGATIVE_UNITS = new Set([
-  "%",
-  "ms",
-  "USD",
-  "spans",
-  "count",
-  "score",
-]);
+// What a number can be, by its unit; "score" is the user sentiment, 1 to 5.
+// A unit that is not listed can go below zero.
+const UNIT_LIMITS = {
+  "%": [0, 100],
+  ms: [0, Infinity],
+  USD: [0, Infinity],
+  spans: [0, Infinity],
+  count: [0, Infinity],
+  score: [1, 5],
+};
+
+/** The values of the result's own line. */
+const seriesValues = (result) =>
+  listOf(result?.series?.points).map((point) => point?.value);
 
 /**
  * A normal range `{ lo, hi }` held to what the unit can read: never below
  * zero, and a rate never above 100. The range is the mean ± 2 sd of the
  * days before, so a small, noisy number reaches past them; explanations
- * saved before the server held it still carry such a range.
+ * saved before the server held it still carry such a range. The number's
+ * own `values` past a limit move it (an eval's score can be below 0% or
+ * above 100%).
  */
-export function heldRange(lo, hi, unit) {
-  if (!NON_NEGATIVE_UNITS.has(unit)) return { lo, hi };
+export function heldRange(lo, hi, unit, values = []) {
+  const limits = UNIT_LIMITS[unit];
+  if (!limits) return { lo, hi };
+  const seen = values.filter(isNumber);
   return {
-    lo: isNumber(lo) ? Math.max(0, lo) : lo,
-    hi: isNumber(hi) && unit === "%" ? Math.min(100, hi) : hi,
+    lo: isNumber(lo) ? Math.max(lo, Math.min(limits[0], ...seen)) : lo,
+    hi: isNumber(hi) ? Math.min(hi, Math.max(limits[1], ...seen)) : hi,
   };
 }
 
@@ -2140,7 +2149,12 @@ export function oddsTiles(result) {
     });
   } else if (band) {
     const method = result?.change?.normal_band?.method;
-    const { lo, hi } = heldRange(odds.lo, odds.hi, unit);
+    const { lo, hi } = heldRange(
+      odds.lo,
+      odds.hi,
+      unit,
+      seriesValues(result),
+    );
     tiles.push({
       key: "range",
       value: rangeText(lo, hi, unit),
@@ -5916,7 +5930,7 @@ function heldSentence(sentence, result) {
     return sentence;
   }
   const unit = unitOf(result);
-  const held = heldRange(band.lo, band.hi, unit);
+  const held = heldRange(band.lo, band.hi, unit, seriesValues(result));
   if (held.lo === band.lo && held.hi === band.hi) return sentence;
   return sentence.replace(
     RANGE_TAIL,
@@ -6345,8 +6359,9 @@ export function isMarkedChange(event) {
  * /tracer/why/compare/ for a prompt version or a model, over the days the
  * run compares a change on (from 3 days before it landed to a week after
  * the start, inside the window). Null for anything else: a saved report's
- * sample, a filtered scope, another lane, no start, or a topic's check
- * before the API contract lists its route.
+ * sample, a filtered scope, another lane, a change the run cannot split
+ * traces by, no start, or a topic's check before the API contract lists its
+ * route.
  */
 export function checkItRequest(explanation, event) {
   if (metricNotComparable(explanation)) return null;
@@ -6377,6 +6392,9 @@ export function checkItRequest(explanation, event) {
   if (!SPLIT_LANES.includes(event?.kind) || !isText(ref ? String(ref) : "")) {
     return null;
   }
+  // The server marks the changes the run can split traces by: not a label
+  // moved onto or off a version, and not a speech model.
+  if (event.splits_traces !== true) return null;
   const start = timeOf(explanation?.request?.window?.start);
   const end = timeOf(explanation?.request?.window?.end);
   const at = timeOf(event.at);

@@ -144,13 +144,18 @@ export function useReauthPrompt({ stepUp: stepUpOverride } = {}) {
 export default function ReauthDialog({
   title,
   phase,
+  note,
+  password: takesPassword = true,
   passkey,
+  signInLabel,
+  leaving = false,
   onPassword,
   onPasskey,
+  onSignIn,
   onCancel,
 }) {
   const [password, setPassword] = useState("");
-  const working = phase === "working";
+  const working = phase === "working" || leaving;
   const failed = phase === "failed";
   return (
     <ClosableDialog open onClose={onCancel} maxWidth="xs" fullWidth>
@@ -168,22 +173,29 @@ export default function ReauthDialog({
             </Typography>
           ) : (
             <>
-              <TextField
-                size="small"
-                label="Password"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                disabled={working}
-                onChange={(event) => setPassword(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && password && !working) {
-                    onPassword(password);
-                  }
-                }}
-                fullWidth
-                autoFocus
-              />
+              {note && (
+                <Typography variant="body2" color="error" role="alert">
+                  {note}
+                </Typography>
+              )}
+              {takesPassword && (
+                <TextField
+                  size="small"
+                  label="Password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  disabled={working}
+                  onChange={(event) => setPassword(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && password && !working) {
+                      onPassword(password);
+                    }
+                  }}
+                  fullWidth
+                  autoFocus
+                />
+              )}
               {passkey && (
                 <Button
                   size="small"
@@ -194,6 +206,23 @@ export default function ReauthDialog({
                 >
                   Use a passkey
                 </Button>
+              )}
+              {onSignIn && (
+                <Stack spacing={0.5}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={working}
+                    onClick={() => onSignIn()}
+                  >
+                    {signInLabel}
+                  </Button>
+                  <Typography variant="s2" color="text.secondary">
+                    Signing in again leaves this page and brings you back to it.
+                    Copy what you typed first.
+                  </Typography>
+                </Stack>
               )}
             </>
           )}
@@ -208,7 +237,7 @@ export default function ReauthDialog({
         >
           {failed ? "Close" : "Cancel"}
         </Button>
-        {!failed && (
+        {!failed && takesPassword && (
           <Button
             size="small"
             variant="contained"
@@ -227,8 +256,17 @@ export default function ReauthDialog({
 ReauthDialog.propTypes = {
   title: PropTypes.string.isRequired,
   phase: PropTypes.oneOf(["choose", "working", "failed"]).isRequired,
+  /** Why the last try did not work, above the fields for the next one. */
+  note: PropTypes.string,
+  /** Offer the password field; off for an account that has none. */
+  password: PropTypes.bool,
   passkey: PropTypes.bool,
+  signInLabel: PropTypes.string,
+  /** The new sign-in is opening: nothing else can be started here. */
+  leaving: PropTypes.bool,
   onPassword: PropTypes.func.isRequired,
   onPasskey: PropTypes.func.isRequired,
+  /** Offer a new sign-in too, named by `signInLabel`; none without it. */
+  onSignIn: PropTypes.func,
   onCancel: PropTypes.func.isRequired,
 };

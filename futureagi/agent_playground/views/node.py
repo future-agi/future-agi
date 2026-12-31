@@ -7,9 +7,10 @@ from django.db.models import Prefetch
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from agent_playground.models.choices import PortDirection
 from agent_playground.models.edge import Edge
 from agent_playground.models.graph import Graph
@@ -58,6 +59,14 @@ class NodeCrudViewSet(ModelViewSet):
     permission_classes = [IsAuthenticated]
     lookup_url_kwarg = "node_id"
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        # Support sessions may read nodes, not change or run them.
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         return Node.no_workspace_objects.select_related(

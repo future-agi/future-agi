@@ -1,5 +1,6 @@
 import { Box, useTheme } from "@mui/material";
 import { chartAxisColors } from "src/theme/data-colors";
+import { escapedTooltip } from "src/components/charts/chartTextOptions";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ReactApexChart from "react-apexcharts";
 import PropTypes from "prop-types";
@@ -58,6 +59,8 @@ const getDefaultOptions = (isDark, axis) => ({
   },
   tooltip: {
     theme: isDark ? "dark" : "light",
+    x: escapedTooltip.x,
+    y: { title: escapedTooltip.y.title },
   },
   colors: generateAllColors(palette),
 });

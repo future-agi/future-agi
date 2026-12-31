@@ -304,13 +304,7 @@ headers = {{
     "Content-Type": "application/json"
 }}
 
-data = {{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}}
+data = {payload}
 
 response = requests.post(url, headers=headers, json=data)
 print(response.json())
@@ -325,13 +319,7 @@ const headers = {{
     "Content-Type": "application/json"
 }};
 
-const data = {{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}};
+const data = {payload};
 
 fetch(url, {{
     method: 'POST',
@@ -349,13 +337,7 @@ curl --location '{api_url}' \\
 --header 'X-Api-Key: YOUR_API_KEY' \\
 --header 'X-Secret-Key: YOUR_SECRET_KEY' \\
 --header 'Content-Type: application/json' \\
---data '{{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}}'
+--data '{payload}'
 """
 
 # Add new constants for additional languages
@@ -365,18 +347,12 @@ from langchain.schema import HumanMessage, SystemMessage
 
 # Initialize the chat model
 chat = ChatOpenAI(
-    model="{model}",
+    model={model},
     temperature={temperature}
 )
 
 # Prepare the data
-data = {{
-    "name": "{name}",
-    "prompt_config": {prompt_config},
-    "variable_names": {variable_names},
-    "evaluation_configs": {evaluation_configs},
-    "is_run": {is_run}
-}}
+data = {payload}
 
 # Create messages from prompt config
 messages = []
@@ -396,13 +372,7 @@ const axios = require('axios');
 
 async function runPrompt() {{
     const url = "{api_url}";
-    const data = {{
-        name: "{name}",
-        prompt_config: {prompt_config},
-        variable_names: {variable_names},
-        evaluation_configs: {evaluation_configs},
-        is_run: {is_run}
-    }};
+    const data = {payload};
 
     try {{
         const response = await axios.post(url, data, {{
@@ -426,34 +396,21 @@ package main
 
 import (
     "bytes"
-    "encoding/json"
     "fmt"
     "io/ioutil"
     "net/http"
 )
 
-func main() {{{{
+func main() {{
     url := "{api_url}"
 
-    data := map[string]interface{{}}{{{{
-        "name": "{name}",
-        "prompt_config": {prompt_config},
-        "variable_names": {variable_names},
-        "evaluation_configs": {evaluation_configs},
-        "is_run": {is_run},
-    }}}}
-
-    jsonData, err := json.Marshal(data)
-    if err != nil {{{{
-        fmt.Printf("Error marshaling JSON: %v\\n", err)
-        return
-    }}}}
+    jsonData := []byte({payload})
 
     req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
-    if err != nil {{{{
+    if err != nil {{
         fmt.Printf("Error creating request: %v\\n", err)
         return
-    }}}}
+    }}
 
     req.Header.Set("X-Api-Key", "YOUR_API_KEY")
     req.Header.Set("X-Secret-Key", "YOUR_SECRET_KEY")
@@ -461,20 +418,20 @@ func main() {{{{
 
     client := &http.Client{{}}
     resp, err := client.Do(req)
-    if err != nil {{{{
+    if err != nil {{
         fmt.Printf("Error making request: %v\\n", err)
         return
-    }}}}
+    }}
     defer resp.Body.Close()
 
     body, err := ioutil.ReadAll(resp.Body)
-    if err != nil {{{{
+    if err != nil {{
         fmt.Printf("Error reading response: %v\\n", err)
         return
-    }}}}
+    }}
 
     fmt.Println(string(body))
-}}}}
+}}
 """
 
 # The third placeholder of each KB snippet takes sdk_base_url_export().
@@ -496,23 +453,20 @@ UPDATE_KB_SDK_CODE = """
 # export FI_API_KEY="{}"
 # export FI_SECRET_KEY="{}"
 {}from fi.kb.client import KnowledgeBase
-from fi.kb.types import KnowledgeBaseConfig
-# To update a knowledge base
-kbase = KnowledgeBaseConfig(
-    name="{}",
-    files=["PATH_TO_FILE_1", "PATH_TO_FILE_2"]
-)
+# To rename a knowledge base and add files to it
 client = KnowledgeBase(
-    kbase = kbase,
     fi_api_key="{}",
     fi_secret_key="{}",
 )
-updated_kb = client.update_kb(name = "{}", file_paths=['PATH_TO_FILE_3', 'PATH_TO_FILE_4',])
+updated_kb = client.update_kb(kb_name="{}", new_name="{}", file_paths=['PATH_TO_FILE_1', 'PATH_TO_FILE_2',])
 """
 
 MAX_KB_SIZE = 1024 * 1024 * 1024
 
 MAX_KB_SIZE = 1024 * 1024 * 1024  # 1GB
+
+# Pages of an uploaded PDF that are searched for text before it is accepted.
+MAX_KB_PDF_PAGES_CHECKED = 20
 
 
 # The first placeholder takes sdk_base_url_export().

@@ -631,7 +631,7 @@ def test_an_invite_grants_at_most_the_inviters_level(
     result = run_tool("invite_users", {"emails": [email], "role": invited_role}, actor)
 
     assert result.is_error is not allowed, result.content
-    assert not User.objects.filter(email=email).exists()
+    assert User.objects.filter(email=email).exists() is allowed
     invite = OrganizationInvite.objects.filter(
         organization=tool_context.organization, target_email=email
     ).first()
@@ -707,7 +707,10 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
     assert not result.is_error, result.content
     assert result.data["errors"] == [], result.content
     assert [r["status"] for r in result.data["results"]] == ["pending"]
-    assert not User.objects.filter(email=email).exists()
+    new_user = User.objects.get(email=email)
+    assert (new_user.is_active, new_user.has_usable_password()) == (False, False)
+    assert new_user.organization_id == tool_context.organization.id
+    assert not _has_active_access(new_user, tool_context.organization)
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email=email
     )
@@ -722,9 +725,6 @@ def test_an_invite_through_the_assistant_makes_a_new_user_a_member(
             "level": Level.STRING_TO_LEVEL[ws_role],
         }
     ]
-    new_user = User.objects.create_user(
-        email=email, password="testpassword123", name="Invited User"
-    )
     invite.accept(new_user)
     _assert_invited_as(tool_context, new_user, org_role=org_role, ws_role=ws_role)
 
@@ -1125,7 +1125,7 @@ def test_an_invite_refuses_only_the_ambiguous_address(tool_context, exact_match)
         (other, "pending")
     ]
     assert User.objects.filter(email__iexact=email).count() == 2
-    assert not User.objects.filter(email__iexact=other).exists()
+    assert User.objects.get(email__iexact=other).is_active is False
     assert not OrganizationInvite.objects.filter(target_email__iexact=email).exists()
     other_invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email__iexact=other
@@ -1869,7 +1869,7 @@ def test_an_invite_with_none_pending_locks_the_account_then_writes_the_invite(
     ]
 
 
-def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
+def test_an_invite_for_a_new_address_writes_the_invite_then_a_waiting_account(
     tool_context,
 ):
     from django.db import connection
@@ -1879,6 +1879,7 @@ def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
     from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.user import User
     from accounts.models.workspace import WorkspaceMembership
+    from tfc.constants.levels import Level
 
     email = f"new-{uuid.uuid4().hex[:8]}@example.com"
     assert not User.objects.filter(email=email).exists()
@@ -1911,19 +1912,108 @@ def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
     assert invite_locks, sqls
     assert invite_inserts, sqls
     assert user_locks, sqls
-    assert not user_inserts, sqls
+    assert len(user_inserts) == 1, sqls
     # Inviter membership is locked in canonical order after the invite row to
-    # guard against concurrent demotion; no target user or seat row is created.
+    # guard against concurrent demotion. The new account comes last, once
+    # nothing can refuse the address, with a membership that waits and no seat.
     assert membership_locks, sqls
     assert not seat_locks, sqls
-    assert user_locks[0] < invite_locks[0] < invite_inserts[0] < membership_locks[0], (
-        sqls
-    )
-    assert not User.objects.filter(email=email).exists()
+    assert (
+        user_locks[0]
+        < invite_locks[0]
+        < invite_inserts[0]
+        < membership_locks[0]
+        < user_inserts[0]
+    ), sqls
+    account = User.objects.get(email=email)
+    assert (account.is_active, account.invited_by_id) == (False, tool_context.user.id)
+    membership = _org_membership_of(account, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.MEMBER, False)
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email=email
     )
     assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, None)
+
+
+def test_a_second_invite_for_a_new_address_keeps_its_level(tool_context):
+    """The account the first run makes has no active membership; its unset
+    organization_role reads as Owner, which must never reach the invite."""
+    from accounts.models.organization_invite import OrganizationInvite
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    actor = _acting_context(
+        tool_context, legacy_role=OrganizationRoles.OWNER, level=Level.OWNER
+    )
+    email = f"new-{uuid.uuid4().hex[:8]}@example.com"
+
+    for _ in range(2):
+        result = run_tool("invite_users", {"emails": [email]}, actor)
+        assert result.data["errors"] == [], result.content
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        invite = OrganizationInvite.objects.get(
+            organization=tool_context.organization, target_email=email
+        )
+        assert invite.level == Level.MEMBER
+
+
+def test_an_admin_repeats_their_own_expired_admin_invite_for_a_new_address(
+    tool_context, mocker
+):
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.user import User
+    from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
+
+    send = mocker.patch("accounts.utils.send_invite_email")
+    actor = _actor_at(tool_context, "Admin")
+    email = f"new-{uuid.uuid4().hex[:8]}@example.com"
+    params = {"emails": [email], "role": "Admin"}
+    first = run_tool("invite_users", params, actor)
+    assert first.data["errors"] == [], first.content
+    account = User.objects.get(email=email)
+    membership = _org_membership_of(account, tool_context.organization)
+    assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=email
+    )
+    OrganizationInvite.objects.filter(pk=invite.pk).update(
+        created_at=timezone.now() - timedelta(days=INVITE_VALIDITY_DAYS + 1)
+    )
+    invite.refresh_from_db()
+    assert invite.is_expired
+    send.reset_mock()
+
+    # Never accepted, so not a removed Admin: the invite is sent again.
+    second = run_tool("invite_users", params, actor)
+
+    assert second.data["errors"] == [], second.content
+    assert [r["status"] for r in second.data["results"]] == ["pending"]
+    invite.refresh_from_db()
+    assert not invite.is_expired
+    assert (invite.status, invite.level) == (InviteStatus.PENDING, Level.ADMIN)
+    send.assert_called_once_with(email, tool_context.organization, actor.user)
+    assert not _has_active_access(account, tool_context.organization)
+
+
+def test_an_invite_takes_as_many_addresses_as_the_members_page(tool_context):
+    from accounts.serializers.rbac import InviteCreateSerializer
+    from ai_tools.tools.users.invite_users import InviteUsersInput
+
+    limit = InviteCreateSerializer().fields["emails"].max_length
+    emails = [f"bulk-{i}@example.com" for i in range(limit + 1)]
+    before = _members_and_keys(tool_context.organization)
+
+    refused = run_tool("invite_users", {"emails": emails}, tool_context)
+
+    assert refused.is_error, refused.content
+    assert refused.error_code == "VALIDATION_ERROR", refused.content
+    assert f"at most {limit} per call" in refused.content
+    assert _members_and_keys(tool_context.organization) == before
+    assert len(InviteUsersInput(emails=emails[:limit]).emails) == limit
 
 
 def _miss_account_lookups(mocker, email, *, times, queries=None):
@@ -2660,8 +2750,15 @@ def test_an_invite_brings_back_a_removed_member_only_as_reactivate_would(
 
     membership = _org_membership_of(removed, tool_context.organization)
     if allowed:
+        # Invited again, and back only once the account accepts.
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
+        assert not _has_active_access(removed, tool_context.organization)
+        invite = OrganizationInvite.objects.get(
+            organization=tool_context.organization, target_email=removed.email
+        )
+        invite.accept(removed)
+        membership.refresh_from_db()
         assert membership.is_active
         return
     assert result.data["results"] == [], result.content
@@ -2705,12 +2802,25 @@ def test_a_removed_member_comes_back_at_the_invites_level(
     assert result.data["errors"] == [], result.content
     [reported] = result.data["results"]
     assert (reported["status"], reported["organization_role"]) == (
-        "existing",
+        "pending",
         "Member",
     )
+    invite = OrganizationInvite.objects.get(
+        organization=tool_context.organization, target_email=removed.email
+    )
+    assert (invite.status, invite.level) == (InviteStatus.PENDING, Level.MEMBER)
+    # Until the account accepts, the row stays inactive at its last level.
+    membership = _org_membership_of(removed, tool_context.organization)
+    assert (membership.level, membership.is_active) == (
+        Level.STRING_TO_LEVEL[removed_role],
+        False,
+    )
+
+    invite.accept(removed)
+
     # The membership Reactivate would restore is active again at the
     # invite's level, Member, not at the last level it held.
-    membership = _org_membership_of(removed, tool_context.organization)
+    membership.refresh_from_db()
     assert (membership.role, membership.level, membership.is_active) == (
         "Member",
         Level.MEMBER,
@@ -2725,9 +2835,7 @@ def test_a_removed_member_comes_back_at_the_invites_level(
         True,
         membership.id,
     )
-    invite = OrganizationInvite.objects.get(
-        organization=tool_context.organization, target_email=removed.email
-    )
+    invite.refresh_from_db()
     assert (invite.status, invite.level) == (InviteStatus.ACCEPTED, Level.MEMBER)
 
 
@@ -2844,16 +2952,20 @@ def test_an_inactive_row_waits_only_on_an_unexpired_pending_invite(
     membership = _org_membership_of(account, tool_context.organization)
     if not expired:
         # The row waits on the invite: the pending invite path, where the
-        # Admin may change their own Admin invite. The account is active,
-        # so the invite is accepted.
+        # Admin may change their own Admin invite. It names the account and
+        # stays pending until the account accepts it.
         assert result.data["errors"] == [], result.content
-        assert [r["status"] for r in result.data["results"]] == ["existing"]
+        assert [r["status"] for r in result.data["results"]] == ["pending"]
         assert (pending.status, pending.level, pending.accepted_by_id) == (
-            InviteStatus.ACCEPTED,
+            InviteStatus.PENDING,
             Level.ADMIN,
             account.id,
         )
-        assert (membership.level, membership.is_active) == (Level.ADMIN, True)
+        assert (membership.level, membership.is_active) == (Level.ADMIN, False)
+        assert not _has_active_access(account, tool_context.organization)
+        send.assert_called_once_with(
+            account.email, tool_context.organization, actor.user, offer=pending
+        )
         return
     # An expired invite cannot be accepted, so the row is a removed Admin,
     # which an Admin does not bring back. The invite is left as it was.
@@ -3524,6 +3636,29 @@ def test_blank_workspace_name_is_not_written(tool_context, name):
     assert (workspace.name, workspace.display_name, workspace.description) == original
 
 
+def test_create_workspace_trims_the_name_and_refuses_it_a_second_time(tool_context):
+    from accounts.models.workspace import Workspace
+
+    created = run_tool("create_workspace", {"name": " Beta "}, tool_context)
+
+    assert not created.is_error, created.content
+    assert created.data["name"] == "Beta"
+    workspace = Workspace.objects.get(pk=created.data["workspace_id"])
+    assert (workspace.name, workspace.display_name) == ("Beta", "Beta")
+    again = run_tool("create_workspace", {"name": "Beta"}, tool_context)
+    assert again.error_code == "VALIDATION_ERROR", again.content
+    assert "'Beta' already exists" in again.content
+
+
+def test_create_workspace_says_how_long_a_name_can_be(tool_context):
+    too_long = run_tool("create_workspace", {"name": "x" * 256}, tool_context)
+    assert too_long.error_code == "VALIDATION_ERROR", too_long.content
+    assert "at most 255 characters" in too_long.content
+
+    longest = run_tool("create_workspace", {"name": "x" * 255}, tool_context)
+    assert not longest.is_error, longest.content
+
+
 def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
     from accounts.models.organization_membership import OrganizationMembership
     from ai_tools.base import ToolContext
@@ -4110,9 +4245,7 @@ def test_an_invite_accepts_each_known_role(tool_context, role):
             "level": Level.STRING_TO_LEVEL[expected],
         }
     ]
-    invited_user = User.objects.create_user(
-        email=email, password="testpassword123", name="Invited Role User"
-    )
+    invited_user = User.objects.get(email=email)
     invite.accept(invited_user)
     seat = WorkspaceMembership.no_workspace_objects.get(
         user=invited_user, workspace=tool_context.workspace
@@ -4588,14 +4721,17 @@ def test_an_account_active_in_another_organization_stays_on(tool_context, tool_n
 
 @pytest.mark.parametrize("stays_elsewhere", [True, False])
 @pytest.mark.parametrize("tool_name", ["deactivate_user", "remove_user"])
-def test_the_gateway_keys_of_a_removed_member_stop_working(
+def test_a_removed_member_revokes_created_gateway_keys_in_scope(
     tool_context,
     tool_name,
     stays_elsewhere,
     mocker,
     django_capture_on_commit_callbacks,
 ):
-    from agentcc.models import AgentccAPIKey
+    """Removing or deactivating a member revokes the gateway keys they created
+    in the target organization (or globally when no active seat remains), while
+    leaving teammates' keys and other organizations' keys untouched."""
+    from agentcc.models import AgentccAPIKey, AgentccEEAgentKey
 
     org = tool_context.organization
     target = _member_in_the_organization(tool_context)
@@ -4612,9 +4748,20 @@ def test_the_gateway_keys_of_a_removed_member_stop_working(
             status=AgentccAPIKey.ACTIVE,
         )
 
-    own_key = gateway_key(org, target, "own")
-    key_elsewhere = gateway_key(second_workspace.organization, target, "elsewhere")
-    teammates_key = gateway_key(org, tool_context.user, "teammate")
+    def agent_key(workspace, name):
+        key = gateway_key(workspace.organization, target, name)
+        AgentccEEAgentKey.objects.create(
+            organization=workspace.organization, workspace=workspace, api_key=key
+        )
+        return key
+
+    shared_here = gateway_key(org, target, "shared")
+    shared_elsewhere = gateway_key(
+        second_workspace.organization, target, "shared-elsewhere"
+    )
+    teammate_key = gateway_key(org, tool_context.user, "teammate")
+    own_agent = agent_key(tool_context.workspace, "agent")
+    agent_elsewhere = agent_key(second_workspace, "agent-elsewhere")
     revoke_on_gateway = mocker.patch(
         "agentcc.services.auth_bridge.revoke_gateway_key_best_effort",
         return_value=True,
@@ -4626,16 +4773,29 @@ def test_the_gateway_keys_of_a_removed_member_stop_working(
         revoke_on_gateway.assert_not_called()
 
     assert not result.is_error, result.content
-    for key in (own_key, key_elsewhere, teammates_key):
+    for key in (
+        shared_here,
+        shared_elsewhere,
+        teammate_key,
+        own_agent,
+        agent_elsewhere,
+    ):
         key.refresh_from_db()
-    assert own_key.status == AgentccAPIKey.REVOKED
-    assert teammates_key.status == AgentccAPIKey.ACTIVE
-    # A key of another organization goes only with the account itself.
-    assert key_elsewhere.status == (
+    assert teammate_key.status == AgentccAPIKey.ACTIVE
+    assert shared_here.status == AgentccAPIKey.REVOKED
+    assert own_agent.status == AgentccAPIKey.REVOKED
+    # Keys in another organization go only when the whole account is turned off.
+    expected_elsewhere = (
         AgentccAPIKey.ACTIVE if stays_elsewhere else AgentccAPIKey.REVOKED
     )
+    assert shared_elsewhere.status == expected_elsewhere
+    assert agent_elsewhere.status == expected_elsewhere
     revoked = {call.args[0] for call in revoke_on_gateway.call_args_list}
-    assert revoked == ({"gw-own"} if stays_elsewhere else {"gw-own", "gw-elsewhere"})
+    assert revoked == (
+        {"gw-shared", "gw-agent"}
+        if stays_elsewhere
+        else {"gw-shared", "gw-shared-elsewhere", "gw-agent", "gw-agent-elsewhere"}
+    )
     revoke_grants.assert_any_call(user_id=target.id, organization_id=org.id)
 
 
@@ -4951,7 +5111,8 @@ def test_an_invite_leaves_an_account_with_only_an_inactive_seat_here_pending(
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email__iexact=email
     )
-    assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, None)
+    # The account has a row here, so the invite names it, as its accept needs.
+    assert (invite.status, invite.accepted_by_id) == (InviteStatus.PENDING, target.id)
     membership = _org_membership_of(target, tool_context.organization)
     assert membership is not None and membership.is_active is False
 

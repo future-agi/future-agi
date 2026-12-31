@@ -57,10 +57,6 @@ vi.mock("../analytics/hooks/useAnalyticsLatency", () => ({
 }));
 vi.mock("../logs/hooks/useRequestLogs", async (importOriginal) => ({
   ...(await importOriginal()),
-  useOldestRequestTime: () => ({
-    isLoading: false,
-    data: "2026-09-01T00:00:00Z",
-  }),
   useRequestVolume: () => ({
     isLoading: false,
     isError: false,
@@ -167,7 +163,12 @@ const SITES = {
   },
   "Logs request volume": {
     shape: volume,
-    render: () => renderPage(<RequestVolumeStrip filters={{}} />),
+    render: () =>
+      renderPage(
+        <RequestVolumeStrip
+          filters={{ startedAfter: "2026-09-01T00:00:00Z" }}
+        />,
+      ),
     chart: () => state.charts.at(-1),
     region: null, // the strip: data-testid request-volume
   },

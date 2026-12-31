@@ -18,7 +18,7 @@ from django.utils import timezone
 from tracer.models.project import Project
 from tracer.models.topics import TopicConfig, TopicStatus
 from tracer.models.why import SOURCE_UI, ChangeMarker
-from tracer.services.topics import analytics, store
+from tracer.services.topics import analytics, measures, store
 from tracer.tests._topics import live, topic
 
 pytestmark = pytest.mark.django_db
@@ -571,6 +571,79 @@ def test_a_silent_failure_chip(observe_project):
     assert rows[str(loud.id)]["silent"] is None
 
 
+def _group(n, errored=0, **signals):
+    return {"n": n, "errored": errored, **{f"s_{k}": v for k, v in signals.items()}}
+
+
+# An 11% re-asked baseline; nothing else is ever lifted.
+BASE_11 = {"reasked": 0.11, "corrected": 0.0, "left_mid": 0.0, "asked_human": 0.0}
+
+
+def test_the_silent_rule_at_its_edges():
+    # Errors on at most 2% of the units: 2 of 100 pass, 3 do not.
+    assert measures.silent_on(100, 2, 0.35, 0.11)
+    assert not measures.silent_on(100, 3, 0.35, 0.11)
+    # 30 units or more.
+    assert not measures.silent_on(29, 0, 15 / 29, 0.11)
+    assert measures.silent_on(30, 0, 15 / 30, 0.11)
+    # Twice the baseline: 22% on 11%.
+    assert measures.silent_on(100, 0, 0.23, 0.11)
+    assert not measures.silent_on(100, 0, 0.21, 0.11)
+    # And 10 points above it: 14% on 4%.
+    assert measures.silent_on(100, 0, 0.15, 0.04)
+    assert not measures.silent_on(100, 0, 0.13, 0.04)
+    # Exactly on an edge counts, float noise aside (0.05 + 0.10 > 0.15).
+    assert measures.silent_on(100, 0, 0.15, 0.05)
+    assert measures.silent_on(100, 0, 0.22, 0.11)
+    # The list's rows read the same rule off their counts.
+    assert analytics.silent_signal(_group(100, 2, reasked=35), BASE_11) == "reasked"
+    assert analytics.silent_signal(_group(100, 3, reasked=35), BASE_11) is None
+    assert analytics.silent_signal(_group(29, reasked=15), BASE_11) is None
+    assert analytics.silent_signal(_group(30, reasked=15), BASE_11) == "reasked"
+    assert analytics.silent_signal(_group(100, reasked=23), BASE_11) == "reasked"
+    assert analytics.silent_signal(_group(100, reasked=21), BASE_11) is None
+    low = {**BASE_11, "reasked": 0.04}
+    assert analytics.silent_signal(_group(100, reasked=15), low) == "reasked"
+    assert analytics.silent_signal(_group(100, reasked=13), low) is None
+
+
+def test_asking_for_a_person_on_a_hand_off_topic_is_no_silent_failure(
+    observe_project,
+):
+    group = _group(100, asked_human=40)
+    base = {**BASE_11, "asked_human": 0.06}
+    assert analytics.silent_signal(group, base) == "asked_human"
+    assert analytics.silent_signal(group, base, expected_handoff=True) is None
+    assert analytics.silent_detail(group, base, expected_handoff=True) is None
+
+    live(observe_project)
+    human = topic(observe_project, "Talk to a human", expected_handoff=True)
+    many(
+        observe_project,
+        human,
+        40,
+        40,
+        signals={"asked_human": 1},
+        metrics={"error_count": 0},
+    )
+    many(observe_project, None, 200, 200, signals={"asked_human": 0})
+    row = rows_by_id(observe_project, compare="none")[str(human.id)]
+    assert "silent_failure" not in row["chips"]
+    assert row["silent"] is None
+
+
+def test_the_silent_baseline_falls_back_to_the_lens_own_rates():
+    groups = {"a": {"n": 100, "s_reasked": 10}, None: {"n": 300, "s_reasked": 30}}
+    # A kept totals copy from before they carried the signals.
+    kept = analytics.window_signal_rates({"matched": 400, "signals": None}, "short")
+    assert kept is None
+    base = analytics.silent_base(kept, groups)
+    assert base == analytics.project_rates(groups)
+    assert base["reasked"] == pytest.approx(0.10)
+    given = {"reasked": 0.3, "corrected": 0.0, "left_mid": 0.0, "asked_human": 0.0}
+    assert analytics.silent_base(given, groups) is given
+
+
 def test_a_day_is_not_fewer_against_a_whole_week(observe_project):
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
@@ -943,6 +1016,44 @@ def test_a_silent_failure_on_short_is_read_against_every_session(observe_project
         observe_project, lens="short", measure_id="ended_badly", compare="none"
     )
     assert lens_only[str(quiet.id)]["silent"] is None
+
+
+def test_readings_kept_with_the_word_none_count_as_no_problem(observe_project):
+    live(observe_project)
+    for answer in ("none", "None.", "'none'", "", "None of the steps were followed"):
+        fact(
+            observe_project,
+            None,
+            lens="short",
+            lens_readings={"short": {"answer": answer, "label": ""}},
+        )
+    result = overview(observe_project, lens="short", measure_id="ended_badly")
+    assert result["no_problem"] == {"sessions": 4, "share": pytest.approx(0.8)}
+
+
+def test_an_unsorted_shortfall_is_not_shown_as_no_problem(observe_project):
+    from tracer.services.topics.explore import moved
+
+    config = live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    kept = [("tool failed", broke), ("", None), ("none", None), ("Agent hung up", None)]
+    for answer, owner in kept:
+        fact(
+            observe_project,
+            owner,
+            lens="short",
+            lens_readings={"short": {"answer": answer, "label": ""}},
+        )
+    rows = moved.gather_rows(
+        observe_project, config, "short", WINDOW, None, "ended_badly"
+    )
+    found = {row["name"]: (row["n"], row["np"], row["is_other"]) for row in rows}
+    assert found == {
+        "Said done, tool failed": (1, False, False),
+        moved.NO_PROBLEM: (2, True, False),
+        moved.OTHER: (1, False, True),
+    }
+    assert len({row["key"] for row in rows}) == 3
 
 
 def test_feelings_on_feel(observe_project):

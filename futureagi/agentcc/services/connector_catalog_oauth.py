@@ -299,6 +299,21 @@ def oauth2_by_org_app(record: Mapping[str, object] | None) -> bool:
     )
 
 
+def record_sets_host(template: str, raw_variables: object) -> bool:
+    """Return True when the catalog record itself decides the host of template.
+
+    The host is fixed, or the record declares each variable in it with a
+    pattern of its own. A host variable without one takes any value.
+    """
+    declared = raw_variables if isinstance(raw_variables, Mapping) else {}
+    for name in _TEMPLATE_VAR_RE.findall(urlsplit(template).netloc):
+        spec = declared.get(name)
+        pattern = spec.get("pattern") if isinstance(spec, Mapping) else None
+        if not isinstance(pattern, str) or not pattern:
+            return False
+    return True
+
+
 def parse_url_variables(
     template: str, raw_variables: Mapping[str, object] | None
 ) -> dict[str, URLVariable]:
@@ -870,8 +885,11 @@ def decorate_servers(
     The lifecycle service lists OAuth grants only. Absence from that list must
     not disconnect an active personal bearer, API-key or header credential.
     The caller derives the exceptions from its org/user-scoped active rows.
+    The organization's one account starts here only for an Owner or Admin, and
+    only when its sign-in is ready.
     """
     oauth_servers = []
+    shared_servers = []
     for rows in servers.values():
         for server in rows:
             personal = (
@@ -894,6 +912,14 @@ def decorate_servers(
                 )
             elif personal:
                 oauth_servers.append(server)
+            elif shared:
+                shared_servers.append(server)
+    starts = mcp_connections.shared_starts(
+        org, user, [server["server_id"] for server in shared_servers]
+    )
+    for server in shared_servers:
+        server["start_url"] = None
+        server.update(starts.get(server["server_id"], {}))
     if not oauth_servers:
         return
     own = {row["server_id"]: row for row in _own_connections(org, user)}

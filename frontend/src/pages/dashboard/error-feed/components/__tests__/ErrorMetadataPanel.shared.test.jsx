@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
+import { MD_UP, rulesOf } from "src/utils/__tests__/styleRules";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
 import { SharedIssueContext } from "../../sharedIssueContext";
 import { useErrorFeedStore } from "../../store";
@@ -51,8 +52,8 @@ const error = {
   assignees: ["owner@acme.test"],
   trace_count: 8,
   first_seen: "2026-10-21T12:00:00Z",
-  external_issue_url: "https://linear.app/acme/issue/TH-1",
-  external_issue_id: "TH-1",
+  external_issue_url: "https://linear.app/acme/issue/ISSUE-1",
+  external_issue_id: "ISSUE-1",
 };
 
 const shared = {
@@ -66,6 +67,23 @@ const shared = {
   },
 };
 
+describe("ErrorMetadataPanel layout", () => {
+  it("takes the phone's width and stays a 268 px column from 900 px", () => {
+    const { container } = render(
+      <SharedIssueContext.Provider value={shared}>
+        <ErrorMetadataPanel error={error} />
+      </SharedIssueContext.Provider>,
+    );
+    const rules = rulesOf(container.firstElementChild);
+    expect(rules.base.width).toBe("100%");
+    expect(rules.base["overflow-y"]).toBe("visible");
+    expect(rules[MD_UP].width).toBe("268px");
+    expect(rules[MD_UP]["overflow-y"]).toBe("auto");
+    expect(rules.base["border-width"]).toBe("1px 0 0");
+    expect(rules[MD_UP]["border-width"]).toBe("0 0 0 1px");
+  });
+});
+
 describe("ErrorMetadataPanel on a shared issue", () => {
   it("shows triage and metadata as text with no editing or Linear actions", () => {
     render(
@@ -76,9 +94,9 @@ describe("ErrorMetadataPanel on a shared issue", () => {
 
     expect(screen.getByText("owner@acme.test")).toBeInTheDocument();
     expect(screen.getByText("Groundedness")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /TH-1/ })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /ISSUE-1/ })).toHaveAttribute(
       "href",
-      "https://linear.app/acme/issue/TH-1",
+      "https://linear.app/acme/issue/ISSUE-1",
     );
     expect(
       screen.queryByRole("button", { name: /connect|create issue/i }),
@@ -149,9 +167,9 @@ describe("ErrorMetadataPanel on a shared issue", () => {
     );
 
     expect(
-      screen.queryByRole("link", { name: /TH-1/ }),
+      screen.queryByRole("link", { name: /ISSUE-1/ }),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("TH-1")).toBeInTheDocument();
+    expect(screen.getByText("ISSUE-1")).toBeInTheDocument();
   });
 });
 

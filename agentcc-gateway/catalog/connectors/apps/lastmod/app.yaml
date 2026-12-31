@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: lastmod
+version: 1.0.0
+name: Lastmod
+description: 'Proof layer for SEO and AI visibility: opportunities, tasks, results. Read-only by default.'
+vendor:
+  name: Lastmod
+  domains:
+  - lastmod.ai
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://www.lastmod.ai/en/connect-ai-assistant
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://www.lastmod.ai/en/connect-ai-assistant
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

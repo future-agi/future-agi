@@ -1,5 +1,5 @@
-import React from "react";
 /* eslint-env node */
+import React from "react";
 import {
   afterAll,
   beforeAll,
@@ -13,7 +13,12 @@ import { render, screen } from "src/utils/test-utils";
 import TrendsTab from "../TrendsTab";
 
 // The windows and the no-data states are under test; the charts are stubs.
-const state = vi.hoisted(() => ({ data: {}, calls: [], charts: [] }));
+const state = vi.hoisted(() => ({
+  data: {},
+  calls: [],
+  respond: null,
+  charts: [],
+}));
 
 vi.mock("apexcharts", () => ({
   default: class {
@@ -32,10 +37,16 @@ vi.mock("apexcharts", () => ({
 vi.mock("src/api/errorFeed/error-feed", () => ({
   useErrorFeedTrends: (clusterId, params) => {
     state.calls.push([clusterId, params]);
+    if (state.respond) return state.respond(clusterId, params);
     return { data: state.data, isLoading: false };
   },
 }));
 vi.mock("react-apexcharts", () => ({ default: () => null }));
+// The browser zone differs from the API's, so titles must name the API's.
+vi.mock("src/sections/common/format/fmt", async (importOriginal) => ({
+  ...(await importOriginal()),
+  viewerTimeZone: () => "America/Los_Angeles",
+}));
 
 const error = { cluster_id: "E-1" };
 const payload = (overrides) => ({
@@ -43,12 +54,129 @@ const payload = (overrides) => ({
   events_over_time: [],
   score_trends: [],
   activity_heatmap: [],
+  time_zone: "Asia/Kolkata",
   ...overrides,
 });
+const ticksOf = ({ min, max, tickAmount }) =>
+  Array.from(
+    { length: tickAmount + 1 },
+    (_, i) => min + ((max - min) / tickAmount) * i,
+  );
 
 describe("TrendsTab windows", () => {
   beforeEach(() => {
     state.calls = [];
+    state.respond = null;
+    state.charts = [];
+  });
+
+  it("plots each day bucket at local midnight of that calendar day", () => {
+    state.data = payload({
+      events_over_time: [{ date: "2026-12-21", errors: 2, passing: 3 }],
+    });
+    // West of UTC, a UTC-midnight parse would land on the day before.
+    const previousTz = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      render(<TrendsTab error={error} />);
+
+      const [errors, traffic] = state.charts[0].series;
+      const localMidnight = new Date(2026, 11, 21).getTime();
+      expect(localMidnight).not.toBe(Date.UTC(2026, 11, 21));
+      expect(errors.data).toEqual([{ x: localMidnight, y: 2 }]);
+      expect(traffic.data).toEqual([{ x: localMidnight, y: 5 }]);
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+    }
+  });
+
+  it("gives the count axes distinct whole-number ticks", () => {
+    state.data = payload({
+      events_over_time: [
+        { date: "2026-12-20", errors: 14, passing: 0 },
+        { date: "2026-12-21", errors: 15, passing: 22 },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    const [errorsAxis, trafficAxis] = state.charts[0].yaxis;
+    const errorTicks = ticksOf(errorsAxis);
+    expect(errorTicks).toEqual([14, 15]);
+    const labels = errorTicks.map(errorsAxis.labels.formatter);
+    expect(new Set(labels).size).toBe(labels.length);
+    expect(errorsAxis.decimalsInFloat).toBe(0);
+
+    const trafficTicks = ticksOf(trafficAxis);
+    expect(trafficTicks.every(Number.isInteger)).toBe(true);
+    expect(trafficTicks[0]).toBe(0);
+    expect(trafficTicks.at(-1)).toBeGreaterThanOrEqual(37);
+  });
+
+  it.each([
+    { low: 3, high: 480, minStep: 1 },
+    { low: 1000, high: 1180, minStep: 100 },
+  ])(
+    "keeps $low..$high errors on at most 5 distinct whole-number ticks",
+    ({ low, high, minStep }) => {
+      state.data = payload({
+        events_over_time: [
+          { date: "2026-12-20", errors: low, passing: 0 },
+          { date: "2026-12-21", errors: high, passing: 0 },
+        ],
+      });
+
+      render(<TrendsTab error={error} />);
+
+      const [errorsAxis] = state.charts[0].yaxis;
+      const step = (errorsAxis.max - errorsAxis.min) / errorsAxis.tickAmount;
+      expect(errorsAxis.tickAmount).toBeLessThanOrEqual(5);
+      expect(Number.isInteger(step)).toBe(true);
+      expect(step).toBeGreaterThanOrEqual(minStep);
+      expect(errorsAxis.min).toBeLessThanOrEqual(low);
+      expect(errorsAxis.max).toBeGreaterThanOrEqual(high);
+      const labels = ticksOf(errorsAxis).map(errorsAxis.labels.formatter);
+      expect(new Set(labels).size).toBe(labels.length);
+    },
+  );
+
+  it("keeps a flat count series on a one-step whole-number axis", () => {
+    state.data = payload({
+      events_over_time: [
+        { date: "2026-12-20", errors: 0, passing: 0 },
+        { date: "2026-12-21", errors: 0, passing: 0 },
+      ],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    const [errorsAxis] = state.charts[0].yaxis;
+    expect(errorsAxis).toMatchObject({ min: 0, max: 1, tickAmount: 1 });
+  });
+
+  it("asks again without the zone when the zoned request fails", () => {
+    state.respond = (clusterId, params) => {
+      if (params.tz) return { data: undefined, isError: true };
+      if (clusterId) {
+        return { data: payload({ time_zone: "UTC" }), isLoading: false };
+      }
+      return { data: undefined, isLoading: false };
+    };
+
+    render(<TrendsTab error={error} />);
+
+    expect(state.calls).toContainEqual(["E-1", { days: 14 }]);
+    expect(screen.getByText("Score Trends (UTC)")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("shows the error state when the request without the zone fails too", () => {
+    state.respond = () => ({ data: undefined, isError: true });
+
+    render(<TrendsTab error={error} />);
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
   });
 
   it("asks for the 14 day window the page is labelled with", () => {
@@ -56,7 +184,10 @@ describe("TrendsTab windows", () => {
 
     render(<TrendsTab error={error} />);
 
-    expect(state.calls[0]).toEqual(["E-1", { days: 14 }]);
+    expect(state.calls[0]).toEqual([
+      "E-1",
+      { days: 14, tz: "America/Los_Angeles" },
+    ]);
     expect(screen.getByText("Last 14 days")).toBeInTheDocument();
   });
 
@@ -98,7 +229,24 @@ describe("TrendsTab windows", () => {
     render(<TrendsTab error={error} />);
 
     expect(
-      screen.getByText("Activity Heatmap (errors by hour, last 30 days)"),
+      screen.getByText(
+        "Activity Heatmap (errors by hour, last 30 days, Asia/Kolkata)",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names the API's time zone in the bucketed chart titles", () => {
+    state.data = payload({
+      activity_heatmap: [[{ day: 0, hour: 0, value: 1 }]],
+    });
+
+    render(<TrendsTab error={error} />);
+
+    expect(screen.getByText("Score Trends (Asia/Kolkata)")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Activity Heatmap (errors by hour, last 30 days, Asia/Kolkata)",
+      ),
     ).toBeInTheDocument();
   });
 

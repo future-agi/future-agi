@@ -125,6 +125,14 @@ export const AGGREGATION_POLL_MAX_CONSECUTIVE_FAILURES =
     { minimum: 1, maximum: 20 },
   );
 
+// Extra polling windows granted only while the server reports the read as
+// waiting for an admission slot.
+export const AGGREGATION_POLL_MAX_QUEUED_WINDOWS = readBoundedRuntimeInteger(
+  "VITE_AGGREGATION_POLL_MAX_QUEUED_WINDOWS",
+  3,
+  { minimum: 0, maximum: 10 },
+);
+
 export const CURSOR_MAX_EMPTY_CONTINUATIONS = readBoundedRuntimeInteger(
   "VITE_CURSOR_MAX_EMPTY_CONTINUATIONS",
   12,

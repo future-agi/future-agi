@@ -18,6 +18,7 @@ import {
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "../iconify";
 import TraceTree from "./trace-tree";
+import PartialTraceNotice from "src/components/traceDetail/PartialTraceNotice";
 import DrawerRight from "./drawer-right";
 import DrawerBottom from "./drawer-bottom";
 import PropTypes from "prop-types";
@@ -182,6 +183,7 @@ const TraceDetailDrawerChild = ({
     //@ts-ignore
     addAnnotationValues({
       observation_span_id: selectedNode?.id,
+      ...(projectIdToUse ? { project_id: projectIdToUse } : {}),
       annotation_values: Object.fromEntries(
         Object.entries(rest).filter(([_, value]) => value !== ""),
       ),
@@ -603,6 +605,11 @@ const TraceDetailDrawerChild = ({
                   </Box>
                 </ShowComponent>
               </Box>
+              <PartialTraceNotice
+                trace={traceDetail}
+                traceId={traceData?.trace_id}
+                spanId={traceData?.span_id}
+              />
               <Box
                 sx={{
                   flex: 1,
@@ -816,8 +823,13 @@ const TraceDetailDrawerChild = ({
             sources={buildTraceAnnotationSources({
               traceId: traceData?.trace_id,
               spanId: selectedNode?.id || rootSpanId,
+              rootSpanId,
               sessionId: traceDetail?.trace?.session,
               projectId: projectIdToUse,
+              targetSpanOnly: Boolean(
+                selectedNode?.id &&
+                  (selectedNode.id !== rootSpanId || isSpanNavigation),
+              ),
             })}
             onClose={() => setAnnotationSidebarOpen(false)}
             onAddLabel={() => setAddLabelDrawerOpen(true)}

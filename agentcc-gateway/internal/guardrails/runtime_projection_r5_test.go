@@ -14,7 +14,7 @@ func TestRuntimeR5LegacyCheckInputPrecedence(t *testing.T) {
 	defer rc.Release()
 	rc.Request = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"legacy request"`)}}}
 	rc.GuardrailRequest = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"legacy fallback"`)}}}
-	rc.SelectedGuardrailRequest = &models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"selected"`)}}}
+	rc.SetSelectedGuardrailRequest(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"selected"`)}}})
 	rc.Response = &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Content: json.RawMessage(`"legacy response"`)}}}}
 	rc.GuardrailResponse = &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Content: json.RawMessage(`"legacy output projection"`)}}}}
 	rc.SelectedGuardrailResponse = &models.ChatCompletionResponse{Choices: []models.Choice{{Message: models.Message{Content: json.RawMessage(`"all selected output"`)}}}}
@@ -25,13 +25,13 @@ func TestRuntimeR5LegacyCheckInputPrecedence(t *testing.T) {
 			t.Fatal("legacy precedence or mutable working view differs from dev")
 		}
 		selected := selectedCheckInput(rc, withResponse)
-		if selected.Request != rc.SelectedGuardrailRequest || !selected.InspectionOnly || (withResponse && selected.Response != rc.SelectedGuardrailResponse) {
+		if selected.Request != rc.SelectedGuardrailRequest() || !selected.InspectionOnly || (withResponse && selected.Response != rc.SelectedGuardrailResponse) {
 			t.Fatal("selected view differs from legacy complete output")
 		}
 	}
 	// Without a separately owned selected view, selected inspection still uses
 	// the declared projection. Legacy checks alone prefer the carrier request.
-	rc.SelectedGuardrailRequest = nil
+	rc.SetSelectedGuardrailRequest(nil)
 	for _, withResponse := range []bool{false, true} {
 		selected := selectedCheckInput(rc, withResponse)
 		if selected.Request != rc.GuardrailRequest || !selected.InspectionOnly || inspectionPayload(rc, StagePre) != selected.Request {
@@ -70,11 +70,12 @@ func TestRuntimeR5ProjectionCopyReceiptLifecycle(t *testing.T) {
 			}
 			rc.Inspection.SetPolicyRevision(inspectionStage(stage), "synthetic-policy")
 			rc.Inspection.Decide(inspectionStage(stage), owned)
-			// Legacy remediators may replace or mutate every nested byte. The
-			// selected snapshot and the receipt's retained payload must stay owned.
+			// Legacy remediators may replace or mutate every nested byte, but for the text
+			// of an answer, which they replace. The selected snapshot and the receipt's
+			// retained payload must stay owned.
 			rc.GuardrailRequest.Messages[0].Content[1] = 'X'
 			rc.GuardrailRequest.Extra["metadata"][0] = 'X'
-			rc.GuardrailResponse.Choices[0].Message.Content[1] = 'X'
+			rc.GuardrailResponse.Choices[0].Message.Content = json.RawMessage(`"other"`)
 			rc.GuardrailResponse.Usage.TotalTokens = 99
 			after, _ := json.Marshal(owned)
 			if string(after) != string(before) || (rc.Inspection.ReleaseError() == nil) != complete {

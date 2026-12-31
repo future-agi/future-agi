@@ -65,6 +65,7 @@ import CodeParamList from "./CodeParamList";
 import useMappedCodeParams from "./hooks/useMappedCodeParams";
 import {
   contextOptionsForRowType,
+  defaultExperimentEvalName,
   splitCodeEvaluateParams,
   sendableContextOptions,
 } from "./evalPickerConfigUtils";
@@ -162,6 +163,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     requireInputs,
     hideCompositeCreate,
     defaultContextOptions,
+    existingEvals,
+    takenEvalNames,
   } = useEvalPickerContext();
   const { enqueueSnackbar } = useSnackbar();
   // Fail closed while capabilities load (both flags true) so we never flash
@@ -198,6 +201,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
   // W1-4: the judge may answer N/A (saved on the template as allow_na).
   const [allowNa, setAllowNa] = useState(false);
   const [choiceScores, setChoiceScores] = useState({});
+  // Why the choices on screen cannot be saved (OutputTypeConfig).
+  const [choiceError, setChoiceError] = useState("");
   const [decisionMapping, setDecisionMapping] = useState({});
   const [agentMode, setAgentMode] = useState("agent");
   const [description, setDescription] = useState("");
@@ -764,7 +769,15 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
       onSave({
         templateId: draftId,
         evalTemplateId: draftId,
-        name: name.trim(),
+        // The template keeps the typed name; the experiment's eval is named
+        // as the wizard names one added from that template.
+        name:
+          source === "experiment"
+            ? defaultExperimentEvalName(name, [
+                ...takenEvalNames,
+                ...existingEvals.map((e) => e?.name),
+              ])
+            : name.trim(),
         model,
         mapping: sentMapping,
         ...(evalType === "code" && Object.keys(sendableCodeParams).length > 0
@@ -826,6 +839,8 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     codeEvalsOff,
     fagiLocked,
     source,
+    existingEvals,
+    takenEvalNames,
     onFiltersChange,
     localFilterForm,
     decision.active,
@@ -925,6 +940,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     ? !!name.trim() && selectedChildren.length > 0
     : !!draftId &&
       !decision.blockedReason &&
+      !choiceError &&
       name.trim() &&
       (evalType === "code"
         ? code.trim()
@@ -935,6 +951,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
     if (!isComposite && !draftId)
       return "Draft not ready yet, please try again";
     if (!isComposite && decision.blockedReason) return decision.blockedReason;
+    if (!isComposite && choiceError) return choiceError;
     if (!name.trim()) return "Name is required";
     if (isComposite) {
       if (selectedChildren.length === 0) {
@@ -1427,6 +1444,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                       onOutputTypeChange={handleOutputTypeChange}
                       choiceScores={choiceScores}
                       onChoiceScoresChange={handleChoiceScoresChange}
+                      onChoiceErrorChange={setChoiceError}
                       passThreshold={passThreshold}
                       onPassThresholdChange={handlePassThresholdChange}
                     />
@@ -1563,6 +1581,7 @@ const EvalPickerCreateNew = ({ onBack, onSave }) => {
                   <DatasetTestMode
                     ref={sourceRef}
                     templateId={draftId}
+                    evalType={evalType}
                     variables={isComposite ? compositeUnionKeys : variables}
                     model={evalType === "code" ? "" : model}
                     codeParams={sendableCodeParams}

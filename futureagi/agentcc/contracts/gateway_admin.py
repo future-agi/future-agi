@@ -383,6 +383,7 @@ class RolloutRoutingConfig(GatewayAdminContractModel):
     prompt_caching: PromptCachingConfig | None = Field(None, validation_alias=AliasChoices('prompt_caching', 'promptCaching'))
     max_total_attempts: Annotated[int, Field(ge=1, le=16)] | None = Field(None, validation_alias=AliasChoices('max_total_attempts', 'maxTotalAttempts'))
     retry_budget: RetryBudgetConfig | None = Field(None, validation_alias=AliasChoices('retry_budget', 'retryBudget'))
+    provider_rules_all_endpoints: bool | None = Field(None, validation_alias=AliasChoices('provider_rules_all_endpoints', 'providerRulesAllEndpoints'))
 
 
 class RolloutConfig(GatewayAdminContractModel):
@@ -420,6 +421,7 @@ class RoutingConfig(GatewayAdminContractModel):
     prompt_caching: PromptCachingConfig | None = Field(None, validation_alias=AliasChoices('prompt_caching', 'promptCaching'))
     max_total_attempts: Annotated[int, Field(ge=1, le=16)] | None = Field(None, validation_alias=AliasChoices('max_total_attempts', 'maxTotalAttempts'))
     retry_budget: RetryBudgetConfig | None = Field(None, validation_alias=AliasChoices('retry_budget', 'retryBudget'))
+    provider_rules_all_endpoints: bool | None = Field(None, validation_alias=AliasChoices('provider_rules_all_endpoints', 'providerRulesAllEndpoints'))
     rollout: RolloutConfig | None = None
 
 
@@ -564,6 +566,7 @@ class BudgetLevelConfig(GatewayAdminContractModel):
     alert_thresholds: list[Annotated[float, Field(gt=0)]] | None = Field(None, validation_alias=AliasChoices('alert_thresholds', 'alertThresholds'))
     throttle_rpm: Annotated[int, Field(ge=1)] | None = Field(None, validation_alias=AliasChoices('throttle_rpm', 'throttleRpm', 'throttleRPM'))
     request_tags: bool | None = Field(None, validation_alias=AliasChoices('request_tags', 'requestTags'))
+    per_model_alone: bool | None = Field(None, validation_alias=AliasChoices('per_model_alone', 'perModelAlone'))
 
 
 class AdmissionCapRefusalMetadata(GatewayAdminContractModel):
@@ -646,6 +649,8 @@ class AlertChannelConfig(GatewayAdminContractModel):
     type: str | None = None
     url: str | None = None
     headers: dict[str, str] | None = None
+    signing_secret: str | None = Field(None, validation_alias=AliasChoices('signing_secret', 'signingSecret'))
+    routing_key: str | None = Field(None, validation_alias=AliasChoices('routing_key', 'routingKey'))
 
 
 class AlertingConfig(GatewayAdminContractModel):
@@ -947,6 +952,7 @@ class MCPAdminServerStatus(GatewayAdminContractModel):
 class MCPAdminStatus(GatewayAdminContractModel):
     enabled: bool
     org_enabled: bool = Field(..., validation_alias=AliasChoices('org_enabled', 'orgEnabled'))
+    access_default: Literal["deny", "allow"] = Field(..., validation_alias=AliasChoices('access_default', 'accessDefault'))
     servers: list[MCPAdminServerStatus]
     sessions: Annotated[int, Field(ge=0)]
     tools: Annotated[int, Field(ge=0)]

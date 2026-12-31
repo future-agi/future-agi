@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: trendflow
+version: 1.0.0
+name: TrendFlow
+description: 'Google Trends data: interest over time, by region, related queries, and trending now.'
+vendor:
+  name: TrendFlow
+  domains:
+  - mory.dev
+eeCategory: data
+group: other
+categories:
+- data
+- analytics
+tags:
+- analytics
+- data
+docsUrl: https://trendflow.mory.dev/docs/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://trendflow.mory.dev/docs/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

@@ -26,15 +26,34 @@ from rest_framework.views import APIView
 from accounts.permissions import RefusesSupportSession
 from agentcc import mcp_features
 from agentcc.contracts.gateway_admin import MCPServerOrgConfig
+from agentcc.mcp_personal_auth import (
+    IsIndividualPrincipal,
+    PersonalConnectionAuthentication,
+)
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.permissions import IsOrgGatewayAdmin, may_change_gateway
+from agentcc.permissions import (
+    IsOrgGatewayAdmin,
+    RefusesSupportWritesMixin,
+    may_change_gateway,
+)
+from agentcc.serializers.connector_managed_page import (
+    ConnectorManagedPageResponseSerializer,
+)
+from agentcc.serializers.connector_quick_connect import (
+    ConnectorQuickConnectRequestSerializer,
+    ConnectorQuickConnectResponseSerializer,
+)
 from agentcc.serializers.contracts import AgentccErrorResponseSerializer
+from agentcc.services import connector_catalog as _catalog_service
+from agentcc.services import connector_managed_page as managed_page_service
+from agentcc.services import connector_quick_connect as quick_connect_service
+from agentcc.services import connector_tool_router as _tool_router
 from agentcc.services import connector_virtual_bundles as virtual_bundles
 from agentcc.services import managed_connector_catalog as managed_catalog
-from agentcc.services.config_push import (
-    OrgConfigRejected,
-)
+from agentcc.services import managed_tool_pricing
+from agentcc.services.config_push import OrgConfigRejected
 from agentcc.services.connector_catalog_filter import (
+    enrich_app_one_click,
     filter_app_providers,
     is_sunset_app,
     resolve_app_alias,
@@ -46,14 +65,46 @@ from agentcc.services.connector_oauth_readiness import (
 )
 from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from agentcc.services.mcp_server_health import reported_health
+from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE
+from agentcc.services.routing_key_rules import with_rejection_param
+from agentcc.views.mcp_probe import MCPProbeOrgThrottle
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from model_hub.utils.credential_encryption import log_credential_write_refused
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
+_DEFAULT_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json"
+)
+_DEFAULT_GZ_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[1] / "connector_catalog" / "catalog.json.gz"
+)
+_GATEWAY_FALLBACK_BUNDLE_PATH = (
+    Path(__file__).resolve().parents[3]
+    / "agentcc-gateway"
+    / "catalog"
+    / "connectors"
+    / "dist"
+    / "catalog.json.gz"
+)
 _CACHE_LOCK = threading.Lock()
-_CACHED_KEY: tuple[str, int, int, bool | None, tuple[str, ...]] | None = None
+_CACHED_KEY: (
+    tuple[
+        str,
+        int,
+        int,
+        bool | None,
+        tuple[str, ...],
+        bool,
+        bool,
+        bool,
+        bool,
+        bool,
+        tuple[str, ...],
+    ]
+    | None
+) = None
 _CACHED_BUNDLE: dict[str, Any] | None = None
 
 _ERRORS = dict.fromkeys((400, 401, 403, 404), AgentccErrorResponseSerializer)
@@ -81,12 +132,125 @@ def _rest_runtime_configured() -> bool | None:
     return None
 
 
+def _bundle_path() -> Path:
+    override = (os.environ.get("AGENTCC_CONNECTOR_CATALOG_PATH") or "").strip()
+    if override:
+        return Path(override)
+    if _DEFAULT_BUNDLE_PATH.exists():
+        return _DEFAULT_BUNDLE_PATH
+    if _DEFAULT_GZ_BUNDLE_PATH.exists():
+        return _DEFAULT_GZ_BUNDLE_PATH
+    if _GATEWAY_FALLBACK_BUNDLE_PATH.exists():
+        return _GATEWAY_FALLBACK_BUNDLE_PATH
+    return _DEFAULT_BUNDLE_PATH
+
+
 def _read_bundle_json(path: Path) -> dict[str, Any]:
     raw_bytes = path.read_bytes()
     if path.suffix == ".gz":
         raw_bytes = gzip.decompress(raw_bytes)
     data: dict[str, Any] = json.loads(raw_bytes.decode("utf-8"))
     return data
+
+
+def _managed_vendor_env_fingerprint() -> tuple[str, ...]:
+    """Return a cache key fragment capturing managed-vendor env configuration."""
+    parts: list[str] = [
+        f"enabled={os.environ.get('AGENTCC_MANAGED_VENDOR_ENABLED', '').strip()}",
+        f"bridge={os.environ.get('AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS', '').strip()}",
+        f"django_base={os.environ.get('AGENTCC_MCP_DJANGO_BASE_URL', '').strip()}",
+        f"django_secret={bool(os.environ.get('AGENTCC_MCP_DJANGO_SECRET', '').strip())}",
+    ]
+    present: set[str] = set()
+    for k, v in os.environ.items():
+        if not v or not v.strip():
+            continue
+        if k.startswith("MANAGED_VENDOR_KEY_"):
+            present.add(k)
+    for env_names in managed_catalog.STANDARD_VENDOR_KEY_ENV_MAP.values():
+        for env_name in env_names:
+            val = os.environ.get(env_name)
+            if val and val.strip():
+                present.add(env_name)
+    parts.extend(sorted(present))
+    return tuple(parts)
+
+
+_SIGN_IN_OFFER_KEYS = (
+    "connect",
+    "one_click_ready",
+    "account_modes",
+    "url_template",
+    "url_variables",
+    "catalog_ref",
+)
+
+
+def _add_catalog_available() -> bool:
+    """Return whether the add-plan connector catalog bundle is currently readable."""
+    from agentcc.services import connector_catalog as _catalog_service
+
+    try:
+        _catalog_service.load_bundle()
+    except _catalog_service.ConnectorCatalogError:
+        return False
+    return True
+
+
+def _strip_sign_in_offers(app: Mapping[str, Any]) -> dict[str, Any]:
+    """Strip sign-in connect metadata from non-managed providers when the
+    add-plan catalog is unavailable, without mutating cached bundle dicts."""
+    out = dict(app)
+    providers = out.get("providers")
+    if isinstance(providers, list):
+        cleaned: list[Any] = []
+        for p in providers:
+            if isinstance(
+                p, Mapping
+            ) and not managed_catalog.is_managed_vendor_provider(p):
+                p_copy = {k: v for k, v in p.items() if k not in _SIGN_IN_OFFER_KEYS}
+                cleaned.append(p_copy)
+            else:
+                cleaned.append(p)
+        out["providers"] = cleaned
+    return out
+
+
+def _overlay_managed_pricing(
+    app: Mapping[str, Any],
+    summaries: Mapping[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Overlay live DB-aware ``managed_pricing`` onto a shallow copy of ``app``
+    without mutating cached bundle dicts."""
+    app_id = str(app.get("id") or "")
+    summary = summaries.get(app_id)
+    if summary is None:
+        return dict(app)
+    providers = app.get("providers")
+    if not isinstance(providers, list):
+        return dict(app)
+    has_managed = any(
+        isinstance(p, Mapping) and managed_catalog.is_managed_vendor_provider(p)
+        for p in providers
+    )
+    if not has_managed:
+        return dict(app)
+    out = dict(app)
+    new_providers: list[Any] = []
+    any_ready = False
+    for p in providers:
+        if isinstance(p, Mapping) and managed_catalog.is_managed_vendor_provider(p):
+            p_copy = dict(p)
+            p_copy["managed_pricing"] = dict(summary)
+            if p_copy.get("managed_ready") is True:
+                any_ready = True
+            new_providers.append(p_copy)
+        else:
+            new_providers.append(p)
+    out["providers"] = new_providers
+    if any_ready:
+        out["managed_pricing"] = dict(summary)
+    return out
 
 
 def _load_catalog_bundle() -> dict[str, Any]:
@@ -106,13 +270,26 @@ def _load_catalog_bundle() -> dict[str, Any]:
 
     runtime_configured = _rest_runtime_configured()
     clients_fp = installed_client_groups_fingerprint()
-    key = (str(path), stat.st_mtime_ns, stat.st_size, runtime_configured, clients_fp)
+    managed_fp = _managed_vendor_env_fingerprint()
+    key = (
+        str(path),
+        stat.st_mtime_ns,
+        stat.st_size,
+        runtime_configured,
+        clients_fp,
+        mcp_features.upstream_oauth_enabled(),
+        mcp_features.app_registration_enabled(),
+        mcp_features.dcr_one_click_enabled(),
+        mcp_features.k2_apps_enabled(),
+        microsoft_connect_gate.connect_enabled(),
+        managed_fp,
+    )
     with _CACHE_LOCK:
         if _CACHED_KEY == key and _CACHED_BUNDLE is not None:
             return _CACHED_BUNDLE
 
     try:
-        raw = _read_bundle_json(path)
+        raw = _catalog_service.read_bundle_json(path)
     except (OSError, ValueError, TypeError):
         return {
             "version": "",
@@ -147,11 +324,23 @@ def _load_catalog_bundle() -> dict[str, Any]:
         )
         apps.append(entry)
 
+    enriched_apps = [
+        enrich_app_one_click(
+            _apply_effective_managed_readiness(
+                entry, rest_runtime_configured=runtime_configured
+            ),
+            rest_runtime_configured=runtime_configured,
+        )
+        for entry in apps
+    ]
+    enriched_by_id = {entry["id"]: entry for entry in enriched_apps if entry.get("id")}
     bundle = {
         "version": str(raw.get("version") or ""),
         "sha256": str(raw.get("sha256") or ""),
         "source_commit": str(raw.get("sourceCommit") or raw.get("source_commit") or ""),
         "apps": apps,
+        "enriched_apps": enriched_apps,
+        "enriched_by_id": enriched_by_id,
     }
     with _CACHE_LOCK:
         _CACHED_KEY = key
@@ -258,6 +447,20 @@ def _sign_in_servers(
     return result
 
 
+def _credential_mode(cfg: dict[str, Any]) -> str:
+    """How a saved server signs in: its credential's mode, ``shared`` for a key
+    saved in the entry itself, else ``none``."""
+    credential = cfg.get("credential")
+    mode = cfg.get("credential_mode") or (
+        credential.get("mode") if isinstance(credential, dict) else None
+    )
+    if mode:
+        return str(mode).strip()
+    auth = cfg.get("auth")
+    has_key = isinstance(auth, dict) and bool(auth.get("token") or auth.get("key"))
+    return "shared" if has_key else "none"
+
+
 def _org_catalog_servers_by_app(
     organization,
     apps_by_id: dict[str, dict[str, Any]] | None = None,
@@ -274,6 +477,7 @@ def _org_catalog_servers_by_app(
     """
     try:
         config_row = (
+            # The org's one config: the caller's workspace must not hide it.
             AgentccOrgConfig.no_workspace_objects.filter(
                 organization=organization, is_active=True, deleted=False
             )
@@ -331,7 +535,7 @@ def _org_catalog_servers_by_app(
             "server_id": server_key,
             "catalog_ref": catalog_ref,
             "provider": prov_ref or str(cfg.get("provider") or ""),
-            "credential_mode": str(cfg.get("credential_mode") or ""),
+            "credential_mode": _credential_mode(cfg),
             # The approval preview needs this: the gateway trusts a tool's
             # readOnlyHint only on a server marked trusted_annotations.
             "trusted_annotations": _server_trusts_annotations(cfg),
@@ -387,6 +591,77 @@ def _connected_app_ids(
     return connected
 
 
+def _server_cards(
+    organization, user, apps_by_id: dict[str, dict[str, Any]]
+) -> dict[str, list[dict[str, Any]]]:
+    """Per app, its servers: what the gateway reports of each, and what is
+    saved for it. A server whose key the push does not send is not connected,
+    whatever the gateway last reported."""
+    by_app = _org_catalog_servers_by_app(organization, apps_by_id, user)
+    if not by_app:
+        return by_app
+    saved = _catalog_service.saved_servers(organization, user)
+    return {
+        app_id: [
+            {
+                **card,
+                **saved[card["server_id"]],
+                "connected": bool(
+                    saved[card["server_id"]]["connected"]
+                    and card["reachable"] is not False
+                    and card["enabled"]
+                ),
+            }
+            if card["server_id"] in saved
+            else card
+            for card in cards
+        ]
+        for app_id, cards in by_app.items()
+    }
+
+
+def _with_connect_facts(organization, apps: list[dict[str, Any]]) -> list[dict]:
+    """``apps`` with how the org connects each: its providers' ``credential``,
+    URL variables, account modes and tools.
+
+    A catalogue record declares a key (``auth``); only the service's plan says
+    what this deployment can take and store. A provider without a plan gets no
+    ``credential``, so the console does not offer it."""
+    slots = managed_catalog.active_managed_vault_slots()
+    shown = []
+    for app in apps:
+        try:
+            card = _catalog_service.connect_card(
+                organization,
+                app["id"],
+                app.get("servers") or [],
+                active_vault_slots=slots,
+            )
+        except _catalog_service.CatalogUnavailable:
+            return apps
+        shown.append(app if card is None else _merged_card(app, card))
+    return shown
+
+
+def _merged_card(app: dict[str, Any], card: dict[str, Any]) -> dict[str, Any]:
+    planned = {provider["id"]: provider for provider in card["providers"]}
+    held = "coming_soon" in (app.get("status"), card.get("status"))
+    default = app.get("default_provider")
+    return {
+        **app,
+        **card,
+        "providers": [
+            {**provider, **planned.get(provider.get("id"), {})}
+            for provider in app.get("providers") or []
+        ],
+        "default_provider": None
+        if held
+        else default
+        if default in planned
+        else card["default_provider"],
+    }
+
+
 class ConnectorCatalogQuerySerializer(serializers.Serializer):
     category = serializers.RegexField(r"^[a-z][a-z0-9-]{0,31}$", required=False)
     q = serializers.CharField(max_length=100, required=False)
@@ -394,6 +669,18 @@ class ConnectorCatalogQuerySerializer(serializers.Serializer):
     tier = serializers.CharField(max_length=32, required=False)
     auth_mode = serializers.ChoiceField(
         choices=["oauth", "api_key", "managed", "no_auth"], required=False
+    )
+    auth = serializers.ChoiceField(
+        choices=["oauth", "instant", "no_auth", "api_key", "managed"], required=False
+    )
+    one_click = serializers.ChoiceField(choices=["true", "false"], required=False)
+    instant = serializers.ChoiceField(choices=["true", "false"], required=False)
+    intent = serializers.RegexField(r"^[a-z][a-z0-9_-]{0,47}$", required=False)
+    has_triggers = serializers.ChoiceField(choices=["true", "false"], required=False)
+    sort = serializers.ChoiceField(
+        choices=["popular", "recommended", "most_tools", "alpha", "a_z"],
+        required=False,
+        default="popular",
     )
     connected = serializers.ChoiceField(choices=["true", "false"], required=False)
     page = serializers.IntegerField(min_value=1, required=False, default=1)
@@ -455,12 +742,20 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
             return err
 
         bundle = _load_catalog_bundle()
-        apps_by_id = {app["id"]: app for app in bundle["apps"]}
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
+        has_pre_enriched = isinstance(bundle.get("enriched_apps"), list)
+        source_apps = bundle["enriched_apps"] if has_pre_enriched else bundle["apps"]
+        apps_by_id = (
+            bundle["enriched_by_id"]
+            if isinstance(bundle.get("enriched_by_id"), dict)
+            else {app["id"]: app for app in source_apps}
+        )
+        servers_by_app = _server_cards(org, request.user, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
-                **_apply_effective_managed_readiness(app),
+                **(
+                    app if has_pre_enriched else _apply_effective_managed_readiness(app)
+                ),
                 "connected": app["id"] in connected_ids,
                 **(
                     {"servers": servers_by_app[app["id"]]}
@@ -468,7 +763,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                     else {}
                 ),
             }
-            for app in bundle["apps"]
+            for app in source_apps
         ]
 
         query = request.validated_query_data
@@ -507,15 +802,39 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
         page_num = int(query.get("page") or 1)
         limit = int(query.get("limit") or 50)
 
+        one_click_param = query.get("one_click")
+        instant_param = query.get("instant")
+        triggers_param = query.get("has_triggers")
         paged = search_and_paginate_catalog(
             apps,
             query=query.get("q") or "",
             category=query.get("category") or "",
             auth_mode=query.get("auth_mode") or "",
+            auth=query.get("auth") or "",
+            one_click=(one_click_param == "true")
+            if one_click_param is not None
+            else None,
+            instant=(instant_param == "true") if instant_param is not None else None,
+            intent=query.get("intent") or "",
+            has_triggers=(
+                (triggers_param == "true") if triggers_param is not None else None
+            ),
+            sort=query.get("sort") or "popular",
             page=page_num,
             limit=limit,
             rest_runtime_configured=_rest_runtime_configured(),
+            pre_enriched=has_pre_enriched,
         )
+
+        pricing_summaries = managed_tool_pricing.get_all_managed_pricing_summaries()
+        add_catalog_ok = _add_catalog_available()
+        page_results = [
+            _overlay_managed_pricing(
+                item if add_catalog_ok else _strip_sign_in_offers(item),
+                pricing_summaries,
+            )
+            for item in paged["results"]
+        ]
 
         return Response(
             {
@@ -526,7 +845,7 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
                 ),
                 "total_pages": paged["total_pages"],
                 "current_page": paged["page"],
-                "results": paged["results"],
+                "results": _with_connect_facts(org, page_results),
                 "catalog": {
                     "version": bundle["version"],
                     "sha256": bundle["sha256"],
@@ -552,9 +871,27 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         app, chain = resolve_app_alias(app_id, apps_by_id)
         if app is None or is_sunset_app(app):
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
-        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id, request.user)
+        servers_by_app = _server_cards(org, request.user, apps_by_id)
         connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
-        effective_app = _apply_effective_managed_readiness(app)
+        runtime_flag = _rest_runtime_configured()
+        enriched_by_id = bundle.get("enriched_by_id")
+        if isinstance(enriched_by_id, Mapping) and app["id"] in enriched_by_id:
+            base_app = enriched_by_id[app["id"]]
+        else:
+            base_app = enrich_app_one_click(
+                _apply_effective_managed_readiness(
+                    app, rest_runtime_configured=runtime_flag
+                ),
+                rest_runtime_configured=runtime_flag,
+            )
+        if not _add_catalog_available():
+            base_app = _strip_sign_in_offers(base_app)
+        detail_pricing = managed_tool_pricing.get_managed_pricing_summary(app["id"])
+        effective_app = (
+            _overlay_managed_pricing(base_app, {app["id"]: detail_pricing})
+            if detail_pricing is not None
+            else dict(base_app)
+        )
         result = {
             **effective_app,
             "connected": effective_app["id"] in connected_ids,
@@ -564,6 +901,7 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
                 else {}
             ),
         }
+        result = _with_connect_facts(org, [result])[0]
         if chain:
             result["resolved_from"] = app_id
         return self.gm.success_response(result)
@@ -1098,16 +1436,11 @@ _ADD_ERRORS = dict.fromkeys(
 
 
 # --- Connector catalog parity views (part-values, connection-scope, router, parity-summary) ---
-from agentcc.services import connector_catalog as _catalog_service  # noqa: E402
 from agentcc.services import (  # noqa: E402
     connector_k2,
     connector_tool_listing,
     microsoft_connect_gate,
 )
-from agentcc.services import connector_tool_router as _tool_router  # noqa: E402
-from agentcc.services.org_config_writer import GATEWAY_SYNC_FAILED_MESSAGE  # noqa: E402
-from agentcc.services.routing_key_rules import with_rejection_param  # noqa: E402
-from agentcc.views.mcp_probe import MCPProbeOrgThrottle  # noqa: E402
 
 _PARITY_STATUS = (
     (_catalog_service.CatalogUnavailable, 503),
@@ -1127,7 +1460,18 @@ _PARITY_ERRORS = {
 }
 
 
-class _CatalogParityView(APIView):
+def _catalog_refusal(gm, error):
+    """The catalogue service's refusal, or the config writer's, as a response."""
+    if isinstance(error, OrgConfigRejected):
+        return with_rejection_param(gm.bad_request(error), error)
+    status_code = next(code for kind, code in _PARITY_STATUS if isinstance(error, kind))
+    return with_rejection_param(
+        gm.custom_error_response(status_code, str(error), code=error.code),
+        error,
+    )
+
+
+class _CatalogParityView(RefusesSupportWritesMixin, APIView):
     """Reads need a login in the org; writes an org gateway admin."""
 
     permission_classes = [IsAuthenticated]
@@ -1137,19 +1481,11 @@ class _CatalogParityView(APIView):
     def get_permissions(self):
         permissions = super().get_permissions()
         if self.request.method in self.write_methods:
-            permissions.append(IsOrgGatewayAdmin())  # type: ignore[attr-defined]
+            permissions.append(IsOrgGatewayAdmin())
         return permissions
 
     def _refused(self, error):
-        if isinstance(error, OrgConfigRejected):
-            return with_rejection_param(self._gm.bad_request(error), error)
-        status_code = next(
-            code for kind, code in _PARITY_STATUS if isinstance(error, kind)
-        )
-        return with_rejection_param(
-            self._gm.custom_error_response(status_code, str(error), code=error.code),
-            error,
-        )
+        return _catalog_refusal(self._gm, error)
 
     def _no_org(self):
         return self._gm.bad_request("Organization context is required")
@@ -1232,9 +1568,6 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
     (``connector_catalog.add_connector``). An add lists the provider's tools
     through the gateway's probe, so it spends the probe's budget too."""
 
-    def get_permissions(self):
-        return [*super().get_permissions(), RefusesSupportSession()]
-
     def get_throttles(self):
         throttles = super().get_throttles()
         if self.request.method == "POST":
@@ -1313,6 +1646,8 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
             return self.gm.bad_request(
                 log_credential_write_refused(e, endpoint="connector_add")
             )
+        # Where the platform's own key is kept is not the organization's to know.
+        result.pop("platform_key_source", None)
         result["app_id"] = canonical_app_id
         result["managed_by_platform"] = managed
         result["billing_mode"] = "managed" if managed else "byok"
@@ -1329,14 +1664,24 @@ class ConnectorAddView(_ConnectorCatalogBaseView, _CatalogParityView):
             return err
 
         bundle = _load_catalog_bundle()
-        raw_app, _chain = resolve_app_alias(
-            app_id, {app["id"]: app for app in bundle["apps"]}
-        )
+        apps_by_id = {app["id"]: app for app in bundle["apps"]}
+        raw_app, _chain = resolve_app_alias(app_id, apps_by_id)
         canonical_app_id = str(raw_app["id"]) if raw_app is not None else app_id
+        # A server added under a retired id is listed on this app's card too.
+        retired_ids = [
+            app["id"]
+            for app in bundle["apps"]
+            if is_sunset_app(app)
+            and (resolve_app_alias(app["id"], apps_by_id)[0] or {}).get("id")
+            == canonical_app_id
+        ]
         try:
             try:
                 result = _catalog_service.remove_connector(
-                    org, canonical_app_id, actor=request.user
+                    org,
+                    canonical_app_id,
+                    actor=request.user,
+                    retired_ids=retired_ids,
                 )
             except _catalog_service.ConnectorNotFound:
                 if canonical_app_id == app_id:
@@ -1512,3 +1857,109 @@ class ConnectorParitySummaryView(_CatalogParityView):
         return self._gm.success_response(
             _tool_router.get_connector_tool_router().parity_summary()
         )
+
+
+_QUICK_CONNECT_ERRORS = dict.fromkeys(
+    (400, 401, 403, 404, 409, 502, 503), AgentccErrorResponseSerializer
+)
+
+
+class ConnectorQuickConnectView(_ConnectorCatalogBaseView):
+    """POST ``/agentcc/connectors/apps/<app_id>/quick-connect/`` — true 1-click
+    connector provisioning and OAuth start in a single HTTP round-trip.
+    """
+
+    authentication_classes = [PersonalConnectionAuthentication]
+    permission_classes = [IsAuthenticated, IsIndividualPrincipal, RefusesSupportSession]
+
+    @validated_request(
+        request_serializer=ConnectorQuickConnectRequestSerializer,
+        responses={
+            200: ConnectorQuickConnectResponseSerializer,
+            **_QUICK_CONNECT_ERRORS,
+        },
+        request_methods=["POST"],
+        reject_unknown_fields=True,
+    )
+    def post(self, request, app_id: str):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+
+        data = request.validated_data
+        try:
+            outcome = quick_connect_service.quick_connect(
+                org,
+                request.user,
+                app_id,
+                provider_id=data.get("provider_id"),
+                scope=data.get("scope"),
+                url_variables=data.get("url_variables") or {},
+                return_to=data.get("return_to"),
+                individual_authenticated=True,
+            )
+        except quick_connect_service.QuickConnectError as exc:
+            return self.gm.custom_error_response(exc.status, str(exc), code=exc.code)
+        except OrgConfigRejected as exc:
+            return self.gm.bad_request(str(exc))
+        except EncryptionKeyNotConfigured as exc:
+            return self.gm.bad_request(
+                log_credential_write_refused(exc, endpoint="connector_quick_connect")
+            )
+
+        response = self.gm.success_response(outcome.payload)
+        response["Cache-Control"] = "no-store"
+        if outcome.cookie is not None:
+            response.set_cookie(
+                outcome.cookie.name,
+                outcome.cookie.value,
+                max_age=outcome.cookie.max_age,
+                path="/",
+                secure=True,
+                httponly=True,
+                samesite="Lax",
+            )
+        if outcome.context_cookie is not None:
+            response.set_cookie(
+                outcome.context_cookie.name,
+                outcome.context_cookie.value,
+                max_age=outcome.context_cookie.max_age,
+                path="/",
+                secure=True,
+                httponly=True,
+                samesite="Lax",
+            )
+        return response
+
+
+class ConnectorManagedPageView(_ConnectorCatalogBaseView):
+    """GET ``/agentcc/connectors/apps/<app_id>/managed/`` — secret-free
+    dedicated Managed MCP page state, posture, endpoint, and saved tool policy.
+    """
+
+    @validated_request(
+        responses={200: ConnectorManagedPageResponseSerializer, **_ERRORS}
+    )
+    def get(self, request, app_id: str):
+        org, err = self._require_org_member(request)
+        if err is not None:
+            return err
+
+        bundle = _load_catalog_bundle()
+        try:
+            result = managed_page_service.get_managed_connector_page(
+                org,
+                request.user,
+                app_id,
+                catalog_bundle=bundle,
+            )
+        except managed_page_service.ManagedConnectorNotConnected as exc:
+            response = self.gm.custom_error_response(
+                exc.status, str(exc), code=exc.code
+            )
+            response["Cache-Control"] = "no-store"
+            return response
+
+        response = self.gm.success_response(result)
+        response["Cache-Control"] = "no-store"
+        return response

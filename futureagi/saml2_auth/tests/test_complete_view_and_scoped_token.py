@@ -89,7 +89,8 @@ def _stage_saml_completion(
     binder = secrets.token_urlsafe(32)
     expires_at = timezone.now() + timedelta(minutes=5)
     attempt = SamlLoginAttempt.objects.create(
-        relay_key=secrets.token_urlsafe(16),
+        # Started by the current sign-in page, which redeems a one-time code.
+        relay_key=saml_services.CODE_RELAY_PREFIX + secrets.token_urlsafe(16),
         request_id=f"req-{secrets.token_hex(8)}",
         idp=idp,
         organization=org,
@@ -289,7 +290,9 @@ def _saml_two_factor_challenge(
     user = saml_tenants.a1
     _device, _uri, secret = create_totp_device(user)
     totp = pyotp.TOTP(secret)
-    assert confirm_totp_device(user, totp.now())
+    setup_time = timezone.now() - timedelta(seconds=30)
+    with patch("accounts.services.totp_service.timezone.now", return_value=setup_time):
+        assert confirm_totp_device(user, totp.at(setup_time))
     idp, attempt, candidate, binder = _stage_saml_completion(
         monkeypatch, settings, org=saml_tenants.org_a, user=user
     )

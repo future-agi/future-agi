@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: uzbekistan-law
+version: 1.0.0
+name: 'SafeLaw: Uzbekistan Law'
+description: Official texts of Uzbekistan codes, laws and Supreme Court Plenum rulings, plus court practice
+vendor:
+  name: 'SafeLaw: Uzbekistan Law'
+  domains:
+  - safelaw.ai
+eeCategory: developer
+group: other
+categories:
+- developer
+- cloud
+tags:
+- developer
+- tools
+docsUrl: https://safelaw.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://safelaw.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

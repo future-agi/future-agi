@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: geomaps
+version: 1.0.0
+name: GeoMaps
+description: 'Your CRM and spreadsheet records on a map: search nearby, plan routes, draw territories, print maps.'
+vendor:
+  name: GeoMaps
+  domains:
+  - geomaps.co
+eeCategory: data
+group: other
+categories:
+- sales
+- marketing
+tags:
+- crm
+- sales
+docsUrl: https://geomaps.co/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://geomaps.co/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

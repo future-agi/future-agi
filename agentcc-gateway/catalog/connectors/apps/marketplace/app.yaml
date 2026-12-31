@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: marketplace
+version: 1.0.0
+name: EX & GO marketplace
+description: Search, post and manage classifieds and shops on EX & GO, Ukraine and Europe, in 10 languages.
+vendor:
+  name: EX & GO marketplace
+  domains:
+  - exgo.io
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://exgo.io/ai-connector.html
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://exgo.io/ai-connector.html
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

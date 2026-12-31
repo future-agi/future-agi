@@ -18,6 +18,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { copyToClipboard } from "src/utils/utils";
 import { addColumnFilter } from "../DataGrid/gridFilterActions";
 import { clearDataGridFilters } from "../DataGrid/useDataGridView";
+import { useDevelopSelectedRowsStore } from "../../states";
 import { notify } from "src/sections/common/ux/toast";
 import { useColumnFromPathStore } from "src/sections/common/Values/columnFromPathStore";
 import {
@@ -182,7 +183,13 @@ const RowViewBody = ({
         tone="amber"
         action="Clear filters"
         onAction={() => {
-          gridApi?.current?.deselectAll?.();
+          if (useDevelopSelectedRowsStore.getState().selectAll) {
+            gridApi?.current?.setServerSideSelectionState?.({
+              selectAll: false,
+              toggledNodes: [],
+            });
+            gridApi?.current?.deselectAll?.();
+          }
           clearDataGridFilters(datasetId);
           gridApi?.current?.onFilterChanged?.();
           queryClient.invalidateQueries({

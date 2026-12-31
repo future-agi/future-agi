@@ -1,0 +1,28 @@
+schema: connector-manifest/v1#app
+id: scite
+version: 1.0.0
+name: Scite
+description: Ground answers in scientific literature. Search full text, evaluate trust, access full-text articles
+vendor:
+  name: Scite
+  domains:
+  - scite.ai
+eeCategory: research
+group: other
+categories:
+- research
+- search
+tags:
+- search
+- research
+docsUrl: https://scite.ai/mcp
+defaultProvider: vendor-mcp
+lifecycle:
+  status: active
+sources:
+- fact: vendor.domains
+  url: https://scite.ai/mcp
+  fetchedAt: '2026-12-29'
+x-omega:
+  ee: exclude
+  oss: exclude

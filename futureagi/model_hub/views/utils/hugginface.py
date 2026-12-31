@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import requests
 import structlog
 from django.db import close_old_connections
+from django.utils import timezone
 
 from evaluations.usage_step import activity_event_id, scheduled_activity
 from model_hub.models.choices import (
@@ -164,6 +165,35 @@ HUGGINGFACE_CELL_BULK_BATCH_SIZE = 500
 HUGGINGFACE_ROW_CHUNK_SIZE = 500
 
 
+def _huggingface_cell_id(row_id, column_id):
+    """The id of the cell an import writes for one row and column.
+
+    The same on every run of the import, so two runs at the same time cannot
+    both insert the cell."""
+    return uuid.uuid5(
+        uuid.NAMESPACE_URL, f"futureagi:huggingface-cell:{row_id}:{column_id}"
+    )
+
+
+def _row_id_at(rows, index):
+    # The keys of rows may be strings after JSON serialization (via Temporal).
+    return rows.get(index) or rows.get(str(index))
+
+
+def _stored_huggingface_cells(rows, indices, column_ids):
+    """The cells an earlier run of the import left for these rows, as
+    ``(row_id, column_id) -> (cell id, status)``."""
+    row_ids = [row_id for i in indices if (row_id := _row_id_at(rows, i))]
+    stored: dict[tuple[str, str], tuple[uuid.UUID, str]] = {}
+    for cell_id, row_id, column_id, status in Cell.objects.filter(
+        row_id__in=row_ids, column_id__in=column_ids
+    ).values_list("id", "row_id", "column_id", "status"):
+        key = (str(row_id), str(column_id))
+        if key not in stored or status != CellStatus.ERROR.value:
+            stored[key] = (cell_id, status)
+    return stored
+
+
 def _normalize_huggingface_row(item):
     """Strip whitespace from column names and string values without DataFrame overhead."""
     if not isinstance(item, dict):
@@ -280,10 +310,9 @@ def _build_huggingface_cell_fields(
         cell_value = str(value)
         cell_status = CellStatus.PASS.value
 
-    # Note: rows dict keys may be strings after JSON serialization (via Temporal)
-    row_id = rows.get(index) or rows.get(str(index))
+    row_id = _row_id_at(rows, index)
     return {
-        "id": uuid.uuid4(),
+        "id": _huggingface_cell_id(row_id, column.id),
         "row_id": row_id,
         "value": cell_value,
         "value_infos": json.dumps(cell_value_infos),
@@ -313,8 +342,11 @@ def _flush_huggingface_cells(cells_to_create):
     if not cells_to_create:
         return
     try:
+        # A cell that another run of the same import stored meanwhile stays.
         Cell.objects.bulk_create(
-            cells_to_create, batch_size=HUGGINGFACE_CELL_BULK_BATCH_SIZE
+            cells_to_create,
+            batch_size=HUGGINGFACE_CELL_BULK_BATCH_SIZE,
+            ignore_conflicts=True,
         )
     except Exception as e:
         logger.exception(
@@ -337,6 +369,46 @@ def _flush_huggingface_cells(cells_to_create):
             except Exception as cell_err:
                 logger.exception(
                     "huggingface_single_cell_create_failed",
+                    column_id=str(cell.column_id),
+                    row_id=str(cell.row_id),
+                    error=str(cell_err),
+                )
+
+
+def _cells_stored_as_errors(cells):
+    """The cells with a value whose id holds an ERROR cell: a run that failed
+    meanwhile stored it first, so the insert left it there."""
+    values = {cell.id: cell for cell in cells if cell.status != CellStatus.ERROR.value}
+    if not values:
+        return []
+    errors = Cell.objects.filter(id__in=list(values), status=CellStatus.ERROR.value)
+    return [values[cell_id] for cell_id in errors.values_list("id", flat=True)]
+
+
+def _replace_huggingface_error_cells(cells):
+    """Write the cells over the ERROR cells an earlier run stored under their
+    ids. A cell that is no longer an error is left as it is."""
+    if not cells:
+        return
+    fields = ["value", "value_infos", "column_metadata", "status", "updated_at"]
+    now = timezone.now()
+    for cell in cells:
+        cell.updated_at = now
+    errors = Cell.objects.filter(status=CellStatus.ERROR.value)
+    try:
+        errors.bulk_update(cells, fields, batch_size=HUGGINGFACE_CELL_BULK_BATCH_SIZE)
+    except Exception as e:
+        logger.exception(
+            "huggingface_bulk_replace_failed", cell_count=len(cells), error=str(e)
+        )
+        for cell in cells:
+            try:
+                errors.filter(id=cell.id).update(
+                    **{field: getattr(cell, field) for field in fields}
+                )
+            except Exception as cell_err:
+                logger.exception(
+                    "huggingface_single_cell_replace_failed",
                     column_id=str(cell.column_id),
                     row_id=str(cell.row_id),
                     error=str(cell_err),
@@ -415,6 +487,10 @@ def process_huggingface_dataset(
     imported_column_ids=None,
     revision=None,
 ):
+    """Fill the cells of the rows created for this import.
+
+    Safe to run again for the same rows: a cell that is stored stays as it is, a
+    missing one is added and an ERROR one is replaced once its value arrives."""
     columns = None
     seen_feature_names: set[str] = set()
     any_chunk_flushed = False
@@ -433,6 +509,8 @@ def process_huggingface_dataset(
         columns = list(Column.objects.filter(id__in=column_order))
         chunk_rows = 0
         futures: list[Future[Any]] = []
+        stored_errors: dict[tuple[str, str], uuid.UUID] = {}
+        stored_until = 0
 
         def _flush_pending_chunk():
             nonlocal any_chunk_flushed, chunk_rows
@@ -440,8 +518,18 @@ def process_huggingface_dataset(
                 cell for future in futures if (cell := future.result()) is not None
             ]
             futures.clear()
+            new_cells, replaced_cells = [], []
+            for cell in chunk_cells:
+                error_id = stored_errors.get((str(cell.row_id), str(cell.column_id)))
+                if error_id is None:
+                    new_cells.append(cell)
+                else:
+                    cell.id = error_id
+                    replaced_cells.append(cell)
+            _flush_huggingface_cells(new_cells)
+            replaced_cells.extend(_cells_stored_as_errors(new_cells))
+            _replace_huggingface_error_cells(replaced_cells)
             if chunk_cells:
-                _flush_huggingface_cells(chunk_cells)
                 any_chunk_flushed = True
             chunk_rows = 0
 
@@ -450,10 +538,25 @@ def process_huggingface_dataset(
             try:
                 if num_rows > 0:
                     for i, item in enumerate(hug_dataset):
+                        if i >= stored_until:
+                            stored_until = min(i + HUGGINGFACE_ROW_CHUNK_SIZE, num_rows)
+                            stored_cells = _stored_huggingface_cells(
+                                rows, range(i, stored_until), column_order
+                            )
+                            stored_errors.update(
+                                (key, cell_id)
+                                for key, (cell_id, status) in stored_cells.items()
+                                if status == CellStatus.ERROR.value
+                            )
                         try:
                             row_data = _normalize_huggingface_row(item)
                             seen_feature_names.update(row_data.keys())
+                            row_id = _row_id_at(rows, i)
                             for column in columns:
+                                key = (str(row_id), str(column.id))
+                                if key in stored_cells and key not in stored_errors:
+                                    any_chunk_flushed = True
+                                    continue
                                 future = executor.submit(
                                     _build_huggingface_cell_safe,
                                     row_data,
@@ -500,14 +603,33 @@ def process_huggingface_dataset(
         cell_status = CellStatus.ERROR.value
         if columns is None:
             columns = list(Column.objects.filter(id__in=column_order))
+        unreached = [i for i in range(num_rows) if i not in submitted_row_indices]
+        stored_cells = {}
+        for start in range(0, len(unreached), HUGGINGFACE_ROW_CHUNK_SIZE):
+            stored_cells.update(
+                _stored_huggingface_cells(
+                    rows,
+                    unreached[start : start + HUGGINGFACE_ROW_CHUNK_SIZE],
+                    column_order,
+                )
+            )
+        # An earlier run may have stored what this one could not read.
+        imported = sum(
+            status != CellStatus.ERROR.value for _, status in stored_cells.values()
+        )
+        if imported and imported == len(unreached) * len(columns):
+            final_column_status = StatusType.COMPLETED.value
+        elif imported:
+            final_column_status = StatusType.PARTIAL_COMPLETED.value
         error_cells = []
-        for i in range(num_rows):
-            if i in submitted_row_indices:
-                continue
-            row_id = rows.get(i) or rows.get(str(i))
+        for i in unreached:
+            row_id = _row_id_at(rows, i)
             for column in columns:
+                if (str(row_id), str(column.id)) in stored_cells:
+                    continue
                 error_cells.append(
                     Cell(
+                        id=_huggingface_cell_id(row_id, column.id),
                         dataset_id=dataset_id,
                         column_id=column.id,
                         row_id=row_id,

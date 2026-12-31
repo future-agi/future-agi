@@ -48,13 +48,17 @@ logger = structlog.get_logger(__name__)
 
 # The most a public request may mask: characters of distinct leaf strings
 # handed to Presidio, and wall time from the first leaf. A value past either is
-# hidden on its own.
-SHARED_MASK_MAX_CHARS = 200_000
-SHARED_MASK_MAX_SECONDS = 5.0
+# hidden on its own. Presidio masks 25,000 to 40,000 characters a second, so the
+# characters fit into the time.
+SHARED_MASK_MAX_CHARS = 500_000
+SHARED_MASK_MAX_SECONDS = 20.0
 # The most content a public request may scrub of credentials: characters, and
-# wall time from the first value. A value past either is hidden on its own.
+# wall time from the first value. A value past either is hidden on its own. That
+# many characters take one to three seconds as plain text and 8 to 22 seconds as
+# JSON of many small entries, so they fit into the time. The time is longer than
+# the one for masking, because both start together.
 SHARED_SCRUB_MAX_CHARS = 25_000_000
-SHARED_SCRUB_MAX_SECONDS = 5.0
+SHARED_SCRUB_MAX_SECONDS = 30.0
 
 _SCRUB_FAILED = "[hidden: scrub-failed]"
 _HIDDEN_IO = "[hidden: io]"
@@ -173,6 +177,7 @@ _ENVELOPE_PASSTHROUGH_KEYS = frozenset(
         "detail_limited",
         "detail_limited_reason",
         "spans_truncated",
+        "trace_span_count",
         "active_cluster_id",
     }
 )
@@ -546,7 +551,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     overview=_spec(
-        {"events_over_time", "representative_total"},
+        {"events_over_time", "representative_total", "users_in_window"},
         pattern_summary=_spec({"insights"}, key_moments=_each(_spec())),
         representative_traces=_each(
             _spec(
@@ -560,7 +565,7 @@ _FEED_SPEC = _spec(
         ),
     ),
     traces=_spec(
-        {"aggregates", "total"},
+        {"aggregates", "total", "total_exact"},
         traces=_each(
             _spec({"id", "timestamp", "latency_ms", "tokens", "cost", "score", "turns"})
         ),

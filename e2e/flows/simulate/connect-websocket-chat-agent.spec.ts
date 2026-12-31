@@ -12,6 +12,9 @@ test.skip(
 
 // frontend/src/utils/axios.js agentDefinitions.create, posted by PlatformConnectFlow.jsx.
 const CREATE_PATH = '/simulate/agent-definitions/create/';
+// frontend/src/sections/agent-playground/useConnectAgentPath.js: Connect agents opens Build
+// environment until this request has answered that agent reading is on.
+const CONNECT_AVAILABILITY_PATH = '/simulate/agents/connect/availability/';
 // frontend/src/utils/axios.js endpoints.agentDefinitions.detail (AgentDefinitionDetailView).
 const AGENT = (agentId: string) => `/simulate/agent-definitions/${agentId}/`;
 // frontend/src/sections/simulate/environments/buildDrawer/buildDrawerCatalog.js TABS and the
@@ -33,6 +36,7 @@ const SESSION_PATH_LABEL = 'Session id path (optional)';
 const NAME_LABEL = 'Agent name';
 const ENDPOINT_URL_LABEL = 'Endpoint URL';
 const MODEL_LABEL = 'Model name (optional)';
+const API_KEY_LABEL = 'API key (optional)';
 const PROMPT_LABEL = 'System prompt';
 const CONNECT_BUTTON = 'Connect agent';
 // futureagi/simulate/views/agent_definition.py _connected_kind and connected_payload in
@@ -42,6 +46,12 @@ const CONNECT_BUTTON = 'Connect agent';
 const CONNECTOR = 'http';
 const MODE = 'connect_only';
 const TRANSPORT = 'websocket';
+// futureagi/simulate/services/agent_definition.py ENDPOINT_KEY_ENV_NAMES: the name a build carries the
+// saved endpoint key under. The value stays in the version's encrypted credential set.
+const ENDPOINT_KEY_NAME = 'ALK_RUNNER_TARGET_API_KEY';
+// futureagi/simulate/models/hosted_harness.py HostedHarnessJob.State, an ended build. A key that may
+// not go to the endpoint ends the build with failure code endpoint_key_refused and no attempt.
+const JOB_ENDED = ['failed', 'canceled'];
 // frontend/src/sections/agent-playground/connected/detail/BuildEnvironmentButton.jsx and
 // BuildEnvironmentDialog.jsx: the button, the dialog title, its Name field and its submit
 // (named "Build anyway" when the preflight only warns).
@@ -51,6 +61,16 @@ const BUILD_SUBMIT = /^(Build environment|Build anyway)$/;
 // frontend/src/routes/paths.js simulate.environments.detail, where BuildEnvironmentDialog
 // navigates after the create.
 const ENVIRONMENT_URL = /\/dashboard\/simulate\/environments\/([0-9a-f-]{36})$/;
+// frontend/src/sections/agent-playground/connected/detail/definitionRows.js sourceRows and
+// connect/chatTransport.js CHAT_TRANSPORTS: a chat endpoint's Transport row, label then value.
+const DEFINITION_TRANSPORT = { label: 'Transport', value: 'WebSocket' };
+// AgentConnectionsTab.tsx: the same transport and the masked key on the Connections tab.
+const CONNECTIONS_TRANSPORT = 'connections-transport-row';
+const CONNECTIONS_KEY = 'connections-endpoint-key-row';
+// frontend/src/sections/simulate/environments/workspace/overview/overview.constants.js (facts and
+// CONNECTOR_LABEL) and _fixtures/surfaces.js: the environment's Channel and Connector facts.
+const CHANNEL_FACT = { label: 'Channel', value: 'Chat' };
+const CONNECTOR_FACT = { label: 'Connector', value: 'Chat endpoint' };
 const UI_READY = 60_000;
 
 // futureagi/simulate/views/agent_definition.py CreateAgentDefinitionView: the 201 body.
@@ -81,6 +101,14 @@ interface RuntimeRow extends StoredConnection {
 interface JobRow extends StoredConnection {
   id: string;
   agent_version_id: string;
+  names_key: boolean;
+  holds_key: boolean;
+}
+
+interface LaunchRow {
+  state: string;
+  code: string | null;
+  attempts: number;
 }
 
 // The connection columns read from a runtime's agent_payload or a job's payload->'agent'.
@@ -94,43 +122,47 @@ const CONNECTION_COLUMNS = (agent: string) => `
   ${agent}->'config'->>'session_path' AS session_path,
   ${agent}->'config'->>'response_path' AS response_path`;
 
-// What this flow covers is storage: the endpoint URL is made up, so it never opens a socket,
-// never runs Check connection and never streams SSE. The transports themselves (the two-turn
-// check over HTTP, SSE and WebSocket against live echo agents, its deadline and size cap) are
-// covered by futureagi/simulate/tests/test_chat_endpoint_transports.py.
+// What this flow covers is storage and the launch of the build: the endpoint URL is made up, so it
+// never opens a socket, never runs Check connection and never streams SSE. The build's sandbox is
+// mock-daytona, which runs no harness, so the build stops after its launch and never finishes. The
+// transports themselves (the two-turn check over HTTP, SSE and WebSocket against live echo agents,
+// its deadline and size cap) are covered by futureagi/simulate/tests/test_chat_endpoint_transports.py.
 test(
-  'SIM-E2E-128: a WebSocket chat agent connected with its own frames has its transport and mapping stored, and a build of it carries that stored config (no socket is opened)',
+  'SIM-E2E-128: a WebSocket chat agent connected with an API key and its own frames has its transport and mapping stored, and a build of it carries that stored config and is launched with the key (no socket is opened)',
   {
     tag: ['@flow'],
     annotation: flowAnnotation({
       id: 'SIM-E2E-128',
       area: 'simulate',
       userGoal:
-        'A developer connects a chat agent that talks over a WebSocket in its own message format, and the agent is saved with that transport and frame mapping, which the environment built from it then carries in its stored config; the flow checks the stored config only and never reaches the agent',
+        'A developer connects a chat agent that needs an API key and talks over a secure WebSocket in its own message format, and the agent is saved with that transport and frame mapping; the environment built from it carries that config, and its build is launched instead of being refused for sending the key to a wss:// endpoint; the flow never reaches the agent',
       steps: [
         'sign in through /auth/jwt/login',
         'open Agents from the sidebar and click New agent › Connect agents',
         'open the Other ways tab and click Chat endpoint',
         'pick WebSocket as how the agent talks, and see the Model name field go away',
-        'fill the agent name, a wss:// endpoint URL, the request message, the reply text path, the end path and value, the session id path and the system prompt, and press Connect agent',
-        'land on the new agent and click Build environment',
-        'type the environment name and submit, and land on the new environment',
+        'fill the agent name, a wss:// endpoint URL, the API key, the request message, the reply text path, the end path and value, the session id path and the system prompt, and press Connect agent',
+        'land on the new agent, see the WebSocket transport on Definition and Connections with the key masked, and go back to Overview',
+        'click Build environment',
+        'type the environment name and submit, and land on the new environment, named as a chat endpoint',
       ],
       backendChecks: [
         'the create request answers 201',
         "exactly one PG simulate_harness_agent_version_runtime row for the agent's versions, with connector http, mode connect_only, the typed wss:// URL, transport websocket and the typed request template, frame rules and session path in its config",
         'GET /simulate/agent-definitions/{id}/ returns the typed wss:// URL',
-        "the environment's PG simulate_hosted_harness_job row builds that version, and its payload agent carries connector http, the wss:// URL, transport websocket and the same request template, frame rules and session path",
+        "the environment's PG simulate_hosted_harness_job row builds that version, and its payload agent carries connector http, the wss:// URL, transport websocket and the same request template, frame rules and session path; it names the endpoint key and does not hold its value",
+        'the build has a PG simulate_hosted_harness_attempt row, which is written only once the key has passed its endpoint check',
       ],
     }),
   },
   async ({ page, actor, probe }, testInfo) => {
-    // Seven 60 s UI steps, two waits on the version's check, and two storage reads.
-    test.setTimeout(8 * UI_READY + 2 * POLL.ASYNC_JOB.timeout);
+    // Nine 60 s UI steps, two waits on the version's check, one on the launch, and two storage reads.
+    test.setTimeout(10 * UI_READY + 3 * POLL.ASYNC_JOB.timeout);
     const minted = `e2e-sim128-${testInfo.workerIndex}-${Date.now().toString(36)}`;
     const agentName = minted;
     const environmentName = `${minted}-env`;
     const endpointUrl = `wss://e2e-ws-agent.example.com/${minted}/chat`;
+    const apiKey = `${minted}-endpoint-key`;
     const prompt = `You answer billing questions for ${minted}.`;
     // The agent's own frame format: the minted value anchors the stored template.
     const requestTemplate = {
@@ -169,8 +201,13 @@ test(
     }, { timeout: UI_READY });
 
     await test.step('open Agents › New agent › Connect agents', async () => {
+      const availability = page.waitForResponse(
+        (response) => response.request().method() === 'GET' && response.url().includes(CONNECT_AVAILABILITY_PATH),
+        { timeout: UI_READY },
+      );
       await page.getByRole('navigation').getByRole('link', { name: 'Agents', exact: true }).click();
       await expect(page).toHaveURL(/\/dashboard\/agents\/connected$/, { timeout: UI_READY });
+      expect((await availability).status()).toBe(200);
       await page.getByRole('button', { name: 'New agent', exact: true }).click();
       await page.getByRole('menuitem', { name: /Connect agents/i }).click();
       await expect(page).toHaveURL(/\/dashboard\/agents\/connect$/, { timeout: UI_READY });
@@ -200,6 +237,7 @@ test(
     await test.step('fill the endpoint and its frame mapping', async () => {
       await page.getByLabel(NAME_LABEL, { exact: true }).fill(agentName);
       await page.getByLabel(ENDPOINT_URL_LABEL, { exact: true }).fill(endpointUrl);
+      await page.getByLabel(API_KEY_LABEL, { exact: true }).fill(apiKey);
       await page.getByLabel(REQUEST_LABEL, { exact: true }).fill(JSON.stringify(requestTemplate));
       // The reply fields appear once the agent has its own request message.
       await page.getByLabel(TEXT_PATH_LABEL, { exact: true }).fill(textPath);
@@ -243,6 +281,20 @@ test(
       expect({ id: agent.id, websocket_url: agent.websocket_url }).toEqual({ id: agentId, websocket_url: endpointUrl });
     });
 
+    const labelled = ({ label, value }: { label: string; value: string }) =>
+      page.getByText(label, { exact: true }).locator('..').filter({ hasText: new RegExp(`^${label}${value}$`) });
+    await test.step('ui: Definition and Connections name the transport, and the key stays masked', async () => {
+      await page.getByRole('tab', { name: 'Definition', exact: true }).click();
+      await expect(labelled(DEFINITION_TRANSPORT)).toBeVisible({ timeout: UI_READY });
+      await page.getByRole('tab', { name: 'Connections', exact: true }).click();
+      await expect(page.getByTestId(CONNECTIONS_TRANSPORT)).toContainText(DEFINITION_TRANSPORT.value, { timeout: UI_READY });
+      await expect(page.getByTestId(CONNECTIONS_KEY)).toBeVisible({ timeout: UI_READY });
+      await expect(page.getByTestId(CONNECTIONS_KEY)).not.toContainText('Not saved');
+      await expect(page.getByTestId(CONNECTIONS_KEY)).not.toContainText(apiKey);
+      await page.getByRole('tab', { name: 'Overview', exact: true }).click();
+      await expect(page).toHaveURL(new RegExp(`/dashboard/agents/connected/${agentId}/overview$`), { timeout: UI_READY });
+    }, { timeout: UI_READY });
+
     const jobId = await test.step('ui: Build environment from the agent lands on the new environment', async () => {
       // The button and the submit wait for the version's check to finish.
       const open = page.getByRole('button', { name: BUILD_BUTTON, exact: true }).first();
@@ -260,14 +312,41 @@ test(
       return id;
     }, { timeout: UI_READY * 2 + POLL.ASYNC_JOB.timeout * 2 });
 
+    await test.step('ui: the environment names its channel and connector', async () => {
+      await expect(labelled(CONNECTOR_FACT)).toBeVisible({ timeout: UI_READY });
+      await expect(labelled(CHANNEL_FACT)).toBeVisible({ timeout: UI_READY });
+    }, { timeout: UI_READY });
+
     await test.step('storage: the build carries the version and its WebSocket transport', async () => {
       const jobs = await probe.pg<JobRow>(
-        `SELECT id::text, agent_version_id::text, ${CONNECTION_COLUMNS("payload->'agent'")}
+        `SELECT id::text, agent_version_id::text, ${CONNECTION_COLUMNS("payload->'agent'")},
+                jsonb_exists(payload->'agent'->'secret_refs', $3) AS names_key,
+                position($4 in payload::text) > 0 AS holds_key
            FROM simulate_hosted_harness_job
           WHERE organization_id = $1::uuid AND payload->'metadata'->>'name' = $2`,
-        [actor.organizationId, environmentName]);
+        [actor.organizationId, environmentName, ENDPOINT_KEY_NAME, apiKey]);
       await testInfo.attach('job', { contentType: 'application/json', body: JSON.stringify(jobs, null, 2) });
-      expect(jobs).toEqual([{ id: jobId, agent_version_id: versionId, ...expected }]);
+      expect(jobs).toEqual([
+        { id: jobId, agent_version_id: versionId, ...expected, names_key: true, holds_key: false },
+      ]);
+    });
+
+    await test.step('storage: the build is launched, its key accepted for the wss:// endpoint', async () => {
+      const readLaunch = async (): Promise<LaunchRow> => {
+        const [row] = await probe.pg<LaunchRow>(
+          `SELECT j.state, j.failure->>'code' AS code,
+                  (SELECT count(*)::int FROM simulate_hosted_harness_attempt a WHERE a.job_id = j.id) AS attempts
+             FROM simulate_hosted_harness_job j WHERE j.id = $1`,
+          [jobId]);
+        return row;
+      };
+      let launch = await readLaunch();
+      await expect.poll(async () => {
+        launch = await readLaunch();
+        return launch.attempts > 0 || JOB_ENDED.includes(launch.state);
+      }, POLL.ASYNC_JOB).toBe(true);
+      await testInfo.attach('launch', { contentType: 'application/json', body: JSON.stringify(launch) });
+      expect(launch.attempts, `the build ended as ${launch.state} (${launch.code}) before its launch`).toBeGreaterThan(0);
     });
   },
 );

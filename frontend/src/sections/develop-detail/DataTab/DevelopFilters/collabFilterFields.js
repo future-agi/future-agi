@@ -116,6 +116,11 @@ export function collabChipValue(filter, properties) {
   };
 }
 
-/** The assigned / comments / language filters: the table read answers them. */
+/**
+ * The assigned / comments / language filters are `system:*` filters, so they
+ * also need the surface that says the table read answers those.
+ */
 export const collabFieldsServed = () =>
-  isPrototypeMode() || isSurfaceShown("dataset.collab.assignments");
+  isPrototypeMode() ||
+  (isSurfaceShown("dataset.collab.assignments") &&
+    isSurfaceShown("dataset.filtersSystem.pills"));
