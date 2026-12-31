@@ -25,6 +25,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	quotaplugin "github.com/futureagi/agentcc-gateway/internal/plugins/quota"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/server"
@@ -310,5 +311,89 @@ func TestCallsToOwnToolsLeaveTheChecksOfModelCallsTheirConnections(t *testing.T)
 	}
 	if n := asked.Load(); n != spendPauseAsks {
 		t.Errorf("the questions came on %d connections, want %d", n, spendPauseAsks)
+	}
+}
+
+func TestMCPSpendPauseRefusesUnpaidInvoiceWithPaymentMessage(t *testing.T) {
+	now := time.Date(2027, 1, 5, 12, 0, 0, 0, time.UTC)
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	client.AddHook(&paymentPauseHook{keys: map[string]string{"pause:org-unpaid:payment": "2026-12"}})
+	t.Cleanup(func() { _ = client.Close() })
+
+	pause := mcpSpendPause(client, func() time.Time { return now })
+	refusal := pause(&mcp.CallContext{Principal: mcp.Principal{OrgID: "org-unpaid"}})
+	if refusal == nil {
+		t.Fatal("expected unpaid org to be refused")
+	}
+	if refusal.HTTPStatus != http.StatusPaymentRequired {
+		t.Fatalf("HTTPStatus = %d, want 402", refusal.HTTPStatus)
+	}
+	if refusal.Message != quotaplugin.PaymentPausedMessage {
+		t.Fatalf("Message = %q, want %q", refusal.Message, quotaplugin.PaymentPausedMessage)
+	}
+	if errs := schematest.ValidateDef(t, "mcp-denial-v1.schema.json", "Error", refusal.Object()); len(errs) > 0 {
+		t.Fatalf("payment refusal breaks mcp-denial-v1: %v", errs)
+	}
+}
+
+type paymentPauseHook struct {
+	keys map[string]string
+}
+
+func (h *paymentPauseHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (h *paymentPauseHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error { return next(ctx, cmd) }
+}
+func (h *paymentPauseHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return func(ctx context.Context, cmds []redis.Cmder) error {
+		for _, cmd := range cmds {
+			sc, ok := cmd.(*redis.StringCmd)
+			if !ok || len(cmd.Args()) < 2 {
+				continue
+			}
+			key, _ := cmd.Args()[1].(string)
+			if val, exists := h.keys[key]; exists {
+				sc.SetVal(val)
+			} else {
+				sc.SetErr(redis.Nil)
+			}
+		}
+		return nil
+	}
+}
+
+// On the first of a month the tools and the connector proxy, which both ask this check,
+// are open again although last month's limit is still written. An unpaid invoice holds,
+// whatever its key says.
+func TestMCPSpendPauseEndsWithItsMonthButNotForAnUnpaidInvoice(t *testing.T) {
+	pauses := map[string]string{
+		"pause:org-limit:total_spend":     "2026-12",
+		"pause:org-unpaid:payment":        "2026-12",
+		"pause:org-both:payment":          "unpaid",
+		"pause:org-both:total_spend":      "2026-12",
+		"pause:org-credits:managed_spend": "2026-12",
+	}
+	client := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	client.AddHook(&paymentPauseHook{keys: pauses})
+	t.Cleanup(func() { _ = client.Close() })
+	now := time.Date(2026, 12, 31, 23, 59, 59, 0, time.UTC)
+	check := mcpSpendPause(client, func() time.Time { return now })
+	ask := func(org string) *mcp.Denial {
+		return check(&mcp.CallContext{Principal: mcp.Principal{OrgID: org}})
+	}
+	if d := ask("org-limit"); d == nil || d.HTTPStatus != http.StatusPaymentRequired || d.Message != quotaplugin.TotalSpendPausedMessage {
+		t.Errorf("in December the spend limit answers %+v", d)
+	}
+
+	now = now.Add(time.Second)
+	for _, org := range []string{"org-limit", "org-credits"} {
+		if d := ask(org); d != nil {
+			t.Errorf("in January %s is still refused: %+v", org, d)
+		}
+	}
+	for _, org := range []string{"org-unpaid", "org-both"} {
+		if d := ask(org); d == nil || d.HTTPStatus != http.StatusPaymentRequired || d.Message != quotaplugin.PaymentPausedMessage {
+			t.Errorf("in January %s answers %+v, want the unpaid invoice's refusal", org, d)
+		}
 	}
 }

@@ -324,6 +324,13 @@ class DatasetResultReviewsView(AssignmentScopeView):
                 deleted=False,
             ).exists():
                 raise ValidationError("A queue with this name already exists.")
+            from model_hub.views.annotation_queues import (
+                _check_annotation_queue_create_limit,
+            )
+
+            _check_annotation_queue_create_limit(
+                self.dataset.organization, self.workspace
+            )
             queue = AnnotationQueue.objects.create(
                 name=data["name"],
                 instructions=data["instructions"],
