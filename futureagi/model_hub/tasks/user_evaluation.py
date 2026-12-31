@@ -18,7 +18,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from model_hub.services.localization_errors import LocalizationFailure
-from tfc.utils.evaluation_denials import record_usage_limit_denial
+from tfc.utils.evaluation_denials import UsageRefused, record_usage_limit_denial
 from tfc.utils.media_tools import MediaToolUnavailable
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
@@ -476,7 +476,7 @@ def process_single_evaluation(user_eval_metric):
                 upgrade_cta = None
 
             _mark_cells_usage_limit_error(user_eval_metric, _ErrInfo())
-            raise ValueError(_err_msg)
+            raise UsageRefused(_err_msg, code="ENTITLEMENT_DENIED")
 
     try:
         from ee.usage.services.metering import check_usage
@@ -501,7 +501,7 @@ def process_single_evaluation(user_eval_metric):
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+            raise UsageRefused.from_check(usage_check)
 
     # Stamp which eval version will run — pinned version wins, else the
     # template default (EvalTemplateVersion.objects.resolve_for_metric).
@@ -694,7 +694,7 @@ def process_experiment_evaluation(user_eval_metric):
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+            raise UsageRefused.from_check(usage_check)
 
     runner = ExperimentRunner(experiment_id=user_eval_metric.source_id)
     runner.load_experiment()
@@ -1848,7 +1848,7 @@ def process_single_error_localization(task_id):
             if not usage_check.allowed:
                 if task:
                     task.mark_as_failed(usage_check.reason or "Usage limit exceeded")
-                raise ValueError(usage_check.reason or "Usage limit exceeded")
+                raise UsageRefused.from_check(usage_check)
 
         # Log and deduct cost for error localization
         if log_and_deduct_cost_for_api_request is not None:

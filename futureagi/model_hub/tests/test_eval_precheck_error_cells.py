@@ -131,8 +131,15 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
         ):
             tracker.is_running.return_value = False
             tracker.instance_id = "test"
-            with pytest.raises(ValueError, match="Agent evaluations are not available"):
+            with pytest.raises(
+                ValueError, match="Agent evaluations are not available"
+            ) as exc_info:
                 process_single_evaluation(uem)
+
+        from tfc.utils.evaluation_denials import UsageRefused
+
+        assert isinstance(exc_info.value, UsageRefused)
+        assert exc_info.value.code == "ENTITLEMENT_DENIED"
 
         uem.refresh_from_db()
         assert uem.status == StatusType.FAILED.value
@@ -180,8 +187,13 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
         ):
             tracker.is_running.return_value = False
             tracker.instance_id = "test"
-            with pytest.raises(ValueError, match="Usage is paused"):
+            with pytest.raises(ValueError, match="Usage is paused") as exc_info:
                 getattr(user_evaluation, task)(uem)
+
+        from tfc.utils.evaluation_denials import UsageRefused
+
+        assert isinstance(exc_info.value, UsageRefused)
+        assert exc_info.value.code == "BUDGET_PAUSED"
 
         uem.refresh_from_db()
         assert uem.status == StatusType.FAILED.value
@@ -224,3 +236,67 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
         for cell in Cell.objects.filter(column_id=eval_col.id, deleted=False):
             assert cell.status == CellStatus.PASS.value
             assert cell.value == "real result"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_process_evaluation_single_task_refusal_is_non_retryable(
+    organization, workspace
+):
+    import asyncio
+    from types import SimpleNamespace
+
+    from temporalio.exceptions import ApplicationError
+    from temporalio.testing import ActivityEnvironment
+
+    from model_hub.models.choices import StatusType
+    from model_hub.tasks.user_evaluation import process_evaluation_single_task
+    from tfc.temporal.drop_in.decorator import _create_real_activity
+
+    helper = TestMarkCellsUsageLimitErrorCreatesMissingCells()
+    uem, _eval_col, _reason_col, _Cell, _CellStatus = helper._seed(
+        organization, workspace
+    )
+    uem.template.eval_type = "llm"
+    uem.template.save(update_fields=["eval_type"])
+    uem.status = StatusType.NOT_STARTED.value
+    uem.save(update_fields=["status"])
+
+    paused = SimpleNamespace(
+        allowed=False,
+        error_code="BUDGET_PAUSED",
+        reason="Usage is paused",
+        dimension="ai_credits",
+        current_usage=0,
+        limit=0,
+        upgrade_cta=None,
+    )
+    wrapper = _create_real_activity(
+        "process_evaluation_single_task", process_evaluation_single_task.run_sync
+    )
+    env = ActivityEnvironment()
+
+    with (
+        patch("model_hub.tasks.user_evaluation.evaluation_tracker") as tracker,
+        patch("model_hub.tasks.user_evaluation.track_mixpanel_event"),
+        patch(
+            "model_hub.tasks.user_evaluation.get_mixpanel_properties",
+            return_value={},
+        ),
+        patch("ee.usage.services.metering.check_usage", return_value=paused),
+    ):
+        tracker.is_running.return_value = False
+        tracker.instance_id = "test"
+        with pytest.raises(ApplicationError) as exc_info:
+            asyncio.run(
+                env.run(
+                    wrapper,
+                    {
+                        "args": [{"type": "single", "eval_id": str(uem.id)}],
+                        "kwargs": {},
+                    },
+                )
+            )
+
+    assert exc_info.value.non_retryable is True
+    uem.refresh_from_db()
+    assert uem.status == StatusType.FAILED.value
