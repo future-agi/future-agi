@@ -1,4 +1,4 @@
-"""While one run_sql call waits for its rows, other tool calls are answered.
+"""While run_sql and dashboard calls wait for their values, other calls are answered.
 
 The query job stays queued until the test finishes it, so the order of the answers
 does not depend on the speed of the machine. ``ANSWER_SECONDS`` only ends a run in
@@ -19,16 +19,18 @@ import pytest
 from asgiref.sync import SyncToAsync, sync_to_async
 from channels.db import database_sync_to_async
 from django.utils import timezone
+from rest_framework.response import Response
 
 from accounts.models.user import OrgApiKey
 from ai_tools.base import ToolContext
 from ai_tools.registry import registry as in_app_tools
-from ee.falcon_ai.agent import AgentLoop
+from ee.falcon_ai.agent import _FALCON_DB_TOOL_MAX_WORKERS, AgentLoop
 from mcp_server import mcp_app
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.sql_query import SQLExecution
-from tracer.views import sql_query
+from tracer.utils.agent_wait import MAX_WAITING_CALLS, place_to_wait
+from tracer.views import dashboard, sql_query
 
 pytestmark = [pytest.mark.e2e, pytest.mark.django_db(transaction=True)]
 
@@ -225,3 +227,76 @@ async def test_second_run_sql_of_one_user_is_refused_without_waiting(
         assert second.is_error and "already have a query running" in second.content
         assert await _still_waiting(first)
     assert not first.result().is_error
+
+
+@pytest.fixture
+def running_charts(monkeypatch):
+    """Dashboard queries stay pending until ``finished`` is set."""
+    finished = threading.Event()
+
+    def read(*_args, **_kwargs):
+        if finished.is_set():
+            return Response(
+                {"result": {"metrics": [{"name": "cost"}], "query_status": "complete"}}
+            )
+        return Response({"result": {"metrics": [], "query_status": "pending"}})
+
+    monkeypatch.setattr(
+        dashboard.DashboardWidgetViewSet, "_execute_ch_query_config_inner", read
+    )
+    monkeypatch.setattr(dashboard, "MCP_PENDING_WAIT_SECONDS", 20 * ANSWER_SECONDS)
+    yield finished
+    finished.set()
+
+
+async def test_in_app_calls_beyond_the_waiting_places_are_answered_at_once(
+    user, workspace, project, job_wait, running_charts
+):
+    agent = _agent(user, workspace)
+    chart = {
+        "time_range": {"preset": "7D"},
+        "metrics": [{"name": "cost", "type": "system_metric"}],
+    }
+    # As many calls as the agent has threads: without a limit they hold them all.
+    calls = [
+        asyncio.create_task(
+            agent._execute_tool(in_app_tools.get("query_dashboard_metrics"), chart)
+        )
+        for _ in range(_FALCON_DB_TOOL_MAX_WORKERS)
+    ]
+    try:
+        async with asyncio.timeout(ANSWER_SECONDS):
+            while sum(call.done() for call in calls) < len(calls) - MAX_WAITING_CALLS:
+                await asyncio.sleep(0.01)
+            job = await agent._execute_tool(
+                in_app_tools.get("run_sql"), _query(project)
+            )
+            projects = await agent._execute_tool(in_app_tools.get("list_projects"), {})
+        answered = [call.result() for call in calls if call.done()]
+        assert len(answered) == len(calls) - MAX_WAITING_CALLS
+        for answer in answered:
+            assert not answer.is_error
+            assert "Repeat the same query_dashboard_metrics call" in answer.content
+
+        # The two kinds of calls share the places: this one never waited.
+        assert not job_wait.is_set()
+        assert not job.is_error and job.data["state"] == "queued"
+        assert "call get_sql_result with id" in job.data["error"]
+        assert job.data["id"] in job.data["error"]
+        assert not projects.is_error and str(project.id) in projects.content
+    finally:
+        running_charts.set()
+        await asyncio.wait(calls, timeout=ANSWER_SECONDS)
+    waited = [call.result() for call in calls if call.result() not in answered]
+    assert len(waited) == MAX_WAITING_CALLS
+    assert all('"complete"' in json.dumps(call.data) for call in waited)
+    # Every place is free again.
+    with place_to_wait() as may_wait:
+        assert may_wait
+
+
+def test_a_wait_that_fails_gives_its_place_back():
+    for _ in range(MAX_WAITING_CALLS + 1):
+        with pytest.raises(RuntimeError), place_to_wait() as may_wait:
+            assert may_wait
+            raise RuntimeError
