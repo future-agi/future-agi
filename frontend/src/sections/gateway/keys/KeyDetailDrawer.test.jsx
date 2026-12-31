@@ -75,8 +75,12 @@ vi.mock("../analytics/hooks/useAnalyticsUsage", () => ({
   },
 }));
 
+const chart = vi.hoisted(() => ({ props: null }));
 vi.mock("react-apexcharts", () => ({
-  default: () => <div data-testid="usage-chart" />,
+  default: (props) => {
+    chart.props = props;
+    return <div data-testid="usage-chart" />;
+  },
 }));
 
 const renderDrawer = () =>
@@ -479,5 +483,19 @@ describe("KeyDetailDrawer allowed IP addresses", () => {
   it("does not claim any address when the reply left the limit out", () => {
     expect(show({ allowedIps: null })).toBeUndefined();
     expect(screen.queryByText("Any address")).toBeNull();
+  });
+});
+
+describe("KeyDetailDrawer request history", () => {
+  it("draws a key's only bucket as a dot", () => {
+    keyState.data = { id: "key-uuid", gatewayKeyId: "gk-1", status: "active" };
+    analyticsState.overview = { total_requests: { value: 3 } };
+    analyticsState.usage = {
+      series: [{ bucket: "2026-12-30T08:00:00Z", request_count: 3 }],
+    };
+    renderDrawer();
+    expect(chart.props.options.markers.discrete).toEqual([
+      expect.objectContaining({ seriesIndex: 0, dataPointIndex: 0 }),
+    ]);
   });
 });

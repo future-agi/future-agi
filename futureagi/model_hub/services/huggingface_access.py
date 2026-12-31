@@ -10,6 +10,7 @@ ever read with the identity of the organization that asked for it.
 from huggingface_hub.errors import GatedRepoError
 
 from model_hub.models.api_key import ApiKey
+from model_hub.services.gateway_provider_keys import lookup_gateway_vendor_key
 
 # The Hub answers a gated, private or misspelled dataset the same way to a call
 # without a token, so the message covers both.
@@ -32,13 +33,16 @@ class HubAccessTokenNeeded(Exception):
 
 
 def organization_hub_token(organization_id):
-    """The organization's saved Hugging Face key, or None when it has none."""
+    """The organization's saved Hugging Face key, else the one connected in AI
+    Gateway > Providers, or None when it has neither."""
     if not organization_id:
         return None
     key = ApiKey.objects.filter(
         organization_id=organization_id, provider="huggingface"
     ).first()
-    if key is None or not key.key:
+    if key is None:
+        return lookup_gateway_vendor_key(organization_id, "huggingface")
+    if not key.key:
         return None
     return key.actual_key or None
 

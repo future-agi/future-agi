@@ -77,6 +77,18 @@ describe("KeyLiveLimitsSection", () => {
     },
   );
 
+  it("does not blame the gateway for a key that it does not have yet", async () => {
+    api.get.mockRejectedValue({
+      statusCode: 404,
+      code: "gateway_key_id_missing",
+    });
+    renderSection();
+    expect(
+      await screen.findByText(/not registered with the gateway yet/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/does not report live counters/)).toBeNull();
+  });
+
   it("says so when the read failed", async () => {
     api.get.mockRejectedValue({ statusCode: 503 });
     renderSection();

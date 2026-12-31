@@ -73,14 +73,14 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-const renderDrawer = () =>
+const renderDrawer = (props = {}) =>
   render(
     <ThemeProvider theme={createTheme({ palette: palette("light") })}>
       <MemoryRouter initialEntries={["/datasets/ds-1"]}>
         <Routes>
           <Route
             path="/datasets/:dataset"
-            element={<AddRowDrawer open onClose={vi.fn()} />}
+            element={<AddRowDrawer open onClose={vi.fn()} {...props} />}
           />
         </Routes>
       </MemoryRouter>
@@ -114,5 +114,16 @@ describe("AddRowDrawer blank row write mode", () => {
     );
     expect(h.openRow).toHaveBeenCalledWith(expect.stringMatching(/^new-/));
     expect(screen.queryByTestId("set-empty-row")).not.toBeInTheDocument();
+  });
+
+  it("blocks adding blank rows when readOnly is true", () => {
+    h.classicWrites.mockReturnValue(true);
+    renderDrawer({ readOnly: true });
+
+    fireEvent.click(screen.getByRole("button", { name: /Add a blank row/ }));
+
+    expect(screen.queryByTestId("set-empty-row")).not.toBeInTheDocument();
+    expect(h.addOp).not.toHaveBeenCalled();
+    expect(h.openRow).not.toHaveBeenCalled();
   });
 });

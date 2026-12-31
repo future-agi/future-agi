@@ -11,13 +11,12 @@ import uuid
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from itertools import islice
 from queue import Queue
 from typing import Any
 
-import json_repair
 import numpy as np
 import pandas as pd
 import requests
@@ -35,7 +34,6 @@ from django.db import (
 from django.db.models import (
     Case,
     Count,
-    DateTimeField,
     Exists,
     F,
     FloatField,
@@ -286,6 +284,12 @@ from model_hub.services.dataset_schema import (
 )
 from model_hub.services.dataset_share import SharingRefusal, require_saved_edit
 from model_hub.services.dataset_table_format import stored_column_role
+from model_hub.services.dataset_table_query import (
+    ROW_ORDER_SORT,
+    DatasetFilterError,
+    filter_error_message,
+    sort_key_values,
+)
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
     DatasetTableCursorError,
@@ -312,6 +316,11 @@ from model_hub.services.derived_variable_service import (
 )
 from model_hub.services.eval_template_audit import audit_eval_template_change
 from model_hub.services.eval_template_scope import scoped_eval_template
+from model_hub.services.gateway_provider_keys import (
+    gateway_provider_connected,
+    get_gateway_provider_summaries,
+    lookup_gateway_vendor_key,
+)
 from model_hub.services.huggingface_access import hub_headers, organization_hub_token
 from model_hub.services.knowledge_base_scope import (
     shown_knowledge_base_status,
@@ -425,6 +434,7 @@ from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import (
     limit_to_readable_workspace,
     no_workspace_q,
+    workspace_read_allowed,
 )
 from tfc.utils.drf_hardening import SafeJSONParser as JSONParser
 from tfc.utils.error_codes import get_error_message
@@ -2658,8 +2668,14 @@ class GetDatasetTableView(APIView):
         strict: bool = False,
         dataset=None,
         user_id=None,
+        deadline=None,
     ):
-        # Apply filters if any
+        """Narrow ``rows`` by every filter, or raise ``DatasetFilterError``.
+
+        A filter that cannot be answered must never be skipped: the caller
+        would show, select or delete rows the user filtered out. That holds with
+        or without ``strict``, which callers pass to say they rely on it.
+        """
         for filter_item in filters:
             # The grid's own filters and nested paths raise when they can't be
             # applied, strict or not: skipping one would show every row.
@@ -2670,6 +2686,7 @@ class GetDatasetTableView(APIView):
                 columns_map,
                 dataset=dataset,
                 user_id=user_id,
+                deadline=deadline,
             )
             if narrowed is not None:
                 rows = narrowed
@@ -2679,11 +2696,9 @@ class GetDatasetTableView(APIView):
                 filter_config = filter_item.get("filter_config") or {}
 
                 if not column_id or not filter_config:
-                    if strict:
-                        raise ValueError("Invalid filter item.")
-                    continue
+                    raise ValueError("Invalid filter item.")
 
-                if strict and str(column_id) not in columns_map:
+                if str(column_id) not in columns_map:
                     raise ValueError(f"Unknown filter column: {column_id}")
 
                 filter_type = filter_config.get("filter_type")
@@ -2846,26 +2861,16 @@ class GetDatasetTableView(APIView):
                     valid_dates = []
 
                     if isinstance(filter_value, str):
-                        try:
-                            valid_dates = [
-                                datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
-                            ]
-                        except Exception:
-                            if strict:
-                                raise
-                            pass  # Silently skip invalid format
+                        valid_dates = [
+                            datetime.strptime(filter_value, "%Y-%m-%d %H:%M:%S")
+                        ]
 
                     elif isinstance(filter_value, list):
                         for date_str in filter_value:
                             if date_str:
-                                try:
-                                    valid_dates.append(
-                                        datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
-                                    )
-                                except Exception:
-                                    if strict:
-                                        raise
-                                    continue  # Silently skip invalid format or type
+                                valid_dates.append(
+                                    datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
+                                )
 
                     # No valid datetime to filter on
                     if not valid_dates and filter_op in [
@@ -2876,9 +2881,7 @@ class GetDatasetTableView(APIView):
                         "greater_than_or_equal",
                         "less_than_or_equal",
                     ]:
-                        if strict:
-                            raise ValueError("Invalid datetime filter value.")
-                        return rows  # skip filtering
+                        raise ValueError("Invalid datetime filter value.")
 
                     # Determine filter kwargs
                     if filter_op in ["between", "not_between"]:
@@ -2886,9 +2889,7 @@ class GetDatasetTableView(APIView):
                         end = valid_dates[1] if len(valid_dates) > 1 else None
 
                         if start is None and end is None:
-                            if strict:
-                                raise ValueError("Invalid datetime filter range.")
-                            return rows  # nothing to filter
+                            raise ValueError("Invalid datetime filter range.")
 
                         elif start is None:
                             filter_kwargs = {"value__lte": end}
@@ -2918,12 +2919,12 @@ class GetDatasetTableView(APIView):
                                 cells = cells.filter(~Q(**filter_kwargs), deleted=False)
                             else:
                                 cells = cells.filter(**filter_kwargs, deleted=False)
-                        elif strict:
+                        else:
                             raise ValueError(
                                 f"Invalid datetime filter operation: {filter_op}"
                             )
 
-                elif strict:
+                else:
                     raise ValueError(f"Unsupported filter type: {filter_type}")
 
                 # Filter the rows based on matching cell row IDs
@@ -2932,10 +2933,17 @@ class GetDatasetTableView(APIView):
                 )
                 # return
 
-            except Exception as e:
-                if strict:
-                    raise
-                logger.exception(f"error in filter : {e}")
+            except (
+                ValueError,
+                TypeError,
+                AttributeError,
+                LookupError,
+                OverflowError,
+                ValidationError,
+                serializers.ValidationError,
+            ) as e:
+                logger.warning("dataset_filter_refused", error=str(e))
+                raise DatasetFilterError(filter_error_message(e)) from e
         return rows
 
     def _apply_sorting(
@@ -2950,13 +2958,15 @@ class GetDatasetTableView(APIView):
         """
 
         for sort_item in sort_configs:
-            try:
-                column_id = sort_item.get("column_id")
-                sort_type = sort_item.get("type")
+            column_id = str(sort_item.get("column_id") or "")
+            sort_type = sort_item.get("type")
+            if not column_id or not sort_type:
+                continue
 
-                if not column_id or not sort_type:
-                    continue
-
+            sort_value: F | Subquery
+            if column_id == ROW_ORDER_SORT:
+                sort_value = F("order")
+            else:
                 column = columns_map.get(column_id)
                 if column is None:
                     continue
@@ -2965,55 +2975,18 @@ class GetDatasetTableView(APIView):
                     row_id=OuterRef("pk"),
                     deleted=False,
                 ).order_by("id")
-                column_type = column.data_type
+                value_subquery = sort_key_values(cells, column.data_type)[:1]
+                sort_value = Subquery(value_subquery)
 
-                if (
-                    column_type == DataTypeChoices.TEXT.value
-                    or column_type == DataTypeChoices.BOOLEAN.value
-                ):
-                    value_subquery = cells.values("value")[:1]
-
-                elif (
-                    column_type == DataTypeChoices.INTEGER.value
-                    or column_type == DataTypeChoices.FLOAT.value
-                ):
-                    cells = cells.filter(
-                        value__regex=r"^-?\d*\.?\d+$",
-                    ).annotate(numeric_value=Cast("value", FloatField()))
-                    value_subquery = cells.values("numeric_value")[:1]
-
-                elif column_type == DataTypeChoices.DATETIME.value:
-                    cells = cells.annotate(
-                        datetime_value=Cast("value", DateTimeField()),
-                    )
-                    value_subquery = cells.values("datetime_value")[:1]
-
-                elif column_type == DataTypeChoices.AUDIO.value:
-                    cells = cells.annotate(
-                        numeric_value=Cast(
-                            "column_metadata__audio_duration_seconds",
-                            output_field=FloatField(),
-                        ),
-                    )
-                    value_subquery = cells.values("numeric_value")[:1]
-
-                else:
-                    continue
-
-                cell_id_subquery = cells.values("id")[:1]
-                rows = rows.annotate(
-                    _dataset_sort_cell_id=Subquery(cell_id_subquery),
-                    _dataset_sort_value=Subquery(value_subquery),
-                ).filter(_dataset_sort_cell_id__isnull=False, deleted=False)
-                value_order = F("_dataset_sort_value")
-                if sort_type == "descending":
-                    value_order = value_order.desc(nulls_last=True)
-                else:
-                    value_order = value_order.asc(nulls_last=True)
-                rows = rows.order_by(value_order, "id")
-
-            except Exception as e:
-                logger.error(f"error in sort : {e}")
+            # Sorting only orders. A row whose cell is missing, blank or not a
+            # number stays in the table, last in both directions.
+            rows = rows.annotate(_dataset_sort_value=sort_value)
+            value_order = F("_dataset_sort_value")
+            if sort_type == "descending":
+                value_order = value_order.desc(nulls_last=True)
+            else:
+                value_order = value_order.asc(nulls_last=True)
+            rows = rows.order_by(value_order, "id")
         return rows
 
     def _apply_search(self, cells, rows, search, dataset_id, error_messages):
@@ -3106,6 +3079,7 @@ class GetDatasetTableView(APIView):
         *,
         strict: bool = False,
         user_id=None,
+        deadline=None,
     ):
         """The rows the table shows under these filters and this search.
 
@@ -3124,6 +3098,7 @@ class GetDatasetTableView(APIView):
                 strict=strict,
                 dataset=dataset,
                 user_id=user_id,
+                deadline=deadline,
             )
         if not search:
             return rows, {}
@@ -4405,7 +4380,7 @@ class GetRowDataView(APIView):
                         *sort_configs,
                     ]
                     if item.get("column_id")
-                }
+                } - {ROW_ORDER_SORT}
                 unknown_column_ids = sorted(
                     requested_column_ids - set(columns_map.keys())
                 )
@@ -4434,6 +4409,7 @@ class GetRowDataView(APIView):
                         columns_map,
                         strict=True,
                         user_id=request.user.id,
+                        deadline=deadline,
                     )
                 except GRID_FILTER_ERRORS as exc:
                     return grid_filter_refusal(exc)
@@ -5569,6 +5545,7 @@ class GetCellDataView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
 
+    @read_only_post
     @validated_request(
         request_serializer=DatasetCellDataRequestSerializer,
         responses={200: DatasetCellDataResponseSerializer, **MODEL_HUB_ERROR_RESPONSES},
@@ -6954,16 +6931,15 @@ class EditDatasetBehaviorView(APIView):
             except (DatasetMetadataError, DatasetAgentsError) as error:
                 return self._gm.bad_request(str(error))
 
-            # Get all valid column IDs for this dataset once (for both column_order and column_config validation)
-            valid_column_ids = set(
-                Column.objects.filter(dataset=dataset, deleted=False).values_list(
-                    "id", flat=True
-                )
-            )
-            valid_column_ids_str = {
-                str(column_id) if not isinstance(column_id, str) else column_id
-                for column_id in valid_column_ids
+            # Get all valid column IDs and sources for this dataset once
+            # (for both column_order and column_config validation).
+            valid_column_sources = {
+                str(column_id): source
+                for column_id, source in Column.objects.filter(
+                    dataset=dataset, deleted=False
+                ).values_list("id", "source")
             }
+            valid_column_ids_str = set(valid_column_sources)
 
             # Validate column_order if provided
             if column_order and len(column_order) > 0:
@@ -6982,7 +6958,11 @@ class EditDatasetBehaviorView(APIView):
             # Validate and update column_config if provided
             if column_config:
                 # Get existing config or initialize empty dict
-                existing_config = dataset.column_config or {}
+                existing_config = (
+                    dict(dataset.column_config)
+                    if isinstance(dataset.column_config, dict)
+                    else {}
+                )
 
                 # Validate all column IDs in column_config at once
                 column_config_ids = set(column_config.keys())
@@ -7022,13 +7002,16 @@ class EditDatasetBehaviorView(APIView):
                     )
 
                 for column_id, config in column_config.items():
+                    if not isinstance(config, dict):
+                        return self._gm.bad_request(
+                            f"Invalid column configuration for column: {column_id}"
+                        )
+
                     # Update or create column configuration
-                    column_settings = existing_config.get(column_id) or {}
-                    if "role" in config:
-                        # The whole key goes when the role is cleared.
-                        column_settings.pop("role", None)
-                        if config["role"] not in (None, "none"):
-                            column_settings["role"] = config["role"]
+                    raw_settings = existing_config.get(column_id)
+                    column_settings = (
+                        dict(raw_settings) if isinstance(raw_settings, dict) else {}
+                    )
 
                     # Update visibility and frozen status if provided
                     column_settings["is_visible"] = config.get(
@@ -7037,6 +7020,27 @@ class EditDatasetBehaviorView(APIView):
                     column_settings["is_frozen"] = config.get(
                         "is_frozen", column_settings.get("is_frozen", None)
                     )
+
+                    if "role" in config:
+                        role_value = config["role"]
+                        if role_value is None or role_value in ("", "none"):
+                            column_settings.pop("role", None)
+                        elif (
+                            isinstance(role_value, str)
+                            and role_value in DATASET_COLUMN_ROLES
+                        ):
+                            if (
+                                valid_column_sources.get(column_id)
+                                != SourceChoices.OTHERS.value
+                            ):
+                                return self._gm.bad_request(
+                                    "Role can only be set on user columns."
+                                )
+                            column_settings["role"] = role_value
+                        else:
+                            return self._gm.bad_request(
+                                f"Invalid column role: {role_value}"
+                            )
 
                     existing_config[column_id] = column_settings
 
@@ -7285,20 +7289,13 @@ class UpdateCellValueView(APIView):
                 cell.value_infos = json.dumps({})
                 cell.status = CellStatus.PASS.value
             elif column_data_type == DataTypeChoices.DATETIME.value:
-                found_format = False
-                for date_format in DateTimeFormatChoices.OPTIONS.value:
-                    try:
-                        dt = datetime.strptime(new_value, date_format)
-                        # Convert to standard format
-                        cell.value = dt.strftime("%Y-%m-%d %H:%M:%S")
-                        cell.value_infos = json.dumps({})
-                        cell.status = CellStatus.PASS.value
-                        cell.save()
-                        found_format = True
-                        break
-                    except ValueError:
-                        continue
-                if not found_format:
+                dt = _parse_datetime_value(new_value, allow_unix_timestamp=False)
+                if dt is not None:
+                    cell.value = dt.strftime("%Y-%m-%d %H:%M:%S")
+                    cell.value_infos = json.dumps({})
+                    cell.status = CellStatus.PASS.value
+                    cell.save()
+                else:
                     return self._gm.bad_request(
                         f"Invalid datetime value. \
                     The value must be in one of the following formats: \
@@ -7600,6 +7597,62 @@ class UpdateRowView(APIView):
             )
 
 
+_ISO_DATETIME_RE = re.compile(
+    r"^\d{4}-\d{2}-\d{2}"
+    r"(?:[Tt ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?"
+    r"(?:[Zz]|[+-]\d{2}:?\d{2})?$"
+)
+
+
+def _parse_datetime_value(raw_value, *, allow_unix_timestamp: bool = True):
+    """Parse a datetime cell string via configured formats, ISO-8601, or Unix time."""
+    if raw_value is None:
+        return None
+    cell_value = str(raw_value).strip()
+    if not cell_value:
+        return None
+
+    # Parse 10-digit (seconds) and 13-digit (milliseconds) Unix timestamps
+    # before DateTimeFormatChoices.OPTIONS so strptime("%Y%m%d%H%M%S") cannot
+    # misinterpret them via 1-digit fields (e.g. 1722101263 -> 1722-10-01 02:06:03).
+    # All-digit date formats are 8 (YYYYMMDD) or 14 (YYYYMMDDHHMMSS) digits.
+    if (
+        allow_unix_timestamp
+        and cell_value.isascii()
+        and cell_value.isdigit()
+        and len(cell_value) in (10, 13)
+    ):
+        try:
+            timestamp = float(cell_value)
+            if len(cell_value) == 13:  # Milliseconds
+                timestamp /= 1000
+            return datetime.fromtimestamp(timestamp, tz=UTC).replace(tzinfo=None)
+        except (ValueError, OverflowError, OSError):
+            return None
+
+    for date_format in DateTimeFormatChoices.OPTIONS.value:
+        try:
+            return datetime.strptime(cell_value, date_format)
+        except ValueError:
+            continue
+
+    if _ISO_DATETIME_RE.match(cell_value):
+        iso_candidate = (
+            f"{cell_value[:-1]}+00:00"
+            if cell_value.endswith(("Z", "z"))
+            else cell_value
+        )
+        try:
+            dt = datetime.fromisoformat(iso_candidate)
+            if dt.tzinfo is not None:
+                dt = dt.astimezone(UTC).replace(tzinfo=None)
+            return dt
+        except (ValueError, OverflowError):
+            pass
+
+    return None
+
+
 @row_activity_requests
 class UpdateColumnTypeView(APIView):
     _gm = GeneralMethods()
@@ -7619,8 +7672,10 @@ class UpdateColumnTypeView(APIView):
             force_update = request.validated_data.get("force_update", False)
 
             # Get dataset and column
-            dataset = get_object_or_404(Dataset, id=dataset_id)
-            column = get_object_or_404(Column, id=column_id, dataset=dataset)
+            dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
+            column = get_object_or_404(
+                Column, id=column_id, dataset=dataset, deleted=False
+            )
 
             # Validate data type
             if column.source_id:
@@ -7671,6 +7726,8 @@ class UpdateColumnTypeView(APIView):
                 }
             )
 
+        except Http404:
+            raise
         except Exception as e:
             logger.exception(f"Error in updating column type: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -7769,19 +7826,12 @@ class UpdateColumnTypeView(APIView):
                     if not cell.value:
                         continue
 
-                    found_format = False
-                    for date_format in DateTimeFormatChoices.OPTIONS.value:
-                        try:
-                            dt = datetime.strptime(cell.value, date_format)
-                            valid_conversion_samples[cell.value] = dt.strftime(
-                                "%Y-%m-%d %H:%M:%S"
-                            )
-                            found_format = True
-                            break
-                        except ValueError:
-                            continue
-
-                    if not found_format:
+                    dt = _parse_datetime_value(cell.value, allow_unix_timestamp=True)
+                    if dt is not None:
+                        valid_conversion_samples[cell.value] = dt.strftime(
+                            "%Y-%m-%d %H:%M:%S"
+                        )
+                    else:
                         invalid_count += 1
                         invalid_values.append(cell.value)
 
@@ -7798,9 +7848,13 @@ class UpdateColumnTypeView(APIView):
                     try:
                         if cell.value and cell.value.strip().startswith("["):
                             json_value = json.loads(cell.value)
-                            valid_conversion_samples[cell.value] = json.dumps(
-                                json_value
-                            )
+                            if isinstance(json_value, list):
+                                valid_conversion_samples[cell.value] = json.dumps(
+                                    json_value
+                                )
+                            else:
+                                invalid_count += 1
+                                invalid_values.append(cell.value)
                         else:
                             invalid_count += 1
                             invalid_values.append(cell.value)
@@ -7819,11 +7873,16 @@ class UpdateColumnTypeView(APIView):
 
                 for cell in cells[:100]:  # Check first 100 cells for preview
                     try:
-                        if cell.value and cell.value.strip().startswith("{"):
-                            json_value = json.loads(cell.value)
-                            valid_conversion_samples[cell.value] = json.dumps(
-                                json_value
-                            )
+                        stripped = cell.value.strip() if cell.value else ""
+                        if stripped.startswith(("{", "[")):
+                            json_value = json.loads(stripped)
+                            if isinstance(json_value, (dict, list)):
+                                valid_conversion_samples[cell.value] = json.dumps(
+                                    json_value
+                                )
+                            else:
+                                invalid_count += 1
+                                invalid_values.append(cell.value)
                         else:
                             invalid_count += 1
                             invalid_values.append(cell.value)
@@ -8163,29 +8222,21 @@ class DatatypeConverter:
         return cell.value, {}
 
     def _convert_cell_to_boolean(self, cell):
-        """Convert to boolean"""
-        # Empty cells will be false by default
-        if self._is_default_empty_value(cell.value, self.new_data_type):
+        """Convert to boolean — accept only explicit boolean representations."""
+        if cell.value is None or str(cell.value).strip() == "":
+            raise ValueError("Empty value cannot be converted to boolean")
+
+        true_pattern = r"^(true|1|yes|passed)$"
+        false_pattern = r"^(false|0|no|failed)$"
+
+        value_str = str(cell.value).strip()
+
+        if re.match(true_pattern, value_str, re.IGNORECASE):
+            return BooleanChoices.TRUE.value, {}
+        if re.match(false_pattern, value_str, re.IGNORECASE):
             return BooleanChoices.FALSE.value, {}
 
-        try:
-            true_pattern = r"^(true|1|yes|passed)$"
-            false_pattern = r"^(false|0|no|failed)$"
-
-            value_str = str(cell.value).strip()
-
-            if re.match(true_pattern, value_str, re.IGNORECASE):
-                return BooleanChoices.TRUE.value, {}
-            elif re.match(false_pattern, value_str, re.IGNORECASE):
-                return BooleanChoices.FALSE.value, {}
-            else:
-                # Default to false for non-matching values
-                return BooleanChoices.FALSE.value, {"note": "Defaulted to false"}
-        except Exception:
-            # If regex fails, default to false
-            return BooleanChoices.FALSE.value, {
-                "note": "Defaulted to false due to conversion error"
-            }
+        raise ValueError(f"Cannot convert '{cell.value}' to boolean")
 
     def _convert_cell_to_integer(self, cell):
         """Convert to integer"""
@@ -8219,37 +8270,16 @@ class DatatypeConverter:
         if self._is_default_empty_value(cell.value, self.new_data_type):
             raise ValueError("Empty value cannot be converted to datetime")
 
-        cell_value = str(cell.value).strip()
-
-        # Try standard datetime formats
-        for date_format in DateTimeFormatChoices.OPTIONS.value:
-            try:
-                dt = datetime.strptime(cell_value, date_format)
-                return dt.strftime("%Y-%m-%d %H:%M:%S"), {}
-            except ValueError:
-                continue
-
-        # Try Unix timestamps
-        if cell_value.isdigit():
-            try:
-                timestamp = float(cell_value)
-                if len(cell_value) == 10:  # Seconds
-                    dt = datetime.fromtimestamp(timestamp)
-                elif len(cell_value) == 13:  # Milliseconds
-                    dt = datetime.fromtimestamp(timestamp / 1000)
-                else:
-                    raise ValueError("Invalid timestamp length")
-                return dt.strftime("%Y-%m-%d %H:%M:%S"), {}
-            except (ValueError, OverflowError, OSError):
-                pass
+        dt = _parse_datetime_value(cell.value, allow_unix_timestamp=True)
+        if dt is not None:
+            return dt.strftime("%Y-%m-%d %H:%M:%S"), {}
 
         raise ValueError(f"Cannot parse datetime from '{cell.value}'")
 
     def _convert_cell_to_array(self, cell):
         """Convert to array (JSON array)"""
-        # if empty cell or default empty value (like "{}"), return default empty array
-        if self._is_default_empty_value(cell.value):
-            return "[]", {}
+        if cell.value is None or str(cell.value).strip() == "":
+            raise ValueError("Empty value cannot be converted to array")
 
         try:
             cell_value = str(cell.value).strip()
@@ -8271,36 +8301,28 @@ class DatatypeConverter:
             raise ValueError(f"Failed to convert to array: {str(e)}") from e
 
     def _convert_cell_to_json(self, cell):
-        """Convert to JSON (JSON object)"""
-        # if empty cell or default empty value (like "[]"), return default empty object
-        if self._is_default_empty_value(cell.value):
-            return "{}", {}
+        """Convert to JSON (JSON object or array)"""
+        if cell.value is None or str(cell.value).strip() == "":
+            raise ValueError("Empty value cannot be converted to JSON")
 
         try:
             cell_value = str(cell.value).strip()
 
-            # Try direct JSON parsing
+            # Try direct JSON parsing without silently repairing malformed input
             try:
                 json_value = json.loads(cell_value)
-
-                # array is still fine to view as json.
-                # if isinstance(json_value, list):
-                #     raise ValueError("Value is an array, not a JSON object")
-                return json.dumps(json_value), {}
-            except json.JSONDecodeError:
-                try:
-                    json_value = json_repair.loads(cell_value)
+                if isinstance(json_value, (dict, list)):
                     return json.dumps(json_value), {}
-                except json.JSONDecodeError:
-                    # Try ast.literal_eval for Python dicts
-                    try:
-                        parsed = ast.literal_eval(cell_value)
-                        if isinstance(parsed, dict):
-                            return json.dumps(parsed), {}
-                    except (ValueError, SyntaxError):
-                        pass
+            except json.JSONDecodeError:
+                # Try ast.literal_eval for Python dicts
+                try:
+                    parsed = ast.literal_eval(cell_value)
+                    if isinstance(parsed, dict):
+                        return json.dumps(parsed), {}
+                except (ValueError, SyntaxError):
+                    pass
 
-            raise ValueError(f"Cannot parse as valid JSON: '{cell.value[:100]}...'")
+            raise ValueError(f"Cannot parse as valid JSON: '{cell_value[:100]}'")
 
         except ValueError:
             # Re-raise ValueError as-is (our custom error messages)
@@ -9280,6 +9302,7 @@ class GetEvalConfigView(APIView):
                         request,
                         organization=organization,
                     ).exists()
+                    or "openai" in _request_gateway_providers(request, organization)
                     if organization is not None and request is not None
                     else False
                 ),
@@ -9445,11 +9468,12 @@ class GetEvalStructureView(APIView):
             "error_localizer": template.error_localizer_enabled,
             "choices": template.choices,
             "api_key_available": (
-                True
-                if ApiKey.objects.filter(
+                ApiKey.objects.filter(
                     organization=organization, provider="openai"
                 ).exists()
-                else False
+                or gateway_provider_connected(
+                    getattr(organization, "id", None), "openai"
+                )
             ),
         }
 
@@ -10215,6 +10239,24 @@ class EditAndRunUserEvalView(APIView):
                         eval_metric, effective_config=new_config
                     )
 
+                # The binding's config repeats a composite's child weights (the
+                # edit form can read them there), so both are saved together.
+                from model_hub.services.composite_weights import (
+                    WEIGHTS_UNSET,
+                    edited_weight_overrides,
+                    store_weight_overrides,
+                )
+
+                try:
+                    weights = edited_weight_overrides(
+                        {**request_data, "template_id": eval_metric.template_id},
+                        eval_metric.template,
+                        eval_metric,
+                    )
+                except ValueError as e:
+                    transaction.set_rollback(True)
+                    return self._gm.bad_request(str(e))
+
                 # An explicitly selected version becomes the binding's version
                 # before maybe_pin_new_version compares the request with it:
                 #   - the version alone, or with settings of its own → that exact
@@ -10269,8 +10311,9 @@ class EditAndRunUserEvalView(APIView):
                         request_data["config"]["run_config"]["error_localizer_enabled"]
                     )
                 eval_metric.model = request_data.get("model") or eval_metric.model
-                # Persist composite weight overrides when provided
-                if request_data.get("composite_weight_overrides") is not None:
+                if weights is not WEIGHTS_UNSET:
+                    store_weight_overrides(eval_metric, weights)
+                elif request_data.get("composite_weight_overrides") is not None:
                     eval_metric.composite_weight_overrides = request_data[
                         "composite_weight_overrides"
                     ]
@@ -11452,6 +11495,23 @@ class PreviewRunEvalView(APIView):
             )
 
 
+def _request_gateway_providers(request, organization) -> set[str]:
+    """Providers with an AI Gateway key that a run in the request's scope finds.
+    Names only, and none for a caller who may not read this scope's keys."""
+    if organization is None or not workspace_read_allowed(request, organization):
+        return set()
+    workspace = getattr(request, "workspace", None)
+    return set(
+        get_gateway_provider_summaries(organization.id, getattr(workspace, "id", None))
+    )
+
+
+def _provider_key_source(has_key: bool, gateway_connected: bool) -> str:
+    if has_key:
+        return "both" if gateway_connected else "settings"
+    return "gateway" if gateway_connected else "none"
+
+
 class GetProviderStatusView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -11492,6 +11552,11 @@ class GetProviderStatusView(APIView):
                 )
             }
 
+            # Keys connected in AI Gateway > Providers, which runs fall back to.
+            # Reported beside has_key and id, which stay the Settings key's own:
+            # the card's edit and delete act on that key only.
+            gateway_providers = _request_gateway_providers(request, organization)
+
             # Format response with provider status
             provider_status = []
             for provider_id, display_name in providers:
@@ -11501,11 +11566,13 @@ class GetProviderStatusView(APIView):
                 ):
                     continue
                 key_info = existing_keys_dict.get(provider_id, {})
+                has_key = provider_id in existing_keys_dict
+                gateway_connected = provider_id in gateway_providers
                 provider_status.append(
                     {
                         "provider": provider_id,
                         "display_name": display_name,
-                        "has_key": provider_id in existing_keys_dict,
+                        "has_key": has_key,
                         "masked_key": key_info.get("masked_key"),
                         "logo_url": ProviderLogoUrls.get_url_by_provider(provider_id),
                         "type": (
@@ -11518,6 +11585,8 @@ class GetProviderStatusView(APIView):
                         ),
                         "id": key_info.get("id"),
                         "auth_failed_at": key_info.get("auth_failed_at"),
+                        "gateway_connected": gateway_connected,
+                        "key_source": _provider_key_source(has_key, gateway_connected),
                     }
                 )
 
@@ -13323,17 +13392,22 @@ class AddVectorDBColumnView(APIView):
     organization_id = None
 
     def _get_api_key_for_provider(self, organization_id, workspace_id, provider):
-        """Get API key for a provider, filtering by workspace"""
+        """The workspace's saved key for a provider, else its AI Gateway key."""
         api_key_entry = ApiKey.objects.filter(
             organization_id=organization_id,
             workspace_id=workspace_id,
             provider=provider,
         ).first()
-        if not api_key_entry:
+        if api_key_entry:
+            return api_key_entry.actual_key
+        gateway_key = lookup_gateway_vendor_key(
+            organization_id, provider, workspace_id=workspace_id
+        )
+        if not gateway_key:
             raise ValueError(
                 f"API key not configured for {provider}. Please add your API key in settings."
             )
-        return api_key_entry.actual_key
+        return gateway_key
 
     @staticmethod
     def _secret_key(secret_id, dataset):

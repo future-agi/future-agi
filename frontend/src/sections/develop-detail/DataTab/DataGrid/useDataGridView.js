@@ -150,7 +150,9 @@ export const getDataGridSearch = () => useDevelopSearchStore.getState().search;
 
 /** Clear the navigation set, not the user's sorting or column presentation. */
 export function clearDataGridFilters(datasetId) {
-  useDevelopSelectedRowsStore.setState({ selectAll: false, toggledNodes: [] });
+  if (useDevelopSelectedRowsStore.getState().selectAll) {
+    useDevelopSelectedRowsStore.setState({ selectAll: false, toggledNodes: [] });
+  }
   useDevelopFilterStore.getState().resetFilters();
   useDevelopSearchStore.getState().setSearch("");
   useDataGridViewStore.getState().patch(datasetId, {

@@ -21,6 +21,7 @@ from model_hub.services.evaluator_comparison_identity import (
     comparison_trial,
     project_selection,
 )
+from model_hub.services.example_order import EXAMPLE_ORDER
 from model_hub.services.experiment_run_writes import (
     RunWriteError,
     _canonical,
@@ -941,9 +942,15 @@ def _select_population(
         # results_grid.build_rows and in_dataset_order read every field here; one
         # left out costs a query per example.
         .only(
-            "example_id", "input", "expected", "metadata", "external_id", "legacy_row"
+            "example_id",
+            "input",
+            "expected",
+            "metadata",
+            "external_id",
+            "legacy_row",
+            "created_at",
         )
-        .order_by("example_id"),
+        .order_by(*EXAMPLE_ORDER),
         ("input", "expected", "metadata"),
         limit=min(10000, max_items),
     )

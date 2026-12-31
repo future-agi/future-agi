@@ -54,7 +54,7 @@ class ExperimentRunTracesView(APIView):
         operation_id="experiment_run_traces_list",
         operation_description=(
             "List the traces of one experiment run visible in the caller's organization and workspace, joined by run "
-            "id: a page of the run's items that recorded a trace (plan order), each read from the span store in the "
+            "id: a page of the run's items that recorded a trace (dataset row order), each read from the span store in the "
             f"caller's projects and listed only when its root span's fi.experiment.run_id is this run. limit is 1-{MAX_LIMIT} "
             "(default 50). A trace that names another run or none, or that the span store does not hold, is in "
             "not_joined with its reason, never in traces; a run made from traces that already existed (trace-runs) lists "
