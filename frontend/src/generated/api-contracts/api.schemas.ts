@@ -92081,6 +92081,19 @@ export interface TraceApi {
   tags?: TraceApiTags;
 }
 
+export interface TraceListPaginatedResponseApi {
+  count: number;
+  /** @minLength 1 */
+  next?: string;
+  /** @minLength 1 */
+  previous?: string;
+  results: TraceApi[];
+  total_pages?: number;
+  current_page?: number;
+  /** Present and true when the recording-visibility check could not complete and URLs were withheld from unverified rows in fail-closed strict mode. Absent on normal responses. */
+  recordings_withheld?: boolean;
+}
+
 export interface TraceAgentGraphNodeApi {
   /** @minLength 1 */
   id: string;
@@ -112249,13 +112262,6 @@ export type TracerTraceListParams = {
    * Number of results to return per page.
    */
   limit?: number;
-};
-
-export type TracerTraceList200 = {
-  count: number;
-  next?: string;
-  previous?: string;
-  results: TraceApi[];
 };
 
 export type TracerTraceAgentGraphParams = {

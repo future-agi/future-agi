@@ -209149,8 +209149,8 @@ export const tracerTraceListResponseResultsItemExternalIdMax = 255;
 
 export const TracerTraceListResponse = zod.object({
   count: zod.number(),
-  next: zod.url().optional(),
-  previous: zod.url().optional(),
+  next: zod.url().min(1).optional(),
+  previous: zod.url().min(1).optional(),
   results: zod.array(
     zod.object({
       id: zod.guid().optional(),
@@ -209172,6 +209172,14 @@ export const TracerTraceListResponse = zod.object({
       tags: zod.looseObject({}).optional(),
     }),
   ),
+  total_pages: zod.number().optional(),
+  current_page: zod.number().optional(),
+  recordings_withheld: zod
+    .boolean()
+    .optional()
+    .describe(
+      "Present and true when the recording-visibility check could not complete and URLs were withheld from unverified rows in fail-closed strict mode. Absent on normal responses.",
+    ),
 });
 
 export const tracerTraceCreateBodyNameMax = 2000;

@@ -158842,34 +158842,21 @@
                 ],
                 "responses": {
                     "200": {
+                        "description": "Paginated trace list.",
+                        "schema": {
+                            "$ref": "#/definitions/TraceListPaginatedResponse"
+                        },
+                        "headers": {
+                            "X-FI-Recordings-Withheld": {
+                                "description": "Present and set to 'true' when the recording-visibility check could not complete and URLs were withheld from unverified rows in fail-closed strict mode.",
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/Trace"
-                                    }
-                                }
-                            }
+                            "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
                     "default": {
@@ -413710,6 +413697,52 @@
                 "tags": {
                     "title": "Tags",
                     "type": "object"
+                }
+            }
+        },
+        "TraceListPaginatedResponse": {
+            "required": [
+                "count",
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "count": {
+                    "title": "Count",
+                    "type": "integer"
+                },
+                "next": {
+                    "title": "Next",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "previous": {
+                    "title": "Previous",
+                    "type": "string",
+                    "format": "uri",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/Trace"
+                    }
+                },
+                "total_pages": {
+                    "title": "Total pages",
+                    "type": "integer"
+                },
+                "current_page": {
+                    "title": "Current page",
+                    "type": "integer"
+                },
+                "recordings_withheld": {
+                    "title": "Recordings withheld",
+                    "description": "Present and true when the recording-visibility check could not complete and URLs were withheld from unverified rows in fail-closed strict mode. Absent on normal responses.",
+                    "type": "boolean"
                 }
             }
         },
