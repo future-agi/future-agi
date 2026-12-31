@@ -299,6 +299,18 @@ export const parseDate = (value) => {
   return isNaN(date.getTime()) ? null : date;
 };
 
+// The one text form the cell API stores for a datetime (naive wall time).
+const DATETIME_CELL_FORMAT = "yyyy-MM-dd HH:mm:ss";
+
+/** Whether two cell values are the same date and time, to the second. */
+export const sameDatetimeCell = (a, b) => {
+  const text = (value) => {
+    const date = parseDate(value);
+    return date ? format(date, DATETIME_CELL_FORMAT) : "";
+  };
+  return text(a) === text(b);
+};
+
 const onConfigureDynamicColumn = (column) => {
   if (column.originType === "api_call") {
     useAddColumnApiCallStore.setState({
@@ -552,6 +564,8 @@ export const getColumnConfig = ({
     cellEditorParams: {
       maxLength: 100000,
       values: colDataType === "boolean" ? ["true", "false"] : undefined,
+      // Edit the time with the date: a date-only input reads back midnight.
+      ...(colDataType === "datetime" ? { includeTime: true } : {}),
       onCellValueChanged,
     },
     cellEditorPopup: true,
@@ -596,6 +610,12 @@ export const getColumnConfig = ({
         }
 
         const cell = params.data[eachCol.id];
+        // The editor always hands back a new Date, so AG Grid takes a cell that
+        // was only opened for an edit. `false` says nothing changed: no
+        // cellValueChanged, no write, and the stored text stays as it is.
+        if (sameDatetimeCell(cell?.cell_value ?? cell?.cellValue, date)) {
+          return false;
+        }
         if (cell && "cell_value" in cell) {
           cell.cell_value = date;
         } else if (cell) {
@@ -941,9 +961,7 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         const date = isClear ? null : new Date(newValue);
         // format rejects invalid dates before the request; null is a clear,
         // not new Date(null), which would silently persist the Unix epoch.
-        const formattedDate = isClear
-          ? ""
-          : format(date, "yyyy-MM-dd HH:mm:ss");
+        const formattedDate = isClear ? "" : format(date, DATETIME_CELL_FORMAT);
 
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: formattedDate },

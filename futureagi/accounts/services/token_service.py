@@ -24,6 +24,7 @@ from accounts.models.auth_token import (
     AuthTokenType,
 )
 from accounts.models.user import User
+from tfc.ee_gating import FeatureUnavailable
 
 logger = structlog.get_logger(__name__)
 
@@ -127,6 +128,12 @@ def _accept_invites(user, pending_invites):
             continue
         try:
             pending.accept(user)
+        except FeatureUnavailable:
+            logger.warning(
+                "invite_accept_refused_builders_limit",
+                user_id=str(user.id),
+                organization_id=str(pending.organization_id),
+            )
         except ValueError:
             logger.exception(
                 "invite_accept_failed",

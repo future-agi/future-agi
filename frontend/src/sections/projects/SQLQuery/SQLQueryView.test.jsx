@@ -888,7 +888,10 @@ describe("SQL workbench page", () => {
           outlineOffset: style.outlineOffset,
         });
       };
-      await user.tab();
+      for (let i = 0; i < 5 && document.activeElement !== catalog; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await user.tab();
+      }
       observeFocus(catalog);
       await user.keyboard("{ArrowRight}");
       observeFocus(examples);

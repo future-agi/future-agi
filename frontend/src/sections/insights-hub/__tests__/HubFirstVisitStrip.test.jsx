@@ -30,6 +30,11 @@ const state = vi.hoisted(() => ({
 vi.mock("src/sections/topics/explore/live/customize/customizeApi", () => ({
   useOrgOverview: () => ({ data: undefined }),
 }));
+// The header's change badge read (WhyEntry tests cover it).
+vi.mock("src/sections/topics/why/whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ data: undefined }),
+}));
 vi.mock("src/api/project/project-detail", () => ({
   useGetProjectDetails: (id) =>
     state.details[id] ?? {

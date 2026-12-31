@@ -216,6 +216,37 @@ class TestGetCreatedByName:
 # =============================================================================
 
 
+@pytest.mark.django_db
+def test_exact_name_lookup_can_resolve_hidden_system_eval(organization, workspace):
+    hidden = EvalTemplate.no_workspace_objects.create(
+        name="equals",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config={"output": "Pass/Fail", "eval_type_id": "Equals"},
+        visible_ui=False,
+    )
+
+    default_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+        ).values_list("name", flat=True)
+    )
+    exact_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+            filters={"names": ["equals"]},
+        ).values_list("name", flat=True)
+    )
+
+    assert hidden.name not in default_names
+    assert exact_names == {hidden.name}
+
+
 @pytest.mark.e2e
 @pytest.mark.django_db
 class TestEvalTemplateListAPI:

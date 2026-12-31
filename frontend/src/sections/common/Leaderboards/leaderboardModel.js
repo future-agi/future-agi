@@ -289,17 +289,23 @@ export function boardCountsText({ rows, datasets }) {
 
 /**
  * "1 matching run with no Tone value, listed unranked · 2 not finished yet,
- * left out" (null when nothing is set aside).
+ * left out · 1 failed, left out · 1 stopped, left out" (null when nothing is
+ * set aside). An older server counts failed and stopped runs in
+ * `not_finished` and sends neither of their own counts.
  */
 export function leftOutText(leftOut, sortLabel) {
   const parts = [];
   const nv = leftOut?.no_value ?? 0;
   const nf = leftOut?.not_finished ?? 0;
+  const failed = leftOut?.failed ?? 0;
+  const stopped = leftOut?.stopped ?? 0;
   if (nv)
     parts.push(
       `${nv} matching run${nv === 1 ? "" : "s"} with no ${sortLabel ?? "value"} value, listed unranked`,
     );
   if (nf) parts.push(`${nf} not finished yet, left out`);
+  if (failed) parts.push(`${failed} failed, left out`);
+  if (stopped) parts.push(`${stopped} stopped, left out`);
   return parts.length ? parts.join(" · ") : null;
 }
 

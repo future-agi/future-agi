@@ -455,7 +455,18 @@ describe("Recent questions on the pick pages", () => {
 });
 
 describe("InsightsHubLanding", () => {
-  it("opens the Reports pick page when no project is remembered", () => {
+  afterEach(() => {
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
+  it("opens the Topics pick page when no project is remembered", () => {
+    renderAt("/dashboard/insights");
+    expect(location()).toBe("/dashboard/insights/topics");
+  });
+
+  it("opens the Reports pick page when Topics is turned off", () => {
+    setTopicsTabOverride(false);
     renderAt("/dashboard/insights");
     expect(location()).toBe("/dashboard/insights/reports");
   });
@@ -470,7 +481,7 @@ describe("InsightsHubLanding", () => {
   it("ignores a project remembered in another workspace", () => {
     window.localStorage.setItem("insights-hub-last-project:ws-2", "p2");
     renderAt("/dashboard/insights");
-    expect(location()).toBe("/dashboard/insights/reports");
+    expect(location()).toBe("/dashboard/insights/topics");
   });
 });
 
@@ -483,6 +494,7 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
   });
 
   it("sends the Topics pick page to the Reports one while the flag is off", () => {
+    setTopicsTabOverride(false);
     renderAt("/dashboard/insights/topics");
     expect(location()).toBe("/dashboard/insights/reports");
     expect(screen.getByText("Pick a project")).toBeInTheDocument();
@@ -738,6 +750,7 @@ describe("the Topics pick page and landing, by the topicsTab flag", () => {
   });
 
   it("reads no measure while the flag is off", () => {
+    setTopicsTabOverride(false);
     state.headlines = new Map([
       ["p1", { label: "Resolution rate", text: "71%" }],
     ]);

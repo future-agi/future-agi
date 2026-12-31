@@ -91,12 +91,14 @@ export async function fetchTopicDetail(
   params,
   signal,
   part = null,
+  requestOptions = {},
 ) {
   const response = await axios.get(
     apiPath("/tracer/topics/{topic_id}/", { topic_id: topicId }),
     {
       params: topicParams(projectId, params, part ? { part } : {}),
       signal,
+      ...requestOptions,
     },
   );
   return result(response) ?? null;
@@ -200,7 +202,9 @@ export function prefetchTopicDetail(client, projectId, topicId, opts = {}) {
     client.prefetchQuery({
       queryKey,
       queryFn: ({ signal }) =>
-        fetchTopicDetail(projectId, topicId, params, signal, part),
+        fetchTopicDetail(projectId, topicId, params, signal, part, {
+          upgradeRefusalHandled: true,
+        }),
       retry: topicRetry,
       meta: { errorHandled: true },
     });

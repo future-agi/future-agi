@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   data: null,
   versions: { versions: [] },
   composite: null,
+  childDetails: {},
   update: vi.fn(),
   updateComposite: vi.fn(),
   duplicate: vi.fn(),
@@ -44,6 +45,11 @@ vi.mock("../../hooks/useEvalDetail", () => ({
   useEvalDetail: () => ({ data: mocks.data }),
   useUpdateEval: () => ({ mutateAsync: mocks.update }),
   useDuplicateEval: () => ({ mutate: mocks.duplicate }),
+  evalDetailQuery: (id) => ({
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- test stub
+    queryKey: ["evals", "detail", id],
+    queryFn: async () => mocks.childDetails[id] ?? null,
+  }),
 }));
 vi.mock("../../hooks/useEvalVersions", () => ({
   useCreateEvalVersion: () => ({ mutateAsync: mocks.create }),
@@ -225,6 +231,7 @@ beforeEach(() => {
   mocks.playgroundMounts = 0;
   mocks.panel = {};
   mocks.evalId = "composite-1";
+  mocks.childDetails = {};
   window.history.replaceState({}, "", "/");
   mocks.data = {
     id: "composite-1",
@@ -300,6 +307,42 @@ const openMoreMenuButton = () =>
     .closest("button");
 
 describe("EvalDetailPage: a composite's Test and Save", () => {
+  it("offers the test panel a Code child's inputs beside its siblings'", async () => {
+    mocks.composite = {
+      ...mocks.composite,
+      children: [
+        { ...CHILDREN[0], eval_type: "llm", required_keys: ["output"] },
+        { ...CHILDREN[1], eval_type: "code", required_keys: [] },
+      ],
+    };
+    mocks.childDetails = {
+      "child-1": {
+        owner: "user",
+        eval_type: "llm",
+        required_keys: ["output"],
+        config: {},
+      },
+      "child-2": {
+        owner: "user",
+        eval_type: "code",
+        required_keys: [],
+        config: {
+          language: "python",
+          code: "def evaluate(input, output, expected):\n    return True",
+        },
+      },
+    };
+    render(<EvalDetailPage />);
+
+    await waitFor(() =>
+      expect(mocks.playground.requiredKeys).toEqual([
+        "output",
+        "input",
+        "expected",
+      ]),
+    );
+  });
+
   it("runs a Test with no unsaved change without saving the composite", async () => {
     const user = userEvent.setup();
     render(<EvalDetailPage />);

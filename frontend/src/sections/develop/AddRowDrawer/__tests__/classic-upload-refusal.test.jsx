@@ -102,6 +102,36 @@ describe("add rows from a file: refusal", () => {
     expect(h.close).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["file: The submitted file is empty.", "The submitted file is empty."],
+    ["The file is not valid JSON.", "The file is not valid JSON."],
+  ])("keeps the server's reason in the window: %s", async (result, shown) => {
+    h.post.mockRejectedValue({ status: false, result, statusCode: 400 });
+
+    await submit();
+
+    expect(await screen.findByTestId("upload-error")).toHaveTextContent(
+      new RegExp(`^${shown}$`),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(shown);
+    expect(h.snackbar).toHaveBeenCalledWith(shown, { variant: "error" });
+    expect(h.close).not.toHaveBeenCalled();
+  });
+
+  it("drops the reason once the file is sent again", async () => {
+    h.post.mockRejectedValueOnce({ result: "file: Empty.", statusCode: 400 });
+    await submit();
+    await screen.findByTestId("upload-error");
+
+    h.post.mockReturnValue(new Promise(() => {}));
+    const buttons = screen.getAllByRole("button");
+    fireEvent.click(buttons[buttons.length - 1]);
+
+    await waitFor(() =>
+      expect(screen.queryByTestId("upload-error")).toBeNull(),
+    );
+  });
+
   it("keeps a failure on the error toast", async () => {
     h.post.mockRejectedValue(
       Object.assign(new Error("Request failed"), {

@@ -30,6 +30,7 @@ type accountQuotaState struct {
 	overageStatus            string
 	usageSource              string
 	usageSyncedAt            time.Time
+	limitReset               *limitResetReading // nil when unknown; never changed in place
 	dailyTokensUsed          int64
 	dailyResetDay            string // YYYY-MM-DD (UTC)
 	monthlyUSDUsed           float64
@@ -353,6 +354,30 @@ func (q *QuotaTracker) SetCooldown(accountID string, d time.Duration, reason str
 	st.lastUpdatedAt = now
 }
 
+// ClearRest ends every rest of an account and of its models, as after a reset
+// of its limits.
+func (q *QuotaTracker) ClearRest(accountID string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	st, ok := q.states[accountID]
+	if !ok {
+		return
+	}
+	st.cooldownUntil, st.cooldownReason = time.Time{}, ""
+	st.consecutiveFailures, st.accountFailures = 0, 0
+	st.models = nil
+}
+
+// usageSyncedAt is when the usage of accountID was last read, zero for never.
+func (q *QuotaTracker) usageSyncedAt(accountID string) time.Time {
+	q.mu.RLock()
+	defer q.mu.RUnlock()
+	if st, ok := q.states[accountID]; ok {
+		return st.usageSyncedAt
+	}
+	return time.Time{}
+}
+
 // Delete removes tracked state for a deleted account.
 func (q *QuotaTracker) Delete(accountID string) {
 	q.mu.Lock()
@@ -477,8 +502,10 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	}
 	q.mu.RUnlock()
 
+	limitReset := limitResetStatus(acct, cp.limitReset, cp.usageSyncedAt, windows, now)
 	if !ok && store == nil {
 		return QuotaSnapshot{
+			LimitReset:      limitReset,
 			RPMRemainingPct: 100,
 			TPMRemainingPct: 100,
 			HeadroomPct:     100,
@@ -540,6 +567,7 @@ func (q *QuotaTracker) Snapshot(acct *Account) QuotaSnapshot {
 	dailyReset := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day()+1, 0, 0, 0, 0, time.UTC)
 	monthlyReset := time.Date(now.UTC().Year(), now.UTC().Month()+1, 1, 0, 0, 0, 0, time.UTC)
 	snap := QuotaSnapshot{
+		LimitReset:               limitReset,
 		RepresentativeWindow:     cp.representativeWindow,
 		PlanType:                 cp.planType,
 		OverageStatus:            cp.overageStatus,
@@ -634,7 +662,8 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 			limit: "x-codex-secondary-limit", windowMin: "x-codex-secondary-window-minutes", isFraction: false,
 		},
 	} {
-		w := st.windows[spec.name]
+		w, held := st.windows[spec.name]
+		w.UsageUnknown = w.UsageUnknown || !held
 		updated := false
 		if raw := strings.TrimSpace(h.Get(spec.used)); raw != "" {
 			if pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
@@ -643,6 +672,7 @@ func parseRateLimitHeaders(st *accountQuotaState, h http.Header, now time.Time) 
 				}
 				w.UsedPct = clampPct(pct)
 				w.RemainingPct = round2(100 - clampPct(pct))
+				w.UsageUnknown = false
 				updated = true
 			}
 		}
@@ -754,12 +784,14 @@ func computeCooldownDuration(h http.Header, st *accountQuotaState, now time.Time
 
 // UsageProbeUpdate carries parsed rate-limit windows and metadata returned by
 // an active upstream usage probe so QuotaTracker can persist them across calls.
+// Replicas share it as JSON.
 type UsageProbeUpdate struct {
-	Windows       []QuotaWindow
-	PlanType      string
-	OverageStatus string
-	Source        string
-	SyncedAt      time.Time
+	Windows       []QuotaWindow      `json:"windows,omitempty"`
+	PlanType      string             `json:"plan_type,omitempty"`
+	OverageStatus string             `json:"overage_status,omitempty"`
+	Source        string             `json:"source,omitempty"`
+	SyncedAt      time.Time          `json:"synced_at"`
+	LimitReset    *limitResetReading `json:"limit_reset,omitempty"`
 }
 
 // ApplyUsageProbe merges live usage probe windows and metadata into the
@@ -783,8 +815,13 @@ func (q *QuotaTracker) ApplyUsageProbe(accountID string, upd UsageProbeUpdate) {
 		if strings.TrimSpace(w.Name) == "" {
 			continue
 		}
+		if held, ok := st.windows[w.Name]; ok && w.UsageUnknown && !held.UsageUnknown && held.ResetsAt != nil && held.ResetsAt.After(now) {
+			// The window that is known still runs.
+			w.UsedPct, w.RemainingPct, w.UsageUnknown = held.UsedPct, held.RemainingPct, false
+		}
 		st.windows[w.Name] = w
 	}
+	st.limitReset = upd.LimitReset
 	if upd.PlanType != "" {
 		st.planType = upd.PlanType
 	}

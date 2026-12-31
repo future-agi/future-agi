@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -126,7 +127,26 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 	s.accountPoolTestLimiter = newPoolTestRateLimiter()
 	if cpURL, cpTok := s.controlPlaneAccountPoolEndpoint(); cpURL != "" && cpTok != "" {
 		mgr.SetOnCredentialsRefreshed(func(workspaceID, accountID string, mat accountpool.CredentialMaterial) {
-			go pushRefreshedOAuthCredentialsToControlPlane(cpURL, cpTok, workspaceID, accountID, mat)
+			go mirrorAccountWithRetries(cpURL, cpTok, workspaceID, accountID, func(try int) map[string]any {
+				if try > 0 {
+					// The token can have been renewed again since.
+					latest, ok := mgr.LatestCredentials(workspaceID, accountID)
+					if !ok {
+						return nil
+					}
+					mat = latest
+				}
+				return map[string]any{"credentials": mat}
+			})
+		})
+		mgr.SetOnModelsDiscovered(func(workspaceID, accountID string, discovered []string) {
+			go func() {
+				if mirrorAccountWithRetries(cpURL, cpTok, workspaceID, accountID, func(int) map[string]any {
+					return map[string]any{"models": map[string]any{"discovered_models": discovered, "models_verified": true}}
+				}) {
+					mgr.ConfirmModelsMirrored(accountID, discovered)
+				}
+			}()
 		})
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -139,7 +159,29 @@ func (s *Server) initAccountPools(redisClient *redisstate.Client) {
 			}
 		}()
 	}
-	mgr.StartModelRefreshTicker(context.Background(), 30*time.Minute)
+	mgr.StartModelRefreshTicker(context.Background(), accountRefreshInterval(os.Getenv("AGENTCC_POOL_MODEL_REFRESH_INTERVAL")))
+}
+
+// minAccountRefreshInterval keeps a mistyped interval from hammering providers.
+const minAccountRefreshInterval = 5 * time.Minute
+
+// accountRefreshInterval reads how often the models and the usage of a connected
+// account are read again, such as "45m". 0 turns that off.
+func accountRefreshInterval(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return accountpool.DefaultModelRefreshInterval
+	}
+	d, err := time.ParseDuration(raw)
+	switch {
+	case err != nil || d < 0:
+		slog.Warn("AGENTCC_POOL_MODEL_REFRESH_INTERVAL is not a duration such as 45m; using the default", "default", accountpool.DefaultModelRefreshInterval)
+		return accountpool.DefaultModelRefreshInterval
+	case d > 0 && d < minAccountRefreshInterval:
+		slog.Warn("AGENTCC_POOL_MODEL_REFRESH_INTERVAL is too short; using the minimum", "minimum", minAccountRefreshInterval)
+		return minAccountRefreshInterval
+	}
+	return d
 }
 
 // AccountPoolManager returns the server's account pool manager.
@@ -172,7 +214,10 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 			if prefix == "/-/account-pools" {
 				router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.handleAccountPoolUnavailable)
 				router.Handle("POST", prefix+"/restore", s.handleAccountPoolUnavailable)
+				router.Handle("POST", prefix+"/{id}/limit-reset/consume", s.handleAccountPoolUnavailable)
 			}
+			router.Handle("GET", prefix+"/{id}/limit-reset", s.handleAccountPoolUnavailable)
+			router.Handle("POST", prefix+"/{id}/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/{id}/oauth/refresh", s.handleAccountPoolUnavailable)
 			router.Handle("GET", prefix+"/models", s.handleAccountPoolUnavailable)
 			router.Handle("POST", prefix+"/models/refresh", s.handleAccountPoolUnavailable)
@@ -200,7 +245,11 @@ func (s *Server) registerAccountPoolRoutes(router *Router) {
 		if prefix == "/-/account-pools" {
 			router.Handle("DELETE", prefix+"/oauth/client-config/{provider}", s.accountPoolHandler.DeleteOAuthClientConfig)
 			router.Handle("POST", prefix+"/restore", s.accountPoolHandler.RestoreAccount)
+			// Only here: the control plane checks who asks, and an API key must not use up a reset.
+			router.Handle("POST", prefix+"/{id}/limit-reset/consume", s.accountPoolHandler.ConsumeLimitReset)
 		}
+		router.Handle("GET", prefix+"/{id}/limit-reset", s.accountPoolHandler.GetLimitReset)
+		router.Handle("POST", prefix+"/{id}/refresh", s.accountPoolHandler.RefreshAccount)
 		router.Handle("POST", prefix+"/{id}/oauth/refresh", s.accountPoolHandler.RefreshOAuth)
 		router.Handle("GET", prefix+"/models", s.accountPoolHandler.ListModels)
 		router.Handle("POST", prefix+"/models/refresh", s.accountPoolHandler.RefreshModels)
@@ -480,13 +529,18 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		return nil, "", false, nil
 	}
 	// Never hijack internal service or managed-only inference calls into BYOK account pools (P1-3).
-	if middleware.IsInternalService(ctx) {
-		return nil, "", false, nil
-	}
 	if rc != nil && rc.Billing.ModeRestriction == models.BillingModeManaged {
 		return nil, "", false, nil
 	}
-	if rc != nil && rc.Metadata != nil && strings.EqualFold(strings.TrimSpace(rc.Metadata["key_type"]), "internal") {
+	// The one exception is a call that the control plane makes for a person: it proves
+	// itself with the admin token and names the person, whose accounts it may use. A
+	// delegated call acts as the person its verified grant names, never as one that a
+	// header names.
+	forPerson := auth.DelegatedPrincipal(ctx) == nil && hasTrustedAccountPoolAdminContext(ctx) &&
+		rc != nil && rc.RequestHeaders != nil && strings.TrimSpace(rc.RequestHeaders.Get("X-Account-Pool-User-Id")) != ""
+	internal := middleware.IsInternalService(ctx) ||
+		rc != nil && rc.Metadata != nil && strings.EqualFold(strings.TrimSpace(rc.Metadata["key_type"]), "internal")
+	if internal && !forPerson {
 		return nil, "", false, nil
 	}
 
@@ -496,13 +550,11 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 	}
 
 	key := h.accountPoolKey(ctx, id.KeyID)
-	if (key == nil && h.keyStore != nil) || (key != nil && !key.IsActive()) {
+	if (key == nil && h.keyStore != nil && !forPerson) || (key != nil && !key.IsActive()) {
 		return nil, "", false, nil
 	}
 
-	// A delegated call acts as the person its verified grant names, never as one
-	// that a header names.
-	trustedProxy := auth.DelegatedPrincipal(ctx) == nil && (hasTrustedAccountPoolAdminContext(ctx) ||
+	trustedProxy := forPerson || auth.DelegatedPrincipal(ctx) == nil && (hasTrustedAccountPoolAdminContext(ctx) ||
 		(key != nil && key.Source == "config" && key.Metadata != nil &&
 			strings.EqualFold(strings.TrimSpace(key.Metadata["internal_service"]), "true")))
 
@@ -516,7 +568,7 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 			workspaceID = strings.TrimSpace(key.Metadata["org_id"])
 		}
 	}
-	if workspaceID == "" {
+	if workspaceID == "" && !forPerson {
 		workspaceID = "ws:" + id.KeyID
 	}
 
@@ -533,6 +585,9 @@ func (h *Handlers) resolveAccountPoolProviderExcluding(ctx context.Context, rc *
 		if userID == "" {
 			userID = strings.TrimSpace(rc.RequestHeaders.Get("X-Workspace-User-Id"))
 		}
+	}
+	if workspaceID == "" {
+		return nil, "", false, nil // the control plane did not say whose workspace
 	}
 	if userID == "" && rc != nil && rc.Metadata != nil {
 		userID = strings.TrimSpace(rc.Metadata["key_user_id"])
@@ -1582,20 +1637,38 @@ func RehydrateAccountPoolFromControlPlane(
 	return nPolicies, nAccounts, nil
 }
 
-func pushRefreshedOAuthCredentialsToControlPlane(
-	controlPlaneURL string,
-	adminToken string,
-	workspaceID string,
-	accountID string,
-	mat accountpool.CredentialMaterial,
-) {
-	bodyBytes, err := json.Marshal(map[string]any{
-		"workspace_id": workspaceID,
-		"account_id":   accountID,
-		"credentials":  mat,
-	})
+// accountMirrorRetries are the waits before the control plane is sent a part of
+// an account again. It can answer that it has no such account when a connection
+// is so new that it has not saved it yet.
+var accountMirrorRetries = []time.Duration{2 * time.Second, 10 * time.Second, time.Minute}
+
+// oldControlPlaneOnce logs once that the control plane does not take models yet.
+var oldControlPlaneOnce sync.Once
+
+// mirrorAccountWithRetries sends the part of an account that load gives for each
+// try to the control plane, and reports whether it was saved. A nil part ends it.
+func mirrorAccountWithRetries(controlPlaneURL, adminToken, workspaceID, accountID string, load func(try int) map[string]any) bool {
+	for try := 0; ; try++ {
+		part := load(try)
+		if part == nil {
+			return false
+		}
+		part["workspace_id"], part["account_id"] = workspaceID, accountID
+		saved, again := mirrorAccountToControlPlane(controlPlaneURL, adminToken, accountID, part)
+		if saved || !again || try >= len(accountMirrorRetries) {
+			return saved
+		}
+		time.Sleep(accountMirrorRetries[try])
+	}
+}
+
+// mirrorAccountToControlPlane sends one part of an account to the control plane,
+// so that it can restore the account to a gateway that has lost it. again is
+// whether another try can help.
+func mirrorAccountToControlPlane(controlPlaneURL, adminToken, accountID string, part map[string]any) (saved, again bool) {
+	bodyBytes, err := json.Marshal(part)
 	if err != nil {
-		return
+		return false, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -1606,15 +1679,32 @@ func pushRefreshedOAuthCredentialsToControlPlane(
 		bytes.NewReader(bodyBytes),
 	)
 	if err != nil {
-		return
+		return false, false
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Agentcc-Admin-Token", adminToken)
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		slog.Warn("failed to mirror refreshed OAuth credentials to control plane", "account_id", accountID, "error", err)
-		return
+		slog.Warn("failed to mirror a connected account to the control plane", "account_id", accountID, "error", err)
+		return false, true
 	}
-	_ = resp.Body.Close()
+	defer resp.Body.Close()
+	var answer struct {
+		Mirrored *bool  `json:"mirrored"`
+		Code     string `json:"code"`
+	}
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&answer)
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		saved = answer.Mirrored == nil || *answer.Mirrored
+		return saved, !saved
+	case resp.StatusCode == http.StatusBadRequest && answer.Code == "missing_fields" && part["credentials"] == nil:
+		oldControlPlaneOnce.Do(func() {
+			slog.Warn("the control plane does not take the models of connected accounts yet; update it to keep them")
+		})
+		return false, false
+	}
+	slog.Warn("the control plane did not take a connected account", "account_id", accountID, "status", resp.StatusCode)
+	return false, resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests
 }

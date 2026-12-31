@@ -9,6 +9,7 @@ import {
   currentTableView,
   versionedQueryOptions,
 } from "../Versions/versionedSource";
+import { snapshotFilters } from "../Versions/snapshotFilters";
 import {
   getDataGridFilters,
   getDataGridSearch,
@@ -46,7 +47,8 @@ export const gridSort = (api) =>
  * The rows the grid shows now. `versioned` is false for scenario grids, which
  * read neither versions nor the toolbar's system filters.
  * - `view`     a version table (as of vN, or the rows added since vN) or null
- * - `filters`  column filters, system filters, splits and linked rows
+ * - `filters`  column filters, system filters, splits and linked rows; with a
+ *              `view`, only those its saved rows can answer
  * - `search`   the search text or ""
  * - `sort`     the table leaves out rows that have no value to sort by
  * - `waiting`  a linked view names splits that are not filters yet
@@ -59,7 +61,8 @@ export function describeShownRows(
   { versioned = true, sort = [] } = {},
 ) {
   const view = versioned ? currentTableView(datasetId) : null;
-  const filters = versioned ? getDataGridFilters(datasetId) : columnFilters();
+  const active = versioned ? getDataGridFilters(datasetId) : columnFilters();
+  const filters = view ? snapshotFilters(active) : active;
   const search = getDataGridSearch() || "";
   const waiting =
     versioned && Boolean(getDataGridView(datasetId).pendingSplitNames);

@@ -6,7 +6,11 @@ from django.db import close_old_connections
 
 from accounts.models import Organization
 from evaluations.usage_step import single_run_event_id
-from model_hub.utils.direct_prompt_settlement import direct_job, run_direct
+from model_hub.utils.direct_prompt_settlement import (
+    direct_job,
+    failure_reason,
+    run_direct,
+)
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.ee_stub import _ee_stub
 
@@ -199,7 +203,7 @@ async def generate_prompt_async(
     except Exception as e:
         logger.exception(f"Error in generate_prompt_async: {e}")
         await ws_manager.send_generate_prompt_error_message(
-            generation_id=generation_id, error=str(e)
+            generation_id=generation_id, error=failure_reason(e)
         )
     finally:
         await database_sync_to_async(close_old_connections)()

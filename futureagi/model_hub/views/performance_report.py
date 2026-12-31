@@ -1,8 +1,9 @@
 from django.db.models import Q
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.performance_report import PerformanceReport
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -19,14 +20,26 @@ from model_hub.utils.workspace_scope import (
     request_workspace_filter,
     scoped_ai_model_queryset,
 )
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 
 
-class PerformanceReportApiView(APIView):
+class PerformanceReportBaseView(APIView):
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = self.request if hasattr(self, "request") else None
+        # Viewers and sessions started by support read reports but never change them.
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.extend([IsNotViewer(), RefusesSupportSession()])
+        return permissions
+
+
+class PerformanceReportApiView(PerformanceReportBaseView):
     model = PerformanceReport
     serializer_class = PerformanceReportSerializer
     create_serializer_class = PerformanceReportCreateSerializer
@@ -81,8 +94,7 @@ class PerformanceReportApiView(APIView):
         return self._gm.create_response(self.serializer_class(serializer.instance).data)
 
 
-class PerformanceReportDetailApiView(APIView):
-    permission_classes = [IsAuthenticated]
+class PerformanceReportDetailApiView(PerformanceReportBaseView):
     model = PerformanceReport
     _gm = GeneralMethods()
 

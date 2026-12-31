@@ -174,3 +174,7 @@ no-hold:no-model-call POST /agentcc/account-pools/{id}/usage/refresh
 no-hold:no-model-call PUT /v1/account-pools/policy
 no-hold:no-model-call GET /v1/account-pools/{id}/usage
 no-hold:no-model-call POST /v1/account-pools/{id}/usage/refresh
+no-hold:no-model-call GET /agentcc/account-pools/{id}/limit-reset
+no-hold:no-model-call POST /agentcc/account-pools/{id}/refresh
+no-hold:no-model-call GET /v1/account-pools/{id}/limit-reset
+no-hold:no-model-call POST /v1/account-pools/{id}/refresh

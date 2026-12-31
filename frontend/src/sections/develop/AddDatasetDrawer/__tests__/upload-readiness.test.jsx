@@ -233,6 +233,26 @@ describe("upload completion lifecycle", () => {
     expect(mocks.close).toHaveBeenCalledTimes(1);
   });
 
+  it("blocks a CSV whose quote is never closed and names its line", async () => {
+    mocks.content = 'a,b\n"unclosed,1\nx,2\n';
+    render(modal());
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "Import test" },
+    });
+    fireEvent.click(screen.getByText("Choose fixture"));
+
+    expect((await screen.findByTestId("upload-problem")).textContent).toBe(
+      "The CSV has a quote that is never closed. Correct the file and upload it again; no rows will be imported.",
+    );
+    expect(
+      screen.getByText("Line 2: This quote is never closed"),
+    ).toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: /^Import/ });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(mocks.post).not.toHaveBeenCalled();
+  });
+
   it("blocks malformed CSV before sending the original file", async () => {
     mocks.content = "id,name\n1,a\nlonely\n2,b\n";
     render(

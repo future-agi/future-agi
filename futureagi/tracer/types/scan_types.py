@@ -24,6 +24,7 @@ class ScanConfig:
     sampling_rate: float = 1.0
     scan_version: str = "v7.2"
     enabled: bool = True
+    org_id: str | None = None
 
 
 @dataclass

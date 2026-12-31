@@ -1,5 +1,6 @@
 import React from "react";
 import PropTypes from "prop-types";
+import zIndex from "@mui/material/styles/zIndex";
 import { fireEvent, render, screen } from "src/utils/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -51,12 +52,17 @@ describe("SwitcherSubmenu", () => {
     expect(screen.getByTestId("sidebar").contains(panel)).toBe(false);
   });
 
-  it("stays inside the menu on a narrow screen", () => {
+  it("renders outside the sidebar on a narrow screen, above the open menu", () => {
     setNarrow(true);
     render(<Harness />);
 
     const panel = screen.getByRole("group", { name: "Appearance" });
-    expect(screen.getByTestId("sidebar").contains(panel)).toBe(true);
+    // The narrow layout is on.
+    expect(panel).toHaveStyle({ width: "calc(100vw - 32px)" });
+    expect(screen.getByTestId("sidebar").contains(panel)).toBe(false);
+    const layer = panel.parentElement;
+    expect(layer.parentElement).toBe(document.body);
+    expect(Number(layer.style.zIndex)).toBeGreaterThan(zIndex.modal);
   });
 
   it("closes when focus leaves the panel", () => {

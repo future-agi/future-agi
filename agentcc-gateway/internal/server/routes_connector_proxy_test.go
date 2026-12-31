@@ -205,3 +205,37 @@ func TestConnectorProxyIsUnderTheFairUseLimits(t *testing.T) {
 		t.Fatal("a call over the limit read the caller's credential")
 	}
 }
+
+func TestConnectorProxyAdmitRespectsSpendPause(t *testing.T) {
+	s, _, tokens, _ := proxyRouteFixture(t)
+	deps := *s.mcp.Deps()
+	deps.SpendPause = func(cc *mcp.CallContext) *mcp.Denial {
+		if cc.Principal.OrgID == "org-a" {
+			return &mcp.Denial{
+				HTTPStatus: http.StatusPaymentRequired,
+				Code:       "managed_spend_paused",
+				Message:    "paused",
+			}
+		}
+		return nil
+	}
+	s.mcp.SetDeps(deps)
+
+	declared := func(ref string) bool { return ref == "vendor/remote@1.0.0" }
+	access, denied := s.mcp.ConnectorProxyCredential(proxyRouteRequest("user-a"), "mine", declared)
+	if denied != nil || access == nil || access.Admit == nil {
+		t.Fatalf("ConnectorProxyCredential returned access=%v denied=%+v", access, denied)
+	}
+
+	auth, done, refusal := access.Admit(context.Background())
+	if auth != nil || refusal == nil {
+		t.Fatalf("expected SpendPause refusal in Admit, got auth=%v refusal=%+v", auth, refusal)
+	}
+	if refusal.HTTPStatus != http.StatusPaymentRequired || refusal.Code != "managed_spend_paused" {
+		t.Fatalf("refusal = %+v, want 402 managed_spend_paused", refusal)
+	}
+	done(false)
+	if len(tokens.keys) != 0 {
+		t.Fatalf("vault credential should not be resolved when paused; got %v", tokens.keys)
+	}
+}

@@ -231,3 +231,39 @@ def test_prompt_base_template_crud_scopes_workspace_and_samples(
     base_template.refresh_from_db()
     assert base_template.deleted is True
     assert base_template.deleted_at is not None
+
+
+@pytest.mark.django_db
+def test_categories_match_in_any_case(auth_client, organization, workspace, user):
+    ids = {
+        category: str(
+            PromptBaseTemplate.no_workspace_objects.create(
+                name=f"Template {index}",
+                organization=organization,
+                workspace=workspace,
+                category=category,
+                prompt_config_snapshot={"messages": []},
+                created_by=user,
+            ).id
+        )
+        for index, category in enumerate(["Triage Case", "triage case", "Other Case"])
+    }
+
+    categories = _result(
+        auth_client.get("/model-hub/prompt-base-templates/get-all-categories/")
+    )
+    assert categories == sorted(categories, key=str.casefold)
+    assert [name for name in categories if name.lower() == "triage case"] == [
+        "Triage Case"
+    ]
+
+    for category in ("Triage Case", "triage case"):
+        response = auth_client.get(
+            "/model-hub/prompt-base-templates/",
+            {"category": category, "page_size": 25, "page_number": 0},
+        )
+        assert response.status_code == http_status.HTTP_200_OK
+        assert {row["id"] for row in _result(response)["data"]} == {
+            ids["Triage Case"],
+            ids["triage case"],
+        }

@@ -83,11 +83,11 @@ describe("MethodNote", () => {
   });
 
   it.each([
-    [{ credits: 964.57 }, "Charged", "965 credits"],
+    [{ credits: 964.57 }, "Charged", "$9.65"],
     [
       { credits: 964.57, unpriced: true },
       "Charged",
-      "965 credits, including calls to a model with no listed price, charged at the highest rate",
+      "$9.65, including calls to a model with no listed price, charged at the highest rate",
     ],
     [{ usd: 0.4213 }, "Model cost", "$0.42 at list prices"],
     [

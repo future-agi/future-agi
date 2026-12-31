@@ -1,7 +1,7 @@
 schema: "connector-manifest/v1#provider"
 app: "holded"
 id: "vendor-mcp"
-version: "1.0.0"
+version: "1.1.0"
 kind: "vendor_mcp"
 publisher: "vendor"
 vendorStatus:
@@ -41,3 +41,89 @@ sources:
 x-omega:
   ee: "exclude"
   oss: "exclude"
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# x-holded-webhook-signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "invoice.create"
+      description: "An invoice is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-holded-webhook-signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "x-holded-webhook-id"
+        eventTypeHeader: "x-holded-webhook-event"
+      sources:
+        - { fact: event, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+    - event: "payment.create"
+      description: "A payment is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-holded-webhook-signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "x-holded-webhook-id"
+        eventTypeHeader: "x-holded-webhook-event"
+      sources:
+        - { fact: event, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+    - event: "contact.create"
+      description: "A contact is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-holded-webhook-signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "x-holded-webhook-id"
+        eventTypeHeader: "x-holded-webhook-event"
+      sources:
+        - { fact: event, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://www.holded.com/en-us/developers/webhooks", fetchedAt: 2026-12-31 }

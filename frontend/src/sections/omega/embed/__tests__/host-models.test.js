@@ -18,6 +18,8 @@ import {
   readModelsRequest,
 } from "../host-models";
 
+import additions from "../omega-embed-1.additions.json";
+
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
 vi.mock("src/utils/axios", () => ({ default: http }));
 
@@ -536,5 +538,38 @@ describe("the frame's embed.models.request", () => {
     ["null", null],
   ])("reads nothing from a request with %s", (_label, data) => {
     expect(readModelsRequest(data)).toBeNull();
+  });
+});
+
+// The frame reads the list whole or not at all, so one row outside the
+// published contract hides every model.
+describe("rows of a connected subscription", () => {
+  const fields = additions.messages["embed.models"].fields.models.items;
+  const outside = (entry) =>
+    !fields.billing_mode.enum.includes(entry.billing_mode) ||
+    entry.payers.length > fields.payers.maxItems ||
+    entry.payers.some((payer) => !fields.payers.items.enum.includes(payer)) ||
+    !entry.payers.includes(entry.billing_mode);
+
+  it("reach the frame beside the others, within the published contract", async () => {
+    const models = [
+      row("gpt-5", { billing_mode: "byok", payers: ["byok", "managed"] }),
+      row("claude-sonnet-5", { billing_mode: "byos", payers: ["byos"] }),
+      row("gpt-5-mini", {
+        billing_mode: "byok",
+        payers: ["byok", "managed", "byos"],
+      }),
+    ];
+    http.get.mockResolvedValueOnce(listAnswer({ ...RESULT, models }));
+    const loaded = await loadHostModels();
+    const message = modelsMessage({ doc: DOC, requestId: "r1", ...loaded });
+    expect(message.models).toEqual(models);
+    expect(message.models.filter(outside)).toEqual([]);
+  });
+
+  it("does not widen the contract to other payers", () => {
+    expect(
+      outside(row("gpt-5", { billing_mode: "free", payers: ["free"] })),
+    ).toBe(true);
   });
 });

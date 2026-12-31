@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -48,6 +49,10 @@ type Model struct {
 	Tokenizer           string   `json:"tokenizer,omitempty"`
 	InstructType        string   `json:"instruct_type,omitempty"`
 	SupportedParameters []string `json:"supported_parameters,omitempty"`
+
+	// Mode is the kind of model its source states ("chat", "embedding"), and
+	// empty when the source states none (ModelInfo then derives it).
+	Mode modeldb.ModelMode `json:"mode,omitempty"`
 
 	// Prices is the model's price card; PriceTiers replace it for long
 	// prompts. The store mirrors the prompt, completion and cache-read

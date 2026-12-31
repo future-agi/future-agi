@@ -64,7 +64,14 @@ func k2App(ref string) (string, bool) {
 		return "", false
 	}
 	provider, _, _ := strings.Cut(rest, "@")
-	return app, provider == k2Provider
+	return app, provider == k2Provider || (provider != "" && provider == declaredOAuthPilots[app])
+}
+
+// K2Reference reports whether a catalog reference names a provider that only
+// the K2 admission may serve, shipped or not.
+func K2Reference(ref string) bool {
+	_, k2 := k2App(ref)
+	return k2
 }
 func runtimeBase(raw string) (string, error) {
 	u, err := url.Parse(raw)

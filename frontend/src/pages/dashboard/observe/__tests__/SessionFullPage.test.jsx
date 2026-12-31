@@ -12,7 +12,14 @@ import {
   traceRows,
 } from "src/sections/projects/TracesDrawer/__tests__/session.fixture";
 import { Route, Routes, useLocation } from "react-router-dom";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "src/utils/test-utils";
+import { setTopicsLiveOverride } from "src/sections/topics/topicsLiveFlag";
 import SessionFullPage from "../SessionFullPage";
 
 const A = SESSION(1);
@@ -42,8 +49,13 @@ const selected = () =>
     .filter((el) => el.dataset.selected === "true")
     .map((el) => Number(el.dataset.traceIndex) + 1);
 
-beforeEach(resetApp);
+beforeEach(() => {
+  resetApp();
+  setTopicsLiveOverride(false);
+});
 afterEach(() => {
+  cleanup();
+  setTopicsLiveOverride(null);
   vi.restoreAllMocks();
   window.history.pushState({}, "", "/");
 });

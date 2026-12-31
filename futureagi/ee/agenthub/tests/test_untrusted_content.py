@@ -288,6 +288,7 @@ def test_consumer_frames_outside_context_with_random_nonce_per_turn() -> None:
     async def exercise() -> None:
         allowed = SimpleNamespace(allowed=True, reason="")
         with (
+            patch("channels.db.close_old_connections"),
             patch("ee.falcon_ai.consumers.check_usage", return_value=allowed),
             patch("ee.falcon_ai.consumers.StreamBuffer") as stream_buffer,
             patch("ee.falcon_ai.consumers.AgentLoop") as mock_agent_loop,

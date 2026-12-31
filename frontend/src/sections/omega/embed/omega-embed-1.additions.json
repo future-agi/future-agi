@@ -63,9 +63,29 @@
         "left": 3
       }
     },
+    "embed.key-refused": {
+      "scope": "console-only",
+      "direction": "parent-to-child",
+      "allowedFields": ["type", "doc", "status"],
+      "rule": "If the exchange for the current document's accepted hello or fresh proof definitively returns 401 after normal host authentication recovery, reply to that frame's window at its exact origin, never '*', with that request's doc. Do not send this for a stale exchange, throttling, an outage, or any other status. The Console accepts it only from window.parent at an exact allowed origin (the keyed origin once known) and with this document's doc. It stops asking for keys and reports refused, even if the opening wait already elapsed. It never locks an origin or authenticates the frame. Sign in again reloads the frame for a fresh hello; the host owns any sign-in flow needed before a new exchange can succeed.",
+      "fields": {
+        "doc": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$",
+          "required": true,
+          "rule": "Echo the doc of the hello or proof this refusal answers."
+        },
+        "status": { "type": "integer", "const": 401, "required": true }
+      },
+      "example": {
+        "type": "embed.key-refused",
+        "doc": "AAECAwQFBgcICQoLDA0ODw",
+        "status": 401
+      }
+    },
     "embed.gate": {
       "direction": "child-to-parent",
-      "rule": "The console's gate, named by the document that sends it: ready only after this document received a key bearing its own doc and its first authenticated API read (GET /workspace/capabilities, using that opening key once) succeeded with a compatible, available capabilities answer. Receipt of a key alone never means ready. A 401 or 403 on that read means refused; other failures or a read that never completes keep waiting, then mean needs-key at the existing 6-second session bound. A response after that bound cannot mean ready. A later API refusal can still mean refused. A host counts a gate only for its active document, established by an accepted hello or fresh one-use proof; a gate with another doc changes nothing. While a load suspends that candidate, ordinary queued hello/gate cannot restore readiness; only the living document's fresh probe response can revalidate it.",
+      "rule": "The console's gate, named by the document that sends it: ready only after this document received a key bearing its own doc and its first authenticated API read (GET /workspace/capabilities, using that opening key once) succeeded with a compatible, available capabilities answer. A read that fails on the way or stalls is asked again, each time with a fresh key and never with the same one. Receipt of a key alone never means ready. An accepted embed.key-refused, or a 401 or 403 on that read, means refused. Without a definitive refusal, a missing key means needs-key 6 seconds after the frame starts to ask, and reads that all fail or stall mean needs-key 60 seconds after the key. A key or a response after its bound cannot mean ready. While it asks again the Console reports no gate, so a host that waits less long says for itself that it still waits. A later API refusal can still mean refused. A host counts a gate only for its active document, established by an accepted hello or fresh one-use proof; a gate with another doc changes nothing. While a load suspends that candidate, ordinary queued hello/gate cannot restore readiness; only the living document's fresh probe response can revalidate it.",
       "addedFields": {
         "doc": {
           "type": "string",
@@ -110,7 +130,7 @@
         "challenge",
         "state"
       ],
-      "rule": "A live response built only by the bridge for a validated embed.probe. Echo its challenge with this document's doc, the same protocol/build/opening want as hello, and only the last actual gate this bridge reported. Before any gate, omit state entirely; a key alone never supplies ready. This is not a new authentication verdict and does not extend the 6000 ms boot bound. The host consumes only its current outstanding challenge once, rejects retired document nonces, and remints for the proved document before restoring admission. A supplied ready cannot override mint failure or a newer gate received during that mint. No unknown fields are allowed. Send only to the exact requesting parent origin, never to all configured origins or '*'; never put doc or challenge in a URL, storage, logs or telemetry.",
+      "rule": "A live response built only by the bridge for a validated embed.probe. Echo its challenge with this document's doc, the same protocol/build/opening want as hello, and only the last actual gate this bridge reported. Before any gate, omit state entirely; a key alone never supplies ready. This is not a new authentication verdict and does not extend either boot bound. The host consumes only its current outstanding challenge once, rejects retired document nonces, and remints for the proved document before restoring admission. A supplied ready cannot override mint failure or a newer gate received during that mint. No unknown fields are allowed. Send only to the exact requesting parent origin, never to all configured origins or '*'; never put doc or challenge in a URL, storage, logs or telemetry.",
       "fields": {
         "protocol": {
           "type": "string",
@@ -727,19 +747,19 @@
             },
             "billing_mode": {
               "type": "string",
-              "enum": ["byok", "managed"],
+              "enum": ["byok", "byos", "managed"],
               "required": true,
               "rule": "The payer the run path picks for this model today, in the gateway's own words."
             },
             "payers": {
               "type": "array",
               "minItems": 1,
-              "maxItems": 2,
+              "maxItems": 3,
               "unique": true,
               "required": true,
               "items": {
                 "type": "string",
-                "enum": ["byok", "managed"]
+                "enum": ["byok", "byos", "managed"]
               },
               "rule": "Every payer that could serve the model, each once; always includes billing_mode."
             },

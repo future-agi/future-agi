@@ -18,6 +18,7 @@ import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import { VIEWER_CANT_RUN } from "src/sections/projects/runPermission";
 
 const http = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const capabilities = vi.hoisted(() => ({ denied: new Set() }));
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
   default: { get: http.get, post: http.post },
@@ -28,7 +29,7 @@ vi.mock("src/components/traceDetail/TraceDetailDrawerV2", () => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureDenied: () => false,
+  useFeatureDenied: (feature) => capabilities.denied.has(feature),
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
 
@@ -128,6 +129,7 @@ const compactCalls = () =>
   http.get.mock.calls.filter(([, options]) => options?.params?.compact);
 
 beforeEach(() => {
+  capabilities.denied = new Set();
   http.get.mockReset();
   http.post.mockReset();
   http.get.mockResolvedValue(response([], 0));
@@ -438,5 +440,14 @@ describe("Explain in Insights", () => {
       "true",
     );
     await waitFor(() => expect(http.get).toHaveBeenCalled());
+  });
+
+  it("opens the hub Reports tab when Insights is denied instead of the legacy observe path", async () => {
+    capabilities.denied = new Set(["insights"]);
+    renderRun(runOf());
+    openMenu();
+    await act(async () => fireEvent.click(item("Explain “No” in Insights")));
+    expect(handoff().path).toBe("/dashboard/insights/project-1/reports");
+    expect(compactCalls()).toHaveLength(0);
   });
 });

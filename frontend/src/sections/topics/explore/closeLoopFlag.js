@@ -1,14 +1,13 @@
-import { useEffect, useState } from "react";
-import posthog from "posthog-js";
+import { useSyncExternalStore } from "react";
 import { isTopicsTabEnabled, useTopicsTabEnabled } from "../topicsTabFlag";
 
 // The `topicsCloseLoop` UI flag: the fix plan card and its Fix plan button on
-// a topic page, which also need the topicsTab flag. On with the runtime
-// setting VITE_TOPICS_CLOSE_LOOP=on (window.__FUTURE_AGI_CONFIG__, written at
-// container start), the build env of the same name, or the PostHog flag
-// `topicsCloseLoop` (per organization). Tests use the override.
+// a topic page, which also need the topicsTab flag. Always on by default
+// (independent of PostHog); turn off with VITE_TOPICS_CLOSE_LOOP=off (runtime
+// window.__FUTURE_AGI_CONFIG__ or build env). Tests use the override.
 
 export const TOPICS_CLOSE_LOOP_FLAG = "topicsCloseLoop";
+const ON_VALUES = new Set(["on", "true", "1"]);
 let override = null;
 const listeners = new Set();
 
@@ -17,17 +16,21 @@ function ownSetting() {
   try {
     const runtime =
       globalThis.window?.__FUTURE_AGI_CONFIG__?.VITE_TOPICS_CLOSE_LOOP;
-    const env = String(
+    const setting =
       String(runtime ?? "").trim() ||
-        (import.meta.env.VITE_TOPICS_CLOSE_LOOP ?? ""),
-    ).toLowerCase();
-    if (["on", "true", "1"].includes(env.trim())) return true;
-    return Boolean(
-      posthog?.__loaded && posthog.isFeatureEnabled(TOPICS_CLOSE_LOOP_FLAG),
-    );
+      String(import.meta.env.VITE_TOPICS_CLOSE_LOOP ?? "").trim();
+    if (setting === "") return true;
+    return ON_VALUES.has(setting.toLowerCase());
   } catch {
-    return false;
+    return true;
   }
+}
+
+function subscribe(listener) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
 }
 
 export function isTopicsCloseLoopEnabled() {
@@ -41,21 +44,6 @@ export function setTopicsCloseLoopOverride(value) {
 
 export function useTopicsCloseLoopEnabled() {
   const topicsTab = useTopicsTabEnabled();
-  const [enabled, setEnabled] = useState(ownSetting);
-  useEffect(() => {
-    const update = () => setEnabled(ownSetting());
-    listeners.add(update);
-    let unsubscribe;
-    try {
-      if (posthog?.__loaded) unsubscribe = posthog.onFeatureFlags(update);
-    } catch {
-      unsubscribe = undefined;
-    }
-    update();
-    return () => {
-      listeners.delete(update);
-      if (typeof unsubscribe === "function") unsubscribe();
-    };
-  }, []);
+  const enabled = useSyncExternalStore(subscribe, ownSetting);
   return enabled && topicsTab;
 }

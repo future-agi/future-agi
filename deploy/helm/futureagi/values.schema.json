@@ -318,7 +318,7 @@
       "properties": {
         "existingSecret": {
           "type": "string",
-          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
+          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless agentccWebhookSecret is set) and GATEWAY_POOL_MASTER_KEY (unless gatewayPoolMasterKey is set). When agentccConnectors.enabled is true it must also contain AGENTCC_MCP_STATE_KEYS (at least 32 bytes). Empty: generated. Required with Argo CD, which cannot lookup the generated Secret."
         },
         "llm": {
           "type": "object",
@@ -2720,6 +2720,122 @@
         "topologySpreadConstraints": {
           "type": "array",
           "description": "Topology spread constraints. Empty: the top-level `topologySpreadConstraints`."
+        }
+      }
+    },
+    "agentccConnectors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the in-cluster K2 REST connector runtime and wire it to the gateway and backend."
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Replicas of the stateless connector runtime."
+        },
+        "preStopSleepSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds each runtime pod sleeps before stopping."
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain."
+        },
+        "allowInsecureRuntimeURL": {
+          "type": "boolean",
+          "description": "Allow the default private HTTP ClusterIP runtime URL. Set false only when runtime.url points at an HTTPS endpoint."
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Optional complete HTTPS runtime base URL. Empty uses the chart's private HTTP ClusterIP Service. An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service."
+            }
+          }
+        },
+        "oauthClients": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend and worker pods copy it into private in-memory files; restart them after rotating this Secret."
+            },
+            "key": {
+              "type": "string",
+              "description": "Key in oauthClients.existingSecret containing the JSON document."
+            }
+          }
+        },
+        "mcpFeatures": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "appRegistrationEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. Off by default."
+            },
+            "dcrOneClickEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. Effective only when appRegistrationEnabled is true."
+            },
+            "managedVendorEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials and standard-key fallback for managed connectors. Either this or managedVendorBridgeStandardKeys enables managed vendor resolution."
+            },
+            "managedVendorBridgeStandardKeys": {
+              "type": "boolean",
+              "description": "[AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Also fall back to standard provider key variables (for example PERPLEXITY_API_KEY) for managed connectors. It is independently opt-in."
+            }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "description": "Resources of each connector runtime pod."
+        },
+        "podAnnotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Pod annotations."
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra pod labels."
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Node selector. Empty: the top-level nodeSelector."
+        },
+        "tolerations": {
+          "type": "array",
+          "description": "Tolerations. Empty: the top-level tolerations."
+        },
+        "affinity": {
+          "type": "object",
+          "description": "Affinity. Empty: the top-level affinity."
+        },
+        "topologySpreadConstraints": {
+          "type": "array",
+          "description": "Topology spread constraints. Empty: the top-level topologySpreadConstraints."
+        },
+        "pdb": {
+          "type": "object",
+          "description": "PodDisruptionBudget for the connector runtime."
         }
       }
     },

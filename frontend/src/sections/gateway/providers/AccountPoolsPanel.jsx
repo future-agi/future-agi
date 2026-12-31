@@ -52,8 +52,10 @@ import GatewayEmptyState from "../components/GatewayEmptyState";
 import { GATEWAY_VIEWER_ACCOUNTS_REASON } from "../constants/gatewayAdmin";
 import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import AccountPoolRow from "./AccountPoolRow";
+import { refreshAccountToast } from "./accountRefresh";
 import AddPoolAccountDialog from "./AddPoolAccountDialog";
 import ConnectedAccountTestDialog from "./ConnectedAccountTestDialog";
+import ResetLimitDialog from "./ResetLimitDialog";
 import {
   FEATURED_OAUTH_PROVIDERS,
   MORE_OAUTH_PROVIDERS,
@@ -63,6 +65,7 @@ import {
   providerBrandSrc,
 } from "./providerBrands";
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
+import { useRefreshAccountLimits } from "./hooks/useRefreshAccountLimits";
 import { modelsForAccount } from "./hooks/useConnectedAccountModels";
 import {
   ACCOUNT_POOL_HEALTH_QUERY_KEY,
@@ -75,8 +78,8 @@ import {
   useAccountPools,
   useDeletePoolAccount,
   useExchangePoolOAuth,
+  useRefreshPoolAccount,
   useRefreshPoolModels,
-  useRefreshPoolOAuth,
   useUpdatePoolAccount,
   useUpdatePoolPolicy,
 } from "./hooks/useAccountPools";
@@ -480,8 +483,9 @@ export default function AccountPoolsPanel({
   // token is expired.
   const [refreshFailedIds, setRefreshFailedIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
+  const [resetTarget, setResetTarget] = useState(null);
   const [testOpen, setTestOpen] = useState(false);
-  const [testAccount, setTestAccount] = useState(null);
+  const [testAccountId, setTestAccountId] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
   const [limits, setLimits] = useState({
     daily_token_cap: "",
@@ -502,8 +506,9 @@ export default function AccountPoolsPanel({
   const inRouter = useInRouterContext();
   const updatePolicy = useUpdatePoolPolicy();
   const [savedPolicy, setSavedPolicy] = useState({});
-  const refreshOAuth = useRefreshPoolOAuth();
+  const refreshAccount = useRefreshPoolAccount();
   const refreshModels = useRefreshPoolModels();
+  const accountLimits = useRefreshAccountLimits();
   const [oauthNotice, setOauthNotice] = useState(null);
 
   // The server refuses a Viewer every write here, their own account included.
@@ -555,13 +560,22 @@ export default function AccountPoolsPanel({
 
   // Only users who can manage at least one account get the control; the gateway
   // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
-  const canRefreshModels = useMemo(
-    () =>
-      !readOnly &&
-      accounts.some((acc) =>
-        canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
-      ),
-    [accounts, currentUserId, canEdit, readOnly],
+  const managedAccounts = useMemo(() => {
+    if (readOnly) return [];
+    return accounts.filter((acc) =>
+      canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
+    );
+  }, [accounts, currentUserId, canEdit, readOnly]);
+  const canRefreshModels = managedAccounts.length > 0;
+
+  // Read from the list, so a refresh while the dialog is open reaches it.
+  const testAccount = useMemo(() => {
+    const live = accounts.find((acc) => acc.id === testAccountId);
+    return live ? { ...live, label: accountDisplayLabel(live) } : null;
+  }, [accounts, testAccountId]);
+  const testModels = useMemo(
+    () => modelsForAccount(testAccount),
+    [testAccount],
   );
 
   const handleRefreshModels = async () => {
@@ -642,24 +656,32 @@ export default function AccountPoolsPanel({
     }
   };
 
-  const handleRefreshOAuth = (account) =>
-    run(
-      account.id,
-      async () => {
-        try {
-          await refreshOAuth.mutateAsync(account.id);
-          setRefreshFailedIds((prev) => {
-            const next = new Set(prev);
-            next.delete(account.id);
-            return next;
-          });
-        } catch (err) {
-          setRefreshFailedIds((prev) => new Set(prev).add(account.id));
-          throw err;
-        }
-      },
-      `Refreshed OAuth token for ${account.label || account.provider}`,
-    );
+  const handleRefresh = (account) =>
+    run(account.id, async () => {
+      try {
+        const res = await refreshAccount.mutateAsync(account.id);
+        const refreshFailed =
+          res?.credentials === "failed" ||
+          res?.credentials === "reauth_required" ||
+          res?.models?.status === "failed";
+        setRefreshFailedIds((prev) => {
+          const next = new Set(prev);
+          if (refreshFailed) next.add(account.id);
+          else next.delete(account.id);
+          return next;
+        });
+        const { message, variant } = res?.onlySignIn
+          ? {
+              message: `Refreshed OAuth token for ${account.label || account.provider}`,
+              variant: "success",
+            }
+          : refreshAccountToast(res);
+        enqueueSnackbar(message, { variant });
+      } catch (err) {
+        setRefreshFailedIds((prev) => new Set(prev).add(account.id));
+        throw err;
+      }
+    });
 
   const handleReconnect = (account) => {
     openConnectModal(normalizeProviderKey(account.provider), {
@@ -698,7 +720,7 @@ export default function AccountPoolsPanel({
   };
 
   const openTest = (account) => {
-    setTestAccount({ ...account, label: accountDisplayLabel(account) });
+    setTestAccountId(account.id);
     setTestOpen(true);
   };
 
@@ -971,15 +993,26 @@ export default function AccountPoolsPanel({
             Connected subscriptions
           </Typography>
           {canRefreshModels && (
-            <Button
-              size="small"
-              variant="outlined"
-              onClick={handleRefreshModels}
-              disabled={refreshModels.isPending}
-              data-testid="connected-accounts-refresh-models-btn"
-            >
-              {refreshModels.isPending ? "Refreshing..." : "Refresh models"}
-            </Button>
+            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => accountLimits.refresh(managedAccounts)}
+                disabled={accountLimits.refreshing}
+                data-testid="connected-accounts-refresh-usage-btn"
+              >
+                {accountLimits.refreshing ? "Refreshing..." : "Refresh usage"}
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={handleRefreshModels}
+                disabled={refreshModels.isPending}
+                data-testid="connected-accounts-refresh-models-btn"
+              >
+                {refreshModels.isPending ? "Refreshing..." : "Refresh models"}
+              </Button>
+            </Stack>
           )}
         </Stack>
 
@@ -1063,8 +1096,9 @@ export default function AccountPoolsPanel({
                         onViewUsage={onViewUsage}
                         onTest={openTest}
                         onEditLimits={openLimits}
-                        onRefreshOAuth={handleRefreshOAuth}
+                        onRefresh={handleRefresh}
                         onReconnect={handleReconnect}
+                        onResetLimit={setResetTarget}
                       />
                     ))}
                   </Stack>
@@ -1097,8 +1131,9 @@ export default function AccountPoolsPanel({
                             onViewUsage={onViewUsage}
                             onTest={openTest}
                             onEditLimits={openLimits}
-                            onRefreshOAuth={handleRefreshOAuth}
+                            onRefresh={handleRefresh}
                             onReconnect={handleReconnect}
+                            onResetLimit={setResetTarget}
                           />
                         ))}
                       </TableBody>
@@ -1306,7 +1341,7 @@ export default function AccountPoolsPanel({
         open={testOpen}
         onClose={() => setTestOpen(false)}
         account={testAccount}
-        models={modelsForAccount(testAccount)}
+        models={testModels}
       />
 
       <ClosableDialog
@@ -1358,6 +1393,13 @@ export default function AccountPoolsPanel({
           </Button>
         </DialogActions>
       </ClosableDialog>
+
+      {resetTarget && (
+        <ResetLimitDialog
+          account={resetTarget}
+          onClose={() => setResetTarget(null)}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(removeTarget)}

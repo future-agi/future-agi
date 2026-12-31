@@ -57,9 +57,9 @@ def shown_row_ids(dataset, selection, *, user_id=None):
     """Ids of the rows the dataset table shows for these filters, search and sort.
 
     Resolved by the table read's own code, and strictly: a filter that can't be
-    applied must never widen a delete. The sort is part of it, because the table
-    leaves out rows that have no value to sort by. ``user_id`` is who "me" is in
-    a filter.
+    applied must never widen a delete. A sort only orders: the table shows rows
+    that have no value to sort by last, so they are deleted too. ``user_id`` is
+    who "me" is in a filter.
     """
     from model_hub.services.dataset_version_save import (
         SaveError,

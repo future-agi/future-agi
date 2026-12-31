@@ -454,7 +454,7 @@ func TestAnthropicOAuth_CreateRehydrateAndLiveModelsHeaders(t *testing.T) {
 		}
 	}
 
-	// fetchLiveProviderModels sends Authorization: Bearer, anthropic-version, and anthropic-beta.
+	// discoverModels sends Authorization: Bearer, anthropic-version, and anthropic-beta.
 	var gotHeaders http.Header
 	var gotURL string
 	modelsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -472,9 +472,9 @@ func TestAnthropicOAuth_CreateRehydrateAndLiveModelsHeaders(t *testing.T) {
 	mgr.providerBaseOverrides = map[string]string{"anthropic": modelsSrv.URL}
 	mgr.mu.Unlock()
 
-	modelsList, isFallback, err := mgr.fetchLiveProviderModels(context.Background(), storedPool, "sk-ant-oat01-team-pool")
-	if err != nil || isFallback {
-		t.Fatalf("fetchLiveProviderModels err=%v fallback=%v", err, isFallback)
+	res, err := mgr.discoverModels(context.Background(), storedPool, CredentialMaterial{AccessToken: "sk-ant-oat01-team-pool"})
+	if err != nil || res.Static {
+		t.Fatalf("discoverModels = %+v, %v", res, err)
 	}
 	if gotURL != "/models" {
 		t.Fatalf("models path = %q, want /models", gotURL)
@@ -488,7 +488,7 @@ func TestAnthropicOAuth_CreateRehydrateAndLiveModelsHeaders(t *testing.T) {
 	if gotHeaders.Get("anthropic-beta") != AnthropicOAuthBetaHeader {
 		t.Fatalf("anthropic-beta = %q, want %q", gotHeaders.Get("anthropic-beta"), AnthropicOAuthBetaHeader)
 	}
-	if len(modelsList) != 2 {
-		t.Fatalf("unexpected modelsList: %v", modelsList)
+	if len(res.Models) != 2 {
+		t.Fatalf("unexpected models: %v", res.Models)
 	}
 }

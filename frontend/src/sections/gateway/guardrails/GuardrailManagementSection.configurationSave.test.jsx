@@ -97,12 +97,11 @@ describe("Guardrails > Configuration Save and activate", () => {
     ]);
   });
 
-  // `checks: {}` is what a rule's switch on the Rules tab stores beside it.
+  // checks: {} is what a rule switch stores beside it.
   it.each([
     ["with the empty checks a switch leaves", { checks: {} }],
     ["never switched", {}],
   ])("removes the last rule, %s", async (_state, carrier) => {
-    const user = userEvent.setup();
     stored.guardrails = {
       ...carrier,
       rules: [
@@ -117,6 +116,7 @@ describe("Guardrails > Configuration Save and activate", () => {
         },
       ],
     };
+    const user = userEvent.setup();
     renderPage(<GuardrailManagementSection />);
 
     await user.click(screen.getByRole("button", { name: /^Remove/ }));
@@ -128,12 +128,29 @@ describe("Guardrails > Configuration Save and activate", () => {
     );
     await user.click(screen.getByRole("button", { name: "Save and activate" }));
 
-    // update-config merge-patches guardrails, so an already stored empty
-    // `checks: {}` carrier is preserved without being resent.
     expect(post).toHaveBeenCalledTimes(1);
     expect(post.mock.calls[0].slice(0, 2)).toEqual([
       "/agentcc/gateways/gw-1/update-config/",
       { guardrails: { rules: [] }, expected_version: 3 },
     ]);
+  });
+
+  it("shows the saved settings after a save, not the edit it was made from", async () => {
+    const user = userEvent.setup();
+    const view = renderPage(<GuardrailManagementSection />);
+    const failOpen = () => screen.getByRole("checkbox", { name: /fail open/i });
+    await user.click(failOpen());
+    await user.click(screen.getByRole("button", { name: "Save and activate" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/You have unsaved changes/)).toBeNull(),
+    );
+
+    // Another admin turns it off again: the next read is what the page shows.
+    stored.guardrails = { ...stored.guardrails, fail_open: true };
+    view.rerender(<GuardrailManagementSection />);
+    expect(failOpen()).toBeChecked();
+    stored.guardrails = { ...stored.guardrails, fail_open: false };
+    view.rerender(<GuardrailManagementSection />);
+    expect(failOpen()).not.toBeChecked();
   });
 });

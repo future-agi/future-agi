@@ -450,7 +450,9 @@ async def test_concurrent_slow_completions_run_without_serializing(
         entered += 1
         if entered == concurrency:
             all_entered.set()
-        await asyncio.wait_for(all_entered.wait(), timeout=5.0)
+        # Allow xdist/Postgres contention while all 15 holds reach the stub;
+        # any serialization across gateway calls still deadlocks the barrier.
+        await asyncio.wait_for(all_entered.wait(), timeout=30.0)
         return httpx.Response(
             200,
             json={"ok": True},

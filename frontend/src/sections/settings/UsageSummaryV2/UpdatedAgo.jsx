@@ -6,7 +6,7 @@ import { formatDistanceStrict } from "date-fns";
 const TICK_MS = 5000;
 const MINUTE_MS = 60000;
 
-export default function UpdatedAgo({ at }) {
+export default function UpdatedAgo({ at, announce = false }) {
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
@@ -29,7 +29,7 @@ export default function UpdatedAgo({ at }) {
         variant="caption"
         color="text.secondary"
         noWrap
-        aria-live={isFresh ? "polite" : "off"}
+        aria-live={announce && isFresh ? "polite" : "off"}
       >
         {`Updated ${ago}`}
       </Typography>
@@ -37,4 +37,7 @@ export default function UpdatedAgo({ at }) {
   );
 }
 
-UpdatedAgo.propTypes = { at: PropTypes.number.isRequired };
+UpdatedAgo.propTypes = {
+  at: PropTypes.number.isRequired,
+  announce: PropTypes.bool,
+};

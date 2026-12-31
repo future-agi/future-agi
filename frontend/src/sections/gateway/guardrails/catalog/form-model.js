@@ -272,7 +272,9 @@ function inputValidationError(meta, fields) {
   ];
   for (const pattern of patterns) {
     // Strip Go RE2 inline flags like (?i) before checking basic JS regex syntax.
-    const normalized = pattern.replace(/^\(\?[imsU-]+\)/, "");
+    const normalized = pattern
+      .replace(/^\(\?[imsU-]+\)/, "")
+      .replace(/\(\?P<\w+>/g, "(");
     try {
       // eslint-disable-next-line no-new
       new RegExp(normalized);

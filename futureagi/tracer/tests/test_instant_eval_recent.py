@@ -160,8 +160,8 @@ def _ids(*pairs):
 
 
 # ─── The switch ──────────────────────────────────────────────────────────────
-OFF = ("self_hosted_off", "hosted_not_in_group", "hosted_posthog_off", "hosted_raises")
-ON = ("self_hosted_on", "hosted_in_group")
+OFF = ("self_hosted_off", "hosted_off")
+ON = ("self_hosted_on", "hosted_on", "hosted_posthog_off", "hosted_raises")
 
 
 def _switch(mode, settings, monkeypatch, organization):
@@ -169,21 +169,12 @@ def _switch(mode, settings, monkeypatch, organization):
     asked: list = []
     hosted = mode.startswith("hosted")
     settings.CLOUD_DEPLOYMENT = "DEV" if hosted else ""
-    # A hosted deployment ignores the setting, so it is on where it must not
-    # matter.
-    settings.INSIGHTS_HUB = mode != "self_hosted_off"
-    if mode in ("hosted_in_group", "hosted_not_in_group"):
-
-        def flag(name, distinct_id, groups=None):
-            asked.append((name, groups))
-            wanted = {"organization": str(organization.id)}
-            return mode == "hosted_in_group" and groups == wanted
-
-        monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    elif mode == "self_hosted_off":
-        # The flag is on, so the 404 shows a self-hosted install never asks.
+    settings.INSIGHTS_HUB = mode not in OFF
+    if mode in ("self_hosted_off", "hosted_off", "self_hosted_on", "hosted_on"):
         monkeypatch.setattr(
-            posthog_tracker, "is_feature_enabled", lambda *_, **__: True
+            posthog_tracker,
+            "is_feature_enabled",
+            lambda *args, **kwargs: asked.append(args) or (mode in OFF),
         )
     elif mode == "hosted_posthog_off":
         monkeypatch.setattr(posthog_tracker, "client", None)
@@ -215,12 +206,7 @@ def test_recent_answers_404_while_the_hub_is_off(
         response = auth_client.get(RECENT, query)
         assert response.status_code == status.HTTP_404_NOT_FOUND, response.content
         assert "runs" not in str(response.content)
-    if mode == "hosted_not_in_group":
-        group = {"organization": str(organization.id)}
-        assert asked and all(entry == ("insightsHub", group) for entry in asked)
-    if mode == "hosted_raises":
-        # The setting is on, so only a failed flag check can explain the 404.
-        assert asked and all(entry == ("raised", None) for entry in asked)
+    assert asked == []
     # History itself does not depend on the hub.
     runs = auth_client.get(RUNS, {"project_id": str(observe_project.id)})
     assert runs.status_code == status.HTTP_200_OK, runs.content
@@ -237,8 +223,9 @@ def test_recent_answers_once_the_hub_is_on(
     monkeypatch,
 ):
     task = _run(observe_project, eval_template, hours_ago=1)
-    _switch(mode, settings, monkeypatch, organization)
+    asked = _switch(mode, settings, monkeypatch, organization)
     assert _listed(auth_client.get(RECENT)) == _ids((observe_project, task))
+    assert asked == []
 
 
 def test_the_switch_reads_no_organization_as_off(hub_on, monkeypatch):

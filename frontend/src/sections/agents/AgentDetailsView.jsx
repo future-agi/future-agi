@@ -2,7 +2,12 @@ import { Box, Button, Stack } from "@mui/material";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import VersionDetails from "src/sections/agents/VersionDetails/VersionDetails";
 import VersionManagement from "src/sections/agents/VersionManagement/VersionManagement";
-import { useLocation, useNavigate, useParams } from "react-router";
+import {
+  Link as RouterLink,
+  useLocation,
+  useNavigate,
+  useParams,
+} from "react-router";
 import VersionsListSkeleton from "./skeletons/VersionsListSkeleton";
 import { AgentDropdown } from "./VersionDetails/AgentDropdown";
 import Iconify from "src/components/iconify";
@@ -11,6 +16,7 @@ import { useAgentDefinitionVersions } from "src/api/agent-definition/agent-defin
 import { useAgentDetail } from "src/api/agents/agentDetail";
 import ErrorState from "src/components/error-state";
 import SvgColor from "src/components/svg-color";
+import { CONNECTED_AGENTS_PATH } from "src/sections/agent-playground/agentsTabs";
 import CreateAgentScenarioHelp from "./CreateAgentScenarioHelp";
 
 const AgentDetailsView = () => {
@@ -30,6 +36,8 @@ const AgentDetailsView = () => {
     refetch,
   } = useAgentDefinitionVersions({ selectedAgentId: agentDefinitionId });
   const agent = useAgentDetail(agentDefinitionId);
+  // Retrying can't bring back an agent that is gone or in another workspace.
+  const agentNotFound = !agent.data && agent.error?.statusCode === 404;
 
   // To access the flattened results:
   const versions = useMemo(
@@ -95,71 +103,95 @@ const AgentDetailsView = () => {
             <AgentDropdown />
           </Stack>
 
-          <Button
-            size="small"
-            variant="outlined"
-            color="primary"
-            onClick={() => setOpenScenarioHelp(true)}
-            sx={{ flexShrink: 0 }}
-            startIcon={
-              <SvgColor
-                src="/assets/icons/ic_add.svg"
-                width="14px"
-                sx={{ bgcolor: "primary.main" }}
-              />
+          {!agentNotFound && (
+            <Button
+              size="small"
+              variant="outlined"
+              color="primary"
+              onClick={() => setOpenScenarioHelp(true)}
+              sx={{ flexShrink: 0 }}
+              startIcon={
+                <SvgColor
+                  src="/assets/icons/ic_add.svg"
+                  width="14px"
+                  sx={{ bgcolor: "primary.main" }}
+                />
+              }
+            >
+              Create scenarios
+            </Button>
+          )}
+        </Box>
+      </Box>
+      {agentNotFound ? (
+        <Box bgcolor="background.paper" flex={1} overflow="auto">
+          <ErrorState
+            title="Agent not found"
+            detail="It may have been deleted, or it belongs to another workspace."
+            action={
+              <Button
+                component={RouterLink}
+                to={CONNECTED_AGENTS_PATH}
+                size="small"
+                variant="outlined"
+                color="inherit"
+              >
+                Back to agents
+              </Button>
             }
-          >
-            Create scenarios
-          </Button>
+          />
         </Box>
-      </Box>
-      <Box display="flex" flex={1} overflow="hidden">
-        <Box
-          maxWidth={"233px"}
-          borderRight="1px solid"
-          borderColor="divider"
-          overflow="hidden"
-          bgcolor="background.paper"
-        >
-          {isLoading ? (
-            <VersionsListSkeleton />
-          ) : (
-            <VersionManagement
-              key={agentDefinitionId}
-              agentId={agentDefinitionId}
-              connected={!!agent.data?.connected}
-              fetchNextVersions={fetchNextPage}
-              hasNextVersions={hasNextPage}
-              isFetchingNextVersions={isFetchingNextPage}
-              versions={versions}
-              selectedVersion={selectedVersion}
-              onVersionChange={setSelectedVersion}
-            />
-          )}
-        </Box>
-        <Box bgcolor={"background.paper"} flex={4} overflow="auto">
-          {isError && !selectedVersion ? (
-            <ErrorState
-              title="Could not load this agent's versions"
-              detail="Try again in a moment."
-              onRetry={refetch}
-            />
-          ) : (
-            <VersionDetails
-              key={agentDefinitionId}
-              versionId={selectedVersion}
-              onVersionChange={setSelectedVersion}
-            />
-          )}
-        </Box>
-      </Box>
-      <CreateAgentScenarioHelp
-        open={openScenarioHelp}
-        onClose={() => {
-          isNewAgentRef.current = false;
-          setOpenScenarioHelp(false);
-        }}
-      />
+      ) : (
+        <>
+          <Box display="flex" flex={1} overflow="hidden">
+            <Box
+              maxWidth={"233px"}
+              borderRight="1px solid"
+              borderColor="divider"
+              overflow="hidden"
+              bgcolor="background.paper"
+            >
+              {isLoading ? (
+                <VersionsListSkeleton />
+              ) : (
+                <VersionManagement
+                  key={agentDefinitionId}
+                  agentId={agentDefinitionId}
+                  connected={!!agent.data?.connected}
+                  fetchNextVersions={fetchNextPage}
+                  hasNextVersions={hasNextPage}
+                  isFetchingNextVersions={isFetchingNextPage}
+                  versions={versions}
+                  selectedVersion={selectedVersion}
+                  onVersionChange={setSelectedVersion}
+                />
+              )}
+            </Box>
+            <Box bgcolor={"background.paper"} flex={4} overflow="auto">
+              {isError && !selectedVersion ? (
+                <ErrorState
+                  title="Could not load this agent's versions"
+                  detail="Try again in a moment."
+                  onRetry={refetch}
+                />
+              ) : (
+                <VersionDetails
+                  key={agentDefinitionId}
+                  versionId={selectedVersion}
+                  onVersionChange={setSelectedVersion}
+                />
+              )}
+            </Box>
+          </Box>
+          <CreateAgentScenarioHelp
+            open={openScenarioHelp}
+            onClose={() => {
+              isNewAgentRef.current = false;
+              setOpenScenarioHelp(false);
+            }}
+          />
+        </>
+      )}
     </Box>
   );
 };

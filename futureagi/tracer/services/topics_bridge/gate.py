@@ -1,17 +1,13 @@
 """Whether the Topics explore reads are on for an organization, decided on the
 server so its APIs agree with the frontend flag.
 
-- Self-hosted: on only when the ``TOPICS_EXPLORE`` setting is on.
-- Hosted (``CLOUD_DEPLOYMENT`` names a region): on only when the
-  ``topicsExplore`` PostHog flag is on for the organization's group.
-
-Anything that cannot be decided reads as off: no organization, PostHog not
-configured, a flag that is missing, or a flag call that fails.
+On by default everywhere (Cloud and self-hosted), independent of PostHog.
+Set ``TOPICS_EXPLORE=off`` to disable explore reads. Requests without an
+organization still read as off.
 """
 
 from functools import wraps
 
-import structlog
 from django.conf import settings
 
 from tfc.ee_loader import is_cloud_env
@@ -19,8 +15,6 @@ from tracer.utils.workspace_scope import get_request_organization
 
 FLAG = "topicsExplore"
 ORGANIZATION_GROUP = "organization"
-
-logger = structlog.get_logger(__name__)
 
 
 def hosted() -> bool:
@@ -30,25 +24,7 @@ def hosted() -> bool:
 def enabled_for(organization, user=None) -> bool:
     if organization is None:
         return False
-    if not hosted():
-        return bool(getattr(settings, "TOPICS_EXPLORE", False))
-    try:
-        from analytics.posthog_util import posthog_tracker
-
-        distinct_id = getattr(user, "pk", None) or organization.pk
-        return bool(
-            posthog_tracker.is_feature_enabled(
-                FLAG,
-                distinct_id,
-                groups={ORGANIZATION_GROUP: str(organization.pk)},
-            )
-        )
-    except Exception:
-        # The flag service is an external call: any failure leaves the reads off.
-        logger.exception(
-            "topics_explore_flag_unavailable", organization_id=str(organization.pk)
-        )
-        return False
+    return bool(getattr(settings, "TOPICS_EXPLORE", True))
 
 
 def topics_explore_enabled(request) -> bool:

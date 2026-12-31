@@ -10,6 +10,7 @@ import ChartPanel, { AnalyticsQueryState } from "./ChartPanel";
 import { unstoredLatencyNote } from "./unstoredNote";
 import { isWholeTick } from "./axisLabels";
 import { EMPTY } from "../utils/formatters";
+import { isolatedPointMarkers } from "../utils/chartMarkers";
 import {
   UTC_DAYS_NOTE,
   bucketTime,
@@ -24,7 +25,7 @@ import {
 function formatLatency(value) {
   if (value == null) return EMPTY;
   const num = Number(value);
-  if (Number.isNaN(num)) return EMPTY;
+  if (!Number.isFinite(num)) return EMPTY;
   if (num >= 1000) return `${(num / 1000).toFixed(2)}s`;
   return `${Math.round(num)}ms`;
 }
@@ -44,7 +45,12 @@ const SUMMARY_STATS = [
 // Chart builder
 // ---------------------------------------------------------------------------
 
-function buildLatencyChartOptions(theme, time) {
+function buildLatencyChartOptions(theme, time, series) {
+  const colors = [
+    theme.palette.success.main, // P50
+    theme.palette.warning.main, // P95
+    theme.palette.error.main, // P99
+  ];
   return {
     chart: {
       type: "line",
@@ -52,11 +58,12 @@ function buildLatencyChartOptions(theme, time) {
       zoom: { enabled: false },
       fontFamily: theme.typography.fontFamily,
     },
-    colors: [
-      theme.palette.success.main, // P50
-      theme.palette.warning.main, // P95
-      theme.palette.error.main, // P99
-    ],
+    colors,
+    markers: isolatedPointMarkers(
+      series,
+      colors,
+      theme.palette.background.paper,
+    ),
     dataLabels: { enabled: false },
     stroke: {
       curve: "smooth",
@@ -168,8 +175,8 @@ const LatencyAnalytics = ({ start, end, granularity, gatewayId }) => {
   // Day buckets read in the zone the API cut them in.
   const { day, utc } = bucketTime(granularity, data);
   const chartOptions = useMemo(
-    () => buildLatencyChartOptions(theme, { day, utc }),
-    [theme, day, utc],
+    () => buildLatencyChartOptions(theme, { day, utc }, chartSeries),
+    [theme, day, utc, chartSeries],
   );
 
   return (

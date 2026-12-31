@@ -111,6 +111,14 @@ def allow_empty_optional_keys(config: dict[str, Any]) -> bool:
     return config.get("eval_type_id") == "AgentEvaluator"
 
 
+def _missing_input_message(missing_keys: list[str]) -> str:
+    """Name a single empty input directly; list several as alternatives."""
+    keys_label = ", ".join(f"'{key}'" for key in missing_keys)
+    if len(missing_keys) == 1:
+        return f"No input received for {keys_label}. Please check your input."
+    return f"No input received for any of {keys_label}. Please check your inputs."
+
+
 def validate_eval_inputs(
     eval_template, values: dict[str, Any], mapped_keys: Any | None = None
 ) -> tuple[dict | None, dict[str, Any]]:
@@ -141,11 +149,8 @@ def validate_eval_inputs(
         # the engine. Trip the all-empty guard so the failure mode
         # matches "every mapped input empty".
         if is_custom_eval and mapped_keys is not None:
-            keys_label = ", ".join(f"'{k}'" for k in sorted(declared_keys))
-            raise MissingEvalInputError(
-                f"No input received for any of {keys_label}. Please check your inputs.",
-                fields=sorted(declared_keys),
-            )
+            missing = sorted(declared_keys)
+            raise MissingEvalInputError(_missing_input_message(missing), fields=missing)
         return None, values
 
     if is_custom_eval:
@@ -159,11 +164,7 @@ def validate_eval_inputs(
         )
 
         if not nonempty:
-            keys_label = ", ".join(f"'{k}'" for k in sorted(keys_to_check))
-            raise MissingEvalInputError(
-                f"No input received for any of {keys_label}. Please check your inputs.",
-                fields=sorted(keys_to_check),
-            )
+            raise MissingEvalInputError(_missing_input_message(empty), fields=empty)
 
         normalized = dict(values)
         for k in declared_keys:
@@ -189,8 +190,5 @@ def validate_eval_inputs(
         if key in optional_keys:
             continue
         if is_empty_value(values[key]):
-            raise MissingEvalInputError(
-                f"No input received for '{key}'. Please check your input.",
-                fields=(key,),
-            )
+            raise MissingEvalInputError(_missing_input_message([key]), fields=(key,))
     return None, values

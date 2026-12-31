@@ -66,6 +66,10 @@ export default function ImprovePromptDrawer({
   };
   const improvedPromptCloseClicked = useRef(false);
   const cancelRunRef = useRef(null);
+  // The request under way, until it gives a result or the drawer closes.
+  const pendingRequestRef = useRef(null);
+  // The instruction a failed run put back into the field.
+  const restoredInstructionRef = useRef(null);
   // Register cancel cleanup BEFORE useActiveSocket so on unmount the active
   // run settles quietly before useActiveSocket closes the underlying socket.
   useEffect(() => {
@@ -81,6 +85,8 @@ export default function ImprovePromptDrawer({
     control,
     handleSubmit,
     reset,
+    getValues,
+    setValue,
     formState: { isValid },
   } = useForm({
     resolver: zodResolver(schema),
@@ -289,14 +295,28 @@ export default function ImprovePromptDrawer({
       });
     },
     onSuccess: () => {
+      pendingRequestRef.current = null;
       trackEvent(Events.promptImprovePromptClicked, {
         [PropertyName.promptId]: id,
       });
     },
-    onError: (error) => {
+    onError: (error, request) => {
       logger.error("Error generating prompt:", error);
+      restoreFailedInstruction(request);
     },
   });
+
+  // A failed run gave no answer to its instruction: take the message out of
+  // the list and put its text back, so Improve can be pressed again.
+  const restoreFailedInstruction = (request) => {
+    // A closed drawer or a newer run owns the form now.
+    if (pendingRequestRef.current !== request) return;
+    pendingRequestRef.current = null;
+    setFollowUpPrompts((prev) => prev.slice(0, -1));
+    if (getValues("prompt")?.trim()) return;
+    restoredInstructionRef.current = request.prompt;
+    setValue("prompt", request.prompt, { shouldValidate: true });
+  };
 
   // Closing takes the message and the history away while the window still
   // slides out: its form keeps the shape it had when it was open.
@@ -322,6 +342,8 @@ export default function ImprovePromptDrawer({
     }
     handleAppendPrompt(data?.prompt);
     reset();
+    restoredInstructionRef.current = null;
+    pendingRequestRef.current = promptData;
     improvePrompt(promptData);
     setShowImrpovedPrompt(true);
 
@@ -347,6 +369,8 @@ export default function ImprovePromptDrawer({
   };
 
   const handleClose = () => {
+    pendingRequestRef.current = null;
+    restoredInstructionRef.current = null;
     cancelRunRef.current?.();
     cancelRunRef.current = null;
     if (activeSocketRef.current) {
@@ -379,8 +403,12 @@ export default function ImprovePromptDrawer({
   };
 
   const handleSoftClose = () => {
+    // Text that a failed run put back was sent already: closing does not ask
+    // about it unless the person changed it.
+    const hasNewInstruction =
+      isValid && getValues("prompt") !== restoredInstructionRef.current;
     if (
-      isValid ||
+      hasNewInstruction ||
       typedPrompt.trim() ||
       isImprovingPrompt ||
       promptHistory?.length > 0
