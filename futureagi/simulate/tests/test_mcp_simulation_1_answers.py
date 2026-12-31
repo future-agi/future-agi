@@ -409,10 +409,17 @@ def test_a_file_that_holds_secrets_comes_without_its_content(
 ):
     settings.HARNESS_VERSIONING_ENABLED = True
     agent = _agent(organization, workspace, "Support")
-    paths = ["agents/support/.env", "agents/support/Server.PEM"]
+    folder = "agents/support/"
+    paths = [
+        folder + name
+        for name in (".env", "Server.PEM", ".envrc", "prod.env", ".env.eu")
+    ]
     code = "agents/support/agent.py"
-    _stored_code(agent, "a", {**dict.fromkeys(paths, "TOKEN=plain-1\n"), code: "1\n"})
-    _stored_code(agent, "b", {**dict.fromkeys(paths, "TOKEN=plain-2\n"), code: "2\n"})
+    template = "agents/support/.env.example"
+    readable = {code: "1\n", template: "TOKEN=\n"}
+    _stored_code(agent, "a", {**dict.fromkeys(paths, "TOKEN=plain-1\n"), **readable})
+    readable[code] = "2\n"
+    _stored_code(agent, "b", {**dict.fromkeys(paths, "TOKEN=plain-2\n"), **readable})
     old = _code_version(agent, commit="a")
     new = _code_version(agent, commit="b", parent=old)
     context = MCPRequestContext(user, user.organization, workspace)
@@ -432,6 +439,7 @@ def test_a_file_that_holds_secrets_comes_without_its_content(
         ).json()
         assert web["content"] == "TOKEN=plain-2\n"
     assert ask("get_agent_version_code_file", path=code)["content"] == "2\n"
+    assert ask("get_agent_version_code_file", path=template)["content"] == "TOKEN=\n"
 
     patches = ask(
         "get_agent_version_code_patches", against=str(old.id), path=[paths[0], code]

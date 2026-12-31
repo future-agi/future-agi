@@ -314,11 +314,20 @@ def tree(version: AgentVersion) -> dict[str, Any]:
     }
 
 
+# An example of an environment file lists the names of the settings, not their values.
+_TEMPLATE_ENDINGS = (".example", ".sample", ".template", ".dist")
+
+
 def holds_secrets(path: str) -> bool:
     """Whether a file is one that holds keys, by its name: an agent gets no content."""
     from simulate.services.harness_source_inspection import _is_alk_sensitive_file
 
-    return _is_alk_sensitive_file(posixpath.basename(path).lower())
+    name = posixpath.basename(path).lower()
+    if name.startswith(".env") and name.endswith(_TEMPLATE_ENDINGS):
+        return False
+    return (
+        name.startswith(".env") or name.endswith(".env") or _is_alk_sensitive_file(name)
+    )
 
 
 def read_file(
