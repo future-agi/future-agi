@@ -65,28 +65,63 @@ def test_rename_serializer_accepts_valid_names(good_name):
     assert serializer.is_valid(), serializer.errors
 
 
-@pytest.mark.parametrize("meta_key", ["name", "agent_name"])
 @pytest.mark.parametrize("bad_name", INVALID_NAMES)
-def test_harness_job_create_serializer_rejects_bad_metadata_name(meta_key, bad_name):
+def test_harness_job_create_serializer_rejects_bad_metadata_name(bad_name):
     data = _create_data_with_secret_refs({}, {"VAPI_API_KEY": _secret_ref()})
-    data["metadata"] = {meta_key: bad_name}
+    data["metadata"] = {"name": bad_name}
     serializer = HarnessJobCreateSerializer(data=data)
     assert not serializer.is_valid()
     assert "metadata" in serializer.errors
+
+
+@pytest.mark.parametrize(
+    ("raw_agent_name", "expected"),
+    [
+        ("Support / Billing", "Support - Billing"),
+        ("ops@acme", "ops-acme"),
+        ("agent..v2", "agent-v2"),
+        (".", "-"),
+        ("back\\slash", "back-slash"),
+        ("line1\nline2", "line1-line2"),
+    ],
+)
+def test_harness_job_create_serializer_sanitizes_product_filled_agent_name(
+    raw_agent_name, expected
+):
+    data = _create_data_with_secret_refs({}, {"VAPI_API_KEY": _secret_ref()})
+    data["metadata"] = {"agent_name": raw_agent_name}
+    serializer = HarnessJobCreateSerializer(data=data)
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["metadata"]["agent_name"] == expected
+
+
+@pytest.mark.parametrize(
+    ("raw_name", "expected"),
+    [
+        ("Retail · Support/Billing", "Retail · Support-Billing"),
+        ("Retail · ops@acme", "Retail · ops-acme"),
+        ("Retail · a..b", "Retail · a-b"),
+        (".", "-"),
+    ],
+)
+def test_adaptation_request_sanitizes_product_filled_name(raw_name, expected):
+    uid = str(uuid.uuid4())
+    serializer = HarnessReleaseAgentRequestSerializer(
+        data={
+            "suite_id": uid,
+            "agent_version_id": uid,
+            "name": raw_name,
+            "idempotency_key": "k1",
+        }
+    )
+    assert serializer.is_valid(), serializer.errors
+    assert serializer.validated_data["name"] == expected
 
 
 @pytest.mark.parametrize("bad_name", INVALID_NAMES)
 def test_release_and_design_serializers_reject_bad_names(bad_name):
     uid = str(uuid.uuid4())
     serializers_to_check = [
-        HarnessReleaseAgentRequestSerializer(
-            data={
-                "suite_id": uid,
-                "agent_version_id": uid,
-                "name": bad_name,
-                "idempotency_key": "k1",
-            }
-        ),
         HarnessReleaseCustomizeRequestSerializer(
             data={
                 "suite_id": uid,

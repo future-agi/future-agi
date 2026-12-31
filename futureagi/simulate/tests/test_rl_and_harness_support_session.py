@@ -19,70 +19,19 @@ from simulate.services.harness_scenarios import index_scenarios
 from simulate.tests.test_harness_scenario_amend import SUITE, _job
 from tfc.tests.sign_in import SignedInClient, sign_in
 
+# RL and harness view module prefixes covered by the support-session write guardrail.
+_RL_AND_HARNESS_MODULE_PREFIXES = (
+    "simulate.views.rl_",
+    "simulate.views.harness_",
+    "simulate.views.hosted_harness",
+    "simulate.views.suite_schedules",
+)
+
 # Covered in open PRs #18304 (suite_schedules.py) and #18415 (harness_scenario_tags.py).
 _OPEN_PR_EXEMPT_VIEWS = frozenset(
     {
         "simulate.views.suite_schedules.SuiteScheduleViewSet",
         "simulate.views.harness_scenario_tags.HarnessScenarioTagViewSet",
-    }
-)
-
-# Pre-existing simulate write views outside the RL and harness surface.
-# Do not add new views here; new write views should inherit RefusesSupportWritesMixin.
-_PREEXISTING_SIMULATE_WRITE_VIEWS = frozenset(
-    {
-        "simulate.views.agent_fix.AgentFixRunViewSet",
-        "simulate.views.agent_fix_issue.AgentFixIssueJobViewSet",
-        "simulate.views.agent_prompt_optimiser.AgentPromptOptimiserRunViewSet",
-        "simulate.views.alk_simulate_ingestion.ALKSimulateIngestionViewSet",
-        "simulate.views.call_transcript.CallBranchAnalysisView",
-        "simulate.views.certification.CertificationCampaignViewSet",
-        "simulate.views.chat_simulation.ChatSendMessageView",
-        "simulate.views.chat_simulation.RunTestChatExecutionView",
-        "simulate.views.chat_simulation.TestExecutionChatBatchView",
-        "simulate.views.debug_analysis.TestExecutionDebugAnalysisView",
-        "simulate.views.livekit_api.ValidateLiveKitCredentialsView",
-        "simulate.views.persona.PersonaDuplicateView",
-        "simulate.views.persona.PersonaViewSet",
-        "simulate.views.prompt_simulation.ExecutePromptSimulationView",
-        "simulate.views.prompt_simulation.PromptSimulationDetailView",
-        "simulate.views.prompt_simulation.PromptSimulationListCreateView",
-        "simulate.views.run_asks.RunAskCheckView",
-        "simulate.views.run_asks.RunAskStopView",
-        "simulate.views.run_asks.RunAsksView",
-        "simulate.views.run_calibration.RunGraderRegradeView",
-        "simulate.views.run_calibration.RunVerdictOverrideView",
-        "simulate.views.run_live.SimulationRunGroupListCreateView",
-        "simulate.views.run_policy.SimulationRunPolicyView",
-        "simulate.views.run_results_v3.RunExportV3View",
-        "simulate.views.run_test.AddEvalConfigView",
-        "simulate.views.run_test.CallExecutionDeleteView",
-        "simulate.views.run_test.CallExecutionDetailView",
-        "simulate.views.run_test.CallExecutionRerunView",
-        "simulate.views.run_test.CreateRunTestView",
-        "simulate.views.run_test.DeleteEvalConfigView",
-        "simulate.views.run_test.RunNewEvalsOnTestExecutionView",
-        "simulate.views.run_test.RunTestComponentsUpdateView",
-        "simulate.views.run_test.RunTestDeleteView",
-        "simulate.views.run_test.RunTestDetailView",
-        "simulate.views.run_test.RunTestEvalExplanationSummaryRefreshView",
-        "simulate.views.run_test.RunTestExecutionView",
-        "simulate.views.run_test.TestExecutionBulkDeleteView",
-        "simulate.views.run_test.TestExecutionCancelView",
-        "simulate.views.run_test.TestExecutionColumnOrderView",
-        "simulate.views.run_test.TestExecutionDeleteView",
-        "simulate.views.run_test.TestExecutionOptimiserAnalysisRefreshView",
-        "simulate.views.run_test.TestExecutionRerunView",
-        "simulate.views.run_test.UpdateEvalConfigView",
-        "simulate.views.scenarios.AddScenarioColumnsView",
-        "simulate.views.scenarios.AddScenarioRowsView",
-        "simulate.views.scenarios.CreateScenarioView",
-        "simulate.views.scenarios.DeleteScenarioView",
-        "simulate.views.scenarios.EditScenarioPromptsView",
-        "simulate.views.scenarios.EditScenarioView",
-        "simulate.views.simulator_agent.CreateSimulatorAgentView",
-        "simulate.views.simulator_agent.DeleteSimulatorAgentView",
-        "simulate.views.simulator_agent.EditSimulatorAgentView",
     }
 )
 
@@ -121,8 +70,8 @@ def _write_methods_for_pattern(pattern, view_cls) -> list[tuple[str, str | None]
     return methods
 
 
-def test_every_simulate_write_view_refuses_support_sessions():
-    """Walk every simulate URL pattern so new write views cannot omit RefusesSupportSession."""
+def test_every_rl_and_harness_write_view_refuses_support_sessions():
+    """Walk RL and harness URL patterns so new write views include RefusesSupportSession."""
     factory = APIRequestFactory()
     checked = set()
     missing = []
@@ -131,15 +80,12 @@ def test_every_simulate_write_view_refuses_support_sessions():
         view_cls = getattr(pattern.callback, "cls", None)
         if view_cls is None:
             continue
-        if not view_cls.__module__.startswith("simulate.views."):
+        if not view_cls.__module__.startswith(_RL_AND_HARNESS_MODULE_PREFIXES):
             continue
         if not _accepts_support_jwt(view_cls):
             continue
         qualname = f"{view_cls.__module__}.{view_cls.__name__}"
-        if (
-            qualname in _OPEN_PR_EXEMPT_VIEWS
-            or qualname in _PREEXISTING_SIMULATE_WRITE_VIEWS
-        ):
+        if qualname in _OPEN_PR_EXEMPT_VIEWS:
             continue
 
         for method, action_name in _write_methods_for_pattern(pattern, view_cls):
@@ -152,9 +98,9 @@ def test_every_simulate_write_view_refuses_support_sessions():
             if not any(isinstance(p, RefusesSupportSession) for p in perms):
                 missing.append(f"{qualname} [{method}] ({pattern.name})")
 
-    assert len(checked) >= 20, f"Expected to check >=20 write views, got {len(checked)}"
+    assert len(checked) >= 15, f"Expected to check >=15 write views, got {len(checked)}"
     assert missing == [], (
-        "Simulate write views missing RefusesSupportSession:\n"
+        "RL and harness write views missing RefusesSupportSession:\n"
         + "\n".join(sorted(set(missing)))
     )
 

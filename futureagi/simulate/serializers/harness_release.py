@@ -8,6 +8,7 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     FIT_PROGRESS_ID_PATTERN,
     environment_name_error,
+    sanitize_environment_name,
 )
 from simulate.credential_validation import check_credential_values
 from simulate.serializers.harness_image_world import (
@@ -186,9 +187,7 @@ def _parallelism_field() -> serializers.IntegerField:
     )
 
 
-class HarnessReleaseAgentRequestSerializer(
-    _ValidatedEnvironmentNameMixin, serializers.Serializer
-):
+class HarnessReleaseAgentRequestSerializer(serializers.Serializer):
     """Which agent version is bound, and how its hosted agent is reached (as in a hosted job)."""
 
     suite_id = serializers.UUIDField(
@@ -234,6 +233,9 @@ class HarnessReleaseAgentRequestSerializer(
             "the binding is drafted and checked without a session, then the measurable cases run."
         ),
     )
+
+    def validate_name(self, value: str) -> str:
+        return sanitize_environment_name(value)
 
     def validate_credential_values(self, value):
         problems = check_credential_values(value)
