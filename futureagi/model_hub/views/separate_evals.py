@@ -3583,6 +3583,7 @@ class EvalTemplateCreateV2View(APIView):
 
         from model_hub.types import EvalCreateRequest, EvalCreateResponse
         from model_hub.utils.scoring import (
+            savable_choice_scores,
             validate_choice_scores,
             validate_pass_threshold,
         )
@@ -3666,6 +3667,10 @@ class EvalTemplateCreateV2View(APIView):
 
             from evaluations.decision_models import is_decision_model
             from model_hub.utils.jev_templates import validate_jev_template_save
+
+            req.choice_scores = savable_choice_scores(
+                req.output_type, req.choice_scores
+            )
 
             # 5. Validate scoring fields. A Jev model reports missing choices
             # with its own typed code (validate_jev_template_save below); the
@@ -4488,6 +4493,7 @@ class EvalTemplateUpdateView(APIView):
         from model_hub.types import EvalUpdateRequest, EvalUpdateResponse
         from model_hub.utils.scoring import (
             choice_label_error,
+            savable_choice_scores,
             validate_choice_scores,
             validate_pass_threshold,
         )
@@ -4757,6 +4763,9 @@ class EvalTemplateUpdateView(APIView):
                     template.config["pass_threshold"] = req.pass_threshold
 
                 if "choice_scores" in request.validated_data:
+                    req.choice_scores = savable_choice_scores(
+                        template.output_type_normalized, req.choice_scores
+                    )
                     if req.choice_scores:
                         errors = validate_choice_scores(req.choice_scores)
                         if errors:

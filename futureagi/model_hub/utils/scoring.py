@@ -215,6 +215,22 @@ def choice_label_error(choice_scores: dict[str, float] | None) -> str | None:
     return None
 
 
+def savable_choice_scores(
+    output_type: str | None, choice_scores: dict[str, float] | None
+) -> dict[str, float] | None:
+    """
+    The choice_scores to store for an eval of ``output_type``.
+
+    A Scoring ("percentage") eval may map several labels to scores. A map with
+    one label is dropped: any map makes the judge answer with a label, so one
+    label gives every item the same score. The eval form used to add such a
+    label ("Choice 1" = 0.5) whenever Scoring was picked.
+    """
+    if output_type == "percentage" and choice_scores and len(choice_scores) == 1:
+        return None
+    return choice_scores
+
+
 class ChoiceScoreOverrideError(ValueError):
     """A binding's per-evaluation choice score override is invalid (a 400)."""
 
