@@ -52,11 +52,13 @@ def live_service(runtime_ch, monkeypatch, settings):
     return runtime_ch
 
 
-def get(user, organization, workspace, query, route="usage"):
+def get(user, organization, workspace, query, route="usage", *, by_agent=False):
     url = f"/model-hub/skills/{route}/"
     request = APIRequestFactory().get(url, query)
     force_authenticate(request, user=user)
     request.organization, request.workspace = organization, workspace
+    if by_agent:
+        request.mcp_response = True
     return resolve(url).func(request)
 
 

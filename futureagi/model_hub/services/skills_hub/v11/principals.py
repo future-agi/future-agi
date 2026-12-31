@@ -88,6 +88,7 @@ def principal_from_request(request: AuthenticatedRequest) -> SkillPrincipal:
     ):
         _deny("workspace_required", "Select a workspace to use Skills.")
     scope = SkillScope(organization_id=organization.pk, workspace_id=workspace.pk)
+    agent = getattr(request, "mcp_response", False) is True
     key = getattr(request, "org_api_key", None)
     if key is not None:
         kinds: dict[str, PrincipalKind] = {
@@ -103,6 +104,7 @@ def principal_from_request(request: AuthenticatedRequest) -> SkillPrincipal:
             user_id=None if kind == "system_key" else key.user_id,
             api_key_id=key.pk,
             kind=kind,
+            agent=agent,
         )
         _current_key(principal=principal)
         if kind != "system_key" and getattr(request.user, "pk", None) != key.user_id:
@@ -112,7 +114,11 @@ def principal_from_request(request: AuthenticatedRequest) -> SkillPrincipal:
         if user is None or not user.is_authenticated:
             _deny()
         principal = SkillPrincipal(
-            scope=scope, user_id=user.pk, api_key_id=None, kind="human"
+            scope=scope,
+            user_id=user.pk,
+            api_key_id=None,
+            kind="human",
+            agent=agent,
         )
     require_scope_access(principal=principal, write=False)
     return principal

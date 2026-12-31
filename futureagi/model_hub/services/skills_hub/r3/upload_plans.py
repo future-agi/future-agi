@@ -312,7 +312,10 @@ def publish_upload_item(
             raise _stale_destination() from exc
         require_plan_head(skill, item)
     checks, frontmatter = _checked(
-        item["files"], name=skill.name, acknowledge_warnings=acknowledge_warnings
+        item["files"],
+        name=skill.name,
+        acknowledge_warnings=acknowledge_warnings,
+        agent=principal.agent,
     )
     # Read under the skill lock, before anything is written: these labels already
     # point at the head, so an unchanged publication leaves them where they are.

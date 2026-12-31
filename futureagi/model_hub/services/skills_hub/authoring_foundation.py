@@ -12,6 +12,7 @@ from django.db import transaction
 
 from model_hub.models.skills_hub import HubSkill, HubSkillDraft
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.drafts import _check_revision, _validate_payload
 from model_hub.services.skills_hub.errors import SkillsHubError
 from model_hub.services.skills_hub.snapshots import version_definition
@@ -132,6 +133,9 @@ def save_owned_draft(
             "stale_base", "Ordinary saves cannot change the content origin.", status=409
         )
     _validate_payload(files, note)
+    refuse_agent_secrets(
+        agent=principal.agent, files=files, texts=[note, description or ""]
+    )
     if kind == "agent_context":
         validate_context_purpose(description)
     elif description is not None:

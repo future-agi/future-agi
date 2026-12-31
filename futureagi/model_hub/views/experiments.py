@@ -5,6 +5,7 @@ import hashlib
 import importlib as _importlib
 import io
 import json
+import re
 import uuid
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
@@ -29,6 +30,7 @@ from rest_framework.views import APIView
 from temporalio.exceptions import TemporalError
 
 from accounts.permissions import RefusesMcpKey
+from agentcc.services.credential_headers import is_credential_header
 from agentic_eval.core.utils.functions import normalize_val
 from agentic_eval.core_evals.fi_utils.token_count_helper import cost_is_unknown
 from model_hub.models.choices import (
@@ -160,9 +162,11 @@ from model_hub.services.external_metrics import (
     external_execution_refusal,
 )
 from model_hub.services.http_experiment_source import (
+    REDACTED_CREDENTIAL,
     bind_http_submission,
     create_http_output_column,
     http_source_ids,
+    is_credential_query_name,
     persist_http_source,
 )
 from model_hub.services.lifecycle import bulk_soft_delete
@@ -188,6 +192,7 @@ from model_hub.utils.function_eval_params import (
 from model_hub.utils.utils import get_diff
 from model_hub.utils.workspace_scope import request_organization, request_workspace
 from model_hub.views.experiment_runner import ExperimentRunner
+from tfc.logging.credential_scrub import scrub_text
 from tfc.middleware.workspace_context import get_current_workspace
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import read_only_post, validated_request
@@ -1065,6 +1070,166 @@ def rank_and_persist_comparisons(
             ).update(rank=rank)
 
 
+# A credential written inside a text: ``--api-key x``, ``TOKEN=x`` or ``"token": "x"``.
+_CREDENTIAL_IN_TEXT = re.compile(
+    r"""(?<![\w-])(?P<before>(?P<name>-{0,2}\w[\w-]*)(?:=|"\s*:\s*(?="))|(?P<flag>--?\w[\w-]*)[ \t]+)"""
+    r"""(?P<quote>["']?)(?P<value>(?!-|\$|\{\{)(?:(?<=")[^"]+|(?<=')[^']+|[^\s&"']+))"""
+)
+
+
+def _without_credentials_in(text):
+    """``$NAME`` and ``{{variable}}`` are references, so they stay."""
+
+    def hide(match):
+        if not is_credential_query_name(match["name"] or match["flag"]):
+            return match[0]
+        return match["before"] + match["quote"] + REDACTED_CREDENTIAL
+
+    return scrub_text(_CREDENTIAL_IN_TEXT.sub(hide, text))
+
+
+# Keys of a harness recipe that name a credential or its kind, not its value.
+_HARNESS_REFERENCES = frozenset(
+    {"name", "kind", "type", "scheme", "header", "secret", "secret_ref", "env_secret"}
+)
+
+
+def _without_literal_credentials(value, credential=False):
+    """A harness recipe as reads show it, like an HTTP source: names stay, values go.
+
+    MCP servers, sandbox and secrets are free-form JSON, so a credential is known
+    by its key, by the name beside it ({name, value}), by the flag before it in a
+    list of arguments, or by its shape.
+    """
+    if isinstance(value, dict):
+        beside = value.get("name") or value.get("key") or value.get("header") or ""
+        return {
+            key: _without_literal_credentials(
+                item,
+                not (key in _HARNESS_REFERENCES and isinstance(item, str))
+                and (
+                    credential
+                    or is_credential_query_name(str(key))
+                    or is_credential_header(key)
+                    or (key == "value" and is_credential_query_name(str(beside)))
+                ),
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [
+            _without_literal_credentials(
+                item,
+                credential
+                or (
+                    isinstance(before, str)
+                    and before.startswith("-")
+                    and "=" not in before
+                    and is_credential_query_name(before)
+                ),
+            )
+            for before, item in zip([None, *value], value, strict=False)
+        ]
+    if credential and value not in (None, "") and not isinstance(value, bool):
+        return REDACTED_CREDENTIAL
+    return _without_credentials_in(value) if isinstance(value, str) else value
+
+
+def _mapping_without_credentials(mapping):
+    """Text constants of a credential-named variable go; column references stay."""
+    shown = {}
+    for name, binding in (mapping or {}).items():
+        credential = is_credential_query_name(str(name))
+        if isinstance(binding, dict) and binding.get("kind") == "constant":
+            binding = {
+                **binding,
+                "value": _without_literal_credentials(
+                    binding.get("value", ""), credential
+                ),
+            }
+        elif isinstance(binding, str) and not _names_a_column(binding):
+            binding = _without_literal_credentials(binding, credential)
+        shown[name] = binding
+    return shown
+
+
+def _names_a_column(binding):
+    try:
+        uuid.UUID(binding.partition("::")[0])
+    except ValueError:
+        return False
+    return True
+
+
+def _harness_without_credentials(source):
+    config = source["harness_config"]
+    return {
+        **source,
+        "harness_config": {
+            **_without_literal_credentials(config),
+            # A long text for the harness to read, shown as it was written.
+            **{key: config[key] for key in ("instructions",) if key in config},
+        },
+        "variable_mapping": _mapping_without_credentials(source["variable_mapping"]),
+    }
+
+
+def _answer_without_credentials(request, response):
+    """For the edits in other modules, which answer with the plain serializer."""
+    if not getattr(request, "mcp_response", False):
+        return response
+    result = response.data.get("result") if response.status_code == 200 else None
+    if isinstance(result, dict) and result.get("harness_configs"):
+        result["harness_configs"] = [
+            _harness_without_credentials(source) for source in result["harness_configs"]
+        ]
+    return response
+
+
+class _ExperimentDetailSerializer(ExperimentDetailV2Serializer):
+    """The detail every answer here returns: an agent reads no literal credential."""
+
+    def _for_agent(self):
+        """The web app and REST callers send these settings back, so they get them whole."""
+        return getattr(self.context.get("request"), "mcp_response", False)
+
+    def get_harness_configs(self, obj):
+        sources = super().get_harness_configs(obj)
+        if not self._for_agent():
+            return sources
+        return [_harness_without_credentials(source) for source in sources]
+
+    def get_prompt_configs(self, obj):
+        prompts = super().get_prompt_configs(obj)
+        if self._for_agent():
+            for prompt in prompts:
+                for key in ("model_config", "model_params", "configuration"):
+                    prompt[key] = _without_literal_credentials(prompt.get(key))
+        return prompts
+
+    def get_http_configs(self, obj):
+        sources = super().get_http_configs(obj)
+        if not self._for_agent():
+            return sources
+        for source in sources:
+            http = source["http"]
+            source["variable_mapping"] = _mapping_without_credentials(
+                source.get("variable_mapping")
+            )
+            for header in http.get("headers") or []:
+                if header.get("value"):
+                    header["value"] = _without_credentials_in(header["value"])
+            if http.get("body_template"):
+                http["body_template"] = _without_credentials_in(http["body_template"])
+            if http.get("mcp_tool"):
+                tool = http["mcp_tool"]
+                http["mcp_tool"] = {
+                    **tool,
+                    "arguments": _mapping_without_credentials(tool.get("arguments")),
+                }
+        return sources
+
+
 class DateTimeFilter(django_filters.Filter):
     def filter(self, qs, value):
         if not value:
@@ -1112,9 +1277,13 @@ class DateTimeFilter(django_filters.Filter):
             return qs.filter(**{filter_lookup: filter_value})
 
         except ValueError as e:
-            raise ValueError(  # noqa: B904
-                f"Invalid datetime format. Must be in the format: YYYY-MM-DD HH:MM:SS. Error: {str(e)}"
-            )
+            raise ValidationError(
+                {
+                    "created_at": [
+                        f"Invalid datetime format. Must be in the format: YYYY-MM-DD HH:MM:SS. Error: {str(e)}"
+                    ]
+                }
+            ) from e
 
 
 class ExperimentFilter(django_filters.FilterSet):
@@ -3132,6 +3301,35 @@ def _experiment_snapshot_reference_column(experiment, snapshot_columns):
     )
 
 
+def _explain_averages(table_data, column_config, averages, snapshot_dataset):
+    """Add what an agent needs to trust an average: how many rows it is made of.
+
+    A failed or unfinished row is in no average, so a variant that failed on the
+    hard rows can look best. A Choices evaluator without numbers averages to its
+    share of finished rows, always 100: that is no score. This table names a
+    variant's ID ``dataset_id``, which no dataset tool accepts.
+    """
+    rows = Row.objects.filter(dataset=snapshot_dataset, deleted=False).count()
+    words = {
+        column["name"]
+        for column in column_config
+        if column.get("output_type") in ("choices", "reason")
+    }
+    for variant in table_data:
+        variant_id = variant.pop("dataset_id")
+        scored = averages.get(variant_id, {})
+        variant.update(
+            variant_id=variant_id,
+            rows=rows,
+            scored_rows={
+                name: average.get("valid_rows", 0) for name, average in scored.items()
+            },
+        )
+        for name in words & set(scored):
+            if not scored[name].get("is_numeric_eval"):
+                variant[name] = None
+
+
 class ExperimentStatsV2View(APIView):
     """Stats view for V2 experiments that read from snapshot_dataset."""
 
@@ -3175,6 +3373,7 @@ class ExperimentStatsV2View(APIView):
             # Initialize response structure
             column_config = []
             table_data = []
+            averages: defaultdict[str, dict[str, Any]] = defaultdict(dict)
 
             # Get IDs of deleted eval templates to exclude their columns
             deleted_eval_metric_ids = list(
@@ -3286,6 +3485,7 @@ class ExperimentStatsV2View(APIView):
 
                     try:
                         avg_score = calculate_column_average(column.id)
+                        averages[row_data["dataset_id"]][name] = avg_score
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
                         else:
@@ -3465,6 +3665,7 @@ class ExperimentStatsV2View(APIView):
 
                     try:
                         avg_score = calculate_column_average(column.id)
+                        averages[row_data["dataset_id"]][name] = avg_score
                         if isinstance(avg_score, dict):
                             row_data[name] = avg_score.get("average", 0)
                         else:
@@ -3496,6 +3697,9 @@ class ExperimentStatsV2View(APIView):
                     row["rank"] = comparison.rank if comparison else None
                     if not isWinnerChosen:
                         isWinnerChosen = True if row["rank"] else False
+
+            if getattr(request, "mcp_response", False):
+                _explain_averages(table_data, column_config, averages, snapshot_dataset)
 
             return self._gm.success_response(
                 {
@@ -5356,10 +5560,14 @@ class ExperimentsTableV2View(APIView):
             projection = detail_results_projection(
                 request,
                 experiment,
-                limit=query.get("limit", 500),
+                # Each run repeats its configuration: 500 of them never fit in
+                # the answer an agent can read.
+                limit=query.get(
+                    "limit", 10 if getattr(request, "mcp_response", False) else 500
+                ),
                 offset=query["offset"],
             )
-            serializer = ExperimentDetailV2Serializer(
+            serializer = _ExperimentDetailSerializer(
                 experiment,
                 context={
                     "organization_id": str(organization.id),
@@ -6027,14 +6235,20 @@ class ExperimentsTableV2View(APIView):
                 update_recording_settings = None
 
             if update_recording_settings is not None:
-                return update_recording_settings(request, experiment_id)
+                return _answer_without_credentials(
+                    request,
+                    update_recording_settings(request, experiment_id),
+                )
             return self._gm.bad_request(
                 "Recording settings endpoint is not available in this build"
             )
         if {"name", "description"}.intersection(request.validated_data):
             from model_hub.views.experiment_metadata import update_experiment_metadata
 
-            return update_experiment_metadata(request, experiment_id)
+            return _answer_without_credentials(
+                request,
+                update_experiment_metadata(request, experiment_id),
+            )
         # append_variant_response owns its transaction/admission boundary. Do not
         # nest its RPC under the normal PUT mutation transaction.
         if request.validated_data.get("append_only"):
@@ -6098,7 +6312,7 @@ class ExperimentsTableV2View(APIView):
                 )
                 _build_and_save_v2_column_order(experiment, experiment.snapshot_dataset)
                 response = self._gm.success_response(
-                    ExperimentDetailV2Serializer(
+                    _ExperimentDetailSerializer(
                         experiment,
                         context={
                             "organization_id": str(organization.pk),
@@ -6167,7 +6381,7 @@ class ExperimentsTableV2View(APIView):
             _build_and_save_v2_column_order(experiment, experiment.snapshot_dataset)
             # Save is deliberately not execution: existing HTTP receipts survive.
             return self._gm.success_response(
-                ExperimentDetailV2Serializer(
+                _ExperimentDetailSerializer(
                     experiment,
                     context={
                         "organization_id": str(organization.pk),
@@ -6280,13 +6494,16 @@ class ExperimentsTableV2View(APIView):
                     append_variant_response,
                 )
 
-                return append_variant_response(self, request, experiment_id, data)
+                return _answer_without_credentials(
+                    request,
+                    append_variant_response(self, request, experiment_id, data),
+                )
 
             from model_hub.services.experiment_submit import request_hash, state_of
 
             submission = state_of(experiment)
             if submission.get("request_hash") == request_hash(data, "update"):
-                detail = ExperimentDetailV2Serializer(
+                detail = _ExperimentDetailSerializer(
                     experiment,
                     context={
                         "organization_id": str(organization.id),
@@ -6571,7 +6788,7 @@ class ExperimentsTableV2View(APIView):
             from model_hub.services.results_catalog import detail_results_projection
 
             projection = detail_results_projection(request, experiment)
-            exp_serializer = ExperimentDetailV2Serializer(
+            exp_serializer = _ExperimentDetailSerializer(
                 experiment,
                 context={
                     "organization_id": str(organization.id),
@@ -8085,6 +8302,24 @@ class ExperimentListV2APIView(generics.ListAPIView):
     search_fields = ["name"]
     ordering_fields = ["created_at", "name"]
     ordering = ["-created_at"]
+
+    @swagger_auto_schema(
+        manual_parameters=[
+            openapi.Parameter(
+                "filter",
+                openapi.IN_QUERY,
+                type=openapi.TYPE_STRING,
+                description=(
+                    "One op(field, value) condition, or several in and(...), such as "
+                    'and(gte(created_at, "2026-12-01T00:00:00Z"), eq(status, "Completed")). '
+                    "Fields: name (eq, in, has_substring), status (eq, in), created_at "
+                    "(gt, gte, lt, lte), tag (eq, in), dataset_id (eq)."
+                ),
+            )
+        ]
+    )
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
 
     def get_queryset(self):
         # opens_in_full_results: the experiment page's own rule, in this query.

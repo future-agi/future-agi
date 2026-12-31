@@ -236,7 +236,10 @@ def accept_push(
     if item["destination_id"]:
         require_plan_head(skill, item)
     checks, frontmatter = _checked(
-        item["files"], name=skill.name, acknowledge_warnings=acknowledge_warnings
+        item["files"],
+        name=skill.name,
+        acknowledge_warnings=acknowledge_warnings,
+        agent=principal.agent,
     )
     head = skill.versions.filter(number=skill.latest_version_number).first()
     source = {

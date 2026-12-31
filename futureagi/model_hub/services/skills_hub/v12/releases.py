@@ -18,6 +18,7 @@ from model_hub.models.skills_hub_v12 import (
     HubSkillContextReceipt,
 )
 from model_hub.selectors.skills_hub_v12 import get_resource
+from model_hub.services.skills_hub.agent_secrets import refuse_agent_secrets
 from model_hub.services.skills_hub.authoring_foundation import head_review
 from model_hub.services.skills_hub.compare import compare_file_sets
 from model_hub.services.skills_hub.errors import SkillsHubError
@@ -782,6 +783,7 @@ def remove_context_label(
             "Label notes can have up to 500 characters.",
             status=413,
         )
+    refuse_agent_secrets(agent=principal.agent, texts=[request.get("note", "")])
     with locked_context_graph(
         principal=principal, context_id=context_id, private=False
     ) as (context, _, _):
