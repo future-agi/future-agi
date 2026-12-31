@@ -442,7 +442,7 @@ def test_evaluator_offers_gateway_only_and_saved_falcon_connectors_with_write_fi
         organization=fake_org, workspace=fake_ws, user=fake_user
     )
     mock_load_gw.assert_called_once_with(
-        organization=fake_org, workspace=fake_ws, user=fake_user
+        organization=fake_org, workspace=fake_ws, user=fake_user, shared_run=True
     )
     offered = {tool["function"]["name"] for tool in turns[0] or []}
     assert offered == {"mcp_github_list_issues", "mcp_legacy_jira_get_ticket"}

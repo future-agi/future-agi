@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
-from simulate.credential_validation import is_reserved_environment_name
+from simulate.credential_validation import is_never_requested_environment_name
 from simulate.services.hosted_harness_gateway import (
     _SCRIPT_SUFFIXES,
     _code_only,
@@ -1528,7 +1528,7 @@ def inspect_source(
         for name, locs in sorted(env_reads_map.items())
         if name not in _IGNORED_WARNING_ENV_VARS
         and name not in _HARNESS_PROVIDED_ENV_VARS
-        and not is_reserved_environment_name(name)
+        and not is_never_requested_environment_name(name)
     }
     if non_ignored_env:
         env_evidence: list[tuple[str, int]] = []

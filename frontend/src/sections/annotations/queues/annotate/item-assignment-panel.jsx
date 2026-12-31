@@ -57,7 +57,16 @@ export default function ItemAssignmentPanel({
   }, [annotators, search]);
 
   const openPicker = (event) => {
-    setSelectedIds(new Set(assignedUsers.map((user) => String(user.id))));
+    // Someone who left the queue is not in the list and the API refuses them,
+    // so they are not carried along as a hidden choice.
+    const assignedIds = new Set(assignedUsers.map((user) => String(user.id)));
+    setSelectedIds(
+      new Set(
+        annotators
+          .map((member) => String(memberId(member)))
+          .filter((id) => assignedIds.has(id)),
+      ),
+    );
     setSearch("");
     setAnchorEl(event.currentTarget);
   };

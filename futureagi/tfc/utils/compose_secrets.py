@@ -10,6 +10,14 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
+# The SECRET_KEY that Distributed Compose used up to v1.68 when none was set.
+# Installs from then hold rows written under it (authenticator secrets, Context
+# credential hashes, provider keys), and those must stay readable. Only for such
+# rows: a session, link or token signed with it is refused like any other whose
+# key has changed. Standalone Compose still uses it when SECRET_KEY is empty; an
+# install that then sets its own key keeps these rows too.
+FORMER_COMPOSE_SECRET_KEY = "local-dev-only-not-for-production-replace-me"
+
 
 def read_secret_file(path: str | Path) -> str:
     """Return the stripped secret from ``path``, or ``""`` if missing/empty."""

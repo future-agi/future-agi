@@ -12,7 +12,6 @@ const dialog = vi.hoisted(() => ({ props: null }));
 const auth = vi.hoisted(() => ({ role: "Owner" }));
 const axiosGet = vi.hoisted(() => vi.fn());
 const snack = vi.hoisted(() => vi.fn());
-const grid = vi.hoisted(() => ({ context: null }));
 // The version routes, for the tests that read versions.
 const routes = vi.hoisted(() => ({ versions: undefined }));
 
@@ -36,6 +35,8 @@ vi.mock("src/components/snackbar", async (importOriginal) => ({
   ...(await importOriginal()),
   enqueueSnackbar: (...args) => snack(...args),
 }));
+// The grid's context as its last read left it (getRows).
+const grid = vi.hoisted(() => ({ context: null }));
 vi.mock("../Context/DevelopDetailContext", () => ({
   useDevelopDetailContext: () => ({
     refreshGrid: vi.fn(),
@@ -66,6 +67,7 @@ vi.mock(
 const { default: DevelopDataSelectionActive } = await import(
   "./DevelopDataSelectionActive"
 );
+const { describeShownRows } = await import("../DataTab/DataGrid/shownRows");
 
 const renderBar = () =>
   render(
@@ -73,6 +75,15 @@ const renderBar = () =>
       <DevelopDataSelectionActive />
     </QueryClientProvider>,
   );
+
+/** The grid has read the rows it shows now: `total`, `saved` of them saved. */
+const gridRead = (total, saved = total) => {
+  grid.context = {
+    totalRowCount: total,
+    filteredRowCount: saved,
+    shownKey: describeShownRows("d1").key,
+  };
+};
 
 const action = () =>
   screen.getByRole("button", { name: "Create environment test" });
@@ -84,12 +95,12 @@ beforeEach(() => {
   auth.role = "Owner";
   axiosGet.mockReset();
   snack.mockReset();
-  grid.context = { totalRowCount: 40 };
   routes.versions = undefined;
   useAsOfViewStore.setState({ views: {} });
   useDevelopFilterStore.getState().resetFilters();
   useDevelopSearchStore.setState({ search: "" });
   useDataGridViewStore.setState({ views: {} });
+  gridRead(40);
 });
 
 afterEach(() => {
@@ -142,6 +153,7 @@ describe("DevelopDataSelectionActive: Create environment test", () => {
     selection.selectAll = true;
     selection.toggledNodes = ["r2"];
     useDataGridViewStore.getState().patch("d1", { failedOnly: true });
+    gridRead(3);
     axiosGet.mockResolvedValueOnce({
       data: {
         result: {
@@ -178,6 +190,7 @@ describe("DevelopDataSelectionActive: Create environment test", () => {
     selection.selectAll = true;
     selection.toggledNodes = [];
     useDevelopSearchStore.setState({ search: "needle" });
+    gridRead(2);
     axiosGet.mockResolvedValueOnce({
       data: {
         result: {
@@ -218,6 +231,7 @@ describe("DevelopDataSelectionActive: Create environment test", () => {
         `/model-hub/datasets/${id}/versions/${version}/table/`,
     };
     useAsOfViewStore.getState().setView("d1", { addedSince: 1 });
+    gridRead(3);
     axiosGet.mockImplementation(async (url) =>
       url === "/model-hub/datasets/d1/versions/"
         ? {
@@ -291,7 +305,7 @@ describe("DevelopDataSelectionActive: Create environment test", () => {
     selection.selectAll = all;
     selection.toggledNodes = toggled;
     // Two saved rows and two unsaved ones.
-    grid.context = { totalRowCount: 4, filteredRowCount: 2 };
+    gridRead(4, 2);
     renderBar();
 
     await userEvent.click(action());

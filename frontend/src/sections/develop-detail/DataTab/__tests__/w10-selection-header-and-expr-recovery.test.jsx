@@ -265,38 +265,38 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
     clearDataGridFilters("dataset-expr");
   });
 
-  it("renders a Clear filter button and Back to Datasets on a 400 filter error screen", () => {
-    const onClearFilter = vi.fn();
+  it("renders a Clear filters button and Back to Datasets on a 400 filter error screen", () => {
+    const onClearFilters = vi.fn();
     render(
       <MemoryRouter>
         <DatasetReadError
           error={{ statusCode: 400, result: "Invalid expression syntax" }}
           onRetry={vi.fn()}
-          onClearFilter={onClearFilter}
+          onClearFilters={onClearFilters}
         />
       </MemoryRouter>,
     );
 
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Could not load dataset");
+    expect(alert).toHaveTextContent("Could not filter these rows");
     expect(alert).toHaveTextContent("Invalid expression syntax");
-    fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
-    expect(onClearFilter).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(onClearFilters).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("link", { name: "Back to Datasets" }),
     ).toHaveAttribute("href", paths.dashboard.develop);
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 
-  it("renders Retry, Clear filter, and Back to Datasets on a 500 error with active filter", () => {
+  it("renders Retry, Clear filters, and Back to Datasets on a 500 error with active filter", () => {
     const onRetry = vi.fn();
-    const onClearFilter = vi.fn();
+    const onClearFilters = vi.fn();
     render(
       <MemoryRouter>
         <DatasetReadError
           error={{ statusCode: 500, message: "Internal Server Error" }}
           onRetry={onRetry}
-          onClearFilter={onClearFilter}
+          onClearFilters={onClearFilters}
         />
       </MemoryRouter>,
     );
@@ -305,7 +305,7 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
     expect(alert).toHaveTextContent("Could not load dataset");
 
     const retryBtn = screen.getByRole("button", { name: "Retry" });
-    const clearBtn = screen.getByRole("button", { name: "Clear filter" });
+    const clearBtn = screen.getByRole("button", { name: "Clear filters" });
     const backLink = screen.getByRole("link", { name: "Back to Datasets" });
 
     expect(retryBtn).toBeInTheDocument();
@@ -315,10 +315,32 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
     fireEvent.click(retryBtn);
     expect(onRetry).toHaveBeenCalledOnce();
     fireEvent.click(clearBtn);
-    expect(onClearFilter).toHaveBeenCalledOnce();
+    expect(onClearFilters).toHaveBeenCalledOnce();
   });
 
-  it("renders Retry and Back to Datasets without Clear filter on a 500 error with no active filter", () => {
+  it("keeps Retry when a filter only read too much in time (503)", () => {
+    render(
+      <MemoryRouter>
+        <DatasetReadError
+          error={{ statusCode: 503, result: "This filter took too long." }}
+          onRetry={vi.fn()}
+          onClearFilters={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This filter took too long.",
+    );
+    ["Clear filters", "Retry"].forEach((name) =>
+      expect(screen.getByRole("button", { name })).toBeInTheDocument(),
+    );
+    expect(
+      screen.getByRole("link", { name: "Back to Datasets" }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders Retry and Back to Datasets without Clear filters on a 500 error with no active filter", () => {
     const onRetry = vi.fn();
     render(
       <MemoryRouter>
@@ -333,7 +355,7 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
     expect(
       screen.getByRole("link", { name: "Back to Datasets" }),
     ).toHaveAttribute("href", paths.dashboard.develop);
-    expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
   });
 
   it("clears malformed ?expr= from store and URL and refetches cleanly", async () => {
@@ -361,8 +383,8 @@ describe("DatasetReadError and malformed ?expr= recovery (P2-5)", () => {
 
     expect(
       await screen.findByRole("alert", {}, { timeout: 5000 }),
-    ).toHaveTextContent("Could not load dataset");
-    const clearBtn = screen.getByRole("button", { name: "Clear filter" });
+    ).toHaveTextContent("Could not filter these rows");
+    const clearBtn = screen.getByRole("button", { name: "Clear filters" });
     fireEvent.click(clearBtn);
 
     await waitFor(

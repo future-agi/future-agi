@@ -16,6 +16,7 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "src/components/snackbar";
+import { shownRowOrder } from "src/sections/experiment-detail/results/boardEntryLabel";
 import {
   NAME_ERROR,
   NAME_RULE,
@@ -107,7 +108,7 @@ const CustomColumnDialog = ({
           const ids = (res.example_ids ?? []).slice(0, PREVIEW_ROWS);
           const lines = ids.flatMap((id) =>
             Object.entries(res.values?.[id] ?? {}).map(([target, cols]) => ({
-              row: res.row_orders?.[id] ?? id,
+              row: shownRowOrder(res.row_orders?.[id], true) ?? id,
               target: target === "row" ? "Row" : runLabels[target] ?? target,
               value: cols.draft,
               error: res.cell_errors?.[id]?.[target]?.draft ?? null,

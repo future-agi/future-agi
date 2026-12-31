@@ -58,6 +58,43 @@ def build_run_config_view(eval_config) -> dict:
     return view
 
 
+def _tag_spellings(tags: Iterable[str]) -> list[str]:
+    """The lowercase spellings a stored tag may have.
+
+    The page filters by ``RED_TEAMING``; the built-in evaluators carry
+    ``Red Teaming`` and evaluators made on the page ``red_teaming``.
+    """
+    lowered = [tag.lower() for tag in tags]
+    return sorted(
+        {
+            *lowered,
+            *(tag.replace("_", " ") for tag in lowered),
+            *(tag.replace(" ", "_") for tag in lowered),
+        }
+    )
+
+
+def _lower_tags(field: str = "eval_tags"):
+    """The stored tags in lowercase, for any casing (iOS, coDe, GPT4, ...):
+    ARRAY(SELECT LOWER(u) FROM UNNEST(eval_tags) u)."""
+    from django.contrib.postgres.fields import ArrayField as PGArrayField
+    from django.db.models import Func, TextField
+
+    class _LowerArray(Func):
+        function = "ARRAY"
+        template = "%(function)s(SELECT LOWER(u) FROM UNNEST(%(expressions)s) u)"
+        output_field = PGArrayField(TextField())
+
+    return _LowerArray(field)
+
+
+def with_any_tag(queryset, tags, field: str = "eval_tags"):
+    """The rows of ``queryset`` that carry one of ``tags``, in any spelling."""
+    return queryset.annotate(_tags_lower=_lower_tags(field)).filter(
+        _tags_lower__overlap=_tag_spellings(tags)
+    )
+
+
 def normalize_search_for_name(search: str) -> Q:
     """Build a Q object that matches eval template names regardless of
     whether the user typed spaces, underscores, or hyphens.
@@ -510,28 +547,18 @@ def build_eval_list_queryset(
                 filter_clauses.append(combined)
 
         # Tags filter — case-insensitive by lowercasing both sides.
-        # The DB expression ARRAY(SELECT LOWER(u) FROM UNNEST(eval_tags) u)
-        # normalises stored tags at query time so any casing (iOS, coDe,
-        # GPT4, ...) matches a lowercased filter value.
+        # _tag_spellings adds the other spelling of a tag of several words.
         if _f("tags") or _f("tags_not"):
-            from django.contrib.postgres.fields import ArrayField as PGArrayField
-            from django.db.models import Func, TextField
-
-            class _LowerArray(Func):
-                function = "ARRAY"
-                template = (
-                    "%(function)s(SELECT LOWER(u) FROM UNNEST(%(expressions)s) u)"
-                )
-                output_field = PGArrayField(TextField())
-
-            qs = qs.annotate(_tags_lower=_LowerArray("eval_tags"))
+            qs = qs.annotate(_tags_lower=_lower_tags())
 
             if _f("tags"):
-                lower_filter = [t.lower() for t in _f("tags")]
-                filter_clauses.append(Q(_tags_lower__overlap=lower_filter))
+                filter_clauses.append(
+                    Q(_tags_lower__overlap=_tag_spellings(_f("tags")))
+                )
             if _f("tags_not"):
-                lower_not = [t.lower() for t in _f("tags_not")]
-                filter_clauses.append(~Q(_tags_lower__overlap=lower_not))
+                filter_clauses.append(
+                    ~Q(_tags_lower__overlap=_tag_spellings(_f("tags_not")))
+                )
 
         # Template type filter (single/composite)
         if _f("template_type"):
@@ -758,7 +785,9 @@ def get_errored_eval_cell_counts(column_ids):
         return {}
     return {
         row["column_id"]: row
-        for row in Cell.objects.filter(column_id__in=column_ids, deleted=False)
+        for row in Cell.objects.filter(
+            column_id__in=column_ids, deleted=False, row__deleted=False
+        )
         .values("column_id")
         .annotate(
             total=Count("id"),

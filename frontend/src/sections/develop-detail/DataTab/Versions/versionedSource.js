@@ -111,14 +111,10 @@ export const versionParamNow = () =>
 
 /**
  * What the grid should read right now, or null for plain latest:
- * `{versionNumber, compare, change}`. Components pass the version and view
- * they subscribe to; imperative callers read both at call time.
+ * `{versionNumber, compare, change}`.
  */
-export function currentTableView(
-  datasetId,
-  versionNumber = versionParamNow(),
-  view = getAsOfView(datasetId),
-) {
+export function currentTableView(datasetId, versionNumber = versionParamNow()) {
+  const view = getAsOfView(datasetId);
   if (versionNumber != null)
     return { versionNumber, compare: view.compare, change: view.change };
   if (view.addedSince != null)
@@ -131,14 +127,20 @@ export function currentTableView(
 }
 
 /**
- * The table request of a `currentTableView` result: the live table for plain
- * latest (or a version that is the latest), else N3 with the view's
- * narrowing. `versions` is the N1 list. A version missing from it throws:
- * live rows must never stand in for it. The grid and "select all" both read
- * through here, so they cannot disagree on the rows.
+ * Whether the grid reads the rows a version saved: `?version=` (its param is
+ * passed in) or "Rows added after v5". They hold data columns only, so that
+ * read refuses filters on results, comments and assignments.
  */
-export function viewTableRequest({ datasetId, view, versions, params }) {
-  if (!view) return tableRequestFor({ datasetId, params });
+export function useSavedRowsShown(datasetId, versionParam) {
+  useAsOfView(datasetId);
+  return currentTableView(datasetId, parseVersionParam(versionParam)) != null;
+}
+
+/**
+ * `{url, params}` of a table read for a view (currentTableView). `versions` is
+ * the N1 list; a version it does not have is refused, never read as latest.
+ */
+export function viewTableRequest(datasetId, view, versions, params) {
   const version = versionByNumber(versions, view.versionNumber);
   if (!version?.id) {
     throw new Error(
@@ -162,7 +164,8 @@ export function viewTableRequest({ datasetId, view, versions, params }) {
  * reads stay on get-dataset-table; an as-of view (or the "added since"
  * filter) reads N3. The version id is resolved from N1 inside the query, so
  * a cold `?version=5` load never shows latest rows first. Keys start with
- * "dataset-detail" so refreshGrid invalidates them too.
+ * "dataset-detail" so refreshGrid invalidates them too. `extra.view` is the
+ * view to read (null: latest); without it, the view of this moment.
  */
 export function versionedQueryOptions(
   queryClient,
@@ -171,9 +174,8 @@ export function versionedQueryOptions(
   filters,
   sort,
   search,
-  extra = {},
+  { view = currentTableView(datasetId), ...extra } = {},
 ) {
-  const view = currentTableView(datasetId);
   if (!view)
     return getDatasetQueryOptions(
       datasetId,
@@ -195,6 +197,9 @@ export function versionedQueryOptions(
     page_size: pageSize,
   };
   return {
+    // The page size stays out, as in getDatasetQueryKey: the status bar finds
+    // the grid's first page by this key without knowing its size.
+    // eslint-disable-next-line @tanstack/query/exhaustive-deps -- the key lists the parts of view and params
     queryKey: [
       "dataset-detail",
       datasetId,
@@ -211,17 +216,17 @@ export function versionedQueryOptions(
       const res = await queryClient.fetchQuery(
         datasetVersionsQueryOptions(datasetId),
       );
-      const req = viewTableRequest({
+      const req = viewTableRequest(
         datasetId,
         // Named one by one: each is in the queryKey above.
-        view: {
+        {
           versionNumber: view.versionNumber,
           compare: view.compare,
           change: view.change,
         },
-        versions: res?.data?.result?.versions ?? [],
+        res?.data?.result?.versions ?? [],
         params,
-      });
+      );
       return axios.get(req.url, { params: req.params });
     },
     staleTime: Infinity,

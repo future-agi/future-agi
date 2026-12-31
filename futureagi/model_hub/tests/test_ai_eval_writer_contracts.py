@@ -128,6 +128,48 @@ class TestAIEvalWriterGeneration:
         assert response.status_code == status.HTTP_200_OK
         assert response.json()["result"]["test_data"] == {"output": "x", "context": "y"}
 
+    def test_an_openai_key_is_enough(self, auth_client, monkeypatch):
+        """A self-hosted install without Bedrock has no name for the first
+        model. The model library refuses that before any request, and the
+        OpenAI fallback model writes the prompt."""
+        import litellm
+
+        from agentic_eval.core.utils.model_config import ModelConfigs
+
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-test-placeholder")
+        monkeypatch.setattr(
+            ModelConfigs,
+            "HAIKU_4_5_BEDROCK_ARN",
+            replace(ModelConfigs.HAIKU_4_5_BEDROCK_ARN, model_name=""),
+        )
+        complete = litellm.completion
+        asked = []
+
+        def completion(**kwargs):
+            asked.append(kwargs["model"])
+            if kwargs["model"] == "":
+                return complete(**kwargs)
+            if kwargs["model"] != ModelConfigs.OPENAI_GPT_5_1.model_name:
+                raise litellm.AuthenticationError(
+                    message="no credentials",
+                    model=kwargs["model"],
+                    llm_provider="vertex_ai",
+                )
+            return litellm.ModelResponse(
+                choices=[{"message": {"content": "Check that {{output}} is polite."}}],
+                usage={"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            )
+
+        monkeypatch.setattr("agentic_eval.core.llm.llm.litellm.completion", completion)
+
+        response = auth_client.post(
+            URL, {"description": "check that the answer is polite"}, format="json"
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert response.json()["result"]["prompt"] == "Check that {{output}} is polite."
+        assert asked[0] == "" and len(asked) == 3
+
     def test_malformed_model_json_surfaces_as_5xx(self, auth_client):
         # The model returned non-JSON for a format that requires it — a model
         # failure, so 5xx, not a 200 with a broken payload.

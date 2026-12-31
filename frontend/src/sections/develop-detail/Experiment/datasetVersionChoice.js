@@ -26,6 +26,20 @@ export const isExperimentCopy = (v) =>
   v?.metadata?.capture === "native-snapshot-v1";
 
 /**
+ * The version that stands for the whole dataset where none is picked: the
+ * newest of those with the most rows. An experiment on picked rows, or an
+ * upload, leaves a newer version that holds only some of them. Pure.
+ */
+export const fullestVersion = (versions) => {
+  const size = (v) => Number(v?.item_count ?? v?.row_count) || 0;
+  // Newest first, as the server lists them.
+  return (versions ?? []).reduce(
+    (best, v) => (best && size(best) >= size(v) ? best : v),
+    null,
+  );
+};
+
+/**
  * A server version has no number: what it is (a copy kept for an
  * experiment, or a saved version). Pure.
  */

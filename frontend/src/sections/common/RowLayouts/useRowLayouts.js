@@ -47,6 +47,12 @@ export function rendererAuthorOf(view) {
 }
 
 /**
+ * The code a "Run it" agrees to: the server's digest of the saved HTML, so
+ * an author who changes the code of a shared layout has everyone asked again.
+ */
+const codeOf = (view) => view?.state?.layout?.renderer?.sha256 ?? true;
+
+/**
  * Whether the user must agree before a layout's renderer runs: code written
  * by someone else (their layout, or a copy of it, the user's own copy too),
  * not yet agreed to for this layout on this browser.
@@ -54,7 +60,7 @@ export function rendererAuthorOf(view) {
 export function needsRunConsent(view, trusted = {}) {
   if (!view?.state?.layout?.renderer?.html) return false;
   if (!rendererAuthorOf(view)) return false;
-  return !trusted[view.id];
+  return trusted[view.id] !== codeOf(view);
 }
 
 /** The run question: who wrote the code, and who copied it here. */
@@ -96,9 +102,9 @@ export function draftConsentView(draft, selected) {
  * @param {string} datasetId
  * @returns {{layouts: object[], groups: {shared: object[], yours: object[]},
  *   selected: object|null, select: (id: string|null) => void,
- *   isLoading: boolean, create: Function, remove: Function,
- *   replace: Function, trusted: object, trust: (id: string) => void,
- *   isSaving: boolean}}
+ *   isLoading: boolean, loadError: object|null, reload: Function,
+ *   create: Function, remove: Function, replace: Function, trusted: object,
+ *   trust: (id: string, view?: object) => void, isSaving: boolean}}
  */
 export default function useRowLayouts(datasetId) {
   const saved = useSavedViews(LAYOUT_SURFACE, datasetId);
@@ -122,9 +128,11 @@ export default function useRowLayouts(datasetId) {
     (id) => patch({ extras: { selected: id ?? undefined } }),
     [patch],
   );
+  // `view`: a layout saved just now, before the list holds it.
   const trust = useCallback(
-    (id) => patch({ extras: { trusted: { ...trusted, [id]: true } } }),
-    [patch, trusted],
+    (id, view = layouts.find((v) => v.id === id)) =>
+      patch({ extras: { trusted: { ...trusted, [id]: codeOf(view) } } }),
+    [patch, trusted, layouts],
   );
 
   /** Save a new layout; resolves to the saved view. */
@@ -142,8 +150,9 @@ export default function useRowLayouts(datasetId) {
   const replace = useCallback(
     async (view, name, layout, { shared = view.shared === true } = {}) => {
       const res = await axios.put(endpoints.develop.r3.savedView(view.id), {
+        surface: LAYOUT_SURFACE,
         name,
-        state: { ...(view.state ?? {}), layout },
+        state: { layout },
         shared,
       });
       await queryClient.invalidateQueries({
@@ -160,6 +169,8 @@ export default function useRowLayouts(datasetId) {
     selected,
     select,
     isLoading: saved.isLoading,
+    loadError: saved.loadError,
+    reload: saved.reload,
     create,
     remove: saved.remove,
     replace,

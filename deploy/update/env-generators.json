@@ -25,7 +25,7 @@
       "symbol": "gen_fernet_key",
       "entrypoint": "write_secrets",
       "availability": "every_install",
-      "reason": "The installer fills an absent Fernet key without replacing an existing key. deploy/setup.sh and a manual bin/update apply (deploy/update/gateway_pool_key.py) fill GATEWAY_POOL_MASTER_KEY as well."
+      "reason": "The installer fills an absent Fernet key without replacing an existing key: GATEWAY_POOL_MASTER_KEY on every install, INTEGRATION_ENCRYPTION_KEY on fresh installs and on Distributed. An existing Standalone install without INTEGRATION_ENCRYPTION_KEY in .env keeps the key deploy/standalone/bin/start stores on its data volume. deploy/setup.sh and a manual bin/update apply (deploy/update/gateway_pool_key.py) fill GATEWAY_POOL_MASTER_KEY as well."
     },
     {
       "variables": [

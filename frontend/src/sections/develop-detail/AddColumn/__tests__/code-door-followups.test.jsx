@@ -8,8 +8,6 @@ import { columnActionMenuItems } from "../../DataTab/common";
 import { CODE_COLUMNS_DISABLED_REASON } from "../ExecuteCode/codeDisabled";
 
 const theme = createTheme({ palette: palette("light") });
-const CONDITIONAL_REASON =
-  "Re-running individual conditional cells is not supported. Existing values remain readable.";
 
 const card = (column, cell, onRerun = vi.fn()) =>
   render(
@@ -41,7 +39,7 @@ const failed = {
   value_infos: { reason: "stored failure reason" },
 };
 
-describe("conditional cell rerun is not a Run Prompt action", () => {
+describe("conditional cell rerun", () => {
   it.each([
     [
       "code metadata",
@@ -78,16 +76,14 @@ describe("conditional cell rerun is not a Run Prompt action", () => {
       },
     ],
   ])(
-    "%s: preserves reason without offering the 404 action",
+    "%s: shows the reason and re-runs the cell of this column",
     (_label, column) => {
       const onRerun = vi.fn();
       card(column, failed, onRerun);
       expect(screen.getByText("stored failure reason")).toBeTruthy();
-      expect(
-        screen.queryByRole("button", { name: /Re-run this cell/ }),
-      ).toBeNull();
-      expect(screen.getByText(CONDITIONAL_REASON)).toBeTruthy();
-      expect(onRerun).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: /Re-run this cell/ }));
+      expect(onRerun).toHaveBeenCalledTimes(1);
+      expect(onRerun.mock.calls[0][0]).toMatchObject({ id: "c1", ...column });
     },
   );
 
@@ -97,7 +93,6 @@ describe("conditional cell rerun is not a Run Prompt action", () => {
       { status: "pass", cell_value: "saved output" },
     );
     expect(screen.getByText("saved output")).toBeTruthy();
-    expect(screen.queryByText(CONDITIONAL_REASON)).toBeNull();
   });
 
   it("keeps the actual Run Prompt cell action", () => {

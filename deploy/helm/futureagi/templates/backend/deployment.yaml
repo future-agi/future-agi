@@ -35,6 +35,7 @@ spec:
     metadata:
       labels:
         {{- include "futureagi.componentLabels" $ctx | nindent 8 }}
+        {{- include "futureagi.rollout.label" . | nindent 8 }}
         {{- if $omegaHostEventsEnv }}
         {{- include "futureagi.omega.hostEvents.senderLabel" . | nindent 8 }}
         {{- end }}

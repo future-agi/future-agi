@@ -316,6 +316,36 @@ export function shouldUseClassicSummaryFallback(detail) {
 }
 
 /**
+ * The server says which view holds the newest results of the whole experiment
+ * (`opens_in_full_results`, null when it could not tell). While that is the
+ * original view, the recorded runs hold only a part of them: they are left out
+ * here, in the one read that the experiment's Data, Summary, Matrix, Paths,
+ * Traces and header share, so no two of them answer differently.
+ * `partial_runs_total` counts the runs left out.
+ */
+export function newestResultsOf(detail) {
+  if (
+    detail?.opens_in_full_results !== false ||
+    !detail.snapshot_dataset_id ||
+    !detail.runs?.length
+  ) {
+    return detail;
+  }
+  return {
+    ...detail,
+    runs: [],
+    runs_total: 0,
+    runs_has_more: false,
+    runs_next: null,
+    runs_catalog_fallback: false,
+    partial_runs_total: detail.runs_total ?? detail.runs.length,
+  };
+}
+
+const readExperimentDetail = (response) =>
+  newestResultsOf(readEnvelope(response));
+
+/**
  * GET experiments/v2/{id}/ with every run of the experiment (`runs[]`,
  * canonical Run objects; more than one page is read through the dataset's
  * runs). The read useExperimentDetail makes; callers that must decide on
@@ -409,7 +439,7 @@ export function useExperimentDetail(experimentId, options = {}) {
   return useQuery({
     queryKey: ["experiment", experimentId],
     queryFn: ({ signal }) => fetchExperimentDetail(experimentId, signal),
-    select: readEnvelope,
+    select: readExperimentDetail,
     enabled: Boolean(experimentId) && enabled,
     ...queryOptions,
   });

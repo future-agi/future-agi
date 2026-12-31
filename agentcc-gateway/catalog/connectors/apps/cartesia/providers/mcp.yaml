@@ -2,11 +2,14 @@
 # Cartesia Playground in the browser and registers itself dynamically (DCR);
 # the authorization server's metadata lists a registration endpoint. The docs
 # describe no console-issued client, so EE gets no declared oauth2 spec.
+# Live DCR probe on 2026-12-29 to https://mcp.cartesia.ai/register returned
+# HTTP 400 (none): redirect_uri is not allowed ... To request an official
+# allowlist entry: https://github.com/cartesia-ai/cartesia-mcp/issues/new
 # OSS is left out until omega mcp login can register a client itself (DCR).
 schema: "connector-manifest/v1#provider"
 app: cartesia
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -19,6 +22,11 @@ trusted: false
 accountModes: [agent, user]
 auth:
   kind: mcp_oauth
+  clientApproval:
+    required: true
+    program: "Cartesia MCP DCR HTTPS redirect-URI allowlist (GitHub issue)"
+    url: https://github.com/cartesia-ai/cartesia-mcp/issues/new
+    source: https://docs.cartesia.ai/tools/ai/mcp
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -30,4 +38,7 @@ sources:
   - fact: auth.kind
     url: https://docs.cartesia.ai/tools/ai/mcp
     fetchedAt: 2026-11-21
+  - fact: auth.clientApproval
+    url: https://mcp.cartesia.ai/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-30
 x-omega: { oss: exclude }

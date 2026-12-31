@@ -69,7 +69,9 @@ def test_new_days_do_not_turn_storage_on(org):
 
     with patch.object(rp, "_retention_deletion_worker_available", return_value=True):
         rp.apply_retention_change(
-            org, {"data_type": "gateway_logs", "days": days}, self_hosted=True
+            org,
+            {"data_type": "gateway_logs", "days": days, "confirm_shortening": True},
+            self_hosted=True,
         )
 
     row = OrganizationRetentionPolicy.objects.get(organization=org)

@@ -21,6 +21,7 @@ import {
   useExperimentRunHeader,
   useExperimentRunTraces,
 } from "src/api/develop/experiment-run-traces";
+import ExperimentRunItemsTable from "./ExperimentRunItemsTable";
 import UploadedRunResults from "./UploadedRunResults";
 
 const PAGE = 50;
@@ -32,23 +33,27 @@ const shortId = (value) =>
 
 // The run's own uploaded results: nothing counted yet gives no score. With no
 // pass/fail score (scored: false) the server counts every completed row as
-// passed, so only the completion is shown. A server without `scored` keeps
-// the pass rate.
+// passed, so only the completion is shown: `passed` and `pass_rate` hold it
+// where the answer has no completion of its own (the run read leaves it out).
+// A server without `scored` keeps the pass rate.
 const scoreText = (summary) => {
   if (!summary || !(summary.total > 0) || summary.pass_rate == null) return "";
   const unscored = summary.scored === false;
+  const completed = summary.completed ?? (unscored ? summary.passed : null);
+  const completionRate =
+    summary.completion_rate ?? (unscored ? summary.pass_rate : null);
   const parts = [];
   if (!unscored)
     parts.push(
       `Pass rate ${(summary.pass_rate * 100).toFixed(1)}% (${summary.passed}/${summary.total})`,
     );
   if (
-    summary.completion_rate != null &&
-    summary.completed != null &&
-    (unscored || summary.completed !== summary.passed)
+    completionRate != null &&
+    completed != null &&
+    (unscored || completed !== summary.passed)
   )
     parts.push(
-      `Completed ${(summary.completion_rate * 100).toFixed(1)}% (${summary.completed}/${summary.total})`,
+      `Completed ${(completionRate * 100).toFixed(1)}% (${completed}/${summary.total})`,
     );
   if (summary.median_latency_ms != null)
     parts.push(
@@ -75,7 +80,9 @@ const emptyTracesText = (page) => {
 // The run named by the page's run= parameter (the run's app_url opens this
 // tab with it): its rows with their outputs and scores, then its traces,
 // joined by run id: only traces whose root span carries this run's
-// fi.experiment.run_id are listed.
+// fi.experiment.run_id are listed, or that the run was made from. An evaluation
+// of traces that already existed lists its own answers and scores instead, one
+// per try with the evaluation's reason, as does a run shown without its dataset.
 const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
   const theme = useTheme();
   // The page offset belongs to one run: moving to another run's link starts
@@ -89,6 +96,19 @@ const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
   const page = traces.data;
   const score = scoreText(run?.summary);
   const failed = header.isError || traces.isError;
+  const namesNoTrace = page?.items_with_trace === 0;
+  const resultsOnly = namesNoTrace && run?.summary?.total > 0;
+  // A run made from traces that already existed waits for none of them, so the
+  // list of those not joined says enough.
+  const madeFromTraces = run?.model_config?.source === "traces";
+  // An evaluation of traces that already existed scores them one by one. The
+  // run that holds those traces has the same source, and says where they are.
+  const scoresTraces = madeFromTraces && !run.metadata?.trace_source;
+  const notScoredYet =
+    scoresTraces && namesNoTrace && ["queued", "running"].includes(run.status);
+  // One table of results, never two: the run says which one.
+  const showDatasetResults =
+    Boolean(datasetId) && !header.isError && !header.isLoading && !scoresTraces;
 
   return (
     <Box
@@ -126,7 +146,11 @@ const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
           color="text.secondary"
           data-testid="experiment-run-traces-count"
         >
-          {page ? `${page.items_with_trace} items with a trace` : ""}
+          {resultsOnly
+            ? `${run.summary.total} ${run.summary.total === 1 ? "result" : "results"}`
+            : page
+              ? `${page.items_with_trace} items with a trace`
+              : ""}
         </Typography>
         {score ? (
           <Typography
@@ -150,22 +174,34 @@ const ExperimentRunTracesPanel = ({ runId, datasetId }) => {
         </Typography>
       ) : null}
 
-      {datasetId && !header.isError ? (
+      {showDatasetResults ? (
         <UploadedRunResults datasetId={datasetId} runId={runId} />
       ) : null}
 
-      {traces.isLoading ? <Skeleton height={64} /> : null}
+      {traces.isLoading || header.isLoading ? <Skeleton height={64} /> : null}
 
-      {page && !failed ? (
+      {page && !failed && !header.isLoading ? (
         <>
-          {page.traces.length === 0 ? (
-            <Typography
-              variant="s2"
-              color="text.secondary"
-              data-testid="experiment-run-traces-empty"
-            >
-              {emptyTracesText(page)}
-            </Typography>
+          {resultsOnly ? (
+            showDatasetResults ? null : (
+              <ExperimentRunItemsTable
+                key={runId}
+                runId={runId}
+                bindings={run.evaluator_bindings ?? []}
+              />
+            )
+          ) : page.traces.length === 0 ? (
+            madeFromTraces && page.not_joined.length > 0 ? null : (
+              <Typography
+                variant="s2"
+                color="text.secondary"
+                data-testid="experiment-run-traces-empty"
+              >
+                {notScoredYet
+                  ? "No trace is scored yet. Reload the page to see the scores."
+                  : emptyTracesText(page)}
+              </Typography>
+            )
           ) : (
             <Box
               data-testid="experiment-run-traces-scroll"

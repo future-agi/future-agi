@@ -3,9 +3,18 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { setRealBackendForTests } from "src/sections/develop/realBackendCaps";
 import ShareDatasetDialog, { shareLinkOf } from "../ShareDatasetDialog";
 
-afterEach(cleanup);
+vi.mock("../PublicLinkSection", () => ({
+  default: () => <div data-testid="public-link-section" />,
+}));
+
+afterEach(() => {
+  cleanup();
+  setRealBackendForTests(null);
+});
 
 describe("ShareDatasetDialog", () => {
   it("builds the Data-tab link", () => {
@@ -45,5 +54,22 @@ describe("ShareDatasetDialog", () => {
     const keys = setItem.mock.calls.map(([k]) => k);
     expect(keys.filter((k) => /^fa\.ds\..*publicLink$/.test(k))).toEqual([]);
     setItem.mockRestore();
+  });
+
+  // The server makes public dataset links (services/dataset_public_link.py).
+  it("offers the public link section on the real server", () => {
+    setRealBackendForTests(true);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ShareDatasetDialog
+          open
+          datasetId="ds-42"
+          name="Golden"
+          onClose={() => {}}
+        />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByLabelText("Dataset link")).toBeInTheDocument();
+    expect(screen.getByTestId("public-link-section")).toBeInTheDocument();
   });
 });

@@ -3,11 +3,23 @@ import PropTypes from "prop-types";
 import React from "react";
 import ModalWrapper from "src/components/ModalWrapper/ModalWrapper";
 import { PROMPT_ICON_MAPPER, PROMPT_ITEM_TYPES } from "../common";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "../../../utils/axios";
 import { useNavigate, useParams } from "react-router";
 import _ from "lodash";
 import { Events, PropertyName, trackEvent } from "../../../utils/Mixpanel";
+
+const NAMED_AGENTS = 5;
+
+// What deleting it does to the Playground agents that use it.
+const agentsNote = (agents) => {
+  const names = agents.slice(0, NAMED_AGENTS).map((agent) => agent.name);
+  const more = agents.length - names.length;
+  return `Playground agents that use this prompt: ${names.join(", ")}${more > 0 ? ` and ${more} more` : ""}. A draft loses the step that uses it; saved versions keep the step and run the text saved in it.`;
+};
+
+const FOLDER_NOTE =
+  "The prompts in this folder are deleted too. Playground agents that use them keep the step and run the text saved in it. To change such a step in a draft, save the agent first.";
 
 export const DeleteItem = ({
   createdBy = null,
@@ -55,6 +67,26 @@ export const DeleteItem = ({
     },
   });
 
+  // Asked each time the dialog opens; Delete waits for the answer.
+  const agents = useQuery({
+    queryKey: ["prompt-agents", id],
+    queryFn: async () => {
+      const res = await axios.get(endpoints.develop.runPrompt.getPrompt(id));
+      return res.data?.used_by_agents ?? [];
+    },
+    enabled: Boolean(open && id && type === PROMPT_ITEM_TYPES.FILE),
+    staleTime: 0,
+    meta: { errorHandled: true },
+  });
+
+  let note = null;
+  if (type === PROMPT_ITEM_TYPES.FOLDER) note = FOLDER_NOTE;
+  else if (agents.isFetching) note = "Checking which agents use this prompt…";
+  else if (agents.isError)
+    note =
+      "Couldn't check which Playground agents use this prompt. A draft that uses it loses that step; saved versions keep it.";
+  else if (agents.data?.length) note = agentsNote(agents.data);
+
   const handleDelete = () => {
     if (id) {
       trackEvent(Events.promptDeleteConfirmed, {
@@ -83,7 +115,7 @@ export const DeleteItem = ({
       }}
       onSubmit={handleDelete}
       isLoading={isDeleting}
-      isValid={Boolean(id)}
+      isValid={Boolean(id) && !agents.isFetching}
     >
       <Box
         sx={{
@@ -129,6 +161,16 @@ export const DeleteItem = ({
           )}
         </Box>
       </Box>
+      {note && (
+        <Typography
+          role="status"
+          variant="s1"
+          color="text.primary"
+          sx={{ overflowWrap: "anywhere" }}
+        >
+          {note}
+        </Typography>
+      )}
     </ModalWrapper>
   );
 };

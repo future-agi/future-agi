@@ -14,6 +14,7 @@ import Section from "src/components/section";
 import { LoadingButton } from "@mui/lab";
 import Iconify from "src/components/iconify";
 import { useValidateCredentials } from "src/api/integrations";
+import { replayBlockProps } from "src/utils/replay-block";
 import { backButtonSx } from "../../styles";
 import { getErrorMessage, s3Destination, unwrapResponse } from "../../utils";
 import { isDestinationListed } from "../../constants";
@@ -352,6 +353,7 @@ export default function CloudStorageCredentials({
             placeholder="my-agentcc-logs"
           />
           <TextField
+            {...replayBlockProps()}
             label="Service Account JSON"
             value={gcsServiceAccount}
             onChange={(e) => setGcsServiceAccount(e.target.value)}

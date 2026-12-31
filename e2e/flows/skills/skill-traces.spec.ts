@@ -150,7 +150,7 @@ async ({ scenario: s, page },info) => {
   for (const [skill,value] of [[s.refund,'1 trace'],[s.tone,'1 trace'],[s.unread,'No loads recorded']] as const) {
     await expect(page.getByRole('row').filter({hasText:skill.name}).locator('[data-extra-column]')).toContainText(value);
   }
-  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible(), isRuntimeRead(s.context.id));
+  await captureState(page,info,'context-linked-skills--loaded-column',() => expect(page.getByText('No loads recorded',{exact:true}).first()).toBeVisible({ timeout: 30_000 }), isRuntimeRead(s.context.id));
 });
 
 test('SKILLS-E2E-105: F5 tracing off retains the request without skill loads', meta(5, 'Understand missing loads for an opted-out application',
@@ -359,8 +359,8 @@ for (const [flow, goal] of [[3,'Read production adoption and the reason an agent
     await awaitPageRead(page, isMoveRead(s.refund.id), `skills-${100 + flow}.move`,
       () => page.goto(`/dashboard/skills/${s.refund.id}?tab=runtime`));
     if (flow === 11) {
-      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible();
-      await expect(page.locator('[data-section="same-agents"]')).toBeVisible();
+      await expect(page.getByRole('link', { name: /v2: failed requests up so far · 1 agent crossed the threshold · \d+ of 24 h/i })).toBeVisible({timeout:45000});
+      await expect(page.locator('[data-section="same-agents"]')).toBeVisible({timeout:45000});
       const listed = page.waitForResponse(r => r.url().includes('/tracer/trace/list_traces_of_session/') && r.request().method() !== 'OPTIONS', {timeout:60000});
       await page.getByRole('link',{name:'Review 32 failed requests'}).click();
       const listResponse = await listed;

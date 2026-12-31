@@ -8,6 +8,7 @@ import path from "node:path";
 import {
   consolePolicies,
   CSP_REPORT_PATH,
+  LEGACY_CSP_REPORT_PATH,
   previewDocumentPolicy,
   resolveStaticFile,
 } from "../src/console-origin.mjs";
@@ -652,6 +653,63 @@ test("CSP reports are accepted, reduced to directive and blocked origin, and log
     body: "x".repeat(20_000),
   });
   assert.equal(oversized.status, 204);
+});
+
+test("CSP report sink is routed under /omega/console and keeps the legacy root path working", async (t) => {
+  assert.equal(CSP_REPORT_PATH, "/omega/console/__omega/csp-report");
+  assert.equal(LEGACY_CSP_REPORT_PATH, "/__omega/csp-report");
+  const { base, consoleBase, lines } = await consoleGateway(t);
+
+  const doc = await fetch(`${consoleBase}/omega/console/`, {
+    headers: { accept: "text/html" },
+  });
+  assert.equal(doc.status, 200);
+  assert.ok(
+    doc.headers
+      .get("content-security-policy")
+      ?.split("; ")
+      .includes("report-uri /omega/console/__omega/csp-report"),
+  );
+  assert.equal(
+    doc.headers.get("content-security-policy-report-only"),
+    "require-trusted-types-for 'script'; report-uri /omega/console/__omega/csp-report",
+  );
+
+  for (const [index, reportPath] of [
+    CSP_REPORT_PATH,
+    LEGACY_CSP_REPORT_PATH,
+  ].entries()) {
+    const response = await fetch(`${consoleBase}${reportPath}`, {
+      method: "POST",
+      headers: { "content-type": "application/csp-report" },
+      body: JSON.stringify({
+        "csp-report": {
+          "violated-directive": `script-src-${index}`,
+          "blocked-uri": `https://blocked-${index}.example/app.js?secret=1`,
+        },
+      }),
+    });
+    assert.equal(response.status, 204, reportPath);
+    // Non-POST requests to the report sink must never fall back to the SPA document.
+    for (const method of ["GET", "HEAD"]) {
+      const nonPost = await rawRequest(consoleBase, method, reportPath, "text/html");
+      assert.equal(nonPost.status, 404, `${method} ${reportPath}`);
+    }
+    // App listener never exposes the Console CSP report sink.
+    const onApp = await fetch(`${base}${reportPath}`, {
+      method: "POST",
+      headers: { "content-type": "application/csp-report" },
+      body: "{}",
+    });
+    assert.equal(onApp.status, 404, `app POST ${reportPath}`);
+  }
+
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const reasons = lines
+    .filter((record) => record.route === CSP_REPORT_PATH)
+    .map((record) => record.reason);
+  assert.ok(reasons.includes("csp:script-src-0:https://blocked-0.example:enforce"));
+  assert.ok(reasons.includes("csp:script-src-1:https://blocked-1.example:enforce"));
 });
 
 test("flat dist-embed build serves /omega/console/ via console.html and resolves /omega/console/assets/*", async (t) => {

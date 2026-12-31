@@ -149,6 +149,28 @@ export function toExcelLetters(num) {
   return s;
 }
 
+/**
+ * The letter of each run (0 = A) over the grid's column groups, by the
+ * `dataset_id` the server gives every column of a run: a run keeps one
+ * letter in its own column and in each evaluator's. Runs count in the order
+ * their columns stand, whatever group they are in.
+ */
+export function runLetterIndexes(groups) {
+  const indexes = new Map();
+  const count = (belongs) =>
+    (groups ?? []).forEach((group) =>
+      (group?.children ?? []).forEach(({ col }) => {
+        if (col?.dataset_id && belongs(col) && !indexes.has(col.dataset_id))
+          indexes.set(col.dataset_id, indexes.size);
+      }),
+    );
+  count((col) => col.group?.origin === "Experiment");
+  // A run whose own column is not shown. The evaluator column of the
+  // expected answers names no run (no `source_id`).
+  count((col) => col.group?.origin === "Evaluation" && col.source_id);
+  return indexes;
+}
+
 export const shouldShowDiffModeButton = (experimentData) => {
   // Defensive: validate input
   if (!experimentData) return false;

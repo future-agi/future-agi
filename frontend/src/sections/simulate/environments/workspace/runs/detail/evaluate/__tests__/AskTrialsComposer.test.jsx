@@ -94,7 +94,8 @@ describe("AskTrialsComposer", () => {
         },
       ],
     });
-    expect(screen.getByText(/about 0.33 credits/)).toBeInTheDocument();
+    // The check's 0.33 is cents.
+    expect(screen.getByText(/about 0\.0033 credits/)).toBeInTheDocument();
   });
 
   it("takes up to five questions", async () => {

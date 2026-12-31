@@ -167,7 +167,7 @@ export default function PerformanceMetrics({
               xs={12}
               sm={6}
               md={3}
-              key={metric.id}
+              key={metric.metric}
               sx={{
                 "& > div": {
                   minHeight: "102px",
@@ -178,7 +178,7 @@ export default function PerformanceMetrics({
                 title={getPerformanceMetricsLabel(metric?.metric, isVoice)}
                 value={formatIfFloat(metric?.value)}
                 change={formatIfFloat(metric?.change)}
-                changePercent={formatIfFloat(metric?.percentageChange)}
+                changePercent={formatIfFloat(metric?.percentage_change)}
                 changeText={getChangeText(isVoice)}
               />
             </Grid>

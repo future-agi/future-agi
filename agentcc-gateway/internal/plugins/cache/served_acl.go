@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/routing/eligibility"
@@ -29,16 +30,34 @@ func (p *Plugin) SetHitPermissionChecker(fn HitPermissionChecker) {
 	p.hitPermissionChecker = fn
 }
 
-// servedModelFor returns the model that actually produced resp.
+// servedModelFor returns the model name that admission judged for the attempt
+// that produced resp, not the provider's own spelling of it (a dated version, a
+// name without the provider prefix, an upstream id): permission lists hold the
+// judged names.
 func servedModelFor(rc *models.RequestContext, resp *models.ChatCompletionResponse) string {
-	if rc != nil && rc.ResolvedModel != "" {
-		return rc.ResolvedModel
-	}
-	if resp != nil && resp.Model != "" {
-		return resp.Model
-	}
 	if rc != nil {
-		return rc.Model
+		if rc.RoutedModel != "" {
+			return rc.RoutedModel
+		}
+		// Scheduled replays record a target's model_override only here.
+		if o := rc.Flags.UpstreamOverride; o.Upstream != "" {
+			if strings.HasSuffix(o.Logical, "/"+o.Upstream) {
+				return o.Logical // the same model without its provider prefix
+			}
+			return o.Upstream
+		}
+		if rc.FallbackModel != "" {
+			return rc.FallbackModel
+		}
+		if rc.Model != "" {
+			return rc.Model
+		}
+		if rc.ResolvedModel != "" {
+			return rc.ResolvedModel
+		}
+	}
+	if resp != nil {
+		return resp.Model
 	}
 	return ""
 }

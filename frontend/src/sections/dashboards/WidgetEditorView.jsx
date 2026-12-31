@@ -4917,7 +4917,10 @@ function WidgetEditorBody() {
                   ? "-"
                   : escapeHtml(String(formatVal(val) ?? "")),
               title: {
-                formatter: (seriesName) => escapeHtml(String(seriesName ?? "")),
+                formatter: (seriesName) =>
+                  seriesName != null && String(seriesName) !== ""
+                    ? `${escapeHtml(String(seriesName))}: `
+                    : "",
               },
             },
           }

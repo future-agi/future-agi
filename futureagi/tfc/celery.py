@@ -157,6 +157,13 @@ celery_app.conf.beat_schedule = {
         "schedule": 3600,
     },
     # ==========================================================================
+    # PROMOTIONAL CREDITS - Daily expiry sweep (also scheduled in Temporal)
+    # ==========================================================================
+    "expire_promotional_credits": {
+        "task": "ee.usage.tasks.promotional_credits.expire_promotional_credits_task",
+        "schedule": 86400,
+    },
+    # ==========================================================================
     # AGENTCC RETENTION - OSS-safe Celery Beat fallback (also scheduled in Temporal)
     # ==========================================================================
     "agentcc_purge_expired_request_logs": {

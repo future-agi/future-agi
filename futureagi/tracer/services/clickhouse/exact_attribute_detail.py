@@ -33,6 +33,7 @@ from tracer.services.clickhouse.attribute_reads import (
 from tracer.services.clickhouse.read_budget import ReadDeadline
 from tracer.services.clickhouse.value_recording_gate import (
     decide_url_values,
+    link_placeholders,
     value_holds_a_url,
 )
 
@@ -499,14 +500,18 @@ def _gate_detail_top_values(
 ) -> tuple[list[dict[str, Any]], bool]:
     """Gate URL-bearing top values by their source traces' recording verdict.
 
-    Only URL-bearing values with a keeping source trace are served. Values
-    that are withheld or cannot be verified (no source trace, a failed or
-    timed-out lookup, a read-only lane) are dropped. Returns the gated values
-    and whether a lookup errored (failed or timed out). A detail with no
-    errored lookup stays complete so its counts, types, and non-URL values are
-    still published; an errored one is marked degraded by the caller so the
+    Every entry keeps its count and percentage. A URL-bearing value is served
+    as read when it needs no verdict or has a keeping source trace
+    (``decide_url_values``). Any other one (withheld, no source trace, a failed
+    or timed-out lookup, a read-only lane) is shown without its links: a string
+    reads ``[link not shown N]``, an array or map is served in strict mode.
+    Returns the gated values and whether a lookup errored. A detail with no
+    errored lookup, one stopped at a read or time limit included, stays complete
+    and is published; an errored one is marked degraded by the caller so the
     exact snapshot is not published and the refresh is retried.
     """
+    from tracer.services.simulation_recordings import strict_mode_value
+
     string_candidates: list[str] = []
     extra_candidates: list[str] = []
     extra_decoded: dict[str, Any] = {}
@@ -552,6 +557,7 @@ def _gate_detail_top_values(
             deadline=deadline,
             trace_execute=trace_execute,
             memo=memo,
+            slice_over_budget=True,
         )
         served_strings = string_verdicts.served
         errored = errored or string_verdicts.errored
@@ -574,25 +580,37 @@ def _gate_detail_top_values(
             trace_execute=trace_execute,
             memo=memo,
             value_to_attribute=extra_decoded,
+            slice_over_budget=True,
         )
         served_extra = extra_verdicts.served
         errored = errored or extra_verdicts.errored
 
-    gated: list[dict[str, Any]] = []
-    for row, entry, holds_url in zip(ranked_rows, top_values, url_flags, strict=True):
+    # The value of each entry as it is shown; a string takes the place of a link.
+    shown: list[Any] = []
+    hidden: dict[int, str] = {}
+    for index, (row, entry, holds_url) in enumerate(
+        zip(ranked_rows, top_values, url_flags, strict=True)
+    ):
+        value, raw_json = entry["value"], row.get("value_json")
+        shown.append(value)
         if not holds_url:
-            gated.append(entry)
             continue
-        entry_type = entry["type"]
-        if entry_type == "string":
-            if isinstance(entry["value"], str) and entry["value"] in served_strings:
-                gated.append(entry)
-        elif entry_type in {"array", "map", "json"}:
-            raw_json = row.get("value_json")
-            if isinstance(raw_json, str) and raw_json in served_extra:
-                gated.append(entry)
+        if entry["type"] == "string":
+            if isinstance(value, str) and value in served_strings:
+                continue
+        elif isinstance(raw_json, str) and raw_json in served_extra:
+            continue
+        shown[index] = strict_mode_value(value)
+        if isinstance(value, str) or value_holds_a_url(shown[index]):
+            hidden[index] = str(raw_json)
+    placeholders = link_placeholders(hidden.values())
+    for index, raw_value in hidden.items():
+        shown[index] = placeholders[raw_value]
 
-    return gated, errored
+    return [
+        {**entry, "value": value}
+        for entry, value in zip(top_values, shown, strict=True)
+    ], errored
 
 
 def read_exact_attribute_detail(
@@ -613,15 +631,6 @@ def read_exact_attribute_detail(
 
     started = monotonic()
     key = validate_value_attribute_key(attribute_key)
-    from tracer.services.clickhouse.v2.trajectory_sql import (
-        refuse_promoted_attribute_sql,
-    )
-
-    # The promoted content keys and the sentinels have no exact SQL value on
-    # items_v1 rows; refuse them (503) while the store is readable.
-    refuse_promoted_attribute_sql(
-        key, surface="exact_attribute_detail", project_ids=project_id
-    )
     end = _utc(window_end or datetime.now(UTC))
     start = end - timedelta(days=max(1, min(int(horizon_days), 365)))
     query_executor = executor or V2AttributeQueryExecutor()
@@ -725,8 +734,8 @@ def read_exact_attribute_detail(
         "top_values": top_values,
     }
     if url_lookup_errored:
-        # A failed or timed-out URL lookup left values unchecked: never publish
-        # this as a complete snapshot, so the refresh is retried.
+        # A failed URL lookup left values unchecked: never publish this as a
+        # complete snapshot, so the refresh is retried.
         payload["query_complete"] = False
         payload["query_status"] = "degraded"
         payload["query_error_code"] = "query_failed"

@@ -23,6 +23,8 @@ import { trackEvent, Events } from "src/utils/Mixpanel";
 import { weightSliderMarks } from "src/sections/project/ChooseWinner/common";
 import { useExperimentDetail } from "src/api/develop/runs";
 import { opsWeightsAvailable, weightsToSend } from "./chooseWinnerOps";
+import { useAuthContext } from "src/auth/hooks";
+import { READ_ONLY_ROLES, viewerCant } from "src/utils/rolePermissionMapping";
 
 // With no saved weights, the dataset's default evals (`Use in new
 // experiments`, in that order) start highest: 8, 7, 6 …; other evals and the
@@ -75,6 +77,10 @@ const ChooseWinnerDrawerChild = ({
   });
 
   const queryClient = useQueryClient();
+  // Every Choose winner button opens this drawer. A Viewer may read the saved
+  // weights here; the server refuses them the save.
+  const { role } = useAuthContext();
+  const isViewer = READ_ONLY_ROLES.includes(role);
 
   // useMemo(() => {
   //   if (oldData) {
@@ -221,6 +227,11 @@ const ChooseWinnerDrawerChild = ({
           ))}
         </Box>
 
+        {isViewer && (
+          <Typography typography="s2" color="text.secondary">
+            {viewerCant("choose a winner")}
+          </Typography>
+        )}
         <Box sx={{ display: "flex", gap: 2, flexShrink: 0 }}>
           <Button onClick={onClose} fullWidth variant="outlined">
             Cancel
@@ -231,6 +242,7 @@ const ChooseWinnerDrawerChild = ({
             color="primary"
             type="submit"
             loading={isPending}
+            disabled={isViewer}
           >
             Save & Run
           </LoadingButton>

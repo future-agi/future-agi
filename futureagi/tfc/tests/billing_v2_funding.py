@@ -36,7 +36,7 @@ import pytest
 # test's own usage reaches it.
 TEST_WALLET_MICROS = 1_000_000_000  # $1,000
 
-_EE_CLOUD_DIR = Path(__file__).resolve().parents[2] / "ee" / "cloud"
+_EE_CLOUD_DIR = (Path(__file__).resolve().parents[2] / "ee" / "cloud").resolve()
 
 
 @pytest.fixture
@@ -61,8 +61,8 @@ def _billing_v2_test_orgs_funded(request):
         return
     read_wallet = entitlements_v2.get_org_wallet_balances
 
-    def funded_wallet(org):
-        wallet = read_wallet(org)
+    def funded_wallet(org, *args, **kwargs):
+        wallet = read_wallet(org, *args, **kwargs)
         org_pk = getattr(org, "pk", None) or getattr(org, "id", None)
         if org_pk is None:
             return wallet

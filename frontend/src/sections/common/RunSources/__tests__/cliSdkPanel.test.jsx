@@ -109,7 +109,7 @@ describe.each([
     expect(lines()).toBeLessThanOrEqual(35);
     expect(text(`${id}-command`)).toBe("python run_experiment.py");
     click(`${id}-lang-typescript`);
-    expect(text(`${id}-install`)).toBe("npm i @future-agi/sdk");
+    expect(text(`${id}-install`)).toBe("npm i @future-agi/sdk@latest");
     expect(text(`${id}-script`)).toContain('const DATASET_ID = "ds-1";');
     expect(lines()).toBeLessThanOrEqual(45);
     expect(text(`${id}-command`)).toBe("npx tsx run_experiment.ts");
@@ -222,7 +222,7 @@ describe("PathTabs", () => {
       "aria-checked",
       "true",
     );
-    expect(text("path-install")).toBe("npm i @future-agi/sdk");
+    expect(text("path-install")).toBe("npm i @future-agi/sdk@latest");
   });
   it("opens the full runner's steps for the footer, but not for the run status", () => {
     const { rerender } = render(tabs("langgraph"));

@@ -1018,6 +1018,44 @@ def test_a_silent_failure_on_short_is_read_against_every_session(observe_project
     assert lens_only[str(quiet.id)]["silent"] is None
 
 
+def test_readings_kept_with_the_word_none_count_as_no_problem(observe_project):
+    live(observe_project)
+    for answer in ("none", "None.", "'none'", "", "None of the steps were followed"):
+        fact(
+            observe_project,
+            None,
+            lens="short",
+            lens_readings={"short": {"answer": answer, "label": ""}},
+        )
+    result = overview(observe_project, lens="short", measure_id="ended_badly")
+    assert result["no_problem"] == {"sessions": 4, "share": pytest.approx(0.8)}
+
+
+def test_an_unsorted_shortfall_is_not_shown_as_no_problem(observe_project):
+    from tracer.services.topics.explore import moved
+
+    config = live(observe_project)
+    broke = topic(observe_project, "Said done, tool failed", lens="short")
+    kept = [("tool failed", broke), ("", None), ("none", None), ("Agent hung up", None)]
+    for answer, owner in kept:
+        fact(
+            observe_project,
+            owner,
+            lens="short",
+            lens_readings={"short": {"answer": answer, "label": ""}},
+        )
+    rows = moved.gather_rows(
+        observe_project, config, "short", WINDOW, None, "ended_badly"
+    )
+    found = {row["name"]: (row["n"], row["np"], row["is_other"]) for row in rows}
+    assert found == {
+        "Said done, tool failed": (1, False, False),
+        moved.NO_PROBLEM: (2, True, False),
+        moved.OTHER: (1, False, True),
+    }
+    assert len({row["key"] for row in rows}) == 3
+
+
 def test_feelings_on_feel(observe_project):
     live(observe_project)
     calm = topic(observe_project, "Calm", lens="feel")

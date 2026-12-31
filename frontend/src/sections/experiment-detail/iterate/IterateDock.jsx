@@ -53,6 +53,7 @@ import { comparedChipOf } from "../results/pageCandidate";
 import { fixCounterText } from "./iterateStore";
 import CustomTooltip from "src/components/tooltip";
 import { useLayoutPrefs } from "src/sections/common/ux/oneview/layoutPrefs";
+import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 
 export const DOCK_HEIGHT = 360;
 /**
@@ -110,7 +111,9 @@ function bodyOf(dock, { asIs = false, from } = {}) {
               noPassFail: Boolean(dock.sets?.noPassFail),
             })
           : undefined,
-    trials: dock.trials,
+    // The only number the server takes (serializers/experiment_iterate.py); the
+    // run gets the experiment's own trials (dock.trials).
+    trials: 1,
     carryOver: then ? true : dock.draft.carryOver !== false,
     changes: keepChanges ? dock.changes : [],
     // v2.1 g4: only an agent edit saves a version (every node + limits);
@@ -259,6 +262,7 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
   }, [nothingToChange, expanded, collapse]);
 
   // `I` toggles (never while typing); Esc leaves the editor, then collapses.
+  // One Esc is one step: the page and the open row panel do not act on it too.
   useEffect(() => {
     const onKey = (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
@@ -266,13 +270,18 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
       const typing = Boolean(t?.closest?.(EDITABLE));
       if (e.key === "Escape") {
         if (typing && rootRef.current?.contains(t)) {
+          e.preventDefault();
           t.blur();
           return;
         }
-        if (!typing && !modalOpen() && useIterateStore.getState().expanded)
+        if (!typing && !modalOpen() && useIterateStore.getState().expanded) {
+          e.preventDefault();
           collapse();
+        }
         return;
       }
+      // Side by side has its own `I` (the Inspect panel).
+      if (useShortcutStore.getState().current() === "taskCompare") return;
       if ((e.key === "i" || e.key === "I") && !typing && !modalOpen()) {
         e.preventDefault();
         // options-truth L5 G2: the first `I` opens on every row, like the
@@ -296,9 +305,12 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
       { experimentId: dock.parent.experiment_id, datasetId, ...body },
       {
         onSuccess: (result) => {
+          // No door to a comparison the server refuses (dock.lands).
           const compareUrl =
             result.compare_url ??
-            `/dashboard/develop/${datasetId}/compare/${from ?? "data"}?runs=${parentId},${result.run_id}&baseline=${parentId}&from=iterate`;
+            (dock.lands?.comparable === false
+              ? null
+              : `/dashboard/develop/${datasetId}/compare/${from ?? "data"}?runs=${parentId},${result.run_id}&baseline=${parentId}&from=iterate`);
           start(result, {
             datasetId,
             baseId: parentId,
@@ -536,7 +548,11 @@ const IterateDock = ({ datasetId, runIds, baselineId }) => {
         onClick={toggle}
         endIcon={
           <Iconify
-            icon={expanded ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-up-linear"}
+            icon={
+              expanded
+                ? "solar:alt-arrow-down-linear"
+                : "solar:alt-arrow-up-linear"
+            }
             width={14}
           />
         }

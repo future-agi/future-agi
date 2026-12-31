@@ -44,10 +44,7 @@ def linked_span(tool_context, monkeypatch):
         rows = [span]
 
         class Reader(_trace_reader(rows, rows, [])):
-            def list_by_trace(self, trace_id, *, include_heavy=True, project_id=None):
-                return rows
-
-            def get(self, span_id, project_ids=None):
+            def get(self, span_id, *, project_id=None, project_ids=None, trace_id=None):
                 return span
 
         monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", Reader)

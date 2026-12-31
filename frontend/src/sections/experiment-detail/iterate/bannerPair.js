@@ -26,9 +26,11 @@ export function bannerPairOf({
   const pageCand = ids.find((id) => id !== pageBase) ?? null;
   const fromPage = sp.get("from") === "iterate" && pageBase && pageCand;
   // The fix-run that just finished shows on the page it started from, or
-  // on any page with both runs; the run never navigates on its own.
+  // on any page with both runs; the run never navigates on its own. A run of
+  // only some rows (no `compareUrl`) has no pair: the server refuses it.
   const lastHere =
     last &&
+    last.compareUrl !== null &&
     last.datasetId === datasetId &&
     last.baseId &&
     (pageOf(pathname) === pageOf(last.startedPath) ||

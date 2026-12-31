@@ -68,6 +68,9 @@ async function submit() {
 }
 
 describe("add rows from a file: refusal", () => {
+  // The envelope of model_hub/views/utils/dataset_import_refusals.py. The row
+  // upload route answers a plain 400 today (upload-file-write-mode.test.jsx);
+  // the window reads this one if the route starts to send it.
   it("shows the cause and the next step from a refusal instead of the error toast", async () => {
     const data = {
       status: false,

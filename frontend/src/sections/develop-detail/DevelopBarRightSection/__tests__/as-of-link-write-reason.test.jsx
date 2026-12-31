@@ -3,13 +3,14 @@
 // with its read-only reason. An available version reads as today.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
+import { render as renderInApp } from "src/utils/test-utils";
 
 const { h, Null } = vi.hoisted(() => ({
-  h: { actions: null },
+  h: { actions: null, exportProps: null },
   Null: () => null,
 }));
 
@@ -59,7 +60,10 @@ vi.mock("../../DataTab/DatapointDrawerV2/useRowViewUrl", () => ({
 }));
 vi.mock("src/sections/common/ux/toast", () => ({ notify: () => {} }));
 vi.mock("src/sections/common/export/ExportDialog", () => ({
-  DatasetExportDialog: Null,
+  DatasetExportDialog: (props) => {
+    h.exportProps = props;
+    return null;
+  },
 }));
 vi.mock("src/sections/common/Access/useDatasetAccess", () => ({
   default: () => ({
@@ -113,12 +117,22 @@ const versionsAnswer = (numbers, latest) => ({
     },
   },
 });
-const liveTable = (latest) => ({
+// The latest table read names no version (get-dataset-table's metadata,
+// model_hub/views/develop_dataset.py); only the versions list does.
+const liveTable = () => ({
   data: {
     result: {
-      table: [{ row_id: "r1" }],
+      table: [{ row_id: "r1", order: 0 }],
       column_config: [],
-      metadata: { version: { number: latest } },
+      metadata: {
+        dataset_name: "Support",
+        total_rows: 1,
+        total_pages: 1,
+        page_size: 30,
+        current_page_index: 0,
+        has_more: false,
+        next_page_index: null,
+      },
     },
   },
 });
@@ -144,11 +158,16 @@ const renderToolbar = (path, { table, versions } = {}) => {
   );
 };
 const addColumn = () => (h.actions ?? []).find((a) => a.id === "add-column");
-const addRow = () => (h.actions ?? []).find((a) => a.id === "addRow");
+// The bar draws Add rows itself (`render`): the button carries the state.
+const addRowsButton = () => {
+  renderInApp(h.actions.find((a) => a.id === "addRow").render());
+  return screen.getByTestId("add-rows-button");
+};
 
 beforeEach(() => {
   setLaunchOverrideForTest({ launch: false });
   h.actions = null;
+  h.exportProps = null;
 });
 afterEach(() => {
   cleanup();
@@ -171,39 +190,33 @@ describe("dataset toolbar under a version link", () => {
     expect(addColumn()).toMatchObject({ disabled: true, reason: READ_ONLY(9) });
   });
 
-  it("keeps the read-only reason for an available older version", () => {
+  it("stays read-only on an older version opened after the latest rows", () => {
     renderToolbar("/develop/ds-1?version=5", {
-      table: liveTable(6),
+      table: liveTable(),
       versions: versionsAnswer([6, 5], 6),
     });
     expect(addColumn()).toMatchObject({ disabled: true, reason: READ_ONLY(5) });
+    // Download exports the version on screen, not the latest rows.
+    expect(h.exportProps.versionNumber).toBe(5);
   });
 
   it("does not call a link to the latest version read-only", () => {
     renderToolbar("/develop/ds-1?version=9", {
-      table: liveTable(9),
+      table: liveTable(),
       versions: versionsAnswer([9], 9),
     });
     expect(addColumn()).toBeDefined();
     expect(addColumn().reason ?? "").not.toMatch(/Read-only/);
-    expect(addRow()).toMatchObject({ disabled: false });
+    expect(h.exportProps.versionNumber).toBeNull();
+    expect(addRowsButton()).toBeEnabled();
   });
 
   it("disables Add rows on a historical version even when table metadata omits version", () => {
-    const tableWithoutVersion = {
-      data: {
-        result: {
-          table: [{ row_id: "r1" }],
-          column_config: [],
-          metadata: { total_rows: 1 },
-        },
-      },
-    };
     renderToolbar("/develop/ds-1?version=1", {
-      table: tableWithoutVersion,
+      table: liveTable(),
       versions: versionsAnswer([2, 1], 2),
     });
-    expect(addRow()).toMatchObject({ disabled: true, reason: READ_ONLY(1) });
+    expect(addRowsButton()).toBeDisabled();
     expect(addColumn()).toMatchObject({ disabled: true, reason: READ_ONLY(1) });
   });
 });

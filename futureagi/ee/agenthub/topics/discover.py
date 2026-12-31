@@ -64,6 +64,7 @@ from ee.agenthub.topics.read import mark_of
 from tracer.services import instant_eval_rows as rows
 from tracer.services.analysis_retention import source_time
 from tracer.services.topics import session_source
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
@@ -310,10 +311,7 @@ def _summarise_all(
             return unit.unit_id, None, False, MODEL
         try:
             if basic_only:
-                from ee.agenthub.topics.basic import local_reading
-
-                reading = local_reading(unit.content, lenses, redact_pii=redact_pii)
-                mode = "basic"
+                reading, mode = None, "basic"
             elif read_unit is not None:
                 reading, mode = read_unit(
                     unit.content,
@@ -335,10 +333,18 @@ def _summarise_all(
                     ),
                     MODEL,
                 )
+            if mode == "basic":
+                # Also when no model could be used: as in the drain, redacted
+                # first and never a whole message as the summary.
+                from ee.agenthub.topics.basic import local_reading
+
+                reading = local_reading(unit.content, lenses, redact_pii=redact_pii)
         except InsightModelSetupError as exc:
             stopped.append(exc)
             return unit.unit_id, None, False, MODEL
-        except InsightModelError:
+        except (InsightModelError, PIIScrubError):
+            # A text that can't be redacted is never read, and never a reason
+            # to lose the others.
             return unit.unit_id, None, True, MODEL
         return unit.unit_id, reading, False, mode
 
@@ -886,15 +892,9 @@ def discover(
     for start in range(0, len(session_ids), LOAD_BATCH):
         batch = session_ids[start : start + LOAD_BATCH]
         loaded.update(load_units(project_id, unit, batch, redact_pii=redact_pii))
-    # A unit whose full content could not be read (lost or corrupt
-    # deduplicated items, the kill switch) has no text and no arrival: it is
-    # counted on its own, before the retention check would call it expired.
-    readable = [
-        unit_text
-        for unit_text in loaded.values()
-        if not getattr(unit_text, "content_unavailable", False)
+    retained = [
+        unit_text for unit_text in loaded.values() if _retained(unit_text, cutoff)
     ]
-    retained = [unit_text for unit_text in readable if _retained(unit_text, cutoff)]
     order = {session_id: index for index, session_id in enumerate(session_ids)}
     sessions = sorted(
         (unit_text for unit_text in retained if unit_text.content.strip()),
@@ -950,17 +950,15 @@ def discover(
     if keep:
         result["readings"] = readings
     # Why sampled units were not summarised, by count (never their text):
-    # nothing was loaded for them, their full content could not be read,
-    # they are past retention, they have no readable text, or the read
-    # failed.
+    # nothing was loaded for them, they are past retention, they have no
+    # readable text, or the read failed.
     logger.info(
         "topics_discovered",
         project_id=str(project_id),
         unit=unit,
         sampled=len(session_ids),
         not_loaded=max(0, len(session_ids) - len(loaded)),
-        content_unavailable=len(loaded) - len(readable),
-        expired=len(readable) - len(retained),
+        expired=len(loaded) - len(retained),
         no_text=len(retained) - len(sessions),
         summarised=len(readings),
         failed=failed,

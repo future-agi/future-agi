@@ -4,16 +4,21 @@ No async dispatch is treated as a successful dataset write. The caller holds the
 rule lock; dataset rows, cells, receipts and counters commit in that transaction.
 """
 
-from dataclasses import dataclass, field
-from typing import Any, cast
+import hashlib
+import json
+from dataclasses import asdict, dataclass, field
+from itertools import chain
+from typing import Any, NamedTuple, cast
 
 import structlog
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
 
 from model_hub.models.annotation_queues import AutomationRuleReceipt
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from tracer.models.project import Project
 
 logger = structlog.get_logger(__name__)
@@ -23,11 +28,17 @@ class AutomationScopeError(ValueError):
     pass
 
 
-# Destinations bound to a source project rather than an annotation queue.
-PROJECT_DESTINATIONS = ("dataset", "webhook", "add_tags")
+class AutomationTimeLimitError(ValueError):
+    """A run that reached its time limit; its text is shown to the user."""
+
 
 # Matches read from a bulk selector at a time while a rule looks for new items.
-MATCH_PAGE_SIZE = 1_000
+SCAN_PAGE_SIZE = 1000
+# A rule that did not finish is due again within the hour.
+SCAN_PROGRESS_TTL_SECONDS = 7 * 24 * 60 * 60
+
+# Destinations bound to a source project rather than an annotation queue.
+PROJECT_DESTINATIONS = ("dataset", "webhook", "add_tags")
 
 
 def project_workspace(project):
@@ -237,6 +248,69 @@ def sample_rule_ids(rule, ids):
     return [source_id for source_id in ids if source_id in sampled]
 
 
+def _scan_progress_key(rule, source_scope, selection):
+    """One place per rule and selection: an edited filter starts from the top.
+
+    So does an edited sampling rate, as only sampled items are kept.
+    """
+    from model_hub.services.bulk_selection import filters_depend_on_user
+
+    filters = selection.get("filters") or []
+    user = selection.get("user")
+    identity = json.dumps(
+        [
+            rule.source_type,
+            str(source_scope),
+            filters,
+            bool(selection.get("is_voice_call")),
+            bool(selection.get("remove_simulation_calls")),
+            str(user.pk) if user and filters_depend_on_user(filters) else "",
+            rule_sampling_rate(rule),
+        ],
+        sort_keys=True,
+        default=str,
+    )
+    digest = hashlib.sha256(identity.encode()).hexdigest()
+    return f"automation_rule_scan:{rule.pk}:{digest}"
+
+
+def _take_scan_progress(key):
+    """Where the last run stopped and what it had found, taken out of the store.
+
+    Taking it makes sure that a run which fails for another reason is followed
+    by one from the top. The store may forget: that costs a repeated read, and
+    never an item, because only a receipt settles one.
+    """
+    from tracer.services.clickhouse.list_cursor import ListCursor
+
+    try:
+        kept = cache.get(key)
+        if not kept:
+            return None, []
+        cache.delete(key)
+        return ListCursor(**kept["cursor"]), list(kept["ids"])
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "automation_rule_scan_progress_unreadable", error_type=type(exc).__name__
+        )
+        return None, []
+
+
+def _keep_scan_progress(key, cursor, selected) -> bool:
+    try:
+        cache.set(
+            key,
+            {"cursor": asdict(cursor), "ids": list(selected)},
+            timeout=SCAN_PROGRESS_TTL_SECONDS,
+        )
+        return cache.get(key) is not None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "automation_rule_scan_progress_not_kept", error_type=type(exc).__name__
+        )
+        return False
+
+
 @dataclass
 class RuleBatch:
     """The items one run routes, with counts over the matches it looked at."""
@@ -249,33 +323,45 @@ class RuleBatch:
     truncated: bool = False
 
 
-def iter_match_pages(resolver, *, cap, **kwargs):
+def iter_match_pages(resolver, *, cap, start=None, on_time_limit=None, **kwargs):
     """Yield a bulk selector's matches as pages of IDs, newest first.
 
     The cursor freezes the source window and keeps checkpoint-only progress. All
     pages share one read deadline, and only the current page is held in memory.
+
+    ``start`` is the cursor of an earlier scan to go on from. When a read runs
+    out of time, ``on_time_limit`` gets the cursor of the page that was not read
+    and the error; it may raise its own error instead.
     """
     from django.conf import settings
 
-    from model_hub.services.bulk_selection import BulkSelectionReadIncomplete
+    from model_hub.services.bulk_selection import (
+        BulkSelectionReadIncomplete,
+        read_ran_out_of_budget,
+    )
     from tracer.services.clickhouse.read_budget import ReadDeadline
 
     deadline = ReadDeadline.start(
         getattr(settings, "BULK_SELECTION_DEADLINE_MS", 30_000)
     )
-    cursor = None
+    cursor = start
     while True:
-        deadline.remaining_ms(floor_ms=1)
-        result = resolver(
-            **kwargs,
-            cap=min(cap, MATCH_PAGE_SIZE),
-            # Routed items are skipped page by page: an exclusion list of all of
-            # them would outgrow the selector's finite prefix budget.
-            exclude_ids=set(),
-            resumable=True,
-            cursor=cursor,
-            deadline=deadline,
-        )
+        try:
+            deadline.remaining_ms(floor_ms=1)
+            result = resolver(
+                **kwargs,
+                cap=min(cap, SCAN_PAGE_SIZE),
+                # Routed items are skipped page by page: an exclusion list of all
+                # of them would outgrow the selector's finite prefix budget.
+                exclude_ids=set(),
+                resumable=True,
+                cursor=cursor,
+                deadline=deadline,
+            )
+        except Exception as exc:
+            if on_time_limit is not None and read_ran_out_of_budget(exc):
+                on_time_limit(cursor, exc)
+            raise
         ids = [str(source_id) for source_id in result.ids]
         yield ids
         continuation = result.continuation
@@ -416,39 +502,69 @@ def write_dataset_spans(span_ids, dataset, mapping, project):
     from tracer.utils.media_offload import resolve_media
 
     spans = {sid: resolve_media(by_id[sid], project.pk) for sid in span_ids}
+    # The same cell texts as an import by hand.
+    column_types = mapper._column_data_types(mapping)
+    json_text = (
+        "json" in column_types.values()
+        and mapper._rejecting_dataset(dataset.pk) is not None
+    )
+    written = [
+        [
+            mapper._serialize_cell_value(
+                mapper._export_span_field_value(spans[sid], item["span_field"]),
+                data_type=column_types.get(str(item["column_id"])),
+                field_name=item["span_field"],
+                json_text=json_text,
+            )
+            for item in mapping
+        ]
+        for sid in span_ids
+    ]
+    # Nobody is there to correct a row: one the dataset's schema refuses is
+    # left out, and the rule's other rows are still added.
+    mismatches = mapper._schema_mismatches(dataset.pk, mapping, written)
+    if mismatches:
+        logger.warning(
+            "automation_rule_rows_out_of_schema",
+            dataset_id=str(dataset.pk),
+            count=len(mismatches),
+            reasons=list(mismatches.values())[:3],
+        )
+        written = [row for i, row in enumerate(written) if i not in mismatches]
     rows = Row.no_workspace_objects.bulk_create(
         [
             Row(dataset=dataset, order=start_order + index)
-            for index in range(len(span_ids))
+            for index in range(len(written))
         ]
     )
     cells = [
-        Cell(
-            dataset=dataset,
-            row=row,
-            column_id=item["column_id"],
-            value=mapper._serialize_cell_value(
-                mapper._export_span_field_value(spans[sid], item["span_field"])
-            ),
-        )
-        for row, sid in zip(rows, span_ids, strict=True)
-        for item in mapping
+        Cell(dataset=dataset, row=row, column_id=item["column_id"], value=value)
+        for row, values in zip(rows, written, strict=True)
+        for item, value in zip(mapping, values, strict=True)
     ]
     Cell.no_workspace_objects.bulk_create(cells, batch_size=1000)
+    if rows:
+        mark_dataset_updated(dataset.pk)
     return {
         "rows_created": len(rows),
         "cells_created": len(cells),
         "row_ids": [str(row.pk) for row in rows],
+        "left_out": len(mismatches),
     }
 
 
 def select_unreceipted(rule, project, workspace, user, cap):
     """One batch of the rule's Observe matches: sampled and without a receipt.
 
-    Matches with a receipt are left out of ``matched`` as well.
+    Matches with a receipt are left out of ``matched`` as well. A scan that
+    reaches its time limit routes nothing; the rule's next run goes on with it.
     """
     from model_hub.services import bulk_selection
-    from model_hub.utils.annotation_queue_helpers import _normalize_filter_payload
+    from model_hub.utils.annotation_queue_helpers import (
+        AUTOMATION_RULE_CONTINUES_ERROR,
+        AUTOMATION_RULE_TIME_LIMIT_ERROR,
+        _normalize_filter_payload,
+    )
 
     scope = (rule.conditions or {}).get("scope") or {}
     resolver = (
@@ -471,6 +587,10 @@ def select_unreceipted(rule, project, workspace, user, cap):
             remove_simulation_calls=bool(scope.get("remove_simulation_calls", False)),
         )
 
+    progress_key = _scan_progress_key(rule, project.pk, kwargs)
+    resumed_from, kept = _take_scan_progress(progress_key)
+    found: dict[str, None] = {}
+
     def route_page(ids):
         receipted = set(
             AutomationRuleReceipt.objects.filter(
@@ -482,10 +602,34 @@ def select_unreceipted(rule, project, workspace, user, cap):
         )
         unreceipted = [source_id for source_id in ids if source_id not in receipted]
         sampled = sample_rule_ids(rule, unreceipted)
+        found.update(dict.fromkeys(sampled))
         return len(unreceipted), sampled, sampled
 
-    pages = iter_match_pages(resolver, cap=cap, **kwargs)
-    return select_rule_batch(rule, pages, route_page, cap=cap)
+    def keep_for_next_run(cursor, exc):
+        # Without a step forward the kept position would only fail again.
+        if cursor != resumed_from and _keep_scan_progress(progress_key, cursor, found):
+            raise AutomationTimeLimitError(AUTOMATION_RULE_CONTINUES_ERROR) from exc
+        raise AutomationTimeLimitError(AUTOMATION_RULE_TIME_LIMIT_ERROR) from exc
+
+    pages = iter_match_pages(
+        resolver,
+        cap=cap,
+        start=resumed_from,
+        on_time_limit=keep_for_next_run,
+        **kwargs,
+    )
+    # The kept items come first, as a page of their own: another filter of this
+    # rule may have settled some of them meanwhile.
+    return select_rule_batch(
+        rule, chain([kept] if kept else [], pages), route_page, cap=cap
+    )
+
+
+class RootSpan(NamedTuple):
+    """The ids of a trace's root span."""
+
+    trace_id: str
+    id: str
 
 
 def _root_spans_within_cap(roots, trace_ids, cap):
@@ -511,11 +655,15 @@ def _root_spans_within_cap(roots, trace_ids, cap):
 def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
     from model_hub.services import bulk_selection
     from model_hub.utils.annotation_queue_helpers import (
+        _CH_TRACE_ID_BATCH,
         AUTOMATION_RULE_MATCH_LIMIT_ERROR,
         _automation_rule_filter_error_message,
         _automation_scope_refusal,
         _queue_source_workspace_q,
         _update_rule_stats,
+    )
+    from tracer.services.clickhouse.read_budget import (
+        is_clickhouse_api_read_unavailable_error,
     )
 
     try:
@@ -528,6 +676,7 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
         if not dry_run:
             _update_rule_stats(rule, 0)
         return {"matched": 0, "sampled": 0, "added": 0, "duplicates": 0}
+    left_out = 0
     try:
         batch = select_unreceipted(rule, project, workspace, user, cap)
         selected, truncated = batch.ids, batch.truncated
@@ -556,17 +705,23 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
                 if rule.source_type == "trace":
                     from tracer.services.clickhouse.v2 import get_reader
 
+                    # A run selects up to ``cap`` traces; that many ids inlined
+                    # into one statement exceed ClickHouse's max_query_size.
+                    # Keep only the ids: a root also carries its input/output.
+                    roots: list[RootSpan] = []
                     with get_reader() as reader:
-                        roots = reader.roots_by_trace_ids(
-                            selected,
-                            project_id=str(project.pk),
-                            org_id=str(rule.organization_id),
-                        )
-                    if {str(span.trace_id) for span in roots} != set(selected):
+                        for start in range(0, len(selected), _CH_TRACE_ID_BATCH):
+                            for root in reader.roots_by_trace_ids(
+                                selected[start : start + _CH_TRACE_ID_BATCH],
+                                project_id=str(project.pk),
+                                org_id=str(rule.organization_id),
+                            ):
+                                roots.append(RootSpan(str(root.trace_id), str(root.id)))
+                    if {root.trace_id for root in roots} != set(selected):
                         raise ValueError(
                             "One or more selected traces are unavailable in this project."
                         )
-                    span_ids = list(dict.fromkeys(str(span.id) for span in roots))
+                    span_ids = list(dict.fromkeys(root.id for root in roots))
                     if len(span_ids) > cap:
                         selected, span_ids = _root_spans_within_cap(
                             roots, selected, cap
@@ -574,18 +729,23 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
                         if not selected:
                             raise ValueError(AUTOMATION_RULE_MATCH_LIMIT_ERROR)
                         truncated = True
-                write_dataset_spans(
+                left_out = write_dataset_spans(
                     span_ids, dataset, rule.column_span_mapping, project
-                )
+                )["left_out"]
                 record_receipts(rule, selected, project.pk)
-    except (
-        bulk_selection.BulkSelectionReadIncomplete,
-        bulk_selection.BulkSelectionAmbiguousIdentity,
-        TimeoutError,
-        ValueError,
-    ) as exc:
+    except Exception as exc:
         # Expected read/identity failures surface after the write savepoint has
         # rolled back; driver text stays out of the public result.
+        if not isinstance(
+            exc,
+            (
+                bulk_selection.BulkSelectionReadIncomplete,
+                bulk_selection.BulkSelectionAmbiguousIdentity,
+                TimeoutError,
+                ValueError,
+            ),
+        ) and not is_clickhouse_api_read_unavailable_error(exc):
+            raise
         logger.warning(
             "automation_rule_dataset_destination_failed",
             rule_id=str(rule.pk),
@@ -601,7 +761,7 @@ def evaluate_dataset_rule(rule, user, *, dry_run=False, cap=10000):
     out = {
         "matched": batch.matched,
         "sampled": len(selected),
-        "added": len(selected),
+        "added": max(0, len(selected) - left_out),
         "duplicates": 0,
     }
     if truncated:

@@ -8,7 +8,10 @@ from dataclasses import dataclass
 _CLUSTER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 _ZK_PATH_PREFIX = re.compile(r"^/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*$")
 
-HOSTED_PRODUCTION_ENVIRONMENTS = frozenset({"prod", "production"})
+# A production region is hosted production unless ENV_TYPE names one of these.
+NON_PRODUCTION_ENVIRONMENTS = frozenset(
+    {"local", "test", "ci", "dev", "development", "staging"}
+)
 HOSTED_PRODUCTION_DEPLOYMENTS = frozenset({"US", "EU"})
 
 PROPERTY_CATALOG_TABLES = frozenset(
@@ -122,13 +125,18 @@ class SchemaTopology:
 
 
 def is_hosted_production(environment: object, cloud_deployment: object) -> bool:
-    """Return whether schema operations target a hosted production region."""
+    """Return whether schema operations target a hosted production region.
+
+    ``cloud_deployment`` names the region. ``environment`` is the ``ENV_TYPE`` the
+    process was given: a job of a production region without one, or with a name
+    nobody knows, is still a job of that region.
+    """
 
     normalized_environment = str(environment or "").strip().lower()
     normalized_deployment = str(cloud_deployment or "").strip().upper()
     return (
-        normalized_environment in HOSTED_PRODUCTION_ENVIRONMENTS
-        and normalized_deployment in HOSTED_PRODUCTION_DEPLOYMENTS
+        normalized_deployment in HOSTED_PRODUCTION_DEPLOYMENTS
+        and normalized_environment not in NON_PRODUCTION_ENVIRONMENTS
     )
 
 

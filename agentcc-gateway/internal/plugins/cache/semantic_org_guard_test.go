@@ -52,8 +52,8 @@ func seedAndAsk(p *Plugin, seed, prompt string, meta map[string]string) *models.
 	return rc
 }
 
-// With org_cache_semantic_enabled=false (the per-org default) the text match
-// neither stores nor serves, while the exact layer still hits.
+// With org_cache_semantic_enabled=false (an org that turned it off) the text
+// match neither stores nor serves, while the exact layer still hits.
 func TestSemanticCacheRespectsOrgOptIn(t *testing.T) {
 	const prompt = "Summarize the quarterly operating metrics for our engineering team"
 	off := map[string]string{"org_cache_semantic_enabled": "false"}

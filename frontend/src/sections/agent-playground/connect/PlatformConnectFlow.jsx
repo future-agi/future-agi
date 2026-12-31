@@ -6,6 +6,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Alert, Box, Button, Stack, Tab, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { SegmentedTabs } from "src/components/tabs/tabs";
+import { useCapabilities } from "src/hooks/useCapabilities";
 import axios, { endpoints } from "src/utils/axios";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
 import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
@@ -196,6 +197,12 @@ export default function PlatformConnectFlow({
     observabilityEnabled: true,
     transport: "http",
   });
+  const { data: capabilities } = useCapabilities({ enabled: isHostedPlatform });
+  // Where call import can't be turned on, the server refuses an agent sent with
+  // observability on, so the switch is off there.
+  const importUnavailable =
+    capabilities?.voice_provider_import_enabled === false;
+  const observabilityEnabled = form.observabilityEnabled && !importUnavailable;
   const [mapping, setMapping] = useState(EMPTY_MAPPING);
   const [connectionCheck, setConnectionCheck] = useState(null);
   const [tracingProject, setTracingProject] = useState(() =>
@@ -309,7 +316,7 @@ export default function PlatformConnectFlow({
               system_prompt: spec.needsPrompt ? form.systemPrompt.trim() : "",
             }),
         ...(isHostedPlatform
-          ? { observability_enabled: form.observabilityEnabled }
+          ? { observability_enabled: observabilityEnabled }
           : {}),
         ...(isPhone
           ? {}
@@ -526,7 +533,7 @@ export default function PlatformConnectFlow({
             autoComplete="new-password"
             mono
             helper={
-              isHostedPlatform && form.observabilityEnabled
+              isHostedPlatform && observabilityEnabled
                 ? "Used to call the agent and pull its production calls."
                 : spec.chatEndpoint
                   ? "Optional bearer token or API key if your chat endpoint requires authentication."
@@ -590,7 +597,8 @@ export default function PlatformConnectFlow({
         {isHostedPlatform ? (
           <HostedObservabilityRow
             agentName={form.name}
-            observabilityEnabled={form.observabilityEnabled}
+            observabilityEnabled={observabilityEnabled}
+            importUnavailable={importUnavailable}
             onObservabilityChange={set("observabilityEnabled")}
             value={tracingProject}
             onChange={(next) => {

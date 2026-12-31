@@ -1,20 +1,28 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from accounts.authentication import decrypt_message
 from accounts.models.auth_token import AuthToken
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from saml2_auth import views
 from saml2_auth.models import (
     SamlLoginAttempt,
     SAMLMetadataModel,
     SamlResponseCandidate,
 )
-from saml2_auth.services import claim_attempt, resolve_login_idp, store_candidate
+from saml2_auth.services import (
+    CODE_RELAY_PREFIX,
+    claim_attempt,
+    resolve_login_idp,
+    store_candidate,
+)
 from saml2_auth.tests.conftest import bound_attempt, complete, post_acs
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -38,6 +46,109 @@ def test_unsolicited_response_denied(
     assert "sso_code" not in response["Location"]
     assert "sso_token" not in response["Location"]
     assert not AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).exists()
+
+
+@pytest.mark.parametrize("relay", ["none", "configured", "made-up"])
+def test_a_sign_in_started_at_the_provider_gets_neither_redirect(
+    api_client, idp_a, saml_tenants, signed_a_response, settings, relay
+):
+    """No page started it, so there is no attempt to end in either form."""
+
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = True
+    data = {
+        "SAMLResponse": signed_a_response(
+            request_id="never-issued", email=saml_tenants.a2.email
+        )
+    }
+    if relay == "configured":
+        data["RelayState"] = idp_a.relay_state
+    elif relay == "made-up":
+        data["RelayState"] = f"{CODE_RELAY_PREFIX}made-up"
+
+    response = api_client.post("/saml2_auth/acs/", data)
+
+    assert response.status_code == 302
+    assert "denied=true" in response["Location"]
+    assert "sso_code" not in response["Location"]
+    assert "sso_token" not in response["Location"]
+    assert not AuthToken.no_workspace_objects.filter(user=saml_tenants.a2).exists()
+
+
+@pytest.mark.parametrize(
+    ("code_page", "legacy_enabled", "gets_token"),
+    [
+        (False, True, True),
+        (False, False, False),
+        (True, True, False),
+        (True, False, False),
+    ],
+)
+def test_the_page_that_started_the_login_decides_how_it_ends(
+    api_client,
+    idp_a,
+    saml_tenants,
+    signed_a_response,
+    settings,
+    code_page,
+    legacy_enabled,
+    gets_token,
+):
+    """Only a page from before one-time codes gets the session in the address,
+    and only while that redirect is switched on."""
+
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = legacy_enabled
+    user = saml_tenants.a2
+    attempt = bound_attempt(api_client, email=user.email, code_page=code_page)
+    payload = signed_a_response(request_id=attempt.request_id, email=user.email)
+    response = complete(api_client, post_acs(api_client, attempt.relay, payload))
+
+    location = response["Location"]
+    binders = [name for name in response.cookies if "fai_handoff_b_" in name]
+    if not gets_token:
+        assert "sso_token" not in location
+        assert parse_qs(urlparse(location).fragment)["sso_code"]
+        assert len(binders) == 1
+        return
+    assert location.partition("?")[0] == views.default_next_url
+    assert urlparse(location).fragment == ""
+    query = parse_qs(urlparse(location).query)
+    assert set(query) == {"sso_token", "next", "auth"}
+    assert query["auth"] == ["saml"]
+    assert query["next"] == ["/dashboard/develop"]
+    session = AuthToken.no_workspace_objects.get(user=user, is_active=True)
+    assert decrypt_message(query["sso_token"][0])["id"] == str(session.id)
+    assert binders == []
+
+
+@pytest.mark.parametrize("code_page", [True, False])
+def test_a_changed_relay_state_cannot_change_how_a_login_ends(
+    api_client, idp_a, saml_tenants, signed_a_response, settings, code_page
+):
+    """What the page said travels in the relay key, which must match the stored
+    attempt exactly: dropping or adding it names no attempt."""
+
+    settings.SSO_LEGACY_TOKEN_REDIRECT_ENABLED = True
+    user = saml_tenants.a2
+    attempt = bound_attempt(api_client, email=user.email, code_page=code_page)
+    assert attempt.relay.startswith(CODE_RELAY_PREFIX) is code_page
+    payload = signed_a_response(request_id=attempt.request_id, email=user.email)
+    changed = (
+        attempt.relay.removeprefix(CODE_RELAY_PREFIX)
+        if code_page
+        else f"{CODE_RELAY_PREFIX}{attempt.relay}"
+    )
+
+    refused = api_client.post(
+        "/saml2_auth/acs/", {"RelayState": changed, "SAMLResponse": payload}
+    )
+
+    assert refused.status_code == 302
+    assert "denied=true" in refused["Location"]
+    assert not AuthToken.no_workspace_objects.filter(user=user).exists()
+    # The login itself still ends the way its page said.
+    completion = complete(api_client, post_acs(api_client, attempt.relay, payload))
+    assert ("sso_code=" in completion["Location"]) is code_page
+    assert ("sso_token=" in completion["Location"]) is not code_page
 
 
 def test_mismatched_in_response_to_denied(

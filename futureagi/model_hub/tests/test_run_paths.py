@@ -264,7 +264,8 @@ def test_pinned_verdict_failure_is_at_end_without_span_evidence(
     assert response.status_code == 200
     data = response.json()["result"]
     assert (data["scored"], data["failed"]) == (1, 1)
-    assert data["graph"]["nodes"][-1]["failing_checks"] == {metric: 1}
+    # No evaluator row carries this pin's id: a plain word, never the id.
+    assert data["graph"]["nodes"][-1]["failing_checks"] == {"A check": 1}
     assert data["graph"]["nodes"][1]["failing_checks"] == {}
 
 
@@ -449,10 +450,11 @@ def test_span_verdicts_count_once_per_attempt_on_the_owning_step(
         {
             "name": name,
             "repeat": 2,
-            "failing_checks": {metric: 1},
+            # No evaluator row carries this pin's id: a plain word, never the id.
+            "failing_checks": {"A check": 1},
         }
     ]
-    assert data["graph"]["nodes"][1]["failing_checks"] == {metric: 1}
+    assert data["graph"]["nodes"][1]["failing_checks"] == {"A check": 1}
     assert data["graph"]["nodes"][-1]["failing_checks"] == {}
     assert data["graph"]["nodes"][1]["span_count"] == 2
     assert data["graph"]["nodes"][1]["error_count"] == 1

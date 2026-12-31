@@ -209,6 +209,184 @@ def test_session_metrics_with_native_values_preview_and_import(
     assert json.loads(Cell.no_workspace_objects.get(column=column).value) == expected
 
 
+TASK_COLUMNS = ("title", "instruction", "customer_goal", "checks")
+
+
+def _task_suite(actor):
+    """The actor's dataset with the text columns a new task suite starts with."""
+    Column.no_workspace_objects.filter(dataset=actor["dataset"]).delete()
+    for name in TASK_COLUMNS:
+        Column.no_workspace_objects.create(
+            dataset=actor["dataset"],
+            name=name,
+            data_type="text",
+            source=SourceChoices.OTHERS.value,
+        )
+
+
+def test_each_session_becomes_one_task_and_a_second_import_adds_none(
+    actors, session_reader
+):
+    from model_hub.services.dataset_imports import execute_import_job
+
+    a, _, client, _, _ = actors
+    _task_suite(a)
+    opening = "My blender arrived  broken.\n" + "Please refund it. " * 8
+    session_reader.side_effect = None
+    session_reader.return_value = [
+        {
+            "session_id": "chat-1",
+            "user_id": None,
+            "metrics": {},
+            "turns": [
+                {
+                    "input": {
+                        "messages": [
+                            {"role": "system", "content": "You are support."},
+                            {"role": "user", "content": opening},
+                        ]
+                    },
+                    "output": "Sorry to hear that.",
+                },
+                {"input": "Thanks", "output": "Anytime."},
+            ],
+        },
+        {
+            "session_id": "chat-2",
+            "user_id": None,
+            "metrics": {},
+            "turns": [{"input": {"image": "x"}, "output": "Seen."}],
+        },
+    ]
+    project = project_of(a)
+    body = sessions_body(a, project, ["chat-1", "chat-2"], dedupe="source_session_id")
+
+    def run():
+        result = client.post(URL, body, format="json").json()["result"]
+        committed = client.post(
+            URL,
+            {
+                **body,
+                "op": "commit",
+                "preview_id": result["preview_id"],
+                "idempotency_key": str(uuid.uuid4()),
+                "temp_ids": [item["temp_id"] for item in result["items"]],
+            },
+            format="json",
+        )
+        assert committed.status_code == 202, committed.content
+        job = execute_import_job(committed.json()["result"]["job_id"])
+        return result, job
+
+    result, job = run()
+    first, second = [item["cells"] for item in result["items"]]
+    assert first["instruction"] == opening.strip()
+    assert first["title"].startswith("My blender arrived broken. Please refund it.")
+    assert len(first["title"]) <= 80 and first["title"].endswith("…")
+    # Nothing is made up: what the session does not say stays empty.
+    assert first["customer_goal"] is None and first["checks"] is None
+    # An opening that is no message is kept whole, without a title.
+    assert second["title"] is None
+    assert json.loads(second["instruction"]) == {"image": "x"}
+    assert job["added"] == 2
+    assert Row.no_workspace_objects.filter(dataset=a["dataset"]).count() == 2
+
+    result, job = run()
+    assert result["items"] == []
+    assert result["summary"]["skip_duplicates"] == 2
+    assert job["added"] == 0
+    assert Row.no_workspace_objects.filter(dataset=a["dataset"]).count() == 2
+
+
+@pytest.mark.parametrize("source", ["run_prompt", "evaluation"])
+def test_a_prompt_or_evaluation_column_takes_no_production_value(
+    actors, session_reader, source
+):
+    """A reply shown there would pass for the prompt's or evaluation's result."""
+    a, _, client, _, _ = actors
+    for name, kind in (("output", source), ("response", SourceChoices.OTHERS.value)):
+        Column.no_workspace_objects.create(
+            dataset=a["dataset"], name=name, data_type="text", source=kind
+        )
+    body = sessions_body(a, project_of(a), ["chat-2"])
+
+    result = client.post(URL, body, format="json").json()["result"]
+
+    assert [item["cells"] for item in result["items"]] == [
+        {"question": "Cancel my plan", "output": None, "response": "Done."}
+    ]
+
+
+def test_a_failed_import_sent_again_reads_as_queued(
+    actors, session_reader, monkeypatch
+):
+    """A reader that polls after the retry never sees the earlier failure."""
+    from model_hub.services import dataset_imports
+
+    a, _, client, _, _ = actors
+    project = project_of(a)
+    body = sessions_body(a, project, ["chat-1"], dedupe="source_session_id")
+    result = client.post(URL, body, format="json").json()["result"]
+    commit_body = {
+        **body,
+        "op": "commit",
+        "preview_id": result["preview_id"],
+        "idempotency_key": str(uuid.uuid4()),
+    }
+    job_id = client.post(URL, commit_body, format="json").json()["result"]["job_id"]
+    with monkeypatch.context() as broken:
+        broken.setattr(
+            dataset_imports, "write_rows", Mock(side_effect=RuntimeError("db"))
+        )
+        with pytest.raises(RuntimeError):
+            dataset_imports.execute_import_job(job_id)
+    assert client.get(f"{URL}jobs/{job_id}/").json()["result"]["state"] == "failed"
+
+    again = client.post(URL, commit_body, format="json").json()["result"]
+
+    assert (again["job_id"], again["state"], again["error"]) == (job_id, "queued", None)
+    assert client.get(f"{URL}jobs/{job_id}/").json()["result"]["state"] == "queued"
+    assert dataset_imports.execute_import_job(job_id)["added"] == 1
+    assert Row.no_workspace_objects.filter(dataset=a["dataset"]).count() == 1
+
+
+@pytest.mark.parametrize("step", ["preview", "commit"])
+def test_saved_view_access_refuses_the_import(
+    actors, session_reader, step, monkeypatch
+):
+    """The refusal names the access and no row or job is written."""
+    from model_hub.models.dataset_share import DatasetAccessRecord
+    from tfc.constants.levels import Level
+
+    a, _, client, _, _ = actors
+    project = project_of(a)
+    body = sessions_body(a, project, ["chat-1"])
+    result = client.post(URL, body, format="json").json()["result"]
+    # A workspace member who did not create the dataset, with a saved View grant.
+    monkeypatch.setattr(
+        "model_hub.services.dataset_share.get_effective_workspace_level",
+        lambda *args: Level.MEMBER,
+    )
+    a["dataset"].user = None
+    a["dataset"].save(update_fields=["user"])
+    DatasetAccessRecord.objects.create(dataset=a["dataset"], workspace_level="view")
+    jobs = DatasetImportJob.objects.count()
+    if step == "commit":
+        body = {
+            **body,
+            "op": "commit",
+            "preview_id": result["preview_id"],
+            "idempotency_key": str(uuid.uuid4()),
+        }
+
+    response = client.post(URL, body, format="json")
+
+    assert response.status_code == 403, response.content
+    assert "You need edit access to this dataset." in response.json()["result"]
+    assert DatasetImportJob.objects.count() == jobs
+    assert Row.no_workspace_objects.filter(dataset=a["dataset"]).count() == 0
+
+
 def test_sessions_of_another_org_are_not_found_and_write_nothing(
     actors, session_reader
 ):

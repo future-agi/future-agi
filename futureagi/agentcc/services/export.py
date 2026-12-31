@@ -201,14 +201,16 @@ def export_csv(
     property_names: Sequence[str] = (),
     *,
     number_names: Collection[str] = (),
+    escape_cells: bool = True,
 ):
     """Generator that yields CSV rows from a request log queryset.
 
     ``property_names`` are the organization's custom properties; each is a
     ``metadata.<name>`` column after the fixed ones. ``number_names`` are those
-    declared as numbers.
+    declared as numbers. ``escape_cells`` off writes every value as it is, for a
+    program.
     """
-    service = ExportService(max_rows=MAX_EXPORT_ROWS, escape_cells=True)
+    service = ExportService(max_rows=MAX_EXPORT_ROWS, escape_cells=escape_cells)
     yield from service.stream_csv(
         queryset.iterator(chunk_size=1000),
         _export_column_specs(property_names, number_names),

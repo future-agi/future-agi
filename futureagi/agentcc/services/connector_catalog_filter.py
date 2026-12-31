@@ -931,6 +931,14 @@ def classify_one_click_mode(
         if microsoft.blocked(provider, app_id=app_id):
             return None
         raw_auth = provider.get("auth")
+        # Served cards carry an annotated ``credential.kind = "oauth"``, which
+        # ``_provider_auth_kind`` prefers, so the approval guards below read the
+        # kind the catalog declares.
+        declared_kind = (
+            str(raw_auth.get("kind") or "").strip().lower()
+            if isinstance(raw_auth, Mapping)
+            else ""
+        ) or auth_kind
         approval = (
             raw_auth.get("clientApproval") if isinstance(raw_auth, Mapping) else None
         )
@@ -939,6 +947,8 @@ def classify_one_click_mode(
             and approval.get("required") is True
             and not approval.get("approvedAt")
         )
+        if declared_kind == "mcp_oauth" and pending_client_approval:
+            return None
         upstream_on = (
             upstream_oauth_enabled() if upstream_oauth is None else bool(upstream_oauth)
         )
@@ -958,7 +968,26 @@ def classify_one_click_mode(
                 return "oauth_platform"
             return None
 
-        has_platform = (
+        oauth2_spec = raw_auth.get("oauth2") if isinstance(raw_auth, Mapping) else None
+        client_sources = (
+            oauth2_spec.get("clientSources")
+            if isinstance(oauth2_spec, Mapping)
+            else None
+        ) or []
+        reg_modes = (
+            oauth2_spec.get("registration")
+            if isinstance(oauth2_spec, Mapping)
+            else None
+        ) or []
+        platform_allowed_by_manifest = (
+            not client_sources or "platform" in client_sources
+        ) and (
+            not pending_client_approval
+            or declared_kind != "oauth2"
+            or not reg_modes
+            or "preregistered" in reg_modes
+        )
+        has_platform = platform_allowed_by_manifest and (
             provider_platform_client_installed(
                 provider,
                 app_id=app_id,

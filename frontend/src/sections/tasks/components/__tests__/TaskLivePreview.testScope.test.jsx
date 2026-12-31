@@ -173,6 +173,26 @@ describe("preview test ownership", () => {
     expectTesting(preview, false);
   });
 
+  it("says which version the test ran where the task runs a chosen one", async () => {
+    mocks.execute.mockResolvedValue(success("A"));
+    const preview = renderPreview([
+      { ...EVAL, pinned_version: "version-1", pinned_version_number: 1 },
+      { ...EVAL, id: "eval-2", pinned_version: null },
+      // A version just saved in the drawer can come without its number.
+      { ...EVAL, id: "eval-3", pinned_version: "version-2" },
+    ]);
+    expect(screen.queryByText(/default version/)).not.toBeInTheDocument();
+    await act(() => preview.start());
+    expect(screen.getAllByTestId("eval-result")).toHaveLength(3);
+    // The evaluator without a chosen version carries no line.
+    expect(
+      screen.getAllByText(/default version/).map((line) => line.textContent),
+    ).toEqual([
+      "Tests here run the evaluator's default version. The task runs V1.",
+      "Tests here run the evaluator's default version. The task runs the version chosen for it.",
+    ]);
+  });
+
   it.each([
     ["success", success("A")],
     ["error", { ok: false, errorMessage: "A evaluation failed" }],

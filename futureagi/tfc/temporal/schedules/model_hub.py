@@ -133,4 +133,11 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         queue="default",
         description="Delete dataset import previews never committed",
     ),
+    ScheduleConfig(
+        schedule_id="dispatch-experiment-schedules",
+        activity_name="dispatch_experiment_schedules",
+        interval_seconds=60,  # does nothing while no experiment has a schedule
+        queue="tasks_s",
+        description="Start due scheduled experiment runs and send regression alerts",
+    ),
 ]

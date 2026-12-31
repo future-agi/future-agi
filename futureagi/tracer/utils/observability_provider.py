@@ -12,10 +12,12 @@ from typing import Any
 import requests
 import structlog
 from django.db import DatabaseError
+from django.db import Error as DatabaseFailure
 from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
+from simulate.temporal.utils.rehost_admission import existed_before_pricing_update
 from tfc.temporal import temporal_activity
 from tracer.models.observability_provider import ObservabilityProvider, ProviderChoices
 from tracer.models.observation_span import ObservationSpan
@@ -30,6 +32,10 @@ from tracer.services.observability_providers import (
     RetellConfigurationError,
     RetellCursorRejected,
     VapiConfigurationError,
+)
+from tracer.services.simulation_recordings import (
+    RecordingLookupUnavailable,
+    recording_lookups,
 )
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
@@ -967,6 +973,7 @@ def _poll_retell_provider(
         # complete as "ok".
         counts = window["page_counts"]
         checkpoint = False
+        recording_lookup_failed = False
         for index, call in zip(page.indices, page.calls, strict=True):
             try:
                 o = process_and_store_logs([call], provider)
@@ -980,6 +987,14 @@ def _poll_retell_provider(
                     provider_id=str(provider_id),
                     error_type=type(exc).__name__,
                 )
+                o = StoreOutcome(0, 0, 1)
+            except RecordingLookupUnavailable:
+                # Whether this call's run keeps recordings is unknown. Nothing of
+                # it was exported, and it is imported once the lookup works.
+                logger.warning(
+                    "provider_recording_lookup_failed", provider_id=str(provider_id)
+                )
+                recording_lookup_failed = True
                 o = StoreOutcome(0, 0, 1)
             counts[0] += o.stored
             counts[1] += o.malformed
@@ -1002,6 +1017,14 @@ def _poll_retell_provider(
         for index, slot in page.drops:
             if index < window["progress"]:
                 counts[slot] += 1
+        if recording_lookup_failed:
+            # Our own database could not answer, which says nothing about the
+            # call: the page waits with backoff and is never abandoned. It starts
+            # again from 0, also when the deadline ended this run mid-page, or
+            # the next run would go on after the call that was not imported.
+            _reset_page_progress(window)  # rebinds, so `counts` keeps the totals
+            _on_total_failure(provider_id, state, counts)
+            return None
         if checkpoint:
             if (
                 window["progress"] == 0
@@ -2296,8 +2319,9 @@ def _extract_candidate_provider_call_ids(logs: list) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
-def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
-    """Return ``{provider_call_id: call_execution_id}`` for simulated calls in one query."""
+def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str] | None:
+    """Return ``{provider_call_id: call_execution_id}`` for simulated calls in one
+    query, or None when that query fails: which run a call belongs to is unknown."""
     if getattr(getattr(project, "_state", None), "adding", False):
         return {}
     organization_id = str(getattr(project, "organization_id", "") or "")
@@ -2335,7 +2359,7 @@ def _lookup_simulated_call_executions(project, logs: list) -> dict[str, str]:
             organization_id=organization_id,
             error_type=type(exc).__name__,
         )
-        return {}
+        return None
 
 
 def _pulled_simulation_keeps_recordings(
@@ -2343,21 +2367,27 @@ def _pulled_simulation_keeps_recordings(
     organization_id: str | None,
     memo: dict[Any, Any] | None = None,
 ) -> bool:
-    """Return True only when the pulled simulation call belongs to a run that
-    explicitly keeps call recordings (fail-closed otherwise)."""
-    if not matched_call_exec_id or not organization_id:
+    """Whether a pulled simulation call is stored with its recordings.
+
+    Only a call matched to a run that keeps none is stored without them. A call
+    not matched yet (an inbound phone test may never be) names no run that asked
+    for that, and a finished call is not fetched again: it is stored whole, and
+    the reads decide what they show.
+
+    A lookup that fails raises ``RecordingLookupUnavailable``: the poll then
+    fetches the same calls again later, with their recordings.
+    """
+    if not matched_call_exec_id:
+        return True
+    if not organization_id:
         return False
-    from django.db import DatabaseError
 
     from simulate.utils.recording_visibility import linked_call_recordings_kept
-    from tracer.services.simulation_recordings import RecordingLookupUnavailable
 
-    try:
+    with recording_lookups():
         return bool(
             linked_call_recordings_kept(matched_call_exec_id, organization_id, memo)
         )
-    except (DatabaseError, RecordingLookupUnavailable):
-        return False
 
 
 def _withhold_pulled_simulation_recordings(normalized_data: dict[str, Any]) -> None:
@@ -2380,6 +2410,32 @@ def _withhold_pulled_simulation_recordings(normalized_data: dict[str, Any]) -> N
         normalized_data["id"] = preserved_id
     if "rehost_uploads" in normalized_data:
         normalized_data["rehost_uploads"] = {}
+
+
+# Their recordings are copied to our storage since the pricing update; before
+# it, a call kept the provider's own link.
+_RECORDINGS_COPIED_SINCE_PRICING_UPDATE = frozenset(
+    {ProviderChoices.ELEVEN_LABS, ProviderChoices.TWILIO}
+)
+
+
+def _recording_copy_is_metered(provider: ObservabilityProvider) -> bool:
+    """False for a connection that never paid for recording storage: it gets
+    the copies without a charge. Every other connection pays for the bytes.
+
+    A database that cannot tell the connection's age does not stop the poll;
+    that copy is free, as the connection may be an old one."""
+    if provider.provider not in _RECORDINGS_COPIED_SINCE_PRICING_UPDATE:
+        return True
+    try:
+        return not existed_before_pricing_update(provider.created_at)
+    except DatabaseFailure as exc:
+        logger.warning(
+            "provider_connection_age_unread",
+            provider_type=provider.provider,
+            error_type=type(exc).__name__,
+        )
+        return False
 
 
 def process_and_store_logs(
@@ -2515,9 +2571,14 @@ def process_and_store_logs(
         is_simulated, matched_call_exec_id = classify_provider_call_simulation(
             raw_log_for_sim,
             provider.provider,
-            matched_call_execution_id=sim_call_executions.get(str(provider_log_id)),
+            matched_call_execution_id=(sim_call_executions or {}).get(
+                str(provider_log_id)
+            ),
             simulator_phones=SIMULATOR_PHONE_NUMBERS,
         )
+        if is_simulated and sim_call_executions is None:
+            # Its run may keep no recordings: the poll fetches it again later.
+            raise RecordingLookupUnavailable("call execution lookup unavailable")
 
         if redact:
             try:
@@ -2588,7 +2649,7 @@ def process_and_store_logs(
         # Provider polls repeat raw URLs, so UUID5 is the durable
         # dedupe key; this deployment has no ProviderLog model to persist on.
         rehost_uploads = normalized_data.get("rehost_uploads") or {}
-        if rehost_uploads:
+        if rehost_uploads and _recording_copy_is_metered(provider):
             organization_id = str(getattr(project, "organization_id", "") or "")
             if organization_id:
                 for artifact_type, payload_bytes in rehost_uploads.items():

@@ -5,6 +5,7 @@
 // The model below is pure; `fetchDatasetRows` is the only network call.
 import axios, { endpoints } from "src/utils/axios";
 import { tableRequestFor } from "src/sections/develop-detail/DataTab/Versions/versionedSource";
+import { pickedRowsFilters } from "src/sections/develop-detail/DataTab/DataGrid/dataGridView";
 import { splitsFilter } from "src/api/develop/experiment-create";
 import {
   EXPORT_FORMATS,
@@ -377,7 +378,9 @@ export function formatBlocker(format, roles) {
 /**
  * The file for one format: `{data, mime, name}`. `data` is text, or bytes
  * for Parquet. CSV writes the cell text (`flatRows`) of `csvColumns`; Parquet
- * the typed values (`typedRows`) of `flat`.
+ * the typed values (`typedRows`) of `flat`. A dataset file is read by programs
+ * and uploaded again, so its CSV holds every value as it is;
+ * `safeForSpreadsheets` marks texts that a spreadsheet would run as a formula.
  */
 export function datasetFile({
   format,
@@ -392,6 +395,7 @@ export function datasetFile({
   system,
   meta,
   nameParts,
+  safeForSpreadsheets = false,
 }) {
   const byId = Object.fromEntries((columns ?? []).map((c) => [c.id, c]));
   const messageRows = () =>
@@ -427,7 +431,9 @@ export function datasetFile({
       data = toOpenAiEvals(messageRows(), messageRoles);
       break;
     default:
-      data = toCsv(flatRows, csvColumns);
+      data = toCsv(flatRows, csvColumns ?? flat, {
+        escapeFormulas: safeForSpreadsheets,
+      });
   }
   return {
     data,
@@ -437,8 +443,25 @@ export function datasetFile({
 }
 
 /**
+ * A selection's `system:row_ids` filter as the request can carry it: a big
+ * selection is too long for the URL, so the caller also keeps only these rows
+ * from the pages itself. `ids` is null with no selection.
+ */
+function splitRowIds(filters) {
+  const isRowIds = (f) => f?.column_id === "system:row_ids";
+  const picked = (filters ?? []).filter(isRowIds);
+  const rest = (filters ?? []).filter((f) => !isRowIds(f));
+  if (!picked.length) return { sent: rest, ids: null };
+  const ids = new Set(
+    picked.flatMap((f) => f.filter_config?.filter_value ?? []),
+  );
+  return { sent: [...rest, ...pickedRowsFilters([...ids])], ids };
+}
+
+/**
  * Every row of one version (and filter), paged. Latest reads get-dataset-
- * table; an older version reads N3. Returns `{columns, rows, total,
+ * table; an older version reads N3. A row selection reads until each picked
+ * row is found and returns only those. Returns `{columns, rows, total,
  * datasetName, datasetConfig, version}`.
  * @param {{datasetId: string, version?: {id: string, number: number}|null,
  *   isLatest?: boolean, splitIds?: string[], filters?: object[], search?: string,
@@ -453,11 +476,13 @@ export async function fetchDatasetRows({
   search = "",
   onProgress,
 }) {
+  const { sent, ids } = splitRowIds(filters);
   const allFilters = sanitizeExportFilters([
-    ...(filters ?? []),
+    ...sent,
     ...splitsFilter(splitIds),
   ]);
   const rows = [];
+  let read = 0;
   let columns = [];
   let total = null;
   let datasetName = null;
@@ -494,12 +519,13 @@ export async function fetchDatasetRows({
       meta = result.metadata ?? null;
     }
     const table = result.table ?? [];
-    rows.push(...table);
-    onProgress?.(rows.length, total);
+    read += table.length;
+    rows.push(...(ids ? table.filter((r) => ids.has(r.row_id)) : table));
+    onProgress?.(read, total);
     const more =
       result.metadata?.has_more ??
-      (total != null ? rows.length < total : table.length === EXPORT_PAGE_SIZE);
-    if (!more || !table.length) break;
+      (total != null ? read < total : table.length === EXPORT_PAGE_SIZE);
+    if (!more || !table.length || (ids && rows.length >= ids.size)) break;
   }
   // N3 lists an older version's user columns without their `role`; the
   // roles are the dataset's (latest column_config), so read them once.
@@ -519,7 +545,7 @@ export async function fetchDatasetRows({
   return {
     columns,
     rows,
-    total: total ?? rows.length,
+    total: ids ? rows.length : total ?? rows.length,
     datasetName,
     datasetConfig,
     version: meta?.version ?? null,
@@ -535,6 +561,8 @@ export async function countDatasetRows({
   filters = null,
   search = "",
 }) {
+  const { sent, ids } = splitRowIds(filters);
+  if (ids) return ids.size;
   const { url, params } = tableRequestFor({
     datasetId,
     versionNumber: isLatest ? null : version?.number ?? null,
@@ -542,7 +570,7 @@ export async function countDatasetRows({
     compare: "none",
     params: {
       filters: JSON.stringify(
-        sanitizeExportFilters([...(filters ?? []), ...splitsFilter(splitIds)]),
+        sanitizeExportFilters([...sent, ...splitsFilter(splitIds)]),
       ),
       current_page_index: 0,
       page_size: 1,

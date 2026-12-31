@@ -51,13 +51,17 @@ def visible_eval_template_ids(
     has_global_workspace_access: bool = False,
     include_deleted: bool = False,
     include_legacy_org_level: bool = False,
+    include_unassigned: bool = False,
 ) -> set[str]:
     """Subset of ``template_ids`` (as strings) that the caller may read.
 
     ``include_deleted`` also counts soft-deleted templates in the caller's
     scope. ``include_legacy_org_level`` also counts the organization's legacy
     rows with no workspace when a global-access caller is on a non-default
-    workspace of that organization. Both stay off for every other surface.
+    workspace of that organization. ``include_unassigned`` counts those rows for
+    every caller, as the eval picker does; it is for evaluations attached to a
+    dataset or experiment the caller can open. All stay off for every other
+    surface.
     """
     ids = [tid for tid in template_ids if tid]
     if not ids:
@@ -72,8 +76,10 @@ def visible_eval_template_ids(
         has_global_workspace_access=has_global_workspace_access,
     )
     if (
-        include_legacy_org_level
-        and has_global_workspace_access
+        (
+            include_unassigned
+            or (include_legacy_org_level and has_global_workspace_access)
+        )
         and organization_id is not None
         and workspace is not None
         and str(workspace.organization_id) == str(organization_id)

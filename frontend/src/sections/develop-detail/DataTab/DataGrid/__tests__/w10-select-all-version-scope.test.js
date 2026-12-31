@@ -18,9 +18,11 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("../useDataGridView", () => ({
   getDataGridFilters: () => [],
   getDataGridSearch: () => "",
+  getDataGridView: () => ({}),
 }));
 
 import { resolveSelectedRows } from "../selectionRows";
+import { describeShownRows } from "../shownRows";
 import { useAsOfViewStore } from "../../Versions/versionedSource";
 
 const LIVE = "/datasets/ds-a/live/";
@@ -32,8 +34,20 @@ const answer = (ids, metadata = { has_more: false }) => ({
   data: { result: { table: ids.map((row_id) => ({ row_id })), metadata } },
 });
 const urls = () => get.mock.calls.map(([url]) => url);
-const selectAll = (toggledNodes = []) =>
-  resolveSelectedRows({ datasetId: "ds-a", selectAll: true, toggledNodes });
+// The grid has read the rows it shows now, `total` of them (getRows).
+const selectAll = (toggledNodes = [], total = 2) => {
+  const context = {
+    totalRowCount: total,
+    filteredRowCount: total,
+    shownKey: describeShownRows("ds-a").key,
+  };
+  return resolveSelectedRows({
+    datasetId: "ds-a",
+    api: { getGridOption: () => context },
+    selectAll: true,
+    toggledNodes,
+  });
+};
 const idsOf = (rows) => rows.map((r) => r.row_id);
 
 beforeEach(() => {
@@ -101,12 +115,12 @@ describe("select all under a version view", () => {
     expect(urls()).toEqual([LIST, V1_TABLE, V1_TABLE]);
   });
 
-  it("keeps the scope it started with when the view is cleared meanwhile", async () => {
+  it("refuses, and never reads the live rows, when the view is cleared meanwhile", async () => {
     useAsOfViewStore.getState().setView("ds-a", { addedSince: 1 });
     const pending = selectAll();
     useAsOfViewStore.getState().setView("ds-a", { addedSince: null });
 
-    expect(idsOf(await pending)).toEqual(["added-1", "added-2"]);
+    await expect(pending).rejects.toThrow("The rows changed");
     expect(urls()).not.toContain(LIVE);
   });
 
@@ -134,7 +148,7 @@ describe("select all under a version view", () => {
   });
 
   it("reads the live table, and no history, on plain latest", async () => {
-    expect(idsOf(await selectAll())).toEqual(LIVE_ROWS);
+    expect(idsOf(await selectAll([], LIVE_ROWS.length))).toEqual(LIVE_ROWS);
     expect(urls()).toEqual([LIVE]);
   });
 });

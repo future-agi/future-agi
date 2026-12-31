@@ -259,6 +259,56 @@ def test_merge_error_value_infos_keeps_previous_scores_history():
 
 
 @pytest.mark.django_db
+def test_full_rerun_ignores_cells_of_deleted_rows(organization, workspace):
+    """Save version deletes a row and leaves its cells live; a re-run never
+    evaluates that row, so its cell must neither turn Running nor be counted."""
+    from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+    from model_hub.views.eval_runner import _resolve_column_completion_status
+
+    dataset = Dataset.no_workspace_objects.create(
+        name=f"rerun-deleted-{uuid4().hex[:6]}",
+        organization=organization,
+        workspace=workspace,
+    )
+    eval_col = Column.objects.create(
+        name="Answer Similarity",
+        dataset=dataset,
+        data_type="text",
+        source="evaluation",
+    )
+    live_row, deleted_row = (
+        Row.objects.create(dataset=dataset, order=i) for i in range(2)
+    )
+    live_cell, deleted_row_cell = (
+        Cell.objects.create(
+            dataset=dataset, column=eval_col, row=row, value="0.9", status=cell_status
+        )
+        for row, cell_status in (
+            (live_row, CellStatus.PASS.value),
+            (deleted_row, CellStatus.ERROR.value),
+        )
+    )
+    deleted_row.delete()
+
+    assert _resolve_column_completion_status(eval_col, dataset) == (
+        StatusType.COMPLETED.value,
+        1,
+        1,
+        0,
+    )
+
+    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner.is_only_eval = True
+    runner.replace_column_id = eval_col.id
+    runner._create_or_update_column(dataset, {}, new_column=False)
+
+    live_cell.refresh_from_db()
+    deleted_row_cell.refresh_from_db()
+    assert live_cell.status == CellStatus.RUNNING.value
+    assert deleted_row_cell.status == CellStatus.ERROR.value
+
+
+@pytest.mark.django_db
 def test_db_backed_full_rerun_preserves_prior_scores_on_running_and_failure(
     organization, workspace, user
 ):
