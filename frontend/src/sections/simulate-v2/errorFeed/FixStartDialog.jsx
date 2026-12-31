@@ -13,6 +13,7 @@ import {
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { useErrorFeedTraces } from "src/api/errorFeed/mockAdapter";
 import { paths } from "src/routes/paths";
 import { creditsLabel } from "../_mock/metering";
 import { runPlanHref } from "../_mock/runPlanLink";
@@ -49,6 +50,7 @@ import TraceReviewDrawer from "../workspace/scenarios/TraceReviewDrawer";
 import { FIX_IN_FLIGHT } from "./issueFixModel";
 import { fixImportIdOf, issueImportOf } from "../_mock/errorFeedSource";
 import SideDrawer from "../components/SideDrawer";
+import EpochTraceList from "./EpochTraceList";
 
 /*
   Run Epoch, confirmed in place: what it tests, where, and what it may
@@ -56,28 +58,32 @@ import SideDrawer from "../components/SideDrawer";
   run the epoch. Run scenarios only (a link in Scenarios) runs the issue's
   scenarios as a normal run instead, and Edit plan opens the whole plan.
 */
-function Row({ k, children }) {
+/* `below` is a list: it runs the drawer's full width under the label. */
+function Row({ k, below, children }) {
   return (
-    <Stack
-      direction="row"
-      spacing={1.5}
-      sx={{ py: 1, borderTop: "1px solid", borderColor: "divider" }}
-    >
-      <Typography
-        sx={{
-          typography: "s2",
-          color: "text.subtitle",
-          width: 110,
-          flexShrink: 0,
-        }}
-      >
-        {k}
-      </Typography>
-      <Box sx={{ flex: 1, minWidth: 0 }}>{children}</Box>
-    </Stack>
+    <Box sx={{ py: 1, borderTop: "1px solid", borderColor: "divider" }}>
+      <Stack direction="row" spacing={1.5}>
+        <Typography
+          sx={{
+            typography: "s2",
+            color: "text.subtitle",
+            width: 110,
+            flexShrink: 0,
+          }}
+        >
+          {k}
+        </Typography>
+        <Box sx={{ flex: 1, minWidth: 0 }}>{children}</Box>
+      </Stack>
+      {below}
+    </Box>
   );
 }
-Row.propTypes = { k: PropTypes.string, children: PropTypes.node };
+Row.propTypes = {
+  k: PropTypes.string,
+  below: PropTypes.node,
+  children: PropTypes.node,
+};
 
 /* Run Epoch again: what to change before this one, by how the last one
    ended — the same epoch on the same rules and scenarios would likely end
@@ -271,6 +277,14 @@ export default function FixStartDialog({
   /* An Epoch for this issue is already in flight on this agent. */
   const running =
     plan.status && FIX_IN_FLIGHT.has(plan.status.key) ? plan.status : null;
+  /* What the epoch is drafted from, readable before anything starts. */
+  const { data: issueTraces } = useErrorFeedTraces(
+    issue?.cluster_id,
+    { limit: 24 },
+    { enabled: open },
+  );
+  const evidence = issueTraces?.traces || [];
+  const evidenceCount = Math.min(12, evidence.length);
   const groups = scenarioGroupsOf(drafts);
   const grouped = drafts.length > 6 && groups.length < drafts.length;
   const listed = grouped
@@ -388,10 +402,10 @@ export default function FixStartDialog({
   const reviewLabel =
     reviewRows.length > 0 ? "Continue review" : "Review the drafts";
   const scenariosLine = reviewed
-    ? `${runDrafts.length} reviewed ${runDrafts.length === 1 ? "scenario" : "scenarios"} from ${tracesOf} failing traces · reproduced first, some held back to prove the change`
+    ? `${runDrafts.length} reviewed ${runDrafts.length === 1 ? "scenario" : "scenarios"}${evidenceCount ? "" : ` from ${tracesOf} failing traces`} · reproduced first, some held back to prove the change`
     : reviewRows.length > 0
       ? `${reviewStats.kept} of ${reviewRows.length} ${reviewRows.length === 1 ? "draft" : "drafts"} kept so far · review each before any change is tried`
-      : `${drafts.length} ${drafts.length === 1 ? "draft" : "drafts"} from ${tracesOf} failing traces${plan.capped ? `, the ${drafts.length} most common of ${plan.allDrafts.length}` : ""} · review each before any change is tried`;
+      : `${drafts.length} ${drafts.length === 1 ? "draft" : "drafts"}${evidenceCount ? "" : ` from ${tracesOf} failing traces`}${plan.capped ? `, the ${drafts.length} most common of ${plan.allDrafts.length}` : ""} · review each before any change is tried`;
   /* The budget, said the same way the Fix page and the setup sheet say it. */
   const budgetLine = epochBudgetLine({
     candidates: estimate?.runs,
@@ -429,32 +443,20 @@ export default function FixStartDialog({
       </Link>
     </Tooltip>
   );
-  const scenariosRow = (
-    <Row k="Scenarios">
+  const tracesRow = evidenceCount > 0 && (
+    <Row
+      k="Traces"
+      below={
+        <EpochTraceList key={issueId} traces={evidence} count={evidenceCount} />
+      }
+    >
       <Typography sx={{ typography: "s2" }}>
-        {scenariosLine}
-        {reviewed && (
-          <>
-            <Box component="span" sx={{ color: "text.disabled" }}>
-              {" · "}
-            </Box>
-            <Link
-              component="button"
-              type="button"
-              underline="hover"
-              onClick={() =>
-                navigate(
-                  `${paths.dashboard.simulate.environmentDetail(main.id)}/scenarios`,
-                )
-              }
-              sx={{ typography: "s2", verticalAlign: "baseline" }}
-            >
-              View in Scenarios
-            </Link>
-          </>
-        )}
+        {`${evidenceCount} of ${Math.max(traceTotal, evidence.length)} failing traces`}
       </Typography>
-      {cantRunLine}
+    </Row>
+  );
+  const scenariosBelow = (
+    <>
       {/* Names, compactly: scenarios when there are few, the situations
           they share when there are many — three, then the rest in a short
           scrolling list, so the buttons never move off screen. */}
@@ -525,6 +527,34 @@ export default function FixStartDialog({
         </Typography>
       )}
       {reproduceLink}
+    </>
+  );
+  const scenariosRow = (
+    <Row k="Scenarios" below={scenariosBelow}>
+      <Typography sx={{ typography: "s2" }}>
+        {scenariosLine}
+        {reviewed && (
+          <>
+            <Box component="span" sx={{ color: "text.disabled" }}>
+              {" · "}
+            </Box>
+            <Link
+              component="button"
+              type="button"
+              underline="hover"
+              onClick={() =>
+                navigate(
+                  `${paths.dashboard.simulate.environmentDetail(main.id)}/scenarios`,
+                )
+              }
+              sx={{ typography: "s2", verticalAlign: "baseline" }}
+            >
+              View in Scenarios
+            </Link>
+          </>
+        )}
+      </Typography>
+      {cantRunLine}
     </Row>
   );
   /* The full plan: one link, never a second button beside the main one. */
@@ -651,6 +681,7 @@ export default function FixStartDialog({
                 <Typography sx={{ typography: "s2" }}>{main.name}</Typography>
                 {versionsLine}
               </Row>
+              {tracesRow}
               {scenariosRow}
               <Row k="Budget">
                 <Typography sx={{ typography: "s2" }}>{budgetLine}</Typography>
@@ -803,6 +834,7 @@ export default function FixStartDialog({
                   </Stack>
                 )}
               </Row>
+              {tracesRow}
               {scenariosRow}
               {/* A live agent that already consented: said, so nothing looks missing. */}
               {liveConsent && (
