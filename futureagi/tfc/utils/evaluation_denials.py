@@ -4,7 +4,7 @@ import json
 import math
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Self
 
 import structlog
 from django.core.cache import cache
@@ -34,6 +34,17 @@ _USAGE_LIMIT_REFUSED_KEY_PREFIX = "eval_usage_limit_refused"
 # rate limit is answered as a 429.
 _USAGE_CODES_REPORTED_ELSEWHERE = frozenset(
     {"BUDGET_CHECK_UNAVAILABLE", "RATE_LIMITED"}
+)
+# Refusals that can pass by themselves in seconds: the budget or entitlement
+# check could not be read, or a short rate window. Trying these again is right;
+# any other refusal stands until someone acts, so a later try would run work
+# the user saw refused.
+_PASSING_USAGE_CODES = frozenset(
+    {
+        "BUDGET_CHECK_UNAVAILABLE",
+        "ENTITLEMENT_CHECK_UNAVAILABLE",
+        "RATE_LIMITED",
+    }
 )
 
 _PLAN_REFUSAL_STATUSES = frozenset(
@@ -77,6 +88,34 @@ class EvaluationDenied(Exception):
                 message=f"{self} Retry only items at or after failed_index.",
             )
         return response
+
+
+class UsageRefused(ValueError):
+    """A usage check refused the work before it started.
+
+    Still a ``ValueError``, which is what callers of these tasks catch. It is not
+    an ``EvaluationDenied``: handlers of that type would start to answer
+    differently.
+    """
+
+    def __init__(self, message: str, *, code: str = "USAGE_LIMIT") -> None:
+        super().__init__(message)
+        self.code = code
+
+    @classmethod
+    def from_check(cls, usage_check: Any) -> Self:
+        return cls(
+            getattr(usage_check, "reason", None) or "Usage limit exceeded",
+            code=getattr(usage_check, "error_code", None) or "USAGE_LIMIT",
+        )
+
+    def as_dict(self) -> dict[str, str]:
+        return {"code": self.code, "message": str(self)}
+
+
+def is_final_usage_refusal(error: BaseException) -> bool:
+    """Whether ``error`` is a usage refusal that trying again must not get past."""
+    return isinstance(error, UsageRefused) and error.code not in _PASSING_USAGE_CODES
 
 
 # Retry-After is only sent for a short verified wait on a short window.

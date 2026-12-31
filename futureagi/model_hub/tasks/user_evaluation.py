@@ -4,10 +4,6 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 import structlog
-from accounts.models import workspace
-from accounts.models.workspace import Workspace
-from agentic_eval.core.utils.functions import detect_input_type
-from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
 from django.db import (
     InterfaceError,
     OperationalError,
@@ -17,8 +13,12 @@ from django.db import (
 from django.db.models import Q
 from django.utils import timezone
 
+from accounts.models import workspace
+from accounts.models.workspace import Workspace
+from agentic_eval.core.utils.functions import detect_input_type
+from agentic_eval.core_evals.fi_utils.token_count_helper import usage_cost
 from model_hub.services.localization_errors import LocalizationFailure
-from tfc.utils.evaluation_denials import record_usage_limit_denial
+from tfc.utils.evaluation_denials import UsageRefused, record_usage_limit_denial
 from tfc.utils.media_tools import MediaToolUnavailable
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
@@ -437,6 +437,8 @@ def process_single_evaluation(user_eval_metric):
     # alone must not deny) — deny only on capability denial, or genuinely
     # absent ee code before the service is configured.
     if getattr(user_eval_metric.template, "eval_type", "") == "agent":
+        _agent_denied = False
+        _agent_check_unavailable = False
         try:
             from tfc.capabilities import service as capability_service
 
@@ -445,16 +447,47 @@ def process_single_evaluation(user_eval_metric):
                     "agentic_eval",
                     org_id=str(user_eval_metric.organization.id),
                 )
-                _agent_denied = not _decision.allowed
+                if not _decision.allowed:
+                    if (
+                        getattr(_decision, "reason_code", None)
+                        == "RESOLVER_UNAVAILABLE"
+                    ):
+                        _agent_check_unavailable = True
+                    else:
+                        _agent_denied = True
             else:
                 from tfc.ee_loader import has_ee
 
                 _agent_denied = not has_ee("ee.evals")
         except Exception:
             # Permission checks fail closed. Do not fall back to has_ee()
-            # (True on every build shipping ee/) — deny and log the trace.
+            # (True on every build shipping ee/) — refuse as transient so the
+            # activity can retry instead of permanently marking a plan denial.
             logger.exception("agentic_eval_capability_check_failed")
-            _agent_denied = True
+            _agent_check_unavailable = True
+
+        if _agent_check_unavailable:
+            user_eval_metric.status = StatusType.FAILED.value
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
+            )
+            _err_msg = (
+                "Unable to verify plan entitlements for agent evaluations. "
+                "Please try again."
+            )
+
+            # Mark cells as error so the UI doesn't stay stuck on loading if all
+            # retries fail; a passing retry overwrites these cells normally.
+            class _UnavailableErrInfo:
+                error_code = "ENTITLEMENT_CHECK_UNAVAILABLE"
+                reason = _err_msg
+                dimension = ""
+                current_usage = 0
+                limit = 0
+                upgrade_cta = None
+
+            _mark_cells_usage_limit_error(user_eval_metric, _UnavailableErrInfo())
+            raise UsageRefused(_err_msg, code="ENTITLEMENT_CHECK_UNAVAILABLE")
 
         if _agent_denied:
             user_eval_metric.status = StatusType.FAILED.value
@@ -476,7 +509,7 @@ def process_single_evaluation(user_eval_metric):
                 upgrade_cta = None
 
             _mark_cells_usage_limit_error(user_eval_metric, _ErrInfo())
-            raise ValueError(_err_msg)
+            raise UsageRefused(_err_msg, code="ENTITLEMENT_DENIED")
 
     try:
         from ee.usage.services.metering import check_usage
@@ -501,7 +534,7 @@ def process_single_evaluation(user_eval_metric):
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+            raise UsageRefused.from_check(usage_check)
 
     # Stamp which eval version will run — pinned version wins, else the
     # template default (EvalTemplateVersion.objects.resolve_for_metric).
@@ -694,7 +727,7 @@ def process_experiment_evaluation(user_eval_metric):
             )
             _mark_cells_usage_limit_error(user_eval_metric, usage_check)
             record_usage_limit_denial(user_eval_metric.organization.id, usage_check)
-            raise ValueError(usage_check.reason or "Usage limit exceeded")
+            raise UsageRefused.from_check(usage_check)
 
     runner = ExperimentRunner(experiment_id=user_eval_metric.source_id)
     runner.load_experiment()
@@ -1777,6 +1810,7 @@ def _emit_localization_usage(task: ErrorLocalizerTask, localizer) -> None:
                     properties={
                         "source": "error_localizer",
                         "source_id": str(task.id),
+                        "workspace_id": str(getattr(task, "workspace_id", None) or ""),
                         "raw_cost_usd": str(actual_cost),
                         **cost_flag,
                         **llm_usage_properties(getattr(localizer, "error_agent", None)),
@@ -1848,7 +1882,7 @@ def process_single_error_localization(task_id):
             if not usage_check.allowed:
                 if task:
                     task.mark_as_failed(usage_check.reason or "Usage limit exceeded")
-                raise ValueError(usage_check.reason or "Usage limit exceeded")
+                raise UsageRefused.from_check(usage_check)
 
         # Log and deduct cost for error localization
         if log_and_deduct_cost_for_api_request is not None:

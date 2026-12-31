@@ -18500,7 +18500,9 @@ class CreateKnowledgeBaseView(APIView):
             "files_with_issues": files_with_issues,
         }
 
-    def create_files_and_upload(self, files, user, kb_id, org_id=None):
+    def create_files_and_upload(
+        self, files, user, kb_id, org_id=None, workspace_id=None
+    ):
         from concurrent.futures import ThreadPoolExecutor
 
         files = list(files)
@@ -18563,7 +18565,14 @@ class CreateKnowledgeBaseView(APIView):
         if org_id:
             for file_id, size in zip(created_files, file_sizes, strict=True):
                 transaction.on_commit(
-                    partial(emit_kb_storage_usage, org_id, kb_id, file_id, size),
+                    partial(
+                        emit_kb_storage_usage,
+                        org_id,
+                        kb_id,
+                        file_id,
+                        size,
+                        workspace_id,
+                    ),
                     robust=True,
                 )
 
@@ -18945,7 +18954,13 @@ class CreateKnowledgeBaseView(APIView):
                 else:
                     # Create file records and start S3 upload (fire-and-forget)
                     created_files = self.create_files_and_upload(
-                        uploaded_files, created_by, kb.id, org_id=str(org.id)
+                        uploaded_files,
+                        created_by,
+                        kb.id,
+                        org_id=str(org.id),
+                        workspace_id=getattr(
+                            getattr(request, "workspace", None), "id", None
+                        ),
                     )
 
                     kb.files.set(Files.objects.filter(id__in=created_files["files"]))
@@ -19065,7 +19080,12 @@ class CreateKnowledgeBaseView(APIView):
                 if files:
                     # All files valid - create records and start S3 upload
                     created_files = self.create_files_and_upload(
-                        files, user, kb_instance.id, org_id=str(org.id)
+                        files,
+                        user,
+                        kb_instance.id,
+                        org_id=str(org.id),
+                        workspace_id=kb_instance.workspace_id
+                        or getattr(getattr(request, "workspace", None), "id", None),
                     )
 
                     kb_instance.files.add(

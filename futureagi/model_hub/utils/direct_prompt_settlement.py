@@ -188,6 +188,7 @@ def _settle(row_id, proposed, job, output_tokens, usage_properties):
                     **usage_properties,
                     "source": row.source,
                     "source_id": job.job_id,
+                    "workspace_id": str(row.workspace_id or ""),
                     "raw_cost_usd": str(total),
                 },
             )

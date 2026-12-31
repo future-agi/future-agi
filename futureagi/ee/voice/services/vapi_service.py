@@ -3069,6 +3069,7 @@ class VapiService(VoiceServiceBlueprint):
             str(observability_provider.project_id) if observability_provider else None
         )
         organization_id = str(call.test_execution.run_test.organization_id)
+        workspace_id = getattr(call.test_execution.run_test, "workspace_id", None)
         # The provider call of this run: constant within the run, so retries and
         # the cleanup path reuse one object and one usage event per artifact.
         run_call_id: str | None = str(vapi_call_id) if vapi_call_id else None
@@ -3094,6 +3095,7 @@ class VapiService(VoiceServiceBlueprint):
                         properties={
                             "source": "simulate",
                             "source_id": str(call_execution_id),
+                            "workspace_id": str(workspace_id or ""),
                             "artifact_type": url_type,
                         },
                     )

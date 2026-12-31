@@ -194,6 +194,22 @@ class TestRunBilledEval:
         event = usage_emit.call_args.args[0]
         assert event.org_id == "org-id"
         assert event.properties["source"] == "agent_playground"
+        assert event.properties["workspace_id"] == ""
+
+    def test_usage_event_names_given_workspace(self, usage_emit):
+        evaluations.run_billed_eval(
+            _template(),
+            {},
+            None,
+            SimpleNamespace(id="org-id"),
+            SimpleNamespace(id="ws-42"),
+            None,
+            reference_id="node-1",
+            source="agent_playground",
+        )
+
+        assert usage_emit.call_count == 1
+        assert usage_emit.call_args.args[0].properties["workspace_id"] == "ws-42"
 
     def test_run_eval_usage_event_keeps_standalone_source(self, usage_emit):
         evaluations._run_eval(

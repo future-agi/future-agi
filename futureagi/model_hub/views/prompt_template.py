@@ -2757,6 +2757,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                             properties={
                                                 "source": "run_prompt_gen",
                                                 "source_id": str(template.id),
+                                                "workspace_id": str(
+                                                    getattr(workspace, "id", None) or ""
+                                                ),
                                             },
                                         )
                                     )
@@ -3843,6 +3846,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             if api_call_log_row is not None
                             else single_run_event_id()
                         ),
+                        workspace_id=ws_id,
                     )
                 ):
                     is_check = is_code_check(eval_template, eval_instance)
@@ -3851,6 +3855,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         {
                             "source": "prompt_template",
                             "source_id": str(eval_template.id),
+                            "workspace_id": str(ws_id or ""),
                             **token_usage_properties(metadata.get("usage", {})),
                         },
                     )

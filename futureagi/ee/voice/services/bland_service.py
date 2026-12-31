@@ -624,6 +624,7 @@ class BlandService(VoiceServiceBlueprint):
         )
         project_id = str(op.project_id) if op and op.project_id else None
         organization_id = str(call.test_execution.run_test.organization_id)
+        workspace_id = getattr(call.test_execution.run_test, "workspace_id", None)
         # A rerun reuses the call execution for a new provider call, whose
         # recording is another stored object with a usage event of its own.
         event_scope = (
@@ -669,6 +670,7 @@ class BlandService(VoiceServiceBlueprint):
                         properties={
                             "source": "simulate",
                             "source_id": str(call_execution_id),
+                            "workspace_id": str(workspace_id or ""),
                             "artifact_type": "recording",
                         },
                     )

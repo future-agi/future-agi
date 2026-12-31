@@ -33,6 +33,7 @@ from agentcc.services.config_push import (
     push_org_config,
     validate_org_config,
 )
+from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.mcp_default_server import serves_org
 from agentcc.services.org_config_writer import lock_org
 from agentcc.services.virtual_bundle_rules import (
@@ -620,6 +621,7 @@ def save_virtual_bundle(
                 version=next_version,
                 is_active=True,
                 cost_tracking=default_cost_tracking_config(),
+                managed_models=initial_managed_models(org),
                 created_by=actor,
             )
             previous_mcp: dict[str, Any] = {}

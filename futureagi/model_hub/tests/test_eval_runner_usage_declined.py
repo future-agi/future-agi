@@ -604,11 +604,13 @@ BUDGET_PAUSED = SimpleNamespace(
 
 
 def test_a_refused_routed_call_is_reported_once_and_still_raises(usage_refusals):
+    from tfc.utils.evaluation_denials import is_final_usage_refusal
+
     row = MagicMock(status=APICallStatusChoices.PROCESSING.value)
 
     with (
         patch("ee.usage.services.metering.check_usage", return_value=BUDGET_PAUSED),
-        pytest.raises(EvalConfigError, match="Usage is paused"),
+        pytest.raises(EvalConfigError, match="Usage is paused") as exc_info,
     ):
         EvaluationRunner._enforce_routed_usage_limit(
             None,
@@ -617,6 +619,7 @@ def test_a_refused_routed_call_is_reported_once_and_still_raises(usage_refusals)
             api_call_log_row=row,
         )
 
+    assert is_final_usage_refusal(exc_info.value) is True
     assert row.status == APICallStatusChoices.ERROR.value
     row.save.assert_called_once_with(update_fields=["status"])
     usage_refusals.assert_one_warning("org-1")
@@ -626,12 +629,15 @@ def test_a_refused_routed_call_is_reported_once_and_still_raises(usage_refusals)
 def test_a_refused_run_is_reported_once_and_evaluates_nothing(
     eval_run, limiter, organization, usage_refusals
 ):
+    from tfc.utils.evaluation_denials import is_final_usage_refusal
+
     with (
         patch("ee.usage.services.metering.check_usage", return_value=BUDGET_PAUSED),
-        pytest.raises(EvalConfigError, match="Usage is paused"),
+        pytest.raises(EvalConfigError, match="Usage is paused") as exc_info,
     ):
         runner_for(eval_run).run_prompt()
 
+    assert is_final_usage_refusal(exc_info.value) is True
     assert status_of(eval_run.metric) == StatusType.ERROR.value
     cells = Cell.objects.filter(column=eval_run.eval_column, deleted=False)
     assert [cell.status for cell in cells] == [CellStatus.ERROR.value] * 2

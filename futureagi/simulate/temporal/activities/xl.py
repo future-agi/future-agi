@@ -3376,6 +3376,7 @@ def _run_tool_evaluation_standalone(
                     event_props = {
                         "source": "simulate_tool_evaluation",
                         "source_id": str(test_execution.id),
+                        "workspace_id": str(getattr(workspace, "id", None) or ""),
                         "raw_cost_usd": str(actual_cost),
                         **llm_usage_properties(agent),
                     }

@@ -802,7 +802,13 @@ class TopicRootCauseView(TopicsLicenseRequired, APIView):
                 code="topics_unavailable",
             )
         finally:
-            charge(organization, spend, BILLING_SOURCE, f"root_cause:{topic.id}")
+            charge(
+                organization,
+                spend,
+                BILLING_SOURCE,
+                f"root_cause:{topic.id}",
+                workspace_id=project.workspace_id,
+            )
         result = result or {}
         return self._gm.success_response(
             {

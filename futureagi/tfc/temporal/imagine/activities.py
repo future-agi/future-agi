@@ -236,6 +236,22 @@ def _emit_imagine_analysis_usage(
     except ImportError:
         return
 
+    workspace_id = None
+    if analysis_id:
+        # On its own: a failed lookup must not lose the charge.
+        try:
+            from tracer.models.imagine_analysis import ImagineAnalysis
+
+            workspace_id = (
+                ImagineAnalysis.no_workspace_objects.filter(id=analysis_id)
+                .values_list("project__workspace_id", flat=True)
+                .first()
+            )
+        except Exception:  # noqa: BLE001 - see above
+            logger.warning(
+                "imagine_analysis_workspace_unknown", analysis_id=analysis_id
+            )
+
     try:
         from agentic_eval.core_evals.fi_utils.token_count_helper import (
             calculate_total_cost,
@@ -278,6 +294,7 @@ def _emit_imagine_analysis_usage(
                 properties={
                     "source": "imagine_analysis",
                     "source_id": str(analysis_id),
+                    "workspace_id": str(workspace_id or ""),
                     "attempt": attempt,
                     "model_used": model_used,
                     "input_tokens": input_tokens,

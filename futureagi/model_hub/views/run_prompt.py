@@ -3200,7 +3200,8 @@ class RunPrompts:
                     run_prompt_config=self.run_prompt_model.run_prompt_config,
                     workspace_id=(
                         self.run_prompt_model.dataset.workspace.id
-                        if self.run_prompt_model.dataset
+                        if self.run_prompt_model
+                        and self.run_prompt_model.dataset
                         and self.run_prompt_model.dataset.workspace
                         else None
                     ),
@@ -3338,6 +3339,14 @@ class RunPrompts:
             )
             usage_event_id = str(event_key or uuid.uuid4())
 
+            # Read here: the callback runs after the commit and should not query.
+            usage_workspace_id = getattr(self.run_prompt_model, "workspace_id", None)
+            if not usage_workspace_id:
+                try:
+                    usage_workspace_id = self.run_prompt_model.dataset.workspace_id
+                except Exception:  # noqa: BLE001 - a saved row must not fail on this
+                    usage_workspace_id = None
+
             def emit_usage():
                 try:
                     try:
@@ -3354,6 +3363,7 @@ class RunPrompts:
                             properties={
                                 "source": "dataset_run_prompt",
                                 "source_id": str(self.run_prompt_id),
+                                "workspace_id": str(usage_workspace_id or ""),
                             },
                         )
                     )

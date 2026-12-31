@@ -440,6 +440,7 @@ def _log_generation_cost(
                         properties={
                             "source": "synthetic_dataset",
                             "source_id": str(org_id),
+                            "workspace_id": str(ws_id or ""),
                             "raw_cost_usd": str(actual_cost),
                             **token_usage_properties(
                                 {"prompt_tokens": int(tik_total_tokens)}
