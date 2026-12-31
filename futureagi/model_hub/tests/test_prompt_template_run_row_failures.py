@@ -14,7 +14,11 @@ from structlog.testing import capture_logs
 from agentic_eval.core_evals.run_prompt.litellm_models import MissingProviderKeyError
 from model_hub.models.api_key import ApiKey
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
-from model_hub.services.row_failures import PROVIDER_REFUSED, coded_message, prompt_failure
+from model_hub.services.row_failures import (
+    PROVIDER_REFUSED,
+    coded_message,
+    prompt_failure,
+)
 from model_hub.utils.run_prompt_errors import classify_safe_provider_error
 from model_hub.views.prompt_template import (
     PromptTemplateViewSet,

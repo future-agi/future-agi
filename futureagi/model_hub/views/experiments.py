@@ -2681,9 +2681,12 @@ class ExperimentListAPIView(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return ExperimentsTable.objects.none()
         # Experiments inherit tenancy through their dataset, not a direct field.
-        queryset = _filtered_experiment_list(
-            self.request, _scoped_experiment_queryset(self.request, listed_only=True)
-        ).annotate(rerun_waits=rerun_waits())
+        queryset = with_failed_recorded_runs(
+            _filtered_experiment_list(
+                self.request,
+                _scoped_experiment_queryset(self.request, listed_only=True),
+            ).annotate(rerun_waits=rerun_waits())
+        )
         dataset_id = self.request.query_params.get("dataset_id")
         if dataset_id:
             queryset = queryset.filter(dataset_id=dataset_id)

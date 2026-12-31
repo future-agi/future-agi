@@ -17,7 +17,11 @@ from django.db.models import Exists, OuterRef, Q
 
 from model_hub.models.choices import CellStatus, SourceChoices, StatusType
 from model_hub.models.develop_dataset import Cell, Dataset, Row
-from model_hub.models.experiments import ExperimentDatasetTable, ExperimentRun, ExperimentsTable
+from model_hub.models.experiments import (
+    ExperimentDatasetTable,
+    ExperimentRun,
+    ExperimentsTable,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -65,10 +69,16 @@ def _recorded_runs_for(experiment_ref):
     """Live recorded runs for an experiment, excluding one-row quick tests."""
     return ExperimentRun.no_workspace_objects.filter(
         Q(experiment_id=experiment_ref)
-        & (
-            Q(metadata__kind__isnull=True) | ~Q(metadata__kind="quick_test")
-        ),
+        & (Q(metadata__kind__isnull=True) | ~Q(metadata__kind="quick_test")),
     )
+
+
+def _recorded_run_status_q(*, failed):
+    """Match a run's effective failure, ignoring HTTP recording-only errors."""
+    recording_error = Q(metadata___futureagi_run_write__has_key="http_recording_error")
+    if failed:
+        return Q(status=ExperimentRun.Status.FAILED.value) & ~recording_error
+    return ~Q(status=ExperimentRun.Status.FAILED.value) | recording_error
 
 
 def with_failed_recorded_runs(queryset):
@@ -77,7 +87,7 @@ def with_failed_recorded_runs(queryset):
     return queryset.annotate(
         shown_has_recorded_runs=Exists(runs),
         shown_has_non_failed_recorded_runs=Exists(
-            runs.exclude(status=ExperimentRun.Status.FAILED.value)
+            runs.filter(_recorded_run_status_q(failed=False))
         ),
     )
 
@@ -102,8 +112,8 @@ def shown_status(experiment):
                 rerun_waits=rerun_waits(),
                 shown_has_recorded_runs=Exists(_recorded_runs_for(OuterRef("pk"))),
                 shown_has_non_failed_recorded_runs=Exists(
-                    _recorded_runs_for(OuterRef("pk")).exclude(
-                        status=ExperimentRun.Status.FAILED.value
+                    _recorded_runs_for(OuterRef("pk")).filter(
+                        _recorded_run_status_q(failed=False)
                     )
                 ),
             )
@@ -122,19 +132,19 @@ def shown_status(experiment):
         has_runs = getattr(experiment, "shown_has_recorded_runs", None)
         has_non_failed = getattr(experiment, "shown_has_non_failed_recorded_runs", None)
         if has_runs is None or has_non_failed is None:
-            current = with_failed_recorded_runs(
-                ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk)
-            ).values_list(
-                "shown_has_recorded_runs", "shown_has_non_failed_recorded_runs"
-            ).first()
+            current = (
+                with_failed_recorded_runs(
+                    ExperimentsTable.no_workspace_objects.filter(pk=experiment.pk)
+                )
+                .values_list(
+                    "shown_has_recorded_runs", "shown_has_non_failed_recorded_runs"
+                )
+                .first()
+            )
             has_runs, has_non_failed = current or (False, False)
     if waits and status not in _SAID_BY_STATUS:
         return StatusType.RUNNING.value
-    if (
-        status == StatusType.COMPLETED.value
-        and has_runs
-        and not has_non_failed
-    ):
+    if status == StatusType.COMPLETED.value and has_runs and not has_non_failed:
         return StatusType.FAILED.value
     return status
 
@@ -143,12 +153,10 @@ def shown_status_in(statuses):
     """The condition for experiments whose ``shown_status`` is one of these."""
     waits = Q(rerun_waits()) & ~Q(status__in=_SAID_BY_STATUS)
     runs = _recorded_runs_for(OuterRef("pk"))
-    all_recorded_runs_failed = Q(Exists(runs)) & ~Q(
-        Exists(runs.exclude(status=ExperimentRun.Status.FAILED.value))
-    )
-    failed_projection = (
-        Q(status=StatusType.COMPLETED.value) & all_recorded_runs_failed
-    )
+    all_recorded_runs_failed = Q(
+        Exists(runs.filter(_recorded_run_status_q(failed=True)))
+    ) & ~Q(Exists(runs.filter(_recorded_run_status_q(failed=False))))
+    failed_projection = Q(status=StatusType.COMPLETED.value) & all_recorded_runs_failed
     shown = (Q(status__in=statuses) & ~failed_projection) & ~waits
     if StatusType.RUNNING.value in statuses:
         shown |= waits

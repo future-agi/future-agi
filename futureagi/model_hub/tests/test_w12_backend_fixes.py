@@ -73,15 +73,64 @@ def test_shown_status_filter_matches_failed_projection_and_mixed_runs(
     )
 
     qs = ExperimentsTable.no_workspace_objects.all()
-    assert qs.filter(shown_status_in([StatusType.FAILED.value])).filter(
-        pk=all_failed.pk
-    ).exists()
-    assert not qs.filter(shown_status_in([StatusType.COMPLETED.value])).filter(
-        pk=all_failed.pk
-    ).exists()
-    assert qs.filter(shown_status_in([StatusType.COMPLETED.value])).filter(
-        pk=mixed.pk
-    ).exists()
+    assert (
+        qs.filter(shown_status_in([StatusType.FAILED.value]))
+        .filter(pk=all_failed.pk)
+        .exists()
+    )
+    assert (
+        not qs.filter(shown_status_in([StatusType.COMPLETED.value]))
+        .filter(pk=all_failed.pk)
+        .exists()
+    )
+    assert (
+        qs.filter(shown_status_in([StatusType.COMPLETED.value]))
+        .filter(pk=mixed.pk)
+        .exists()
+    )
+
+
+def test_http_recording_error_run_is_not_projected_as_failed(
+    organization, workspace, user
+):
+    dataset = make_dataset(organization, workspace, user, rows=())
+    version = DatasetVersion.objects.create(dataset=dataset)
+    experiment = ExperimentsTable.no_workspace_objects.create(
+        dataset=dataset, name="HTTP recording error", status=StatusType.COMPLETED.value
+    )
+    ExperimentRun.no_workspace_objects.create(
+        experiment=experiment,
+        dataset_version=version,
+        status=ExperimentRun.Status.FAILED.value,
+        metadata={
+            "_futureagi_run_write": {"http_recording_error": "could not persist"}
+        },
+    )
+
+    experiment.refresh_from_db()
+    assert shown_status(experiment) == StatusType.COMPLETED.value
+
+    qs = ExperimentsTable.no_workspace_objects.all()
+    assert (
+        qs.filter(shown_status_in([StatusType.COMPLETED.value]))
+        .filter(pk=experiment.pk)
+        .exists()
+    )
+    assert (
+        not qs.filter(shown_status_in([StatusType.FAILED.value]))
+        .filter(pk=experiment.pk)
+        .exists()
+    )
+
+    row = (
+        with_failed_recorded_runs(qs.filter(pk=experiment.pk))
+        .values("shown_has_recorded_runs", "shown_has_non_failed_recorded_runs")
+        .get()
+    )
+    assert row == {
+        "shown_has_recorded_runs": True,
+        "shown_has_non_failed_recorded_runs": True,
+    }
 
 
 def test_experiment_list_annotation_excludes_quick_tests_and_handles_no_runs(
@@ -116,7 +165,9 @@ def test_experiment_list_annotation_excludes_quick_tests_and_handles_no_runs(
             ExperimentsTable.no_workspace_objects.filter(
                 pk__in=[all_failed.pk, quick_only.pk, no_runs.pk]
             )
-        ).values("name", "shown_has_recorded_runs", "shown_has_non_failed_recorded_runs")
+        ).values(
+            "name", "shown_has_recorded_runs", "shown_has_non_failed_recorded_runs"
+        )
     }
     assert rows["all failed"] == {
         "name": "all failed",

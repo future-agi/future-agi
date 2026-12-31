@@ -138,7 +138,9 @@ def prompt_failure(exc, **config_scope):
         return MANAGED_CALL_REFUSED, exc.message
     if isinstance(exc, ModelConfigurationRefused):
         return MODEL_CONFIGURATION_REFUSED, INVALID_MODEL_CONFIGURATION
-    from agentic_eval.core_evals.run_prompt.error_handler import find_provider_auth_error
+    from agentic_eval.core_evals.run_prompt.error_handler import (
+        find_provider_auth_error,
+    )
     from model_hub.utils.run_prompt_errors import classify_safe_provider_error
 
     auth_error = find_provider_auth_error(exc)

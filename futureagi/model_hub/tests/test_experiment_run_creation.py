@@ -181,7 +181,9 @@ def test_builtin_definition_fingerprint_can_be_reused_as_selected_version(
         evaluator_version_ids={str(metric.id): fingerprint},
     )
 
-    assert replayed_with_pin.evaluator_versions[0]["evaluator_version_id"] == fingerprint
+    assert (
+        replayed_with_pin.evaluator_versions[0]["evaluator_version_id"] == fingerprint
+    )
     assert replayed_with_pin.evaluator_versions[0]["definition_source"] == "template"
 
 

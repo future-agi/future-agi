@@ -166,7 +166,9 @@ def _evaluator_snapshots(
                         "This built-in evaluator changed since the run was recorded"
                     )
         else:
-            pin = recorded_version(metric, version.organization_id, version.workspace_id)
+            pin = recorded_version(
+                metric, version.organization_id, version.workspace_id
+            )
         if pin is None or pin.deleted or pin.eval_template_id != template.id:
             raise RunWriteError("evaluator has no valid resolved version")
         if pin.organization_id not in (
