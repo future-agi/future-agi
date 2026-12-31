@@ -26,10 +26,6 @@ from tracer.services import exact_aggregation_cache
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 from tracer.services.dashboard_result import with_series_shown
 from tracer.tests.test_span_physical_identity_latest import engine as engine
 from tracer.views import dashboard as view
@@ -68,9 +64,7 @@ def _offline_only(monkeypatch):
 
     monkeypatch.setattr(socket.socket, "connect", forbidden)
     monkeypatch.setattr(socket, "create_connection", forbidden)
-    # SQL compiles as with the trajectory store off, without a schema probe.
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        yield
+    yield
 
 
 def _filter(key, values):

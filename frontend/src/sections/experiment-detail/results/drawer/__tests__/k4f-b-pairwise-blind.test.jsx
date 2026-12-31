@@ -3,7 +3,7 @@
 // judge line; a vote names the side the reviewer saw. Blind off restores.
 import { describe, expect, it, vi } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import PairwiseCard from "../PairwiseCard";
 
 const runA = { run_id: "a", label: "#3A", name: "Support Agent v2" };
@@ -31,9 +31,6 @@ const props = (blind, left = "B") => ({
     judge: { choice: "B", model: "gpt-4o", reason: "More complete" },
   },
   onChoose: vi.fn(),
-  onClear: () => {},
-  comment: "",
-  onCommentChange: () => {},
   onAutoAdvanceChange: () => {},
 });
 
@@ -61,8 +58,8 @@ describe("PairwiseCard blind", () => {
       t.indexOf("Reply from the baseline"),
     );
     // The buttons name the sides the card shows (review fix: not
-    // Left / Right). Saving reviews isn't available in this release, so
-    // they stay on screen turned off.
+    // Left / Right). Without a view that saves votes (canVote) they stay on
+    // screen turned off.
     expect(screen.queryByRole("button", { name: /Left is better/ })).toBeNull();
     expect(
       screen.getByRole("button", { name: /Response 1 is better/ }),
@@ -98,6 +95,18 @@ describe("PairwiseCard blind", () => {
     expect(open.container.textContent).toContain(
       "Current choice from 1 reviewer: #4A is better.",
     );
+  });
+
+  it("a blind vote is for the side the reviewer saw", () => {
+    // Seeded side B (the candidate) is on the left, as Response 1.
+    const p = { ...props(true, "B"), canVote: true };
+    render(<PairwiseCard {...p} />);
+    const response = (n) =>
+      screen.getByRole("button", { name: `Response ${n} is better` });
+    fireEvent.click(response(1));
+    expect(p.onChoose).toHaveBeenLastCalledWith("B");
+    fireEvent.click(response(2));
+    expect(p.onChoose).toHaveBeenLastCalledWith("A");
   });
 
   it("blind off restores names and the judge line", () => {

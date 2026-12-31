@@ -75,8 +75,23 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// A session's stats as the API answers them: agentcc/views/session.py
+// _get_session_stats (a cost is a decimal string, or null when no request had
+// a price).
+const statsOf = (over = {}) => ({
+  request_count: 3,
+  priced_request_count: 3,
+  unpriced_request_count: 0,
+  total_tokens: 54,
+  total_cost: "0.000270",
+  avg_latency_ms: 1385.0,
+  ...over,
+});
+// A row: the fields of agentcc/serializers/session.py, plus the activity and
+// stats that views/session.py _enrich_session_row adds.
 const session = (n, over = {}) => ({
   id: `row-${n}`,
+  organization: "org-1",
   session_id: `conv-${String(n).padStart(3, "0")}`,
   name: `Chat ${n}`,
   status: "active",
@@ -86,12 +101,7 @@ const session = (n, over = {}) => ({
   last_request_at: "2026-10-20T09:41:05.120Z",
   closed_reason: "",
   idle_timeout_seconds: 1800,
-  stats: {
-    request_count: 3,
-    total_tokens: 54,
-    total_cost: 0.00027,
-    avg_latency_ms: 1385.0,
-  },
+  stats: statsOf(),
   ...over,
 });
 
@@ -103,12 +113,13 @@ const LIST = {
       status: "closed",
       closed_reason: "idle",
       last_request_at: "2026-10-20T09:39:00.000Z",
-      stats: {
+      stats: statsOf({
         request_count: 1,
+        priced_request_count: 1,
         total_tokens: 9,
-        total_cost: 0,
+        total_cost: "0.000000",
         avg_latency_ms: 4,
-      },
+      }),
     }),
   ],
 };
@@ -983,31 +994,29 @@ describe("Sessions Started is the first request", () => {
   });
 });
 
-// An unpriced request is stored at cost 0, so a session
-// of unpriced requests read "$0.00". The API counts each session's unpriced
-// requests: none priced reads an em dash titled No price found, as a Logs
-// row does; some reads the priced part as a floor. Grid and drawer alike.
+// The API counts a session's unpriced requests (unpriced_request_count) and
+// leaves them out of its cost, null when none had a price: none priced reads
+// an em dash titled No price found, as a Logs row does; some reads the priced
+// part as a floor. Grid and drawer alike.
 describe("Sessions cost over requests with no price", () => {
   const UNPRICED = {
     count: 2,
     results: [
       session(41, {
-        stats: {
+        stats: statsOf({
           request_count: 2,
-          total_tokens: 1604,
-          total_cost: 0,
-          unpriced_requests: 2,
-          avg_latency_ms: 900,
-        },
+          priced_request_count: 0,
+          unpriced_request_count: 2,
+          total_cost: null,
+        }),
       }),
       session(40, {
-        stats: {
+        stats: statsOf({
           request_count: 2,
-          total_tokens: 1604,
-          total_cost: 0.005,
-          unpriced_requests: 1,
-          avg_latency_ms: 900,
-        },
+          priced_request_count: 1,
+          unpriced_request_count: 1,
+          total_cost: "0.005000",
+        }),
       }),
     ],
   };
@@ -1050,6 +1059,23 @@ describe("Sessions cost over requests with no price", () => {
     const cost = summary.getByText("Cost").parentElement;
     expect(cost).not.toHaveTextContent("$0.00");
     expect(within(cost).getByTitle("No price found")).toHaveTextContent(/^—$/);
+  });
+
+  it("reads the drawer's Cost as a floor when some requests had no price", async () => {
+    mockGet.mockImplementation((url) => {
+      if (url === "/agentcc/sessions/")
+        return Promise.resolve({ data: UNPRICED });
+      if (url === "/agentcc/sessions/row-40/")
+        return Promise.resolve({ data: { result: UNPRICED.results[1] } });
+      return Promise.resolve({ data: { result: [] } });
+    });
+    renderPage("/dashboard/gateway/sessions?session=row-40");
+    const summary = within(
+      await screen.findByRole("group", { name: "Session summary" }),
+    );
+    expect(summary.getByText("Cost").parentElement).toHaveTextContent(
+      /≥\s\$0\.005$/,
+    );
   });
 });
 

@@ -4,8 +4,13 @@ import math
 import re
 
 METADATA_KEY_RE = re.compile(r"^[a-z][a-z0-9_.-]{0,39}$")
+# Characters the database refuses: NUL and half of a surrogate pair.
+UNSTORABLE = re.compile("[\\x00\\ud800-\\udfff]")
 METADATA_MAX_KEYS = 30
 METADATA_VALUE_MAX_CHARS = 200
+# What a dataset holds (rows, a task suite) is stored with its metadata when the
+# dataset is created, and pages act on it: it is not the editor's to change.
+RESERVED_KEYS = frozenset({"kind"})
 
 
 class DatasetMetadataError(ValueError):
@@ -49,6 +54,10 @@ def merge_metadata(current, patch):
                 raise DatasetMetadataError(
                     f"The value of “{key}” is longer than {METADATA_VALUE_MAX_CHARS} characters."
                 )
+            if UNSTORABLE.search(value):
+                raise DatasetMetadataError(
+                    f"The value of “{key}” has characters that cannot be stored."
+                )
         elif isinstance(value, list):
             raise DatasetMetadataError(
                 f"“{key}” must be text, a number or true/false, not a list."
@@ -59,6 +68,11 @@ def merge_metadata(current, patch):
             )
 
     merged = dict(current) if isinstance(current, dict) else {}
+    for key in RESERVED_KEYS & patch.keys():
+        if patch[key] != merged.get(key):
+            raise DatasetMetadataError(
+                f"“{key}” is set when a dataset is created and can't be changed."
+            )
     for key, value in patch.items():
         if value is None:
             merged.pop(key, None)

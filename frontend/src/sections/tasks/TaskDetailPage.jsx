@@ -20,12 +20,16 @@ import Iconify from "src/components/iconify";
 import TaskPanels from "./components/task_panels";
 import TaskLogsView from "src/sections/common/EvalsTasks/TaskLogsView";
 import { useGetTaskData } from "src/sections/common/EvalsTasks/common";
-import { executionPayload } from "src/sections/common/EvalsTasks/TaskExecutionFields";
+import {
+  executionPayload,
+  withoutFieldName,
+} from "src/sections/common/EvalsTasks/task_execution";
 import {
   settleWebhookAfterSave,
   webhookErrors,
   webhookPayload,
 } from "src/sections/common/EvalsTasks/task_webhook";
+import { SpendNotice } from "src/sections/common/EvalsTasks/TaskExecutionFields";
 import {
   isResumableTaskStatus,
   shouldPollTaskStatus,
@@ -147,7 +151,8 @@ const TaskDetailPage = () => {
   const hydratedConfigRef = useRef(null);
   const hydratedTaskIdRef = useRef(null);
 
-  // Populate form once task is loaded, or when its saved config changes.
+  // Populate the form when the task's settings arrive or change. A poll that
+  // brings only a new status must not empty what someone is typing.
   useEffect(() => {
     if (!taskDetails) return;
     const key = JSON.stringify([taskId, getTaskConfigSignature(taskDetails)]);
@@ -188,6 +193,7 @@ const TaskDetailPage = () => {
       }),
     onSuccess: (_data, { mode, payload }) => {
       const updatedId = payload.eval_task_id;
+      // The typed webhook address is write-only again, as after a reload.
       settleWebhookAfterSave(setValue, payload);
       const currentEvals = getValues("evalsDetails");
       if (
@@ -218,11 +224,13 @@ const TaskDetailPage = () => {
     },
     onError: (err, { mode }) => {
       enqueueSnackbar(
-        getSafeActionErrorMessage(
-          err,
-          mode === "rerun"
-            ? "Failed to start the re-run"
-            : "Task could not be updated. Review the filters and try again.",
+        withoutFieldName(
+          getSafeActionErrorMessage(
+            err,
+            mode === "rerun"
+              ? "Failed to start the re-run"
+              : "Task could not be updated. Review the filters and try again.",
+          ),
         ),
         { variant: "error" },
       );
@@ -405,6 +413,8 @@ const TaskDetailPage = () => {
         ...(attributeFilters?.length > 0 ? { filters: attributeFilters } : {}),
       },
       ...executionPayload(src),
+      // The saved webhook address cannot be read, so a copy has none (the
+      // dialog says so) unless one is typed here.
       ...webhookPayload(src, { copy: true }),
     };
     duplicateTask(payload, {
@@ -465,15 +475,6 @@ const TaskDetailPage = () => {
         .filter((item) => item?.pendingUpdate)
         .map((item) => ({ id: item.id, ...item.pendingUpdate }));
 
-      const execFields = executionPayload(data);
-      if (!dirtyFields.run_condition) {
-        delete execFields.run_condition;
-      } else if (
-        !Object.prototype.hasOwnProperty.call(execFields, "run_condition")
-      ) {
-        execFields.run_condition = null;
-      }
-
       const transformedData = {
         eval_task_id: taskId,
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
@@ -490,7 +491,7 @@ const TaskDetailPage = () => {
           ? { sampling_policy: data.samplingPolicy ?? null }
           : {}),
         spans_limit: data.spansLimit ? Number(data.spansLimit) : undefined,
-        ...execFields,
+        ...executionPayload(data),
         ...webhookPayload(data),
         edit_type: editType,
       };
@@ -738,6 +739,8 @@ const TaskDetailPage = () => {
           </Alert>
         )}
 
+        <SpendNotice task={taskDetails} sx={{ mx: 2, mt: 1, flexShrink: 0 }} />
+
         {/* Segmented-pill tabs — matches EvalDetailPage style */}
         <Box
           sx={{
@@ -888,6 +891,12 @@ const TaskDetailPage = () => {
             defaultName={`${formValues?.name || taskDetails?.name || "Task"}-duplicate`}
             onSubmit={handleConfirmDuplicate}
             isSubmitting={isDuplicating}
+            note={
+              taskDetails?.webhook_configured &&
+              !formValues?.webhook_url?.trim()
+                ? "The saved webhook URL is not copied. Add it on the new task to send results."
+                : undefined
+            }
           />
         )}
       </Box>

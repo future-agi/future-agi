@@ -104,7 +104,9 @@ const WorkspaceSuccess = ({ workspaceData, onClose }) => {
             borderRadius: "4px",
           }}
         >
-          Workspace name: {workspaceData?.workspace?.name}
+          Workspace name:{" "}
+          {workspaceData?.workspace?.display_name ||
+            workspaceData?.workspace?.name}
         </Typography>
 
         <ShowComponent condition={addedUsers.length > 0}>

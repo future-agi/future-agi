@@ -32,6 +32,9 @@ export function leaderboardFilterDefinition(runs, metricDefs) {
     statusLabel[s.key] = s.label;
   });
   const evals = metricDefs.filter((d) => d.kind === "eval");
+  // The server's list of runs names no target, creator or version number: a
+  // field without a value to choose is not offered.
+  const targeted = runs.filter((r) => r.target_type || r.target);
   return [
     // R4 (lane Rb, MUST 7): Kind first, under the one Filter.
     // L7c g5 (lb:tags): only the kinds a run can be started with today
@@ -56,11 +59,11 @@ export function leaderboardFilterDefinition(runs, metricDefs) {
         (t) => TARGET_LABEL[t] ?? t,
       ),
     ),
-    option("Model", "model", uniqueOptions(runs, modelOf)),
+    option("Model", "model", uniqueOptions(targeted, modelOf)),
     option(
       "Prompt or agent version",
       "target_version",
-      uniqueOptions(runs, targetVersionOf),
+      uniqueOptions(targeted, targetVersionOf),
     ),
     option(
       "Dataset version",
@@ -122,5 +125,5 @@ export function leaderboardFilterDefinition(runs, metricDefs) {
           },
         ]
       : []),
-  ];
+  ].filter((f) => f.filterType?.options?.length !== 0);
 }

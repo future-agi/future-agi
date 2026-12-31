@@ -28,6 +28,8 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
+import { OWN_PAGE_EVAL_TYPES } from "src/sections/common/EvalTypes/typedEvalTypes";
+import { postEvalsList } from "../hooks/useEvalsList";
 
 const PAGE_SIZE = 50;
 
@@ -51,10 +53,12 @@ export default function NewGroupDialog({ open, onClose }) {
   const { data: templates = [], isLoading } = useQuery({
     queryKey: ["new-group-eval-templates", debounced],
     queryFn: () =>
-      axios.post(endpoints.develop.eval.listEvalTemplates, {
+      postEvalsList({
         page: 0,
         page_size: PAGE_SIZE,
         search: debounced,
+        // The server refuses a decision tree or a remote scorer in a group.
+        filters: { eval_type_not: OWN_PAGE_EVAL_TYPES },
         sort_by: "name",
         sort_order: "asc",
       }),

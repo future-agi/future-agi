@@ -164,6 +164,34 @@ describe("AutoReloadSettingsCard", () => {
     );
   });
 
+  it("shows the reason from the response body when the card is not the organization's", async () => {
+    // The shared client rejects with the response body itself.
+    mockPut.mockRejectedValue({
+      status: false,
+      result: "Payment method does not belong to this organization.",
+      statusCode: 400,
+    });
+
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+
+    fireEvent.click(
+      await screen.findByLabelText("Enable automatic credit reload"),
+    );
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(
+      screen.getByRole("button", { name: /Save auto-reload settings/i }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Payment method does not belong to this organization.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("tells the owner when a declined card turned auto-reload off", async () => {
     mockGet.mockResolvedValue({
       data: {
@@ -586,7 +614,7 @@ describe("AutoReloadSettingsCard", () => {
     expect(
       screen.getByText(/single credit wallet applies across all platform usage/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/sign-up/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/sign-up|\$10/i)).not.toBeInTheDocument();
   });
 
   it("shows the server's reason when a save is refused", async () => {

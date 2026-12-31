@@ -10,8 +10,15 @@ logger = structlog.get_logger(__name__)
 
 @temporal_activity(time_limit=7200, queue="default")
 def enforce_org_data_retention_activity():
-    """Enforce saved org retention windows for eval results and simulation recordings,
-    or count what they would delete."""
+    """Apply the retention windows orgs chose to eval results and recordings,
+    or count what they would delete.
+
+    Eval results are marked deleted; the audio of recordings is deleted. This job
+    touches neither for an org that chose no window. With
+    ``RETENTION_ENFORCE_PLAN_WINDOWS`` on, Cloud also applies plan windows to eval
+    results here. The separate ``retention-soft-delete`` job of Cloud applies plan
+    windows whatever that setting is.
+    """
     from ee.usage.services.data_retention_enforcement import enforce_org_data_retention
     from tfc.retention_switch import retention_deletes
 
@@ -41,8 +48,8 @@ DATA_RETENTION_SCHEDULES: list[ScheduleConfig] = [
         catchup_window_seconds=86400,
         queue="default",
         description=(
-            "Enforce org retention windows for eval results and simulation "
-            "recordings (daily)"
+            "Apply the retention windows orgs chose: mark expired eval results "
+            "deleted, delete the audio of expired simulation recordings (daily)"
         ),
     ),
 ]

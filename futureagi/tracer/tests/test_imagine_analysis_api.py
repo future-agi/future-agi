@@ -729,7 +729,7 @@ def test_imagine_analysis_post_forbidden_for_workspace_viewer(
 
 
 @pytest.mark.django_db
-def test_imagine_analysis_shared_view_rejects_non_owner_custom_prompt(
+def test_imagine_analysis_shared_view_runs_a_teammates_prompt(
     member_client,
     observe_project,
     workspace,
@@ -742,7 +742,7 @@ def test_imagine_analysis_shared_view_rejects_non_owner_custom_prompt(
         project=observe_project,
         workspace=workspace,
         created_by=user,
-        name=f"Shared Prompt Guard {uuid.uuid4().hex[:8]}",
+        name=f"Shared Team Prompt {uuid.uuid4().hex[:8]}",
         tab_type="imagine",
         visibility="project",
         position=0,
@@ -767,52 +767,32 @@ def test_imagine_analysis_shared_view_rejects_non_owner_custom_prompt(
         fake_start_imagine_analysis,
     )
 
-    custom_prompt_resp = member_client.post(
-        IMAGINE_ANALYSIS_PATH,
-        data={
-            "saved_view_id": str(shared_view.id),
-            "trace_id": trace_id,
-            "project_id": str(observe_project.id),
-            "widgets": [{"widget_id": "summary", "prompt": "Different prompt."}],
-        },
-        format="json",
-    )
-    assert custom_prompt_resp.status_code == status.HTTP_403_FORBIDDEN
-    assert workflow_calls == []
-    assert not ImagineAnalysis.no_workspace_objects.filter(
-        saved_view=shared_view, trace_id=trace_id
-    ).exists()
-
-    unknown_widget_resp = member_client.post(
-        IMAGINE_ANALYSIS_PATH,
-        data={
-            "saved_view_id": str(shared_view.id),
-            "trace_id": trace_id,
-            "project_id": str(observe_project.id),
-            "widgets": [{"widget_id": "other_widget", "prompt": saved_prompt}],
-        },
-        format="json",
-    )
-    assert unknown_widget_resp.status_code == status.HTTP_403_FORBIDDEN
-    assert workflow_calls == []
-
-    matching_resp = member_client.post(
-        IMAGINE_ANALYSIS_PATH,
-        data={
-            "saved_view_id": str(shared_view.id),
-            "trace_id": trace_id,
-            "project_id": str(observe_project.id),
-            "widgets": [{"widget_id": "summary", "prompt": saved_prompt}],
-        },
-        format="json",
-    )
-    assert matching_resp.status_code == status.HTTP_200_OK
-    assert len(workflow_calls) == 1
-    assert workflow_calls[0]["prompt"] == saved_prompt
-    analysis = ImagineAnalysis.no_workspace_objects.get(
-        saved_view=shared_view, widget_id="summary", trace_id=trace_id
-    )
-    assert analysis.prompt == saved_prompt
+    # A teammate who can write runs a prompt of their own for a widget of the
+    # view, the prompt saved in the view, and a widget the view does not list.
+    runs = [
+        ("summary", "Different prompt."),
+        ("summary", saved_prompt),
+        ("other_widget", "Different prompt."),
+    ]
+    for widget_id, prompt in runs:
+        response = member_client.post(
+            IMAGINE_ANALYSIS_PATH,
+            data={
+                "saved_view_id": str(shared_view.id),
+                "trace_id": trace_id,
+                "project_id": str(observe_project.id),
+                "widgets": [{"widget_id": widget_id, "prompt": prompt}],
+            },
+            format="json",
+        )
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert result(response)["analyses"][0]["status"] == "running"
+        assert workflow_calls[-1]["prompt"] == prompt
+        analysis = ImagineAnalysis.no_workspace_objects.get(
+            saved_view=shared_view, widget_id=widget_id, trace_id=trace_id
+        )
+        assert analysis.prompt == prompt
+    assert len(workflow_calls) == len(runs)
 
 
 @pytest.mark.django_db

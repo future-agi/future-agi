@@ -24,14 +24,18 @@ test_oauth_provider_durable_grants.py.
 """
 
 import time
+from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 from django.core.cache import cache
 from mcp.server.auth.provider import TokenError
 from mcp.shared.auth import OAuthClientInformationFull
 
+from mcp_server.constants import TOOL_GROUPS
 from mcp_server.oauth_provider import (
     ACCESS_PREFIX,
+    APPROVE_PREFIX,
     CLIENT_PREFIX,
     CODE_PREFIX,
     REFRESH_PREFIX,
@@ -192,6 +196,94 @@ class TestClientRegistration:
         bad.client_id = ""
         with pytest.raises(ValueError):
             await provider.register_client(bad)
+
+
+# The tool groups v1.68.0 advertised and stored as the scope of every client
+# that registered there. Written out so that the next new group is noticed.
+V1_68_GROUPS = [
+    "context",
+    "evaluations",
+    "datasets",
+    "annotations",
+    "optimization",
+    "observability",
+    "error_feed",
+    "experiments",
+    "agents",
+    "simulation",
+    "epoch",
+    "prompts",
+    "skills",
+    "usage",
+    "gateway",
+    "dashboards",
+]
+
+
+class TestClientRegisteredOnV168:
+    """A client keeps its registration over an update, and asks for the scopes
+    the server advertises when the person signs in again."""
+
+    def _store(self, scope):
+        data = OAuthClientInformationFull(
+            client_id=CLIENT_ID,
+            redirect_uris=["https://app.example.com/callback"],
+            token_endpoint_auth_method="none",
+            scope=scope,
+        ).model_dump(mode="json")
+        cache.set(f"{CLIENT_PREFIX}{CLIENT_ID}", data, 600)
+        return data
+
+    async def test_may_ask_for_every_advertised_scope(self, provider):
+        stored = self._store(" ".join(V1_68_GROUPS))
+
+        loaded = await provider.get_client(CLIENT_ID)
+
+        assert loaded.validate_scope(" ".join(TOOL_GROUPS)) == list(TOOL_GROUPS)
+        # The old list is still accepted, and the stored record is left alone.
+        assert loaded.validate_scope(" ".join(V1_68_GROUPS)) == V1_68_GROUPS
+        assert cache.get(f"{CLIENT_PREFIX}{CLIENT_ID}") == stored
+
+    @pytest.mark.parametrize("scope", ["context datasets", None])
+    async def test_without_observability_is_unchanged(self, provider, scope):
+        self._store(scope)
+
+        loaded = await provider.get_client(CLIENT_ID)
+
+        assert loaded.scope == scope
+
+    async def test_signs_in_again_with_the_advertised_scopes(
+        self, monkeypatch, settings
+    ):
+        from mcp_server import mcp_app
+
+        settings.FRONTEND_BASE_URL = "https://app.example.com"
+        monkeypatch.setattr(mcp_app, "_oauth_app", None)
+        self._store(" ".join(V1_68_GROUPS))
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=mcp_app.get_mcp_oauth_app()),
+            base_url="http://testserver",
+        ) as http:
+            response = await http.get(
+                "/authorize",
+                params={
+                    "client_id": CLIENT_ID,
+                    "redirect_uri": "https://app.example.com/callback",
+                    "response_type": "code",
+                    "scope": " ".join(TOOL_GROUPS),
+                    "code_challenge": "c" * 43,
+                    "code_challenge_method": "S256",
+                    "state": "state-1",
+                },
+            )
+
+        assert response.status_code == 302, response.text
+        location = urlsplit(response.headers["location"])
+        assert location.path == "/mcp/authorize"
+        [request_id] = parse_qs(location.query)["request_id"]
+        pending = cache.get(f"{APPROVE_PREFIX}{request_id}")
+        assert pending["scopes"] == list(TOOL_GROUPS)
 
 
 class TestLoadAuthorizationCode:

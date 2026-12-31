@@ -1091,6 +1091,7 @@ export async function runUsersParity({ browser: launched, scopeActors: scopes, s
         return response;
       };
       const person = persons.find(u => u.label === shared && u.project === allowed[0])!;
+      // The click carries the Users list's own Past 7D window to the user's page.
       const sessions = await pastWeek(SESSIONS, () =>
         page.locator(`.ag-row[row-id=${JSON.stringify(`${person.project.id}:${person.id}`)}] [col-id="user_id"]`).click());
       await expect(page).toHaveURL(url => url.pathname === `/dashboard/users/${encodeURIComponent(shared)}`

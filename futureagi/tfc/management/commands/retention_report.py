@@ -241,8 +241,18 @@ def _hidden_recording_files(
                     unproven.add(("", url))
                 else:
                     not_ours.add(url)
-            elif is_owned_recording_object_key(
-                target[1], org_id=org_id, call_id=call_id, call_metadata=metadata
+            elif (
+                is_owned_recording_object_key(
+                    target[1],
+                    org_id=org_id,
+                    call_id=call_id,
+                    call_metadata=metadata,
+                )
+                and not (
+                    len(target[1].split("/")) == 5
+                    and target[1].startswith("call-recordings/")
+                    and target[1].split("/")[1] != org_id
+                )
             ) or (
                 # Under a project of the organization, or under the call alone.
                 str(call_id) in target[1].split("/")

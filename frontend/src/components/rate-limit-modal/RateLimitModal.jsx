@@ -18,6 +18,7 @@ import PropTypes from "prop-types";
 import { closeSnackbar } from "notistack";
 import Iconify from "../iconify";
 import { useSocket } from "src/hooks/use-socket";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { ShowComponent } from "../show";
 import logger from "src/utils/logger";
 import lazyWithRetry from "src/utils/lazyWithRetry";
@@ -25,12 +26,34 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 // The pricing dialog loads the first time it is opened.
 const PricingDialog = lazyWithRetry(() => import("./UpgradeNowModal"));
 
+const RATE_LIMIT = "rate_limit_notification";
+
+// The server sends the whole organization one rate limit message per refused
+// call. A closed one stays closed until its messages have paused this long.
+const RATE_LIMIT_PAUSE_MS = 10 * 60 * 1000;
+
 const UploadLimitNotification = () => {
   const { socket } = useSocket();
+  const { isCloud } = useDeploymentMode();
   const [showRateLimiter, setShowRateLimiter] = useState(false);
   const [alertData, setAlertData] = useState(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogMounted, setDialogMounted] = useState(false);
+
+  // The rate limits this person closed: title -> when its last message came.
+  // Other alerts answer what the person just did, so they always show.
+  const closedRateLimits = useRef(new Map());
+  const staysClosed = (data) => {
+    const closed = closedRateLimits.current;
+    const lastMessage = closed.get(data.alert_title);
+    if (data.type !== RATE_LIMIT || lastMessage === undefined) return false;
+    if (Date.now() - lastMessage > RATE_LIMIT_PAUSE_MS) {
+      closed.delete(data.alert_title);
+      return false;
+    }
+    closed.set(data.alert_title, Date.now());
+    return true;
+  };
 
   // Store message handler in a ref for proper cleanup
   const messageHandler = useRef((event) => {
@@ -41,11 +64,12 @@ const UploadLimitNotification = () => {
       if (data?.type === "pong") return;
 
       // Only process rate limit or alert notifications
-      if (data?.alert_title || data?.type === "rate_limit_notification") {
+      if (data?.alert_title || data?.type === RATE_LIMIT) {
         if (window.location.pathname === "/auth/jwt/login") {
           setShowRateLimiter(false);
           return;
         }
+        if (staysClosed(data)) return;
 
         if (showRateLimiter) {
           setShowRateLimiter(false);
@@ -55,7 +79,8 @@ const UploadLimitNotification = () => {
 
         // Small delay to ensure UI updates properly
         setTimeout(() => {
-          setShowRateLimiter(true);
+          // It may have been closed in the meantime.
+          if (!staysClosed(data)) setShowRateLimiter(true);
         }, 500);
       }
     } catch (err) {
@@ -91,15 +116,22 @@ const UploadLimitNotification = () => {
   // Fetch the pricing dialog while the notification is shown, so it opens
   // at once when the user clicks upgrade.
   useEffect(() => {
-    if (showRateLimiter) PricingDialog.preload();
-  }, [showRateLimiter]);
+    if (showRateLimiter && isCloud) PricingDialog.preload();
+  }, [showRateLimiter, isCloud]);
+
+  const closeAlert = useCallback(() => {
+    if (alertData?.type === RATE_LIMIT) {
+      closedRateLimits.current.set(alertData.alert_title, Date.now());
+    }
+    setShowRateLimiter(false);
+  }, [alertData]);
 
   const handleOpenDialog = useCallback(() => {
     setDialogMounted(true);
     setDialogOpen(true);
-    setShowRateLimiter(false);
+    closeAlert();
     closeSnackbar();
-  }, []);
+  }, [closeAlert]);
 
   const handleCloseDialog = useCallback(() => {
     setDialogOpen(false);
@@ -158,9 +190,8 @@ const UploadLimitNotification = () => {
                 </Typography>
                 <IconButton
                   size="small"
-                  onClick={() => {
-                    setShowRateLimiter(false);
-                  }}
+                  aria-label="Close"
+                  onClick={closeAlert}
                   sx={{
                     color: "text.primary",
                     "&:hover": {
@@ -186,11 +217,18 @@ const UploadLimitNotification = () => {
                   ? alertData.alert_description
                   : ""}
               </Typography>
-              <Box sx={{ display: "flex", justifyContent: "flex-start" }}>
-                <Button size="small" variant="text" onClick={handleOpenDialog}>
-                  Upgrade now
-                </Button>
-              </Box>
+              {/* Only Future AGI Cloud sells plans. */}
+              {isCloud && (
+                <Box sx={{ display: "flex", justifyContent: "flex-start" }}>
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={handleOpenDialog}
+                  >
+                    Upgrade now
+                  </Button>
+                </Box>
+              )}
             </Box>
           </Alert>
         </Slide>

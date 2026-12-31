@@ -59,6 +59,10 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization, scope_jobs
 from simulate.services.harness_verify import preview_required_held_back
 from simulate.services.hosted_harness_ingress import _public_base_url
+from simulate.services.run_limit_unit import (
+    CallersCreditUnitMixin,
+    credit_unit_context,
+)
 from simulate.views.agent_fix import _error_response, _not_found
 from tfc.ee_gating import EEFeature, check_ee_feature
 from tfc.utils.api_contracts import validated_request
@@ -68,7 +72,7 @@ from tracer.models.trace_error_analysis import TraceErrorGroup
 from tracer.utils.workspace_scope import project_queryset_for_request
 
 
-class AgentFixIssueJobViewSet(viewsets.ViewSet):
+class AgentFixIssueJobViewSet(CallersCreditUnitMixin, viewsets.ViewSet):
     """Run Epoch from an Error Feed issue: plan it, start it from the picked traces,
     follow it, run it after the review, and stop it before its epoch starts."""
 
@@ -336,6 +340,7 @@ class AgentFixIssueJobViewSet(viewsets.ViewSet):
         request_serializer=AgentFixIssueRunSerializer,
         responses={202: AgentFixIssueJobDetailSerializer},
         reject_unknown_fields=True,
+        serializer_context=credit_unit_context,
     )
     @action(detail=True, methods=["post"])
     def run(self, request, pk=None):

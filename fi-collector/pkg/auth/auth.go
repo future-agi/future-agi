@@ -98,8 +98,8 @@ type Authenticator struct {
 }
 
 // OnProjectInvalidate registers a callback invoked whenever a project ID is
-// invalidated on `fi:project:invalidate` (e.g., to evict per-project trajectory
-// SeenStore LRU entries). Must be called before WatchRevocations starts.
+// invalidated on `fi:project:invalidate`. Must be called before
+// WatchRevocations starts.
 func (a *Authenticator) OnProjectInvalidate(fn func(string)) {
 	if a != nil {
 		a.onProjectInvalidate = fn

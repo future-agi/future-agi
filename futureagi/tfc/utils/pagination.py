@@ -59,7 +59,7 @@ class StableCursorPagination(CursorPagination):
 
     page_size = 10
     page_size_query_param = "limit"
-    max_page_size = API_MAX_PAGE_SIZE
+    max_page_size = min(200, API_MAX_PAGE_SIZE)
     cursor_query_param = "cursor"
     ordering: tuple[str, ...] = ("-created_at", "-id")
 

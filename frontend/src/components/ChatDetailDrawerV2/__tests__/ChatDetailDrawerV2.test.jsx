@@ -150,6 +150,43 @@ describe("ChatDetailDrawerV2 Imagine views", () => {
     expect(imagine.readOnly).toBe(true);
     expect(imagine.savedConversationId).toBe("conv-1");
   });
+
+  it("reorders only the saved views when an unsaved tab is open", () => {
+    mocks.savedViews = [
+      { id: "errors", name: "Errors", tab_type: "traces", position: 1 },
+      { id: "latency", name: "Latency", tab_type: "imagine", position: 2 },
+      { id: "slow", name: "Slow traces", tab_type: "traces", position: 3 },
+      { id: "topics", name: "Topics", tab_type: "imagine", position: 4 },
+    ];
+    mocks.reorder.mockClear();
+    renderWithClient(
+      <ChatDetailDrawerV2
+        data={{ module: "project", id: "trace-1", project_id: "project-1" }}
+        onClose={vi.fn()}
+      />,
+    );
+    act(() => mocks.toolbarProps.mock.lastCall[0].onCreateImagineTab());
+
+    const { tabs, onReorderTabs } = mocks.toolbarProps.mock.lastCall[0];
+    expect(tabs.map((tab) => tab.id)).toEqual([
+      "chat",
+      "latency",
+      "topics",
+      "__new_imagine__",
+    ]);
+    act(() => onReorderTabs(["topics", "__new_imagine__", "latency"]));
+
+    // Only the saved views are sent in the full 0-indexed order; trace views keep theirs.
+    expect(mocks.reorder).toHaveBeenCalledWith({
+      project_id: "project-1",
+      order: [
+        { id: "errors", position: 0 },
+        { id: "topics", position: 1 },
+        { id: "slow", position: 2 },
+        { id: "latency", position: 3 },
+      ],
+    });
+  });
 });
 
 describe("ChatDetailDrawerV2 saved view tabs", () => {

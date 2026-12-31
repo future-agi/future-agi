@@ -57,6 +57,12 @@ func NewTraceEmitter(cfg config.RequestLoggingConfig) *TraceEmitter {
 // Emit sends a trace record to the buffer. Non-blocking: drops the record if the buffer is full
 // or the emitter is closed.
 func (e *TraceEmitter) Emit(record TraceRecord) {
+	// The request.trace line has no body and no header. record is Emit's own
+	// copy, so the caller's record keeps them.
+	record.RequestBody, record.ResponseBody = nil, nil
+	record.RequestBodyJSON, record.ResponseBodyJSON = nil, nil
+	record.RequestHeaders = nil
+
 	e.mu.RLock()
 	closed, sent := e.closed, false
 	if !closed {

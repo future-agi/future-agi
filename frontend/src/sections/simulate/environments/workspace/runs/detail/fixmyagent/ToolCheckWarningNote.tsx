@@ -1,10 +1,10 @@
 import { Box, Button, Stack, Typography } from "@mui/material";
 
+import { formatRunCreditsWithUnit } from "src/api/simulate-environments/runCost";
 import Iconify from "src/components/iconify";
 import ViewerLock from "../../../../components/ViewerLock";
 import useSimulationAccess from "../../../../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../../../workspace.constants";
-import { formatCreditsWithUnit } from "../debugCostTooltip";
 import { useRegradeEvals } from "../useRegradeEvals";
 
 export interface DebugAnalysisScoringWarning {
@@ -29,7 +29,7 @@ interface ToolCheckWarningNoteProps {
 function ctaLabel(estimatedCredits: number | null, isPending: boolean): string {
   if (isPending) return "Re-grading…";
   if (estimatedCredits != null && estimatedCredits > 0) {
-    return `Turn on tool-call checks and re-grade · ≈ ${formatCreditsWithUnit(estimatedCredits)}`;
+    return `Turn on tool-call checks and re-grade · ≈ ${formatRunCreditsWithUnit(estimatedCredits)}`;
   }
   return "Turn on tool-call checks and re-grade";
 }

@@ -87,8 +87,8 @@ def rest_runtime_url() -> str | None:
     """Return the configured REST connectors runtime base URL if valid, else None.
 
     Plain http is the operator's own runtime inside the deployment, so its
-    ``host:port`` meets the gateway's rule for that address. ``runtime_url``,
-    where people sign in, stays strict."""
+    ``host:port`` meets the gateway's rule for that address, or its host is
+    loopback. ``runtime_url``, where people sign in, stays strict."""
     raw = next(
         (
             value
@@ -98,10 +98,10 @@ def rest_runtime_url() -> str | None:
         "",
     )
     base = raw.strip().rstrip("/") if isinstance(raw, str) else ""
-    if not base.startswith("http://"):
-        return _normalize_base_url(raw)
     address = base.removeprefix("http://")
-    return base if mcp_safe_fetch.is_operator_address(address) else None
+    if address != base and mcp_safe_fetch.is_operator_address(address):
+        return base
+    return _normalize_base_url(raw)
 
 
 def _normalize_base_url(raw: object) -> str | None:

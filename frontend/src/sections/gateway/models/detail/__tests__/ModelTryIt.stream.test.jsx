@@ -11,6 +11,7 @@ import userEvent from "@testing-library/user-event";
 
 import axios, { endpoints } from "src/utils/axios";
 import { ACCESS } from "../../catalogRows";
+import { buildChatRequestSnapshot } from "../../requestSnapshot";
 import ModelTryIt, { SAMPLE_WEATHER_TOOL } from "../ModelTryIt";
 
 vi.mock("src/utils/axios", async (importOriginal) => {
@@ -382,6 +383,32 @@ describe("ModelTryIt unmocked streamGatewayTest SSE relay", () => {
     const scrolled =
       screen.getByText("Half an answer").parentElement.parentElement;
     expect(scrolled.previousElementSibling).toBe(screen.getByRole("alert"));
+  });
+
+  it("hands the chosen values to the API tab where its code reads them", () => {
+    const onUseRequest = vi.fn();
+    render(
+      <ModelTryIt
+        row={MODEL_ROW}
+        gatewayId="gw-1"
+        baseUrl="https://gateway.example.test/v1"
+        delegatedPlaygroundAvailable={true}
+        onUseRequest={onUseRequest}
+      />,
+    );
+    fireEvent.click(screen.getByTestId("toggle-controls-btn"));
+    fireEvent.change(screen.getByRole("slider", { name: "Temperature" }), {
+      target: { value: 0.3 },
+    });
+    fireEvent.click(screen.getByTestId("view-api-request-btn"));
+    fireEvent.click(screen.getByRole("button", { name: "Open in API tab" }));
+    const [request] = onUseRequest.mock.calls[0];
+    expect(buildChatRequestSnapshot(request)).toMatchObject({
+      model: MODEL_ROW.id,
+      temperature: 0.3,
+      max_tokens: 1024,
+      stream: true,
+    });
   });
 
   afterEach(() => {

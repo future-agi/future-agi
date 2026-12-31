@@ -34,9 +34,10 @@ from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditScope
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccSpendLedger
 from agentcc.models.ee_agent_key_policy import AgentccEEWorkspacePolicy
 from agentcc.models.mcp_service_provisioning import AgentccEEAgentKey
+from agentcc.services.retention import spend_request_logs
 from tfc.utils.audit import log_audit
 
 EE_ACTOR = "omega-ee"
@@ -107,9 +108,8 @@ def expiry_from(now: datetime) -> datetime:
 
 
 EXPIRY_FIXED = (
-    "This key belongs to Omega EE's provisioning API: it expires 90 days after "
-    "it was minted and EE rotates it, so its expiry cannot be removed or moved "
-    "later. Revoke it, or set an earlier expiry."
+    "This key belongs to Omega EE, which sets how long it lives, so its expiry "
+    "cannot be removed or moved later. Revoke it, or set an earlier expiry."
 )
 
 
@@ -262,19 +262,44 @@ def workspace_agent_keys(org, workspace, mint_idempotency_key=None) -> list[dict
     if mint_idempotency_key is not None:
         keys = keys.filter(ee_agent_key__mint_idempotency_key=mint_idempotency_key)
     keys = list(keys.order_by("-created_at"))  # type: ignore[assignment]
-    spend = {
-        row["api_key_id"]: row
-        for row in AgentccRequestLog.no_workspace_objects.filter(
-            organization=org,
-            api_key_id__in=[k.gateway_key_id for k in keys],
-            created_at__gte=start,
-        )
-        .values("api_key_id")
-        .annotate(total=Sum("cost"), requests=Count("id"))
-    }
+    key_ids = [k.gateway_key_id for k in keys]
+    spend: dict[str, tuple[Decimal, int]] = {}
+    if key_ids:
+        for row in (
+            spend_request_logs()
+            .filter(
+                organization=org,
+                api_key_id__in=key_ids,
+                created_at__gte=start,
+            )
+            .values("api_key_id")
+            .annotate(total=Sum("cost"), requests=Count("id"))
+        ):
+            key_id = row["api_key_id"]
+            prev_cost, prev_reqs = spend.get(key_id, (Decimal(0), 0))
+            spend[key_id] = (
+                prev_cost + Decimal(row["total"] or 0),
+                prev_reqs + int(row["requests"] or 0),
+            )
+        for row in (
+            AgentccSpendLedger.no_workspace_objects.filter(
+                organization=org,
+                api_key_id__in=key_ids,
+                spend_date__gte=start.date(),
+                deleted=False,
+            )
+            .values("api_key_id")
+            .annotate(total=Sum("cost"), requests=Sum("request_count"))
+        ):
+            key_id = row["api_key_id"]
+            prev_cost, prev_reqs = spend.get(key_id, (Decimal(0), 0))
+            spend[key_id] = (
+                prev_cost + Decimal(row["total"] or 0),
+                prev_reqs + int(row["requests"] or 0),
+            )
     out = []
     for key in keys:
-        used = spend.get(key.gateway_key_id, {})
+        total_cost, request_count = spend.get(key.gateway_key_id, (Decimal(0), 0))
         status = key.status
         if status == AgentccAPIKey.ACTIVE and key.expires_at and key.expires_at <= now:
             status = AgentccAPIKey.EXPIRED
@@ -289,10 +314,8 @@ def workspace_agent_keys(org, workspace, mint_idempotency_key=None) -> list[dict
                 "budget_usd": str(budget.usd),
                 "budget_period": budget.period,
                 "period_start": start,
-                "period_spend_usd": str(
-                    (used.get("total") or Decimal(0)).quantize(Decimal("0.000001"))
-                ),
-                "requests": used.get("requests", 0),
+                "period_spend_usd": str(total_cost.quantize(Decimal("0.000001"))),
+                "requests": request_count,
                 "mint_idempotency_key": _mint_key_of(key),
             }
         )

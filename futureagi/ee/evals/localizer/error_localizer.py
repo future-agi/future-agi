@@ -837,7 +837,6 @@ class ErrorLocalizer:
         from agentic_eval.core.utils.json_utils import extract_dict_from_string
         from agentic_eval.core_evals.run_prompt.model_pricing import (
             platform_model_cost,
-            platform_price_instant,
         )
 
         gateway_cost = float(getattr(agent.llm_client, "_gateway_cost", 0) or 0)
@@ -872,7 +871,7 @@ class ErrorLocalizer:
                 )
                 calculated = (
                     calculate_total_cost(
-                        self._llm.model_name, token_usage, at=platform_price_instant()
+                        self._llm.model_name, token_usage, platform=True
                     )
                     or {}
                 )

@@ -87,7 +87,6 @@ def _load_feed_module():
         "tracer.services.clickhouse",
         "tracer.services.clickhouse.v2",
         "tracer.services.clickhouse.v2.span_reader",
-        "tracer.services.clickhouse.v2.trajectory_hydration",
         "tracer.services.feed_recording_gate",
         "tracer.services.grouping",
         "tracer.services.grouping.human_edits",
@@ -150,13 +149,6 @@ def _load_feed_module():
     stubs["tracer.services.clickhouse.v2"].get_reader = None
     stubs["tracer.services.clickhouse.v2.span_reader"].CHSpan = object
     stubs["tracer.services.clickhouse.v2.span_reader"].merge_span_attributes = None
-    stubs[
-        "tracer.services.clickhouse.v2.trajectory_hydration"
-    ].CONTENT_UNAVAILABLE_KEY = ""
-    stubs[
-        "tracer.services.clickhouse.v2.trajectory_hydration"
-    ].CSV_UNAVAILABLE_PREFIX = ""
-    stubs["tracer.services.clickhouse.v2.trajectory_hydration"].unavailable_sides = None
     for attr in (
         "TraceEvidenceUnavailable",
         "traces_require_strict",

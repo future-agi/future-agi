@@ -131,7 +131,7 @@ RuntimeDiagnosis.propTypes = {
 export function RuntimeNotes({ coverage, truncated = false, incomplete = 0, noEvals = false, onChooseProjects }) {
   const lines = [];
   if (truncated && coverage?.projectsScanned) {
-    lines.push({ key: 'cap', text: DIAGNOSIS.projectCap({ shown: coverage.projectsScanned, total: coverage.projectsTotal ?? coverage.projectsScanned }), action: onChooseProjects ? DIAGNOSIS_ACTIONS.chooseProjects : null });
+    lines.push({ key: 'cap', text: DIAGNOSIS.projectCap({ shown: coverage.projectsScanned, total: coverage.projectsTotal }), action: onChooseProjects ? DIAGNOSIS_ACTIONS.chooseProjects : null });
   }
   if (coverage?.unreadableProjects > 0) lines.push({ key: 'unreadable', text: DIAGNOSIS.unreadable(coverage.unreadableProjects) });
   if (incomplete > 0) lines.push({ key: 'root', text: DIAGNOSIS.rootMissing(incomplete) });

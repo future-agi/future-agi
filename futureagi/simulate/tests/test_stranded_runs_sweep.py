@@ -1,7 +1,7 @@
 """Unit tests for sweeping simulate runs stranded by worker or database loss.
 
-Covers mid-run worker termination, database-loss finalization gaps, overdue
-deadlines, start grace, transient Temporal outages, race-safe terminal guards,
+Covers mid-run worker termination, database-loss finalization gaps, long live
+runs, start grace, transient Temporal outages, race-safe terminal guards,
 Temporal liveness helpers, and schedule/registry wiring. Runs cleanly both
 under standalone unit pytest (-p no:django) and full Django pytest.
 """
@@ -280,33 +280,40 @@ class TestWorkerKillAndStrandedPromptOptimiserSweep:
         assert young.error_message is None
         check.assert_called_once_with("opt-run-pending")
 
-    def test_overdue_run_is_marked_failed_even_if_workflow_still_reports_running(self):
+    def test_long_run_stays_running_until_its_workflow_is_gone(self):
         from simulate.services import stranded_runs_sweep as sweep
 
-        overdue = _FakeRow(
-            id="opt-run-overdue",
+        # The optimization step may be tried three times for up to 4 hours each.
+        long_run = _FakeRow(
+            id="opt-run-long",
             status="running",
-            created_at=NOW - sweep.PROMPT_OPTIMISER_MAX_RUNTIME - timedelta(minutes=5),
-            updated_at=NOW - sweep.PROMPT_OPTIMISER_MAX_RUNTIME - timedelta(minutes=5),
+            created_at=NOW - timedelta(hours=11),
+            updated_at=NOW - timedelta(hours=6),
         )
+        live = {"opt-run-long"}
         with (
             patch.object(
                 sweep,
                 "_prompt_optimiser_run_model",
-                return_value=_fake_prompt_opt_model([overdue]),
+                return_value=_fake_prompt_opt_model([long_run]),
             ),
             patch.object(
                 sweep,
                 "agent_prompt_optimiser_workflow_running",
-                return_value=True,
-            ) as check,
+                side_effect=lambda run_id: run_id in live,
+            ),
         ):
-            counts = sweep.sweep_stranded_prompt_optimiser_runs(now=NOW)
+            while_live = sweep.sweep_stranded_prompt_optimiser_runs(now=NOW)
+            assert while_live == {"checked": 1, "failed": 0, "errors": 0}
+            assert long_run.status == "running"
+            assert long_run.error_message is None
 
-        assert counts == {"checked": 1, "failed": 1, "errors": 0}
-        assert overdue.status == "failed"
-        assert overdue.error_message == sweep.REASON_PROMPT_OPT_TIMEOUT
-        check.assert_not_called()
+            live.clear()
+            after_loss = sweep.sweep_stranded_prompt_optimiser_runs(now=NOW)
+
+        assert after_loss == {"checked": 1, "failed": 1, "errors": 0}
+        assert long_run.status == "failed"
+        assert long_run.error_message == sweep.REASON_PROMPT_OPT_WORKER_LOST
 
     def test_transient_temporal_error_leaves_run_active_and_sweeps_other_runs(self):
         from simulate.services import stranded_runs_sweep as sweep
@@ -690,31 +697,60 @@ class TestLiveRunShapesPreservedBySweep:
         assert day_old_rerun.status == "running"
         assert day_old_rerun.error_reason is None
 
-    def test_overdue_rerun_past_12h_since_latest_start_times_out(self):
+    @pytest.mark.parametrize(
+        ("metadata", "live_workflow_id"),
+        [
+            ({}, "test-exec-exec-long"),
+            ({"active_rerun_workflow_id": "rerun-coord-long"}, "rerun-coord-long"),
+            (
+                {"harness_job_id": "hh-job-7", "result_sink": "hosted_harness"},
+                "hosted-harness-hh-job-7",
+            ),
+        ],
+        ids=["native", "rerun", "hosted"],
+    )
+    def test_long_run_stays_running_until_its_workflow_is_gone(
+        self, metadata, live_workflow_id
+    ):
         from simulate.services import stranded_runs_sweep as sweep
 
-        hung_rerun = _FakeRow(
-            id="exec-hung-rerun",
+        long_run = _FakeRow(
+            id="exec-long",
             status="running",
-            created_at=NOW - timedelta(hours=30),
-            updated_at=NOW - timedelta(hours=13),
+            created_at=NOW - timedelta(hours=50),
+            updated_at=NOW - timedelta(hours=30),
             picked_up_by_executor=True,
-            metadata={"active_rerun_workflow_id": "rerun-coord-hung"},
+            metadata=metadata,
         )
+        live = {live_workflow_id}
         with (
             patch.object(
                 sweep,
                 "_test_execution_model",
-                return_value=_fake_test_exec_model([hung_rerun]),
+                return_value=_fake_test_exec_model([long_run]),
             ),
-            patch.object(sweep, "test_execution_workflow_running", return_value=True),
-            patch.object(sweep, "workflow_running_by_id", return_value=True),
+            patch.object(
+                sweep,
+                "test_execution_workflow_running",
+                side_effect=lambda exec_id: f"test-exec-{exec_id}" in live,
+            ),
+            patch.object(
+                sweep,
+                "workflow_running_by_id",
+                side_effect=lambda wf_id: wf_id in live,
+            ),
         ):
-            counts = sweep.sweep_stranded_test_executions(now=NOW)
+            while_live = sweep.sweep_stranded_test_executions(now=NOW)
+            assert while_live == {"checked": 1, "failed": 0, "errors": 0}
+            assert long_run.status == "running"
+            assert long_run.error_reason is None
 
-        assert counts == {"checked": 1, "failed": 1, "errors": 0}
-        assert hung_rerun.status == "failed"
-        assert hung_rerun.error_reason == sweep.REASON_TEST_EXEC_TIMEOUT
+            live.clear()
+            after_loss = sweep.sweep_stranded_test_executions(now=NOW)
+
+        assert after_loss == {"checked": 1, "failed": 1, "errors": 0}
+        assert long_run.status == "failed"
+        assert long_run.error_reason == sweep.REASON_TEST_EXEC_WORKER_LOST
 
     def test_live_hosted_harness_execution_with_gateway_workflow_stays_pending(self):
         from simulate.services import stranded_runs_sweep as sweep

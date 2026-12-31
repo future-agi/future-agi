@@ -30,7 +30,7 @@ import {
 import CustomAudioPlayer from "src/components/custom-audio/CustomAudioPlayer";
 import Iconify from "src/components/iconify";
 import { NUM_SX } from "src/sections/common/format/fmt";
-import { useCall } from "src/api/develop/r4";
+import { callReadServed, useCall } from "src/api/develop/r4";
 import { callOf, mediaRefOf } from "./mediaRef";
 import { personaOf, fittedSize } from "./mediaModel";
 import { claimAudio, onAudioChange, releaseAudio } from "./audioBus";
@@ -347,7 +347,11 @@ function CallById({ id, size, compact, onOpen }) {
   if (!data)
     return (
       <Typography typography="s2" color="text.disabled">
-        {isLoading ? "Loading the call…" : "Call not found"}
+        {isLoading
+          ? "Loading the call…"
+          : callReadServed()
+            ? "Call not found"
+            : "Open the row to see this call"}
       </Typography>
     );
   return size === "cell" ? (

@@ -142,7 +142,7 @@ func TestHoldAttemptMovesThePerModelHold(t *testing.T) {
 	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
 		prices := priceList(map[string]float64{"a": 0.6, "b": 0.6})
 		t.Run("a limit on each", func(t *testing.T) {
-			p := build(keyBudget(&tenant.BudgetLevelConfig{PerModel: map[string]float64{"a": 1, "b": 1}}), prices)
+			p := build(keyBudget(&tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"a": 1, "b": 1}}), prices)
 			rc := admit(t, p, holdRulesRC("a"))
 			wantHeld(t, p, 0.6, map[string]float64{"a": 0.6, "b": 0})
 			if err := moveTo(p, rc, "b"); err != nil {
@@ -153,7 +153,7 @@ func TestHoldAttemptMovesThePerModelHold(t *testing.T) {
 			wantRetry(t, refuse(t, p, holdRulesRC("b")))
 		})
 		t.Run("a limit on the fallback only", func(t *testing.T) {
-			p := build(keyBudget(&tenant.BudgetLevelConfig{PerModel: map[string]float64{"b": 1}}), prices)
+			p := build(keyBudget(&tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"b": 1}}), prices)
 			first, second := admit(t, p, holdRulesRC("a")), admit(t, p, holdRulesRC("a"))
 			if err := moveTo(p, first, "b"); err != nil {
 				t.Fatalf("refused: %s", err.Message)
@@ -170,7 +170,7 @@ func TestHoldAttemptMovesThePerModelHold(t *testing.T) {
 // without what the call holds there already.
 func TestHoldAttemptOfTheSameModelOnADearerProvider(t *testing.T) {
 	onEachLedger(t, func(t *testing.T, build func(*tenant.BudgetsConfig, Estimator) *Plugin) {
-		p := build(keyBudget(&tenant.BudgetLevelConfig{PerModel: map[string]float64{"m": 1}}), func(_ context.Context, rc *models.RequestContext, a Attempt) CallEstimate {
+		p := build(keyBudget(&tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"m": 1}}), func(_ context.Context, rc *models.RequestContext, a Attempt) CallEstimate {
 			return CallEstimate{State: Estimated, Model: "m", USD: map[string]float64{"acme": 0.3, "dear": 0.7}[a.Provider]}
 		})
 		first, second := admit(t, p, holdRulesRC("m")), admit(t, p, holdRulesRC("m"))
@@ -312,7 +312,7 @@ func TestHoldAttemptOnceTheLimitIsSpentAsksForNoRetry(t *testing.T) {
 		want  string
 	}{
 		{"the level's limit", tenant.BudgetLevelConfig{Limit: 1}, "budget exceeded: spent $1.00 of $1.00 daily limit"},
-		{"the model's own limit", tenant.BudgetLevelConfig{PerModel: map[string]float64{"cheap": 5, "dear": 1}},
+		{"the model's own limit", tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"cheap": 5, "dear": 1}},
 			"per-model budget exceeded: model 'cheap' as routed spent $1.00 of $1.00 daily limit"},
 	} {
 		for _, strict := range []bool{false, true} {
@@ -340,7 +340,7 @@ func TestHoldAttemptUnderStrictAdmissionSaysWhetherWaitingHelps(t *testing.T) {
 		tooDear string
 	}{
 		{"the level's limit", tenant.BudgetLevelConfig{Limit: 1}, "exceeds the $1.00 left"},
-		{"the model's own limit", tenant.BudgetLevelConfig{PerModel: map[string]float64{"cheap": 1, "fits alone": 1, "dear": 1}},
+		{"the model's own limit", tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"cheap": 1, "fits alone": 1, "dear": 1}},
 			"exceeds the $1.00 left (model 'cheap' as routed per-model budget)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

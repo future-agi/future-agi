@@ -15,10 +15,13 @@
 # d3987cf9f82a9e2316d73125fb3659a1594647b7d8bbb79bbd927a872bfcb9ee).
 # Tavus also documents a bearer API key for unattended agents; that is not
 # modelled here, only the OAuth path is.
+# Live DCR probe on 2026-12-29 to https://mcp.tavus.io/register returned
+# HTTP 400 (client_secret_basic): redirect_uris must be the HTTPS callbacks of
+# one supported client (Claude, ChatGPT, Cursor, VS Code, ...), or loopback.
 schema: "connector-manifest/v1#provider"
 app: tavus
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -31,6 +34,11 @@ trusted: false
 accountModes: [agent, user]
 auth:
   kind: mcp_oauth
+  clientApproval:
+    required: true
+    program: "Tavus MCP DCR supported-client redirect-URI allowlist (observed live)"
+    url: https://docs.tavus.io/sections/agent-tools/mcp-server.md
+    source: https://docs.tavus.io/sections/agent-tools/mcp-server.md
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -48,4 +56,7 @@ sources:
   - fact: auth.kind
     url: https://mcp.tavus.io/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-21
+  - fact: auth.clientApproval
+    url: https://mcp.tavus.io/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-30
 x-omega: { oss: exclude }

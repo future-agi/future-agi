@@ -13,9 +13,11 @@ from simulate.utils.verdicts import is_sealed_verdict
 
 # Stream narrow (id, eval_outputs) rows without caching wide JSONB columns in memory.
 CALL_EXECUTION_ITERATOR_CHUNK_SIZE = 500
-# Bound per-config explanation volume so large runs stay within worker memory and model context.
-MAX_REASONS_PER_EVAL_CONFIG = 200
-MAX_REASON_CHARS_PER_EVAL_CONFIG = 40_000
+# Per-config stop for a runaway run, to protect worker memory. The summary covers the
+# whole run, so keep it far above real run sizes. It does not limit the model's
+# context: the agent clusters the reasons and sends the model 10 examples per cluster.
+MAX_REASONS_PER_EVAL_CONFIG = 10_000
+MAX_REASON_CHARS_PER_EVAL_CONFIG = 10_000_000
 MAX_SINGLE_REASON_CHARS = 2_000
 
 

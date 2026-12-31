@@ -58,7 +58,7 @@ func TestW2B1PatternEscapedToolArguments(t *testing.T) {
 						}})
 						global = privacy.New(privacy.ModePatterns, nil) // org patterns must win
 					}
-					trace, entry := w2B1Log(t, rc, store, global)
+					record, entry := w2B1Log(t, rc, store, global)
 					check := func(label string, message models.Message) {
 						t.Helper()
 						if len(message.ToolCalls) != 2 {
@@ -89,9 +89,9 @@ func TestW2B1PatternEscapedToolArguments(t *testing.T) {
 							t.Errorf("%s changed benign arguments or integer precision: %s", label, got)
 						}
 					}
-					check("trace response", trace.ResponseBody.Choices[0].Message)
-					if trace.RequestBody != nil {
-						check("trace request", trace.RequestBody.Messages[0])
+					check("record response", record.ResponseBody.Choices[0].Message)
+					if record.RequestBody != nil {
+						check("record request", record.RequestBody.Messages[0])
 					}
 					respBytes, _ := json.Marshal(entry["response_body"])
 					var response models.ChatCompletionResponse
@@ -112,7 +112,7 @@ func TestW2B1PatternEscapedToolArguments(t *testing.T) {
 					if !bytes.Equal(beforeReq, afterReq) || !bytes.Equal(beforeResp, afterResp) || rc.Metadata["privacy_redacted"] != "" {
 						t.Error("redaction mutated live arguments or parallel-plugin metadata")
 					}
-					if entry["model"] != rc.Model || entry["content_mode"] != "full" || trace.Metadata["privacy_redacted"] != "true" {
+					if entry["model"] != rc.Model || entry["content_mode"] != "full" || record.Metadata["privacy_redacted"] != "true" {
 						t.Error("redaction lost retained request metadata")
 					}
 				})

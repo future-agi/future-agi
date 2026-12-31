@@ -95,7 +95,9 @@ export function splitChipColors(key, theme) {
   const main = p.main ?? dsGrey[500];
   const paper =
     theme?.palette?.background?.paper ?? (dark ? dsGrey[900] : dsCommon.white);
-  const fg = (dark ? p.light : p.dark) ?? main;
+  // The dark theme's `.light` is a see-through tint, not a text colour.
+  const tone = dark ? p.light : p.dark;
+  const fg = /^#/.test(tone ?? "") ? tone : main;
   const solidBg =
     /^#[0-9a-f]{3,8}$/i.test(main) && /^#[0-9a-f]{3,8}$/i.test(paper)
       ? blendOver(main, 0.12, paper)

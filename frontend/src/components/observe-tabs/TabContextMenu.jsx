@@ -6,7 +6,6 @@ import {
   ListItemIcon,
   ListItemText,
   Divider,
-  Chip,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
@@ -149,6 +148,10 @@ const TabContextMenu = ({
     </MenuItem>
   );
   const dirtyForView = isDirty && activeTab === `view-${view?.id}`;
+  // A personal view is visible to its creator only, so only the creator can
+  // take a shared one back.
+  const canChangeSharing =
+    view.can_edit && (view.is_owner || view.visibility !== "project");
   return (
     <>
       <Menu
@@ -174,8 +177,8 @@ const TabContextMenu = ({
           "solar:copy-linear",
           duplicate,
         )}
-        {view.can_edit && <Divider />}
-        {view.can_edit &&
+        {canChangeSharing && <Divider />}
+        {canChangeSharing &&
           item(
             view.visibility === "project"
               ? "Make personal"
@@ -199,14 +202,6 @@ const TabContextMenu = ({
               primary="Delete"
               primaryTypographyProps={{ color: "error.main" }}
             />
-            {!view.is_owner && (
-              <Chip
-                label="Admin"
-                size="small"
-                color="primary"
-                variant="outlined"
-              />
-            )}
           </MenuItem>
         )}
       </Menu>

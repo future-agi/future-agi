@@ -25,10 +25,6 @@ import AnnotationHeaderCellRenderer from "../../agents/CallLogs/AnnotationHeader
 import NewAnnotationCellRenderer from "../../agents/NewAnnotationCellRenderer";
 import { buildApiFilterFromPanelRow } from "src/api/contracts/filter-contract";
 import { evalColumnMinWidth } from "./evalCellModel";
-import {
-  CONTENT_UNAVAILABLE_VALUE,
-  isSideUnavailable,
-} from "src/components/traceDetailDrawer/contentUnavailable";
 import { getLlmCellText } from "./formatters";
 
 // Normalize config object keys from snake_case to camelCase while preserving
@@ -782,15 +778,6 @@ export const getTraceListColumnDefs = (col) => {
       const column = params?.colDef?.context?.sourceColumn;
       const colId = column?.id;
 
-      // A side listed in content_unavailable holds only a preview. Route it to
-      // IPOPCell even when that preview is empty, so the cell shows the
-      // marker instead of the preview or "-".
-      if (
-        (colId === "input" || colId === "output") &&
-        isSideUnavailable(params.data, colId)
-      ) {
-        return { component: IPOPCell, params: { subject: "trace" } };
-      }
       // A qualified null cost means unknown pricing, not an empty cell. Keep
       // its observed-only explanation reachable through the actual grid path.
       // The same holds when the list reports the price as unknown apart from
@@ -818,7 +805,6 @@ export const getTraceListColumnDefs = (col) => {
       if (colId === "input" || colId === "output") {
         return {
           component: IPOPCell,
-          params: { subject: "trace" },
         };
       }
       // Use CustomTraceRenderer for non-empty values
@@ -830,14 +816,7 @@ export const getTraceListColumnDefs = (col) => {
     ...(col?.id === "input" || col?.id === "output" || isCustomColumn
       ? {
           tooltipComponent: IPOPTooltipComponent,
-          tooltipComponentParams: { subject: "trace" },
           tooltipValueGetter: (params) => {
-            // Never hand a content_unavailable side's preview to the tooltip.
-            // The non-empty value also keeps the tooltip opening when that
-            // preview is empty.
-            if (isInputOutput && isSideUnavailable(params.data, colId)) {
-              return CONTENT_UNAVAILABLE_VALUE;
-            }
             const value = params.value;
             // Parse value according to its type - if string (JSON from valueGetter), parse to object
             // Otherwise return as is

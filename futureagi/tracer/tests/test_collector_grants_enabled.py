@@ -44,7 +44,7 @@ def _sample_span():
 
 
 @pytest.mark.unit
-def test_collector_grants_defaults_off_on_self_hosted(
+def test_collector_grants_defaults_on_for_self_hosted(
     preserve_capability_service, monkeypatch
 ):
     monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
@@ -53,7 +53,7 @@ def test_collector_grants_defaults_off_on_self_hosted(
         location=DeploymentLocation.SELF_HOSTED,
     )
     with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None):
-        assert collector_grants_enabled() is False
+        assert collector_grants_enabled() is True
 
 
 @pytest.mark.unit
@@ -178,7 +178,7 @@ def test_self_hosted_default_keeps_enabled_providers_importing(
     preserve_capability_service, monkeypatch
 ):
     # An install upgraded with a provider already on and the flag unset keeps
-    # pulling and exporting its calls; only turning import on stays refused.
+    # pulling and exporting its calls, and can turn import on for another one.
     monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
     capabilities_service.configure(
         flavor=DeploymentFlavor.OSS,
@@ -192,7 +192,7 @@ def test_self_hosted_default_keeps_enabled_providers_importing(
     monkeypatch.setattr(op, "fetch_logs_for_provider", dispatch)
 
     with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None):
-        assert collector_grants_enabled() is False
+        assert collector_grants_enabled() is True
         op.fetch_observability_logs._original_func(provider_id="prov-1")
         count = op._export_provider_call_to_collector(_sample_span(), "vapi", "call_1")
 

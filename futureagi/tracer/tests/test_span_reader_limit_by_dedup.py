@@ -211,7 +211,6 @@ def test_list_by_trace_reads_repeated_ids_again_in_batches(include_heavy, batch_
             return SimpleNamespace(result_rows=rows)
 
     reader = _reader_with(_Client())
-    reader._hydrate_chspans = lambda spans, **_: spans
 
     spans = reader.list_by_trace("t1", project_id="p1", include_heavy=include_heavy)
 
@@ -254,32 +253,13 @@ def test_sorting_key_matches_the_live_spans_table():
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("read", ["session", "trace"])
-@pytest.mark.parametrize("trajectory_columns", [False, True])
-def test_capped_session_read_runs_against_the_live_spans_table(
-    settings, trajectory_columns, read
-):
+def test_capped_session_read_runs_against_the_live_spans_table(read):
     """``list_by_session_bounded`` and ``list_by_trace_bounded`` are parsed
     and run by the real ClickHouse: ``limit=0`` makes each send both of its
-    statements (the capped read and the count), with the default column set
-    and with the trajectory pointer columns. An unknown id reads nothing."""
+    statements (the capped read and the count). An unknown id reads nothing."""
     from tracer.services.clickhouse.v2 import get_reader
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TRAJECTORY_SPAN_COLUMNS,
-    )
 
-    settings.FI_TRAJECTORY_STORE_READ_ENABLED = trajectory_columns
     with get_reader() as reader:
-        if trajectory_columns:
-            live = {
-                row[0]
-                for row in reader._client.query(
-                    "SELECT name FROM system.columns WHERE table = 'spans' "
-                    "AND database = currentDatabase()"
-                ).result_rows
-            }
-            missing = [c for c in TRAJECTORY_SPAN_COLUMNS if c not in live]
-            if missing:
-                pytest.skip(f"trajectory columns not applied: {', '.join(missing)}")
         bounded_read = (
             reader.list_by_session_bounded
             if read == "session"

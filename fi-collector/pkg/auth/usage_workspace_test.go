@@ -3,9 +3,39 @@ package auth
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"testing"
+
+	"github.com/alicebob/miniredis/v2"
+	"github.com/redis/go-redis/v9"
 )
+
+const goldenOrg = "00000000-0000-4000-8000-0000000000a1"
+
+func newTestEmitter(t *testing.T) (*UsageEmitter, *redis.Client, *miniredis.Miniredis) {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	return NewUsageEmitter(rdb, nil, slog.Default(), 0), rdb, mr
+}
+
+func streamFields(t *testing.T, rdb *redis.Client) []map[string]string {
+	t.Helper()
+	msgs, err := rdb.XRange(context.Background(), usageStreamKey, "-", "+").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make([]map[string]string, len(msgs))
+	for i, m := range msgs {
+		out[i] = map[string]string{}
+		for k, v := range m.Values {
+			out[i][k] = v.(string)
+		}
+	}
+	return out
+}
 
 // Every event a request can make names the workspace of the key that sent it,
 // and is otherwise the event of a request without one.
@@ -14,17 +44,6 @@ func TestUsageEventsNameTheWorkspaceOfTheKey(t *testing.T) {
 	owner := UsageOwner{OrgID: goldenOrg, WorkspaceID: workspace}
 	emits := map[string]func(u *UsageEmitter, owner UsageOwner){
 		"plain": func(u *UsageEmitter, owner UsageOwner) { u.EmitIngestionFor(owner, 2, 3, 500, "trace") },
-		"claimed": func(u *UsageEmitter, owner UsageOwner) {
-			u.EmitIngestionClaimedFor(owner, 2, 3, 500, "trace", testClaim())
-		},
-		"claimed without a claim": func(u *UsageEmitter, owner UsageOwner) {
-			u.EmitIngestionClaimedFor(owner, 2, 3, 500, "trace", nil)
-		},
-		"deduplicated": func(u *UsageEmitter, owner UsageOwner) {
-			props := goldenProps(BasisDedupedStorage, true)
-			props.WorkspaceID = owner.WorkspaceID
-			u.EmitStorageBatch(context.Background(), []StorageUsageRecord{{OrgID: owner.OrgID, DedupKey: "trace", AcceptedAt: goldenAt, Properties: props}})
-		},
 	}
 	for _, mode := range []string{"storage", "tracing_events"} {
 		for name, emit := range emits {

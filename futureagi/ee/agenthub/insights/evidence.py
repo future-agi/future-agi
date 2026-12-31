@@ -70,21 +70,6 @@ from tracer.services.clickhouse.read_budget import (
     is_read_budget_error,
 )
 from tracer.services.clickhouse.v2.trace_detail_reads import PhysicalSpanIdentity
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    ENCODING_ITEMS_V1,
-    TrajectoryHydrationUnavailable,
-    TrajectoryReadState,
-    content_unavailable_sides,
-    hydrate_span_dicts,
-    pinned_read_state,
-    trajectory_read_state,
-)
-from tracer.services.clickhouse.v2.trajectory_sql import (
-    INPUT_SIDE,
-    OUTPUT_SIDE,
-    SENTINEL_KEYS,
-    logical_length_sql,
-)
 
 SCHEMA = "insights-evidence/v1"
 UNIT_KINDS = ("trace", "session", "user")
@@ -2015,45 +2000,6 @@ class EvidenceQueryBuilder:
         )
         input_chars, output_chars = "input_length", "output_length"
         extra_bytes = "length(attributes_extra)"
-        try:
-            projects_pointers = trajectory_read_state().projects_pointers
-        except TrajectoryHydrationUnavailable as exc:
-            raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-        if projects_pointers:
-            # A compacted side's stored column is a preview and its promoted
-            # attribute left attributes_extra: charge both at the logical
-            # length the envelope records, as an inline row would be charged.
-            input_chars = logical_length_sql(INPUT_SIDE)
-            output_chars = logical_length_sql(OUTPUT_SIDE)
-            promoted = {
-                key: (
-                    f"payload_encoding = '{ENCODING_ITEMS_V1}' "
-                    f"AND JSONExtractString(attributes_extra, '{side.key_sentinel}') "
-                    f"= '{key}'"
-                )
-                for side, key in (
-                    (INPUT_SIDE, "input.value"),
-                    (OUTPUT_SIDE, "output.value"),
-                )
-            }
-            input_value, output_value = (
-                f"if({promoted[key]}, {logical_length_sql(side)}, {plain})"
-                for side, key, plain in (
-                    (INPUT_SIDE, "input.value", input_value),
-                    (OUTPUT_SIDE, "output.value", output_value),
-                )
-            )
-            # ``_cost_parts`` takes a promoted value (and its key) back out of
-            # ``extra_bytes``, which on such a row no longer holds them: add
-            # exactly that much, so the remainder is the stored attributes.
-            extra_bytes = "length(attributes_extra) + " + " + ".join(
-                f"if({promoted[key]}, {logical_length_sql(side)} + "
-                f"{_promoted_value_overhead(key)}, 0)"
-                for side, key in (
-                    (INPUT_SIDE, "input.value"),
-                    (OUTPUT_SIDE, "output.value"),
-                )
-            )
         key_bytes = " + ".join(
             f"arraySum(arrayMap(k -> length(k) + {overhead}, mapKeys({column})))"
             for column, overhead in (
@@ -2143,14 +2089,9 @@ class EvidenceQueryBuilder:
         as_of = self._as_of(params, keyword="  AND")
         inner = derived = outer = ""
         if heavy:
-            include_traj = trajectory_read_state().projects_pointers
-            inner = _CONTENT_HEAVY_TRAJ_INNER if include_traj else _CONTENT_HEAVY_INNER
-            derived = (
-                _CONTENT_HEAVY_DERIVED_TRAJ if include_traj else _CONTENT_HEAVY_DERIVED
-            )
-            outer = (
-                _CONTENT_HEAVY_OUTER_WITH_TRAJ if include_traj else _CONTENT_HEAVY_OUTER
-            )
+            inner = _CONTENT_HEAVY_INNER
+            derived = _CONTENT_HEAVY_DERIVED
+            outer = _CONTENT_HEAVY_OUTER
         return (
             f"""
             /* insights_evidence:content */
@@ -2250,43 +2191,6 @@ _CONTENT_HEAVY_INNER = """
                         argMax(attrs_number, _version) AS latest_attrs_number,
                         argMax(attrs_bool, _version) AS latest_attrs_bool,"""
 
-# With pointers, the content columns and the pointers come from ONE argMax
-# over a tuple (as in trace detail): two physical rows with an equal
-# _version (an items_v1 row and its inline copy) can never mix into a
-# preview labelled inline. Replaces _CONTENT_HEAVY_INNER in that case.
-_CONTENT_HEAVY_TRAJ_INNER = """
-                        argMax(
-                            tuple(
-                                input, output, span_events, attributes_extra,
-                                metadata, attrs_string, attrs_number, attrs_bool,
-                                input_item_hashes, output_item_hashes,
-                                tool_def_hashes, item_scope_id,
-                                payload_encoding, payload_envelope, created_at
-                            ),
-                            _version
-                        ) AS latest_content_tuple,
-                        tupleElement(latest_content_tuple, 1) AS latest_input,
-                        tupleElement(latest_content_tuple, 2) AS latest_output,
-                        tupleElement(latest_content_tuple, 3) AS latest_span_events,
-                        tupleElement(latest_content_tuple, 4)
-                            AS latest_attributes_extra,
-                        tupleElement(latest_content_tuple, 5) AS latest_metadata,
-                        tupleElement(latest_content_tuple, 6) AS latest_attrs_string,
-                        tupleElement(latest_content_tuple, 7) AS latest_attrs_number,
-                        tupleElement(latest_content_tuple, 8) AS latest_attrs_bool,
-                        tupleElement(latest_content_tuple, 9)
-                            AS latest_input_item_hashes,
-                        tupleElement(latest_content_tuple, 10)
-                            AS latest_output_item_hashes,
-                        tupleElement(latest_content_tuple, 11)
-                            AS latest_tool_def_hashes,
-                        tupleElement(latest_content_tuple, 12) AS latest_item_scope_id,
-                        tupleElement(latest_content_tuple, 13)
-                            AS latest_payload_encoding,
-                        tupleElement(latest_content_tuple, 14)
-                            AS latest_payload_envelope,
-                        tupleElement(latest_content_tuple, 15) AS latest_created_at,"""
-
 _CONTENT_HEAVY_DERIVED = f""",
                     {_extra_value_sql("latest_attributes_extra", "input.value")}
                         AS input_value_full,
@@ -2316,45 +2220,6 @@ _CONTENT_HEAVY_DERIVED = f""",
                     arrayMap(v -> lengthUTF8(v), attr_values) AS attr_sizes,
                     arrayMap((total, own) -> total - own, arrayCumSum(attr_sizes),
                         attr_sizes) AS attr_before"""
-
-# With pointers, items_v1 rows also drop the four compaction sentinels from
-# ``extra_rest`` (they are not span data); every other row keeps its keys as
-# stored, a customer key that merely shares a sentinel's name included.
-_TRAJ_SENTINELS_SQL = ", ".join(f"'{key}'" for key in SENTINEL_KEYS)
-
-
-def _replace_once(text: str, old: str, new: str) -> str:
-    """``text`` with its single ``old`` replaced; raises at import when the
-    base SQL drifted, so the sentinel filter can never silently vanish."""
-    if text.count(old) != 1:
-        raise RuntimeError(f"evidence SQL anchor not found exactly once: {old!r}")
-    return text.replace(old, new, 1)
-
-
-_CONTENT_HEAVY_DERIVED_TRAJ = _replace_once(
-    _replace_once(
-        _CONTENT_HEAVY_DERIVED,
-        """                        (position(latest_attributes_extra, '"input.value"') > 0
-                         OR position(latest_attributes_extra, '"output.value"') > 0)""",
-        f"""                        (position(latest_attributes_extra, '"input.value"') > 0
-                         OR position(latest_attributes_extra, '"output.value"') > 0
-                         OR (latest_payload_encoding = '{ENCODING_ITEMS_V1}'
-                             AND position(latest_attributes_extra, '"__fi_promoted_') > 0))""",
-    ),
-    "kv -> kv.1 NOT IN ('input.value', 'output.value'),",
-    "kv -> kv.1 NOT IN ('input.value', 'output.value')\n"
-    f"                                    AND NOT (latest_payload_encoding = '{ENCODING_ITEMS_V1}'\n"
-    f"                                        AND kv.1 IN ({_TRAJ_SENTINELS_SQL})),",
-)
-
-_CONTENT_HEAVY_TRAJ_OUTER = """
-                latest_input_item_hashes AS input_item_hashes,
-                latest_output_item_hashes AS output_item_hashes,
-                latest_tool_def_hashes AS tool_def_hashes,
-                latest_item_scope_id AS item_scope_id,
-                latest_payload_encoding AS payload_encoding,
-                latest_payload_envelope AS payload_envelope,
-                latest_created_at AS created_at,"""
 
 _CONTENT_HEAVY_OUTER = """
                 substringUTF8(latest_input, 1, %(evidence_heavy_chars)s) AS input,
@@ -2397,12 +2262,6 @@ _CONTENT_HEAVY_OUTER = """
                 arraySum(attr_sizes) AS attrs_string_chars,
                 latest_attrs_number AS attrs_number,
                 latest_attrs_bool AS attrs_bool,"""
-
-_CONTENT_HEAVY_OUTER_WITH_TRAJ = _CONTENT_HEAVY_OUTER.replace(
-    "lengthUTF8(latest_output) AS output_chars,",
-    f"lengthUTF8(latest_output) AS output_chars,{_CONTENT_HEAVY_TRAJ_OUTER}",
-    1,
-)
 
 
 class _Reader:
@@ -2963,33 +2822,7 @@ def _read_content(
 ) -> dict[tuple[str, str], dict[str, Any]]:
     """Content rows in batches bounded by span count and by the chars each
     tier's read charges: full reads, status-only reads, scalar-only reads,
-    and a span read in part alone at its own cap.
-
-    One read-state snapshot covers every batch, so the SQL and its hydration
-    agree. Evidence fails closed: a hydration failure is
-    ``EvidenceUnavailable('trajectory_hydration_unavailable')`` and a span
-    whose full content is gone is ``EvidenceUnavailable(
-    'trajectory_items_missing')``; a preview is never evidence."""
-    try:
-        read_state = trajectory_read_state()
-    except TrajectoryHydrationUnavailable as exc:
-        raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-    with pinned_read_state(read_state):
-        return _read_content_batches(
-            reader, builder, kept, full, status_only, partial, limits, read_state
-        )
-
-
-def _read_content_batches(
-    reader: _Reader,
-    builder: EvidenceQueryBuilder,
-    kept: list[_Node],
-    full: set[int],
-    status_only: set[int],
-    partial: Mapping[int, int],
-    limits: EvidenceLimits,
-    read_state: TrajectoryReadState,
-) -> dict[tuple[str, str], dict[str, Any]]:
+    and a span read in part alone at its own cap."""
     tiers: list[tuple[list[_Node], int, int, Callable[[_Node], int]]] = [
         ([], limits.max_raw_field_chars, _STATUS_MESSAGE_CHARS, lambda n: n.raw_chars),
         ([], 0, _STATUS_MESSAGE_CHARS, lambda n: _STATUS_READ_CHARS + n.status_chars),
@@ -3035,52 +2868,6 @@ def _read_content_batches(
             builder.content_query(identities, heavy_chars=heavy, status_chars=status),
             max_rows=len(batch) + 1,
         )
-        if (
-            heavy > 0
-            and read_state.projects_pointers
-            and any(row.get("payload_encoding") == ENCODING_ITEMS_V1 for row in result)
-        ):
-            pre_vals = [(row.get("input"), row.get("output")) for row in result]
-            try:
-                hydrate_span_dicts(
-                    result,
-                    lambda q, p: reader.rows(
-                        (q, p), max_rows=len(set(p.get("traj_pairs") or ())) + 1
-                    ),
-                    project_id_fallback=builder.project_id,
-                    state=read_state,
-                    surface="insights_evidence",
-                )
-            except TrajectoryHydrationUnavailable as exc:
-                raise EvidenceUnavailable("trajectory_hydration_unavailable") from exc
-            if any(content_unavailable_sides(row) for row in result):
-                raise EvidenceUnavailable("trajectory_items_missing")
-            for row, (pre_in, pre_out) in zip(result, pre_vals, strict=True):
-                if row.get("payload_encoding") == ENCODING_ITEMS_V1:
-                    raw_env = row.get("payload_envelope")
-                    try:
-                        parsed_env = (
-                            json.loads(raw_env)
-                            if isinstance(raw_env, str) and raw_env
-                            else (raw_env if isinstance(raw_env, dict) else {})
-                        )
-                    except (ValueError, TypeError):
-                        parsed_env = {}
-                    for field_name, env_key, pre_val in (
-                        ("input", "in", pre_in),
-                        ("output", "out", pre_out),
-                    ):
-                        # Only overwrite *_chars and re-slice sides that were
-                        # actually reconstructed from trajectory_items; an
-                        # un-extracted inline side (or missing-item fallback)
-                        # already carries its exact pre-truncation SQL length.
-                        if (
-                            parsed_env.get(env_key) is not None
-                            and row.get(field_name) != pre_val
-                        ):
-                            full_val = row.get(field_name) or ""
-                            row[f"{field_name}_chars"] = len(full_val)
-                            row[field_name] = full_val[:heavy]
         found = {(str(row["trace_id"]), str(row["id"])): row for row in result}
         if len(result) != len(batch) or set(found) != {node.key for node in batch}:
             raise EvidenceUnavailable("incomplete_content_replay")

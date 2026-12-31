@@ -35,6 +35,10 @@ import { useAuthContext } from "src/auth/hooks";
 import ChipsInput from "src/components/ChipsInput/ChipsInput";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useUserManagementStore } from "./UserManagementStore";
+import {
+  MEMBER_GATEWAY_KEYS_WARNING,
+  notifyMemberRemoved,
+} from "src/utils/memberGatewayKeys";
 
 const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 const formatItem = (email) => email.trim().toLowerCase();
@@ -173,6 +177,39 @@ const defaultWorkspaceLevel = (orgLevel) => {
   return LEVELS.WORKSPACE_MEMBER;
 };
 
+// An Admin's or Owner's old seat can hold the organization's Owner level (15).
+// It counts as Workspace Admin, the highest workspace role there is to pick.
+const toWorkspaceLevel = (level) =>
+  level == null ? null : Math.min(level, LEVELS.WORKSPACE_ADMIN);
+
+// The workspaces a Member, Operator or Viewer has now, each with its role. An
+// Admin or Owner reaches every workspace through the organization role, so a
+// demotion asks which ones to keep.
+const currentWorkspaceLevels = (userData) => {
+  const workspaces =
+    userData?.org_level < LEVELS.ADMIN ? userData.workspaces || [] : [];
+  return new Map(
+    workspaces.map((ws) => [
+      String(ws.workspace_id),
+      toWorkspaceLevel(ws.ws_level),
+    ]),
+  );
+};
+
+// What Edit user info starts with: the person's access as it is. The role is
+// empty while it differs between their workspaces.
+const currentWorkspaceAccess = (userData) => {
+  const current = currentWorkspaceLevels(userData);
+  const levels = [...new Set(current.values())];
+  return {
+    workspaceIds: [...current.keys()],
+    wsLevel_edit:
+      levels.length > 1
+        ? null
+        : levels[0] ?? defaultWorkspaceLevel(userData?.org_level),
+  };
+};
+
 const AllActionForm = ({
   openActionForm,
   onClose,
@@ -247,7 +284,8 @@ const AllActionForm = ({
     () =>
       (workspacesData || []).map((ws) => ({
         id: String(ws.id),
-        name: ws.name,
+        // A rename changes display_name only.
+        name: ws.display_name || ws.name,
       })),
     [workspacesData],
   );
@@ -274,9 +312,8 @@ const AllActionForm = ({
   const editForm = useForm({
     defaultValues: {
       orgLevel: userData?.org_level ?? null,
-      wsLevel: userData?.ws_level ?? null,
-      workspaceIds: [],
-      wsLevel_edit: defaultWorkspaceLevel(userData?.org_level),
+      wsLevel: toWorkspaceLevel(userData?.ws_level),
+      ...currentWorkspaceAccess(userData),
     },
     mode: "onChange",
     resolver: editRoleSchema,
@@ -293,6 +330,7 @@ const AllActionForm = ({
         : null,
     [userData],
   );
+  // For resend and edit: also the person's workspaces beyond the loaded list.
   const resendWorkspaceOptions = useMemo(() => {
     const options = new Map(allWorkspaces.map((ws) => [ws.id, ws]));
     (userData?.workspaces || []).forEach((ws) => {
@@ -318,7 +356,7 @@ const AllActionForm = ({
   // Workspace role edit form
   const wsEditForm = useForm({
     defaultValues: {
-      wsLevel: userData?.ws_level ?? null,
+      wsLevel: toWorkspaceLevel(userData?.ws_level),
     },
     mode: "onChange",
   });
@@ -327,23 +365,25 @@ const AllActionForm = ({
   const watchedEditOrgLevel = editForm.watch("orgLevel");
   const watchedEditWsLevel = editForm.watch("wsLevel_edit");
 
-  // A new organization role brings its default workspace role with it.
+  // A new organization role brings its default workspace role with it; the
+  // person's own organization role brings back the one they have.
   useEffect(() => {
     if (watchedEditOrgLevel == null) return;
     editForm.setValue(
       "wsLevel_edit",
-      defaultWorkspaceLevel(watchedEditOrgLevel),
+      watchedEditOrgLevel === userData?.org_level
+        ? currentWorkspaceAccess(userData).wsLevel_edit
+        : defaultWorkspaceLevel(watchedEditOrgLevel),
     );
-  }, [watchedEditOrgLevel, editForm]);
+  }, [watchedEditOrgLevel, editForm, userData]);
 
   // Reset edit form when userData changes
   useEffect(() => {
     if (userData && openActionForm?.action === "edit-role") {
       editForm.reset({
         orgLevel: userData?.org_level ?? null,
-        wsLevel: userData?.ws_level ?? null,
-        workspaceIds: [],
-        wsLevel_edit: defaultWorkspaceLevel(userData?.org_level),
+        wsLevel: toWorkspaceLevel(userData?.ws_level),
+        ...currentWorkspaceAccess(userData),
       });
     }
   }, [userData, openActionForm?.action, editForm]);
@@ -352,7 +392,7 @@ const AllActionForm = ({
   useEffect(() => {
     if (userData && openActionForm?.action === "edit-ws-role") {
       wsEditForm.reset({
-        wsLevel: userData?.ws_level ?? null,
+        wsLevel: toWorkspaceLevel(userData?.ws_level),
       });
     }
   }, [userData, openActionForm?.action, wsEditForm]);
@@ -494,10 +534,8 @@ const AllActionForm = ({
     useMutation({
       meta: { errorHandled: true },
       mutationFn: (data) => axios.delete(endpoints.rbac.memberRemove, { data }),
-      onSuccess: () => {
-        enqueueSnackbar("Member removed from organization", {
-          variant: "success",
-        });
+      onSuccess: (response) => {
+        notifyMemberRemoved(response);
         refetchData();
         handleOnClose();
       },
@@ -768,13 +806,23 @@ const AllActionForm = ({
     // the page's URL context alongside it creates a contradictory payload —
     // the backend ends up keeping the URL-context workspace active even if
     // the user excluded it from their selection.
-    if (needsWorkspaces && formData.workspaceIds?.length > 0) {
-      const wsLevel =
-        formData.wsLevel_edit ?? defaultWorkspaceLevel(formData.orgLevel);
-      payload.workspace_access = formData.workspaceIds.map((wsId) => ({
+    if (needsWorkspaces) {
+      const current = currentWorkspaceLevels(userData);
+      // Without a role picked for all, each workspace keeps its own.
+      const access = formData.workspaceIds.map((wsId) => ({
         workspace_id: wsId,
-        level: wsLevel,
+        level:
+          formData.wsLevel_edit ??
+          current.get(wsId) ??
+          defaultWorkspaceLevel(formData.orgLevel),
       }));
+      // Omission keeps the stored access exactly, even if the row is stale.
+      if (
+        access.length !== current.size ||
+        access.some((ws) => current.get(ws.workspace_id) !== ws.level)
+      ) {
+        payload.workspace_access = access;
+      }
     } else if (formData.wsLevel != null && workspaceId) {
       payload.ws_level = formData.wsLevel;
       payload.workspace_id = workspaceId;
@@ -909,12 +957,8 @@ const AllActionForm = ({
     watchedWsLevel > watchedOrgLevel;
 
   useEffect(() => {
-    if (watchedOrgLevel === LEVELS.VIEWER) {
-      inviteForm.setValue("wsLevel", LEVELS.WORKSPACE_VIEWER, {
-        shouldValidate: true,
-      });
-    } else if (watchedOrgLevel === LEVELS.MEMBER) {
-      inviteForm.setValue("wsLevel", LEVELS.WORKSPACE_MEMBER, {
+    if (typeof watchedOrgLevel === "number" && watchedOrgLevel < LEVELS.ADMIN) {
+      inviteForm.setValue("wsLevel", defaultWorkspaceLevel(watchedOrgLevel), {
         shouldValidate: true,
       });
     }
@@ -1083,6 +1127,7 @@ const AllActionForm = ({
                       size="small"
                       options={allWorkspaces}
                       getOptionLabel={(option) => option.name || ""}
+                      getOptionKey={(option) => option.id}
                       value={allWorkspaces.filter((ws) =>
                         (field.value || []).includes(ws.id),
                       )}
@@ -1245,6 +1290,12 @@ const AllActionForm = ({
                       they can still make changes in the selected workspaces.
                     </Typography>
                   )}
+                  {watchedEditWsLevel == null && (
+                    <Typography variant="body2" color="text.secondary">
+                      Their role differs between workspaces and stays as it is.
+                      A role picked here applies to every selected workspace.
+                    </Typography>
+                  )}
                   <Controller
                     name="workspaceIds"
                     control={editForm.control}
@@ -1252,9 +1303,10 @@ const AllActionForm = ({
                       <Autocomplete
                         multiple
                         size="small"
-                        options={allWorkspaces}
+                        options={resendWorkspaceOptions}
                         getOptionLabel={(option) => option.name || ""}
-                        value={allWorkspaces.filter((ws) =>
+                        getOptionKey={(option) => option.id}
+                        value={resendWorkspaceOptions.filter((ws) =>
                           (field.value || []).includes(ws.id),
                         )}
                         onChange={(_, newValue) => {
@@ -1288,8 +1340,9 @@ const AllActionForm = ({
                     )}
                   />
                   <Typography variant="body2" color="text.secondary">
-                    Members and Viewers need explicit workspace access. Select
-                    which workspaces this user should have access to.
+                    Members, Operators and Viewers need explicit workspace
+                    access. They lose access to every workspace not selected
+                    here.
                   </Typography>
                 </>
               )}
@@ -1325,6 +1378,13 @@ const AllActionForm = ({
           showUserData
           showRole
           title="Are you sure you want to remove this member?"
+          formSection={
+            canRemoveFromOrganization && userData?.type !== "invite" ? (
+              <Typography variant="body2" color="text.primary">
+                {MEMBER_GATEWAY_KEYS_WARNING}
+              </Typography>
+            ) : undefined
+          }
           actionButton={
             <Box display="flex" gap={2}>
               <Button variant="outlined" onClick={handleOnClose}>
@@ -1389,6 +1449,7 @@ const AllActionForm = ({
                           size="small"
                           options={resendWorkspaceOptions}
                           getOptionLabel={(option) => option.name || ""}
+                          getOptionKey={(option) => option.id}
                           value={resendWorkspaceOptions.filter((ws) =>
                             (field.value || []).includes(ws.id),
                           )}
@@ -1593,6 +1654,11 @@ const AllActionForm = ({
             showUserData
             showRole
             title="This is the user's only workspace. Removing them will also remove them from the organization entirely."
+            formSection={
+              <Typography variant="body2" color="text.primary">
+                {MEMBER_GATEWAY_KEYS_WARNING}
+              </Typography>
+            }
             actionButton={
               <Box display="flex" gap={2}>
                 <Button

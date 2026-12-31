@@ -118,7 +118,7 @@ func TestHoldAttemptBesideALowerMaximum(t *testing.T) {
 		refused bool
 	}{
 		{"the caller's is lower", 0.004, "dear-clamp", -1, false},
-		{"both lower it, the org's more", 0.0105, "dear-clamp", 499, false},
+		{"both lower it, the org's more", 0.0095, "dear-clamp", 499, false},
 		{"lowered for the caller, refused for the org", 0.05, "dear-refuse", 1000, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -18,12 +18,14 @@ const addRows = (dataset: string) => `/model-hub/develops/${dataset}/add_rows/`;
 // futureagi/model_hub/urls.py; the body is EvalTemplateCreateV2RequestSerializer's, as
 // flows/tasks/task-eval-cleared-mapping.spec.ts sends it.
 const TEMPLATES_CREATE = '/model-hub/eval-templates/create-v2/';
-// frontend/src/sections/tasks/datasetSourceApi.js EVAL_TASK_DATASET_SOURCE_URL.
+// futureagi/tracer/views/custom_eval_config.py create. With source_type "dataset" and no project the
+// server picks the workspace's project, as TaskConfigPanel.jsx has it do for a dataset task.
+const CREATE_CONFIG = '/tracer/custom-eval-config/';
+// futureagi/tracer/urls.py; the body is DatasetSourceTaskRequestSerializer's
+// (tracer/views/eval_task_dataset_source.py). No page creates a dataset task while its rows are not scored
+// (TaskCreatePage.jsx), so the flow creates it through the API.
 const CREATE_TASK = '/tracer/eval-task/dataset-source/';
 
-// Copy, pinned from frontend/src/sections/develop-detail/DataTab/datasetEvalTaskAction.js.
-const RUN_MENU = 'Run eval task';
-const NEW_TASK = 'New eval task for this dataset';
 // frontend/src/sections/tasks/components/DatasetScoringProgress.jsx, its test id and row count.
 const PROGRESS = 'dataset-scoring-progress';
 const ROWS_SCORED = '0 / 2 rows scored';
@@ -71,17 +73,16 @@ test('TASK-E2E-003: an evaluation task created from a dataset opens from the tas
     id: 'TASK-E2E-003',
     area: 'tasks',
     userGoal:
-      'A person creates an evaluation task from a dataset, opens it later from the task list, and sees the dataset it scores and how far it has got, without the project, span and filter settings of a trace task.',
+      'A person opens an evaluation task that was created from a dataset from the task list, and sees the dataset it scores and how far it has got, without the project, span and filter settings of a trace task.',
     steps: [
       'seed an observe project with one trace, a dataset with two rows, and an evaluation that reads the whole record',
-      'sign in through the page, open the dataset from the sidebar, and choose Run eval task, New eval task for this dataset',
-      'name the task, add the evaluation and create it, which returns to the dataset',
-      'open Tasks from the sidebar and open the task by its name',
+      'create the evaluation task for the dataset through the API',
+      'sign in through the page, open Tasks from the sidebar and open the task by its name',
       'see the dataset and its scoring progress, with the settings locked and no trace settings or actions',
       'reload the page and see the same',
     ],
     backendChecks: [
-      "the browser's POST /tracer/eval-task/dataset-source/ names the seeded dataset and answers 200",
+      'POST /tracer/eval-task/dataset-source/ answers 200 with the seeded dataset as the source and 0 of its 2 rows scored',
       'Postgres tracer_eval_task holds one task of that name, whose filters name the seeded dataset as its source',
       'after the task is opened and reloaded its stored filters are unchanged',
     ],
@@ -99,7 +100,7 @@ test('TASK-E2E-003: an evaluation task created from a dataset opens from the tas
   const taskName = `e2e-task3-${suffix}`;
   const evalName = `e2e-task3-eval-${suffix}`;
 
-  const datasetId = await test.step('seed a trace, a dataset with two rows and an evaluation', async () => {
+  const { datasetId, templateId } = await test.step('seed a trace, a dataset with two rows and an evaluation', async () => {
     // A dataset task is stored under a project of the workspace
     // (tracer/views/eval_task_dataset_source.py), and the first trace creates one.
     const req = await request.newContext();
@@ -119,17 +120,15 @@ test('TASK-E2E-003: an evaluation task created from a dataset opens from the tas
       await actor.api.post(addRows(id), { rows: ['a', 'b'].map((one) => ({
         id: randomUUID(), cells: [{ column_name: COLUMN, value: `e2e question ${suffix} ${one}` }],
       })) });
-      await actor.api.post(TEMPLATES_CREATE, {
+      const template = await actor.api.post<{ result: { id: string } }>(TEMPLATES_CREATE, {
         name: evalName, eval_type: 'agent', mode: 'quick', output_type: 'pass_fail', pass_threshold: 0.5,
         model: 'gpt-4o', instructions: `Answer Pass when {{${COLUMN}}} is a question.`,
-        // EvalPickerConfigFull.jsx: an evaluation that reads the whole record needs no sample trace row
-        // before it can be added. Any other kind stays disabled in a dataset task, which has none.
         data_injection: { span_context: true }, check_internet: false, error_localizer_enabled: false,
       });
       await testInfo.attach('seeded.json', { contentType: 'application/json',
         body: JSON.stringify({ organizationId: actor.organizationId, projectName, traceId: trace.traceId,
           datasetId: id, datasetName, taskName }) });
-      return id;
+      return { datasetId: id, templateId: template.result.id };
     } finally {
       await req.dispose();
     }
@@ -140,42 +139,40 @@ test('TASK-E2E-003: an evaluation task created from a dataset opens from the tas
       + 'WHERE p.organization_id = $1 AND t.name = $2 AND t.deleted = false',
     [actor.organizationId, taskName]);
 
-  await test.step('open the dataset from the sidebar and create the task', async () => {
-    await signInThroughPage(page, actor, { timeout: UI_READY });
-    await page.getByRole('navigation').getByRole('link', { name: 'Dataset', exact: true })
-      .click({ timeout: UI_READY });
-    await page.getByText(datasetName, { exact: true }).first().click({ timeout: UI_READY });
-    await page.getByRole('button', { name: RUN_MENU, exact: true }).click({ timeout: UI_READY });
-    await page.getByRole('menuitem', { name: NEW_TASK }).click({ timeout: UI_READY });
-    await page.getByRole('textbox', { name: /^Task name/ }).fill(taskName, { timeout: UI_READY });
+  const taskId = await test.step('create the task for the dataset through the API', async () => {
     // The task list leaves out a task with no evaluation (tracer/views/eval_task.py _has_active_eval).
-    await page.getByRole('button', { name: 'Add evaluation', exact: true }).click({ timeout: UI_READY });
-    await page.getByPlaceholder('Search evaluations...').fill(evalName, { timeout: UI_READY });
-    await page.getByRole('row').filter({ hasText: evalName })
-      .getByRole('button', { name: 'Add', exact: true }).click({ timeout: UI_READY });
-    await page.getByRole('button', { name: 'Add Evaluation', exact: true }).click({ timeout: UI_READY });
-    const created = page.waitForResponse(
-      res => new URL(res.url()).pathname === CREATE_TASK && res.request().method() === 'POST',
-      { timeout: UI_READY },
-    );
-    await page.getByRole('button', { name: 'Create task', exact: true }).click({ timeout: UI_READY });
-    const response = await created;
-    expect(response.status(), await response.text()).toBe(200);
-    expect(response.request().postDataJSON()).toMatchObject({ name: taskName, dataset_id: datasetId });
-    // TaskCreatePage.jsx goes back to the page the task was started from.
-    await expect(page).toHaveURL(new RegExp(`/dashboard/develop/${datasetId}`), { timeout: UI_READY });
+    // `evals` holds the ids of saved evaluation configs, not of evaluators.
+    const mapping = { [COLUMN]: COLUMN };
+    const config = await actor.api.post<{ result: { id: string } }>(CREATE_CONFIG, {
+      source_type: 'dataset', eval_template: templateId, name: evalName, model: 'gpt-4o',
+      mapping, config: { mapping }, error_localizer: false,
+    });
+    const { status, body } = await actor.api.request<{ result: {
+      id: string; name: string; source_type: string;
+      dataset_source: Record<string, unknown>; progress: Record<string, unknown>;
+    } }>('post', CREATE_TASK, { data: {
+      name: taskName, dataset_id: datasetId, evals: [config.result.id], run_immediately: true,
+    } });
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.result).toMatchObject({
+      name: taskName, source_type: 'dataset',
+      dataset_source: { source_type: 'dataset', dataset_id: datasetId, dataset_name: datasetName },
+      progress: { total_rows: 2, scored_rows: 0 },
+    });
+    return body.result.id;
   });
 
   const before = await test.step('the task is stored with the dataset as its source', async () => {
     const rows = await storedTasks();
-    expect(rows).toHaveLength(1);
+    expect(rows.map((row) => row.id)).toEqual([taskId]);
     expect(rows[0].filters).toMatchObject({
       source_type: 'dataset', dataset_id: datasetId, dataset_name: datasetName,
     });
     return rows;
   });
 
-  await test.step('open the task from the task list', async () => {
+  await test.step('sign in and open the task from the task list', async () => {
+    await signInThroughPage(page, actor, { timeout: UI_READY });
     await page.getByRole('navigation').getByRole('link', { name: 'Tasks', exact: true })
       .click({ timeout: UI_READY });
     await page.getByRole('row').filter({ hasText: taskName }).getByText(taskName, { exact: true })

@@ -1,19 +1,22 @@
 """Which experiment run sources this server can create and run, for the
 authenticated workspace (GET /api/capabilities/ `experiment_run_sources`).
 
-This describes installed create/execute paths, not destination reachability,
-worker health, or permission to use a particular dataset, prompt or graph.
-Those checks remain with creation and execution. Nothing here dispatches work.
+This describes installed create/execute paths and server-side availability
+gates enforced at experiment creation and worker admission, not destination
+reachability, worker health, or permission to use a particular dataset, prompt
+or graph. Nothing here dispatches work.
 
-`agent` means an Agent Playground GraphVersion, not an unmapped Console target.
-Those graphs are admitted under either Console-agent setting (see
-experiment_target_admission), so do not invent a setting gate here that the
-real creation/execution path does not enforce.
+`agent` follows the `DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED` server switch
+enforced by `experiment_target_admission`. `voice` requires a worker schedule
+that places calls (`voice_experiment_source.calls_are_placed()`), matching
+experiment creation.
 """
 
 from typing import cast
 
 from rest_framework import serializers
+
+AGENTS_TURNED_OFF = "Agent experiments are turned off on this server."
 
 _SOURCE_LABELS = {
     "prompt": "Prompt",
@@ -198,6 +201,8 @@ def get_experiment_run_sources(request):
         }
 
     from model_hub.serializers.experiments import PromptConfigEntrySerializer
+    from model_hub.services import voice_experiment_source
+    from tfc.utils.default_on import on_unless_turned_off
 
     target_type = cast(
         serializers.ChoiceField,
@@ -218,6 +223,9 @@ def get_experiment_run_sources(request):
     ):
         executable.remove("voice")
 
+    agents_on = on_unless_turned_off("DSX_CONSOLE_AGENT_EXPERIMENTS_ENABLED")
+    voice_calls_placed = voice_experiment_source.calls_are_placed()
+
     sources = {}
     for kind, label in _SOURCE_LABELS.items():
         if kind == "traces":
@@ -234,6 +242,10 @@ def get_experiment_run_sources(request):
                 f"{label} experiments are unavailable on this server. "
                 "Contact your administrator."
             )
+        elif kind == "agent" and not agents_on:
+            reason = AGENTS_TURNED_OFF
+        elif kind == "voice" and not voice_calls_placed:
+            reason = voice_experiment_source.CALLS_NOT_PLACED
         else:
             reason = None
         sources[kind] = {"available": reason is None, "reason": reason}

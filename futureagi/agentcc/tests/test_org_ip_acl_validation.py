@@ -1,4 +1,4 @@
-"""Saving an IP allow or deny list refuses entries the gateway cannot use."""
+"""Saving an IP allow or deny list refuses new entries the gateway cannot use."""
 
 from unittest.mock import patch
 
@@ -138,11 +138,44 @@ def test_turning_a_bad_list_back_on_is_refused(auth_client, user):
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_rolling_back_to_a_bad_list_is_refused(auth_client, user):
+def test_rolling_back_to_a_version_with_such_a_list_works(auth_client, user):
     old = _store(user, version=1, is_active=False, enabled=True, allow=[BAD])
     _store(user, version=2)
     response = auth_client.post(f"{ORG_CONFIGS}{old.id}/activate/")
-    assert response.status_code == 400, response.json()
-    assert f"'{BAD}'" in str(response.json())
-    assert "Activate another version" in str(response.json())
+    assert response.status_code == 200, response.json()
+    assert _active(user).version == 1
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("url", [UPDATE_CONFIG, ORG_CONFIGS])
+@pytest.mark.parametrize("key", ["allow", "deny"])
+@pytest.mark.parametrize("added", [[], ["198.51.100.1"]], ids=["same", "one more"])
+def test_an_entry_in_force_can_be_saved_again(auth_client, user, url, key, added):
+    _store(user, enabled=True, **{key: [BAD]})
+    ip_acl = {"enabled": True, key: [BAD, *added]}
+    response = auth_client.post(url, {"ip_acl": ip_acl}, format="json")
+    assert response.status_code < 300, response.json()
     assert _active(user).version == 2
+    assert _active(user).ip_acl[key] == [BAD, *added]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("url", [UPDATE_CONFIG, ORG_CONFIGS])
+@pytest.mark.parametrize(
+    ("ip_acl", "named"),
+    [
+        ({"enabled": True, "allow": [BAD, "office"]}, "office"),
+        ({"enabled": True, "allow": [BAD], "deny": [BAD]}, "The IP deny list"),
+    ],
+    ids=["another entry", "the other list"],
+)
+def test_a_new_bad_entry_beside_one_in_force_is_refused(
+    auth_client, user, url, ip_acl, named
+):
+    _store(user, enabled=True, allow=[BAD])
+    response = auth_client.post(url, {"ip_acl": ip_acl}, format="json")
+    assert response.status_code == 400, response.json()
+    assert named in str(response.json())
+    assert _active(user).version == 1

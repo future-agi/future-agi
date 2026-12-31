@@ -66,6 +66,10 @@ def test_resolve_org_gateway_log_retention_days_picks_stricter_window(
 ):
     with (
         patch(
+            "ee.usage.services.retention_policy.plan_windows_enforced",
+            return_value=True,
+        ),
+        patch(
             "ee.usage.services.retention_policy.get_effective_retention_days",
             return_value=policy_days,
         ),
@@ -81,6 +85,10 @@ def test_resolve_org_gateway_log_retention_days_picks_stricter_window(
 
 def test_a_failed_policy_lookup_is_an_error_and_never_the_stored_days():
     with (
+        patch(
+            "ee.usage.services.retention_policy.plan_windows_enforced",
+            return_value=True,
+        ),
         patch(
             "ee.usage.services.retention_policy.get_effective_retention_days",
             side_effect=RuntimeError("no database"),
@@ -109,6 +117,10 @@ def test_purge_expired_request_logs_enforces_org_policy_even_without_org_config(
         return 7 if org_id == "org-a" else 3
 
     with (
+        patch(
+            "ee.usage.services.retention_policy.plan_windows_enforced",
+            return_value=True,
+        ),
         patch(
             "agentcc.models.AgentccOrgConfig.no_workspace_objects.filter",
             return_value=cfg_qs,
@@ -233,3 +245,51 @@ def test_purge_expired_request_logs_db_active_shorter_ttl_deletes_log_over_inact
     assert result[str(org.id)] == {"request_logs": 1}
     assert not AgentccRequestLog.no_workspace_objects.filter(id=expired_log.id).exists()
     assert AgentccRequestLog.no_workspace_objects.filter(id=fresh_log.id).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("batch_size", [1, 2, 100])
+def test_expired_request_logs_are_purged_in_batches_once(batch_size):
+    """Every batch makes progress, also over equal start times and rows without
+    one, and a second run finds nothing."""
+    from accounts.models import Organization
+    from agentcc.models import (
+        AgentccOrgConfig,
+        AgentccRequestLog,
+        AgentccSavedLogRetention,
+    )
+
+    now = datetime(2026, 12, 17, 12, 0, 0, tzinfo=UTC)
+    org = Organization.objects.create(name="Retention Batches Org")
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=org,
+        version=1,
+        is_active=True,
+        privacy={"retention": {"request_log_days": 7}},
+    )
+    AgentccSavedLogRetention.objects.create(organization=org, request_log_days=7)
+    same_time = now - timedelta(days=20)
+    started = [same_time, same_time, same_time, now - timedelta(days=9), None, None]
+    expired = [
+        AgentccRequestLog.no_workspace_objects.create(
+            organization=org, request_id=f"req-expired-{index}", started_at=started_at
+        )
+        for index, started_at in enumerate(started)
+    ]
+    AgentccRequestLog.no_workspace_objects.filter(
+        organization=org, started_at__isnull=True
+    ).update(created_at=now - timedelta(days=30))
+    kept = AgentccRequestLog.no_workspace_objects.create(
+        organization=org, request_id="req-kept", started_at=now - timedelta(days=6)
+    )
+
+    first = gw_retention.purge_expired_request_logs(now=now, batch_size=batch_size)
+    second = gw_retention.purge_expired_request_logs(now=now, batch_size=batch_size)
+
+    assert first == {str(org.id): {"request_logs": len(expired)}}
+    assert second == {str(org.id): {"request_logs": 0}}
+    assert list(
+        AgentccRequestLog._base_manager.filter(organization=org).values_list(
+            "id", flat=True
+        )
+    ) == [kept.id]

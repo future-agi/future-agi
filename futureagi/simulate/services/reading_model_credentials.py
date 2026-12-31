@@ -47,6 +47,11 @@ GATEWAY_KEY_NAMES = ("ALK_CLAUDE_GATEWAY_API_KEY", "AGENTCC_API_KEY")
 EXPIRY_GRACE_SECONDS = 15 * 60
 MAX_LIFETIME_SECONDS = 2 * 60 * 60
 _MICRO = Decimal(1_000_000)
+# A stop for a runaway sandbox, not a price for a run: a large repository or suite
+# finishes well below it.
+_DEFAULT_SPEND_CAP_USD = "1000.00"
+# A run that passes this is logged once, and goes on.
+_HIGH_SPEND_MICRO = 5_000_000
 _IN_FLIGHT = 8
 _CACHE_SLACK_SECONDS = 60
 _RUN_TOKEN_CACHE_PREFIX = "simulate:reading_model_run_token:"
@@ -80,7 +85,9 @@ def _configured_micro(name: str, default: str) -> int:
 
 
 def spend_cap_micro() -> int:
-    return _configured_micro("AGENT_READING_SANDBOX_SPEND_CAP_USD", "5.00")
+    return _configured_micro(
+        "AGENT_READING_SANDBOX_SPEND_CAP_USD", _DEFAULT_SPEND_CAP_USD
+    )
 
 
 def call_hold_micro() -> int:
@@ -134,6 +141,10 @@ def _spent_key(digest: str) -> str:
 
 def _in_flight_key(digest: str) -> str:
     return f"agent-reading-model:{digest}:in-flight"
+
+
+def _high_spend_logged_key(digest: str) -> str:
+    return f"agent-reading-model:{digest}:high-spend-logged"
 
 
 def _direct_route_key(digest: str) -> str:
@@ -390,7 +401,28 @@ def reserve(grant: Grant) -> Reservation:
             "this run has used its model spend",
             status_code=402,
         )
+    if spent > _HIGH_SPEND_MICRO:
+        _log_high_spend(grant)
     return Reservation(grant=grant, hold_micro=hold)
+
+
+def _log_high_spend(grant: Grant) -> None:
+    """Log once per run that its model spend is high. Never raises."""
+    try:
+        first = cache.add(
+            _high_spend_logged_key(grant.digest),
+            True,
+            MAX_LIFETIME_SECONDS + _CACHE_SLACK_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - a notice never stops a call
+        return
+    if first:
+        logger.warning(
+            "reading_model_spend_high",
+            label=grant.label,
+            organization_id=grant.organization_id,
+            cap_micro=grant.cap_micro,
+        )
 
 
 def charge_for(status_code: int, cost_micro: int | None, hold_micro: int) -> int:

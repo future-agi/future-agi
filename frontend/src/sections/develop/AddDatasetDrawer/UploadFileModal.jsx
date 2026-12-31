@@ -99,6 +99,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
       flatten,
       parseJson,
       rejectMalformedCsv: !isPrototypeMode(),
+      renameRepeated: !isPrototypeMode(),
     });
     setParsed(p);
     setRoles((cur) =>
@@ -221,7 +222,9 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
     if (!currentName && file?.name) {
       const nameWithoutExtension = file.name.replace(/\.[^/.]+$/, "");
       const cleanedName = nameWithoutExtension
-        .replace(/[^a-zA-Z0-9\s-_]/g, "")
+        // A Mac names "ü" as "u" and a separate mark.
+        .normalize("NFC")
+        .replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "")
         .replace(/\s+/g, " ")
         .trim();
       if (cleanedName) {
@@ -654,6 +657,11 @@ const UploadFileModal = ({ open, onClose, refreshGrid, onDone }) => {
               >
                 {parsed.problem}
               </Typography>
+            )}
+            {parsed && !problem && !parsed.problem && parsed.warning && (
+              <Alert severity="warning" data-testid="upload-warning">
+                {parsed.warning}
+              </Alert>
             )}
             {parsed && !problem && (
               <ImportPreviewPane

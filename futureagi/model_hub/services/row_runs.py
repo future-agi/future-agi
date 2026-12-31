@@ -341,6 +341,7 @@ def row_runs(request, dataset_id, row_id, query):
             example_id__in=[i.example_id for i in items.values()],
         ).order_by("run_id", "trial_number"),
         ("output", "error", "score_refs", "metadata"),
+        reasons=True,
     ):
         tries.setdefault(str(item.run_id), []).append(item)
     pin = get_baseline(dataset)

@@ -881,9 +881,9 @@ def delete_traces(
             project, trace_ids, actor=actor, source=source, api_key=api_key
         )
     except DeleteUnavailable:
-        # Refused before anything was attempted (the transaction rolled back):
-        # record the requested ids, outside it, so the request leaves a trail.
-        # The ids are the caller's (validated, not necessarily existing).
+        # Refused before anything was changed: record the requested ids, so the
+        # request leaves a trail. The ids are the caller's (validated, not
+        # necessarily existing).
         try:
             audit_deletion(
                 project,
@@ -922,12 +922,12 @@ def _ch_only_counts(project, trace_ids: list[str]) -> dict[str, int]:
         raise DeleteUnavailable from exc
 
 
-def _over_cap(found, missing, ch_counts: dict[str, int], cap: int) -> bool:
-    """Whether the live spans of the traces ``found`` in Postgres and of those
-    ``missing`` there, as ClickHouse counted them, are more than ``cap``.
-    Postgres counts one span over it at most, however many there are."""
+def _over_cap(project, found, missing, ch_counts: dict[str, int], cap: int) -> bool:
+    """Whether the project's live spans of the traces ``found`` in Postgres and
+    of those ``missing`` there, as ClickHouse counted them, are more than
+    ``cap``. Postgres counts one span over it at most, however many there are."""
     spans = ObservationSpan.no_workspace_objects.using("default").filter(
-        trace_id__in=found, deleted=False
+        project_id=project.id, trace_id__in=found, deleted=False
     )
     in_postgres = spans.order_by().values("pk")[: cap + 1].count()
     return in_postgres + sum(ch_counts.get(t, 0) for t in missing) > cap
@@ -966,7 +966,7 @@ def _delete_traces(
         # So are the Postgres spans counted: a request over the cap is refused
         # here, and nobody waits for the project meanwhile. What arrives after
         # this is counted under the lock.
-        if _over_cap(found, missing, ch_counts, cap):
+        if _over_cap(project, found, missing, ch_counts, cap):
             raise DeleteTooLarge
         with cooperative_pg_response_writer(), transaction.atomic():
             # The project before its traces, as every other removal takes them,
@@ -980,7 +980,7 @@ def _delete_traces(
             found = {str(trace.id) for trace in traces}
             missing = [t for t in trace_ids if t not in found]
             if asked.issuperset(missing):
-                if _over_cap(found, missing, ch_counts, cap):
+                if _over_cap(project, found, missing, ch_counts, cap):
                     raise DeleteTooLarge
                 tree = _soft_delete_trace_tree(traces, session_aliases=session_aliases)
                 deleted = [str(t) for t in tree]

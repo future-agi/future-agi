@@ -138,7 +138,16 @@ describe("rescoreCopyModel", () => {
         evalNames: ["Tone"],
       }),
     ).toBe(
-      "Outputs stay as they are. Tone scores the outputs of #2A again in a new run (#2A·2); #2A keeps its scores. When no score moves, no run is made.",
+      "Outputs stay as they are. Tone scores the outputs of #2A again in a new run (#2A·2); #2A keeps its scores.",
+    );
+    // Runs as the server names them: their next number is not known yet.
+    expect(
+      rescoreConfirmBody({
+        runs: [{ label: "#14" }, { label: "#13" }],
+        evalNames: ["Tone"],
+      }),
+    ).toBe(
+      "Outputs stay as they are. Tone scores the outputs of #14 and #13 again in new runs; #14 and #13 keep their scores.",
     );
   });
 
@@ -461,7 +470,7 @@ describe("rescoreConfirmBody with the plan's labels", () => {
         evalNames: ["Correctness"],
       }),
     ).toBe(
-      "Outputs stay as they are. Correctness scores the outputs of #2A and #2B again in a new run (#2A·3); #2A and #2B keep their scores. When no score moves, no run is made.",
+      "Outputs stay as they are. Correctness scores the outputs of #2A and #2B again in a new run (#2A·3); #2A and #2B keep their scores.",
     );
   });
 });

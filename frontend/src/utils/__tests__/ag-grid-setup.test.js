@@ -111,6 +111,7 @@ describe("AG Grid licence mode", () => {
         "MasterDetail",
         "Menu",
         "RichSelect",
+        "RowGrouping",
         "ServerSideRowModel",
         "ServerSideRowModelApi",
         "StatusBar",

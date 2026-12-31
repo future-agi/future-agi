@@ -70,11 +70,12 @@ func TestRuntimeR5ProjectionCopyReceiptLifecycle(t *testing.T) {
 			}
 			rc.Inspection.SetPolicyRevision(inspectionStage(stage), "synthetic-policy")
 			rc.Inspection.Decide(inspectionStage(stage), owned)
-			// Legacy remediators may replace or mutate every nested byte. The
-			// selected snapshot and the receipt's retained payload must stay owned.
+			// Legacy remediators may replace or mutate every nested byte, but for the text
+			// of an answer, which they replace. The selected snapshot and the receipt's
+			// retained payload must stay owned.
 			rc.GuardrailRequest.Messages[0].Content[1] = 'X'
 			rc.GuardrailRequest.Extra["metadata"][0] = 'X'
-			rc.GuardrailResponse.Choices[0].Message.Content[1] = 'X'
+			rc.GuardrailResponse.Choices[0].Message.Content = json.RawMessage(`"other"`)
 			rc.GuardrailResponse.Usage.TotalTokens = 99
 			after, _ := json.Marshal(owned)
 			if string(after) != string(before) || (rc.Inspection.ReleaseError() == nil) != complete {

@@ -478,6 +478,7 @@ def test_metrics_of_a_session(reader):
     assert metrics["traces"] == 2 and metrics["turns"] == 2
     assert metrics["duration_ms"] == pytest.approx((10 * 60 + 30) * 1000)
     assert metrics["started_at"] == T0.isoformat()
+    assert metrics["last_started_at"] == (T0 + timedelta(minutes=10)).isoformat()
     assert (
         metrics["last_seen_at"] == (T0 + timedelta(minutes=10, seconds=30)).isoformat()
     )
@@ -486,10 +487,10 @@ def test_metrics_of_a_session(reader):
 def test_a_units_times_carry_their_zone(reader):
     """The spans' reader gives UTC times without a zone."""
     start = T0.replace(tzinfo=None)
-    reader([span("t1", "s1", start_time=start, end_time=start)])
+    reader([span("t1", "s1", start_time=start, end_time=start + timedelta(minutes=2))])
     metrics = unit_data.metrics_for_units("p1", "sessions", ["s1"], WINDOW)["s1"]
-    assert metrics["started_at"] == T0.isoformat()
-    assert metrics["last_seen_at"] == T0.isoformat()
+    assert metrics["started_at"] == metrics["last_started_at"] == T0.isoformat()
+    assert metrics["last_seen_at"] == (T0 + timedelta(minutes=2)).isoformat()
 
 
 def test_what_a_unit_cost_is_of_all_its_spans(reader):

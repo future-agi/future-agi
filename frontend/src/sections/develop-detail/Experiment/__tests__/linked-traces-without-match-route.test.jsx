@@ -37,10 +37,11 @@ vi.mock("src/api/develop/develop-detail", async (importOriginal) => ({
   }),
 }));
 
-const NEEDS_VERSION = "Choose the dataset version to match traces to rows.";
+const NEEDS_VERSION =
+  "Save a version of this dataset on its Data tab first: traces are matched to a version's rows.";
 const PROJECTS = [{ id: "p1", name: "Support bot" }];
 const SUBMIT_REFUSAL =
-  "Linked traces runs aren't supported here. Remove that run, or use a prompt or an agent.";
+  "Score these traces from their card first, or remove that run.";
 const tracesCard = () => ({
   ...newRunCard(PROMPT_CONFIG_TYPE.TRACES),
   traces: { ...DEFAULT_TRACES, project_id: "p1" },

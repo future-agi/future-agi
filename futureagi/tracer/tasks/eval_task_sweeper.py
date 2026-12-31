@@ -21,6 +21,8 @@ Per tick, bounded and idempotent:
   (oldest activity first) and idle continuous tasks whose cursor is missing or
   has not moved for ``STALE_CONTINUOUS_CURSOR`` (a rotating liveness check),
   each task at most once per tick (``tracer.selectors.eval_tasks.stranded``);
+  an idle task whose cursor is missing is left to its owner once its coverage
+  was accepted more than ``MAX_CURSORLESS_RECOVERY_AGE`` ago;
 * ask Temporal whether a workflow is progressing, and leave that task alone if
   one is — a healthy task costs one describe and nothing else;
 * for the rest, reclaim entries stuck ``running`` past

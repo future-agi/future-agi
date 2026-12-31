@@ -6,16 +6,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import axios from "src/utils/axios";
 import { useBudgetCapEditor } from "./useBudgetCapEditor";
 
-vi.mock("src/utils/axios", () => ({
+// The app's own endpoint table: an address missing there must fail here.
+vi.mock("src/utils/axios", async () => ({
+  ...(await vi.importActual("src/utils/axios")),
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn() },
-  endpoints: {
-    gateway: {
-      config: (id) => `/agentcc/gateways/${id}/config/`,
-      updateConfig: (id) => `/agentcc/gateways/${id}/update-config/`,
-      workspaceAgentKeyPolicy: (workspaceId) =>
-        `/agentcc/mcp/service/workspaces/${encodeURIComponent(workspaceId)}/agent-key-policy/`,
-    },
-  },
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 
@@ -68,13 +62,24 @@ describe("budget editor requests", () => {
   });
   it("puts the scoped-key policy at its existing workspace endpoint with explicit org", async () => {
     const id = "11111111-1111-4111-8111-111111111111";
+    // What WorkspaceAgentKeyPolicyView answers to GET and PUT (_describe).
     const policy = {
       workspace: id,
       budget_usd: "50.00",
       budget_period: "monthly",
+      default: true,
+      scopes: "mcp,models",
+      lifetime_days: 90,
+      org_cap: 20,
+      live_agent_keys: 0,
     };
-    axios.get.mockResolvedValue({ data: { result: policy } });
-    axios.put.mockResolvedValue({ data: { result: policy } });
+    axios.get.mockResolvedValue({ data: { status: true, result: policy } });
+    axios.put.mockResolvedValue({
+      data: {
+        status: true,
+        result: { ...policy, budget_usd: "60.00", default: false },
+      },
+    });
     const { result } = renderHook(
       () =>
         useBudgetCapEditor({
@@ -83,6 +88,11 @@ describe("budget editor requests", () => {
           gatewayId: null,
         }),
       { wrapper: wrapper() },
+    );
+    await waitFor(() => expect(result.current.query.data).toEqual(policy));
+    expect(axios.get).toHaveBeenLastCalledWith(
+      `/agentcc/mcp/service/workspaces/${id}/agent-key-policy/`,
+      expect.objectContaining({ headers: { "X-Organization-Id": "org-a" } }),
     );
     const body = { budget_usd: "60.00", budget_period: "monthly" };
     act(() => result.current.mutation.mutate(body));

@@ -8,10 +8,6 @@ from datetime import timedelta
 import pytest
 
 from tracer.services.clickhouse import exact_graph_reads as graphs
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 from tracer.tests.test_exact_graph_relational_filters import (
     _eval_filter,
     _patch_eval_resolution,
@@ -36,9 +32,7 @@ def deny_network(monkeypatch):
 
     monkeypatch.setattr(socket, "socket", denied)
     monkeypatch.setattr(socket, "create_connection", denied)
-    # SQL compiles as with the trajectory store off, without a schema probe.
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        yield
+    yield
 
 
 def _query(filters):

@@ -1,5 +1,6 @@
 """Row adjacency must stay within the dataset table's active search."""
 
+import json
 from unittest.mock import Mock
 from uuid import UUID
 
@@ -8,7 +9,10 @@ from rest_framework import status
 
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
+from model_hub.models.evals_metric import EvalTemplate, UserEvalMetric
 from model_hub.serializers.contracts import DatasetRowDataRequestSerializer
+from model_hub.utils.eval_list import build_user_eval_list_items
+from model_hub.utils.eval_result_columns import infer_eval_result_column_data_type
 from model_hub.views import develop_dataset as views
 
 
@@ -172,3 +176,123 @@ def test_row_navigation_no_search_matches_does_not_fall_back_to_all_rows(
 
     assert response.status_code == status.HTTP_404_NOT_FOUND
     search_query.assert_called_once_with("missing", dataset.id)
+
+
+@pytest.mark.parametrize(
+    ("stored", "sent"),
+    [
+        # Older cells hold the text of a Python dict.
+        (
+            "{'name': 'Asha', 'active': True, 'age': None}",
+            '{"name": "Asha", "active": true, "age": null}',
+        ),
+        # JSON, and text that is neither, go out as they are stored.
+        ('{"name": "Asha", "active": true}', '{"name": "Asha", "active": true}'),
+        ("{'name': 'Asha'", "{'name': 'Asha'"),
+        ("{'name': {'Asha', 'Ravi'}}", "{'name': {'Asha', 'Ravi'}}"),
+        ("Asha", "Asha"),
+        (None, None),
+    ],
+)
+def test_row_read_sends_a_persona_as_json(
+    auth_client, organization, workspace, stored, sent
+):
+    dataset = Dataset.objects.create(
+        name="Personas", organization=organization, workspace=workspace
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    columns = [
+        Column.objects.create(
+            name=data_type,
+            dataset=dataset,
+            data_type=data_type,
+            source=SourceChoices.OTHERS.value,
+        )
+        for data_type in (DataTypeChoices.PERSONA.value, DataTypeChoices.TEXT.value)
+    ]
+    for column in columns:
+        Cell.objects.create(dataset=dataset, row=row, column=column, value=stored)
+
+    response = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/get-row-data/",
+        {"row_id": str(row.id)},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    current = response.json()["result"]["current"]
+    persona, text = (current[str(column.id)]["cell_value"] for column in columns)
+    assert persona == sent
+    # Only a persona is rewritten.
+    assert text == stored
+
+
+@pytest.mark.parametrize(
+    ("output", "data_type", "value", "sent"),
+    [
+        ("choices", "array", ["Polite"], "['Polite']"),
+        (
+            "choices",
+            "array",
+            {"score": 0.5, "choice": "Neutral"},
+            "{'score': 0.5, 'choice': 'Neutral'}",
+        ),
+        ("score", "float", 0.41, "0.41"),
+        ("Pass/Fail", "boolean", "Passed", "Passed"),
+    ],
+)
+def test_eval_shapes_the_row_panel_reads(
+    auth_client, organization, workspace, user, output, data_type, value, sent
+):
+    """The shapes rowModel.evalShapes.test.jsx uses: keep the two in step."""
+    dataset = Dataset.objects.create(
+        name="Evals", organization=organization, workspace=workspace
+    )
+    row = Row.objects.create(dataset=dataset, order=0)
+    # Like create_custom_evals: no output_type_normalized.
+    template = EvalTemplate.no_workspace_objects.create(
+        name="tone",
+        organization=organization,
+        workspace=workspace,
+        config={"output": output},
+    )
+    metric = UserEvalMetric.objects.create(
+        name="tone",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        dataset=dataset,
+        template=template,
+        config={"mapping": {}},
+    )
+    column = Column.objects.create(
+        name="tone",
+        dataset=dataset,
+        data_type=infer_eval_result_column_data_type(template),
+        source=SourceChoices.EVALUATION.value,
+        source_id=str(metric.id),
+    )
+    Cell.objects.create(
+        dataset=dataset,
+        row=row,
+        column=column,
+        value=value,
+        value_infos=json.dumps({"reason": "Because.", "output": output}),
+    )
+
+    response = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/get-row-data/",
+        {"row_id": str(row.id)},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    cell = response.json()["result"]["current"][str(column.id)]
+    assert column.data_type == data_type
+    assert cell["cell_value"] == sent
+    assert cell["value_infos"] == {"reason": "Because.", "output": output}
+    [item] = build_user_eval_list_items([metric])
+    # The list says pass_fail for any template without a stored type, and
+    # says nothing of a direction or a pass mark.
+    assert item["output_type"] == "pass_fail"
+    assert not {"higher_is_better", "pass_threshold"} & set(item)
