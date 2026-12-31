@@ -54,7 +54,7 @@ def _settings(settings, monkeypatch):
 def purges():
     calls = []
 
-    def purge(org_id, server_id, user_id=None):
+    def purge(org_id, server_id, user_id=None, *, disconnected=False):
         calls.append((org_id, server_id, user_id))
         return True
 
