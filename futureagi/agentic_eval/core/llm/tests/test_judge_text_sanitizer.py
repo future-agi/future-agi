@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -368,6 +369,32 @@ def test_a_file_that_is_only_a_reference_stays_withheld(ref):
     assert ref not in json.dumps(sent)
     assert sent["file"]["file_id"] == WITHHELD_REFERENCE_PLACEHOLDER
     assert block["file"]["file_id"] == ref
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "data:text/plain,{}",
+        "data:application/pdf,{}",
+        "data:application/pdf;base64,JVBERi0= {}",
+        "data:application/pdf;base64;{},JVBERi0=",
+        "{} data:application/pdf;base64,JVBERi0=",
+    ],
+)
+@pytest.mark.parametrize("ref", [OWN_S3_URL, OWN_GCS_URL, "s3://futureagi/a.pdf"])
+def test_an_address_inside_of_the_file_data_stays_withheld(form, ref):
+    block = {"type": "file", "file": {"file_data": form.format(ref)}}
+    sent = sanitize_judge_messages([{"role": "user", "content": [block]}])
+    assert ref not in json.dumps(sent)
+
+
+def test_a_large_pdf_is_let_through_quickly():
+    data = "data:application/pdf;name=a.pdf;base64," + "QUJD" * 5_000_000
+    block = {"type": "file", "file": {"filename": "a.pdf", "file_data": data}}
+    start = time.perf_counter()
+    (message,) = sanitize_judge_messages([{"role": "user", "content": [block]}])
+    assert time.perf_counter() - start < 5
+    assert message["content"] == [block]
 
 
 def test_a_pdf_link_of_somebody_else_stays():

@@ -38,6 +38,13 @@ _DATA_URI_RE = re.compile(
     r"""(?i)\bdata:[a-z0-9.+-]+/[a-z0-9.+-]+(?:;[^,\s<>"'`)\]}]+)*,[^\s<>"'`)\]}]+"""
 )
 
+# The content of a file, encoded from its first to its last character. No address can
+# be read in it: base64 has no dot and no colon.
+_ENCODED_FILE_RE = re.compile(
+    r"\s*data:[\w.+-]+/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,[A-Za-z0-9+/=_\s-]+",
+    re.IGNORECASE,
+)
+
 _TRAILING_PUNCTUATION = ".,;:!?"
 
 
@@ -226,14 +233,14 @@ def withhold_judge_text_references(
 def _sanitize_file(
     file: dict[str, Any], predicate: Callable[[str], bool]
 ) -> dict[str, Any]:
-    """A PDF reaches the judge as a data URI in ``file_data``. That is the document
-    itself, not a reference, so it stays. A ``file_id`` or a name can point into our
-    own storage and is treated like any other text."""
+    """A PDF reaches the judge as an encoded data URI in ``file_data``. That is the
+    document itself, not a reference, so it stays. A ``file_id``, a name or a data URI
+    in plain text can point into our own storage and is treated like any other text."""
     return {
         key: val
         if key == "file_data"
         and isinstance(val, str)
-        and val.lstrip()[:5].lower() == "data:"
+        and _ENCODED_FILE_RE.fullmatch(val)
         else _sanitize_content_value(val, predicate)
         for key, val in file.items()
     }
