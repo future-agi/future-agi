@@ -238,7 +238,7 @@ def test_internal_tool_price_rates_endpoint_auth_and_overrides():
     assert ok.status_code == 200
     body = ok.json()
     assert body["schema"] == "tool-price-card-v1"
-    assert body["count"] == 35
+    assert body["count"] == len(VERIFIED_MANAGED_TOOL_CARDS) + 1
     override_cards = [
         c
         for c in body["cards"]
