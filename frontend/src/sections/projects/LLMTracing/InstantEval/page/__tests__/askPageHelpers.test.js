@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { paramsSerializer } from "src/utils/utils";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
 import { OBSERVE_LINK_FILTER_PARAM } from "src/sections/projects/LLMTracing/common";
@@ -486,7 +487,26 @@ describe("how much of a view to read", () => {
 });
 
 describe("links keep the tab bar on the view the rows came from", () => {
+  afterEach(() => {
+    setInsightsHubOverride(null);
+  });
+
   it("opens the Ask page with the hand-off and the source tab", () => {
+    const hubLink = askLink("p1", {
+      unit: "sessions",
+      label: "Past 7D",
+      filters: [{ column_id: "status" }],
+    });
+    const hubUrl = new URL(hubLink, "http://app.test");
+    expect(hubUrl.pathname).toBe("/dashboard/insights/p1/ask");
+    expect(hubUrl.searchParams.get("new")).toBe("1");
+    expect(hubUrl.searchParams.get("unit")).toBe("sessions");
+    expect(readHandoff(hubUrl.searchParams.get("seed"))).toMatchObject({
+      unit: "sessions",
+      label: "Past 7D",
+    });
+
+    setInsightsHubOverride(false);
     const link = askLink("p1", {
       unit: "sessions",
       label: "Past 7D",

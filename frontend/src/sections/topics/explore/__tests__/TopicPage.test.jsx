@@ -135,6 +135,7 @@ import { Events, trackEvent } from "src/utils/Mixpanel";
 import InsightsHubPage from "src/sections/insights-hub/InsightsHubPage";
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setTopicsExploreOverride } from "../../topicsExploreFlag";
+import { setTopicsLiveOverride } from "../../topicsLiveFlag";
 import { setWhyExplainerOverride } from "../../why/whyExplainerFlag";
 import { setTopicsCloseLoopOverride } from "../closeLoopFlag";
 import TopicPage from "../TopicPage";
@@ -201,6 +202,9 @@ const crumbs = () =>
   );
 
 beforeEach(() => {
+  setTopicsLiveOverride(false);
+  setTopicsExploreOverride(false);
+  setWhyExplainerOverride(false);
   state.query = {
     source: { config, run },
     run,
@@ -224,6 +228,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  setTopicsLiveOverride(null);
+  setTopicsExploreOverride(null);
+  setWhyExplainerOverride(null);
   setTopicsCloseLoopOverride(null);
   setTopicsTabOverride(null);
   delete Element.prototype.scrollIntoView;
@@ -627,6 +635,7 @@ describe("TopicPage", () => {
 
     it("shows no fix plan card or button with the flag off", () => {
       setTopicsTabOverride(true);
+      setTopicsCloseLoopOverride(false);
       renderAt();
       expect(screen.queryByRole("button", { name: "Fix plan" })).toBeNull();
       expect(screen.queryByText("fix plan steps")).toBeNull();

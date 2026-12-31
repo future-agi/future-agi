@@ -3387,21 +3387,21 @@ at container start (or when its image is built).
 
     [[part.section.row]]
     keys = ["TOPICS_LIVE", "VITE_TOPICS_LIVE"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "Enable continuous Topics on the backend and Temporal workers with TOPICS_LIVE, and on the frontend with VITE_TOPICS_LIVE. In Cloud, the organization-level PostHog flag is named `topicsLive`. Requires the Insights entitlement, Topics tab, and explore views. Each project must opt in separately. Turning off the flags does not delete stored topics."
+    text = "Continuous Topics on the backend and Temporal workers (`TOPICS_LIVE`) and on the frontend (`VITE_TOPICS_LIVE`). On by default everywhere, independent of PostHog; set to `off` (or `false`, `0`) to disable. Requires the Insights entitlement, Topics tab, and explore views. Each project still opts in separately. Turning off the flags does not delete stored topics."
 
     [[part.section.row]]
     keys = ["VITE_TOPICS_CLOSE_LOOP"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) shows the fix plan on a report's topic page while the explore views (`VITE_TOPICS_EXPLORE`) are off; with them on it is always there. Needs `VITE_TOPICS_TAB`. Written into the UI's `config.js` at container start."
+    text = "On by default; set to `off` (or `false`, `0`) to hide the fix plan on a report's topic page while the explore views (`VITE_TOPICS_EXPLORE`) are off (with them on it is always there). Needs `VITE_TOPICS_TAB`. Written into the UI's `config.js` at container start."
 
     [[part.section.row]]
     keys = ["ASK_VERSION_SPLIT"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) keeps the prompt version of each row an Instant eval run reads, so a question asked from the change explainer compares that version's answers with the others'. Off, it compares the answers before and after the change. Only runs started while it is on have versions. Set it on the API and workers. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region, which reads the `askVersionSplit` flag instead. Helm: set it with `config.extraEnv`."
+    text = "On by default everywhere, independent of PostHog; set to `off` (or `false`, `0`) to disable. When on, each Instant eval run keeps the prompt version of every row it reads so a question asked from the change explainer compares that version's answers with the others'. Off, it compares answers before and after the change. Set it on the API and workers. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["TOPICS_MAX_UNITS_PER_DAY"]
@@ -3435,45 +3435,45 @@ at container start (or when its image is built).
 
     [[part.section.row]]
     keys = ["TOPICS_EXPLORE"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) turns on the Topics explore reads. Off, they answer 404. In Cloud, the organization-level PostHog flag is `topicsExplore`. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+    text = "On by default everywhere, independent of PostHog; set to `off` (or `false`, `0`) so the Topics explore reads answer 404. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["VITE_INSIGHTS_HUB"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) turns on the Insights hub page, its navigation item and the project tab bar's link to it. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_INSIGHTS_HUB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). In Cloud, the organization-level PostHog flag is `insightsHub`. Off leaves the hub disabled unless an initialized PostHog client turns on that flag; only while the hub is effectively off does a link to it open Observe. Each tab keeps its own capability check, and the API still authorizes every read."
+    text = "On by default everywhere, independent of PostHog, showing the Insights hub page, its navigation item and the project tab bar's link to it. Set to `off` (or `false`, `0`) to hide the hub and send its links to Observe. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_INSIGHTS_HUB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Each tab keeps its own capability check, and the API still authorizes every read."
 
     [[part.section.row]]
     keys = ["VITE_TOPICS_TAB"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) turns on the Insights hub's Topics tab and its pages, but only while the hub is on as well (see `VITE_INSIGHTS_HUB`). Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_TOPICS_TAB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the Topics tab hidden unless an initialized PostHog client turns on the `topicsTab` flag for the organization. The Topics pages keep the Insights capability check, and the API still authorizes every read."
+    text = "On by default everywhere, independent of PostHog, showing the Insights hub's Topics tab and its pages while the hub is on (`VITE_INSIGHTS_HUB`). Set to `off` (or `false`, `0`) to hide the Topics tab. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_TOPICS_TAB` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). The Topics pages keep the Insights capability check, and the API still authorizes every read."
 
     [[part.section.row]]
     keys = ["VITE_TOPICS_EXPLORE"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) turns on the explore views on the Topics pages, but only while the hub and its Topics tab are on as well (see `VITE_INSIGHTS_HUB` and `VITE_TOPICS_TAB`). Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_TOPICS_EXPLORE` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the explore views hidden unless an initialized PostHog client turns on the `topicsExplore` flag for the organization. Self-hosted installs that turn this on must set `TOPICS_EXPLORE` to `on` as well, or the explore reads answer 404."
+    text = "On by default everywhere, independent of PostHog, showing the explore views on the Topics pages while the hub and its Topics tab are on (`VITE_INSIGHTS_HUB` and `VITE_TOPICS_TAB`). Set to `off` (or `false`, `0`) to hide the explore views. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_TOPICS_EXPLORE` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`)."
 
     [[part.section.row]]
     keys = ["VITE_WHY_EXPLAINER"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on`, `true` or `1` (any case) turns on the change explainer page under the Insights hub's Reports tab, but only while the hub and its Topics tab are on as well (see `VITE_INSIGHTS_HUB` and `VITE_TOPICS_TAB`). Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_WHY_EXPLAINER` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). Off leaves the change explainer hidden unless an initialized PostHog client turns on the `whyExplainer` flag for the organization. Self-hosted installs that turn this on must set `WHY_EXPLAINER` to `on` as well, or recording release markers and saving explanations answer 404. The page keeps the Insights capability check, and the API still authorizes every read."
+    text = "On by default everywhere, independent of PostHog, showing the change explainer page under the Insights hub's Reports tab while the hub and its Topics tab are on (`VITE_INSIGHTS_HUB` and `VITE_TOPICS_TAB`). Set to `off` (or `false`, `0`) to hide the change explainer. Written into the UI's `config.js` at container start (`frontend/docker-entrypoint.sh`), overriding any `--build-arg VITE_WHY_EXPLAINER` value baked into the image (Distributed: set it on `frontend` in a compose override; Standalone: set it on `app` in a compose override; Helm: `frontend.extraEnv`). The page keeps the Insights capability check, and the API still authorizes every read."
 
     [[part.section.row]]
     keys = ["INSIGHTS_HUB"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) turns on the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Off, they answer 404. Self-hosted installs that turn on `VITE_INSIGHTS_HUB` for the web app must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+    text = "On by default everywhere, independent of PostHog, enabling the API reads only the Insights hub makes, such as the recent Instant eval questions across projects. Set to `off` (or `false`, `0`) so they answer 404. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["WHY_EXPLAINER"]
-    default = "`off`"
+    default = "`on`"
     setups = ["S", "D", "H"]
-    text = "`on` (or `true`, `1`) turns on the change explainer's write APIs: recording release markers and saving explanations. Off, they answer 404 and tool spans are not read for changes; reading a project's other changes stays open. In Cloud, the organization-level PostHog flag is `whyExplainer`. Self-hosted installs that turn on `VITE_WHY_EXPLAINER` must set this to `on` as well. Ignored when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region. Helm: set it with `config.extraEnv`."
+    text = "On by default everywhere, independent of PostHog, enabling the change explainer's write APIs (recording release markers and saving explanations) and tool-span change reads. Set to `off` (or `false`, `0`) so write APIs answer 404 and tool spans are not read for changes; reading a project's other changes stays open. Helm: set it with `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["INSIGHTS_AGENT_URL", "INSIGHTS_AGENT_SECRET"]

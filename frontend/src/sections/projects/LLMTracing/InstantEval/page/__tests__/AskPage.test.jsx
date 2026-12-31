@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import axios, { endpoints } from "src/utils/axios";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
 import { EXAMPLES } from "../askExamples";
 
@@ -524,6 +525,7 @@ const historyItem = (taskId, unit, question) => ({
 });
 
 beforeEach(() => {
+  setInsightsHubOverride(false);
   fakes.startAskRun.mockReset();
   fakes.estimate.mockReset();
   fakes.estimate.mockResolvedValue(ESTIMATE);
@@ -542,6 +544,10 @@ beforeEach(() => {
   fakes.projectLoading = false;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
+});
+
+afterEach(() => {
+  setInsightsHubOverride(null);
 });
 
 // A voice project has no Sessions or Users, as its Observe tab bar shows:

@@ -22,7 +22,6 @@ from analytics.posthog_util import posthog_tracker
 from tfc.capabilities import service
 from tfc.capabilities import testing as capability_testing
 from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
-from tracer.services.topics import map_gate
 from tracer.services.topics.map_gate import map_enabled, map_gated
 
 preserve_capability_service = capability_testing.preserve_capability_service
@@ -56,15 +55,8 @@ def _hosted(settings):
     settings.TOPICS_MAP = True
 
 
-class _Log:
-    def __init__(self):
-        self.exceptions = []
-
-    def exception(self, event, **fields):
-        self.exceptions.append(event)
-
-
-# ─── Self-hosted ─────────────────────────────────────────────────────────────
+# ─── Self-hosted & Cloud ─────────────────────────────────────────────────────
+@pytest.mark.parametrize("hosted", [False, True])
 @pytest.mark.parametrize(
     "topics_tab, topics_map, on",
     [
@@ -74,14 +66,16 @@ class _Log:
         (False, False, False),
     ],
 )
-def test_self_hosted_needs_both_settings(
-    settings, monkeypatch, topics_tab, topics_map, on
+def test_every_deployment_needs_both_settings_and_never_asks_posthog(
+    settings, monkeypatch, hosted, topics_tab, topics_map, on
 ):
+    if hosted:
+        _hosted(settings)
     asked = []
     monkeypatch.setattr(
         posthog_tracker,
         "is_feature_enabled",
-        lambda *args, **kwargs: asked.append(args) or True,
+        lambda *args, **kwargs: asked.append(args) or (not on),
     )
     settings.TOPICS_TAB = topics_tab
     settings.TOPICS_MAP = topics_map
@@ -89,57 +83,10 @@ def test_self_hosted_needs_both_settings(
     assert asked == []
 
 
-def test_self_hosted_without_the_map_setting_is_off(settings):
+def test_without_the_map_setting_it_defaults_to_on(settings):
     settings.TOPICS_TAB = True
     del settings.TOPICS_MAP
-    assert map_enabled(_organization()) is False
-
-
-# ─── Cloud ───────────────────────────────────────────────────────────────────
-def test_hosted_follows_the_map_flag_for_the_organization_group(settings, monkeypatch):
-    _hosted(settings)
-    organization = _organization()
-    asked = []
-
-    def flag(name, distinct_id, groups=None):
-        asked.append((name, distinct_id, groups))
-        return groups == {"organization": str(organization.pk)}
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    user = SimpleNamespace(pk=7)
-    assert map_enabled(organization, user) is True
-    group = {"organization": str(organization.pk)}
-    assert asked == [("topicsLive", 7, group), ("topicsMap", 7, group)]
-    assert map_enabled(_organization()) is False
-
-
-def test_hosted_map_is_off_while_topics_is_off(settings, monkeypatch):
-    _hosted(settings)
-    asked = []
-
-    def flag(name, distinct_id, groups=None):
-        asked.append(name)
-        return name == "topicsMap"
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    assert map_enabled(_organization()) is False
-    # The map flag is never asked once Topics is off.
-    assert asked == ["topicsLive"]
-
-
-def test_hosted_fails_closed_and_logs_when_the_flag_call_fails(settings, monkeypatch):
-    _hosted(settings)
-
-    def flag(name, distinct_id, groups=None):
-        if name == "topicsMap":
-            raise RuntimeError("flag service unreachable")
-        return True
-
-    monkeypatch.setattr(posthog_tracker, "is_feature_enabled", flag)
-    log = _Log()
-    monkeypatch.setattr(map_gate, "logger", log)
-    assert map_enabled(_organization()) is False
-    assert log.exceptions == ["topics_map_flag_unavailable"]
+    assert map_enabled(_organization()) is True
 
 
 @pytest.mark.parametrize("hosted", [False, True])

@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -74,6 +75,8 @@ import { collectRunUnits } from "src/sections/projects/Insights/insightsApi";
 import { readHandoff } from "src/sections/projects/observeHandoff";
 import { Events, trackEvent } from "src/utils/Mixpanel";
 import { saveCsv } from "../topicsCsv";
+import { setTopicsExploreOverride } from "../../topicsExploreFlag";
+import { setTopicsLiveOverride } from "../../topicsLiveFlag";
 import OutcomeBar from "../OutcomeBars";
 import TopicsOverview from "../TopicsOverview";
 import { trendValues } from "../topicTrendModel";
@@ -157,6 +160,8 @@ const withRun = (latest) =>
   });
 
 beforeEach(() => {
+  setTopicsExploreOverride(false);
+  setTopicsLiveOverride(false);
   state.byLens = {};
   state.lenses = [];
   state.sources = {};
@@ -177,6 +182,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
+  setTopicsExploreOverride(null);
+  setTopicsLiveOverride(null);
   window.sessionStorage.clear();
 });
 
