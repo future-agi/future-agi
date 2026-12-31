@@ -172,33 +172,38 @@ describe("ObserveTabBar — Query integration", () => {
   it.each([undefined, "simulator"])(
     "keeps Query visible for %s projects without shifting saved-view shortcuts",
     (projectSource) => {
-      const onTabChange = vi.fn();
-      mockSavedViewsList = [
-        { id: "saved", name: "Saved traces", tab_type: "traces" },
-      ];
-      renderWithCtx({ projectSource, onTabChange });
-      fireEvent.click(screen.getByRole("tab", { name: /^Query/ }));
-      expect(onTabChange).toHaveBeenLastCalledWith("query");
-      onTabChange.mockClear();
-      fireEvent.keyDown(document, { key: "2" });
-      if (projectSource === "simulator") {
-        expect(onTabChange).not.toHaveBeenCalled();
-        expect(screen.queryByRole("tab", { name: /^Sessions/ })).toBeNull();
-        expect(screen.queryByRole("tab", { name: /^Users/ })).toBeNull();
-        expect(screen.queryByRole("tab", { name: /^Insights/ })).toBeNull();
-      } else {
-        expect(onTabChange).toHaveBeenLastCalledWith("sessions");
-        expect(screen.getByRole("tab", { name: /^Users/ })).toBeVisible();
+      setInsightsHubOverride(false);
+      try {
+        const onTabChange = vi.fn();
+        mockSavedViewsList = [
+          { id: "saved", name: "Saved traces", tab_type: "traces" },
+        ];
+        renderWithCtx({ projectSource, onTabChange });
+        fireEvent.click(screen.getByRole("tab", { name: /^Query/ }));
+        expect(onTabChange).toHaveBeenLastCalledWith("query");
+        onTabChange.mockClear();
+        fireEvent.keyDown(document, { key: "2" });
+        if (projectSource === "simulator") {
+          expect(onTabChange).not.toHaveBeenCalled();
+          expect(screen.queryByRole("tab", { name: /^Sessions/ })).toBeNull();
+          expect(screen.queryByRole("tab", { name: /^Users/ })).toBeNull();
+          expect(screen.queryByRole("tab", { name: /^Insights/ })).toBeNull();
+        } else {
+          expect(onTabChange).toHaveBeenLastCalledWith("sessions");
+          expect(screen.getByRole("tab", { name: /^Users/ })).toBeVisible();
+        }
+        onTabChange.mockClear();
+        fireEvent.keyDown(document, { key: "a" });
+        if (projectSource === "simulator") {
+          expect(onTabChange).not.toHaveBeenCalled();
+        } else {
+          expect(onTabChange).toHaveBeenLastCalledWith("insights");
+        }
+        fireEvent.keyDown(document, { key: "4" });
+        expect(onTabChange).toHaveBeenLastCalledWith("view-saved");
+      } finally {
+        setInsightsHubOverride(null);
       }
-      onTabChange.mockClear();
-      fireEvent.keyDown(document, { key: "a" });
-      if (projectSource === "simulator") {
-        expect(onTabChange).not.toHaveBeenCalled();
-      } else {
-        expect(onTabChange).toHaveBeenLastCalledWith("insights");
-      }
-      fireEvent.keyDown(document, { key: "4" });
-      expect(onTabChange).toHaveBeenLastCalledWith("view-saved");
     },
   );
 
@@ -405,6 +410,12 @@ describe("ObserveTabBar — Insights tab", () => {
   beforeEach(() => {
     mockSavedViewsList = [];
     capabilities.denied = new Set();
+    setInsightsHubOverride(false);
+  });
+
+  afterEach(() => {
+    cleanup();
+    setInsightsHubOverride(null);
   });
 
   // By role and name: with the insightsHub flag on, the "Insights" link-out
@@ -469,15 +480,18 @@ describe("ObserveTabBar — Insights hub link-out", () => {
   beforeEach(() => {
     mockSavedViewsList = [];
     capabilities.denied = new Set();
+    setTopicsTabOverride(false);
   });
 
   afterEach(() => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setInsightsHubOverride(null);
+    setTopicsTabOverride(null);
   });
 
   it("is hidden while the flag is off", () => {
+    setInsightsHubOverride(false);
     renderWithCtx();
     expect(hubLink()).toBeNull();
     expect(document.querySelector("[data-insights-hub-link]")).toBeNull();
@@ -501,6 +515,7 @@ describe("ObserveTabBar — Insights hub link-out", () => {
   });
 
   it("keeps the bar's own Insights tab while the flag is off", () => {
+    setInsightsHubOverride(false);
     renderWithCtx();
     expect(screen.getByRole("tab", { name: "Insights" })).toBeInTheDocument();
     expect(hubLink()).toBeNull();
@@ -678,6 +693,7 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
 
   it("keeps the old tooltip while the topicsTab flag is off", async () => {
     setInsightsHubOverride(true);
+    setTopicsTabOverride(false);
     renderWithCtx({ projectName: "Support bot" });
     expect(await tooltipOf(hubLink())).toBe("Open in Insights hub");
   });
