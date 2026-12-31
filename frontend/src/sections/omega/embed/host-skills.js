@@ -5,7 +5,7 @@ import { paths } from "src/routes/paths";
 //
 //   child  -> parent  embed.skills.list         {requestId, query?, pageSize?}
 //   parent -> child   embed.skills.list.result  {requestId, ok: true, skills,
-//                                                manageUrl}
+//                                                total, manageUrl}
 //   child  -> parent  embed.skills.read         {requestId, skillId}
 //   parent -> child   embed.skills.read.result  {requestId, ok: true, skill}
 //
@@ -15,13 +15,19 @@ import { paths } from "src/routes/paths";
 // may add one before the other knows it.
 //
 // A listed skill is {id, slug, name, description, tags, labels: [{name,
-// version}], updatedAt, version}; a read one is {id, slug, name, description,
-// content, version, detailUrl}. content is the whole SKILL.md of that version.
-// version is the one an agent gets by default: production, or the latest while
-// nothing is in production. It is null for a skill that was never published,
-// and reading that skill answers not_published. slug is the skill's name, which
-// is unique in the workspace and already written as one. Both addresses are
-// paths in Future AGI, for embed.navigate.
+// version}], updatedAt, version, versionSource}; a read one is {id, slug, name,
+// description, content, version, versionSource, additionalFileCount,
+// detailUrl}. total is how many skills match, also those not listed.
+//
+// version is the one in production, or else the latest, and versionSource says
+// which: "production" or "latest". The install command chooses the same way;
+// the server's own resolver never falls back to the latest. A skill that was
+// never published has version null and no versionSource, and reading it answers
+// not_published. content is the whole SKILL.md of that version, and
+// additionalFileCount how many other files the version has, none of them sent.
+//
+// slug is the skill's name, which is unique in the workspace and already
+// written as one. Both addresses are paths in Future AGI, for embed.navigate.
 export const SKILLS_MESSAGE = Object.freeze({
   list: "embed.skills.list",
   listResult: "embed.skills.list.result",
@@ -89,13 +95,17 @@ export function readSkillReadRequest(data) {
   return { requestId, skillId };
 }
 
-/** The version an agent gets by default, or null when none is published. */
-export const servedSkillVersion = (skill) =>
-  skill.labels?.find((label) => label.name === "production")?.version ??
-  skill.latestVersion ??
-  null;
+/** {version, versionSource}, or {version: null} when none is published. */
+export function servedSkillVersion(skill) {
+  const production = skill.labels?.find((label) => label.name === "production");
+  if (production)
+    return { version: production.version, versionSource: "production" };
+  if (skill.latestVersion)
+    return { version: skill.latestVersion, versionSource: "latest" };
+  return { version: null };
+}
 
-export const skillsListMessage = (requestId, skills) => ({
+export const skillsListMessage = (requestId, { skills, total }) => ({
   type: SKILLS_MESSAGE.listResult,
   requestId,
   ok: true,
@@ -110,12 +120,16 @@ export const skillsListMessage = (requestId, skills) => ({
       version,
     })),
     updatedAt: skill.updatedAt ?? null,
-    version: servedSkillVersion(skill),
+    ...servedSkillVersion(skill),
   })),
+  total,
   manageUrl: paths.dashboard.skills.root,
 });
 
-export const skillReadMessage = (requestId, { skill, version, content }) => ({
+export const skillReadMessage = (
+  requestId,
+  { skill, served, content, fileCount },
+) => ({
   type: SKILLS_MESSAGE.readResult,
   requestId,
   ok: true,
@@ -125,7 +139,8 @@ export const skillReadMessage = (requestId, { skill, version, content }) => ({
     name: skill.name,
     description: skill.description ?? "",
     content,
-    version,
+    ...served,
+    additionalFileCount: Math.max(fileCount - 1, 0),
     detailUrl: paths.dashboard.skills.detail(skill.id),
   },
 });

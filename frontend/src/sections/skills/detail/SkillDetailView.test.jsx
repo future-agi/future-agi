@@ -1227,14 +1227,18 @@ describe("the usage window behind Runtime", () => {
 });
 
 describe("Run in Omega Console", () => {
+  beforeEach(() => {
+    omega.enabled = true;
+  });
   afterEach(() => {
     omega.enabled = false;
+    vi.unstubAllGlobals();
   });
   const link = () =>
     screen.queryByRole("link", { name: "Run in Omega Console" });
 
   it("opens a Console chat with this skill, beside Edit", () => {
-    omega.enabled = true;
+    vi.stubGlobal("__FUTURE_AGI_CONFIG__", { VITE_OMEGA_CONSOLE_SKILLS: "1" });
     show();
     expect(link()).toHaveAttribute(
       "href",
@@ -1245,7 +1249,7 @@ describe("Run in Omega Console", () => {
     ).toBeVisible();
   });
 
-  it("is absent where the Console is off", () => {
+  it("is absent until its flag is on", () => {
     show();
     expect(link()).toBeNull();
   });

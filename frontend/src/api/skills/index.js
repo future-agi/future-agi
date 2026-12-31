@@ -186,6 +186,15 @@ export async function readSkillSummary(id, { signal, headers }) {
   return mapSkill(result(response));
 }
 
+/** One version of a skill, read once, outside the query cache. */
+export async function readSkillVersion(id, number, { signal, headers }) {
+  const response = await axios.get(endpoints.version(id, number), {
+    signal,
+    headers,
+  });
+  return mapVersion(result(response));
+}
+
 // The library list. While a new search, filter or page loads, the rows on
 // screen stay (the table dims them) instead of giving way to a skeleton.
 export function useSkillsList(params = {}) {

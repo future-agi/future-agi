@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+/* eslint-env node */
+import fs from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
@@ -21,13 +24,19 @@ const skill = { id: ID, name: "refund-policy", latestVersion: 3 };
 const HREF = `/dashboard/console/chat?platformSkill=${ID}&skillName=refund-policy`;
 const show = (ui) => render(<MemoryRouter>{ui}</MemoryRouter>);
 
-beforeEach(() =>
+const FLAG = "VITE_OMEGA_CONSOLE_SKILLS";
+
+beforeEach(() => {
+  window.__FUTURE_AGI_CONFIG__ = { [FLAG]: "1" };
   Object.assign(omega, {
     enabled: true,
     status: "admitted",
     access: "allowed",
-  }),
-);
+  });
+});
+afterEach(() => {
+  delete window.__FUTURE_AGI_CONFIG__;
+});
 
 describe("Run in Omega Console", () => {
   it("opens a Console chat with the skill", () => {
@@ -62,6 +71,28 @@ describe("Run in Omega Console", () => {
   it("has no button for a skill without a published version", () => {
     show(<RunInConsoleButton skill={{ ...skill, latestVersion: null }} />);
     expect(screen.queryByText("Run in Omega Console")).toBeNull();
+  });
+
+  it.each([undefined, "", "0", "false"])(
+    "is not offered while the operator's flag is %j",
+    (value) => {
+      window.__FUTURE_AGI_CONFIG__ = { [FLAG]: value };
+      show(
+        <>
+          <RunInConsoleButton skill={skill} />
+          <RunInConsoleMenuItem skill={skill} />
+        </>,
+      );
+      expect(screen.queryByText("Run in Omega Console")).toBeNull();
+    },
+  );
+
+  it("reads a flag the container writes at start", () => {
+    const entrypoint = fs.readFileSync(
+      path.resolve(process.cwd(), "docker-entrypoint.sh"),
+      "utf8",
+    );
+    expect(entrypoint).toMatch(new RegExp(`^${FLAG}$`, "m"));
   });
 
   it.each([

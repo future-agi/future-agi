@@ -4,6 +4,7 @@ import { Button, ListItemIcon, MenuItem } from "@mui/material";
 
 import Iconify from "src/components/iconify";
 import { paths } from "src/routes/paths";
+import { landingFlags } from "src/sections/omega/console/console-landing";
 import {
   isConsoleClosed,
   useConsoleAccess,
@@ -16,6 +17,12 @@ import { useOmegaConsole } from "src/sections/omega/shell/useOmegaConsole";
 import { useOmegaProductStatus } from "src/sections/omega/shell/useOmegaProducts";
 
 const LABEL = "Run in Omega Console";
+
+// Omega runs here, and the operator says its Console opens a skill from a link.
+const useOfferedHere = () => {
+  const { enabled } = useOmegaConsole();
+  return enabled && landingFlags().skills;
+};
 
 // Shown only to someone the Console opens for: the organization has it and the
 // person's role may use it.
@@ -36,8 +43,8 @@ const skillShape = PropTypes.shape({
 
 /** The skill page's button. A skill without a published version has none. */
 export function RunInConsoleButton({ skill }) {
-  const { enabled } = useOmegaConsole();
-  if (!enabled || !skill.latestVersion) return null;
+  const offered = useOfferedHere();
+  if (!offered || !skill.latestVersion) return null;
   return (
     <ForConsoleUsers>
       <Button
@@ -55,8 +62,8 @@ RunInConsoleButton.propTypes = { skill: skillShape };
 
 /** The library row menu's item, off like Download until a version is published. */
 export function RunInConsoleMenuItem({ skill, onClick }) {
-  const { enabled } = useOmegaConsole();
-  if (!enabled) return null;
+  const offered = useOfferedHere();
+  if (!offered) return null;
   return (
     <ForConsoleUsers>
       <MenuItem

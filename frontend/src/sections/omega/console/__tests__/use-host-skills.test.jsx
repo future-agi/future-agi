@@ -32,12 +32,14 @@ const ROW = {
   updated_at: "2026-12-30T10:00:00Z",
   updated_by: { id: "u-1", name: "Ada", email: "ada@example.test" },
 };
+// As SkillVersionView answers; the file read below serves its SKILL.md.
+const VERSION = { id: "v-2", number: 2, digest: "sha256:a", file_count: 3 };
 const TEXT = "---\nname: refund-policy\n---\nAnswer politely.\n";
 const answerOf = (result) => ({ data: { status: true, result } });
-const pageOf = (results) =>
+const pageOf = (results, count = results.length) =>
   answerOf({
     results,
-    count: results.length,
+    count,
     page: 1,
     page_size: 25,
     total_pages: 1,
@@ -99,7 +101,9 @@ beforeEach(() => {
   Object.assign(scope, { org: "org-1", workspace: "ws-1" });
   vi.spyOn(axios, "post").mockResolvedValue(pageOf([ROW]));
   vi.spyOn(axios, "get").mockImplementation(async (url) =>
-    url.endsWith("/files/") ? fileOf(TEXT) : answerOf(ROW),
+    url.endsWith("/files/")
+      ? fileOf(TEXT)
+      : answerOf(url.includes("/versions/") ? VERSION : ROW),
   );
 });
 afterEach(() => vi.restoreAllMocks());
@@ -131,8 +135,10 @@ describe("embed.skills.list", () => {
               labels: [{ name: "production", version: 2 }],
               updatedAt: "2026-12-30T10:00:00Z",
               version: 2,
+              versionSource: "production",
             },
           ],
+          total: 1,
           manageUrl: "/dashboard/skills",
         },
       },
@@ -148,10 +154,18 @@ describe("embed.skills.list", () => {
     );
     open();
     await ask(LIST);
-    expect(posted[0].message.skills.map((skill) => skill.version)).toEqual([
-      3,
-      null,
-    ]);
+    const [latest, unpublished] = posted[0].message.skills;
+    expect(latest).toMatchObject({ version: 3, versionSource: "latest" });
+    expect(unpublished.version).toBeNull();
+    expect(unpublished).not.toHaveProperty("versionSource");
+  });
+
+  it("says how many skills match when it lists only some", async () => {
+    axios.post.mockResolvedValue(pageOf([ROW], 140));
+    open();
+    await ask({ ...LIST, pageSize: 1 });
+    expect(posted[0].message.skills).toHaveLength(1);
+    expect(posted[0].message.total).toBe(140);
   });
 
   it.each([
@@ -188,6 +202,7 @@ describe("embed.skills.read", () => {
     expect(axios.get.mock.calls.map(([url]) => url)).toEqual([
       `/model-hub/skills/${ID}/`,
       `/model-hub/skills/${ID}/versions/2/files/`,
+      `/model-hub/skills/${ID}/versions/2/`,
     ]);
     axios.get.mock.calls.forEach(([, config]) =>
       expect(config.headers).toEqual(HEADERS),
@@ -206,11 +221,30 @@ describe("embed.skills.read", () => {
             description: "Use for refund questions.",
             content: TEXT,
             version: 2,
+            versionSource: "production",
+            additionalFileCount: 2,
             detailUrl: `/dashboard/skills/${ID}`,
           },
         },
       },
     ]);
+  });
+
+  it("reads the latest version, and says so, while none is in production", async () => {
+    axios.get.mockImplementation(async (url) => {
+      if (url.endsWith("/files/")) return fileOf(TEXT);
+      if (url.endsWith("/versions/3/"))
+        return answerOf({ ...VERSION, number: 3, file_count: 1 });
+      return answerOf({ ...ROW, labels: [] });
+    });
+    open();
+    await ask(READ);
+    expect(posted[0].message.skill).toMatchObject({
+      content: TEXT,
+      version: 3,
+      versionSource: "latest",
+      additionalFileCount: 0,
+    });
   });
 
   const refusal = (error) => ({
@@ -246,7 +280,8 @@ describe("embed.skills.read", () => {
     await ask(READ);
     axios.get
       .mockResolvedValueOnce(answerOf(ROW))
-      .mockRejectedValueOnce(failure(503));
+      .mockRejectedValueOnce(failure(503))
+      .mockResolvedValueOnce(answerOf(VERSION));
     await ask(READ);
     expect(posted.map((entry) => entry.message)).toEqual([
       refusal("not_found"),

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -871,11 +871,12 @@ describe("Skills library", () => {
     );
   });
 
-  it("offers Run in Omega Console in the row menu only where the Console is on", () => {
+  it("offers Run in Omega Console in the row menu only with its flag on", () => {
     const openMenu = () =>
       fireEvent.click(
         screen.getByRole("button", { name: "Actions for support-policy" }),
       );
+    omega.enabled = true;
     const { unmount } = renderLibrary();
     openMenu();
     expect(
@@ -883,7 +884,8 @@ describe("Skills library", () => {
     ).toBeNull();
     unmount();
 
-    omega.enabled = true;
+    vi.stubGlobal("__FUTURE_AGI_CONFIG__", { VITE_OMEGA_CONSOLE_SKILLS: "1" });
+    onTestFinished(() => vi.unstubAllGlobals());
     renderLibrary();
     openMenu();
     fireEvent.click(

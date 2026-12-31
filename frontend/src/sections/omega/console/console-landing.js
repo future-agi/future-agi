@@ -21,8 +21,11 @@
 //   The name is only a label until the Console has read the skill
 //   (use-host-skills.js), and it is dropped with an id that is not one.
 //   Another parameter, such as ?skill=<slug>, is the Console's own and stays.
+//   VITE_OMEGA_CONSOLE_SKILLS shows the button and the menu item that make
+//   this link (skills/components/RunInConsole.jsx). Off by default: a Console
+//   that does not read platformSkill yet would open an empty chat.
 //
-// Both flags are read like VITE_OMEGA_CONSOLE: runtime config first, then
+// The flags are read like VITE_OMEGA_CONSOLE: runtime config first, then
 // the build.
 import { PLATFORM_SKILL_ID } from "src/sections/omega/embed/host-skills";
 import { LIMITS, SKILL_NAME_PATTERN } from "src/sections/skills/constants";
@@ -57,6 +60,7 @@ export function landingFlags() {
   return {
     hub: readLandingFlag("VITE_OMEGA_HUB_CONSOLE", runtime, build),
     remix: readLandingFlag("VITE_OMEGA_CONSOLE_REMIX", runtime, build),
+    skills: readLandingFlag("VITE_OMEGA_CONSOLE_SKILLS", runtime, build),
   };
 }
 

@@ -13,7 +13,12 @@
 // in use-host-workspaces.js. One from a frame that never gets a key is dropped.
 import { useEffect, useRef } from "react";
 
-import { readSkillFile, readSkillSummary, searchSkills } from "src/api/skills";
+import {
+  readSkillFile,
+  readSkillSummary,
+  readSkillVersion,
+  searchSkills,
+} from "src/api/skills";
 import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
@@ -38,11 +43,11 @@ const refusalFor = (error) => {
 };
 
 const listSkills = async ({ requestId, query, pageSize }, config) => {
-  const { results } = await searchSkills(
+  const { results, count } = await searchSkills(
     { page: 1, pageSize, ...(query ? { search: query } : {}) },
     config,
   );
-  return skillsListMessage(requestId, results);
+  return skillsListMessage(requestId, { skills: results, total: count });
 };
 
 const readSkill = async ({ requestId, skillId }, { signal, headers }) => {
@@ -50,16 +55,14 @@ const readSkill = async ({ requestId, skillId }, { signal, headers }) => {
     skillsRefusedMessage(SKILLS_MESSAGE.readResult, requestId, error);
   if (!skillId) return refused(SKILLS_REFUSAL.invalidRequest);
   const skill = await readSkillSummary(skillId, { signal, headers });
-  const version = servedSkillVersion(skill);
+  const served = servedSkillVersion(skill);
+  const { version } = served;
   if (version === null) return refused(SKILLS_REFUSAL.notPublished);
-  const { text: content } = await readSkillFile(
-    skillId,
-    version,
-    INSTRUCTIONS_FILE,
-    signal,
-    headers,
-  );
-  return skillReadMessage(requestId, { skill, version, content });
+  const [{ text: content }, { fileCount }] = await Promise.all([
+    readSkillFile(skillId, version, INSTRUCTIONS_FILE, signal, headers),
+    readSkillVersion(skillId, version, { signal, headers }),
+  ]);
+  return skillReadMessage(requestId, { skill, served, content, fileCount });
 };
 
 const REQUESTS = new Map([
