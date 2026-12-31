@@ -137,10 +137,10 @@ def test_credential_plan_for_rest_preregistered_dcr_and_api_key(monkeypatch):
         "auth": {"kind": "oauth2"},
     }
     plan = _credential_plan(rest_oauth, app_id="quickbooks")
-    assert plan["reason"] == OAUTH_NOT_BUILT
-    assert plan["oauth_readiness"] == "oauth_not_built"
-    assert plan["served"] is False
-    assert plan["api_key_only"] is False
+    assert plan["reason"] is None
+    assert plan["oauth_readiness"] == "own_app_required"
+    assert plan["served"] is True
+    assert plan.get("api_key_only", False) is False
 
     prereg = {
         "id": "remote",
@@ -292,7 +292,7 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
     assert quickbooks.get("status") != "coming_soon"
     assert quickbooks["auth_mode"] == "oauth"
     assert quickbooks["oauth_readiness"] == "own_app_required"
-    assert quickbooks.get("api_key_only") is False
+    assert quickbooks.get("api_key_only", False) is False
 
     oauth_filtered = search_and_paginate_catalog(apps, auth_mode="oauth", limit=200)
     assert oauth_filtered["count"] > 0
