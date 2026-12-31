@@ -95,6 +95,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import HeavyListPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EndUser,
@@ -1496,6 +1497,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     serializer_class = ObservationSpanSerializer
+    pagination_class = HeavyListPagination
 
     def get_queryset(self):
         observation_span_id = self.kwargs.get("pk")

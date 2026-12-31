@@ -66,6 +66,7 @@ from tfc.utils.base_viewset import (
     withholds_workspace_rows,
 )
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import HeavyListPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EndUser,
@@ -1380,6 +1381,7 @@ class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = TraceSessionSerializer
+    pagination_class = HeavyListPagination
 
     def _empty_session_list_response(self, project=None, *, export=False):
         if export:
