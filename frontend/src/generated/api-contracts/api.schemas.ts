@@ -6453,6 +6453,19 @@ export interface GatewayMCPToolTestResponseApi {
   result: GatewayMCPToolTestResultApi;
 }
 
+export type GatewayPlaygroundTestRequestApiReasoningEffort =
+  (typeof GatewayPlaygroundTestRequestApiReasoningEffort)[keyof typeof GatewayPlaygroundTestRequestApiReasoningEffort];
+
+export const GatewayPlaygroundTestRequestApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export type GatewayPlaygroundTestRequestApiToolsItem = {
   [key: string]: { [key: string]: unknown };
 };
@@ -6481,6 +6494,7 @@ export interface GatewayPlaygroundTestRequestApi {
    * @maximum 1
    */
   top_p?: number;
+  reasoning_effort?: GatewayPlaygroundTestRequestApiReasoningEffort;
   tools?: GatewayPlaygroundTestRequestApiToolsItem[];
   /** Any valid JSON value. */
   tool_choice?: GatewayPlaygroundTestRequestApiToolChoice;
@@ -16708,6 +16722,8 @@ export interface ModelListEntryApi {
   latency?: ModelListEntryApiLatency;
   /** Any valid JSON value. */
   pricing?: ModelListEntryApiPricing;
+  supports_reasoning?: boolean;
+  reasoning_levels?: string[];
 }
 
 export interface ModelListResponseApi {
@@ -24969,6 +24985,23 @@ export const EvalTemplateCreateV2RequestApiTemplateFormat = {
   jinja: "jinja",
 } as const;
 
+export type EvalTemplateCreateV2RequestApiModelParams = {
+  [key: string]: unknown;
+};
+
+export type EvalTemplateCreateV2RequestApiReasoningEffort =
+  (typeof EvalTemplateCreateV2RequestApiReasoningEffort)[keyof typeof EvalTemplateCreateV2RequestApiReasoningEffort];
+
+export const EvalTemplateCreateV2RequestApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export interface EvalTemplateCreateV2RequestApi {
   jev_mapping?: EvalTemplateCreateV2RequestApiJevMapping;
   multi_choice?: boolean;
@@ -25003,6 +25036,8 @@ export interface EvalTemplateCreateV2RequestApi {
   summary?: EvalTemplateCreateV2RequestApiSummary;
   error_localizer_enabled?: boolean;
   template_format?: EvalTemplateCreateV2RequestApiTemplateFormat;
+  model_params?: EvalTemplateCreateV2RequestApiModelParams;
+  reasoning_effort?: EvalTemplateCreateV2RequestApiReasoningEffort;
 }
 
 export interface EvalTemplateCreateResponseResultApi {
@@ -26061,6 +26096,19 @@ export interface DagRunResponseApi {
   result: DagRunApi;
 }
 
+export type EvalTemplateDetailResponseResultApiReasoningEffort =
+  (typeof EvalTemplateDetailResponseResultApiReasoningEffort)[keyof typeof EvalTemplateDetailResponseResultApiReasoningEffort];
+
+export const EvalTemplateDetailResponseResultApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export type EvalTemplateDetailResponseResultApiJevMapping = {
   [key: string]: unknown;
 };
@@ -26076,6 +26124,10 @@ export type EvalTemplateDetailResponseResultApiChoices =
   | unknown[]
   | { [key: string]: unknown }
   | null;
+
+export type EvalTemplateDetailResponseResultApiModelParams = {
+  [key: string]: unknown;
+};
 
 export type EvalTemplateDetailResponseResultApiConfig = {
   [key: string]: unknown;
@@ -26116,6 +26168,8 @@ export interface EvalTemplateDetailResponseResultApi {
   error_localizer_enabled: boolean;
   /** @minLength 1 */
   template_format: string;
+  model_params?: EvalTemplateDetailResponseResultApiModelParams;
+  reasoning_effort?: EvalTemplateDetailResponseResultApiReasoningEffort;
   aggregation_enabled: boolean;
   /** @minLength 1 */
   aggregation_function: string;
@@ -26586,6 +26640,23 @@ export const EvalTemplateUpdateV2RequestApiTemplateFormat = {
   jinja: "jinja",
 } as const;
 
+export type EvalTemplateUpdateV2RequestApiModelParams = {
+  [key: string]: unknown;
+};
+
+export type EvalTemplateUpdateV2RequestApiReasoningEffort =
+  (typeof EvalTemplateUpdateV2RequestApiReasoningEffort)[keyof typeof EvalTemplateUpdateV2RequestApiReasoningEffort];
+
+export const EvalTemplateUpdateV2RequestApiReasoningEffort = {
+  none: "none",
+  minimal: "minimal",
+  low: "low",
+  medium: "medium",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+} as const;
+
 export interface EvalTemplateUpdateV2RequestApi {
   jev_mapping?: EvalTemplateUpdateV2RequestApiJevMapping;
   input_data_types?: EvalTemplateUpdateV2RequestApiInputDataTypes;
@@ -26622,6 +26693,8 @@ export interface EvalTemplateUpdateV2RequestApi {
   publish?: boolean;
   is_draft?: boolean;
   template_format?: EvalTemplateUpdateV2RequestApiTemplateFormat;
+  model_params?: EvalTemplateUpdateV2RequestApiModelParams;
+  reasoning_effort?: EvalTemplateUpdateV2RequestApiReasoningEffort;
 }
 
 export interface EvalTemplateUpdateResponseResultApi {

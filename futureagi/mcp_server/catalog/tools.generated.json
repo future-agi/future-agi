@@ -3593,6 +3593,35 @@
             ],
             "default": "mustache",
             "description": "mustache (default) for plain {{variable}}, or jinja for loops and conditions."
+          },
+          "model_params": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3629,7 +3658,9 @@
             "messages",
             "knowledge_bases",
             "data_injection",
-            "template_format"
+            "template_format",
+            "model_params",
+            "reasoning_effort"
           ]
         }
       },
@@ -3868,6 +3899,35 @@
               }
             ],
             "description": "mustache or jinja."
+          },
+          "model_params": {
+            "anyOf": [
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "minimal",
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -3905,7 +3965,9 @@
             "messages",
             "knowledge_bases",
             "data_injection",
-            "template_format"
+            "template_format",
+            "model_params",
+            "reasoning_effort"
           ]
         }
       },
