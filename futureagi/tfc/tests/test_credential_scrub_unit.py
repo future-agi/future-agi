@@ -49,6 +49,10 @@ TOKEN68 = ALNUM + "-._~+/"
 MIB = 1 << 20
 # D1: each adversarial input must finish well inside this, on the CI runner.
 BUDGET_SECONDS = 2.0
+# Pure-Python NFA matching on 1 MiB of encoded prefixes stays O(n), but can
+# exceed 2.0s of thread CPU time under shared-runner cache/SMT contention.
+KNOWN_BUDGET_SECONDS = 8.0
+KNOWN_GROWTH_FACTOR = 8.0
 
 HDR_AUTH = "Author" + "ization"
 HDR_PROXY_AUTH = "Proxy-" + HDR_AUTH
@@ -2473,17 +2477,40 @@ D1_R4_SHAPES = (
 )
 
 
-def adversarial_r4(shape, value):
+def adversarial_r4(shape, value, size=MIB):
     # Data shapes only: prefix repetition and escape introducers, no new value.
-    return {
-        "value-prefix": lambda: repeat(value[:-1] + "#"),
-        "encoded-prefix": lambda: repeat(
-            "".join(pct(c, False) for c in value[:-1]) + "#"
-        ),
-        "introducers": lambda: repeat("%" + BS + "u" + "&#" + BS + "x" + BS + "U"),
-        "cyclic": lambda: repeat("FAKE"),
-        "backslash-run": lambda: repeat(BS),
+    piece = {
+        "value-prefix": lambda: value[:-1] + "#",
+        "encoded-prefix": lambda: "".join(pct(c, False) for c in value[:-1]) + "#",
+        "introducers": lambda: "%" + BS + "u" + "&#" + BS + "x" + BS + "U",
+        "cyclic": lambda: "FAKE",
+        "backslash-run": lambda: BS,
     }[shape]()
+    return repeat(piece, size=size)
+
+
+def _assert_known_linear_budget(shape, small_elapsed, elapsed):
+    assert elapsed < KNOWN_BUDGET_SECONDS, f"{shape}: {elapsed:.3f}s"
+    # A 4x input growth must stay sub-quadratic even when a slower runner pushes
+    # linear work past BUDGET_SECONDS; floor at BUDGET_SECONDS so fast shapes
+    # with millisecond runtimes stay immune to GC jitter.
+    limit = max(BUDGET_SECONDS, small_elapsed * KNOWN_GROWTH_FACTOR)
+    assert elapsed <= limit, (
+        f"{shape}: 1 MiB took {elapsed:.3f}s vs {small_elapsed:.3f}s for 256 KiB"
+    )
+
+
+def test_r4_d1_known_linear_budget_allows_slow_linear_and_rejects_quadratic():
+    # Observed slow-runner linear run (~4x growth from 256 KiB to 1 MiB) passes.
+    _assert_known_linear_budget("encoded-prefix", 0.55, 2.06)
+    # Fast shape with millisecond GC jitter stays under the BUDGET_SECONDS floor.
+    _assert_known_linear_budget("backslash-run", 0.005, 0.10)
+    # Quadratic 16x blowup on 4x input fails even below KNOWN_BUDGET_SECONDS.
+    with pytest.raises(AssertionError, match="encoded-prefix"):
+        _assert_known_linear_budget("encoded-prefix", 0.35, 5.6)
+    # Runaway time past KNOWN_BUDGET_SECONDS always fails.
+    with pytest.raises(AssertionError, match="encoded-prefix"):
+        _assert_known_linear_budget("encoded-prefix", 1.5, 8.5)
 
 
 @pytest.mark.parametrize("shape", D1_R4_SHAPES)
@@ -2491,10 +2518,17 @@ def test_r4_d1_known_values_finish_inside_budget(shape):
     value = known_value()
     # synthetic test value
     cyclic = "FAKE" * 3
-    text = adversarial_r4(shape, value)
+    quarter = adversarial_r4(shape, value, size=MIB // 4)
+    text = adversarial_r4(shape, value, size=MIB)
+    assert len(quarter) == MIB // 4
+    assert len(text) == MIB
+    safe_small, small_elapsed = _measure_cpu_seconds(
+        lambda: redact_known(quarter, [value, cyclic])
+    )
     safe, elapsed = _measure_cpu_seconds(lambda: redact_known(text, [value, cyclic]))
+    assert safe_small != FAILED_TEXT
     assert safe != FAILED_TEXT
-    assert elapsed < BUDGET_SECONDS
+    _assert_known_linear_budget(shape, small_elapsed, elapsed)
 
 
 # --- r5: encoded runs, declared charsets, structured JSON, bounded matching ---
