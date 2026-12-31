@@ -38,7 +38,12 @@ def evict(row):
         return None
     row.gateway_purge_pending = True
     row.save(update_fields=["gateway_purge_pending"])
-    synced = gateway.purge(str(row.organization_id), row.server_id, str(row.user_id))
+    synced = gateway.purge(
+        str(row.organization_id),
+        row.server_id,
+        str(row.user_id),
+        **({"disconnected": True} if row.status == "revoked" else {}),
+    )
     if synced:
         row.gateway_purge_pending = False
         row.save(update_fields=["gateway_purge_pending"])

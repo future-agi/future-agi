@@ -77,7 +77,7 @@ class Gateway:
         self.probes.append({"url": url, **kwargs})
         return copy.deepcopy(self.listing)
 
-    def purge(self, org_id, server_id, user_id, *, revision=None):
+    def purge(self, org_id, server_id, user_id, *, revision=None, disconnected=False):
         self.purges.append((server_id, revision))
         return self.confirms
 

@@ -14,6 +14,12 @@ from agentcc.views.connector_catalog import (
     ConnectorToolRouterView,
     ConnectorVirtualBundleView,
 )
+from agentcc.views.connector_webhooks import (
+    ConnectorWebhookRevealView,
+    ConnectorWebhookRotateView,
+    ConnectorWebhooksView,
+    ConnectorWebhookVendorSecretView,
+)
 
 urlpatterns = [
     path(
@@ -65,5 +71,25 @@ urlpatterns = [
         "connectors/apps/<str:app_id>/connection/",
         ConnectorConnectionScopeView.as_view(),
         name="agentcc-connector-connection-scope",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/",
+        ConnectorWebhooksView.as_view(),
+        name="agentcc-connector-webhooks",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/reveal/",
+        ConnectorWebhookRevealView.as_view(),
+        name="agentcc-connector-webhook-reveal",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/rotate/",
+        ConnectorWebhookRotateView.as_view(),
+        name="agentcc-connector-webhook-rotate",
+    ),
+    path(
+        "connectors/servers/<str:server_id>/webhooks/vendor-secret/",
+        ConnectorWebhookVendorSecretView.as_view(),
+        name="agentcc-connector-webhook-vendor-secret",
     ),
 ]
