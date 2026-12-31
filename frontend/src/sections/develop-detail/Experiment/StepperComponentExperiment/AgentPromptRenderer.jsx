@@ -250,10 +250,11 @@ const AgentPromptRenderer = ({
     name: `${fieldPrefix}.model`,
   });
   const watchModels = useWatch({ control, name: `${fieldPrefix}.model` });
-  // Track whether this card started with an already-saved version (Edit /
-  // Duplicate / Start from) so mount hydration preserves its persisted model,
-  // while switching prompt versions loads the newly picked version's model.
-  const startedWithVersionRef = useRef(Boolean(selectedVersionId));
+  // Track the saved version id this card started with (Edit / Duplicate /
+  // Start from) so mount hydration preserves its persisted model, while
+  // switching to any other version (including when the starting version
+  // could not be loaded) loads the newly picked version's model.
+  const initialSavedVersionIdRef = useRef(selectedVersionId || null);
   const lastModelVersionIdRef = useRef(null);
   const currentValidModels = fields.filter((m) => m?.value);
   const pendingModelSwitch = Boolean(
@@ -264,7 +265,9 @@ const AgentPromptRenderer = ({
       versionModel &&
       lastModelVersionIdRef.current !== selected.id &&
       !(
-        lastModelVersionIdRef.current === null && startedWithVersionRef.current
+        lastModelVersionIdRef.current === null &&
+        initialSavedVersionIdRef.current &&
+        selected.id === initialSavedVersionIdRef.current
       ) &&
       currentValidModels.length <= 1 &&
       currentValidModels[0]?.value !== versionModel.value,
@@ -275,7 +278,13 @@ const AgentPromptRenderer = ({
     if (lastModelVersionIdRef.current === versionId) return;
     const isInitialSync = lastModelVersionIdRef.current === null;
     lastModelVersionIdRef.current = versionId;
-    if (isInitialSync && startedWithVersionRef.current) return;
+    if (
+      isInitialSync &&
+      initialSavedVersionIdRef.current &&
+      versionId === initialSavedVersionIdRef.current
+    ) {
+      return;
+    }
     if (!versionModel) return;
     const currentModels = (getValues(`${fieldPrefix}.model`) ?? []).filter(
       (m) => m?.value,
@@ -296,17 +305,22 @@ const AgentPromptRenderer = ({
         });
       }
     }
-    replace([
-      {
-        id: getRandomId(),
-        value: versionModel.value,
-        providers: versionModel.providers,
-        logoUrl: versionModel.logoUrl,
-        ...(versionModel.modelDetail
-          ? { modelDetail: versionModel.modelDetail }
-          : {}),
-      },
-    ]);
+    // Preserve run identity (id, promptConfigId, runId, ranWith) when an
+    // existing Edit run switches to a prompt version with a different model,
+    // so Edit updates the run in place instead of retiring/deleting it.
+    const nextModel = {
+      ...(prev ?? {}),
+      id: prev?.id ?? getRandomId(),
+      value: versionModel.value,
+      providers: versionModel.providers,
+      logoUrl: versionModel.logoUrl,
+    };
+    if (versionModel.modelDetail) {
+      nextModel.modelDetail = versionModel.modelDetail;
+    } else {
+      delete nextModel.modelDetail;
+    }
+    replace([nextModel]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPrompt, copied, readOnlyTarget, selected, versionModel]);
   const variables = useWatch({ control, name: `${fieldPrefix}.variables` });

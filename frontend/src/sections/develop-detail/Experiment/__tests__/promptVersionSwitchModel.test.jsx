@@ -138,6 +138,7 @@ function Harness({
     },
   ],
   initialParams = {},
+  isEditing = false,
   onSubmit,
   onInspect,
 }) {
@@ -187,7 +188,7 @@ function Harness({
         onClick={() => {
           const cards = structuredClone(getValues("promptConfig"));
           onInspect?.(cards);
-          onSubmit(promptConfigTransform(cards, "llm"));
+          onSubmit(promptConfigTransform(cards, "llm", "string", isEditing));
         }}
       >
         Submit
@@ -201,6 +202,7 @@ Harness.propTypes = {
   wantedVersion: PropTypes.string,
   initialModels: PropTypes.array,
   initialParams: PropTypes.object,
+  isEditing: PropTypes.bool,
   onSubmit: PropTypes.func.isRequired,
   onInspect: PropTypes.func,
 };
@@ -420,6 +422,119 @@ describe("switching prompt version updates model and params (B1)", () => {
         "gpt-4o",
         "claude-3-5-sonnet",
       ]);
+    });
+  });
+
+  it("preserves Edit run identity (id, promptConfigId, runId, ranWith) when switching to a version with a different model", async () => {
+    const savedConfigId = "11111111-1111-4111-8111-111111111111";
+    const savedRunId = "22222222-2222-4222-8222-222222222222";
+    const ranWith = { promptVersion: "ver-v2", model: "gpt-4o" };
+    const submit = vi.fn();
+    const inspect = vi.fn();
+
+    render(
+      <Harness
+        isEditing
+        initialVersion="ver-v2"
+        initialModels={[
+          {
+            id: savedConfigId,
+            promptConfigId: savedConfigId,
+            runId: savedRunId,
+            ranWith,
+            value: "gpt-4o",
+            providers: "openai",
+            logoUrl: "https://cdn.example/openai.png",
+            modelDetail: { model_name: "gpt-4o", providers: "openai" },
+          },
+        ]}
+        initialParams={{ [escapeModelKey("gpt-4o")]: { temperature: 0.9 } }}
+        onSubmit={submit}
+        onInspect={inspect}
+      />,
+    );
+
+    await waitFor(() =>
+      expect(screen.getByText("gpt-4o")).toBeInTheDocument(),
+    );
+
+    fireEvent.click(screen.getByText("Switch to v1"));
+
+    await waitFor(() =>
+      expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("model-params-summary")).toHaveTextContent(
+        "temp 0.2",
+      ),
+    );
+
+    fireEvent.click(screen.getByText("Submit"));
+    expect(inspect.mock.lastCall[0][0].model[0]).toMatchObject({
+      id: savedConfigId,
+      promptConfigId: savedConfigId,
+      runId: savedRunId,
+      ranWith,
+      value: "gpt-4o-mini",
+      providers: "openai",
+      logoUrl: "https://cdn.example/openai-mini.png",
+      modelDetail: {
+        model_name: "gpt-4o-mini",
+        providers: "openai",
+        logo_url: "https://cdn.example/openai-mini.png",
+      },
+    });
+    expect(submit.mock.lastCall[0][0]).toMatchObject({
+      id: savedConfigId,
+      run_id: savedRunId,
+      prompt_version: "ver-v1",
+      model: "gpt-4o-mini",
+      model_params: { temperature: 0.2 },
+    });
+  });
+
+  it("syncs model on first picked version when the starting saved version could not be loaded", async () => {
+    const savedConfigId = "33333333-3333-4333-8333-333333333333";
+    const submit = vi.fn();
+
+    render(
+      <Harness
+        isEditing
+        initialVersion="ver-deleted"
+        initialModels={[
+          {
+            id: savedConfigId,
+            promptConfigId: savedConfigId,
+            runId: "44444444-4444-4444-8444-444444444444",
+            value: "gpt-4o",
+            providers: "openai",
+            logoUrl: "",
+          },
+        ]}
+        initialParams={{ [escapeModelKey("gpt-4o")]: { temperature: 0.8 } }}
+        onSubmit={submit}
+      />,
+    );
+
+    expect(screen.getByText("gpt-4o")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Switch to v1"));
+
+    await waitFor(() =>
+      expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("model-params-summary")).toHaveTextContent(
+        "temp 0.2",
+      ),
+    );
+
+    fireEvent.click(screen.getByText("Submit"));
+    expect(submit.mock.lastCall[0][0]).toMatchObject({
+      id: savedConfigId,
+      prompt_version: "ver-v1",
+      model: "gpt-4o-mini",
+      model_params: { temperature: 0.2 },
     });
   });
 });
