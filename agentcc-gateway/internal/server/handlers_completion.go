@@ -122,7 +122,6 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
-	ctx = h.withExplicitStreamModelTimeout(ctx, r, rc, orgCfg)
 	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgCacheOverrides(orgCfg, rc)
 	h.applyOrgRateLimitOverrides(orgCfg, rc)
@@ -209,6 +208,7 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		ctx = h.withExplicitStreamModelTimeoutFor(ctx, rc, orgCfg, callerModel, req.Model)
 		h.handleCompletionStream(ctx, w, rc, provider)
 	} else if native, ok := supportsNativeTextCompletion(provider); ok {
 		rc.GuardrailInspectionOnly = true

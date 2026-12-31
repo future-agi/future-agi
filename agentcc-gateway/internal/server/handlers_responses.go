@@ -136,7 +136,6 @@ func (h *Handlers) CreateResponse(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
-	ctx = h.withExplicitStreamModelTimeout(ctx, r, rc, orgCfg)
 	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgCacheOverrides(orgCfg, rc)
 	h.applyOrgRateLimitOverrides(orgCfg, rc)
@@ -927,6 +926,11 @@ func (h *Handlers) handleResponseStream(ctx context.Context, w http.ResponseWrit
 		if refusal != nil {
 			return refusal
 		}
+		askedModel, attemptModel := callRC.Model, callRC.RoutedModel
+		if modelOverride != "" {
+			askedModel, attemptModel = "", modelOverride
+		}
+		dispatchCtx = h.withExplicitStreamModelTimeoutFor(dispatchCtx, callRC, orgCfg, askedModel, attemptModel)
 		if modelOverride != "" && modelOverride != callRC.Model {
 			if rewritten, err := rewriteRequestModel(body, modelOverride); err == nil {
 				body = rewritten

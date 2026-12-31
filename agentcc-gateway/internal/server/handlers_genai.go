@@ -136,7 +136,6 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	if orgID != "" {
 		rc.Metadata["org_id"] = orgID
 	}
-	ctx = h.withExplicitStreamModelTimeout(ctx, r, rc, orgCfg)
 	h.applyOrgRoutingOverrides(orgCfg, rc)
 	h.applyOrgCacheOverrides(orgCfg, rc)
 	h.applyOrgRateLimitOverrides(orgCfg, rc)
@@ -321,6 +320,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		case "generateContent":
 			h.handleGenAINonStream(ctx, w, rc, gp, model, passThrough, googleHeaders)
 		case "streamGenerateContent":
+			ctx = h.withExplicitStreamModelTimeoutFor(ctx, rc, orgCfg, rc.Model, model)
 			h.handleGenAIStream(ctx, w, rc, gp, model, passThrough, googleHeaders)
 		}
 		return
@@ -366,6 +366,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	case "generateContent":
 		h.handleGenAINonStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq)
 	case "streamGenerateContent":
+		ctx = h.withExplicitStreamModelTimeoutFor(ctx, rc, orgCfg, rc.Model, upstreamModel)
 		h.handleGenAIStreamViaCanonical(ctx, w, rc, provider, translator, canonicalReq)
 	}
 }

@@ -184,7 +184,6 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 			defer cancelOuter()
 		}
 	}
-	ctx = h.withExplicitStreamModelTimeout(ctx, r, rc, orgCfg)
 	if !nativePassThrough {
 		if rc.Routing.ComputerUse.Required {
 			writeAnthropicErrorFromError(w, computerUseUnavailable())
@@ -259,6 +258,9 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 			chain = &messagesChain{h: h, orgCfg: orgCfg, provider: provider, model: upstreamModel, req: passThrough, headers: anthropicHeaders}
 		}
 		if isStream {
+			if chain == nil {
+				ctx = h.withExplicitStreamModelTimeoutFor(ctx, rc, orgCfg, rc.Model, upstreamModel)
+			}
 			h.handleAnthropicStream(ctx, w, rc, ap, passThrough, anthropicHeaders, chain)
 		} else {
 			h.handleAnthropicNonStream(ctx, w, rc, ap, passThrough, anthropicHeaders, chain)

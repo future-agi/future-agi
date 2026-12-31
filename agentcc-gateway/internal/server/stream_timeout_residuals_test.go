@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -374,4 +375,470 @@ func TestWaitForStreamStartHonorsStartedThinkingStream(t *testing.T) {
 			}
 		})
 	})
+}
+
+func newSynctestAnthropicFallbackHandlers(
+	t *testing.T,
+	primaryClientTimeout, fallbackClientTimeout, defaultTimeout, maxTimeout time.Duration,
+	modelTimeouts map[string]time.Duration,
+	primaryRT, fallbackRT http.RoundTripper,
+) *Handlers {
+	t.Helper()
+	const (
+		primaryModel  = "claude-sonnet-5-5"
+		fallbackModel = "claude-haiku-5-5"
+	)
+	cfg := routingFixtureConfig()
+	cfg.Server.DefaultRequestTimeout = defaultTimeout
+	cfg.Server.MaxRequestTimeout = maxTimeout
+	cfg.Routing.ModelTimeouts = modelTimeouts
+
+	p1, err := anthropic.New("anthropic-primary", config.ProviderConfig{
+		BaseURL:        "https://primary.anthropic.test",
+		APIKey:         "test-key-1",
+		APIFormat:      "anthropic",
+		Models:         []string{primaryModel},
+		DefaultTimeout: primaryClientTimeout,
+		MaxConcurrent:  10,
+	})
+	if err != nil {
+		t.Fatalf("anthropic.New primary: %v", err)
+	}
+	p1.Through(primaryRT, admission.New("anthropic-primary", 10, time.Second))
+	t.Cleanup(func() { _ = p1.Close() })
+
+	p2, err := anthropic.New("anthropic-fallback", config.ProviderConfig{
+		BaseURL:        "https://fallback.anthropic.test",
+		APIKey:         "test-key-2",
+		APIFormat:      "anthropic",
+		Models:         []string{fallbackModel},
+		DefaultTimeout: fallbackClientTimeout,
+		MaxConcurrent:  10,
+	})
+	if err != nil {
+		t.Fatalf("anthropic.New fallback: %v", err)
+	}
+	p2.Through(fallbackRT, admission.New("anthropic-fallback", 10, time.Second))
+	t.Cleanup(func() { _ = p2.Close() })
+
+	registry, err := providers.NewRegistry(cfg)
+	if err != nil {
+		t.Fatalf("providers.NewRegistry: %v", err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	registry.RegisterProvider("anthropic-primary", p1, []string{primaryModel})
+	registry.RegisterProvider("anthropic-fallback", p2, []string{fallbackModel})
+
+	warm := streaming.NewFlusher(httptest.NewRecorder(), streaming.Stream{})
+	warm.Sent(1)
+	warm.Sent(1)
+	warm.Rest()
+	warm.End()
+
+	cbReg := routing.NewCircuitBreakerRegistry(config.CircuitBreakerConfig{}, nil)
+	hm := routing.NewHealthMonitor(routing.NewLatencyTracker(0.2), cbReg)
+	fo := routing.NewFailover(config.FailoverConfig{
+		Enabled:       true,
+		MaxAttempts:   1,
+		OnTimeout:     true,
+		OnStatusCodes: []int{502, 503, 504},
+	}, registry.Router(), nil, cbReg)
+	mf := routing.NewModelFallbacks(map[string][]string{
+		primaryModel: {fallbackModel},
+	})
+	return NewHandlers(registry, pipeline.NewEngine(), 1<<20, defaultTimeout, maxTimeout,
+		fo, mf, nil, hm, modelTimeouts, nil, nil, nil, config.StreamingGuardrailConfig{}, testModelDBPtr(), nil, nil, nil)
+}
+
+func TestAnthropicThinkingStallFailsOver(t *testing.T) {
+	const (
+		modelLimit   = time.Minute
+		requestLimit = 5 * time.Minute
+		thinkStart   = 10 * time.Second
+	)
+	fallbackFrames := func(text string) []timedServerFrame {
+		return []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fb\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{0, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + text + "\"}}\n\n"},
+			{0, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"},
+			{0, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+		}
+	}
+
+	t.Run("thinking starts then total silence cuts at lastActivity+modelTimeout and fallback answers", func(t *testing.T) {
+		var primaryCalls, fallbackCalls atomic.Int32
+		primaryFrames := []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_p1\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{thinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
+		}
+		h := newSynctestAnthropicFallbackHandlers(t, requestLimit, requestLimit, requestLimit, requestLimit,
+			map[string]time.Duration{"claude-sonnet-5-5": modelLimit},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				return anthropicPipeResponse(r, 0, primaryFrames, true)
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, fallbackFrames("fallback after silence"), false)
+			}),
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), requestLimit)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "fallback after silence") || !strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with fallback after silence", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + modelLimit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
+	})
+
+	t.Run("thinking starts then ping-only SSE cuts at lastActivity+modelTimeout and fallback answers", func(t *testing.T) {
+		var primaryCalls, fallbackCalls atomic.Int32
+		h := newSynctestAnthropicFallbackHandlers(t, requestLimit, requestLimit, requestLimit, requestLimit,
+			map[string]time.Duration{"claude-sonnet-5-5": modelLimit},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				pr, pw := io.Pipe()
+				go func() {
+					defer pw.Close()
+					_, _ = io.WriteString(pw, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_p2\",\"model\":\"claude-sonnet-5-5\"}}\n\n")
+					timer := time.NewTimer(thinkStart)
+					select {
+					case <-r.Context().Done():
+						timer.Stop()
+						_ = pw.CloseWithError(r.Context().Err())
+						return
+					case <-timer.C:
+					}
+					if _, err := io.WriteString(pw, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"); err != nil {
+						return
+					}
+					for {
+						pt := time.NewTimer(20 * time.Second)
+						select {
+						case <-r.Context().Done():
+							pt.Stop()
+							_ = pw.CloseWithError(r.Context().Err())
+							return
+						case <-pt.C:
+						}
+						if _, err := io.WriteString(pw, "event: ping\ndata: {\"type\":\"ping\"}\n\n"); err != nil {
+							return
+						}
+					}
+				}()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+					Body:       pr,
+					Request:    r,
+				}, nil
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, fallbackFrames("fallback after pings"), false)
+			}),
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), requestLimit)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "fallback after pings") || !strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with fallback after pings", w.Code, time.Since(began), w.Body.String())
+			}
+			if want := thinkStart + modelLimit; time.Since(began) != want {
+				t.Errorf("elapsed=%v, want %v", time.Since(began), want)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
+	})
+
+	t.Run("continuous thinking_delta past modelTimeout completes on primary without fallback", func(t *testing.T) {
+		var primaryCalls, fallbackCalls atomic.Int32
+		primaryFrames := []timedServerFrame{
+			{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_p3\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+			{thinkStart, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n"},
+			{30 * time.Second, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"step 1\"}}\n\n"},
+			{30 * time.Second, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"step 2\"}}\n\n"},
+			{30 * time.Second, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"step 3\"}}\n\n"},
+			{30 * time.Second, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-1\"}}\n\n"},
+			{20 * time.Second, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"primary thought complete\"}}\n\n"},
+			{0, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\n"},
+			{0, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+		}
+		h := newSynctestAnthropicFallbackHandlers(t, requestLimit, requestLimit, requestLimit, requestLimit,
+			map[string]time.Duration{"claude-sonnet-5-5": modelLimit},
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				primaryCalls.Add(1)
+				return anthropicPipeResponse(r, 0, primaryFrames, false)
+			}),
+			stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+				fallbackCalls.Add(1)
+				return anthropicPipeResponse(r, 0, fallbackFrames("unexpected fallback"), false)
+			}),
+		)
+		synctest.Test(t, func(t *testing.T) {
+			began := time.Now()
+			ctx, cancel := context.WithTimeout(context.Background(), requestLimit)
+			defer cancel()
+			body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"think deep"}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+			w := httptest.NewRecorder()
+			h.ChatCompletion(w, req)
+			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "primary thought complete") || !strings.Contains(w.Body.String(), "[DONE]") {
+				t.Fatalf("status=%d elapsed=%v body=%s; want 200 with primary thought complete", w.Code, time.Since(began), w.Body.String())
+			}
+			if took := time.Since(began); took < 2*modelLimit {
+				t.Errorf("elapsed=%v, want >= %v", took, 2*modelLimit)
+			}
+			if primaryCalls.Load() != 1 || fallbackCalls.Load() != 0 {
+				t.Errorf("calls primary=%d fallback=%d, want 1 and 0", primaryCalls.Load(), fallbackCalls.Load())
+			}
+		})
+	})
+}
+
+func TestFallbackDoesNotInheritPrimaryModelTimeout(t *testing.T) {
+	const (
+		clientLimit     = time.Minute
+		primaryExplicit = 4 * time.Minute
+		ceiling         = 5 * time.Minute
+		fallbackDelay   = 2 * time.Minute
+	)
+	var primaryCalls, fallbackCalls atomic.Int32
+	var primarySawExplicit, fallbackSawExplicit atomic.Bool
+	var fallbackCtxTimedOut atomic.Bool
+	var fallbackElapsedNs atomic.Int64
+	fallbackFrames := []timedServerFrame{
+		{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_fb\",\"model\":\"claude-haiku-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+		{0, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"late fallback\"}}\n\n"},
+		{0, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"},
+		{0, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+	}
+	h := newSynctestAnthropicFallbackHandlers(t, clientLimit, clientLimit, clientLimit, ceiling,
+		map[string]time.Duration{"claude-sonnet-5-5": primaryExplicit},
+		stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			primaryCalls.Add(1)
+			if d, ok := models.ExplicitTimeout(r.Context()); ok && d == primaryExplicit {
+				primarySawExplicit.Store(true)
+			}
+			return &http.Response{
+				StatusCode: http.StatusServiceUnavailable,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"type":"error","error":{"type":"overloaded_error","message":"busy"}}`)),
+				Request:    r,
+			}, nil
+		}),
+		stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			fallbackCalls.Add(1)
+			if _, ok := models.ExplicitTimeout(r.Context()); ok {
+				fallbackSawExplicit.Store(true)
+			}
+			fbStart := time.Now()
+			resp, err := anthropicPipeResponse(r, fallbackDelay, fallbackFrames, false)
+			fallbackElapsedNs.Store(int64(time.Since(fbStart)))
+			if err == context.DeadlineExceeded {
+				fallbackCtxTimedOut.Store(true)
+			}
+			return resp, err
+		}),
+	)
+	synctest.Test(t, func(t *testing.T) {
+		began := time.Now()
+		ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+		defer cancel()
+		body := `{"model":"claude-sonnet-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}`
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewBufferString(body)).WithContext(ctx)
+		w := httptest.NewRecorder()
+		h.ChatCompletion(w, req)
+		if w.Code == http.StatusOK {
+			t.Fatalf("status=%d elapsed=%v body=%s; fallback must not succeed past its clientTimeout by inheriting primary model_timeouts", w.Code, time.Since(began), w.Body.String())
+		}
+		if !primarySawExplicit.Load() {
+			t.Errorf("primary attempt did not receive its explicit model_timeouts=%v", primaryExplicit)
+		}
+		if fallbackSawExplicit.Load() {
+			t.Errorf("fallback attempt unexpectedly inherited primary ExplicitTimeout")
+		}
+		if !fallbackCtxTimedOut.Load() {
+			t.Errorf("fallback attempt did not end with context.DeadlineExceeded at clientTimeout")
+		}
+		if got := time.Duration(fallbackElapsedNs.Load()); got != clientLimit {
+			t.Errorf("fallback elapsed=%v, want %v (clientTimeout)", got, clientLimit)
+		}
+		if took := time.Since(began); took != clientLimit {
+			t.Errorf("total elapsed=%v, want %v (fallback clientTimeout)", took, clientLimit)
+		}
+		if primaryCalls.Load() != 1 || fallbackCalls.Load() != 1 {
+			t.Errorf("calls primary=%d fallback=%d, want 1 and 1", primaryCalls.Load(), fallbackCalls.Load())
+		}
+	})
+}
+
+func TestWaitForStreamStartIdleAndAdapterBounds(t *testing.T) {
+	const modelLimit = time.Minute
+
+	t.Run("thinking stall cuts at lastActivity+attemptTimeout while live stays alive", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hard, cancelHard := context.WithTimeout(context.Background(), 5*modelLimit)
+			defer cancelHard()
+			live, cancelLive := models.WithStreamLimit(hard, 5*modelLimit)
+			defer cancelLive()
+			begin, cancelBegin := context.WithTimeout(live, modelLimit)
+			defer cancelBegin()
+
+			chunks := make(chan models.StreamChunk, 4)
+			errs := make(chan error, 1)
+			go func() {
+				time.Sleep(10 * time.Second)
+				models.StreamStarted(live)
+				models.StreamActivity(live)
+			}()
+
+			began := time.Now()
+			_, _, longer, err := waitForStreamStart(begin, live, began, chunks, errs, false)
+			if err != context.DeadlineExceeded {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+			if !longer {
+				t.Error("longer = false, want true")
+			}
+			if live.Err() != nil {
+				t.Fatalf("live.Err() = %v, want nil so failover can run", live.Err())
+			}
+			if want := 10*time.Second + modelLimit; time.Since(began) != want {
+				t.Errorf("elapsed = %v, want %v", time.Since(began), want)
+			}
+		})
+	})
+
+	t.Run("ping-only StreamWait after thinking still cuts at lastActivity+attemptTimeout while live stays alive", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hard, cancelHard := context.WithTimeout(context.Background(), 5*modelLimit)
+			defer cancelHard()
+			live, cancelLive := models.WithStreamLimit(hard, modelLimit)
+			defer cancelLive()
+			begin, cancelBegin := context.WithTimeout(live, modelLimit)
+			defer cancelBegin()
+
+			done := make(chan struct{})
+			defer close(done)
+			chunks := make(chan models.StreamChunk, 4)
+			errs := make(chan error, 1)
+			go func() {
+				time.Sleep(10 * time.Second)
+				models.StreamStarted(live)
+				models.StreamActivity(live)
+				for {
+					timer := time.NewTimer(20 * time.Second)
+					select {
+					case <-done:
+						timer.Stop()
+						return
+					case <-timer.C:
+					}
+					models.StreamWait(live)
+					models.StreamGot(live, true)
+				}
+			}()
+
+			began := time.Now()
+			_, _, longer, err := waitForStreamStart(begin, live, began, chunks, errs, false)
+			if err != context.DeadlineExceeded {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+			if !longer {
+				t.Error("longer = false, want true")
+			}
+			if live.Err() != nil {
+				t.Fatalf("live.Err() = %v, want nil so failover can run", live.Err())
+			}
+			if want := 10*time.Second + modelLimit; time.Since(began) != want {
+				t.Errorf("elapsed = %v, want %v", time.Since(began), want)
+			}
+		})
+	})
+
+	t.Run("StreamStarted without StreamActivity keeps attempt deadline while live stays alive", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			hard, cancelHard := context.WithTimeout(context.Background(), 5*modelLimit)
+			defer cancelHard()
+			live, cancelLive := models.WithStreamLimit(hard, 5*modelLimit)
+			defer cancelLive()
+			begin, cancelBegin := context.WithTimeout(live, modelLimit)
+			defer cancelBegin()
+
+			chunks := make(chan models.StreamChunk, 4)
+			errs := make(chan error, 1)
+			go func() {
+				time.Sleep(10 * time.Second)
+				models.StreamStarted(live)
+			}()
+
+			began := time.Now()
+			_, _, _, err := waitForStreamStart(begin, live, began, chunks, errs, false)
+			if err != context.DeadlineExceeded {
+				t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+			}
+			if live.Err() != nil {
+				t.Fatalf("live.Err() = %v, want nil so failover can run", live.Err())
+			}
+			if took := time.Since(began); took != modelLimit {
+				t.Errorf("elapsed = %v, want %v", took, modelLimit)
+			}
+		})
+	})
+}
+
+func TestSingleProviderAnthropicMessagesStreamHonorsModelTimeout(t *testing.T) {
+	const (
+		clientLimit = 60 * time.Millisecond
+		explicit    = 2 * time.Second
+		ceiling     = 5 * time.Second
+		headerDelay = 180 * time.Millisecond
+	)
+	frames := []timedServerFrame{
+		{0, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_nat\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-sonnet-5-5\",\"usage\":{\"input_tokens\":5}}}\n\n"},
+		{0, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"},
+		{0, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"native ok\"}}\n\n"},
+		{0, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"},
+		{0, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n"},
+		{0, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"},
+	}
+	var sawExplicit atomic.Int64
+	h := newSynctestAnthropicHandlers(t, clientLimit, clientLimit, ceiling, map[string]time.Duration{"claude-sonnet-5-5": explicit},
+		stubRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if d, ok := models.ExplicitTimeout(r.Context()); ok {
+				sawExplicit.Store(int64(d))
+			}
+			return anthropicPipeResponse(r, headerDelay, frames, false)
+		}))
+	ctx, cancel := context.WithTimeout(context.Background(), ceiling)
+	defer cancel()
+	body := `{"model":"claude-sonnet-5-5","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"hi"}]}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(body)).WithContext(ctx)
+	w := httptest.NewRecorder()
+	h.AnthropicMessages(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "native ok") {
+		t.Fatalf("status=%d body=%s; want 200 with native ok", w.Code, w.Body.String())
+	}
+	if got := time.Duration(sawExplicit.Load()); got != explicit {
+		t.Errorf("single-provider /v1/messages saw ExplicitTimeout=%v, want %v", got, explicit)
+	}
 }

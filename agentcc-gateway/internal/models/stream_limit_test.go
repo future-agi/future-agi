@@ -438,3 +438,69 @@ func TestStreamActivityExtendsStartedLimits(t *testing.T) {
 		})
 	})
 }
+
+func TestStreamLastActivity(t *testing.T) {
+	if ts, ok := StreamLastActivity(nil); ok || !ts.IsZero() {
+		t.Fatalf("StreamLastActivity(nil) = (%v, %v), want (zero, false)", ts, ok)
+	}
+	if ts, ok := StreamLastActivity(context.Background()); ok || !ts.IsZero() {
+		t.Fatalf("StreamLastActivity(bg) = (%v, %v), want (zero, false)", ts, ok)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := WithStreamLimit(context.Background(), limit)
+		defer cancel()
+
+		// Unstarted limit records no activity even if StreamActivity is called.
+		StreamActivity(ctx)
+		if ts, ok := StreamLastActivity(ctx); ok || !ts.IsZero() {
+			t.Fatalf("unstarted StreamLastActivity = (%v, %v), want (zero, false)", ts, ok)
+		}
+
+		// StreamStarted alone does not fabricate lastActivity.
+		StreamStarted(ctx)
+		if ts, ok := StreamLastActivity(ctx); ok || !ts.IsZero() {
+			t.Fatalf("started-only StreamLastActivity = (%v, %v), want (zero, false)", ts, ok)
+		}
+
+		time.Sleep(10 * time.Second)
+		firstAt := time.Now()
+		StreamActivity(ctx)
+		if ts, ok := StreamLastActivity(ctx); !ok || !ts.Equal(firstAt) {
+			t.Fatalf("after first StreamActivity = (%v, %v), want (%v, true)", ts, ok, firstAt)
+		}
+
+		// Keepalive reads (StreamWait/StreamGot) must NEVER advance lastActivity.
+		time.Sleep(20 * time.Second)
+		StreamWait(ctx)
+		StreamGot(ctx, true)
+		if ts, ok := StreamLastActivity(ctx); !ok || !ts.Equal(firstAt) {
+			t.Fatalf("StreamWait mutated lastActivity = (%v, %v), want (%v, true)", ts, ok, firstAt)
+		}
+
+		// Real activity advances lastActivity.
+		time.Sleep(15 * time.Second)
+		secondAt := time.Now()
+		StreamActivity(ctx)
+		if ts, ok := StreamLastActivity(ctx); !ok || !ts.Equal(secondAt) {
+			t.Fatalf("after second StreamActivity = (%v, %v), want (%v, true)", ts, ok, secondAt)
+		}
+
+		// StreamAgain resets started and clears lastActivity for the next attempt.
+		child, cancelChild := context.WithCancel(ctx)
+		cancelChild()
+		StreamAgain(ctx)
+		if ts, ok := StreamLastActivity(ctx); ok || !ts.IsZero() {
+			t.Fatalf("after StreamAgain = (%v, %v), want (zero, false)", ts, ok)
+		}
+
+		// A dying canceled attempt must not pollute the fresh attempt on parent ctx.
+		StreamStarted(child)
+		StreamActivity(child)
+		if StreamHasStarted(ctx) {
+			t.Fatal("canceled child StreamStarted mutated reset parent")
+		}
+		if ts, ok := StreamLastActivity(ctx); ok || !ts.IsZero() {
+			t.Fatalf("canceled child StreamActivity mutated reset parent: (%v, %v)", ts, ok)
+		}
+	})
+}

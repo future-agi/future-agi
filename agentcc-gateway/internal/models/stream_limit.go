@@ -80,20 +80,21 @@ type streamLimit struct {
 	done            chan struct{}
 	settled         chan struct{} // closed once the contexts made from it have ended too
 
-	mu      sync.Mutex
-	err     error
-	onEnd   map[*func()]struct{} // AfterFunc's
-	timer   *time.Timer
-	until   time.Time // when the limit ends the call, moved on by each wait
-	started bool
-	waits   int           // reads that wait for the provider now
-	since   time.Time     // when the first of them began
-	waited  time.Duration // how long the last read waited for nothing
-	read    bool          // the stream's reader reports its waits
-	resting bool          // the timer is off: nothing waits for the provider
-	paused  int           // streams that the gateway lets wait now (StreamPaused)
-	cut     bool          // the time of the call ended while its stream waited so
-	goOn    func() time.Duration
+	mu           sync.Mutex
+	err          error
+	onEnd        map[*func()]struct{} // AfterFunc's
+	timer        *time.Timer
+	until        time.Time // when the limit ends the call, moved on by each wait
+	started      bool
+	lastActivity time.Time     // time of the latest real StreamActivity (never updated by StreamWait)
+	waits        int           // reads that wait for the provider now
+	since        time.Time     // when the first of them began
+	waited       time.Duration // how long the last read waited for nothing
+	read         bool          // the stream's reader reports its waits
+	resting      bool          // the timer is off: nothing waits for the provider
+	paused       int           // streams that the gateway lets wait now (StreamPaused)
+	cut          bool          // the time of the call ended while its stream waited so
+	goOn         func() time.Duration
 }
 
 func (l *streamLimit) Done() <-chan struct{} { return l.done }
@@ -231,13 +232,16 @@ func streamLimitOf(ctx context.Context) *streamLimit {
 // StreamStarted says that the answer of ctx's call has begun: from now on its
 // WithStreamLimit bounds the waits for more of it. A ctx without one ignores it.
 func StreamStarted(ctx context.Context) {
+	if ctx == nil || ctx.Err() != nil {
+		return
+	}
 	l := streamLimitOf(ctx)
 	if l == nil {
 		return
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !l.started {
+	if l.err == nil && !l.started {
 		l.started = true
 		l.moveOnLocked()
 	}
@@ -258,20 +262,41 @@ func StreamHasStarted(ctx context.Context) bool {
 	return l.started
 }
 
-// StreamActivity extends the idle deadline of every started WithStreamLimit on
-// ctx when non-keepalive model activity arrives (such as extended-thinking
-// deltas). It never bypasses unstarted start deadlines or parent hard ceilings.
+// StreamActivity records real non-keepalive model activity (such as
+// extended-thinking deltas) and extends the idle deadline of every started
+// WithStreamLimit on ctx. It never bypasses unstarted start deadlines or parent
+// hard ceilings, and keepalive reads (StreamWait) never update lastActivity.
 func StreamActivity(ctx context.Context) {
-	if ctx == nil {
+	if ctx == nil || ctx.Err() != nil {
 		return
 	}
+	now := time.Now()
 	for l := streamLimitOf(ctx); l != nil; l = l.outer {
 		l.mu.Lock()
 		if l.err == nil && l.started {
+			l.lastActivity = now
 			l.moveOnLocked()
 		}
 		l.mu.Unlock()
 	}
+}
+
+// StreamLastActivity reports the timestamp of the most recent non-keepalive
+// StreamActivity on ctx's started WithStreamLimit, if any.
+func StreamLastActivity(ctx context.Context) (time.Time, bool) {
+	if ctx == nil {
+		return time.Time{}, false
+	}
+	l := streamLimitOf(ctx)
+	if l == nil {
+		return time.Time{}, false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if !l.started || l.lastActivity.IsZero() {
+		return time.Time{}, false
+	}
+	return l.lastActivity, true
 }
 
 // StreamOpened says that ctx's call was answered with a stream that has not begun
@@ -303,6 +328,7 @@ func StreamAgain(ctx context.Context) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.lastActivity = time.Time{}
 	if l.started {
 		l.started = false
 		l.moveOnLocked()

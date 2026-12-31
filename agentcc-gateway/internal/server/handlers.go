@@ -1624,18 +1624,30 @@ func withRequestTimeout(ctx context.Context, r *http.Request, timeout time.Durat
 	}
 }
 
-// withExplicitStreamModelTimeout records an explicit routing.model_timeouts
-// value on ctx for streamed calls so common.DoStream honors it above a shorter
-// provider client timeout. Caller timeout headers already attach explicit
+// withExplicitStreamModelTimeoutFor records an explicit routing.model_timeouts
+// value on ctx for a single streamed attempt so common.DoStream honors it above
+// a shorter provider client timeout. Routed streams attach this per attempt in
+// withModelAttemptTimeout/openRoutedStream so fallback models never inherit the
+// primary model's timeout. Caller timeout headers already attach explicit
 // timeout in withRequestTimeout and keep precedence.
-func (h *Handlers) withExplicitStreamModelTimeout(ctx context.Context, r *http.Request, rc *models.RequestContext, orgCfg *tenant.OrgConfig) context.Context {
+func (h *Handlers) withExplicitStreamModelTimeoutFor(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, asked, model string) context.Context {
 	if rc == nil || !rc.IsStream {
 		return ctx
 	}
-	if _, asked := middleware.RequestTimeoutHeader(r); asked {
-		return ctx
+	if len(rc.RequestHeaders) > 0 {
+		if _, hasHeader := middleware.RequestTimeoutHeader(&http.Request{Header: rc.RequestHeaders}); hasHeader {
+			return ctx
+		}
 	}
-	if d, ok := h.resolveModelTimeoutFor(orgCfg, rc.Model, h.maxTimeout); ok && d > 0 {
+	ceiling := h.maxTimeout
+	if isAsyncJobContext(ctx) {
+		ceiling = 0
+	}
+	d, ok := h.resolveModelTimeoutFor(orgCfg, asked, ceiling)
+	if !ok {
+		d, ok = h.resolveModelTimeoutFor(orgCfg, model, ceiling)
+	}
+	if ok && d > 0 {
 		return models.WithExplicitTimeout(ctx, d)
 	}
 	return ctx
@@ -1834,7 +1846,6 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx, cancel := withRequestTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), r, outerTimeout, req.Stream)
-	ctx = h.withExplicitStreamModelTimeout(ctx, r, rc, orgCfg)
 	defer cancel()
 
 	// --- Phase 12A: Advanced routing pipeline ---
