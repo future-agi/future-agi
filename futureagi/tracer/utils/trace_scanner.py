@@ -337,6 +337,7 @@ def _emit_scanner_billing(
                 properties={
                     "source": "trace_scanner",
                     "source_id": str(project_id),
+                    "workspace_id": str(getattr(project, "workspace_id", None) or ""),
                     "traces_scanned": len(stored),
                     "issues_found": sum(len(r.issues) for r in results),
                     "raw_cost_usd": str(cost_usd),

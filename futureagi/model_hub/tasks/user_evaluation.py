@@ -1777,6 +1777,7 @@ def _emit_localization_usage(task: ErrorLocalizerTask, localizer) -> None:
                     properties={
                         "source": "error_localizer",
                         "source_id": str(task.id),
+                        "workspace_id": str(getattr(task, "workspace_id", None) or ""),
                         "raw_cost_usd": str(actual_cost),
                         **cost_flag,
                         **llm_usage_properties(getattr(localizer, "error_agent", None)),

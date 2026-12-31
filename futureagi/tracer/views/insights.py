@@ -923,7 +923,15 @@ def _billing():
 
 
 def _charge(
-    org, cost_usd, source: str, source_id, *, unpriced=False, spend=None, models=None
+    org,
+    cost_usd,
+    source: str,
+    source_id,
+    *,
+    unpriced=False,
+    spend=None,
+    models=None,
+    workspace_id=None,
 ) -> None:
     """Charge a step's model spend as AI credits (a no-op without billing).
     ``spend`` puts its calls and tokens on the usage event, and its flag for
@@ -939,6 +947,7 @@ def _charge(
             spend=spend,
             unpriced=unpriced,
             models=models,
+            workspace_id=workspace_id,
         )
 
 
@@ -1543,7 +1552,8 @@ class InsightDraftView(InsightsLicenseRequired, APIView):
         draft, _, InsightModelError = modules
         data = request.validated_data
         org = _org(request)
-        if _project(request, data["project_id"]) is None:
+        project = _project(request, data["project_id"])
+        if project is None:
             return self._gm.not_found("Project not found")
         denied = _gate(self._gm, org)
         if denied:
@@ -1572,7 +1582,13 @@ class InsightDraftView(InsightsLicenseRequired, APIView):
                 str(exc),
                 code="insight_unavailable",
             )
-        _charge(org, result.pop("cost_usd", 0), "insights_draft", data["project_id"])
+        _charge(
+            org,
+            result.pop("cost_usd", 0),
+            "insights_draft",
+            data["project_id"],
+            workspace_id=project.workspace_id,
+        )
         return self._gm.success_response(result)
 
 
@@ -1603,6 +1619,7 @@ class InsightPreviewView(InsightsLicenseRequired, APIView):
             source_id=data["project_id"],
             project=project,
             project_id=str(data["project_id"]),
+            workspace_id=project.workspace_id,
         )
 
 
@@ -1618,6 +1635,7 @@ def preview_report(
     project_id="",
     engine=None,
     read_options=None,
+    workspace_id=None,
 ):
     """What a report would read from a few units: the gate, the rate limit,
     the credit check, the preview, and its charge. One sequence for Observe's
@@ -1676,6 +1694,7 @@ def preview_report(
         source_id,
         spend=spend,
         models=_ran_on(engine),
+        workspace_id=workspace_id,
     )
     return gm.success_response({"units": units})
 
@@ -2371,5 +2390,6 @@ def answer_report_question(gm, org, run, data):
         run.id,
         spend=spend,
         models=_ran_on(pinned(run.settings)),
+        workspace_id=getattr(run, "workspace_id", None),
     )
     return gm.success_response(answer)

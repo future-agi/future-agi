@@ -1044,6 +1044,12 @@ def run_eval_func(
                 if isinstance(raw_usage_properties, Mapping)
                 else {}
             )
+            usage_workspace = kwargs.get("workspace")
+            usage_workspace_id = getattr(usage_workspace, "id", usage_workspace)
+            if usage_workspace_id:
+                extra_usage_properties.setdefault(
+                    "workspace_id", str(usage_workspace_id)
+                )
 
             billed: float | None = 0
             if (

@@ -155,11 +155,12 @@ def test_retell_and_bland_rehost_forward_provider_call_id():
 
     exec_id = uuid4()
     org_id = uuid4()
+    ws_id = uuid4()
     proj_id = uuid4()
     op = SimpleNamespace(project_id=proj_id)
     test_exec = SimpleNamespace(
         agent_definition=SimpleNamespace(observability_provider=op),
-        run_test=SimpleNamespace(organization_id=org_id),
+        run_test=SimpleNamespace(organization_id=org_id, workspace_id=ws_id),
     )
 
     retell_call = SimpleNamespace(

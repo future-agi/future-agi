@@ -625,6 +625,7 @@ class RetellService(VoiceServiceBlueprint):
         )
         project_id = str(op.project_id) if op and op.project_id else None
         organization_id = str(call.test_execution.run_test.organization_id)
+        workspace_id = getattr(call.test_execution.run_test, "workspace_id", None)
         raw_provider_call_id = (
             retell_data.get("call_id") or call.service_provider_call_id
         )
@@ -689,6 +690,7 @@ class RetellService(VoiceServiceBlueprint):
                         properties={
                             "source": "simulate",
                             "source_id": str(call_execution_id),
+                            "workspace_id": str(workspace_id or ""),
                             "artifact_type": url_type,
                         },
                     )

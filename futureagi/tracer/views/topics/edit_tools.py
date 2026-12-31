@@ -227,7 +227,13 @@ class TopicSplitSuggestView(TopicsLicenseRequired, APIView):
                 MODEL_UNAVAILABLE,
                 code="model_unavailable",
             )
-        charge(organization, spend, BILLING_SOURCE, topic.id)
+        charge(
+            organization,
+            spend,
+            BILLING_SOURCE,
+            topic.id,
+            workspace_id=project.workspace_id,
+        )
         # The shares are over the topic's last 30 days; the drawer heads
         # them with that count, not the page's window.
         total = _topic_total(project, topic)

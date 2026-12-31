@@ -198,6 +198,7 @@ async def improve_prompt_async(
                         properties={
                             "source": "run_prompt_improve",
                             "source_id": str(improve_id),
+                            "workspace_id": str(workspace_id or ""),
                             "raw_cost_usd": str(actual_cost),
                             **llm_usage_properties(prompt_generator),
                         },

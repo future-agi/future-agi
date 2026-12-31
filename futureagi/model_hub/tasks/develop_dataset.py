@@ -786,6 +786,9 @@ def create_synthetic_dataset(
                             properties={
                                 "source": "synthetic_dataset",
                                 "source_id": str(dataset.id),
+                                "workspace_id": str(
+                                    getattr(dataset, "workspace_id", None) or ""
+                                ),
                                 "raw_cost_usd": str(actual_cost),
                                 **cost_flag,
                                 **llm_usage_properties(agent),

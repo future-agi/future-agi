@@ -1445,7 +1445,11 @@ def test_cluster_analysis_step_runs_once_its_frame_is_checked_and_sent(
     assert len(saved) == 1
     assert NEW_DIAGNOSIS in saved[0]
     # Billed once, from the worker, under the conversation.
-    details = {"source_id": str(conversation.id), "stopped": False}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": False,
+        "workspace_id": workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
 
@@ -1507,7 +1511,11 @@ def test_refused_cluster_analysis_step_skips_dispatch_and_bills_once(
     assert posted == []
     assert _saved_answers(conversation) == []
     # Billed once, from the worker, for the run the consumer stopped.
-    details = {"source_id": str(conversation.id), "stopped": True}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": True,
+        "workspace_id": workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
 
@@ -1562,7 +1570,11 @@ def test_refusal_after_the_worker_finished_still_bills_the_run_once(
     cluster.refresh_from_db()
     assert cluster.rca_synthesis == NEW_DIAGNOSIS
     assert posted == [str(cluster.id)]
-    details = {"source_id": str(conversation.id), "stopped": False}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": False,
+        "workspace_id": workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
 
@@ -1741,7 +1753,11 @@ def _checked_cluster_analysis(
         assert saved == []
         assert statuses[-1] == "cancelled"
     # The worker reports a refusal even before the answer gets to the socket.
-    details = {"source_id": str(conversation.id), "stopped": not stored}
+    details = {
+        "source_id": str(conversation.id),
+        "stopped": not stored,
+        "workspace_id": consumer.workspace.id,
+    }
     assert worker_bills == [(0.25, details)]
     assert consumer_bills == []
     if disconnect or stored:

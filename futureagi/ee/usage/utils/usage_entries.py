@@ -1842,6 +1842,7 @@ def log_and_deduct_cost_for_resource_request(
                         amount=max(total_rows, 1),
                         properties={
                             "source": api_call_type,
+                            "workspace_id": str(getattr(workspace, "id", None) or ""),
                             "total_rows": total_rows,
                         },
                     )

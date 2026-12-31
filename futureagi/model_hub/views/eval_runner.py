@@ -2134,6 +2134,9 @@ class EvaluationRunner:
                 and UsageEvent is not None
                 and BillingEventType is not None
             ):
+                cell_workspace_id = getattr(self, "workspace_id", None) or getattr(
+                    getattr(self, "dataset", None), "workspace_id", None
+                )
                 # Jev is billed the one way every eval path bills it (the
                 # flat per-run fee, attempt-stable ids); anything else, or
                 # a build without the Jev module, is billed as before.
@@ -2147,6 +2150,7 @@ class EvaluationRunner:
                         if api_call_log_row is not None
                         else f"{self.replace_column_id}:{row.id}"
                     ),
+                    workspace_id=cell_workspace_id,
                 ):
                     event_props = {
                         "source": self.source,
@@ -2158,6 +2162,7 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
+                        "workspace_id": str(cell_workspace_id or ""),
                         "unit": "check" if _is_code_eval else "run",
                         # One run on every plan. Plans sold before Pricing V2
                         # pay one credit for it, whatever the model cost.

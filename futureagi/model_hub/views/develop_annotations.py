@@ -700,6 +700,10 @@ class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet
                         properties={
                             "source": "annotation",
                             "source_id": str(annotation.id),
+                            "workspace_id": str(
+                                getattr(getattr(request, "workspace", None), "id", None)
+                                or ""
+                            ),
                         },
                     )
                 )
