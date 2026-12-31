@@ -150,6 +150,8 @@ const SAMPLE_WORLD = {
   },
   checks: NOT_RUN_CHECKS,
   check_details: {},
+  checks_passed: 0,
+  checks_ran: false,
   release_digest: null,
   suite_digest: null,
 };
@@ -556,6 +558,12 @@ describe("ContainerImageForm (World from your image)", () => {
       ...SAMPLE_WORLD,
       status: "inspected",
       design_job_id: "job-prev-9",
+      checks: { ...NOT_RUN_CHECKS, starts_from_pinned_image: "failed" },
+      check_details: {
+        starts_from_pinned_image: "The pinned digest could not be confirmed.",
+      },
+      checks_passed: 0,
+      checks_ran: true,
       reviews: {
         tables: true,
         tools: true,
@@ -573,6 +581,20 @@ describe("ContainerImageForm (World from your image)", () => {
     expect(
       screen.getByRole("button", { name: "Build environment" }),
     ).toBeEnabled();
+    const checksTitle = screen.getByText("6. Checks (0 of 4 passed)");
+    expect(
+      screen
+        .getByText(/^5\. Relationships/)
+        .compareDocumentPosition(checksTitle) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    const failedRow = screen
+      .getByRole("list", { name: "Checks" })
+      .querySelector('[data-stage-id="starts_from_pinned_image"]');
+    expect(failedRow).toHaveAttribute("data-stage-status", "failed");
+    expect(
+      screen.getByText("The pinned digest could not be confirmed."),
+    ).toBeInTheDocument();
     fireEvent.click(openStoppedBtn);
     expect(mocks.navigate).toHaveBeenCalledWith(
       "/dashboard/simulate/environments/job-prev-9",

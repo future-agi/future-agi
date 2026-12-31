@@ -60450,6 +60450,8 @@ export interface HarnessImageWorldResponseApi {
   reviews: HarnessImageWorldResponseApiReviews;
   checks: HarnessImageWorldResponseApiChecks;
   check_details: HarnessImageWorldResponseApiCheckDetails;
+  readonly checks_passed?: number;
+  readonly checks_ran?: boolean;
   release_digest: string;
   suite_digest: string;
   scenario_count: number;

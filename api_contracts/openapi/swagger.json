@@ -337861,6 +337861,16 @@
                         "x-nullable": true
                     }
                 },
+                "checks_passed": {
+                    "title": "Checks passed",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "checks_ran": {
+                    "title": "Checks ran",
+                    "type": "boolean",
+                    "readOnly": true
+                },
                 "release_digest": {
                     "title": "Release digest",
                     "type": "string",

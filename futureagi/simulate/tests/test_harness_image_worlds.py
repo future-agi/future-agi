@@ -3516,6 +3516,209 @@ class TestImageWorldBuild:
         )
         assert HarnessSuiteRelease.no_workspace_objects.count() == suite_count_before
 
+    def test_failed_check_that_stops_the_build_is_saved_until_the_next_build(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        user,
+        monkeypatch,
+        tmp_path,
+        settings,
+    ):
+        """The result file only says the build stopped; the checks are in the last refusal to seal."""
+        from datetime import timedelta
+
+        from django.utils import timezone as dj_timezone
+
+        from simulate.models import (
+            HostedHarnessAttempt,
+            HostedHarnessConversation,
+            HostedHarnessConversationEvent,
+        )
+        from simulate.services import harness_designs
+        from simulate.services.hosted_harness import create_hosted_job
+
+        settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = True
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        build = harness_image_worlds.claim_image_world_build(row)
+        job, _ = create_hosted_job(
+            organization,
+            build.payload,
+            idempotency_key=build.idempotency_key,
+            workspace=workspace,
+        )
+        harness_image_worlds.bind_image_world_build(row, job)
+        job.current_attempt_number = 1
+        job.save(update_fields=["current_attempt_number"])
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            state=HostedHarnessAttempt.State.RUNNING,
+            expires_at=dj_timezone.now() + timedelta(hours=1),
+        )
+        conversation, _ = HostedHarnessConversation.no_workspace_objects.get_or_create(
+            job=job,
+            defaults={"organization": organization, "workspace": workspace},
+        )
+        refused = (
+            "container_world_unproved: refusing to seal unproved container world; "
+            "failed checks: "
+        )
+        answers = [
+            # Fixed by the builder before its last try, so it must not be shown.
+            (
+                "check_design",
+                f"Would not seal. {refused}resets_to_same_state_twice (x)",
+            ),
+            (
+                "finish_design",
+                f"Not finished; nothing was sealed. {refused}reference_solution_passes "
+                "(Refund with no order number: reference solution failed sub-goals: "
+                "refunded (psycopg.OperationalError at /work/world))",
+            ),
+            ("edit_scenario", "no such scenario"),
+        ]
+        for sequence, (tool, text) in enumerate(answers, start=1):
+            HostedHarnessConversationEvent.no_workspace_objects.create(
+                event_id=f"{job.id}-{sequence}",
+                conversation=conversation,
+                sequence=sequence,
+                kind="tool_result",
+                payload={"tool": tool, "text": text, "is_error": True},
+                digest="sha256:" + "0" * 64,
+                emitted_at=dj_timezone.now(),
+            )
+        out = tmp_path / "out_unproved"
+        out.mkdir()
+        (out / "result.json").write_text(
+            json.dumps(
+                {
+                    "status": "failed",
+                    "attempt_id": str(attempt.id),
+                    "failure": {"code": "design_stopped", "message": "gave up"},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        harness_designs.complete_design(attempt, out)
+
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.INSPECTED
+        shown = auth_client.get(f"/simulate/api/harness-image-worlds/{row.id}/")
+        assert shown.status_code == 200, shown.data
+        assert shown.data["checks"] == {
+            **dict.fromkeys(CHECK_NAMES, "passed"),
+            "reference_solution_passes": "failed",
+        }
+        assert shown.data["check_details"]["reference_solution_passes"] == (
+            "The reference solution failed on Refund with no order number."
+        )
+        assert "psycopg" not in json.dumps(shown.data["check_details"])
+        assert shown.data["checks_passed"] == 3
+        assert shown.data["checks_ran"] is True
+
+        harness_image_worlds.claim_image_world_build(row)
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.BUILDING
+        assert row.checks == {
+            **dict.fromkeys(CHECK_NAMES, "passed"),
+            "reference_solution_passes": "not_run",
+        }
+        assert row.check_details == {}
+
+        # The stored results belong to the last build, so a running build shows none.
+        building = auth_client.get(f"/simulate/api/harness-image-worlds/{row.id}/")
+        assert building.status_code == 200, building.data
+        assert building.data["status"] == "building"
+        assert building.data["checks"] == dict.fromkeys(CHECK_NAMES, "not_run")
+        assert building.data["check_details"] == {}
+        assert building.data["checks_passed"] == 0
+        assert building.data["checks_ran"] is False
+
+    def test_reclaim_forgets_failed_checks_and_keeps_passed_ones(
+        self, organization, workspace, user, monkeypatch, settings
+    ):
+        from simulate.services.hosted_harness import create_hosted_job
+
+        settings.HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = True
+        row = self._create_reviewed_inspection(
+            organization, workspace, user, monkeypatch
+        )
+        build = harness_image_worlds.claim_image_world_build(row)
+        job, _ = create_hosted_job(
+            organization,
+            build.payload,
+            idempotency_key=build.idempotency_key,
+            workspace=workspace,
+        )
+        harness_image_worlds.bind_image_world_build(row, job)
+        row.refresh_from_db()
+        row.status = HarnessImageWorldInspection.Status.INSPECTED
+        row.checks = {
+            "starts_from_pinned_image": "passed",
+            "resets_to_same_state_twice": "failed",
+            "reference_solution_passes": "passed",
+            "wrong_answer_fails": "failed",
+        }
+        row.check_details = {
+            "starts_from_pinned_image": "digest ok",
+            "resets_to_same_state_twice": "reset digest aa != baseline bb",
+            "reference_solution_passes": "all 2 authored scenarios passed",
+            "wrong_answer_fails": "Late refund: negative controls passed x",
+        }
+        row.save(update_fields=["status", "checks", "check_details", "updated_at"])
+
+        reclaimed = harness_image_worlds.reclaim_image_world_build(job)
+
+        assert reclaimed is not None
+        row.refresh_from_db()
+        assert row.status == HarnessImageWorldInspection.Status.BUILDING
+        assert row.checks == {
+            "starts_from_pinned_image": "passed",
+            "resets_to_same_state_twice": "not_run",
+            "reference_solution_passes": "passed",
+            "wrong_answer_fails": "not_run",
+        }
+        assert row.check_details == {
+            "starts_from_pinned_image": "digest ok",
+            "reference_solution_passes": "all 2 authored scenarios passed",
+        }
+
+    def test_a_check_missing_from_the_proof_report_did_not_run(self):
+        from simulate.services.harness_image_worlds import _extract_proof_verdicts
+
+        checks, details = _extract_proof_verdicts(
+            {
+                "checks": [
+                    {
+                        "name": "starts_from_pinned_image",
+                        "passed": True,
+                        "detail": "ok",
+                    },
+                    {
+                        "name": "resets_to_same_state_twice",
+                        "passed": False,
+                        "detail": "drift",
+                    },
+                ]
+            }
+        )
+
+        assert checks == {
+            "starts_from_pinned_image": "passed",
+            "resets_to_same_state_twice": "failed",
+            "reference_solution_passes": "not_run",
+            "wrong_answer_fails": "not_run",
+        }
+        assert details == {
+            "starts_from_pinned_image": "ok",
+            "resets_to_same_state_twice": "drift",
+        }
+
     def test_legacy_extract_and_rebuild_preserves_enum_values(self, monkeypatch):
         import sys
         import types

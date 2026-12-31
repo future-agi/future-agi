@@ -9,6 +9,7 @@ from simulate.models.harness_image_world import (
     RELEASE_NAME_MAX_LENGTH,
     RELEASE_NAME_REGEX,
     REVIEW_SECTIONS,
+    HarnessImageWorldInspection,
 )
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
@@ -180,12 +181,27 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
     reviews = serializers.DictField(child=serializers.BooleanField())
     checks = serializers.DictField(child=serializers.CharField())
     check_details = serializers.DictField()
+    checks_passed = serializers.IntegerField(read_only=True)
+    checks_ran = serializers.BooleanField(read_only=True)
     release_digest = serializers.CharField(allow_null=True, allow_blank=True)
     suite_digest = serializers.CharField(allow_null=True, allow_blank=True)
     scenario_count = serializers.IntegerField()
     inspected_at = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()
+
+    def to_representation(self, instance):
+        from simulate.services.harness_image_world_checks import public_checks
+
+        data = super().to_representation(instance)
+        data.update(
+            public_checks(
+                data["checks"],
+                data["check_details"],
+                building=data["status"] == HarnessImageWorldInspection.Status.BUILDING,
+            )
+        )
+        return data
 
     def get_status(self, obj) -> str:
         from simulate.services.harness_image_worlds import effective_inspection_status
