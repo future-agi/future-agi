@@ -11513,52 +11513,38 @@
         "/agentcc/analytics/guardrail-rules/": {
             "get": {
                 "operationId": "agentcc_analytics_guardrail_rules",
-                "description": "Per-rule guardrail trigger breakdown.",
+                "description": "Rules that fired in the time range, with how often each one did.",
                 "parameters": [
                     {
-                        "name": "page",
+                        "name": "start",
                         "in": "query",
-                        "description": "A page number within the paginated result set.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "date-time"
                     },
                     {
-                        "name": "limit",
+                        "name": "end",
                         "in": "query",
-                        "description": "Number of results to return per page.",
                         "required": false,
-                        "type": "integer"
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "api_key_id",
+                        "in": "query",
+                        "description": "Gateway key id (not the API key's UUID primary key).",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
                     }
                 ],
                 "responses": {
                     "200": {
                         "description": "",
                         "schema": {
-                            "required": [
-                                "count",
-                                "results"
-                            ],
-                            "type": "object",
-                            "properties": {
-                                "count": {
-                                    "type": "integer"
-                                },
-                                "next": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "previous": {
-                                    "type": "string",
-                                    "format": "uri",
-                                    "x-nullable": true
-                                },
-                                "results": {
-                                    "type": "array",
-                                    "items": {
-                                        "$ref": "#/definitions/AgentccRequestLog"
-                                    }
-                                }
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/AgentccRequestLog"
                             }
                         }
                     },
@@ -11571,7 +11557,8 @@
                 },
                 "tags": [
                     "agentcc"
-                ]
+                ],
+                "x-runtime-request-validation": true
             },
             "parameters": []
         },
@@ -38540,16 +38527,7 @@
             "post": {
                 "operationId": "model-hub_dataset-optimization_stop",
                 "description": "Stop a running dataset optimization.",
-                "parameters": [
-                    {
-                        "name": "data",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/DatasetOptimization"
-                        }
-                    }
-                ],
+                "parameters": [],
                 "responses": {
                     "201": {
                         "description": "",
@@ -57017,6 +56995,12 @@
                         "description": "Number of results to return per page.",
                         "required": false,
                         "type": "integer"
+                    },
+                    {
+                        "name": "filter",
+                        "in": "query",
+                        "description": "One op(field, value) condition, or several in and(...), such as and(gte(created_at, \"2026-12-01T00:00:00Z\"), eq(status, \"Completed\")). Fields: name (eq, in, has_substring), status (eq, in), created_at (gt, gte, lt, lte), tag (eq, in), dataset_id (eq).",
+                        "type": "string"
                     }
                 ],
                 "responses": {
@@ -69657,6 +69641,20 @@
                             "type": "string",
                             "minLength": 1
                         }
+                    },
+                    {
+                        "name": "created_at_after",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    {
+                        "name": "created_at_before",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "format": "date-time"
                     }
                 ],
                 "responses": {
@@ -70986,15 +70984,15 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/VersionDefault"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/PromptTemplate"
+                            "$ref": "#/definitions/PromptHistoryExecution"
                         }
                     },
                     "default": {
@@ -126128,7 +126126,44 @@
             "get": {
                 "operationId": "simulate_run-tests_executions_list",
                 "description": "Get test execution data for a specific run test\nQuery Parameters:\n- search: search string to filter test executions by status or scenario name\n- status: filter by execution status\n- ids: optional comma-separated list of up to 100 run ids to include\n- limit: number of items per page (default: 10)\n- page: page number (default: 1)\n- summary: when true, each item carries id, status, agent version, stop,\n  status reason and the pinned versions, without reading the calls; search\n  does not apply",
-                "parameters": [],
+                "parameters": [
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "minimum": 1
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "type": "integer",
+                        "maximum": 100,
+                        "minimum": 1
+                    },
+                    {
+                        "name": "status",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "enum": [
+                            "pending",
+                            "running",
+                            "completed",
+                            "failed",
+                            "cancelled",
+                            "cancelling",
+                            "evaluating"
+                        ]
+                    },
+                    {
+                        "name": "search",
+                        "in": "query",
+                        "required": false,
+                        "type": "string"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -133597,15 +133632,15 @@
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/ObserveDataset"
+                            "$ref": "#/definitions/AddToExistingDatasetObserve"
                         }
                     }
                 ],
                 "responses": {
-                    "201": {
+                    "200": {
                         "description": "",
                         "schema": {
-                            "$ref": "#/definitions/ObserveDataset"
+                            "$ref": "#/definitions/DatasetImportResponse"
                         }
                     },
                     "default": {
@@ -266906,6 +266941,21 @@
                 }
             }
         },
+        "VersionDefault": {
+            "type": "object",
+            "properties": {
+                "version_name": {
+                    "title": "Version name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version_id": {
+                    "title": "Version id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "PromptDerivedVariablesResult": {
             "required": [
                 "version",
@@ -371315,6 +371365,155 @@
                     "type": "string",
                     "format": "uuid",
                     "readOnly": true
+                }
+            }
+        },
+        "AddToExistingDatasetObserve": {
+            "required": [
+                "dataset_id"
+            ],
+            "type": "object",
+            "properties": {
+                "span_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "trace_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "session_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    }
+                },
+                "select_all": {
+                    "title": "Select all",
+                    "type": "boolean"
+                },
+                "bulk_sync": {
+                    "title": "Bulk sync",
+                    "type": "boolean",
+                    "default": false
+                },
+                "source_kind": {
+                    "title": "Source kind",
+                    "type": "string",
+                    "enum": [
+                        "trace",
+                        "span",
+                        "session"
+                    ]
+                },
+                "filters": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "project": {
+                    "title": "Project",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "mapping_config": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "new_mapping_config": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string",
+                            "x-nullable": true
+                        }
+                    }
+                },
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "list_topic": {
+                    "title": "List topic",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                }
+            }
+        },
+        "DatasetImportResult": {
+            "required": [
+                "dataset_id",
+                "status"
+            ],
+            "type": "object",
+            "properties": {
+                "dataset_id": {
+                    "title": "Dataset id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "dataset_name": {
+                    "title": "Dataset name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "message": {
+                    "title": "Message",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "rows_created": {
+                    "title": "Rows created",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "added": {
+                    "title": "Added",
+                    "type": "integer",
+                    "minimum": 0
+                },
+                "skipped": {
+                    "title": "Skipped",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
+        "DatasetImportResponse": {
+            "required": [
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "result": {
+                    "$ref": "#/definitions/DatasetImportResult"
                 }
             }
         },

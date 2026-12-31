@@ -1,0 +1,88 @@
+# What a coding agent sees when it connects to /mcp.
+#
+# core    Listed by default, in this order. Keep it near 30: every tool here costs
+#         every user tokens and makes the right choice harder. A tool earns its
+#         place by serving a job people ask for often, and leaves when it does not.
+# short   Inputs of a core tool that few calls need. The default list only names
+#         them; search_tools explains them, and a call may send them either way.
+# hidden  Not listed and not found by search_tools, with the reason. A client that
+#         already calls one by name still gets an answer.
+#
+# Every other tool in tools.yaml is found with search_tools and run with
+# run_read_tool or run_write_tool, or listed with /mcp?toolsets=<group> or =all.
+# After a change here run scripts/generate-mcp-tools.py.
+
+core:
+  # Where am I
+  - whoami
+  - list_projects
+  # What happened in one conversation
+  - search_traces
+  - get_trace
+  - get_span
+  - list_sessions
+  - get_session
+  - list_trace_properties
+  # How often, how much, how slow
+  - get_sql_catalog
+  - run_sql
+  # What is broken
+  - list_error_clusters
+  - get_error_cluster
+  # Evaluate
+  - list_eval_templates
+  - get_eval_template
+  - run_evaluation
+  # Build a test set
+  - list_datasets
+  - get_dataset
+  - create_dataset_with_columns
+  - add_dataset_rows
+  - add_traces_to_dataset
+  - configure_dataset_evaluation
+  - list_dataset_evaluations
+  # Compare and change
+  - list_experiments
+  - get_experiment
+  - get_experiment_results
+  - list_prompt_templates
+  - list_prompt_versions
+  - get_prompt_template
+
+short:
+  list_projects: [project_type, tags]
+  search_traces: [sort_params, page_number, session_id, attribute_keys, simulation_filter]
+  get_trace: [project_id, cluster_id, test_execution_id, call_execution_id]
+  get_span: [project_id, trace_id, test_execution_id, call_execution_id]
+  list_sessions: [attribute_keys]
+  run_sql: [reuse]
+  list_error_clusters: [fix_layer, source, sort_dir]
+  list_eval_templates: [filters]
+  run_evaluation: [params, project_id, trace_id, span_id, session_id]
+  list_datasets: [sort]
+  get_dataset: [sort]
+  add_traces_to_dataset: [session_ids]
+  configure_dataset_evaluation: [kb_id, experiment_id]
+  list_experiments: [filter, ordering]
+  get_experiment: [limit, offset]
+  list_prompt_templates: [ordering]
+
+hidden:
+  get_workspace: The same view and answer as list_workspaces, cut to one item.
+  get_knowledge_base: >-
+    Reads the old table of knowledge bases. An ID from list_knowledge_bases gives 404, and
+    it would add nothing to that list.
+  get_annotation_queue: The fields of a list_annotation_queues row, without the counts.
+  list_gateway_session_requests: >-
+    list_gateway_request_logs with session_id returns the same requests with pages and
+    filters; this gives only the newest 100, without a total.
+  list_agent_version_code_changes: >-
+    compare_agent_version_code returns the same changes with line counts and a limit.
+  get_environment_readiness_for_scenarios: >-
+    The report of get_environment_readiness under other input names, for the web page.
+  unlock_environment_version: >-
+    An admin ends a frozen benchmark with it; an agent measured on the lock should not.
+  preview_skill_release_request: >-
+    It needs IDs and digests that no tool returns.
+  submit_skill_release_request: >-
+    It needs reviewer IDs that no tool returns, and no tool can read the decision.

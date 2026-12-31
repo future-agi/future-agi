@@ -369,29 +369,15 @@ def load_tools_for_mode(mode, active_skill=None, focus=None):
     return tools
 
 
-_OUTSIDE_ATTEMPT_TOOLS: frozenset[str] = frozenset(
-    {
-        "get_epoch_coding_agent_brief",
-        "submit_epoch_attempt",
-        "get_epoch_attempt_verdict",
-    }
-)
-
-
 def drop_unentitled_tools(tools, organization):
     """Drop catalog tools whose plan feature or runtime flag is unavailable.
 
     The same check the MCP listing and the tool's REST view make, so a tool the
     plan lacks is not offered. A denial, including an entitlement service that
     cannot answer, hides the tool. Without an organization it is hidden too.
-    Outside-attempt tools are also hidden when
-    ``AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED`` is disabled.
+    A tool whose catalog entry names a server setting (``requires_settings``) is
+    hidden while that setting is off, because its view then answers 404.
     """
-    from django.conf import settings
-
-    outside_enabled = bool(
-        getattr(settings, "AGENT_FIX_OUTSIDE_ATTEMPTS_ENABLED", False)
-    )
     entitled = {}
 
     def has_entitlement(feature):
@@ -413,9 +399,10 @@ def drop_unentitled_tools(tools, organization):
 
     kept = []
     for tool in tools:
-        if not outside_enabled and getattr(tool, "name", "") in _OUTSIDE_ATTEMPT_TOOLS:
+        generated = getattr(tool, "generated", None)
+        if generated is not None and not generated.is_switched_on():
             continue
-        feature = getattr(getattr(tool, "generated", None), "entitlement", None)
+        feature = getattr(generated, "entitlement", None)
         if feature is None or has_entitlement(feature):
             kept.append(tool)
     return kept

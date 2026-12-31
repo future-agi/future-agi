@@ -165,8 +165,10 @@ def test_viewer_api_key_simulate_rename_returns_viewer_read_only(
     ids=["cancel-environment-build", "delete-environment-actor"],
 )
 def test_viewer_api_key_simulate_writes_return_viewer_read_only(
-    organization, workspace, tool_name, params, expected_action
+    organization, workspace, settings, tool_name, params, expected_action
 ):
+    settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_ACTORS_ENABLED = True
     client = _viewer_api_key_client(organization, workspace)
 
     response = client.post(

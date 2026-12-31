@@ -34,7 +34,10 @@ from mcp_server.oauth_utils import (
     decrypt_oauth_token,
     widen_pre_split_scopes,
 )
-from mcp_server.tests.test_oauth_observability_scope_consent import EVAL_WRITE_TOOLS
+from mcp_server.tests.test_oauth_observability_scope_consent import (
+    EVAL_WRITE_TOOLS,
+    findable_names,
+)
 from mcp_server.tests.test_oauth_provider import V1_68_GROUPS
 from mcp_server.tests.test_oauth_revocation_enforcement import (
     _approve_legacy_code,
@@ -128,8 +131,7 @@ class _SignIn:
 
     async def eval_write_tools(self) -> set[str]:
         async with _mcp_bearer_session(self.monkeypatch, self.access) as session:
-            listed = {tool.name for tool in (await session.list_tools()).tools}
-        return listed & EVAL_WRITE_TOOLS
+            return await findable_names(session) & EVAL_WRITE_TOOLS
 
     async def pause(self, task):
         """Call pause_eval_task on a running task and return the tool's answer."""

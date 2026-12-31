@@ -187,7 +187,14 @@ def _is_own_change(tool: Any) -> bool:
 def _starts_a_run(tool: Any) -> bool:
     """Return True when the catalog says the change reaches models or other systems."""
     annotations = getattr(tool, "annotations", None)
-    return isinstance(annotations, dict) and annotations.get("openWorldHint") is True
+    if not isinstance(annotations, dict):
+        return False
+    if annotations.get("openWorldHint") is not True:
+        return False
+    # configure_dataset_evaluation runs only with run=true: _answer_covers checks that.
+    schema = getattr(tool, "input_schema", None)
+    fields = schema.get("properties", {}) if isinstance(schema, dict) else {}
+    return "run" not in fields
 
 
 def _requires_turn_confirmation(tool: Any, *, outside_content: bool) -> bool:

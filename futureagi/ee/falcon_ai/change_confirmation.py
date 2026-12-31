@@ -62,8 +62,8 @@ ONE_ANSWER_CATEGORIES = frozenset(
     }
 )
 # Changes of something that is already there. A yes to a new thing covers none of
-# them: nobody was shown what they would overwrite.
-EDIT_PREFIXES = ("update_", "rename_")
+# them: nobody was shown what they would overwrite, stop or put live.
+EDIT_PREFIXES = ("update_", "rename_", "set_", "stop_")
 
 FOLLOW_THROUGH_NOTE = (
     "The user confirmed. Now finish the whole request, with the other changes named "
