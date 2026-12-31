@@ -2577,7 +2577,6 @@
     "futureagi/tracer/services/clickhouse/v2/trace_detail_reads.py",
     "futureagi/tracer/services/clickhouse/v2/trace_session_dict_reader.py",
     "futureagi/tracer/services/clickhouse/v2/trace_writer.py",
-    "futureagi/tracer/services/clickhouse/v2/trajectory_hydration.py",
     "futureagi/tracer/services/clickhouse/v2/validate.py",
     "futureagi/tracer/services/clickhouse/writer.py",
     "futureagi/tracer/services/collector_ingest.py",

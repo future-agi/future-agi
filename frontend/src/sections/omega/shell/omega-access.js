@@ -2,11 +2,12 @@
 //
 // The session exchange decides (futureagi/accounts/omega_session.py
 // delegation_role): organization owner (15) and admin (8) may; an
-// organization member (3) may with a workspace member (3) or admin (8) grant;
-// everyone else, viewers included, is refused with 403
-// omega_viewer_not_admitted. The host mirrors that rule from the levels it
-// already holds, so a viewer sees "Ask an admin for access" on the product
-// switcher and no frame on the Console page, without a sign-in attempt.
+// organization member (3) or operator (2) may with a workspace operator (2),
+// member (3) or admin (8) grant; everyone else, viewers included, is refused
+// with 403 omega_viewer_not_admitted. The host mirrors that rule from the
+// levels it already holds, so a viewer sees "Ask an admin for access" on the
+// product switcher and no frame on the Console page, without a sign-in
+// attempt.
 //
 // An operator (2, as the organization or the workspace role) gets a key from
 // the exchange, and the Omega gateway lets no operator through
@@ -43,6 +44,18 @@ const LEVEL = Object.freeze({
   OPERATOR: 2,
 });
 const WORKSPACE_GRANTS = new Set([LEVEL.MEMBER, LEVEL.ADMIN]);
+// The exchange reads the workspace seat alone, but user-info's ws_level is
+// never below the organization level: only the role text names a Viewer or an
+// Operator seat.
+const VIEWER_LEVEL = 1;
+const SEAT_LEVELS = new Map([
+  ["workspace_viewer", VIEWER_LEVEL],
+  ["Workspace Viewer", VIEWER_LEVEL],
+  ["Viewer", VIEWER_LEVEL],
+  ["workspace_operator", LEVEL.OPERATOR],
+  ["Workspace Operator", LEVEL.OPERATOR],
+  ["Operator", LEVEL.OPERATOR],
+]);
 
 const toLevel = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -113,13 +126,16 @@ const snapshot = () => version;
  */
 export function useConsoleAccess() {
   const { orgLevel } = useOrganization();
-  const { wsLevel, currentWorkspaceId } = useWorkspace();
+  const { wsLevel, currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
   useSyncExternalStore(subscribe, snapshot, snapshot);
   const refusedByExchange = refused.has(keyOf(currentWorkspaceId));
   return {
     access: refusedByExchange
       ? refused.get(keyOf(currentWorkspaceId))
-      : consoleAccessFor(orgLevel, wsLevel),
+      : consoleAccessFor(
+          orgLevel,
+          SEAT_LEVELS.get(currentWorkspaceRole) ?? wsLevel,
+        ),
     refusedByExchange,
     workspaceId: currentWorkspaceId ?? null,
   };

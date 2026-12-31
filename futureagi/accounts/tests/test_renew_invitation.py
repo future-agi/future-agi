@@ -299,7 +299,7 @@ def test_other_workspaces_go_out_with_the_email(
     offered = [{"workspace_id": str(workspace_b.id), "level": Level.WORKSPACE_VIEWER}]
     assert invite.workspace_access == offered
     entry = AuditLog.objects.get(organization=organization, action="invite.resent")
-    assert entry.changes == {"workspace_access": offered}
+    assert entry.changes == {"email": EMAIL, "workspace_access": offered}
 
 
 @pytest.mark.usefixtures("own_server")
@@ -314,10 +314,10 @@ def test_the_audit_log_names_a_changed_role(auth_client, organization, invite, s
     entries = AuditLog.objects.filter(
         organization=organization, action="invite.resent"
     ).order_by("created_at")
-    # The second renewal changed nothing.
+    # The second renewal changed no invitation grant.
     assert [entry.changes or None for entry in entries] == [
-        {"level": Level.MEMBER},
-        None,
+        {"email": EMAIL, "level": Level.MEMBER},
+        {"email": EMAIL},
     ]
 
 

@@ -1,8 +1,9 @@
 """Eval playground session mapping errors and session_context name gating.
 
 Covers two behaviours on ``POST /model-hub/eval-playground/``:
-1. A ``ValueError`` from session mapping resolution answers with a fixed 400
-   message and logs only the error class, never exception text or ids.
+1. A mapping the user can fix (``EvalInputError``) answers 400 and names the
+   field; any other ``ValueError`` from session mapping resolution answers with
+   a fixed 400 message. Both log only the error class, never exception text.
 2. ``session_context`` serves trace and span names (and the session's own name
    when any trace is withheld) according to the recording rules — covering
    live links, superseded/deleted stored rows (even in an organization with no
@@ -213,7 +214,30 @@ def harness(auth_client, project, eval_template, monkeypatch):
     return {"post": post, "seed_session": seed_session, "run_eval": run_eval}
 
 
-def test_session_mapping_value_error_returns_fixed_message_and_logs_class_only(
+def test_session_mapping_without_the_mapped_field_names_it(harness):
+    session_id = str(uuid.uuid4())
+    harness["seed_session"](
+        session_id=session_id,
+        display_name="Mapping session",
+        trace_ids=[],
+        spans=[],
+        evidence_spans_by_trace={},
+    )
+
+    response = harness["post"](
+        session_id,
+        mapping_paths={"output": "traces.0.output"},
+    )
+
+    assert response.status_code == 400
+    assert response.data["message"] == (
+        "Required attribute 'traces.0.output' for key 'output' not found "
+        f"on session {session_id}"
+    )
+    harness["run_eval"].assert_not_called()
+
+
+def test_session_mapping_value_error_shows_only_input_errors_and_logs_class_only(
     harness, monkeypatch
 ):
     session_id = str(uuid.uuid4())
@@ -226,8 +250,8 @@ def test_session_mapping_value_error_returns_fixed_message_and_logs_class_only(
     )
 
     # Real _process_session_mapping raises EvalInputError(ValueError) carrying
-    # the session id and the caller's mapping key/type; the response must stay
-    # fixed and logs must record only the exception class.
+    # the session id and the caller's mapping key/type; the response shows it
+    # and logs must record only the exception class.
     with capture_logs() as real_logs:
         real_response = harness["post"](
             session_id,
@@ -235,10 +259,10 @@ def test_session_mapping_value_error_returns_fixed_message_and_logs_class_only(
         )
 
     assert real_response.status_code == 400
-    assert real_response.data["message"] == FIXED_MAPPING_ERROR
-    assert real_response.data["result"] == FIXED_MAPPING_ERROR
-    assert session_id not in str(real_response.data)
-    assert "attribute path string" not in str(real_response.data)
+    assert real_response.data["message"] == (
+        "Mapping value for key 'input' must be an attribute path string, "
+        f"got int, on session {session_id}"
+    )
     harness["run_eval"].assert_not_called()
     real_warning = _only_event(real_logs, MAPPING_FAILED_EVENT)
     assert real_warning["error_type"] == "EvalInputError"
@@ -246,7 +270,7 @@ def test_session_mapping_value_error_returns_fixed_message_and_logs_class_only(
     assert "attribute path string" not in repr(real_logs)
     assert not [e for e in real_logs if e.get("exc_info")]
 
-    # Any other ValueError from session mapping must also reply with the fixed
+    # Any other ValueError from session mapping must reply with the fixed
     # message without leaking its detail to the HTTP response or logs.
     sentinel = "synthetic-mapping-detail-7b2e"
     monkeypatch.setattr(

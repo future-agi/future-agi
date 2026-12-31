@@ -60,6 +60,7 @@ func TestFallbackChainCoversTheModelNamedWithItsProvider(t *testing.T) {
 		{"a chain saved with the provider in another case", "own/writer", "own/writer", map[string][]string{"Own/writer": {"spare"}}, nil, []string{"spare"}},
 		{"a request with the provider in another case", "OWN/writer", "OWN/writer", map[string][]string{"own/writer": {"spare"}}, nil, []string{"spare"}},
 		{"the case as written wins", "own/writer", "own/writer", map[string][]string{"OWN/writer": {"other"}, "own/writer": {"spare"}}, nil, []string{"spare"}},
+		{"also as the first attempt is sent", "OWN/writer", "own/writer", map[string][]string{"Own/writer": {"other"}, "own/writer": {"spare"}}, nil, []string{"spare"}},
 		{"in any case before the plain name", "own/writer", "own/writer", map[string][]string{"Own/writer": {"first"}, "writer": {"spare"}}, nil, []string{"first"}},
 		{"an empty chain in another case means none", "own/writer", "own/writer", map[string][]string{"Own/writer": nil, "writer": {"spare"}}, nil, nil},
 		{"the model in another case is another model", "own/writer", "own/writer", map[string][]string{"own/Writer": {"spare"}}, nil, nil},

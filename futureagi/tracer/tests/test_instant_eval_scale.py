@@ -124,7 +124,9 @@ def billed(monkeypatch):
     """Instant eval billed as Cloud bills it. The tests of other setups, and
     of where the rate comes from, put the real helper back."""
     monkeypatch.setattr(
-        instant_eval_scale, "credits_per_answer", lambda: CLOUD_CREDITS_PER_ANSWER
+        instant_eval_scale,
+        "credits_per_answer",
+        lambda org_id=None: CLOUD_CREDITS_PER_ANSWER,
     )
 
 
@@ -1886,6 +1888,34 @@ def test_hash_sample_sql_orders_by_hash_and_continues_after_the_cursor(monkeypat
     assert seen["params"] == {"x": 1, "ie_n": 1000, "ie_after": 42}
 
 
+@pytest.mark.parametrize(
+    ("unit", "guard"),
+    [
+        # Looks the window's deleted spans up.
+        ("traces", "is_deleted = 1"),
+        ("spans", "is_deleted = 1"),
+        # Reads the newest version of every root.
+        ("sessions", "FROM spans FINAL"),
+    ],
+)
+def test_the_count_and_the_pick_leave_out_deleted_rows(monkeypatch, unit, guard):
+    seen = []
+    monkeypatch.setattr(rows_service, "_ch", lambda sql, params: seen.append(sql) or [])
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": ["2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z"],
+        },
+    }
+    project_id = "00000000-0000-4000-8000-000000000042"
+    population = rows_service.count_population(project_id, unit, [window])
+    rows_service.pick_rows(project_id, unit, population.filters, n=5, after=None)
+    assert len(seen) == 2
+    assert all(guard in sql for sql in seen)
+
+
 def test_excerpts_find_the_user_message_in_cut_off_chat_json():
     raw = '[{"role": "system", "content": "You are Harbor"}, {"role": "user", "content": "Where is order #4471?"}, {"role": "assistant", "content": "Let me ch'
     assert rows_service.excerpt_of(raw) == "Where is order #4471?"
@@ -2762,6 +2792,26 @@ def test_estimate_uses_the_project_organization_for_the_jev_quote(
     assert seen and seen[0].id == observe_project.organization_id
     assert estimate["credits_per_answer"] == pytest.approx(0.1)
     assert estimate["credits_estimate"] == pytest.approx(4.0)
+
+
+@pytest.mark.requires_ee
+@pytest.mark.django_db
+def test_an_old_plan_sees_and_is_checked_for_what_it_pays(
+    auth_client, observe_project, yes_no, fake_view, started, monkeypatch
+):
+    """At today's 1.0 markup an answer is sent at 0.05 credits; the consumer books 0.06
+    on a plan from before Pricing V2, the price v1.68.0 showed."""
+    consumer = pytest.importorskip("ee.cloud.billing.consumer")
+
+    _billing(monkeypatch, markup="1.0")
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: False)
+    estimate = _estimate(auth_client, observe_project, sample_size=20, questions=2)
+    assert estimate["credits_per_answer"] == pytest.approx(0.06)
+    assert estimate["credits_estimate"] == pytest.approx(20 * 2 * 0.06)
+    result = _start(auth_client, observe_project, [yes_no], sample_size=20).json()[
+        "result"
+    ]
+    assert result["credits_estimate"] == pytest.approx(20 * 0.06)
 
 
 @pytest.mark.requires_ee

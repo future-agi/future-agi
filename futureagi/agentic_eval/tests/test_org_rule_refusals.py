@@ -4,6 +4,10 @@ The gateway refuses such a call with 403 ``model_not_permitted`` and the rule in
 ``metadata.reason``. No caller may then send the call to the provider itself. A
 403 about the platform key keeps the direct call. The gateway client is a real
 OpenAI SDK client on a mock transport, so the error is the SDK's own.
+
+Calls with the organization's own key go through the gateway only where the
+operator sets AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED, so every test here sets it.
+test_platform_byok_gateway_routing.py covers the default, a direct call.
 """
 
 import asyncio
@@ -47,6 +51,11 @@ KEY_REFUSALS = {
 each_key_refusal = pytest.mark.parametrize(
     "key_refusal", KEY_REFUSALS.values(), ids=KEY_REFUSALS
 )
+
+
+@pytest.fixture(autouse=True)
+def _own_key_routing_on(monkeypatch):
+    monkeypatch.setenv("AGENTCC_PLATFORM_BYOK_ROUTING_ENABLED", "true")
 
 
 class _Gateway:

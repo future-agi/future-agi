@@ -8,6 +8,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from model_hub.models.dataset_versions import DatasetVersionItem
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
 from model_hub.models.runners_connect import ConnectedMachine, LocalRun
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
@@ -124,7 +125,8 @@ class RunnerScope(APIView):
             counts.get(status, 0) for status in ("completed", "failed", "skipped")
         )
         running = counts.get("running", 0)
-        total = max(len(plan_identities(run)), sum(counts.values()))
+        identities = plan_identities(run)
+        total = max(len(identities), sum(counts.values()))
         terminal = run.completed_at is not None or run.status in (
             "completed",
             "failed",
@@ -143,11 +145,30 @@ class RunnerScope(APIView):
             "-updated_at", "id"
         )
         limit, offset = query["limit"], query["offset"]
+        in_slots = list(items.filter(status="running").order_by("id")[:100])
+        page = list(finished[offset : offset + limit])
+        # A row reads as on the results page: its own name, else its place in
+        # the plan, which is sorted by example.
+        names = dict(
+            DatasetVersionItem.no_workspace_objects.filter(
+                dataset_version_id=run.dataset_version_id,
+                example_id__in={item.example_id for item in (*in_slots, *page)},
+                deleted=False,
+            ).values_list("example_id", "external_id")
+        )
+        planned = dict.fromkeys(str(entry["example_id"]) for entry in identities)
+        places = {pk: place for place, pk in enumerate(planned, 1)}
+
+        def row_label(example_id):
+            place = places.get(str(example_id))
+            return names.get(example_id) or (
+                f"Row {place}" if place else f"Row {str(example_id)[:8]}"
+            )
 
         def line(item):
             return {
                 "row_id": item.example_id,
-                "row_label": str(item.example_id),
+                "row_label": row_label(item.example_id),
                 "trial": item.trial_number,
                 "at": item.updated_at,
                 "code_sha": binding.sha,
@@ -171,11 +192,8 @@ class RunnerScope(APIView):
             "failed": counts.get("failed", 0),
             "slots": min(binding.slots, 100),
             "sha": binding.sha,
-            "slot_rows": [
-                line(item)
-                for item in items.filter(status="running").order_by("id")[:100]
-            ],
-            "lines": [line(item) for item in finished[offset : offset + limit]],
+            "slot_rows": [line(item) for item in in_slots],
+            "lines": [line(item) for item in page],
             "count": done,
             "limit": limit,
             "offset": offset,

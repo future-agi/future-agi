@@ -88,11 +88,29 @@ export const holdsStoredSecret = (value) =>
   typeof value === "string" &&
   (isMaskedSecret(value) || value.includes(STORED_SECRET_SENTINEL));
 
-// The message of a refused request: the API's own, else the request's.
-export function requestErrorMessage(error, fallback) {
-  if (typeof error?.result === "string" && error.result) return error.result;
-  if (typeof error?.message === "string" && error.message) return error.message;
-  return fallback;
+// The API names a channel's address by its place in the stored settings
+// ("alerting.channels[0].url must be an https URL"), or by its name in a map.
+// Every save checks all channels, so it can be another one than the form's.
+const CHANNEL_URL_PATH = /\balerting\.channels(?:\[(\d+)\]|\.(.+?))\.url\b/g;
+
+// The message of a refused request: the API's own, else the request's. The
+// address of the channel in the form (`names`) reads "The URL"; that of
+// another of the stored `channels` says whose it is.
+export function requestErrorMessage(
+  error,
+  fallback,
+  { channels = [], names = [] } = {},
+) {
+  const text = [error?.result, error?.message].find(
+    (value) => typeof value === "string" && value,
+  );
+  if (!text) return fallback;
+  return text.replace(CHANNEL_URL_PATH, (_path, index, key) => {
+    const name = key ?? channels[Number(index)]?.name;
+    return name && !names.includes(name)
+      ? `The URL of channel "${name}"`
+      : "The URL";
+  });
 }
 
 /**

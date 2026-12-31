@@ -18,8 +18,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from integrations.services.credentials import CredentialManager
-from model_hub.models.choices import OwnerChoices
-from model_hub.models.develop_dataset import Cell, Dataset, Row
+from model_hub.models.choices import OwnerChoices, SourceChoices
+from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 from model_hub.models.remote_eval import RemoteEvalConfig, RemoteEvalJob
 from model_hub.serializers.contracts import MODEL_HUB_ERROR_RESPONSES
@@ -40,8 +40,17 @@ from model_hub.services.remote_eval import (
     public_auth,
     validate_task_budget,
 )
-from model_hub.services.remote_eval_runs import options, scoped_runs, selected_run
+from model_hub.services.remote_eval_runs import (
+    options,
+    run_inputs,
+    scoped_runs,
+    selected_run,
+)
 from model_hub.utils.eval_validators import validate_eval_name
+from model_hub.utils.remote_address import (
+    reads_full_addresses,
+    shortened_definition,
+)
 from model_hub.utils.workspace_scope import request_organization, request_workspace
 from tfc.utils.api_contracts import validated_request
 
@@ -95,9 +104,11 @@ def credentials_of(template):
         ) from None
 
 
-def detail_of(template):
+def detail_of(template, request):
     remote = copy.deepcopy(template.config["remote"])
     remote["auth"] = public_auth(remote.get("auth", {}))
+    if not reads_full_addresses(request):
+        remote = shortened_definition(remote)
     return {
         "id": str(template.id),
         "name": template.name,
@@ -188,7 +199,7 @@ class RemoteCreateView(APIView):
                 pass_threshold=data.get("pass_threshold", 0.5),
             )
             save_definition(template, remote, credentials, request)
-        result = detail_of(template)
+        result = detail_of(template, request)
         if secret:
             result["signing_secret"] = secret
         return Response({"result": result})
@@ -208,7 +219,7 @@ class RemoteDetailView(APIView):
     )
     def get(self, request, template_id):
         template = scoped_template(request, template_id)
-        result = detail_of(template)
+        result = detail_of(template, request)
         query = request.validated_query_data
         mode = query.get("for")
         org, workspace = remote_scope(request)
@@ -288,7 +299,7 @@ class RemoteDetailView(APIView):
                 if field in data:
                     setattr(template, field, data[field])
             save_definition(template, remote, credentials, request)
-        result = detail_of(template)
+        result = detail_of(template, request)
         if secret:
             result["signing_secret"] = secret
         return Response({"result": result})
@@ -335,18 +346,23 @@ class RemoteTestView(APIView):
             ).first()
             if row is None:
                 raise NotFound("Dataset row not found.")
-            cells = Cell.no_workspace_objects.filter(
-                row=row,
-                dataset_id=row.dataset_id,
-                column__dataset_id=row.dataset_id,
-                deleted=False,
-                column__deleted=False,
-            ).select_related("column")
-            values = {}
-            for cell in cells:
-                values[cell.column.name] = cell.value
-                values[str(cell.column_id)] = cell.value
-            inputs = mapped_inputs(remote, values)
+            cells = dict(
+                Cell.no_workspace_objects.filter(
+                    row=row, dataset_id=row.dataset_id, deleted=False
+                ).values_list("column_id", "value")
+            )
+            columns = Column.no_workspace_objects.filter(
+                dataset_id=row.dataset_id, deleted=False
+            )
+            # As a run sends a row (run_inputs): a saved version keeps the
+            # dataset's own columns. A mapping may name any column, or its id.
+            if remote.get("mapping"):
+                by_id = {str(c.id): cells.get(c.id, "") for c in columns}
+                named = {c.name: by_id[str(c.id)] for c in columns}
+                inputs = mapped_inputs(remote, {**by_id, **named})
+            else:
+                own = columns.filter(source=SourceChoices.OTHERS.value)
+                inputs = {c.name: cells.get(c.id, "") for c in own}
         result = call_scorer(
             remote,
             credentials,
@@ -389,7 +405,7 @@ class RemoteScoreRunView(APIView):
         validate_task_budget(remote, len(items))
         # Validate all mappings before admitting a billable job.
         for item in items:
-            mapped_inputs(remote, item.input)
+            run_inputs(remote, run, item)
         with transaction.atomic():
             job = RemoteEvalJob.objects.create(
                 template=template,

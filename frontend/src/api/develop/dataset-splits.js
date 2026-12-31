@@ -34,41 +34,65 @@ export function useDatasetSplits(datasetId, { enabled = true } = {}) {
 const errorText = (error, fallback) =>
   error?.result || error?.response?.data?.result || error?.message || fallback;
 
-/** Refresh every reader of current split membership, including export snapshots. */
-export function invalidateDatasetSplits(queryClient, datasetId) {
-  return Promise.all([
-    queryClient.invalidateQueries({
-      queryKey: datasetSplitsQueryKey(datasetId),
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["develop", "row-view", datasetId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["develop", "dataset-splits", datasetId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["dataset-detail", datasetId],
-    }),
-    queryClient.invalidateQueries({
-      queryKey: ["training-set", datasetId],
-    }),
-  ]);
-}
+// The split list first, then the other readers of current membership. A table
+// page asked for before the save is cancelled, so its old rows cannot answer
+// the read after it (as refreshCommentGrid does).
+const refreshSplitReaders = (queryClient, datasetId) => {
+  queryClient.cancelQueries({ queryKey: ["dataset-detail", datasetId] });
+  return [
+    datasetSplitsQueryKey(datasetId),
+    ["develop", "row-view", datasetId],
+    ["develop", "dataset-splits", datasetId],
+    ["dataset-detail", datasetId],
+    ["training-set", datasetId],
+  ].map((queryKey) => queryClient.invalidateQueries({ queryKey }));
+};
 
+/** Refresh every reader of current split membership, including export snapshots. */
+export const invalidateDatasetSplits = (queryClient, datasetId) =>
+  Promise.all(refreshSplitReaders(queryClient, datasetId));
+
+// Waits for the split list only (it names a new split): the table reads take
+// longer, and a save that waits for them shows its result late.
 function useInvalidateSplits(datasetId) {
   const queryClient = useQueryClient();
-  return () => invalidateDatasetSplits(queryClient, datasetId);
+  return () => refreshSplitReaders(queryClient, datasetId)[0];
 }
 
-/** Apply membership changes atomically to existing rows. */
+/** Rows one membership request may name (DatasetSplitMembershipSerializer). */
+export const SPLIT_ASSIGN_MAX_ROWS = 1000;
+
+/**
+ * Add or remove splits on existing rows, any number of them: each request
+ * takes at most SPLIT_ASSIGN_MAX_ROWS and is saved as a whole. A failure
+ * after the first one says how many rows were saved; assigning again is safe,
+ * as a row that already has the split keeps it.
+ */
 export function useAssignSplits(datasetId) {
   const invalidate = useInvalidateSplits(datasetId);
   return useMutation({
-    mutationFn: (body) =>
-      axios
-        .post(`${endpoints.develop.splits.list(datasetId)}membership/`, body)
-        .then((res) => res.data?.result),
-    onSuccess: invalidate,
+    mutationFn: async ({ row_ids: rowIds, ...change }) => {
+      const url = `${endpoints.develop.splits.list(datasetId)}membership/`;
+      let updated = 0;
+      for (let at = 0; at < rowIds.length; at += SPLIT_ASSIGN_MAX_ROWS) {
+        const batch = rowIds.slice(at, at + SPLIT_ASSIGN_MAX_ROWS);
+        try {
+          // eslint-disable-next-line no-await-in-loop -- each request locks the dataset
+          const res = await axios.post(url, { row_ids: batch, ...change });
+          updated += res.data?.result?.updated ?? batch.length;
+        } catch (error) {
+          if (!updated) throw error;
+          throw new Error(
+            `Only ${updated.toLocaleString("en-US")} of ${rowIds.length.toLocaleString("en-US")} rows were saved. Try again to save the rest.`,
+          );
+        }
+      }
+      return { updated };
+    },
+    // Not waited for: the save is done when the server has answered.
+    onSettled: () => {
+      invalidate();
+    },
     onError: (error) =>
       enqueueSnackbar(errorText(error, "Couldn't save split membership."), {
         variant: "error",

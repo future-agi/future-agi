@@ -25,6 +25,7 @@ from model_hub.services.dataset_schema import (
     rejecting_schema,
     validate_rows,
 )
+from model_hub.services.dataset_updated_time import mark_dataset_updated
 from model_hub.services.dataset_version_service import _strict_json
 from model_hub.services.experiment_run_writes import RunWriteError, _planned
 from model_hub.services.persisted_run_comparison import _bindings
@@ -580,6 +581,8 @@ def copy_results_to_dataset(request, dataset_id, data):
         )
     Row.no_workspace_objects.bulk_create(rows, batch_size=500)
     Cell.no_workspace_objects.bulk_create(cells, batch_size=1000)
+    if rows:
+        mark_dataset_updated(target.pk)
     for entry in entries:
         entry.status = APICallStatusChoices.SUCCESS.value
         entry.save()

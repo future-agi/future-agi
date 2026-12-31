@@ -312,6 +312,7 @@ describe("Logs page frame", () => {
     );
     expect(params().get("session_id")).toBeNull();
     expect(params().get("run_id")).toBe("run-7");
+    expect(params().get("model")).toBe("gpt-4o");
     expect(table.props.onClearFilters).toBeInstanceOf(Function);
   });
 

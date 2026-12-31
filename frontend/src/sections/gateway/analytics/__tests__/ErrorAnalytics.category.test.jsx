@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { describe, expect, it, vi } from "vitest";
 
@@ -11,8 +11,9 @@ import { parseAnalyticsQuery, serializeAnalyticsQuery } from "../queryState";
 
 // Analytics > Errors can group by Category: who stopped the request (your
 // budget, your gateway's rate limit, the provider, or a denied tool call).
-// It asks the API for group_by=error_category, names each bucket in words,
-// and each bucket's "View requests" opens Logs filtered to that category.
+// It asks the API for group_by=error_category (agentcc/services/analytics.py
+// get_error_breakdown), names each bucket in words, and each bucket's "View
+// requests" opens Logs filtered to that category.
 
 const charts = vi.hoisted(() => ({ props: [], hook: null }));
 vi.mock("react-apexcharts", () => ({
@@ -68,9 +69,26 @@ const barCategories = () =>
   charts.props.filter((p) => p.type === "bar").at(-1).options.xaxis.categories;
 
 describe("Errors grouped by Category", () => {
-  it("offers a Category group-by that asks for group_by=error_category", () => {
+  it("offers only the groupings the API serves", () => {
     renderErrors();
     expect(charts.hook.groupBy).toBe("status_code");
+    expect(
+      within(screen.getByRole("group", { name: "Group by" }))
+        .getAllByRole("button")
+        .map((button) => button.textContent),
+    ).toEqual([
+      "Status code",
+      "Category",
+      "Model",
+      "Provider",
+      "Billing mode",
+      "Application",
+      "Service",
+    ]);
+  });
+
+  it("asks for group_by=error_category when Category is picked", () => {
+    renderErrors();
     fireEvent.click(screen.getByRole("button", { name: "Category" }));
     expect(charts.hook.groupBy).toBe("error_category");
     expect(screen.getByRole("button", { name: "Category" })).toHaveAttribute(
@@ -79,7 +97,7 @@ describe("Errors grouped by Category", () => {
     );
   });
 
-  it("reports the choice to a controlled owner", () => {
+  it("reports a choice to a controlled owner", () => {
     const onGroupByChange = vi.fn();
     renderErrors({ groupBy: "status_code", onGroupByChange });
     fireEvent.click(screen.getByRole("button", { name: "Category" }));

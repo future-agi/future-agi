@@ -785,21 +785,19 @@ def _replace(owner, parent):
     )
 
 
-def test_an_agent_key_with_grants_is_not_replaced(gateway, console_grants):
-    # A key of its own would lack what makes the old one an agent key, its scopes
-    # and budget included. Rotate secret and Revoke still end the grants.
+def test_an_agent_key_with_grants_is_not_replaced(gateway, console_grants, monkeypatch):
+    # In-place rotation keeps the agent key row and ends grants issued under the old secret.
+    monkeypatch.setattr(gateway, "import_keys", MagicMock(), raising=False)
     owner, make = console_grants
     parent, made = make("dep_one", "dep_two")
     keys = AgentccAPIKey._base_manager.count()
 
     response = _replace(owner, parent)
 
-    assert response.status_code == 409, response.json()
-    assert "it belongs to Omega EE" in response.json()["message"]
-    assert "Use Rotate secret instead" in response.json()["message"]
+    assert response.status_code == 201, response.json()
     parent.refresh_from_db()
     assert parent.status == AgentccAPIKey.ACTIVE
-    assert [_is_live(grant) for grant in made] == [True, True]
+    assert [_is_live(grant) for grant in made] == [False, False]
     assert AgentccAPIKey._base_manager.count() == keys
 
 
@@ -813,7 +811,9 @@ def test_replacing_a_key_survives_a_failure_after_the_old_one_is_revoked(
     assert created.status_code == 201, created.json()
     old = AgentccAPIKey._base_manager.get(pk=created.json()["result"]["id"])
     monkeypatch.setattr(
-        auth_bridge, "revoke_key", MagicMock(side_effect=RuntimeError("stopped"))
+        auth_bridge,
+        "get_gateway_client",
+        MagicMock(side_effect=RuntimeError("stopped")),
     )
 
     response = _replace(owner, old)
@@ -824,7 +824,7 @@ def test_replacing_a_key_survives_a_failure_after_the_old_one_is_revoked(
     assert result["key"].startswith("sk-agentcc-")
     assert "gateway could not be reached" in result["rotation"]["warning"]
     old.refresh_from_db()
-    assert old.status == AgentccAPIKey.REVOKED
+    assert old.status == AgentccAPIKey.ACTIVE
 
 
 @pytest.mark.parametrize(

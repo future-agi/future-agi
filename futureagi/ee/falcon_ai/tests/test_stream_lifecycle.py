@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from django.urls import get_resolver
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from ee.falcon_ai import views_quick_analysis
@@ -68,6 +69,9 @@ class SSEBody(httpx.AsyncByteStream):
 def managed_transport(monkeypatch, request):
     body = SSEBody()
     clients = []
+    # The routes load a client library that subclasses httpx.AsyncClient, so
+    # they are loaded before the class is replaced.
+    get_resolver().url_patterns  # noqa: B018
     real_client = httpx.AsyncClient
 
     def respond(req):

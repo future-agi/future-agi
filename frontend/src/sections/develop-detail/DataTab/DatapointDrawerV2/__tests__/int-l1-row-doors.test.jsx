@@ -60,7 +60,7 @@ describe("Other metadata pencil", () => {
 
   it("RowFieldsTab turns it off whenever grid writes are classic", () => {
     expect(src("RowFieldsTab.jsx")).toMatch(
-      /canEditRowMeta=\{!gridWritesClassic\(\)\}/,
+      /canEditRowMeta=\{!\(edit\.classic \?\? gridWritesClassic\(\)\)\}/,
     );
   });
 });
@@ -85,7 +85,7 @@ describe("field ⋯ (comment, translate)", () => {
 describe("field editor footer", () => {
   it("says Saved when you apply on classic writes, never the next version", () => {
     expect(src("FieldEditor.jsx")).toMatch(
-      /gridWritesClassic\(\)\s*\?\s*"Saved when you apply\."\s*:\s*"Saved with the next version\."/,
+      /usesClassicDatasetWrites\(gridWritesClassic\(\), endpoints\)\s*\?\s*"Saved when you apply\."\s*:\s*"Saved with the next version\."/,
     );
   });
 });

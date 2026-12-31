@@ -14,6 +14,7 @@ from ee.falcon_ai.modes import (
     CORE_TOOLS,
     MODES,
     PAGE_TO_MODE,
+    chosen_focus,
     detect_mode,
     drop_unentitled_tools,
     filter_tools_for_message,
@@ -84,6 +85,33 @@ def test_imagine_mode_is_where_render_widget_is_offered():
     the one mode that still offers it."""
     assert detect_mode("imagine", "build me a widget") == "imagine"
     assert "render_widget" in _names(load_tools_for_mode("imagine"))
+
+
+@pytest.mark.parametrize(
+    ("mode", "focus", "chosen"),
+    [
+        ("imagine", "datasets", "datasets"),
+        ("imagine", "agents", "agents"),
+        # Nothing picked, nothing to add, or not a context at all.
+        ("imagine", None, None),
+        ("imagine", "auto", None),
+        ("imagine", "general", None),
+        ("imagine", "imagine", None),
+        ("imagine", ["datasets"], None),
+        # Elsewhere the page itself carries the pick.
+        ("tracing", "datasets", None),
+    ],
+)
+def test_only_an_imagine_chat_takes_a_second_context(mode, focus, chosen):
+    assert chosen_focus(mode, {"page": mode, "focus": focus}) == chosen
+
+
+def test_focus_only_adds_tools():
+    plain = _names(load_tools_for_mode("imagine"))
+    focused = _names(load_tools_for_mode("imagine", focus="datasets"))
+    assert chosen_focus("imagine", None) is None
+    assert plain < focused
+    assert {"add_dataset_rows", "get_eval_template"} <= focused - plain
 
 
 def test_tracing_mode_includes_error_feed_and_dashboards():

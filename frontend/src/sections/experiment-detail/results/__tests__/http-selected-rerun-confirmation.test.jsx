@@ -20,6 +20,8 @@ const h = vi.hoisted(() => ({
   configs: { results: [] },
   post: vi.fn(),
   say: vi.fn(),
+  rescore: vi.fn(),
+  columns: null,
 }));
 vi.mock("src/utils/axios", async (original) => ({
   ...(await original()),
@@ -78,7 +80,7 @@ vi.mock("src/sections/common/Runs/runColors", () => ({
   useRunColors: () => ({}),
 }));
 vi.mock("src/sections/common/Runs/useRescore", () => ({
-  useRescore: () => ({ request: h.noop, dialog: null }),
+  useRescore: () => ({ request: h.rescore, dialog: null }),
 }));
 vi.mock("src/sections/common/Runs/rescoreCopyModel", () => ({
   scoreWithChoices: () => [],
@@ -117,7 +119,10 @@ vi.mock("../reviewMarks", () => ({
 }));
 vi.mock("../resultsColumns", () => ({
   RESULTS_COLUMN_GROUPS: [],
-  buildResultColumns: () => [],
+  buildResultColumns: (options) => {
+    h.columns = options;
+    return [];
+  },
   scorePinFor: () => null,
 }));
 vi.mock("../ResultsGrid", () => ({
@@ -300,6 +305,59 @@ describe.each(["selection", "grid"])("%s canonical HTTP caller", (kind) => {
       ),
     );
   });
+});
+it("re-scores the newest run that has the evaluation, not a child without it", () => {
+  // #15 is a re-score of #12 with Judge: it holds Judge only.
+  const own = { native_config_id: "config-a" };
+  const parent = { ...run, ...own, ordinal: 12, label: "#12" };
+  const child = {
+    ...run,
+    ...own,
+    run_id: "judge-run",
+    ordinal: 15,
+    label: "#15",
+  };
+  h.query.data.summary.runs = [child, parent];
+  render(page("grid"));
+  const press = (key, name, ids) =>
+    h.columns.handlers
+      .groupMenu({
+        kind: "eval",
+        key,
+        def: { key, name, kind: "eval", local_metric_ids: ids, uem_ids: {} },
+      })
+      .find(({ label }) => label === "Re-score this eval…")
+      .onClick();
+  press("short", "Short answer", { "http-run": "short" });
+  press("judge", "Judge", { "http-run": "judge", "judge-run": "judge" });
+
+  const asked = h.rescore.mock.calls.map(([ask]) => ask.runs);
+  expect(asked.map((runs) => runs.map((r) => r.label))).toEqual([
+    ["#12"],
+    ["#15"],
+  ]);
+});
+it("re-scores the endpoint's run from the evaluation's column menu", () => {
+  render(page("grid"));
+  // As the server lists an endpoint's evaluation: `uem_ids` stays empty.
+  const def = {
+    key: "metric-1",
+    name: "Short answer",
+    kind: "eval",
+    local_metric_ids: { "http-run": "metric-1" },
+    uem_ids: {},
+  };
+  const item = h.columns.handlers
+    .groupMenu({ kind: "eval", key: "metric-1", def })
+    .find(({ label }) => label === "Re-score this eval…");
+  item.onClick();
+
+  expect(h.rescore).toHaveBeenCalledTimes(1);
+  const [ask] = h.rescore.mock.calls[0];
+  expect(ask.runs.map((r) => r.run_id)).toEqual(["http-run"]);
+  expect(ask.evalIdsOf(ask.runs[0])).toEqual(["metric-1"]);
+  expect(ask.evalNames).toEqual(["Short answer"]);
+  expect(ask.reason).toBeNull();
 });
 it("preserves the selection bar read-only gate", () => {
   render(page("selection", true));

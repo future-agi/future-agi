@@ -49,11 +49,9 @@ from agentcc.serializers.org_config import (
     OrgConfigVersionSerializer,
     changed_mcp_server_error,
     futureagi_checks,
-    ip_acl_error,
     mcp_server_id_error,
     prepare_guardrail_eval_ids,
     prepare_inline_policy_eval_ids,
-    privacy_patterns_error,
     validate_guardrail_credentials,
     validate_inline_key_policies,
 )
@@ -100,6 +98,7 @@ from agentcc.services.managed_connector_catalog import (
     mcp_managed_servers_write_error,
 )
 from agentcc.services.managed_tool_usage import tool_policy_switch_error
+from agentcc.services.mcp_console_save import prepared_mcp
 from agentcc.services.mcp_credentials import (
     MCPCredentialError,
     sent_servers,
@@ -460,6 +459,7 @@ class AgentccOrgConfigViewSet(
                     shown=data.get("mcp"),
                     actor=request.user,
                 )
+                mcp = prepared_mcp(mcp, saved_mcp)
                 if reason := changed_mcp_server_error(mcp, saved_mcp):
                     raise SettingsRefused(reason)
                 # Likewise for the A2A, cache, alerting and audit sections: a
@@ -797,18 +797,6 @@ class AgentccOrgConfigViewSet(
             # Nor with a remediation the gateway does not support, which would
             # detect matches without redacting them.
             reason = reason or guardrails_remediation_error(instance.guardrails or {})
-            # Nor with a redaction pattern the gateway cannot run, which would
-            # redact all logged content.
-            reason = reason or privacy_patterns_error(
-                instance.privacy,
-                remedy="Activate another version, or save a corrected pattern.",
-            )
-            # Nor with an IP list entry the gateway cannot use: an allow list of
-            # only such entries blocks every call.
-            reason = reason or ip_acl_error(
-                instance.ip_acl,
-                remedy="Activate another version, or save a corrected list.",
-            )
             if reason:
                 return self._gm.bad_request(reason)
             # The key-policy rules a save applies: an older version can hold an

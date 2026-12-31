@@ -16,6 +16,8 @@ import Iconify from "src/components/iconify";
 import { KeyCap } from "src/sections/common/RowPanel/ShortcutSheet";
 import { fmtCount } from "src/sections/common/format/fmt";
 import { gridWritesClassic } from "src/sections/develop/realBackendCaps";
+import { endpoints } from "src/utils/axios";
+import { usesClassicDatasetWrites } from "../dataAccessGate";
 import {
   editStats,
   toYamlText,
@@ -268,7 +270,7 @@ const FieldEditor = ({ dataType, value, onApply, onCancel, applyRef }) => {
             >
               {check.commentsDropped
                 ? "YAML comments are not kept."
-                : gridWritesClassic()
+                : usesClassicDatasetWrites(gridWritesClassic(), endpoints)
                   ? "Saved when you apply."
                   : "Saved with the next version."}
             </Typography>

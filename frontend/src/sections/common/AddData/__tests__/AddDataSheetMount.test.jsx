@@ -1,8 +1,7 @@
 /* eslint-disable react/prop-types */
 // "From production traces" in Add rows and New dataset only calls
 // openAddData(...). The sheet that reads that store has to be mounted once
-// in the dashboard route shell, or the click closes the drawer and nothing
-// opens (dev, 23 Dec 2026).
+// in the dashboard layout, or the click closes the drawer and nothing opens.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import process from "node:process";
@@ -24,7 +23,7 @@ import {
   openAddData,
   useAddDataStore,
 } from "src/sections/common/AddData/addDataStore";
-import AddDataSheetMount from "src/sections/common/AddData/AddDataSheetMount";
+import AddDataSheetHost from "src/sections/common/AddData/AddDataSheetHost";
 import AddRowDrawer from "src/sections/develop/AddRowDrawer/AddRowDrawer";
 import AddDatasetDrawer from "src/sections/develop/AddDatasetDrawer/AddDatasetDrawer";
 
@@ -137,7 +136,7 @@ function renderAt(path, routePath, ui) {
             element={
               <>
                 {ui}
-                <AddDataSheetMount />
+                <AddDataSheetHost />
               </>
             }
           />
@@ -204,15 +203,20 @@ describe("AddDataSheetMount", () => {
 });
 
 describe("dashboard shell", () => {
-  it("mounts the Add-data sheet exactly once, in the dashboard route shell", () => {
+  it("mounts the Add-data sheet exactly once, in the dashboard layout", () => {
+    const layout = readFileSync(
+      resolve(process.cwd(), "src/layouts/dashboard/index.jsx"),
+      "utf8",
+    );
+    expect(layout.match(/<AddDataSheetHost \/>/g)).toHaveLength(1);
+    expect(layout).toContain(
+      'import AddDataSheetHost from "src/sections/common/AddData/AddDataSheetHost"',
+    );
     const shell = readFileSync(
       resolve(process.cwd(), "src/routes/sections/dashboard.jsx"),
       "utf8",
     );
-    expect(shell.match(/<AddDataSheetMount \/>/g)).toHaveLength(1);
-    expect(shell).toContain(
-      'import AddDataSheetMount from "src/sections/common/AddData/AddDataSheetMount"',
-    );
+    expect(shell).not.toMatch(/<AddDataSheet/);
 
     // No other app file renders a second copy of the sheet.
     const src = resolve(process.cwd(), "src");
@@ -229,7 +233,7 @@ describe("dashboard shell", () => {
       )
       .map((f) => `src/${f}`);
     expect(renderers).toEqual([
-      "src/sections/common/AddData/AddDataSheetMount.jsx",
+      "src/sections/common/AddData/AddDataSheetHost.jsx",
     ]);
   });
 });

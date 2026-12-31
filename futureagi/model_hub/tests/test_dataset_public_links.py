@@ -1,33 +1,29 @@
 """Public read-only dataset links: create, list, open, revoke and reissue.
 
-Proves that a link opens only the rows it was made for, only while the
-workspace policy allows it, never for another workspace or organization, and
-that the public token can read but never change anything.
+Proves that a link opens only the chosen columns and live rows it was made for,
+only while the workspace policy allows it, never for another workspace or
+organization, that legacy links stay unresolvable and reissuable once, and that
+the public token can read but never change anything.
 """
 
 import uuid
 from datetime import timedelta
 
 import pytest
+from django.core.cache import cache
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditAction, AuditLog
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from model_hub.models.choices import (
-    AnnotationTypeChoices,
-    DataTypeChoices,
-    SourceChoices,
-)
+from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.dataset_share import DatasetPublicLink, WorkspaceSharingPolicy
-from model_hub.models.dataset_versions import DatasetVersion, DatasetVersionItem
-from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.models.score import Score
 from model_hub.services import dataset_public_links
 from model_hub.tests.dataset_collab_tenants import make_client, make_tenant
 from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import clear_workspace_context
 from tracer.models.shared_link import SharedLink, SharedLinkAccess
 from tracer.views.shared_link import SUPPORTED_SHARED_RESOURCE_TYPES
 
@@ -37,6 +33,13 @@ pytestmark = [
 ]
 
 LINKS = "/tracer/shared-links/"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_cache():
+    cache.clear()
+    yield
+    clear_workspace_context()
 
 
 @pytest.fixture
@@ -77,21 +80,6 @@ def member(organization, workspace):
     return person
 
 
-def save_version(dataset, user, text):
-    version = DatasetVersion.no_workspace_objects.create(
-        dataset=dataset,
-        organization=dataset.organization,
-        workspace=dataset.workspace,
-        created_by=user,
-    )
-    DatasetVersionItem.no_workspace_objects.create(
-        dataset_version=version,
-        input={"question": text},
-        expected="Answer",
-    )
-    return str(version.pk)
-
-
 def add_table(dataset, *texts):
     """Live columns (question, then answer) and one row per text."""
     # Created in the other order, so the order must come from the dataset.
@@ -118,21 +106,6 @@ def add_table(dataset, *texts):
     return question, answer, rows
 
 
-def save_from_the_app(client, dataset, base, *operations):
-    """Save a version the way the product does, through the versions endpoint."""
-    response = client.post(
-        f"/model-hub/datasets/{dataset.pk}/versions/",
-        {
-            "base_version_id": base,
-            "description": "Saved in the app",
-            "operations": operations,
-        },
-        format="json",
-    )
-    assert response.status_code == 201, response.content
-    return response.json()["result"]["version"]["id"]
-
-
 def allow_public_links(workspace, on=True, max_days=30):
     WorkspaceSharingPolicy.objects.update_or_create(
         workspace=workspace,
@@ -140,20 +113,29 @@ def allow_public_links(workspace, on=True, max_days=30):
     )
 
 
-def create_link(client, dataset, mode="frozen", **options):
-    return client.post(
-        LINKS,
-        {
-            "resource_type": "dataset",
-            "resource_id": str(dataset.pk),
-            "access_type": "public",
-            "expires_in_days": 7,
-            "version": mode,
-            "include": {"rows": True, "experiments": False, "feedback": False},
-            **options,
-        },
-        format="json",
-    )
+def _column_ids(dataset):
+    if dataset.column_order:
+        return [str(pk) for pk in dataset.column_order]
+    return [
+        str(pk)
+        for pk in Column.no_workspace_objects.filter(
+            dataset=dataset, deleted=False
+        ).values_list("pk", flat=True)
+    ]
+
+
+def create_link(client, dataset, **options):
+    body = {
+        "resource_type": "dataset",
+        "resource_id": str(dataset.pk),
+        "access_type": "public",
+        "expires_in_days": 7,
+        "column_ids": _column_ids(dataset),
+        "version": "latest",
+        "include": {"rows": True, "experiments": False, "feedback": False},
+        **options,
+    }
+    return client.post(LINKS, body, format="json")
 
 
 def snapshot_of_state(dataset):
@@ -161,13 +143,8 @@ def snapshot_of_state(dataset):
         list(SharedLink.no_workspace_objects.order_by("pk").values()),
         list(DatasetPublicLink.objects.order_by("pk").values()),
         list(SharedLinkAccess.no_workspace_objects.order_by("pk").values()),
-        list(
-            DatasetVersionItem.no_workspace_objects.filter(
-                dataset_version__dataset=dataset
-            )
-            .order_by("pk")
-            .values()
-        ),
+        list(Row.no_workspace_objects.filter(dataset=dataset).order_by("pk").values()),
+        list(Cell.no_workspace_objects.filter(dataset=dataset).order_by("pk").values()),
         list(Dataset.no_workspace_objects.filter(pk=dataset.pk).values()),
     )
 
@@ -176,52 +153,49 @@ def test_dataset_is_a_supported_shared_resource():
     assert "dataset" in SUPPORTED_SHARED_RESOURCE_TYPES
 
 
-@pytest.mark.parametrize(
-    "mode, expected", [("frozen", "Original"), ("latest", "Revised")]
-)
-def test_link_opens_its_version_read_only_and_revokes(
-    auth_client, api_client, dataset, workspace, user, mode, expected
+def test_link_opens_latest_rows_read_only_and_revokes(
+    auth_client, api_client, dataset, workspace, user
 ):
-    first = save_version(dataset, user, "Original")
+    question, answer, rows = add_table(dataset, "Original")
     assert create_link(auth_client, dataset).status_code == 403  # policy off
     allow_public_links(workspace)
-    created = create_link(auth_client, dataset, mode)
+    created = create_link(auth_client, dataset)
     assert created.status_code == 201, created.content
     link = created.json()["result"]
     assert link["resource_type"] == "dataset"
-    assert link["version"] == mode
-    assert link["version_id"] == first
-    assert link["version_number"] == 1
+    assert link["version"] == "latest"
     assert link["state"] == "active"
     assert link["opens"] is True
     assert link["url_path"] == f"/shared/{link['token']}"
-    assert link["created_by"] == {"id": str(user.pk), "name": user.name}
+    assert link["column_names"] == ["question", "answer"]
     stored = SharedLink.no_workspace_objects.get(pk=link["id"])
     assert stored.workspace_id == workspace.pk
     assert stored.organization_id == workspace.organization_id
     assert stored.access_type == "public"
     assert DatasetPublicLink.objects.filter(link_id=stored.pk, dataset=dataset).exists()
     assert AuditLog.no_workspace_objects.filter(
-        action=AuditAction.DATASET_SHARE_LINK_CREATED, target_id=dataset.pk
+        action=AuditAction.DATASET_PUBLIC_LINK_CREATED, target_id=dataset.pk
     ).exists()
 
-    second = save_version(dataset, user, "Revised")
+    Cell.objects.filter(row=rows[0], column=question).update(value="Revised")
     public_url = f"/tracer/shared/{link['token']}/"
     response = api_client.get(public_url)
     assert response.status_code == 200, response.content
-    assert response["Cache-Control"] == "no-store"
+    assert response["Cache-Control"] == "private, no-store"
     body = response.json()
     assert body["resource_type"] == "dataset"
-    assert body["resource_id"] == str(dataset.pk)
     assert body["access_type"] == "public"
     data = body["data"]
-    assert data["version"]["id"] == (first if mode == "frozen" else second)
+    assert data["columns"] == [
+        {"id": str(question.pk), "name": "question", "data_type": "text"},
+        {"id": str(answer.pk), "name": "answer", "data_type": "json"},
+    ]
     assert data["rows"]["items"][0]["values"] == {
-        "question": expected,
-        "expected": "Answer",
+        str(question.pk): "Revised",
+        str(answer.pk): '{"say": "Original!"}',
     }
     assert data["rows"]["total"] == 1
-    assert data["shared_by"] == {"id": str(user.pk), "name": user.name}
+    assert data["shared_by"] == {"name": user.name}
     assert "experiments" not in data
     assert "feedback" not in data
 
@@ -234,15 +208,19 @@ def test_link_opens_its_version_read_only_and_revokes(
 
     revoked = auth_client.delete(f"{LINKS}{link['id']}/")
     assert revoked.status_code == 200, revoked.content
-    assert revoked.json()["result"]["state"] == "revoked"
     assert api_client.get(public_url).status_code == 404
-    assert "snapshot" not in DatasetPublicLink.objects.get(link_id=link["id"]).payload
+    listed_after = auth_client.get(
+        LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
+    ).json()["result"]
+    assert listed_after[0]["state"] == "revoked"
+    assert listed_after[0]["opens"] is False
+    assert listed_after[0]["revoked_at"] is not None
 
 
 def test_public_token_can_read_but_never_change_anything(
-    auth_client, api_client, dataset, workspace, user
+    auth_client, api_client, dataset, workspace
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     link = create_link(auth_client, dataset).json()["result"]
     public_url = f"/tracer/shared/{link['token']}/"
@@ -283,9 +261,9 @@ def test_public_token_can_read_but_never_change_anything(
 
 
 def test_members_cannot_create_revoke_or_read_dataset_tokens(
-    auth_client, api_client, dataset, workspace, user, member
+    auth_client, api_client, dataset, workspace, member
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     link = create_link(auth_client, dataset).json()["result"]
     auth_client.force_authenticate(user=member)
@@ -293,11 +271,8 @@ def test_members_cannot_create_revoke_or_read_dataset_tokens(
         LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
     )
     assert listing.status_code == 200
-    rows = listing.json()["result"]
-    assert [row["id"] for row in rows] == [link["id"]]
-    assert "token" not in rows[0]
-    assert "url_path" not in rows[0]
-    # The generic list and detail never carry a dataset link to a member.
+    assert listing.json()["result"] == []
+    # The generic list and detail never carry another user's dataset link to a member.
     generic = auth_client.get(LINKS).json()["result"]
     assert link["id"] not in {row["id"] for row in generic}
     assert link["token"] not in str(generic)
@@ -308,15 +283,67 @@ def test_members_cannot_create_revoke_or_read_dataset_tokens(
     assert api_client.get(f"/tracer/shared/{link['token']}/").status_code == 200
 
 
-def test_open_follows_the_live_policy_and_its_lifetime(
-    auth_client, api_client, dataset, workspace, user
+def test_creator_demoted_from_workspace_admin_can_still_list_and_revoke_own_link(
+    auth_client, api_client, dataset, organization, workspace
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
+    allow_public_links(workspace)
+    creator = User.objects.create_user(
+        email=f"creator-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="creator-test-password",
+        name="Former Admin",
+        organization=organization,
+    )
+    org_membership, _ = OrganizationMembership.no_workspace_objects.update_or_create(
+        user=creator,
+        organization=organization,
+        defaults={"level": Level.MEMBER, "role": "Member", "is_active": True},
+    )
+    ws_membership, _ = WorkspaceMembership.no_workspace_objects.update_or_create(
+        user=creator,
+        workspace=workspace,
+        defaults={
+            "level": Level.WORKSPACE_ADMIN,
+            "role": "workspace_admin",
+            "organization_membership": org_membership,
+            "is_active": True,
+        },
+    )
+    auth_client.force_authenticate(user=creator)
+    created = create_link(auth_client, dataset)
+    assert created.status_code == 201, created.content
+    link = created.json()["result"]
+
+    # Demote creator to a regular workspace member.
+    ws_membership.level = Level.WORKSPACE_MEMBER
+    ws_membership.role = "workspace_member"
+    ws_membership.save(update_fields=["level", "role"])
+
+    # Creator can still inspect and revoke their own link, though they can no
+    # longer create a new public link.
+    listed = auth_client.get(
+        LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
+    )
+    assert listed.status_code == 200
+    assert [row["id"] for row in listed.json()["result"]] == [link["id"]]
+    assert auth_client.get(f"{LINKS}{link['id']}/").status_code == 200
+    assert create_link(auth_client, dataset).status_code == 403
+
+    revoked = auth_client.delete(f"{LINKS}{link['id']}/")
+    assert revoked.status_code == 200, revoked.content
+    assert SharedLink.no_workspace_objects.get(pk=link["id"]).is_active is False
+    assert api_client.get(f"/tracer/shared/{link['token']}/").status_code == 404
+
+
+def test_open_follows_the_live_policy_and_its_lifetime(
+    auth_client, api_client, dataset, workspace
+):
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     link = create_link(auth_client, dataset).json()["result"]
     url = f"/tracer/shared/{link['token']}/"
     allow_public_links(workspace, on=False)
-    assert api_client.get(url).status_code == 403
+    assert api_client.get(url).status_code == 404
     allow_public_links(workspace, on=True, max_days=1)
     assert api_client.get(url).status_code == 200
     SharedLink.no_workspace_objects.filter(pk=link["id"]).update(
@@ -324,15 +351,15 @@ def test_open_follows_the_live_policy_and_its_lifetime(
     )
     expired = api_client.get(url)
     assert expired.status_code == 410
-    assert expired.json()["error"] == "This link has expired."
+    assert "expired" in expired.content.decode().lower()
     allow_public_links(workspace, on=True, max_days=1)
     assert create_link(auth_client, dataset, expires_in_days=7).status_code == 400
 
 
 def test_other_workspace_and_other_organization_are_refused(
-    auth_client, api_client, dataset, workspace, user
+    auth_client, dataset, workspace, user
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     link = create_link(auth_client, dataset).json()["result"]
 
@@ -344,24 +371,22 @@ def test_other_workspace_and_other_organization_are_refused(
     auth_client.set_workspace(other)
     assert create_link(auth_client, dataset).status_code == 404
     assert auth_client.delete(f"{LINKS}{link['id']}/").status_code == 404
-    assert (
-        auth_client.get(
-            LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
-        ).status_code
-        == 404
+    other_ws_list = auth_client.get(
+        LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
     )
+    assert other_ws_list.status_code == 200
+    assert other_ws_list.json()["result"] == []
 
     # An owner of another organization cannot share, list or revoke it.
     foreign = make_tenant("foreign")
     allow_public_links(foreign["workspace"])
     client = make_client(foreign)
     assert create_link(client, dataset).status_code == 404
-    assert (
-        client.get(
-            LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
-        ).status_code
-        == 404
+    foreign_list = client.get(
+        LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
     )
+    assert foreign_list.status_code == 200
+    assert foreign_list.json()["result"] == []
     assert client.delete(f"{LINKS}{link['id']}/").status_code == 404
     assert SharedLink.no_workspace_objects.filter(resource_type="dataset").count() == 1
     assert SharedLink.no_workspace_objects.get(pk=link["id"]).is_active is True
@@ -370,7 +395,7 @@ def test_other_workspace_and_other_organization_are_refused(
 def test_a_link_never_opens_a_dataset_outside_its_tenant(
     auth_client, api_client, dataset, workspace, user
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     link = create_link(auth_client, dataset).json()["result"]
     url = f"/tracer/shared/{link['token']}/"
@@ -396,10 +421,7 @@ def test_a_link_never_opens_a_dataset_outside_its_tenant(
     assert api_client.get(url).status_code == 404
     Dataset.no_workspace_objects.filter(pk=dataset.pk).update(workspace=workspace)
     assert api_client.get(url).status_code == 200
-    # A deleted dataset or a deleted saved version is never served.
-    DatasetVersion.no_workspace_objects.filter(dataset=dataset).update(deleted=True)
-    assert api_client.get(url).status_code == 404
-    DatasetVersion.no_workspace_objects.filter(dataset=dataset).update(deleted=False)
+    # A deleted dataset is never served.
     Dataset.no_workspace_objects.filter(pk=dataset.pk).update(deleted=True)
     assert api_client.get(url).status_code == 404
 
@@ -411,7 +433,7 @@ def test_a_link_never_opens_a_dataset_outside_its_tenant(
 def test_dataset_link_changes_are_refused_without_side_effects(
     auth_client, dataset, workspace, user, member, method, action
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     link_id = create_link(auth_client, dataset).json()["result"]["id"]
     access = SharedLinkAccess.no_workspace_objects.create(
@@ -420,38 +442,37 @@ def test_dataset_link_changes_are_refused_without_side_effects(
     before = snapshot_of_state(dataset)
     url = f"{LINKS}{link_id}/"
     body = {"is_active": False, "access_type": "restricted"}
-    message = "Create a new dataset link to change its options."
     if action == "add":
         url += "access/"
         body = {"emails": ["another@example.test"]}
     elif action == "remove":
         url += f"access/{access.pk}/"
         body = {}
-    if action != "options":
-        message = "Dataset links use the workspace sharing policy."
     refused = getattr(auth_client, method)(url, body, format="json")
     assert refused.status_code == 400
-    assert refused.json() == {"status": False, "error": message, "result": message}
+    assert refused.json()["status"] is False
+    assert "can't be changed" in refused.content.decode()
     assert snapshot_of_state(dataset) == before
 
 
 @pytest.mark.parametrize(
     "options",
     [
+        {"version": "frozen"},
         {"version": "moving"},
         {"expires_in_days": 0},
         {"expires_in_days": 31},
+        {"column_ids": []},
         {"include": {"rows": False}},
         {"include": {"rows": True, "experiments": True}},
+        {"include": {"rows": True, "feedback": True}},
         {"access_type": "restricted"},
         {"expires_at": None},
         {"resource_id": "not-a-uuid"},
     ],
 )
-def test_invalid_link_requests_create_nothing(
-    auth_client, dataset, workspace, user, options
-):
-    save_version(dataset, user, "Original")
+def test_invalid_link_requests_create_nothing(auth_client, dataset, workspace, options):
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     response = create_link(auth_client, dataset, **options)
     assert response.status_code == 400
@@ -460,40 +481,10 @@ def test_invalid_link_requests_create_nothing(
     assert DatasetPublicLink.objects.count() == 0
 
 
-def test_a_dataset_needs_a_saved_version_to_be_shared(auth_client, dataset, workspace):
-    allow_public_links(workspace)
-    response = create_link(auth_client, dataset)
-    assert response.status_code == 400
-    assert response.json()["error"] == "Save a version before sharing this dataset."
-    assert SharedLink.no_workspace_objects.count() == 0
-
-
-def test_a_capture_version_is_never_shared(
-    auth_client, api_client, dataset, workspace, user
-):
-    saved = save_version(dataset, user, "Saved")
-    capture = DatasetVersion.no_workspace_objects.create(
-        dataset=dataset,
-        organization=dataset.organization,
-        workspace=dataset.workspace,
-        created_by=user,
-        metadata={"capture": {"run": "x"}},
-    )
-    DatasetVersionItem.no_workspace_objects.create(
-        dataset_version=capture, input={"question": "Live"}, expected="Answer"
-    )
-    allow_public_links(workspace)
-    link = create_link(auth_client, dataset, "latest").json()["result"]
-    assert link["version_id"] == saved
-    data = api_client.get(f"/tracer/shared/{link['token']}/").json()["data"]
-    assert data["version"]["id"] == saved
-    assert data["rows"]["items"][0]["values"]["question"] == "Saved"
-
-
 def test_legacy_public_link_is_listed_and_reissued_once(
     auth_client, api_client, dataset, workspace, user
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     legacy = SharedLink.no_workspace_objects.create(
         resource_type="dataset",
@@ -507,26 +498,65 @@ def test_legacy_public_link_is_listed_and_reissued_once(
     listed = auth_client.get(
         LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
     ).json()["result"]
-    assert [(row["id"], row.get("legacy")) for row in listed] == [
-        (str(legacy.pk), True)
-    ]
+    assert len(listed) == 1
+    assert listed[0]["id"] == str(legacy.pk)
+    assert listed[0]["legacy"] is True
+    assert listed[0]["reissuable"] is True
+    assert listed[0]["opens"] is False
+    assert listed[0]["url_path"] == ""
+
     reissued = auth_client.post(f"{LINKS}{legacy.pk}/reissue/", {}, format="json")
     assert reissued.status_code == 201, reissued.content
     new = reissued.json()["result"]
-    assert new["version"] == "frozen"
+    assert new["version"] == "latest"
+    assert new.get("legacy") is None
+    assert new["opens"] is True
     legacy.refresh_from_db()
     assert legacy.is_active is False
+    assert legacy.revoked_at is not None
     assert api_client.get(f"/tracer/shared/{new['token']}/").status_code == 200
     again = auth_client.post(f"{LINKS}{legacy.pk}/reissue/", {}, format="json")
     assert again.status_code == 409
-    not_dataset = auth_client.post(f"{LINKS}{new['id']}/reissue/", {}, format="json")
-    assert not_dataset.status_code == 400
+    not_legacy = auth_client.post(f"{LINKS}{new['id']}/reissue/", {}, format="json")
+    assert not_legacy.status_code == 400
+
+    listed_after = {
+        row["id"]: row
+        for row in auth_client.get(
+            LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
+        ).json()["result"]
+    }
+    assert listed_after[str(legacy.pk)]["legacy"] is True
+    assert listed_after[str(legacy.pk)]["reissuable"] is False
+    assert listed_after[str(legacy.pk)]["opens"] is False
+    assert listed_after[str(legacy.pk)]["state"] == "revoked"
+
+
+def test_legacy_link_does_not_block_creating_a_new_public_link(
+    auth_client, api_client, dataset, workspace, user
+):
+    add_table(dataset, "Original")
+    allow_public_links(workspace)
+    legacy = SharedLink.no_workspace_objects.create(
+        resource_type="dataset",
+        resource_id=str(dataset.pk),
+        access_type="public",
+        organization=workspace.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    assert api_client.get(f"/tracer/shared/{legacy.token}/").status_code == 404
+
+    created = create_link(auth_client, dataset)
+    assert created.status_code == 201, created.content
+    duplicate = create_link(auth_client, dataset)
+    assert duplicate.status_code == 409
 
 
 def test_a_concurrent_reissue_is_refused_under_the_link_lock(
     auth_client, dataset, workspace, user, monkeypatch
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     legacy = SharedLink.no_workspace_objects.create(
         resource_type="dataset",
@@ -554,9 +584,9 @@ def test_a_concurrent_reissue_is_refused_under_the_link_lock(
 
 
 def test_a_dataset_link_that_is_not_public_never_opens(
-    auth_client, api_client, dataset, workspace, user
+    auth_client, api_client, dataset, workspace
 ):
-    save_version(dataset, user, "Original")
+    add_table(dataset, "Original")
     allow_public_links(workspace)
     link = create_link(auth_client, dataset).json()["result"]
     url = f"/tracer/shared/{link['token']}/"
@@ -581,30 +611,18 @@ def test_stored_feedback_authors_are_relabelled_without_renumbering():
     assert labels == ["Reviewer 2", "Reviewer 1", "Reviewer 1", None]
 
 
-@pytest.mark.parametrize("mode", ["frozen", "latest"])
-def test_a_version_saved_in_the_app_opens_with_its_real_columns_and_values(
-    auth_client, api_client, dataset, workspace, mode
+def test_live_table_opens_chosen_columns_in_order_and_skips_archived_rows(
+    auth_client, api_client, dataset, workspace
 ):
-    question, answer, rows = add_table(dataset, "Alpha", "Beta")
-    version = save_from_the_app(
-        auth_client,
-        dataset,
-        None,
-        {
-            "op": "update_cell",
-            "row_id": str(rows[0].pk),
-            "column_id": str(question.pk),
-            "value": "Alpha edited",
-        },
-    )
+    question, answer, rows = add_table(dataset, "Alpha", "Customer data", "Beta")
+    Row.objects.filter(pk=rows[1].pk).update(metadata={"status": "archived"})
     allow_public_links(workspace)
-    created = create_link(auth_client, dataset, mode)
+    created = create_link(auth_client, dataset)
     assert created.status_code == 201, created.content
-    # A later rename is not part of the saved version.
-    Column.objects.filter(pk=question.pk).update(name="renamed")
     url = f"/tracer/shared/{created.json()['result']['token']}/"
-    data = api_client.get(url).json()["data"]
-    assert data["version"]["id"] == version
+    response = api_client.get(url)
+    assert response.status_code == 200, response.content
+    data = response.json()["data"]
     assert data["columns"] == [
         {"id": str(question.pk), "name": "question", "data_type": "text"},
         {"id": str(answer.pk), "name": "answer", "data_type": "json"},
@@ -613,128 +631,67 @@ def test_a_version_saved_in_the_app_opens_with_its_real_columns_and_values(
         (
             1,
             {
-                str(question.pk): "Alpha edited",
+                str(question.pk): "Alpha",
                 str(answer.pk): '{"say": "Alpha!"}',
             },
         ),
-        (2, {str(question.pk): "Beta", str(answer.pk): '{"say": "Beta!"}'}),
+        (3, {str(question.pk): "Beta", str(answer.pk): '{"say": "Beta!"}'}),
     ]
     assert data["rows"]["total"] == 2
+    assert b"Customer data" not in response.content
 
-    # Search reads the cells, never the column ids that key them.
+    # Search reads the shown cell values only, never column ids or archived rows.
     def found(text):
         return api_client.get(url, {"search": text}).json()["data"]["rows"]["total"]
 
-    assert found("alpha EDITED") == 1
+    assert found("alpha") == 1
     assert found("beta") == 1
+    assert found("Customer data") == 0
     assert found(str(question.pk)) == 0
 
 
-@pytest.mark.parametrize("mode", ["frozen", "latest"])
-def test_archived_rows_and_their_feedback_are_never_published(
-    auth_client, api_client, dataset, workspace, organization, user, mode
+def test_dev_record_without_column_ids_counts_as_legacy_and_reissue_refuses_duplicate(
+    auth_client, api_client, dataset, workspace, user
 ):
-    question, _, rows = add_table(dataset, "First", "Customer data", "Third")
-    save_from_the_app(
-        auth_client,
-        dataset,
-        None,
-        {
-            "op": "set_status",
-            "row_ids": [str(rows[1].pk)],
-            "status": "archived",
-            "reason": "Holds customer data",
+    add_table(dataset, "Original")
+    allow_public_links(workspace)
+    dev_legacy = SharedLink.no_workspace_objects.create(
+        resource_type="dataset",
+        resource_id=str(dataset.pk),
+        access_type="public",
+        organization=workspace.organization,
+        workspace=workspace,
+        created_by=user,
+    )
+    DatasetPublicLink.objects.create(
+        link_id=dev_legacy.pk,
+        dataset=dataset,
+        payload={
+            "version": "latest",
+            "include": {"rows": True, "experiments": False, "feedback": False},
+            "expires_in_days": 7,
         },
     )
-    label = AnnotationsLabels.objects.create(
-        name="Quality",
-        type=AnnotationTypeChoices.TEXT.value,
-        organization=organization,
-        workspace=workspace,
-    )
-    for row, note in ((rows[0], "Good"), (rows[1], "Private note")):
-        Score.no_workspace_objects.create(
-            source_type="dataset_row",
-            dataset_row=row,
-            label=label,
-            annotator=user,
-            value={"text": note},
-            notes=note,
-            score_source="human",
-            organization=organization,
-            workspace=workspace,
-        )
-    allow_public_links(workspace)
-    created = create_link(
-        auth_client,
-        dataset,
-        mode,
-        include={"rows": True, "experiments": False, "feedback": True},
-    )
+    # Dev-style record without column_ids never opens and shows as legacy/reissuable.
+    assert api_client.get(f"/tracer/shared/{dev_legacy.token}/").status_code == 404
+    listed = auth_client.get(
+        LINKS, {"resource_type": "dataset", "resource_id": str(dataset.pk)}
+    ).json()["result"]
+    row = next(item for item in listed if item["id"] == str(dev_legacy.pk))
+    assert row["legacy"] is True
+    assert row["opens"] is False
+    assert row["reissuable"] is True
+
+    # Does not block creating a current link, and once a current link exists,
+    # reissuing the legacy link is refused with 409 (preventing two open links).
+    created = create_link(auth_client, dataset)
     assert created.status_code == 201, created.content
-    link = created.json()["result"]
-    response = api_client.get(f"/tracer/shared/{link['token']}/")
-    data = response.json()["data"]
-    assert [
-        (row["n"], row["values"][str(question.pk)]) for row in data["rows"]["items"]
-    ] == [(1, "First"), (2, "Third")]
-    assert data["rows"]["total"] == 2
-    shown = data["rows"]["items"][0]["row_id"]
-    assert {
-        row_id: [entry["notes"] for entry in entries]
-        for row_id, entries in data["feedback"]["by_row"].items()
-    } == {shown: ["Good"]}
-    assert b"Customer data" not in response.content
-    assert b"Private note" not in response.content
-    # Nor does the stored copy of a frozen link keep them.
-    stored = str(DatasetPublicLink.objects.get(link_id=link["id"]).payload)
-    assert "Customer data" not in stored
-    assert "Private note" not in stored
+    conflict = auth_client.post(f"{LINKS}{dev_legacy.pk}/reissue/", {}, format="json")
+    assert conflict.status_code == 409, conflict.content
 
-
-def test_an_archived_row_of_an_item_list_version_is_not_published(
-    auth_client, api_client, dataset, workspace, user
-):
-    """A promoted preview copies its rows without their status."""
-    from model_hub.services.dataset_preview_promote import (
-        _resolve_or_snapshot_dataset_version,
-    )
-
-    _, _, rows = add_table(dataset, "First", "Customer data")
-    Row.objects.filter(pk=rows[1].pk).update(metadata={"status": "archived"})
-    version, items = _resolve_or_snapshot_dataset_version(dataset, user=user)
-    assert len(items) == 2
-    allow_public_links(workspace)
-    link = create_link(auth_client, dataset).json()["result"]
-    assert link["version_id"] == str(version.pk)
-    response = api_client.get(f"/tracer/shared/{link['token']}/")
-    data = response.json()["data"]
-    assert [row["values"]["question"] for row in data["rows"]["items"]] == ["First"]
-    assert data["rows"]["total"] == 1
-    assert b"Customer data" not in response.content
-
-
-def test_an_unreadable_saved_table_publishes_nothing_from_its_rows(
-    auth_client, api_client, dataset, workspace, user
-):
-    version = DatasetVersion.no_workspace_objects.create(
-        dataset=dataset,
-        organization=dataset.organization,
-        workspace=dataset.workspace,
-        created_by=user,
-        metadata={"snapshot_format": "dataset-rows-v1", "columns": "broken"},
-    )
-    DatasetVersionItem.no_workspace_objects.create(
-        dataset_version=version, input={"values": {"x": "Hidden"}}, metadata={}
-    )
-    DatasetVersionItem.no_workspace_objects.create(
-        dataset_version=version, input="Hidden", metadata={"metadata": "broken"}
-    )
-    allow_public_links(workspace)
-    link = create_link(auth_client, dataset).json()["result"]
-    response = api_client.get(f"/tracer/shared/{link['token']}/")
-    assert response.status_code == 200, response.content
-    data = response.json()["data"]
-    assert data["columns"] == []
-    assert [row["values"] for row in data["rows"]["items"]] == [{}]
-    assert b"Hidden" not in response.content
+    # After turning off the current link, reissuing the dev-style legacy link succeeds.
+    current_id = created.json()["result"]["id"]
+    SharedLink.no_workspace_objects.filter(pk=current_id).update(is_active=False)
+    reissued = auth_client.post(f"{LINKS}{dev_legacy.pk}/reissue/", {}, format="json")
+    assert reissued.status_code == 201, reissued.content
+    assert reissued.json()["result"]["opens"] is True

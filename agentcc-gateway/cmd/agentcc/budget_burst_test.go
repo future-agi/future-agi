@@ -11,6 +11,7 @@ import (
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	budgetplugin "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
@@ -137,6 +138,45 @@ func TestABurstStopsAtTheLimit(t *testing.T) {
 				t.Errorf("admitted %d calls that hold $%.4f each on a $1 limit, want %d", got, each, want)
 			}
 		})
+	}
+}
+
+// A budget in the config file counts a call that names no output limit at the
+// gateway's default for such calls, not at the longest answer of its model, and one
+// that names a limit at all of it. A fallback is counted the same way.
+func TestAConfigFileBudgetServesACallWithoutAnOutputLimit(t *testing.T) {
+	const model, limit = "gpt-5", 0.5 // its longest answer costs more than a dollar
+	plugin := func(perModel map[string]float64) *budgetplugin.Plugin {
+		p := budgetplugin.New(budgetpkg.NewTracker(config.BudgetsConfig{Enabled: true, Org: &config.BudgetLevelConfig{Limit: limit, Period: "daily", PerModel: perModel}}),
+			budgetplugin.NewPricingLookup(nil), true, tenant.NewStore())
+		p.SetAdmissionEstimator(realEstimatorReserving(nil, 4096))
+		return p
+	}
+	call := func(model string, named int) func() *models.RequestContext {
+		return func() *models.RequestContext {
+			rc := estimateRC(model, "openai", models.BillingModeBYOK, "chat")
+			if rc.Request.MaxTokens = nil; named > 0 {
+				rc.Request.MaxCompletionTokens = &named
+			}
+			return rc
+		}
+	}
+	for _, tc := range []struct{ named, calls, want int }{{0, 1, 1}, {0, 10, 10}, {500, 10, 10}, {100_000, 1, 0}} {
+		if got := burst(t, plugin(nil), tc.calls, call(model, tc.named)); got != tc.want {
+			t.Errorf("max_completion_tokens %d: admitted %d of %d calls, want %d", tc.named, got, tc.calls, tc.want)
+		}
+	}
+	for _, perModel := range []float64{limit, 0.03} { // above and below the cost of 4,096 tokens
+		for _, named := range []int{0, 9000} {
+			p, rc := plugin(map[string]float64{model: perModel}), call("gpt-4o-mini", named)()
+			t.Cleanup(rc.RunFinalizers)
+			if refusal := p.ProcessRequest(context.Background(), rc).Error; refusal != nil {
+				t.Fatalf("refused: %s", refusal.Message)
+			}
+			if refusal := p.CheckHop(context.Background(), rc, "openai", model); refusal != nil {
+				t.Errorf("max_completion_tokens %d: the fallback to %s with a limit of $%v was refused: %s", named, model, perModel, refusal.Message)
+			}
+		}
 	}
 }
 

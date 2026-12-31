@@ -5,6 +5,8 @@
   server's tools. Every command, method and endpoint here is real.
 */
 
+import { formatRunCreditsUsd } from "src/api/simulate-environments/runCost";
+
 export type RunFromCodeTabId =
   | "cli"
   | "python"
@@ -144,10 +146,11 @@ const client = new Client();`;
 // The workspace maximum (Settings → Usage Summary) caps a run started from
 // any client: the server applies it when the request names no cap. The
 // published CLI and SDKs have no per-run cap or cost estimate yet, so nothing
-// here passes one (OME-2209).
+// here passes one. In dollars: a client that names no unit counts
+// credits in $0.01, this app in $1.00.
 const workspaceCapNote = (maxCredits?: number | null) =>
   maxCredits != null
-    ? `The workspace maximum of ${maxCredits} credits per run applies.`
+    ? `The workspace maximum of ${formatRunCreditsUsd(maxCredits)} per run applies.`
     : "A workspace maximum, if one is set in Settings → Usage Summary, applies.";
 
 export function cliSteps({
@@ -289,6 +292,12 @@ export function ciBlocks({
   const apiUrl = sdkUrls?.apiUrl ?? CLOUD_API_URL;
   const maxCreditsField =
     maxCredits != null ? `, \\"max_credits\\": ${maxCredits}` : "";
+  // The limit above is in $1.00 credits, as this app shows it.
+  const creditUnitHeader =
+    maxCredits != null
+      ? `
+            -H "X-FI-Credit-Unit: usd_1" \\`
+      : "";
   const auth = '-H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY"';
   const workflow = `name: Scheduled simulation
 on:
@@ -313,7 +322,7 @@ jobs:
           curl -fsS -X POST "$FI_BASE_URL/simulate/api/harness-environments/$ENV_ID/run/" \\
             ${auth} \\
             -H "Idempotency-Key: gha-\${{ github.run_id }}-\${{ github.run_attempt }}" \\
-            -H "Content-Type: application/json" \\
+            -H "Content-Type: application/json" \\${creditUnitHeader}
             -d "{\\"trials\\": ${trials}, \\"environment_version_id\\": \\"$ENV_VERSION_ID\\"${maxCreditsField}}" \\
             -o run.json
           echo "RUN_ID=$(jq -r .test_execution_id run.json)" >> "$GITHUB_ENV"

@@ -266,7 +266,8 @@ export default function LanePicker({
                   </Typography>
                 </>
               );
-              const outcomes = (
+              // A run the matrix didn't read has no result to name here.
+              const outcomes = r.unread ? null : (
                 <>
                   <RailDot cell={cell} run={r} />
                   <Typography

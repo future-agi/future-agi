@@ -715,7 +715,7 @@ const GuardrailCheckDialog = ({
   } else {
     actionHelperText =
       form.action === "redact"
-        ? "Replace matched spans in the request before forwarding."
+        ? "Replace matched spans in the request before forwarding. A request that cannot be read or rewritten is refused."
         : actionHelp(form.action);
   }
 

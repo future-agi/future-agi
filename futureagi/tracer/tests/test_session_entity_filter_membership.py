@@ -119,10 +119,17 @@ def test_explicit_raw_reserved_keys_do_not_become_native_session_filters(key, or
 
 
 @pytest.mark.parametrize(
-    "key", ["duration", "total_cost", "total_tokens", "traces_count"]
+    ("key", "compared"),
+    [
+        # Whole seconds, as the session graph compares.
+        ("duration", "dateDiff('second', min(start_time), max(end_time))"),
+        ("total_cost", "total_cost"),
+        ("total_tokens", "total_tokens"),
+        ("traces_count", "traces_count"),
+    ],
 )
 @pytest.mark.parametrize("source", [None, "SYSTEM_METRIC"])
-def test_native_session_aggregate_contract_is_unchanged(key, source):
+def test_native_session_aggregate_contract_is_unchanged(key, compared, source):
     item = _filter(key, 5, kind="number", operation="greater_than", source=source)
     if source is None:
         item["filter_config"].pop("col_type")
@@ -130,7 +137,7 @@ def test_native_session_aggregate_contract_is_unchanged(key, source):
     assert builder.supports_candidate_first_page()
     assert builder._bounded_scalar_span_filters() == []
     sql, params = builder.build_candidate_page_query()
-    assert f"HAVING {key} >" in _cte(sql, "sessions")
+    assert f"HAVING {compared} >" in _cte(sql, "sessions")
     assert "latest_candidate_scalar_spans AS" not in sql
     assert 5 in params.values()
 

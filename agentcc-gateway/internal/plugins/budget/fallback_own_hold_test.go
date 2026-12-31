@@ -75,7 +75,8 @@ func TestFallbackIsNotRefusedForTheCallsOwnHold(t *testing.T) {
 		{name: "dearer, cheaper, dearer again", asked: "spare", after: []hop{{"dearer", "spare", false}, {"cheaper", "spare", false}, {"fills it", "spare", false}}, held: 5},
 		{name: "the call's own hold fills the limit", asked: "primary", after: []hop{{"fills it", "spare", false}, {"fills it", "spare", false}}, held: 5},
 		{name: "its own hold fills the limit and the next price is not known", asked: "primary", after: []hop{{"fills it", "spare", false}, {"not priced", "spare", false}}, held: 5},
-		{name: "a provider dearer than the limit is refused", asked: "spare", after: []hop{{"too dear", "spare", true}}, held: 3},
+		{name: "a provider dearer than the limit holds all of it", asked: "spare", after: []hop{{"too dear", "spare", false}, {"too dear", "spare", false}}, held: 5},
+		{name: "a fallback dearer than the limit holds all of it", asked: "primary", after: []hop{{"too dear", "spare", false}, {"dearer", "spare", false}}, held: 5},
 		{name: "a fallback chosen before the pipeline runs", asked: "missing", routed: "spare", before: []hop{{"same price", "spare", false}}, held: 3},
 		{name: "a dearer fallback chosen before the pipeline runs", asked: "missing", routed: "spare", before: []hop{{"dearer", "spare", false}}, held: 3},
 		{name: "an alias checked for its target", asked: "public", routed: "spare", after: []hop{{"same price", "spare", false}}, held: 3},
@@ -222,20 +223,73 @@ func TestCallThatFillsTheLimitMayMoveToAnotherProvider(t *testing.T) {
 	}
 }
 
-// A fallback may fill the limit exactly, though the sums of what is spent and
-// held round, and may not pass it by the least amount.
+// Beside another call a fallback may fill the limit exactly, though the sums of what
+// the calls hold round, and may not pass it by the least amount.
 func TestFallbackMayFillTheLimitExactly(t *testing.T) {
 	for provider, refused := range map[string]bool{"fills it": false, "a micro-dollar over": true} {
-		p, tr := ownHoldPlugin(map[string]float64{"first": 0.2, "fills it": 0.5, "a micro-dollar over": 0.500001}, map[string]float64{"spare": 0.6}, nil)
-		tr.RecordSpend("", "", "k1", "spare", nil, 0.1)
-		rc := ownHoldCall("spare")
-		if res := p.ProcessRequest(context.Background(), rc); res.Error != nil {
-			t.Fatal(res.Error)
+		p, _ := ownHoldPlugin(map[string]float64{"first": 0.2, "small": 0.1, "fills it": 0.5, "a micro-dollar over": 0.500001}, map[string]float64{"spare": 0.6}, nil)
+		other, rc := ownHoldCall("spare"), ownHoldCall("spare")
+		other.Provider = "small"
+		for _, call := range []*models.RequestContext{other, rc} {
+			if res := p.ProcessRequest(context.Background(), call); res.Error != nil {
+				t.Fatal(res.Error)
+			}
 		}
 		if err := p.CheckHop(context.Background(), rc, provider, "spare"); (err != nil) != refused {
 			t.Errorf("%s: %v, want refused %t", provider, err, refused)
 		}
 		rc.RunFinalizers()
+		other.RunFinalizers()
+	}
+}
+
+// A fallback is sent while anything is left of its model's limit, though it can cost
+// more than that, when no other call holds a part of it. It holds what is left, so a
+// second one waits for it. A limit that is spent refuses it.
+func TestAFallbackIsSentWhileAnythingIsLeft(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name        string
+		limit       float64
+		spent, held float64 // before the fallback, and by it
+		refused     bool
+	}{
+		{name: "a limit below one call", limit: 2, held: 2},
+		{name: "less left than one call", limit: 5, spent: 4, held: 1},
+		{name: "as much left as one call", limit: 5, spent: 2, held: 3},
+		{name: "the limit is spent", limit: 2, spent: 2, refused: true},
+		{name: "the limit is passed", limit: 2, spent: 2.5, refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, tr := ownHoldPlugin(map[string]float64{"first": 3, "second": 3}, map[string]float64{"spare": tc.limit}, nil)
+			tr.RecordSpend("", "", "k1", "spare", nil, tc.spent)
+			calls := []*models.RequestContext{ownHoldCall("primary"), ownHoldCall("primary")}
+			for _, rc := range calls {
+				if res := p.ProcessRequest(ctx, rc); res.Error != nil {
+					t.Fatal(res.Error)
+				}
+			}
+			if err := p.CheckHop(ctx, calls[0], "second", "spare"); (err != nil) != tc.refused {
+				t.Fatalf("%v, want refused %t", err, tc.refused)
+			}
+			if tc.refused {
+				return
+			}
+			if got := heldAt(tr, "k1", "", "spare", tc.limit) - tc.spent; got != tc.held {
+				t.Errorf("the fallback holds $%v, want $%v", got, tc.held)
+			}
+			if p.CheckHop(ctx, calls[1], "second", "spare") == nil {
+				t.Error("a second fallback passed beside the first")
+			}
+			calls[0].RunFinalizers()
+			if err := p.CheckHop(ctx, calls[1], "second", "spare"); err != nil {
+				t.Errorf("refused after the first one ended: %v", err)
+			}
+			calls[1].RunFinalizers()
+			if got := heldAt(tr, "k1", "", "spare", tc.limit) - tc.spent; got != 0 {
+				t.Errorf("$%v still held after the calls", got)
+			}
+		})
 	}
 }
 

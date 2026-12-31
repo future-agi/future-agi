@@ -1,7 +1,7 @@
 // HO D4: the optional Row info cells (Comments, Assigned to, Tags) and
 // their column definitions. One read per dataset, shared by every cell
 // (react-query caches it under the W4 / W5 keys).
-import React, { useMemo } from "react";
+import React from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
 import { useAssignments, useDatasetComments } from "src/api/develop/row-collab";
@@ -23,13 +23,38 @@ const Empty = () => (
   </Typography>
 );
 
+// The reads cover the whole dataset, and a scrolling grid mounts cells all the
+// time: a mounting cell uses the read that is there for five minutes, also
+// a failed one. Saving a comment or an assignment refreshes it at once.
+const ONE_READ = { staleTime: 5 * 60 * 1000, retryOnMount: false };
+
+// The rows of one read are sorted out once, not once per cell.
+const perRead = (sortOut) => {
+  const done = new WeakMap();
+  return (read) => {
+    if (!read) return {};
+    if (!done.has(read)) done.set(read, sortOut(read));
+    return done.get(read);
+  };
+};
+const commentsOf = perRead(commentsByRow);
+const assigneesOf = perRead(assigneesByRow);
+
+const NotLoaded = () => (
+  <Typography typography="s2" color="text.secondary" noWrap>
+    Couldn&apos;t load
+  </Typography>
+);
+
 export const CommentsCell = ({ data, datasetId }) => {
-  const { data: summary } = useDatasetComments(datasetId, { status: "all" });
-  const byRow = useMemo(() => commentsByRow(summary), [summary]);
+  const read = useDatasetComments(datasetId, { status: "all" }, ONE_READ);
+  const byRow = commentsOf(read.data);
   const text = commentsCellText(byRow[data?.row_id]);
   return (
     <Box sx={cellSx} data-testid="cell-comments">
-      {text ? (
+      {!read.data ? (
+        read.isError && <NotLoaded />
+      ) : text ? (
         <Typography
           typography="s2"
           color={byRow[data?.row_id]?.open ? "text.primary" : "text.secondary"}
@@ -45,12 +70,13 @@ export const CommentsCell = ({ data, datasetId }) => {
 };
 
 export const AssignedCell = ({ data, datasetId }) => {
-  const { data: read } = useAssignments(datasetId, { status: "open" });
-  const byRow = useMemo(() => assigneesByRow(read), [read]);
-  const names = byRow[data?.row_id] ?? [];
+  const read = useAssignments(datasetId, { status: "open" }, ONE_READ);
+  const names = assigneesOf(read.data)[data?.row_id] ?? [];
   return (
     <Box sx={cellSx} data-testid="cell-assigned">
-      {names.length ? (
+      {!read.data ? (
+        read.isError && <NotLoaded />
+      ) : names.length ? (
         <Typography typography="s2" noWrap title={names.join(", ")}>
           {names.join(", ")}
         </Typography>

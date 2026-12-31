@@ -1031,8 +1031,8 @@ def test_dataset_table_system_split_filter_and_projection(
     )
     assert response.status_code == status.HTTP_200_OK
     by_id = {row["row_id"]: row for row in response.data["result"]["table"]}
-    assert by_id[str(rows[0].id)]["row_meta"] == {"split_ids": [str(split.id)]}
-    assert "row_meta" not in by_id[str(rows[1].id)]
+    assert by_id[str(rows[0].id)]["row_meta"]["split_ids"] == [str(split.id)]
+    assert by_id[str(rows[1].id)]["row_meta"]["split_ids"] == []
 
 
 def test_dataset_table_system_collaboration_filters(dataset_filter_seed, user):

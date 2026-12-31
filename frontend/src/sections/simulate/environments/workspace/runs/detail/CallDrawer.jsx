@@ -140,6 +140,7 @@ export default function CallDrawer({
             wide={wide}
             runLive={runLive}
             runCompletedAt={runCompletedAt}
+            reviewable={reviewable}
           />
         ) : (
           <ChatCallDrawer

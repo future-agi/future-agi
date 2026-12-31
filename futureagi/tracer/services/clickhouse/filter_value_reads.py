@@ -9,7 +9,7 @@ explicit degraded API response instead of a falsely exact empty picker.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from hashlib import blake2b
 from typing import TYPE_CHECKING, Any, Literal, NotRequired, TypedDict
@@ -52,7 +52,10 @@ from tracer.services.clickhouse.v2.saved_tags_overlay import (
 )
 from tracer.services.clickhouse.value_recording_gate import (
     DEFAULT_URL_SOURCE_TRACES,
+    UrlValueVerdicts,
     decide_url_values,
+    is_over_budget,
+    link_values_need_no_verdict,
     value_holds_a_url,
 )
 
@@ -521,15 +524,20 @@ def _gate_system_filter_values(
 ) -> tuple[tuple[str, ...], frozenset[str]]:
     """Gate URL-bearing system filter values by source-trace recording verdicts.
 
-    Returns ``(kept, dropped)``. A URL-bearing value is kept only when one of
-    its source traces keeps its recordings. Withheld values and values that
-    cannot be verified (no span source, e.g. a saved-only tag; a failed or
-    timed-out lookup; a read-only lane) are dropped, and every other value of
-    the page is still served.
+    Returns ``(kept, dropped)``. A URL-bearing value is kept when it needs no
+    verdict (``link_values_need_no_verdict``) or when one of its source traces
+    keeps its recordings. Withheld values and values that cannot be verified
+    (no span source, e.g. a saved-only tag; a failed or timed-out lookup; a
+    read-only lane) are dropped, and every other value of the page is still
+    served.
     """
 
     url_values = tuple(dict.fromkeys(v for v in values if value_holds_a_url(v)))
     if not url_values:
+        return tuple(values), frozenset()
+
+    memo = memo if memo is not None else {}
+    if link_values_need_no_verdict(organization, url_values, memo=memo):
         return tuple(values), frozenset()
 
     spec = system_metric_url_source_spec(metric_name)
@@ -569,9 +577,10 @@ def gate_end_user_filter_values(
 ) -> tuple[tuple[str, ...], bool]:
     """Gate URL-bearing end-user filter values via ``end_users`` -> ``spans``.
 
-    A URL-bearing value is kept only when one of its end users' source traces
-    keeps its recordings; withheld and unverifiable values are dropped and the
-    returned values stay complete (the flag is True).
+    A URL-bearing value is kept when it needs no verdict
+    (``link_values_need_no_verdict``) or when one of its end users' source
+    traces keeps its recordings; withheld and unverifiable values are dropped
+    and the returned values stay complete (the flag is True).
     """
 
     if source_column not in {"user_id", "user_id_type", "user_id_hash"}:
@@ -580,10 +589,49 @@ def gate_end_user_filter_values(
     if not url_values:
         return tuple(values), True
 
-    non_url = tuple(v for v in values if not value_holds_a_url(v))
+    verdicts = decide_end_user_url_values(
+        analytics,
+        url_values,
+        project_ids=project_ids,
+        source_column=source_column,
+        organization=organization,
+        deadline=deadline,
+        trace_execute=trace_execute,
+        memo=memo,
+    )
+    kept = tuple(v for v in values if not value_holds_a_url(v) or v in verdicts.served)
+    return kept, True
+
+
+def decide_end_user_url_values(
+    analytics: QueryExecutor,
+    url_values: Sequence[str],
+    *,
+    project_ids: Sequence[str],
+    source_column: str,
+    window_start: datetime | None = None,
+    window_end: datetime | None = None,
+    widen_on_miss: bool = False,
+    slice_over_budget: bool = False,
+    organization: Any = None,
+    deadline: ReadDeadline | None = None,
+    trace_execute: EvidenceExecute | None = None,
+    memo: dict[Any, Any] | None = None,
+) -> UrlValueVerdicts:
+    """``decide_url_values`` for a column of ``end_users``: a value is served
+    where one of the end users holding it has a source trace that keeps its
+    recordings, and withheld where every one of them is withheld."""
+
+    if source_column not in {"user_id", "user_id_type", "user_id_hash"}:
+        raise ValueError("unsupported end-user filter-value column")
+    url_values = tuple(dict.fromkeys(url_values))
+    memo = memo if memo is not None else {}
+    if link_values_need_no_verdict(organization, url_values, memo=memo):
+        return UrlValueVerdicts(frozenset(url_values), frozenset(), frozenset())
+    unchecked = UrlValueVerdicts(frozenset(), frozenset(), frozenset(url_values))
     project_scope = tuple(dict.fromkeys(str(p) for p in project_ids if p))
     if not project_scope:
-        return non_url, True
+        return unchecked
 
     result_limit = max(256, len(url_values) * DEFAULT_URL_SOURCE_TRACES)
     lookup_sql = f"""
@@ -623,15 +671,19 @@ def gate_end_user_filter_values(
             settings={
                 **FILTER_VALUE_READ_SETTINGS,
                 "max_result_rows": result_limit,
+                # The values are written into the statement: those of a widget
+                # can be longer than the server's 256 KiB default lets through.
+                "max_query_size": 16 * 1024 * 1024,
             },
         )
-    except Exception as exc:  # noqa: BLE001 - unverified URL values are dropped
+    except Exception as exc:  # noqa: BLE001 - unverified URL values are not served
         logger.warning(
             "end_user_url_value_unverified",
             values=len(url_values),
             error_type=type(exc).__name__,
         )
-        return non_url, True
+        over_budget = is_over_budget(exc)
+        return replace(unchecked, errored=not over_budget, over_budget=over_budget)
 
     rows = list(result.data or [])
     ids_by_value: dict[str, list[str]] = {}
@@ -649,25 +701,38 @@ def gate_end_user_filter_values(
             all_ids.append(uid)
 
     if not all_ids:
-        return non_url, True
+        return unchecked
 
     verdicts = decide_url_values(
         all_ids,
         project_ids=project_scope,
         value_sql="toString(end_user_id)",
         held_sql=f"end_user_id IS NOT NULL AND end_user_id != toUUID('{NIL_UUID}')",
+        window_start=window_start,
+        window_end=window_end,
+        widen_on_miss=widen_on_miss,
+        slice_over_budget=slice_over_budget,
         organization=organization,
         deadline=deadline,
         trace_execute=trace_execute,
         memo=memo,
     )
-    served_values = {
-        url_value
-        for url_value in url_values
-        if any(uid in verdicts.served for uid in ids_by_value.get(url_value, []))
-    }
-    kept = tuple(v for v in values if not value_holds_a_url(v) or v in served_values)
-    return kept, True
+    served = frozenset(
+        value
+        for value, uids in ids_by_value.items()
+        if any(uid in verdicts.served for uid in uids)
+    )
+    withheld = frozenset(
+        value
+        for value, uids in ids_by_value.items()
+        if all(uid in verdicts.withheld for uid in uids)
+    )
+    return replace(
+        verdicts,
+        served=served,
+        withheld=withheld,
+        omitted=frozenset(url_values) - served - withheld,
+    )
 
 
 def gate_session_filter_options(
@@ -681,9 +746,12 @@ def gate_session_filter_options(
 ) -> tuple[list[dict[str, Any]], bool]:
     """Gate hydrated session filter options whose labels or ids hold a URL.
 
-    A URL-bearing option is kept only when one of its session's source traces
-    keeps its recordings; withheld and unverifiable options are dropped and the
-    returned options stay complete (the flag is True).
+    A URL-bearing option is served as read when it needs no verdict
+    (``link_values_need_no_verdict``) or when one of its session's source
+    traces keeps its recordings. Any other option still filters by its session
+    id, so it stays in the list under that id, without the text that holds a
+    URL; only an option whose value itself holds one is dropped. The returned
+    options stay complete (the flag is True).
     """
 
     url_flags: list[bool] = []
@@ -703,17 +771,13 @@ def gate_session_filter_options(
     if not any(url_flags):
         return list(options), True
 
-    project_scope = tuple(dict.fromkeys(str(p) for p in project_ids if p))
-    if not project_scope or not session_ids:
-        return [
-            option
-            for option, holds_url in zip(options, url_flags, strict=True)
-            if not holds_url
-        ], True
+    memo = memo if memo is not None else {}
+    if link_values_need_no_verdict(organization, session_ids, memo=memo):
+        return list(options), True
 
     verdicts = decide_url_values(
         session_ids,
-        project_ids=project_scope,
+        project_ids=project_ids,
         value_sql="toString(trace_session_id)",
         held_sql=(
             f"trace_session_id IS NOT NULL AND trace_session_id != toUUID('{NIL_UUID}')"
@@ -723,12 +787,19 @@ def gate_session_filter_options(
         trace_execute=trace_execute,
         memo=memo,
     )
-    kept = [
-        option
-        for option, holds_url in zip(options, url_flags, strict=True)
-        if not holds_url
-        or (isinstance(option.get("value"), str) and option["value"] in verdicts.served)
-    ]
+    kept: list[dict[str, Any]] = []
+    for option, holds_url in zip(options, url_flags, strict=True):
+        session_id = option.get("value")
+        if not holds_url or session_id in verdicts.served:
+            kept.append(option)
+        elif session_id and not value_holds_a_url(session_id):
+            plain = {
+                field: text
+                for field, text in option.items()
+                if not value_holds_a_url(text)
+            }
+            plain.setdefault("label", session_id)
+            kept.append(plain)
     return kept, True
 
 
@@ -1113,6 +1184,49 @@ def read_session_filter_value_cursor_page(
     )
 
 
+def _no_voice_row_between(
+    analytics: QueryExecutor,
+    *,
+    project_scope: tuple[str, ...],
+    window_start: datetime,
+    window_end: datetime,
+    deadline: ReadDeadline,
+) -> bool:
+    """Whether these projects have no conversation row at all in the window.
+
+    The walk's floor is the oldest part of the whole table, which holds every
+    project's rows. This ends the walk at the requested projects' own oldest call
+    instead. Every stored version counts, deleted ones included, so ``True`` never
+    hides a value. The two leading sorting-key columns bound the read and it stops
+    at the first row. A read that could not finish proves nothing: ``False``.
+    """
+
+    try:
+        result = analytics.execute_ch_query(
+            """
+            SELECT 1 AS found
+            FROM spans
+            PREWHERE project_id IN %(project_ids)s
+              AND observation_type = 'conversation'
+              AND start_time >= %(window_start)s
+              AND start_time < %(window_end)s
+            LIMIT 1
+            """,
+            {
+                "project_ids": project_scope,
+                "window_start": window_start,
+                "window_end": window_end,
+            },
+            timeout_ms=deadline.remaining_ms(FILTER_VALUE_READ_TIMEOUT_MS),
+            settings={**FILTER_VALUE_READ_SETTINGS, "max_result_rows": 1},
+        )
+    except Exception as exc:
+        if not is_read_budget_error(exc):
+            raise
+        return False
+    return not result.data
+
+
 def read_span_system_filter_value_cursor_page(
     analytics: QueryExecutor,
     *,
@@ -1213,6 +1327,7 @@ def read_span_system_filter_value_cursor_page(
     slice_dropped: frozenset[str] = frozenset()
     memo: dict[Any, Any] = {}
     query_count = 0
+    last_slice_empty = False
 
     while current_end > start and len(emitted) < int(page_size):
         current_start = (
@@ -1283,6 +1398,7 @@ def read_span_system_filter_value_cursor_page(
         except Exception as exc:
             if not is_read_budget_error(exc):
                 raise
+            last_slice_empty = False
             narrowed_width = max(
                 FILTER_VALUE_CURSOR_MIN_SEGMENT,
                 (current_end - current_start) / 2,
@@ -1354,10 +1470,26 @@ def read_span_system_filter_value_cursor_page(
         after = None
         last_safe_after = None
         slice_dropped = frozenset()
+        last_slice_empty = not rows
         if not rows or len(emitted) == emitted_before_query:
             width = min(width * 2, FILTER_VALUE_CURSOR_MAX_SEGMENT)
         if query_count >= FILTER_VALUE_CURSOR_MAX_QUERIES:
             break
+
+    if (
+        voice_expression is not None
+        and last_slice_empty
+        and active_start is None
+        and current_end > start
+        and _no_voice_row_between(
+            analytics,
+            project_scope=project_scope,
+            window_start=start,
+            window_end=current_end,
+            deadline=deadline,
+        )
+    ):
+        current_end = start
 
     if after is not None and after in slice_dropped:
         after = last_safe_after
@@ -1452,33 +1584,12 @@ def read_session_message_filter_values(
         if search
         else ""
     )
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
-    state = trajectory_sql.trajectory_read_state()
-    if trajectory_sql.require_logical_reads_for(project_id, state):
-        query = _logical_session_message_values_sql(
-            aggregate=aggregate,
-            session_join=session_join,
-            resolved_session=resolved_session,
-            search_clause=search_clause,
-        )
-    elif state.projects_pointers:
-        # The scope has no item: the stored input is the content, but a
-        # compacted message the gate could not see fails the read (503)
-        # instead of listing its preview.
-        query = _guarded_session_message_values_sql(
-            aggregate=aggregate,
-            session_join=session_join,
-            resolved_session=resolved_session,
-            search_clause=search_clause,
-        )
-    else:
-        query = _session_message_values_sql(
-            aggregate=aggregate,
-            session_join=session_join,
-            resolved_session=resolved_session,
-            search_clause=search_clause,
-        )
+    query = _session_message_values_sql(
+        aggregate=aggregate,
+        session_join=session_join,
+        resolved_session=resolved_session,
+        search_clause=search_clause,
+    )
     params: dict[str, Any] = {
         "project_id": str(project_id),
         "window_start": window_start,
@@ -1488,24 +1599,15 @@ def read_session_message_filter_values(
     }
     if search:
         params["filter_value_search"] = search
-    try:
-        result = analytics.execute_ch_query(
-            query,
-            params,
-            timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
-            settings={
-                **FILTER_VALUE_READ_SETTINGS,
-                "max_result_rows": int(page_size) + 1,
-            },
-        )
-    except Exception as exc:
-        typed = trajectory_sql.logical_content_error(exc)
-        if typed is None:
-            raise
-        trajectory_sql.report_logical_content_failure(
-            typed, params, surface="session_message_filter_values"
-        )
-        raise typed from exc
+    result = analytics.execute_ch_query(
+        query,
+        params,
+        timeout_ms=FILTER_VALUE_READ_TIMEOUT_MS,
+        settings={
+            **FILTER_VALUE_READ_SETTINGS,
+            "max_result_rows": int(page_size) + 1,
+        },
+    )
     rows = tuple(str(row["val"]) for row in (result.data or []))
     has_more = len(rows) > int(page_size)
     candidate_values = rows[: int(page_size)]
@@ -1600,136 +1702,6 @@ def _session_message_values_sql(
     """
 
 
-def _logical_session_message_values_sql(
-    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
-) -> str:
-    """The same statement over each message's logical text.
-
-    The session's first/last latest live root is chosen exactly as in the
-    dev statement (the input, its encoding and envelope travel as one value
-    through the same ``argMin``/``argMax``); its text is then the stored
-    input on an inline side and the rebuilt text on a compacted one
-    (``trajectory_sql.logical_text_join_sql``), so DISTINCT, the search and
-    the order see what an inline row holds. A compacted message whose
-    content did not rebuild fails the read (503), never a preview.
-    """
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
-    join, text = trajectory_sql.logical_text_join_sql(
-        trajectory_sql.INPUT_SIDE,
-        project_sql="project_id = toUUID(%(project_id)s)",
-        alias="session_message_rows",
-    )
-    return _pointer_session_message_values_sql(
-        aggregate=aggregate,
-        session_join=session_join,
-        resolved_session=resolved_session,
-        search_clause=search_clause,
-        text=text,
-        join=join,
-    )
-
-
-def _guarded_session_message_values_sql(
-    *, aggregate: str, session_join: str, resolved_session: str, search_clause: str
-) -> str:
-    """The dev statement for a scope the item gate found without items, while
-    the pointer columns exist (READY or KILLED).
-
-    Each session's message is chosen as in the logical statement and its
-    value is the stored input, as in the dev statement; a chosen message
-    that is compacted all the same fails the read instead of listing its
-    preview (``trajectory_sql.inline_scope_guard_text_sql``, over the
-    message's own write time): with ``LOGICAL_CONTENT_NOT_YET_VISIBLE``
-    (retried) when it was written within the fresh window and its items can
-    still be on their way to this replica, else with
-    ``LOGICAL_CONTENT_UNAVAILABLE``. A root that is no session's first/last
-    message is not read, so it cannot fail the read.
-    """
-    from tracer.services.clickhouse.v2 import trajectory_sql
-
-    return _pointer_session_message_values_sql(
-        aggregate=aggregate,
-        session_join=session_join,
-        resolved_session=resolved_session,
-        search_clause=search_clause,
-        text=trajectory_sql.inline_scope_guard_text_sql(
-            trajectory_sql.INPUT_SIDE, "session_message_rows"
-        ),
-        join="",
-    )
-
-
-def _pointer_session_message_values_sql(
-    *,
-    aggregate: str,
-    session_join: str,
-    resolved_session: str,
-    search_clause: str,
-    text: str,
-    join: str,
-) -> str:
-    """The message statement over rows that carry the pointer columns and the
-    span's write time: ``text`` (over ``session_message_rows``, with
-    ``join``) is the value of each session's chosen message."""
-    return f"""
-        WITH latest_roots AS (
-            SELECT
-                project_id,
-                trace_id,
-                id,
-                start_time,
-                argMax(is_deleted, _version) AS latest_is_deleted,
-                argMax(tuple(parent_span_id), _version).1 AS latest_parent_span_id,
-                argMax(tuple(trace_session_id), _version).1
-                    AS latest_trace_session_id,
-                argMax(
-                    tuple(input, payload_encoding, payload_envelope, created_at),
-                    _version
-                ) AS latest_message
-            FROM spans
-            PREWHERE project_id = toUUID(%(project_id)s)
-              AND start_time >= %(window_start)s
-              AND start_time < %(window_end)s
-            GROUP BY project_id, trace_id, id, start_time
-        ),
-        session_messages AS (
-            SELECT
-                {resolved_session} AS resolved_trace_session_id,
-                {aggregate}(tuple(latest_message, latest_roots.project_id), start_time)
-                    AS session_message
-            FROM latest_roots
-            {session_join}
-            WHERE latest_is_deleted = 0
-              AND (latest_parent_span_id IS NULL OR latest_parent_span_id = '')
-              AND latest_trace_session_id IS NOT NULL
-              AND latest_trace_session_id != toUUID('{NIL_UUID}')
-            GROUP BY resolved_trace_session_id
-        ),
-        session_message_rows AS (
-            SELECT
-                tupleElement(session_message, 2) AS project_id,
-                tupleElement(tupleElement(session_message, 1), 1) AS input,
-                tupleElement(tupleElement(session_message, 1), 2) AS payload_encoding,
-                tupleElement(tupleElement(session_message, 1), 3) AS payload_envelope,
-                tupleElement(tupleElement(session_message, 1), 4) AS created_at
-            FROM session_messages
-        ),
-        session_message_texts AS (
-            SELECT {text} AS val
-            FROM session_message_rows
-            {join}
-        )
-        SELECT DISTINCT toString(val) AS val
-        FROM session_message_texts
-        WHERE val IS NOT NULL
-          AND toString(val) != ''
-          {search_clause}
-        ORDER BY val
-        LIMIT %(result_limit)s OFFSET %(result_offset)s
-    """
-
-
 __all__ = [
     "FILTER_VALUE_CURSOR_INITIAL_SEGMENT",
     "FILTER_VALUE_CURSOR_MAX_QUERIES",
@@ -1745,6 +1717,7 @@ __all__ = [
     "FilterValueCursorPageRead",
     "FilterValueRead",
     "SessionFilterValueCursorPageRead",
+    "decide_end_user_url_values",
     "gate_end_user_filter_values",
     "gate_session_filter_options",
     "read_end_user_filter_value_cursor_page",

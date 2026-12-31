@@ -8,6 +8,7 @@ import {
 } from "react-hook-form";
 import { useAuthContext } from "src/auth/hooks";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
+import { replayBlockProps } from "src/utils/replay-block";
 import type { AgentFormValues } from "../agentDefinitionSchema";
 import {
   AUTH_METHODS_BY_PROVIDER,
@@ -198,6 +199,7 @@ export function OwnEndpointLoginFields({ control }: FieldProps) {
           size="small"
           fullWidth
           required
+          {...replayBlockProps()}
         />
       </Stack>
     );
@@ -212,6 +214,7 @@ export function OwnEndpointLoginFields({ control }: FieldProps) {
         placeholder="Add token"
         size="small"
         fullWidth
+        {...replayBlockProps()}
       />
     );
   }

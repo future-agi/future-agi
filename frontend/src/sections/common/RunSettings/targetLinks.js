@@ -6,6 +6,16 @@
 //   Prompts reads `?version=<version name>` (WorkbenchProvider, V3);
 //   Agent Playground reads `?version=<version id>` (AgentPlaygroundView).
 
+/**
+ * The run with the prompt or agent version it ran as its target. The results
+ * read names it apart, in `recorded_target`, so the keys and version pairs that
+ * read `target` stay the same as in the other reads of runs.
+ */
+export const withRecordedTarget = (run) =>
+  run?.recorded_target && !run.target_type
+    ? { ...run, ...run.recorded_target }
+    : run;
+
 /** `/dashboard/workbench/create/<prompt>?tab=Playground&version=V3`, or null. */
 export function promptLinkOf(target, { config } = {}) {
   const id = target?.prompt_id ?? config?.prompt?.id ?? null;

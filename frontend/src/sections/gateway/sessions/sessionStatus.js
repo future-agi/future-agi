@@ -8,7 +8,7 @@ import { EMPTY } from "../utils/formatters";
 // neutral chip, never a green health claim. A value this file does not know
 // is shown as sent.
 const LABELS = { active: "Active", closed: "Closed" };
-const CLOSED_FOR_GOOD = "Closed for good";
+export const CLOSED_FOR_GOOD = "Closed for good";
 
 /** "30 minutes", "1 hour", "90 seconds": the idle timeout in words. */
 export function idleTimeoutLabel(seconds) {
@@ -68,4 +68,17 @@ export function sessionTitle(session) {
  */
 export function sessionStartedAt(session) {
   return session?.first_request_at || session?.created_at || null;
+}
+
+/**
+ * What tells one unnamed session from the next: the ends of its id
+ * ("support-…7f3a21"), as a key shows the ends of its secret, and only the last
+ * six characters of a short one. The id itself stays behind Copy session
+ * reference (A6), whose label says all of it, as does hovering this: ids that
+ * differ only in the middle read the same here. "" for a session with a name.
+ */
+export function shortReference(session) {
+  const id = String(session?.session_id ?? "");
+  if (!id || ownName(session)) return "";
+  return `${id.length > 16 ? id.slice(0, 8) : ""}…${id.slice(-6)}`;
 }

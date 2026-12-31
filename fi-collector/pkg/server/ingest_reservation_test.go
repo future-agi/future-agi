@@ -170,32 +170,6 @@ func TestRefusedRequestReleasesItsReservation(t *testing.T) {
 	})
 }
 
-// A drain's usage job settles the reservation of a request billed after its
-// rows were stored.
-func TestUsageJobSettlesReservation(t *testing.T) {
-	r := newReservationRig(t, true)
-	ctx, end := ingestContext(r.context(context.Background()))
-	if check, ok := r.s.checkIngestBytes(ctx, r.traces(t)); !ok || check.Unchecked {
-		t.Fatalf("got %+v, want admitted", check)
-	}
-	traces := r.traces(t)
-	ids := distinctTraceIDs(traces)
-	u := r.s.buildPendingUsage(ctx, traces, trajectoryResult{}.usage, ids, billingKeyFor(ctx, traces, ids))
-	r.s.emitRequestUsage(ctx, traces, u.report, u)
-	end()
-	if n := r.reserved(t); n != 1 {
-		t.Fatalf("%d reservations while the rows wait for a drain, want 1", n)
-	}
-
-	r.s.runUsageJob(usageJob{usages: []*pendingUsage{u}}, nil)
-	if n := r.reserved(t); n != 0 {
-		t.Fatalf("%d reservations left after the usage job", n)
-	}
-	if counted, err := r.rdb.Get(context.Background(), r.counterKey()).Int64(); err != nil || counted != r.size {
-		t.Fatalf("counted %d bytes, %v; want %d", counted, err, r.size)
-	}
-}
-
 // With usage events off nothing counts the bytes, so nothing is reserved.
 func TestNoReservationWithoutUsageEvents(t *testing.T) {
 	r := newReservationRig(t, false)

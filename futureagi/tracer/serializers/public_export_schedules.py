@@ -7,16 +7,14 @@ prefix of a destination are read from it.
 
 from __future__ import annotations
 
-from datetime import timedelta
-
 from rest_framework import serializers
 
 from tfc.utils.api_serializers import StrictInputSerializer
 from tracer.models.bulk_export import BulkExportJob
 from tracer.models.export_schedule import ExportSchedule
 from tracer.serializers.export_schedule import destination_type
+from tracer.services.export_schedule import next_run_at
 
-INTERVAL_LENGTH = {"hourly": timedelta(hours=1), "daily": timedelta(days=1)}
 RUN_HISTORY_LIMIT = 20
 ERROR_CLASSES = ("timeout", "queue_expired", "failed")
 
@@ -87,10 +85,6 @@ def _destination(schedule: ExportSchedule) -> dict:
 
 
 def schedule_payload(schedule: ExportSchedule, last_status: str | None) -> dict:
-    next_run_at = None
-    if schedule.enabled:
-        anchor = schedule.last_run_at or schedule.created_at
-        next_run_at = anchor + INTERVAL_LENGTH[schedule.interval]
     return {
         "id": schedule.id,
         "row_type": schedule.row_type,
@@ -101,7 +95,7 @@ def schedule_payload(schedule: ExportSchedule, last_status: str | None) -> dict:
         "destination": _destination(schedule),
         "last_run_at": schedule.last_run_at,
         "last_status": last_status,
-        "next_run_at": next_run_at,
+        "next_run_at": next_run_at(schedule),
         "created_at": schedule.created_at,
     }
 

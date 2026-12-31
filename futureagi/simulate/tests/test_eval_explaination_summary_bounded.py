@@ -5,6 +5,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from simulate.utils import eval_explaination_summary as summary
 
 
@@ -71,14 +73,13 @@ def test_collect_consumes_call_executions_in_single_pass_for_multiple_configs() 
         assert result[f"call-{i}"]["cfg-b"]["eval_reason"] == f"reason-b-{i}"
 
 
-def test_huge_reason_lists_are_bounded_by_count_and_chars_before_evaluate() -> None:
-    """Large runs with 1,000 1KB reasons are bounded before reaching ExplanationAgent."""
+def test_every_call_of_a_large_run_reaches_the_agent() -> None:
+    """The summary of a 1,000-call run covers all its calls, not a sample."""
     cfg = _config("cfg-large", "LargeEval", "large")
-    one_kb_reason = "x" * 1_000
     calls = (
         _call(
             f"call-{i}",
-            {"cfg-large": {"output": "Failed", "reason": one_kb_reason}},
+            {"cfg-large": {"output": "Failed", "reason": f"{i} ".ljust(1_000, "x")}},
         )
         for i in range(1_000)
     )
@@ -93,21 +94,51 @@ def test_huge_reason_lists_are_bounded_by_count_and_chars_before_evaluate() -> N
                     "eval_values": eval_values,
                 }
             )
-            return [{"cluster_title": "Bounded", "size": len(explanation)}]
+            return [{"cluster_title": "Whole run", "size": len(explanation)}]
 
     with patch.object(summary, "ExplanationAgent", _CapturingAgent):
         eval_data = summary._collect_eval_data_by_call_execution([cfg], calls)
         clusters = summary._generate_cluster_dict_by_eval(eval_data)
 
-    assert "LargeEval" in clusters
+    assert clusters["LargeEval"][0]["size"] == 1_000
     assert len(captured) == 1
     sent = captured[0]["explanation"]
-    assert 0 < len(sent) <= summary.MAX_REASONS_PER_EVAL_CONFIG
-    assert (
-        sum(len(item["text"]) for item in sent)
-        <= summary.MAX_REASON_CHARS_PER_EVAL_CONFIG
-    )
-    assert len(captured[0]["eval_values"]) == len(sent)
+    assert [item["id"] for item in sent] == [f"call-{i}" for i in range(1_000)]
+    assert all(len(item["text"]) == 1_000 for item in sent)
+    assert captured[0]["eval_values"] == ["Failed"] * 1_000
+
+
+@pytest.mark.parametrize(
+    ("max_reasons", "max_chars", "kept_lengths"),
+    [
+        (3, 1_000, [10, 10, 10]),
+        (100, 25, [10, 10, 5]),
+    ],
+    ids=["count", "chars"],
+)
+def test_a_runaway_run_stops_reading_at_the_limits(
+    max_reasons, max_chars, kept_lengths
+) -> None:
+    """Past a limit no further reason is kept, and the call stream is left unread."""
+    cfg = _config("cfg-large", "LargeEval", "large")
+    read: list[int] = []
+
+    def _calls():
+        for i in range(1_000):
+            read.append(i)
+            yield _call(
+                f"call-{i}", {"cfg-large": {"output": "Failed", "reason": "x" * 10}}
+            )
+
+    with (
+        patch.object(summary, "MAX_REASONS_PER_EVAL_CONFIG", max_reasons),
+        patch.object(summary, "MAX_REASON_CHARS_PER_EVAL_CONFIG", max_chars),
+    ):
+        eval_data = summary._collect_eval_data_by_call_execution([cfg], _calls())
+
+    kept = [data["cfg-large"]["eval_reason"] for data in eval_data.values()]
+    assert [len(reason) for reason in kept] == kept_lengths
+    assert len(read) == len(kept_lengths) + 1
 
 
 def test_small_run_preserves_exact_existing_behavior() -> None:

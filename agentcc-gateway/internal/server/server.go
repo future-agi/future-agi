@@ -757,11 +757,15 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 			provider = p
 		}
 		// The submit checked the org's rules as they were then. They can have
-		// changed since, and the provider was resolved again.
-		if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
-			return nil, nil, apiErr
+		// changed since, and the provider was resolved again: rules that the
+		// org extends to every endpoint hold here too.
+		if orgCfg.ProviderRulesOnAllEndpoints() {
+			if apiErr := handlers.orgPolicyRefusal(rc, orgCfg, rc.Provider, rc.Request.Model, provider); apiErr != nil {
+				return nil, nil, apiErr
+			}
 		}
 		handlers.noteEndedModel(rc, orgCfg, rc.Provider, rc.Request.Model)
+		handlers.noteOnlyProvider(ctx, rc, orgCfg, rc.Request.Model)
 
 		providerCall := func(callCtx context.Context, callRC *models.RequestContext) error {
 			handlers.rewriteUpstreamRouting(callRC, provider, callRC.Request)
@@ -1121,6 +1125,12 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 		rs.register(s, router)
 	}
 	router.adminTarget = nil
+	// The internal service listener serves the main router, and managed
+	// eligibility is the one /-/ route its credential may call, so that route
+	// stays here too, for that credential only.
+	if adminRouter != router && cfg.Security.InternalListenAddr != "" {
+		router.Handle("POST", "/-/orgs/{org_id}/managed/eligibility", s.handleInternalManagedEligibility)
+	}
 	if s.mcp != nil {
 		s.mcp.SetSearchEmbeddingRoute(&mcpSearchEmbeddingRoute{handlers: handlers, admit: searchAdmission(redisClient)})
 	}
@@ -2041,7 +2051,9 @@ func (s *Server) configHandler(w http.ResponseWriter, r *http.Request) {
 			"enabled":                 cfg.MCP.Enabled,
 			"virtual_servers_enabled": cfg.MCP.VirtualServersEnabled,
 			"catalog_enabled":         cfg.MCP.CatalogEnabled,
+			"upstream_oauth_enabled":  cfg.MCP.UpstreamOAuthEnabled,
 			"client_oauth_enabled":    s.mcpClientSignIn, // served, not only switched on
+			"k2_apps_enabled":         cfg.MCP.K2AppsEnabled,
 			"managed_servers_count":   len(cfg.MCP.ManagedServers),
 		},
 		"tools": map[string]interface{}{

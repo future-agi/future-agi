@@ -4,14 +4,28 @@ When a LiteLLM call targets a custom ``api_base`` / ``apiBase`` /
 ``azure_endpoint``, every TCP connection goes through
 ``tfc.utils.ssrf_httpx.pinned_client`` / ``pinned_async_client`` (DNS-checked
 at connect time, redirects disabled, environment proxies ignored), wrapped in
-the client class LiteLLM routes to for that provider and operation.
+the client class LiteLLM routes to for that provider and operation. On a
+self-hosted install whose operator set a proxy for that endpoint, calls to its
+host go through that proxy (``_operator_proxy``); every other host stays pinned.
+
+Azure image generation is the exception: LiteLLM ignores the client it is given
+there and builds its own. The call goes only to a Microsoft host, inside
+``tenant_endpoint_scope`` (checked connections, no redirects), unless the install
+allows private model endpoints. The caller has already run
+``check_litellm_payload_credentials`` on the address.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import AsyncIterator, Iterator, Mapping
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import (
+    AbstractContextManager,
+    asynccontextmanager,
+    contextmanager,
+    nullcontext,
+)
 from typing import Any, Literal
 
 import httpx
@@ -21,11 +35,16 @@ from openai import AsyncAzureOpenAI, AsyncOpenAI, AzureOpenAI, OpenAI
 
 from model_hub.utils.custom_model_credentials import (
     API_BASE_NOT_ALLOWED,
+    AZURE_IMAGE_API_BASE_NOT_ALLOWED,
+    AZURE_IMAGE_HOST_SUFFIXES,
     CustomModelCredentialError,
+    api_base_url_error,
+    model_endpoint_proxy,
     model_name_provider,
     private_model_endpoints_allowed,
 )
-from tfc.utils.ssrf_httpx import pinned_async_client, pinned_client
+from tfc.utils.ssrf_guard import EndpointPolicy
+from tfc.utils.ssrf_httpx import pinned_async_client, pinned_client, tls_verify
 
 Operation = Literal["completion", "image_generation", "speech", "transcription"]
 
@@ -131,6 +150,15 @@ _UNGUARDED_COMPLETION_PROVIDERS = frozenset(
 )
 
 _UNGUARDED_IMAGE_PROVIDERS = frozenset({"azure", "azure_ai"})
+# Matched on the raw URL, so no URL parser can read a different host from it:
+# plain labels in any case, one of the suffixes, then the end of the host. ASCII
+# keeps a letter such as U+017F from matching "s".
+_AZURE_IMAGE_BASE = re.compile(
+    r"https://(?:[a-z0-9-]+\.)*[a-z0-9-]+"
+    rf"(?:{'|'.join(re.escape(suffix) for suffix in AZURE_IMAGE_HOST_SUFFIXES)})"
+    r"(?::443)?(?:[/?]|\Z)",
+    re.ASCII | re.IGNORECASE,
+)
 _OPENAI_SDK_IMAGE_PROVIDERS = frozenset({"openai", "litellm_proxy"})
 _HTTP_HANDLER_SPEECH_PROVIDERS = frozenset({"elevenlabs", "minimax"})
 _UNGUARDED_SPEECH_PROVIDERS = frozenset(
@@ -139,10 +167,25 @@ _UNGUARDED_SPEECH_PROVIDERS = frozenset(
 _UNGUARDED_TRANSCRIPTION_PROVIDERS = frozenset({"bedrock", "nvidia_riva"})
 
 
+def _operator_proxy(
+    endpoint: str,
+    transport: type[httpx.HTTPTransport] | type[httpx.AsyncHTTPTransport],
+) -> dict[str, Any]:
+    """``mounts`` for a pinned client that send requests to ``endpoint``'s host
+    through the proxy the operator set for it (``model_endpoint_proxy``), or
+    nothing. The proxy connects, so the address is checked here; one that is
+    not allowed gets no proxy, and the pinned client refuses it."""
+    proxy = model_endpoint_proxy(endpoint)
+    if proxy is None or api_base_url_error(endpoint, allow_unresolvable=False):
+        return {}
+    return {"mounts": {endpoint: transport(verify=tls_verify(), proxy=proxy)}}
+
+
 class _GuardedHTTPHandler(HTTPHandler):
     """Sync LiteLLM HTTPHandler backed exclusively by a pinned httpx.Client."""
 
-    def __init__(self, pinned: httpx.Client) -> None:
+    def __init__(self, pinned: httpx.Client, endpoint: str) -> None:
+        self._endpoint = endpoint
         super().__init__(client=pinned)
         self._owns_client = False
 
@@ -154,6 +197,7 @@ class _GuardedHTTPHandler(HTTPHandler):
             allow_private=private_model_endpoints_allowed(),
             follow_redirects=False,
             **client_kwargs,
+            **_operator_proxy(self._endpoint, httpx.HTTPTransport),
         )
 
     def get(
@@ -176,7 +220,8 @@ class _GuardedHTTPHandler(HTTPHandler):
 class _GuardedAsyncHTTPHandler(AsyncHTTPHandler):
     """Async LiteLLM HTTPHandler backed exclusively by a pinned httpx.AsyncClient."""
 
-    def __init__(self, pinned: httpx.AsyncClient) -> None:
+    def __init__(self, pinned: httpx.AsyncClient, endpoint: str) -> None:
+        self._endpoint = endpoint
         self._initial_pinned: httpx.AsyncClient | None = pinned
         super().__init__()
         self._owns_client = False
@@ -196,6 +241,7 @@ class _GuardedAsyncHTTPHandler(AsyncHTTPHandler):
             allow_private=private_model_endpoints_allowed(),
             follow_redirects=False,
             **client_kwargs,
+            **_operator_proxy(self._endpoint, httpx.AsyncHTTPTransport),
         )
 
     async def get(
@@ -298,10 +344,13 @@ def _client_kind(
     effective_provider: str,
     endpoint: str,
     operation: Operation,
-) -> Literal["azure", "openai", "http_handler"]:
+) -> Literal["azure", "openai", "http_handler"] | None:
+    """The client class to build, or None to send on LiteLLM's own client."""
     if operation == "image_generation":
         if effective_provider in _UNGUARDED_IMAGE_PROVIDERS:
-            raise CustomModelCredentialError(API_BASE_NOT_ALLOWED)
+            if private_model_endpoints_allowed() or _AZURE_IMAGE_BASE.match(endpoint):
+                return None
+            raise CustomModelCredentialError(AZURE_IMAGE_API_BASE_NOT_ALLOWED)
         if effective_provider in _OPENAI_SDK_IMAGE_PROVIDERS:
             return "openai"
         return "http_handler"
@@ -373,7 +422,7 @@ def _build_sync_client(
     pinned: httpx.Client,
 ) -> Any:
     if kind == "http_handler":
-        return _GuardedHTTPHandler(pinned)
+        return _GuardedHTTPHandler(pinned, endpoint)
 
     api_key = payload.get("api_key")
     api_key_str = api_key if isinstance(api_key, str) and api_key.strip() else None
@@ -450,7 +499,7 @@ def _build_async_client(
     pinned: httpx.AsyncClient,
 ) -> Any:
     if kind == "http_handler":
-        return _GuardedAsyncHTTPHandler(pinned)
+        return _GuardedAsyncHTTPHandler(pinned, endpoint)
 
     api_key = payload.get("api_key")
     api_key_str = api_key if isinstance(api_key, str) and api_key.strip() else None
@@ -519,6 +568,17 @@ def _build_async_client(
     )
 
 
+def _azure_image_scope() -> AbstractContextManager[Any]:
+    """Make the client LiteLLM builds for an Azure image call a checked one that
+    follows no redirects. An install that allows private model endpoints keeps
+    LiteLLM's own client."""
+    if private_model_endpoints_allowed():
+        return nullcontext()
+    from model_hub.utils.model_endpoints import tenant_endpoint_scope
+
+    return tenant_endpoint_scope(EndpointPolicy.PUBLIC_ONLY)
+
+
 @contextmanager
 def guarded_litellm_client(
     payload: Mapping[str, Any],
@@ -527,17 +587,23 @@ def guarded_litellm_client(
     operation: Operation = "completion",
 ) -> Iterator[dict[str, Any]]:
     """Yield ``{"client": ...}`` backed by a pinned ``httpx.Client`` when
-    ``payload`` carries a custom endpoint, else an empty dict."""
+    ``payload`` carries a custom endpoint, else an empty dict. An allowed Azure
+    image call also gets an empty dict."""
     endpoint = _extract_endpoint(payload)
     if endpoint is None or "client" in payload:
         yield {}
         return
     effective_provider = _resolve_effective_provider(payload, provider)
     kind = _client_kind(payload, effective_provider, endpoint, operation)
+    if kind is None:
+        with _azure_image_scope():
+            yield {}
+        return
     pinned = pinned_client(
         allow_private=private_model_endpoints_allowed(),
         follow_redirects=False,
         timeout=_DEFAULT_GUARDED_TIMEOUT,
+        **_operator_proxy(endpoint, httpx.HTTPTransport),
     )
     try:
         client = _build_sync_client(kind, payload, endpoint, operation, pinned)
@@ -554,17 +620,23 @@ async def async_guarded_litellm_client(
     operation: Operation = "completion",
 ) -> AsyncIterator[dict[str, Any]]:
     """Yield ``{"client": ...}`` backed by a pinned ``httpx.AsyncClient`` when
-    ``payload`` carries a custom endpoint, else an empty dict."""
+    ``payload`` carries a custom endpoint, else an empty dict. An allowed Azure
+    image call also gets an empty dict."""
     endpoint = _extract_endpoint(payload)
     if endpoint is None or "client" in payload:
         yield {}
         return
     effective_provider = _resolve_effective_provider(payload, provider)
     kind = _client_kind(payload, effective_provider, endpoint, operation)
+    if kind is None:
+        with _azure_image_scope():
+            yield {}
+        return
     pinned = pinned_async_client(
         allow_private=private_model_endpoints_allowed(),
         follow_redirects=False,
         timeout=_DEFAULT_GUARDED_TIMEOUT,
+        **_operator_proxy(endpoint, httpx.AsyncHTTPTransport),
     )
     try:
         client = _build_async_client(kind, payload, endpoint, operation, pinned)

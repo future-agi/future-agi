@@ -1470,3 +1470,4 @@ class OmegaConsoleThroughUiNginxTests(unittest.TestCase):
         )
         self.assertEqual(help_proc.returncode, 0, help_proc.stderr)
         self.assertIn("--with-omega", help_proc.stdout)
+

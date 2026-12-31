@@ -22,10 +22,11 @@ func (failingRedact) Check(context.Context, *guardrails.CheckInput) *guardrails.
 	return &guardrails.CheckResult{Err: errors.New("synthetic")}
 }
 
-// On every route a failed check with the action redact follows fail_open: off,
-// the request is refused before a provider gets it; on, it goes on. A request
-// with a part no check can read is refused either way.
-func TestRequestCheck_FailedRedactFollowsFailOpenOnEveryRoute(t *testing.T) {
+// On every route a failed check with the action redact returns 503
+// guardrail_unavailable before a provider gets it, whatever fail_open says. A
+// request with a part no check can read is refused (403 request_unavailable)
+// either way.
+func TestRequestCheck_FailedRedactFailsClosedOnEveryRoute(t *testing.T) {
 	surfaces := append([]otherAPISurface{
 		{name: "chat", path: "/v1/chat/completions", body: jsonBody(`{"model":"gpt-4o","messages":[{"role":"user","content":%s}]}`), ok: 200},
 		{name: "responses", path: "/v1/responses", body: jsonBody(`{"model":"gpt-4o","input":%s}`), ok: 200},
@@ -47,13 +48,11 @@ func TestRequestCheck_FailedRedactFollowsFailOpenOnEveryRoute(t *testing.T) {
 					want, errCode := http.StatusServiceUnavailable, "guardrail_unavailable"
 					if sf.unread {
 						want, errCode = http.StatusForbidden, "request_unavailable"
-					} else if failOpen {
-						want, errCode = sf.ok, ""
 					}
-					if code != want || errCode != "" && sf.format != genaiWire && !strings.Contains(body, errCode) {
+					if code != want || sf.format != genaiWire && !strings.Contains(body, errCode) {
 						t.Fatalf("status %d, want %d %s; body %s", code, want, errCode, body)
 					}
-					if n := g.providerCalls(); errCode != "" && n != 0 {
+					if n := g.providerCalls(); n != 0 {
 						t.Errorf("a provider got the request %d times, want 0", n)
 					}
 				})

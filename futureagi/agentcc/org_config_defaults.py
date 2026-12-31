@@ -95,7 +95,11 @@ def _normalize_semantic_config(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         return {"enabled": False}
     normalized: dict[str, Any] = dict(value)
-    normalized["enabled"] = normalized.get("enabled") is True
+    if normalized.get("enabled") is None:
+        # Not chosen either, whatever else the section holds.
+        normalized.pop("enabled", None)
+    else:
+        normalized["enabled"] = normalized["enabled"] is True
     raw_threshold = normalized.get("threshold")
     if raw_threshold is not None:
         parsed = _parse_semantic_threshold(raw_threshold)
@@ -119,7 +123,7 @@ def normalize_cost_tracking_config(value: object) -> dict[str, Any]:
 
 
 def default_cache_config() -> dict[str, Any]:
-    return {**DEFAULT_CACHE, "semantic": {"enabled": False}}
+    return DEFAULT_CACHE.copy()
 
 
 def normalize_cache_config(value: object) -> dict[str, Any]:
@@ -134,7 +138,11 @@ def normalize_cache_config(value: object) -> dict[str, Any]:
     for key, default in DEFAULT_CACHE.items():
         normalized.setdefault(key, default)
     normalized["default_ttl"] = _coerce_ttl_seconds(normalized.get("default_ttl"))
-    normalized["semantic"] = _normalize_semantic_config(normalized.get("semantic"))
+    if normalized.get("semantic") is None:
+        # The organization has not chosen: the gateway's own setting applies.
+        normalized.pop("semantic", None)
+    else:
+        normalized["semantic"] = _normalize_semantic_config(normalized["semantic"])
     normalized.pop("defaultTtl", None)
     normalized.pop("defaultTTL", None)
     normalized.pop("maxEntries", None)

@@ -34,9 +34,11 @@ def _count(text):
 
 def _rates(model):
     try:
-        from agentic_eval.core_evals.run_prompt.model_pricing import get_model_pricing
+        from agentic_eval.core_evals.run_prompt.model_pricing import (
+            platform_model_pricing,
+        )
 
-        pricing = get_model_pricing(model)
+        pricing = platform_model_pricing(model)
         if pricing is None:
             return None, None
         rates = (pricing["input_per_1M_tokens"], pricing["output_per_1M_tokens"])
@@ -64,10 +66,11 @@ def _actual(model, response):
         }
         if any(type(value) is not int or value < 0 for value in tokens.values()):
             return None
-        catalog = calculate_total_cost(model, tokens)
+        catalog = calculate_total_cost(model, tokens, platform=True)
         cost = catalog["total_cost"]
         if catalog["pricing_source"] == "default":
-            # Match LLM._record_call for a *finished* call with provider usage.
+            # A *finished* call with provider usage: as in LLM._record_call, the
+            # cost the provider reported goes before a default price.
             # The interrupted estimate never uses this fallback price.
             reported = (getattr(response, "_hidden_params", None) or {}).get(
                 "response_cost"
@@ -182,7 +185,6 @@ async def consume_stream(llm, manager, activity, call, stream):
         if finish_reason != "stop":
             raise ValueError("Prompt provider did not confirm completion")
         if usage_chunk is not None:
-            # A stream's last chunk carries usage but no cost.
             llm._record_call(usage_chunk, cost_response=None)
         # Stage only the position. The manager releases this activity with
         # the settled prompt, followed by the runner's terminal frame.

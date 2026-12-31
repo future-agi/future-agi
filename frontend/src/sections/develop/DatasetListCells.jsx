@@ -773,11 +773,15 @@ export const isUnchangedSinceCreated = (updated, created) => {
   );
 };
 
-/** Updated: "Not changed" while it still agrees with Created to the minute. */
+/**
+ * Updated: a dash while it still agrees with Created to the minute. Earlier
+ * versions did not record edits of cells and rows, so an old dataset may have
+ * changed all the same.
+ */
 export const UpdatedCell = ({ value, created, by }) => {
   if (isUnchangedSinceCreated(value, created))
     return (
-      <Muted tooltip="Not changed since it was created">Not changed</Muted>
+      <Muted tooltip="No change recorded since it was created">{DASH}</Muted>
     );
   return <TimeCell value={value} by={by} />;
 };

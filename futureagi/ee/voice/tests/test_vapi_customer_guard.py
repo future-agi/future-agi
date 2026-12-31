@@ -109,10 +109,13 @@ def test_customer_call_lookup_survives_a_candidate_with_non_object_customer(
     candidate with a matching number pair still wins.
     """
     pair_artifact = {"variableValues": {"phoneNumber": {"number": "+15550002222"}}}
+    # Both candidates hold our conversation, so only the numbers differ.
+    their_messages = [{"role": "bot", "message": "hello, how can I help you?"}]
     candidates = [
         {
             **_api_call("malformed", customer, started_at="2026-09-28T10:00:05Z"),
             "artifact": pair_artifact,
+            "messages": their_messages,
         },
         {
             **_api_call(
@@ -121,15 +124,19 @@ def test_customer_call_lookup_survives_a_candidate_with_non_object_customer(
                 started_at="2026-09-28T10:00:00Z",
             ),
             "artifact": pair_artifact,
+            "messages": their_messages,
         },
+    ]
+    our_call = _our_call("+15550002222")
+    our_call.raw_log[ProviderChoices.VAPI.value]["messages"] = [
+        {"role": "user", "message": "hello, how can I help you?"}
     ]
 
     with patch.object(VapiService, "list_calls", return_value=candidates):
         call_id = vapi_service._find_customer_vapi_call_id(
             customer_api_key="customer-key",
             customer_assistant_id="customer-assistant",
-            our_call_data=_our_call("+15550002222"),
-            min_match_score_threshold=0,
+            our_call_data=our_call,
         )
 
     assert call_id == "exact"

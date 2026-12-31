@@ -349,7 +349,7 @@ func (h *Handlers) proxyAssistantsStream(w http.ResponseWriter, r *http.Request,
 	// The request's own provider credentials, removed exactly from every
 	// upstream error text the relay passes on.
 	providerSecrets := rc.ProviderSecrets()
-	events := streaming.NewEventReader(flushes.Before(stream))
+	events := streaming.NewEventReader(flushes.Before(stream)).CutShort()
 	for {
 		ev, readErr := events.Next()
 		if !keepsAlive(ev) {

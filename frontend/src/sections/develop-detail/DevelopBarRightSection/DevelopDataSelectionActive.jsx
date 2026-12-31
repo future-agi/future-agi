@@ -13,9 +13,9 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import SelectionBar from "src/components/selection-bar";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import axios, { endpoints } from "src/utils/axios";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { enqueueSnackbar } from "src/components/snackbar";
 import CreateEnvironmentTestDialog from "src/sections/simulate/environments/evidence/CreateEnvironmentTestDialog";
@@ -35,10 +35,15 @@ import { useGenerateRows } from "src/sections/common/AddData/GenerateRowsDialog"
 import SyntheticMoreAction from "src/sections/common/AddData/SyntheticMoreAction";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
+import logger from "src/utils/logger";
+import { DynamicColumnOriginTypes } from "../DataTab/common";
 import {
-  DynamicColumnOriginTypes,
-  DynamicColumnOriginTypeToOperationType,
-} from "../DataTab/common";
+  namesOf,
+  readDatasetColumns,
+  startAfterInputs,
+  startPicked,
+  startedMessage,
+} from "../DataTab/RunEvals/runOnRows";
 import { getCreatedRowsDatasetId } from "./createDatasetRowsResponse";
 import CustomTooltip from "src/components/tooltip";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
@@ -59,12 +64,14 @@ import { selectionLabel } from "../DataTab/DataGrid/dataGridView";
 import { KeyCap } from "src/sections/common/ux/KeyCap";
 import {
   BULK_ROW_CAP,
+  SelectionUnresolved,
+  deleteSelectedRows,
   resolveSelectedRows,
+  selectedCount as countSelected,
+  selectionProblem,
+  takeSelection,
 } from "../DataTab/DataGrid/selectionRows";
-import {
-  getDataGridFilters,
-  getDataGridSearch,
-} from "../DataTab/DataGrid/useDataGridView";
+import { describeShownRows, gridSort } from "../DataTab/DataGrid/shownRows";
 import { nextPageOf } from "../DataTab/DataGrid/selectionRows";
 import {
   parseVersionParam,
@@ -74,6 +81,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   tableRequestFor,
   useAsOfView,
+  useAsOfViewStore,
 } from "../DataTab/Versions/versionedSource";
 import { restorableRows } from "../DataTab/Versions/versionText";
 import {
@@ -89,8 +97,11 @@ import { useRegisterCommands } from "src/sections/common/CommandPalette/commandR
 import DeleteRowAction from "../DataTab/Delete/DeleteRowAction";
 import { datasetCaps } from "src/sections/develop/realBackendCaps";
 import {
-  deleteRowsClassic,
+  DELETE_NEEDS_NO_PENDING,
+  datasetRowsNow,
+  deleteTooBigToStage,
   duplicateRowsClassic,
+  isConflict,
   refusalSentence,
   rowsWord,
 } from "../DataTab/Versions/classicWrites";
@@ -122,15 +133,14 @@ const StyledButton = styled(Button)(({ theme }) => ({
   },
 }));
 
-const getOriginType = (item) => item?.originType ?? item?.origin_type;
-
 const LatestSelectionBar = () => {
   const { dataset } = useParams();
   const gridRef = useRef(null);
   const [isData, setIsData] = useState(false);
   const [isDuplicate, setIsDuplicate] = useState(false);
   const [isRunEval, setIsRunEval] = useState(false);
-  const [isEvidence, setIsEvidence] = useState(false);
+  // The rows handed to the environment test dialog: {ids, all} or null.
+  const [evidence, setEvidence] = useState(null);
   const [noOfCopies, setNoOfCopies] = useState(0);
   const [anchorEl, setAnchorEl] = React.useState(null);
   const [anchorElSubmenu, setAnchorElSubmenu] = React.useState(null);
@@ -152,7 +162,8 @@ const LatestSelectionBar = () => {
   // §7 collapses everything after New experiment below 1,280 px of content;
   // with the 200 px nav that is a 1,700 px window here.
   const narrow = useMediaQuery("(max-width:1699px)");
-  const { addOp } = useChangeSet(dataset);
+  const { addOp, hasPending, deletedRowIds } = useChangeSet(dataset);
+  const queryClient = useQueryClient();
   const gate = usePendingChangesGate();
   // L1 (the capability contract): on the real backend rows are deleted and copied
   // at once (delete_row, duplicate-rows); the actions that need versions,
@@ -161,9 +172,10 @@ const LatestSelectionBar = () => {
   const classic = caps.gridWrites === "classic";
   // duplicate-rows has no pending mode on the real backend: it saves the
   // copies at once and answers their ids, so a versioned real grid copies the
-  // classic way too (no pending change, no Undo).
-  const copiesNow = classic || caps.real;
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  // classic way too (no pending change, no Undo). Deletes follow it.
+  const writesNow = classic || caps.real;
+  // The selection the open delete confirm names (takeSelection), or null.
+  const [confirmDelete, setConfirmDelete] = useState(null);
   const { initiateCreateMode } = useRunExperimentStoreShallow((st) => ({
     initiateCreateMode: st.initiateCreateMode,
   }));
@@ -179,6 +191,18 @@ const LatestSelectionBar = () => {
   const [tagRows, setTagRows] = useState(null);
   const [exportFilter, setExportFilter] = useState(null);
 
+  // The selection does not fit the rows the grid shows: say so, read the grid
+  // again and, when it shows other rows, let go of the selection.
+  const readAgain = (error) => {
+    if (!(error instanceof SelectionUnresolved)) return;
+    if (error.changed) unCheckedHandler();
+    refreshGrid();
+  };
+  const sayUnresolved = (error, fallback) => {
+    showSnackbar(selectionProblem(error, fallback), { variant: "error" });
+    readAgain(error);
+  };
+
   const withRows = async (fn, { keepNew = false } = {}) => {
     setResolving(true);
     try {
@@ -189,8 +213,9 @@ const LatestSelectionBar = () => {
         toggledNodes,
       });
       fn(rows.filter((r) => !r.pending || (keepNew && r.pending === "new")));
-    } catch {
-      showSnackbar("Couldn't read the selected rows.", { variant: "error" });
+    } catch (error) {
+      setSplitMenu(null);
+      sayUnresolved(error, "Couldn't read the selected rows.");
     } finally {
       setResolving(false);
     }
@@ -241,7 +266,8 @@ const LatestSelectionBar = () => {
     unCheckedHandler();
   };
 
-  // Delete is a pending change (restorable until the version is saved).
+  // Off the real backend a delete is a pending change (restorable until the
+  // version is saved).
   const deletePending = () =>
     withRows((rows) => {
       if (!rows.length) return;
@@ -256,10 +282,11 @@ const LatestSelectionBar = () => {
       unCheckedHandler();
     });
 
-  // Row-copy actions send explicit ids, so a filtered "select all" copies
-  // exactly the rows in view.
+  // Row-copy actions send explicit ids, so a "select all" copies exactly the
+  // rows in view.
   // An explicit selection is known synchronously; "select all" re-reads the
-  // filtered table. `withIds(fn)` calls fn with the ids either way.
+  // rows the grid shows, and rejects when it can't be tied to them.
+  // `withIds(fn)` calls fn with the ids either way.
   const withIds = (fn) => {
     if (!selectAll)
       return fn(toggledNodes.filter((id) => !String(id).startsWith("new-")));
@@ -268,47 +295,106 @@ const LatestSelectionBar = () => {
       api: gridApi.current,
       selectAll,
       toggledNodes,
-    }).then((rows) => fn(rows.filter((r) => !r.pending).map((r) => r.row_id)));
+    })
+      .then((rows) => fn(rows.filter((r) => !r.pending).map((r) => r.row_id)))
+      .catch((error) => {
+        // Said here for every action; the caller only closes its dialog.
+        if (error instanceof SelectionUnresolved) sayUnresolved(error);
+        throw error;
+      });
   };
 
-  // L1: delete now (real backend). A confirm first: there is no restore.
+  // L1: delete now (real backend). A confirm first: there is no restore. The
+  // confirm holds the selection it named; exactly that one is deleted.
   const { mutate: onDeleteRowsNow, isPending: isDeletingNow } = useMutation({
-    mutationFn: () =>
-      Promise.resolve(
-        withIds((ids) =>
-          ids.length
-            ? deleteRowsClassic({ datasetId: dataset, rowIds: ids }).then(
-                () => ids,
-              )
-            : [],
-        ),
-      ),
-    onSuccess: (ids) => {
-      setConfirmDelete(false);
-      if (!ids?.length) return;
+    // Reported here, so the app's own error toast stays quiet.
+    meta: { errorHandled: true },
+    mutationFn: deleteSelectedRows,
+    onSuccess: (deleted, taken) => {
+      setConfirmDelete(null);
       trackEvent(Events.deleteRowSuccessful, {
-        [PropertyName.deleteRow]: { selectedRow: ids },
+        [PropertyName.deleteRow]: taken.selectAll
+          ? { selectedAllExcept: taken.toggledNodes }
+          : { selectedRow: taken.toggledNodes },
       });
       unCheckedHandler();
+      // "Rows added after vN" lists the last saved version, which still has
+      // the deleted rows: go back to the latest rows.
+      if (taken.shown.view)
+        useAsOfViewStore.getState().setView(dataset, { addedSince: null });
       refreshGrid();
-      showSnackbar(`${rowsWord(ids.length)} deleted`, {
-        variant: "success",
-      });
+      // A server that answers no number gets no number on the screen.
+      showSnackbar(
+        deleted == null
+          ? "Rows deleted successfully"
+          : `${rowsWord(deleted)} deleted`,
+        { variant: "success" },
+      );
     },
     onError: (e) => {
-      setConfirmDelete(false);
+      setConfirmDelete(null);
       showSnackbar(refusalSentence(e, "Couldn't delete the rows."), {
         variant: "error",
       });
+      // The page and the server count other rows: select again, on new ones.
+      if (isConflict(e)) {
+        unCheckedHandler();
+        refreshGrid();
+      }
+      readAgain(e);
     },
   });
-  const onDelete = () => (classic ? setConfirmDelete(true) : deletePending());
+  // The selection as it stands, or null after saying why it can't be used.
+  const takeOrSay = () => {
+    try {
+      return takeSelection({
+        datasetId: dataset,
+        api: gridApi.current,
+        selectAll,
+        toggledNodes,
+      });
+    } catch (error) {
+      sayUnresolved(error, "Couldn't read the selected rows.");
+      return null;
+    }
+  };
+  const askToDelete = () => setConfirmDelete(takeOrSay());
+  // The import takes "every row but these" too, but no filter: a narrowed
+  // select-all hands over its rows.
+  const openEvidence = () => {
+    const taken = takeOrSay();
+    if (!taken) return;
+    if (!taken.selectAll || taken.shown.plain)
+      setEvidence({ ids: taken.toggledNodes, all: taken.selectAll });
+    else
+      withRows((rows) =>
+        setEvidence({ ids: rows.map((r) => r.row_id), all: false }),
+      );
+  };
+
+  // Save version refuses a delete when the dataset's text or row count is
+  // above the snapshot limits, and the page knows only the row count. So the
+  // real backend deletes at once, after the same confirm, as it copies.
+  const onDelete = () => {
+    if (classic) return askToDelete();
+    const deletesNow =
+      writesNow ||
+      deleteTooBigToStage({
+        // Deletes that already wait share the version's one list of rows.
+        count: selectedCount + (deletedRowIds?.length ?? 0),
+        datasetRows: datasetRowsNow(queryClient, dataset) ?? gridTotal,
+      });
+    if (!deletesNow) return deletePending();
+    if (hasPending)
+      return showSnackbar(DELETE_NEEDS_NO_PENDING, { variant: "info" });
+    return askToDelete();
+  };
 
   const { mutate: onDuplicateDatasetRows, isPending: isDuplicateLoading } =
     useMutation({
       mutationFn: () =>
         withIds((selectedIds) =>
-          copiesNow
+          writesNow
             ? duplicateRowsClassic({
                 datasetId: dataset,
                 rowIds: selectedIds,
@@ -331,7 +417,7 @@ const LatestSelectionBar = () => {
             num_copies: Number(noOfCopies),
           },
         });
-        if (copiesNow) {
+        if (writesNow) {
           // L1: dev wrote the copies already (no pending change, no Undo).
           const r = res?.data?.result ?? {};
           setIsDuplicate(false);
@@ -368,6 +454,7 @@ const LatestSelectionBar = () => {
       // the interface contract: a 400 (no selected row is in the latest version) says why.
       onError: (e) => {
         setIsDuplicate(false);
+        if (e instanceof SelectionUnresolved) return;
         showSnackbar(
           typeof e?.result === "string"
             ? e.result
@@ -415,96 +502,70 @@ const LatestSelectionBar = () => {
       },
     });
 
+  // What a run on the selected rows started, and what the server refused.
+  const reportRun = ({ started, refused }, rowIds) => {
+    // Also a 429: the limit on custom code opens no limit window.
+    refused.forEach(({ items, error }) => {
+      showSnackbar(
+        `Couldn't run ${namesOf(items)}: ${refusalSentence(error, "try again.")}`,
+        { variant: "error" },
+      );
+    });
+    if (!started.length) return;
+    const items = started.flatMap((s) => s.items);
+    const ids = (...kinds) =>
+      items.filter((i) => kinds.includes(i.originType)).map((i) => i.field);
+    trackEvent(Events.rowEvaluationsRunSuccessful, {
+      [PropertyName.rowEval]: {
+        user_eval_metric_ids: ids("eval"),
+        run_prompt_ids: ids("run_prompt"),
+        dynamic_column_ids: ids(...DynamicColumnOriginTypes),
+        row_ids: rowIds,
+      },
+    });
+    refreshGrid();
+    showSnackbar(startedMessage(started, rowIds.length), {
+      variant: "success",
+    });
+  };
+
   const { mutate: onRunEvals, isPending: runEvalsLoading } = useMutation({
+    // Reported here, so the app's own error toast stays quiet.
+    meta: { errorHandled: true },
     mutationFn: () =>
-      withIds((selectedIds) => {
-        const selectedEvalIds = gridRef.current?.api?.getSelectedRows() ?? [];
-
-        const evalIds = selectedEvalIds
-          .filter((item) => getOriginType(item) === "eval")
-          .map((row) => row.field);
-        const runPromptIds = selectedEvalIds
-          .filter((item) => getOriginType(item) === "run_prompt")
-          .map((row) => row.field);
-        const dynamicColumns = selectedEvalIds.filter((item) => {
-          const originType = getOriginType(item);
-          return DynamicColumnOriginTypes.includes(originType);
-        });
-
-        const requests = [];
-        if (evalIds.length) {
-          requests.push(
-            axios.post(endpoints.develop.evaluateRows(), {
-              user_eval_metric_ids: evalIds,
-              row_ids: selectedIds,
-              selected_all_rows: false,
-            }),
-          );
-        }
-        if (runPromptIds.length) {
-          requests.push(
-            axios.post(endpoints.develop.evaluateRunRows(), {
-              run_prompt_ids: runPromptIds,
-              row_ids: selectedIds,
-              selected_all_rows: false,
-            }),
-          );
-        }
-        const uniqueDynamicColumns = dynamicColumns.reduce((acc, column) => {
-          if (
-            column?.field &&
-            !acc.some((item) => item.field === column.field)
-          ) {
-            acc.push(column);
-          }
-          return acc;
-        }, []);
-
-        uniqueDynamicColumns.forEach((column) => {
-          const originType = getOriginType(column);
-          const operationType =
-            DynamicColumnOriginTypeToOperationType[originType];
-          if (!operationType || !column?.field) {
-            return;
-          }
-          requests.push(
-            axios.post(
-              endpoints.develop.addColumns.updateDynamicColumn(column.field),
-              {
-                operation_type: operationType,
-              },
-            ),
-          );
-        });
-        trackEvent(Events.rowEvaluationsRunSuccessful, {
-          [PropertyName.rowEval]: {
-            user_eval_metric_ids: evalIds,
-            run_prompt_ids: runPromptIds,
-            dynamic_column_ids: uniqueDynamicColumns.map((item) => item.field),
-            row_ids: selectedIds,
-          },
-        });
-        return Promise.all(requests);
+      withIds(async (rowIds) => {
+        const picked = gridRef.current?.api?.getSelectedRows() ?? [];
+        return { ...(await startPicked(picked, rowIds)), rowIds };
       }),
-    onSuccess: (responses) => {
+    onSuccess: ({ started, refused, later, rowIds }) => {
+      if (!rowIds.length) {
+        showSnackbar("No saved rows are selected.", { variant: "info" });
+        return;
+      }
+      reportRun({ started, refused }, rowIds);
+      // Nothing started: the window stays open with the choice.
+      if (!started.length) return;
       handleClose();
       setTimeout(unCheckedHandler, 100);
-      refreshGrid();
-      // The server counts the cells it started (a re-run prompt's evals
-      // follow it); the toast says what is running, not that it finished.
-      // Distinct cells: a prompt's evals that were also picked count once.
-      const results = (responses ?? []).map((r) => r?.data?.result ?? {});
-      const columns = new Set(results.flatMap((r) => r.columns ?? []));
-      const rows = Math.max(0, ...results.map((r) => Number(r.rows) || 0));
-      const cells = columns.size
-        ? columns.size * rows
-        : results.reduce((sum, r) => sum + (Number(r.cells) || 0), 0);
+      if (!later.length) return;
+      const inputs = new Set(later.flatMap((l) => l.inputs));
       showSnackbar(
-        cells
-          ? `Running ${cells} cell${cells === 1 ? "" : "s"}`
-          : "Evals & Prompts started",
-        { variant: "success" },
+        `${namesOf(later.map((l) => l.item))} will run after ${namesOf([...inputs])}. Keep this page open.`,
+        { variant: "info" },
       );
+      // Not returned: the run would count as pending until the last one starts.
+      startAfterInputs({
+        later,
+        rowIds,
+        readColumns: () => readDatasetColumns(dataset),
+        onAnswer: (answer) => reportRun(answer, rowIds),
+      }).catch((error) => logger.error("Waiting columns not run", error));
+    },
+    onError: (error) => {
+      if (error instanceof SelectionUnresolved) return;
+      showSnackbar(refusalSentence(error, "Couldn't read the selected rows."), {
+        variant: "error",
+      });
     },
   });
 
@@ -540,6 +601,7 @@ const LatestSelectionBar = () => {
     // v2.1 g8: a refusal (no column matches by name) says why.
     onError: (e) => {
       handleClose();
+      if (e instanceof SelectionUnresolved) return;
       showSnackbar(
         typeof e?.result === "string"
           ? e.result
@@ -556,15 +618,12 @@ const LatestSelectionBar = () => {
 
   const context = gridApi.current?.getGridOption("context");
   const gridTotal = context?.filteredRowCount ?? context?.totalRowCount ?? 0;
-  const selectedCount = useMemo(() => {
-    if (selectAll) {
-      return (context?.totalRowCount ?? 0) - toggledNodes.length;
-    } else {
-      return toggledNodes.length;
-    }
-  }, [toggledNodes, selectAll, context?.totalRowCount]);
-  const filtered =
-    getDataGridFilters(dataset).length > 0 || Boolean(getDataGridSearch());
+  const selectedCount = countSelected({
+    selectAll,
+    toggledNodes,
+    total: context?.totalRowCount,
+  });
+  const { filtered } = describeShownRows(dataset);
   const countLabel = selectionLabel({
     selectAll,
     count: selectedCount,
@@ -676,7 +735,7 @@ const LatestSelectionBar = () => {
       startIcon={
         <Iconify icon="solar:test-tube-linear" sx={{ color: "text.secondary" }} />
       }
-      onClick={() => setIsEvidence(true)}
+      onClick={openEvidence}
     >
       {EVIDENCE_COPY.action}
     </StyledButton>
@@ -821,10 +880,12 @@ const LatestSelectionBar = () => {
                         <Iconify icon="solar:download-linear" width={14} />
                       }
                       onClick={() =>
-                        withIds(
-                          (ids) =>
-                            ids.length &&
-                            setExportFilter(datasetSelectionFilter(ids)),
+                        withRows(
+                          (rows) =>
+                            rows.length &&
+                            setExportFilter(
+                              datasetSelectionFilter(rows.map((r) => r.row_id)),
+                            ),
                         )
                       }
                       data-testid="selection-download"
@@ -1005,7 +1066,7 @@ const LatestSelectionBar = () => {
                         disabled={!canUpdate}
                         onClick={() => {
                           setMoreAnchor(null);
-                          setIsEvidence(true);
+                          openEvidence();
                         }}
                       >
                         <ListItemIcon>
@@ -1049,14 +1110,14 @@ const LatestSelectionBar = () => {
         ]}
       />
 
-      {isEvidence ? (
+      {evidence ? (
         <CreateEnvironmentTestDialog
           open
-          onClose={() => setIsEvidence(false)}
+          onClose={() => setEvidence(null)}
           datasetId={dataset}
           sourceKind="dataset"
-          ids={toggledNodes}
-          selectedAllRows={selectAll}
+          ids={evidence.ids}
+          selectedAllRows={evidence.all}
         />
       ) : null}
 
@@ -1105,16 +1166,16 @@ const LatestSelectionBar = () => {
 
       {confirmDelete && (
         <CustomDialog
-          title={`Delete Row${selectedCount > 1 ? "s" : ""}`}
+          title={`Delete Row${confirmDelete.count > 1 ? "s" : ""}`}
           color="error"
           actionButton="Delete"
-          open={confirmDelete}
+          open
           preTitleIcon="solar:trash-bin-trash-bold"
-          onClose={() => setConfirmDelete(false)}
+          onClose={() => setConfirmDelete(null)}
           loading={isDeletingNow}
-          onClickAction={() => onDeleteRowsNow()}
+          onClickAction={() => onDeleteRowsNow(confirmDelete)}
         >
-          <DeleteRowAction selectedCount={selectedCount} />
+          <DeleteRowAction selectedCount={confirmDelete.count} />
         </CustomDialog>
       )}
 
@@ -1154,8 +1215,10 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
       resetSelectedRows: s.resetSelectedRows,
     }));
   const [exportFilter, setExportFilter] = useState(null);
-  const filters = getDataGridFilters(dataset);
-  const search = getDataGridSearch();
+  // The sort too: the table can leave out rows that have no value to sort by.
+  const { filters, search, sort } = describeShownRows(dataset, {
+    sort: gridSort(gridApi.current),
+  });
   // Select all: every row of the as-of table (N3, same narrowing), paged.
   const allRows = useQuery({
     queryKey: [
@@ -1167,6 +1230,7 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
       view.change,
       filters,
       search,
+      sort,
     ],
     enabled: Boolean(selectAll && versionId),
     queryFn: async () => {
@@ -1182,7 +1246,7 @@ const AsOfSelectionBar = ({ asOfNumber, versionId }) => {
             page_size: BULK_ROW_CAP,
             current_page_index: page,
             filters: JSON.stringify(filters),
-            sort: JSON.stringify([]),
+            sort: JSON.stringify(sort),
             ...(search && {
               search: JSON.stringify({
                 key: search,

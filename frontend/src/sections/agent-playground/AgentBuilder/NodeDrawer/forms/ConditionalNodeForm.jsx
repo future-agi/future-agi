@@ -39,6 +39,7 @@ import {
   CONDITIONAL_TEMPLATE_FORMATS,
   CONDITIONAL_TEMPLATE_FORMAT_VALUES,
   CONDITIONAL_UNARY_OPERATORS,
+  PORT_DIRECTION,
 } from "../../../utils/constants";
 
 function nextBranchId(existingBranches) {
@@ -279,24 +280,52 @@ export default function ConditionalNodeForm({ nodeId }) {
     }
 
     const config = buildConditionalConfig(data);
-
-    const draftResult = await ensureDraft();
-    if (draftResult === false) return;
+    const nodeUpdate = { label: data.name, config };
+    const prevData = storeState.nodes.find((n) => n.id === nodeId)?.data;
 
     clearValidationErrorNode(nodeId);
-    updateNodeData(nodeId, { label: data.name, config });
+    // Store the edit first: a new draft is built from the store and gives every
+    // node a new id, so an edit applied afterwards would be lost.
+    updateNodeData(nodeId, nodeUpdate);
+    // Downstream steps reference this node's branch outputs by name.
+    const outputNames = (prevData?.ports || [])
+      .filter(
+        (port) =>
+          port.direction === PORT_DIRECTION.OUTPUT && port.display_name,
+      )
+      .map((port) => port.display_name);
+    const renameInNextSteps = (from, to) => {
+      if (!from || from === to || outputNames.length === 0) return;
+      const currentStore = useAgentPlaygroundStore.getState();
+      outputNames.forEach((output) => {
+        currentStore.propagateVariableRename(nodeId, from, to, output, output);
+      });
+    };
+    renameInNextSteps(prevData?.label, data.name);
+    const goBack = () => {
+      if (!prevData) return;
+      updateNodeData(nodeId, { ...prevData, config: prevData.config });
+      renameInNextSteps(data.name, prevData.label);
+    };
+
+    const draftResult = await ensureDraft({ skipDirtyCheck: true });
+    if (draftResult === false) {
+      goBack();
+      return;
+    }
 
     try {
-      const response = await partialUpdate(nodeId, {
-        label: data.name,
-        config,
-      });
-      if (Array.isArray(response?.ports)) {
-        updateNodeData(nodeId, { ports: response.ports });
+      // A draft that was just created already contains the edit and synced its ports.
+      if (draftResult !== "created") {
+        const response = await partialUpdate(nodeId, nodeUpdate);
+        if (Array.isArray(response?.ports)) {
+          updateNodeData(nodeId, { ports: response.ports });
+        }
       }
       enqueueSnackbar("Conditional node saved", { variant: "success" });
       clearSelectedNode();
     } catch (error) {
+      goBack();
       enqueueSnackbar(error?.message || "Failed to save node", {
         variant: "error",
       });

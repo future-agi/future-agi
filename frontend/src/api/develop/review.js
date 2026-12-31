@@ -6,12 +6,14 @@
 // creates that queue and item and submits.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
+import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import axios, { endpoints } from "src/utils/axios";
 import { fetchReadPages, readEnvelope } from "src/api/develop/runs";
 import {
   annotationQueueEndpoints,
   annotationQueueKeys,
 } from "src/api/annotation-queues/annotation-queues";
+import { isQueueAnnotatorRole } from "src/sections/annotations/queues/constants";
 import {
   REVIEW_KIND,
   matchingReviewQueues,
@@ -31,12 +33,22 @@ export const reviewKeys = {
 };
 
 /**
- * Experiment-review queues on a dataset (every annotation queue whose
- * metadata is `{kind: "experiment_review", dataset_id}`), newest first.
- * Reads the existing queue list; `metadata` rides along on each queue.
+ * The viewer's experiment-review queues on a dataset (every annotation queue
+ * whose metadata is `{kind: "experiment_review", dataset_id}`), newest first.
+ * Reads the existing queue list. The server sends that metadata as `review`;
+ * the prototype server as `metadata`, the name every reader here uses.
  */
 export function useExperimentReviewQueues(datasetId, options = {}) {
   const { enabled = true, ...queryOptions } = options;
+  const { user } = useSafeAuthContext();
+  // The list has every queue of the workspace, but a review's rows are given to
+  // its own annotators only: for anyone else, an admin too, it opens empty.
+  const annotates = (queue) =>
+    (queue.annotators ?? []).some(
+      (member) =>
+        String(member.user_id) === String(user?.id) &&
+        isQueueAnnotatorRole(member),
+    );
   return useQuery({
     queryKey: reviewKeys.queues(datasetId),
     queryFn: () =>
@@ -44,11 +56,14 @@ export function useExperimentReviewQueues(datasetId, options = {}) {
         params: { limit: 200, include_counts: true },
       }),
     select: (res) =>
-      (res?.data?.results ?? []).filter(
-        (q) =>
-          q?.metadata?.kind === REVIEW_KIND &&
-          (!datasetId || q.metadata.dataset_id === datasetId),
-      ),
+      (res?.data?.results ?? [])
+        .map((q) => (q?.review ? { ...q, metadata: q.review } : q))
+        .filter(
+          (q) =>
+            q?.metadata?.kind === REVIEW_KIND &&
+            (!datasetId || q.metadata.dataset_id === datasetId) &&
+            (!q.review || annotates(q)),
+        ),
     enabled: Boolean(datasetId) && enabled,
     staleTime: 10_000,
     ...queryOptions,
@@ -227,6 +242,8 @@ export function useReviewCorrections(datasetId, params = {}, options = {}) {
     select: (res) => res?.data?.result ?? null,
     enabled: Boolean(datasetId) && enabled,
     staleTime: 5_000,
+    // The block shows its own error with Retry.
+    meta: { errorHandled: true },
     ...queryOptions,
   });
 }

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { SnackbarProvider } from "notistack";
 import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
 import { uploadFile } from "../hooks/useFalconAPI";
-import useFalconStore from "../store/useFalconStore";
+import useFalconStore, { createFalconStore } from "../store/useFalconStore";
 import ChatInput from "../components/ChatInput";
 
 // Mock Iconify
@@ -313,5 +313,42 @@ describe("ChatInput", () => {
     render(<ChatInput onSend={vi.fn()} />);
     expect(screen.getByTestId("attached-file-chip")).toBeInTheDocument();
     expect(screen.getByText("test.csv")).toBeInTheDocument();
+  });
+
+  // An embedded chat (Imagine) passes its own store. The file has the shape
+  // the upload answers with.
+  describe("with a store of its own", () => {
+    const uploaded = {
+      id: "3f0c6a52-6f0e-4a53-9f3b-0d5c2f1b7a10",
+      name: "test.csv",
+      size: 1024,
+      content_type: "text/csv",
+      url: "/falcon-ai/files/3f0c6a52-6f0e-4a53-9f3b-0d5c2f1b7a10/",
+    };
+
+    it("sends a message that holds only a file attached in this chat", () => {
+      const store = createFalconStore();
+      store.getState().addAttachedFile(uploaded);
+      const onSend = vi.fn();
+      render(<ChatInput onSend={onSend} store={store} />);
+
+      fireEvent.click(screen.getByTitle("Send"));
+
+      expect(onSend).toHaveBeenCalledTimes(1);
+      expect(onSend).toHaveBeenCalledWith("See attached files");
+    });
+
+    it("sends nothing for a file attached in the sidebar's chat", () => {
+      useFalconStore.getState().addAttachedFile(uploaded);
+      const onSend = vi.fn();
+      render(<ChatInput onSend={onSend} store={createFalconStore()} />);
+
+      fireEvent.keyDown(screen.getByPlaceholderText("Ask anything..."), {
+        key: "Enter",
+        shiftKey: false,
+      });
+
+      expect(onSend).not.toHaveBeenCalled();
+    });
   });
 });

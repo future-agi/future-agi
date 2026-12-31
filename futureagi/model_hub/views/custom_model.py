@@ -53,16 +53,21 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.credential_encryption import log_credential_write_refused
 from model_hub.utils.custom_model_credentials import (
+    API_KEY_IS_JSON_TEXT,
     BEDROCK_API_KEYS_CONFLICT,
+    CREDENTIALS_NOT_AN_OBJECT,
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
     MODEL_VALIDATION_FAILED,
+    OPENAI_BASE_URL_MISSPELLED,
     CustomModelCredentialError,
     api_base_url_error,
+    api_key_is_json_text,
     bedrock_api_keys,
     custom_model_credential_error,
     disallowed_credential_fields,
     model_name_provider_mismatch,
+    openai_base_url_is_misspelled,
 )
 from model_hub.utils.utils import validate_model_working
 from model_hub.utils.workspace_scope import (
@@ -348,6 +353,8 @@ class CustomAIModelCreateView(APIView):
 
             if not model_provider:
                 return self._gm.bad_request("Model Provider Required!")
+            if config_json and not isinstance(config_json, dict):
+                return self._gm.bad_request(CREDENTIALS_NOT_AN_OBJECT)
             # Every check below, validation and the saved row use one spelling,
             # so "Vertex_AI" cannot skip the Vertex AI branch.
             model_provider = str(model_provider).strip().lower()
@@ -472,11 +479,16 @@ class CustomAIModelCreateView(APIView):
             config_copy = config_json.copy()
             # Check both what is validated now and what later runs read back.
             for credentials in (api_key_params, config_copy):
+                # Before the address check, which may refuse the same address.
+                if openai_base_url_is_misspelled(model_provider, credentials):
+                    return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                 credential_error = custom_model_credential_error(
                     model_provider, credentials
                 )
                 if credential_error:
                     return self._gm.bad_request(credential_error)
+                if api_key_is_json_text(credentials):
+                    return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
                 if disallowed_credential_fields(credentials):
                     return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
 
@@ -903,11 +915,16 @@ class EditCustomModel(APIView):
                     # The key validated now must be the key saved and run.
                     return self._gm.bad_request(BEDROCK_API_KEYS_CONFLICT)
                 for credentials in to_check:
+                    # Before the address check, which may refuse the same address.
+                    if openai_base_url_is_misspelled(model.provider, credentials):
+                        return self._gm.bad_request(OPENAI_BASE_URL_MISSPELLED)
                     credential_error = custom_model_credential_error(
                         model.provider, credentials
                     )
                     if credential_error:
                         return self._gm.bad_request(credential_error)
+                    if api_key_is_json_text(credentials):
+                        return self._gm.bad_request(API_KEY_IS_JSON_TEXT)
                     if disallowed_credential_fields(credentials):
                         return self._gm.bad_request(DISALLOWED_CREDENTIAL_FIELDS)
                 try:

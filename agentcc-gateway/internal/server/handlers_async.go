@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -83,19 +82,12 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		return true
 	}
 
-	// The job runs outside the run-budget hook, so a cost limit would be dropped.
-	run := cmp.Or(rc.Agent.BudgetScope, rc.Agent.RunID)
-	if rc.Agent.MaxCostUSD != nil || rc.Agent.BudgetRemainingUSD != nil || (rc.Agent.BudgetUSD != nil && run == "") {
-		refusal := capGateCallRefusal()
-		refusal.Message = capGateAsyncMessage
-		models.WriteError(w, refusal)
-		return true
-	}
-	if rc.Agent.BudgetUSD != nil || rc.Billing.RunBudgetRemainingUSD != nil { // from this call or an earlier one
-		refusal := capGateRunRefusal()
-		refusal.Message = fmt.Sprintf(capGateAsyncRunMessage, run)
-		models.WriteError(w, refusal)
-		return true
+	// The job runs outside the run-budget hook, which reads the cost limits of a
+	// call. A job is taken with one, as before, and the log says that it is not applied,
+	// also when an earlier call gave the run its budget.
+	if rc.Agent.MaxCostUSD != nil || rc.Agent.BudgetRemainingUSD != nil || rc.Agent.BudgetUSD != nil || rc.Billing.RunBudgetRemainingUSD != nil {
+		slog.Warn("an async job runs without the cost limit of its request or run", "request_id", rc.RequestID,
+			"run", cmp.Or(rc.Agent.BudgetScope, rc.Agent.RunID))
 	}
 
 	// Parse TTL from header.

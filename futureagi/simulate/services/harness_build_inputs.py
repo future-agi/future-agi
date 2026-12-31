@@ -50,6 +50,10 @@ if TYPE_CHECKING:
 logger = structlog.get_logger(__name__)
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+# Names an answer to a paused build cannot set, beside the reserved ones.
+_UNANSWERABLE_ENVIRONMENT = frozenset(
+    {"NODE_OPTIONS", "PWD", "SHELL", "USER", "VIRTUAL_ENV"}
+)
 _E164_RE = re.compile(r"^\+[1-9]\d{6,14}$")
 _PHONE_FIXED_NATIONAL_DIGITS = (("91", 10), ("1", 10))
 _MAX_CHAT_CALL_TIMEOUT_SECONDS = 3300
@@ -109,7 +113,10 @@ def _validate_env_name(name: str) -> str | None:
         return (
             "Must be a valid environment variable name (letters, digits, underscores)."
         )
-    if is_reserved_environment_name(cleaned):
+    if (
+        is_reserved_environment_name(cleaned)
+        or cleaned.upper() in _UNANSWERABLE_ENVIRONMENT
+    ):
         return f"{cleaned} is reserved for platform-managed runtime settings."
     return None
 

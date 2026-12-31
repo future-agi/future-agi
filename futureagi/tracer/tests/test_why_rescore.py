@@ -533,7 +533,7 @@ def test_a_credit_refusal_writes_and_starts_nothing(tone, billed, started):
 def test_billing_that_cannot_answer_refuses_and_writes_nothing(
     tone, billed, started, monkeypatch
 ):
-    def down():
+    def down(org_id):
         raise rescore.instant_run.CreditCheckUnavailable()
 
     monkeypatch.setattr(rescore.instant_run, "credits_per_answer", down)

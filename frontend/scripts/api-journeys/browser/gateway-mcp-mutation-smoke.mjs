@@ -201,7 +201,7 @@ async function main() {
 
     await clickVisibleText(page, "Guardrails", { exact: true });
     await waitForPath(page, "/dashboard/gateway/mcp/guardrails");
-    await setSwitchByLabel(page, "Enable MCP Guardrails", true);
+    await setSwitchByLabel(page, "Enable MCP guardrails", true);
     await setSwitchByLabel(
       page,
       "Validate tool inputs (check for injection patterns)",
@@ -210,7 +210,7 @@ async function main() {
     await setSwitchByLabel(page, "Validate tool outputs", true);
     await enterAutocompleteValue(
       page,
-      "Type a tool name and press Enter...",
+      "Type a tool name and press Enter…",
       evidence.blocked_tool,
     );
     await enterAutocompleteValue(
@@ -218,7 +218,7 @@ async function main() {
       "Type or select a configured server ID",
       evidence.server_id,
     );
-    await setInputByLabel(page, "Tool Name", evidence.rate_limit_tool);
+    await setInputByLabel(page, "Tool name", evidence.rate_limit_tool);
     await setInputByLabel(page, "Max/min", String(evidence.rate_limit));
     await clickVisibleText(page, "Add", { exact: true });
     await waitForVisibleText(page, `${evidence.rate_limit}/min`, {
@@ -232,7 +232,7 @@ async function main() {
         updateMCPGuardrailsResponse(evidence.gateway_id),
         gatewayConfigResponse(),
       ],
-      () => clickVisibleText(page, "Save Changes", { exact: true }),
+      () => clickVisibleText(page, "Save guardrails", { exact: true }),
     );
     evidence.guardrails_response = await responseResult(guardrailsResponse);
 

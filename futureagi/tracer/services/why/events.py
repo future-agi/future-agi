@@ -360,10 +360,11 @@ def collect(
     A lane whose read runs out of budget is reported unavailable and the
     others still answer; when at least one ClickHouse lane ran and none of
     them answered, the budget error propagates. A Postgres lane's budget
-    error never does. A lane switched off read nothing, so it neither answers
-    nor fails. A lane that answered without one of its parts, whose read ran
-    out of budget, names that part in ``unchecked`` (the model lane's
-    ``speech``).
+    error never does. A lane read only in part is unavailable too, and keeps
+    the changes it could read (``lanes.PartlyRead``). A lane switched off
+    read nothing, so it neither answers nor fails. A lane that answered
+    without one of its parts, whose read ran out of budget, names that part
+    in ``unchecked`` (the model lane's ``speech``).
 
     A window longer than ``longest`` is read in parts (``_parts``), each lane
     whole or not at all: one that can't read every part is unavailable."""
@@ -405,6 +406,8 @@ def collect(
             if not is_clickhouse_api_read_unavailable_error(exc):
                 raise
             unavailable.add(lane)
+            if isinstance(exc, lanes.PartlyRead):
+                events.extend(exc.events)
             if clickhouse:
                 error = exc
             continue

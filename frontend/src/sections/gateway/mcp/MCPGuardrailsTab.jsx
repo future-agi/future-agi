@@ -21,9 +21,14 @@ import { getMCPServerId } from "./utils";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import SectionTitle from "./components/SectionTitle";
+import GatewayAdminOnly from "../components/GatewayAdminOnly";
+import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
 
 const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
   const updateMutation = useUpdateMCPGuardrails();
+  // The server takes this save from an organization Owner or Admin only.
+  // Everybody else reads the stored settings.
+  const { canEdit } = useGatewayAdmin();
 
   const mcpConfig = config?.mcp || {};
   const guardrailsConfig = mcpConfig.guardrails || {};
@@ -163,6 +168,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                 <Switch
                   checked={form.enabled}
                   onChange={handleToggle("enabled")}
+                  disabled={!canEdit}
                 />
               }
               label="Enable MCP guardrails"
@@ -172,7 +178,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                 <Switch
                   checked={form.validateInputs}
                   onChange={handleToggle("validateInputs")}
-                  disabled={!form.enabled}
+                  disabled={!canEdit || !form.enabled}
                 />
               }
               label="Validate tool inputs (check for injection patterns)"
@@ -182,7 +188,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                 <Switch
                   checked={form.validateOutputs}
                   onChange={handleToggle("validateOutputs")}
-                  disabled={!form.enabled}
+                  disabled={!canEdit || !form.enabled}
                 />
               }
               label="Validate tool outputs"
@@ -207,7 +213,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               setForm((prev) => ({ ...prev, blockedTools: newValue }));
               setIsDirty(true);
             }}
-            disabled={!form.enabled}
+            disabled={!canEdit || !form.enabled}
             renderTags={(value, getTagProps) =>
               value.map((option, index) => (
                 <Chip
@@ -248,7 +254,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               setForm((prev) => ({ ...prev, allowedServers: newValue }));
               setIsDirty(true);
             }}
-            disabled={!form.enabled}
+            disabled={!canEdit || !form.enabled}
             renderTags={(value, getTagProps) =>
               value.map((option, index) => (
                 <Chip
@@ -309,7 +315,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
                     size="small"
                     aria-label={`Remove rate limit for ${tool}`}
                     onClick={() => handleRemoveRateLimit(tool)}
-                    disabled={!form.enabled}
+                    disabled={!canEdit || !form.enabled}
                   >
                     <Iconify icon="solar:close-linear" width={14} />
                   </IconButton>
@@ -329,7 +335,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               label="Tool name"
               value={newRateTool}
               onChange={(e) => setNewRateTool(e.target.value)}
-              disabled={!form.enabled}
+              disabled={!canEdit || !form.enabled}
               placeholder="server_toolname"
               sx={{ flex: 2 }}
             />
@@ -338,7 +344,7 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
               label="Max/min"
               value={newRateLimit}
               onChange={(e) => setNewRateLimit(e.target.value)}
-              disabled={!form.enabled}
+              disabled={!canEdit || !form.enabled}
               placeholder="10"
               type="number"
               sx={{ flex: 1 }}
@@ -358,15 +364,17 @@ const MCPGuardrailsTab = ({ config, mcpStatus, gatewayId }) => {
       </Stack>
 
       <Box sx={{ mt: 3, display: "flex", justifyContent: "flex-end" }}>
-        <Button
-          variant="contained"
-          color="primary"
-          startIcon={<Iconify icon="solar:diskette-linear" width={18} />}
-          onClick={handleSave}
-          disabled={!isDirty || updateMutation.isPending}
-        >
-          {updateMutation.isPending ? "Saving…" : "Save guardrails"}
-        </Button>
+        <GatewayAdminOnly allowed={canEdit}>
+          <Button
+            variant="contained"
+            color="primary"
+            startIcon={<Iconify icon="solar:diskette-linear" width={18} />}
+            onClick={handleSave}
+            disabled={!canEdit || !isDirty || updateMutation.isPending}
+          >
+            {updateMutation.isPending ? "Saving…" : "Save guardrails"}
+          </Button>
+        </GatewayAdminOnly>
       </Box>
     </Box>
   );

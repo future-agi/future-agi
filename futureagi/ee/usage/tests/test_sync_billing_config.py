@@ -55,9 +55,13 @@ def _stored(feature, plan):
     [
         ("queues", "payg", 10, 3),
         ("queues", "payg", -1, 3),
-        # Above what organizations from before Pricing V2 keep by their own rows.
+        # Above what organizations from before Pricing V2 keep by their own rows or other means.
+        ("free_ai_credits", "free", 5000, 0),
         ("retention_traces_days", "free", 60, 14),
         ("retention_traces_days", "payg", 60, 30),
+        # Only the free plan lowers retention windows on purpose.
+        ("retention_traces_days", "payg", 30, 14),
+        ("retention_traces_days", "startup", 30, 14),
     ],
 )
 def test_a_limit_that_staff_raised_stays(sync, feature, plan, stored, in_file):
@@ -77,6 +81,7 @@ def test_a_limit_that_staff_raised_stays(sync, feature, plan, stored, in_file):
         ("has_topics", "payg", False, True),
         # What the new plans lower on purpose.
         ("free_storage_gb", "free", 9, 1),
+        ("free_ai_credits", "free", 2000, 0),
         ("retention_traces_days", "free", 30, 14),
         ("has_scim", "payg", True, False),
     ],
@@ -106,3 +111,27 @@ def test_a_deleted_default_follows_the_file(sync):
 
     assert "UPDATE: queues/payg: 10 (deleted) → 3" in sync("queues", {"payg": 3})
     assert _stored("queues", "payg") == 3
+
+
+@pytest.mark.parametrize(
+    ("feature", "payg", "startup", "expected"),
+    [
+        ("queues", 3, 3, 3),
+        # Startup reads the raised Pay-as-you-go row as long as it has none.
+        ("queues", 10, 3, None),
+        # Startup has soft caps: these rows refuse nothing.
+        ("free_ai_credits", 2000, 0, 0),
+        ("free_gateway_requests", 100000, 0, 0),
+    ],
+)
+def test_startup_keeps_a_limit_that_it_reads_from_pay_as_you_go(
+    sync, feature, payg, startup, expected
+):
+    _store(feature, "payg", payg)
+    PlanEntitlement._base_manager.filter(
+        feature=feature, plan="startup", organization=None
+    ).delete()
+
+    sync(feature, {"startup": startup})
+
+    assert _stored(feature, "startup") == expected

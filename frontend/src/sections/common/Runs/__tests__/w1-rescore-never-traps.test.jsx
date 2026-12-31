@@ -153,8 +153,9 @@ describe("W1: the re-score confirm never traps the user", () => {
     const [url, body] = state.post.mock.calls[1];
     expect(url).toBe(endpoints.develop.experiment.reRunExperimentCell("x1"));
     expect(body.dry_run).toBeUndefined();
-    expect(body).toMatchObject({
-      run_ids: ["r1"],
+    // Exactly fields rerun-cells takes (it refuses any other one).
+    expect(body).toEqual({
+      source_ids: ["r1"],
       user_eval_metric_ids: ["u1"],
     });
     // The server only started it: the toast says so, not a garbled result.
