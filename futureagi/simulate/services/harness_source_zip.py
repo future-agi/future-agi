@@ -30,20 +30,22 @@ _TOP_LEVEL_EXCLUDED = {"build", "dist"}
 _ENV_TEMPLATES = {".env.example", ".env.sample", ".env.template"}
 
 
-def _zip_limit_error() -> HostedHarnessError:
-    return HostedHarnessError(
-        "source_zip_invalid",
-        "The unpacked ZIP exceeds the source upload size or file-count limit.",
-        status_code=400,
+def _zip_limit_error(path: str | None = None) -> HostedHarnessError:
+    message = (
+        f"We couldn't read {path}. The unpacked ZIP exceeds the source upload size or file-count limit."
+        if path
+        else "The unpacked ZIP exceeds the source upload size or file-count limit."
     )
+    return HostedHarnessError("source_zip_invalid", message, status_code=400)
 
 
-def _zip_read_error() -> HostedHarnessError:
-    return HostedHarnessError(
-        "source_zip_invalid",
-        "The ZIP could not be read. Choose a complete, unencrypted ZIP.",
-        status_code=400,
+def _zip_read_error(path: str | None = None) -> HostedHarnessError:
+    message = (
+        f"We couldn't read {path}. Choose a complete, unencrypted ZIP."
+        if path
+        else "The ZIP could not be read. Choose a complete, unencrypted ZIP."
     )
+    return HostedHarnessError("source_zip_invalid", message, status_code=400)
 
 
 class _ReadBudget:
@@ -55,11 +57,17 @@ class _BoundedZipMember:
     """Read a ZIP member in fixed chunks up to its stated size and remaining total."""
 
     def __init__(
-        self, stream: IO[bytes], stated_size: int, budget: _ReadBudget
+        self,
+        stream: IO[bytes],
+        stated_size: int,
+        budget: _ReadBudget,
+        *,
+        path: str | None = None,
     ) -> None:
         self._stream = stream
         self._stated_size = stated_size
         self._budget = budget
+        self._path = path
         self._read_bytes = 0
         self._eof = False
 
@@ -72,7 +80,7 @@ class _BoundedZipMember:
         while target is None or collected < target:
             allowed = min(self._stated_size - self._read_bytes, self._budget.remaining)
             if allowed < 0:
-                raise _zip_limit_error()
+                raise _zip_limit_error(self._path)
             if target is None:
                 step = min(_READ_CHUNK_BYTES, allowed + 1)
             else:
@@ -82,10 +90,10 @@ class _BoundedZipMember:
             if not chunk:
                 self._eof = True
                 if self._read_bytes != self._stated_size:
-                    raise _zip_read_error()
+                    raise _zip_read_error(self._path)
                 break
             if len(chunk) > allowed:
-                raise _zip_limit_error()
+                raise _zip_limit_error(self._path)
             self._read_bytes += len(chunk)
             self._budget.remaining -= len(chunk)
             chunks.append(chunk)
@@ -110,13 +118,13 @@ class _BoundedZipMember:
 
 
 def _open_bounded_member(
-    archive: ZipFile, entry: ZipInfo, budget: _ReadBudget
+    archive: ZipFile, entry: ZipInfo, budget: _ReadBudget, *, path: str | None = None
 ) -> _BoundedZipMember:
     # Open with a higher internal cap so ZipExtFile does not silently truncate
     # a stream that expands past the stated size before our check runs.
     probe = copy.copy(entry)
     probe.file_size = entry.file_size + _READ_CHUNK_BYTES + 1
-    return _BoundedZipMember(archive.open(probe), entry.file_size, budget)
+    return _BoundedZipMember(archive.open(probe), entry.file_size, budget, path=path)
 
 
 def _check_directory_size(upload, max_files):
@@ -212,10 +220,10 @@ def unpack_source_zip(upload, max_bytes, max_files):
                     entry.compress_type == ZIP_STORED
                     and entry.compress_size != entry.file_size
                 ):
-                    raise _zip_read_error()
+                    raise _zip_read_error(path)
                 total += entry.file_size
                 if len(entries) >= max_files or total > max_bytes:
-                    raise _zip_limit_error()
+                    raise _zip_limit_error(path)
                 entries.append(entry)
                 paths.append(path)
             if not entries:
@@ -233,7 +241,7 @@ def unpack_source_zip(upload, max_bytes, max_files):
                     cast(
                         IO[bytes],
                         stack.enter_context(
-                            _open_bounded_member(archive, entry, budget)
+                            _open_bounded_member(archive, entry, budget, path=path)
                         ),
                     ),
                     name=path,

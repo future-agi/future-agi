@@ -68,9 +68,10 @@ def test_zip_rejects_invalid_paths(entry):
 
 
 def test_zip_bounds_uncompressed_bytes():
-    with pytest.raises(HostedHarnessError, match="unpacked ZIP"):
+    with pytest.raises(HostedHarnessError, match="unpacked ZIP") as refused:
         with unpack_source_zip(source_zip([("agent.py", "a" * 8192)]), 4096, 10):
             pytest.fail("Oversized archive accepted")
+    assert "agent.py" in refused.value.message
 
 
 def test_zip_refuses_conflicting_file_and_directory():
@@ -262,6 +263,7 @@ def test_zip_member_read_stops_before_unpacking_past_stated_size(
             files[0].read()
 
     assert refused.value.code == "source_zip_invalid"
+    assert "agent.py" in refused.value.message
     assert unpacked_bytes <= 64 * 1024
 
 
@@ -275,6 +277,7 @@ def test_zip_member_read_rejects_short_stream_when_stated_size_is_larger():
             files[0].read()
 
     assert refused.value.code == "source_zip_invalid"
+    assert "agent.py" in refused.value.message
 
 
 def test_zip_rejects_stored_member_with_mismatched_sizes():
@@ -295,6 +298,7 @@ def test_zip_rejects_stored_member_with_mismatched_sizes():
             files[0].read()
 
     assert refused.value.code == "source_zip_invalid"
+    assert "agent.py" in refused.value.message
 
 
 def test_zip_reads_multi_chunk_stored_and_empty_members_in_steps():

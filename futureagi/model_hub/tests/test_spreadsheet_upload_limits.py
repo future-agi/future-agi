@@ -270,3 +270,40 @@ def test_xlsx_accepts_shared_strings_beyond_metadata_caps(workbook_file, monkeyp
     frame, error = FileProcessor.process_file(upload)
     assert error is None
     assert frame["label"].tolist() == ["sample", "other"]
+
+
+@pytest.mark.unit
+def test_open_upload_workbook_limit_error_type_and_overrides(
+    workbook_file, monkeypatch
+):
+    assert issubclass(
+        spreadsheet_reader.SpreadsheetLimitError, spreadsheet_reader.SpreadsheetError
+    )
+
+    with pytest.raises(spreadsheet_reader.SpreadsheetError) as format_err:
+        with spreadsheet_reader.open_upload_workbook(BytesIO(b"not a workbook")):
+            pass
+    assert not isinstance(format_err.value, spreadsheet_reader.SpreadsheetLimitError)
+
+    workbook_file.seek(0)
+    with pytest.raises(spreadsheet_reader.SpreadsheetLimitError):
+        with spreadsheet_reader.open_upload_workbook(
+            workbook_file, max_expanded_bytes=16
+        ):
+            pass
+
+    workbook_file.seek(0)
+    monkeypatch.setattr(spreadsheet_reader, "MAX_ROWS", 1)
+    monkeypatch.setattr(spreadsheet_reader, "MAX_CELLS", 2)
+    with spreadsheet_reader.open_upload_workbook(
+        workbook_file, max_rows=5, max_cells=10
+    ) as workbook:
+        rows = list(
+            spreadsheet_reader.bounded_rows(workbook.active, max_rows=5, max_cells=10)
+        )
+    assert len(rows) == 3
+
+    workbook_file.seek(0)
+    with pytest.raises(spreadsheet_reader.SpreadsheetLimitError):
+        with spreadsheet_reader.open_upload_workbook(workbook_file):
+            pass

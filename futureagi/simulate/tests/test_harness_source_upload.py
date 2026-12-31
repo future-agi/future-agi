@@ -3,6 +3,7 @@ import io
 from types import SimpleNamespace
 from unittest.mock import Mock
 from uuid import uuid4
+from zipfile import ZipFile
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -173,6 +174,7 @@ def test_upload_batch_has_a_total_size_limit(monkeypatch):
         )
 
     assert caught.value.code == "source_limit_exceeded"
+    assert "second.txt" in caught.value.message
 
 
 def _workbook_bytes(row_count: int = 300, width: int = 100) -> bytes:
@@ -226,6 +228,8 @@ def test_capture_documents_bounds_converted_spreadsheet_batch_before_next_file(
 
     assert caught.value.code == "source_limit_exceeded"
     assert caught.value.status_code == 413
+    assert "sheet-2.xlsx" in caught.value.message
+    assert caught.value.as_dict()["details"]["file_name"] == "sheet-2.xlsx"
     assert len(read_keys) == 3
 
     read_keys.clear()
@@ -236,6 +240,8 @@ def test_capture_documents_bounds_converted_spreadsheet_batch_before_next_file(
 
     assert exact_caught.value.code == "source_limit_exceeded"
     assert exact_caught.value.status_code == 413
+    assert "sheet-2.xlsx" in exact_caught.value.message
+    assert exact_caught.value.as_dict()["details"]["file_name"] == "sheet-2.xlsx"
     assert len(read_keys) == 2
 
 
@@ -243,15 +249,61 @@ def test_spreadsheet_as_csv_rejects_oversized_expanded_workbook_before_loading(
     monkeypatch,
 ):
     raw_book = _workbook_bytes(row_count=40, width=40)
-    monkeypatch.setattr(spreadsheet_reader, "MAX_EXPANDED_BYTES", len(raw_book) + 1)
+    monkeypatch.setattr(
+        harness_sources, "ENVIRONMENT_WORKBOOK_MAX_EXPANDED_BYTES", len(raw_book) + 1
+    )
     loader = Mock(wraps=spreadsheet_reader.load_workbook)
     monkeypatch.setattr(spreadsheet_reader, "load_workbook", loader)
 
     with pytest.raises(HostedHarnessError) as caught:
-        harness_sources._spreadsheet_as_csv(raw_book)
+        harness_sources._spreadsheet_as_csv(raw_book, file_name="oversized.xlsx")
 
     assert caught.value.code == "source_limit_exceeded"
     assert caught.value.status_code == 413
+    assert "oversized.xlsx" in caught.value.message
+    loader.assert_not_called()
+
+
+def test_spreadsheet_as_csv_accepts_workbook_above_dataset_row_limit():
+    raw_book = _workbook_bytes(row_count=50_000, width=1)
+    converted = harness_sources._spreadsheet_as_csv(
+        raw_book, file_name="large-environment.xlsx"
+    )
+    assert len(converted.splitlines()) == 50_001
+
+
+def test_spreadsheet_as_csv_rejects_oversized_shared_strings_before_loading(
+    monkeypatch,
+):
+    base_book = _workbook_bytes(row_count=5, width=10)
+    entries = "".join(f"<si><t>entry-{i}-{'x' * 40}</t></si>" for i in range(60))
+    sst_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        f'count="60" uniqueCount="60">{entries}</sst>'
+    ).encode()
+    buf = io.BytesIO()
+    with ZipFile(io.BytesIO(base_book)) as src, ZipFile(buf, "w") as dst:
+        for part in src.infolist():
+            dst.writestr(part.filename, src.read(part))
+        dst.writestr("xl/sharedStrings.xml", sst_xml)
+
+    monkeypatch.setattr(
+        harness_sources,
+        "ENVIRONMENT_WORKBOOK_MAX_SHARED_STRINGS_BYTES",
+        len(sst_xml) - 1,
+    )
+    loader = Mock(wraps=spreadsheet_reader.load_workbook)
+    monkeypatch.setattr(spreadsheet_reader, "load_workbook", loader)
+
+    with pytest.raises(HostedHarnessError) as caught:
+        harness_sources._spreadsheet_as_csv(
+            buf.getvalue(), file_name="wide-strings.xlsx"
+        )
+
+    assert caught.value.code == "source_limit_exceeded"
+    assert caught.value.status_code == 413
+    assert "wide-strings.xlsx" in caught.value.message
     loader.assert_not_called()
 
 
