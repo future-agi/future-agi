@@ -777,7 +777,7 @@ function UploadFileModal(props) {
   // 400), so a real upload always posts the file to add_rows_from_file/.
   // The classic branch does not mount the staged component's query hooks.
   const staged =
-    !isRealBackend() &&
+    !isRealBackend?.() &&
     !usesClassicDatasetWrites(gridWritesClassic(), endpoints) &&
     isSurfaceShown("dataset.imports.sources") &&
     isSurfaceShown("dataset.versions");
