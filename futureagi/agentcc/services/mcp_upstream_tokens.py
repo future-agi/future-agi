@@ -633,6 +633,7 @@ def _served(row, outcome, expires, *, access=None) -> TokenAnswer:
         access=access,
         expires_at=expires,
         version=row.version,
+        metadata=dict(row.oauth_metadata or {}),
     )
 
 

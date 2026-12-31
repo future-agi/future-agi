@@ -137,6 +137,7 @@ from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from agentcc.services.gateway_admin import mcp_credentials as gateway_credentials
 from agentcc.services.mcp_connect_clients import ConnectorOAuthClientError
 from agentcc.services.mcp_credentials import SERVER_ID, origin_of
+from agentcc.services.mcp_shared_oauth import _is_intuit_issuer
 from agentcc.services.mcp_user_credential_lifecycle import lock_identity
 from agentcc.services.org_config_writer import lock_org
 
@@ -2350,7 +2351,7 @@ def _complete_consumed(row, params, cookies, name, part):
     if not isinstance(code, str) or not code:
         return done(False, "invalid_response")
     row._callback_metadata = (
-        oauth_callback_metadata(params) if "intuit.com" in row.issuer.lower() else {}
+        oauth_callback_metadata(params) if _is_intuit_issuer(row.issuer) else {}
     )
     org, user = row.organization, row.user
     if hosted:
@@ -2618,7 +2619,7 @@ def _store_end_user_tokens(row, tokens: _Tokens) -> AgentccMCPCredential:
         "scopes": list(tokens.scopes or row.scopes),
         "oauth_metadata": (
             dict(getattr(row, "_callback_metadata", {}) or {})
-            if "intuit.com" in row.issuer.lower()
+            if _is_intuit_issuer(row.issuer)
             else {}
         ),
         "origin": row.origin,
@@ -2840,6 +2841,7 @@ def _store_tokens(
         "oauth_resource": row.resource,
         "oauth_org_only": row.org_only,
         "scopes": list(tokens.scopes or row.scopes),
+        "oauth_metadata": dict(getattr(row, "_callback_metadata", {}) or {}),
         "origin": row.origin,
     }
     with transaction.atomic():

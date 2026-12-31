@@ -383,7 +383,7 @@ func (r *request) httpRequest(ctx context.Context, base string, cred *credential
 	}
 	if cred != nil {
 		for k, vs := range cred.header {
-			if http.CanonicalHeaderKey(k) == "X-Agentcc-QuickBooks-Realmid" {
+			if http.CanonicalHeaderKey(k) == http.CanonicalHeaderKey("X-Agentcc-QuickBooks-RealmId") {
 				continue
 			}
 			req.Header[k] = append([]string(nil), vs...)
