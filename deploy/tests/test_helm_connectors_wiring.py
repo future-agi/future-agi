@@ -129,7 +129,7 @@ def test_dcr_is_gated_by_app_registration():
     backend = _deployment(docs, "futureagi-backend")
     benv = _env(backend["spec"]["template"]["spec"]["containers"][0])
     assert benv["AGENTCC_MCP_APP_REGISTRATION_ENABLED"]["value"] == "false"
-    assert benv["AGENTCC_MCP_DCR_ONE_CLICK_ENABLED"]["value"] == "false"
+    assert "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED" not in benv
 
 
 def test_connector_extra_env_and_oauth_secret_use_private_init_copy():
@@ -181,6 +181,25 @@ def test_connector_extra_env_and_oauth_secret_use_private_init_copy():
     assert output["emptyDir"] == {"medium": "Memory", "sizeLimit": "1Mi"}
 
 
+def test_oauth_secret_wires_backend_and_default_worker_secure_copy():
+    docs = _render(
+        "--set",
+        "agentccConnectors.enabled=true",
+        "--set-string",
+        "agentccConnectors.oauthClients.existingSecret=connector-oauth",
+    )
+    for name, container_name in (("futureagi-backend", "backend"), ("futureagi-worker", "worker")):
+        pod = _deployment(docs, name)["spec"]["template"]["spec"]
+        container = next(c for c in pod["containers"] if c["name"] == container_name)
+        env = _env(container)
+        assert env["AGENTCC_CONNECTOR_CLIENTS_FILE"]["value"] == "/run/futureagi-connectors/oauth-clients.json"
+        init = next(c for c in pod["initContainers"] if c["name"] == "connector-oauth-clients")
+        assert "cp -L" in init["args"][0]
+        assert "chmod 0600" in init["args"][0]
+        assert {"name": "connector-oauth-clients", "mountPath": "/run/futureagi-connectors", "readOnly": True} in container["volumeMounts"]
+        assert next(v for v in pod["volumes"] if v["name"] == "connector-oauth-clients")["emptyDir"]["medium"] == "Memory"
+
+
 def test_oauth_secret_is_ignored_when_connectors_are_disabled():
     docs = _render("--set-string", "agentccConnectors.oauthClients.existingSecret=connector-oauth")
     backend = _deployment(docs, "futureagi-backend")
@@ -189,6 +208,10 @@ def test_oauth_secret_is_ignored_when_connectors_are_disabled():
     assert not any(c["name"] == "connector-oauth-clients" for c in pod["initContainers"])
     assert not any("connector-oauth" in str(v) for v in pod.get("volumes", []))
     assert "AGENTCC_CONNECTOR_CLIENTS_FILE" not in yaml.safe_dump_all(docs)
+    worker = _deployment(docs, "futureagi-worker")
+    worker_pod = worker["spec"]["template"]["spec"]
+    assert not any(c["name"] == "connector-oauth-clients" for c in worker_pod.get("initContainers", []))
+    assert not any("connector-oauth" in str(v) for v in worker_pod.get("volumes", []))
 
 
 @pytest.mark.parametrize(
@@ -196,11 +219,19 @@ def test_oauth_secret_is_ignored_when_connectors_are_disabled():
     [
         (
             ("--set", "agentccConnectors.enabled=true", "--set-string", "agentccConnectors.runtime.url=http://bad.example"),
-            "runtime.url must use https://",
+            "runtime.url must be an absolute https:// URL",
         ),
         (
             ("--set", "agentccConnectors.enabled=true", "--set", "agentccConnectors.allowInsecureRuntimeURL=false"),
             "allowInsecureRuntimeURL must be true",
+        ),
+        (
+            ("--set", "agentccConnectors.enabled=true", "--set-string", "agentccConnectors.runtime.url=HTTP://x.example"),
+            "runtime.url must be an absolute https:// URL",
+        ),
+        (
+            ("--set", "agentccConnectors.enabled=true", "--set-string", "agentccConnectors.runtime.url=ftp://x.example"),
+            "runtime.url must be an absolute https:// URL",
         ),
     ],
 )

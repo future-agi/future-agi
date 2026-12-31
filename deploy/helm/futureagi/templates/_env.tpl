@@ -224,10 +224,11 @@ while the API is only port-forwarded. */ -}}
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
 {{- $connectors := $v.agentccConnectors | default dict -}}
-{{- if and $connectors (eq (get (.component | default dict) "SERVICE_TYPE" | default "") "backend") (eq (include "futureagi.agentccConnectors.enabled" $root) "true") -}}
+{{- if and $connectors (or (eq (get (.component | default dict) "SERVICE_TYPE" | default "") "backend") (eq (get (.component | default dict) "SERVICE_TYPE" | default "") "temporal-worker")) (eq (include "futureagi.agentccConnectors.enabled" $root) "true") -}}
 {{- $explicitConnectorURL := dig "runtime" "url" "" $connectors | trim -}}
-{{- if and $explicitConnectorURL (regexMatch "^http://" $explicitConnectorURL) -}}
-{{- fail "agentccConnectors.runtime.url must use https://; use the chart-owned ClusterIP URL with allowInsecureRuntimeURL=true for internal HTTP" -}}
+{{- $explicitConnectorURLLower := lower $explicitConnectorURL -}}
+{{- if and $explicitConnectorURL (not (regexMatch "^https://[^/?#[:space:]]+([/?#].*)?$" $explicitConnectorURLLower)) -}}
+{{- fail "agentccConnectors.runtime.url must be an absolute https:// URL with a host; use the chart-owned ClusterIP URL with allowInsecureRuntimeURL=true for internal HTTP" -}}
 {{- end -}}
 {{- if and (not $explicitConnectorURL) (not (dig "allowInsecureRuntimeURL" false $connectors)) -}}
 {{- fail "agentccConnectors.allowInsecureRuntimeURL must be true for the default internal HTTP runtime, or set agentccConnectors.runtime.url to an https:// endpoint" -}}
@@ -246,7 +247,9 @@ while the API is only port-forwarded. */ -}}
 {{- $appRegistration := dig "appRegistrationEnabled" false $features -}}
 {{- $dcrOneClick := and $appRegistration (dig "dcrOneClickEnabled" false $features) -}}
 {{- $_ := set $plain "AGENTCC_MCP_APP_REGISTRATION_ENABLED" (toString $appRegistration) -}}
-{{- $_ := set $plain "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED" (toString $dcrOneClick) -}}
+{{- if $dcrOneClick -}}
+{{- $_ := set $plain "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED" "true" -}}
+{{- end -}}
 {{- $_ := set $plain "AGENTCC_MANAGED_VENDOR_ENABLED" (toString (dig "managedVendorEnabled" false $features)) -}}
 {{- $_ := set $plain "AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS" (toString (dig "managedVendorBridgeStandardKeys" false $features)) -}}
 {{- $oauthSecret := dig "oauthClients" "existingSecret" "" $connectors -}}
@@ -651,8 +654,9 @@ explicitly enabled only by the connector profile; extraEnv still wins below. */ 
 {{- $connectors := $v.agentccConnectors | default dict -}}
 {{- if and $connectors (eq (include "futureagi.agentccConnectors.enabled" $root) "true") -}}
 {{- $explicitConnectorURL := dig "runtime" "url" "" $connectors | trim -}}
-{{- if and $explicitConnectorURL (regexMatch "^http://" $explicitConnectorURL) -}}
-{{- fail "agentccConnectors.runtime.url must use https://; use the chart-owned ClusterIP URL with allowInsecureRuntimeURL=true for internal HTTP" -}}
+{{- $explicitConnectorURLLower := lower $explicitConnectorURL -}}
+{{- if and $explicitConnectorURL (not (regexMatch "^https://[^/?#[:space:]]+([/?#].*)?$" $explicitConnectorURLLower)) -}}
+{{- fail "agentccConnectors.runtime.url must be an absolute https:// URL with a host; use the chart-owned ClusterIP URL with allowInsecureRuntimeURL=true for internal HTTP" -}}
 {{- end -}}
 {{- if and (not $explicitConnectorURL) (not (dig "allowInsecureRuntimeURL" false $connectors)) -}}
 {{- fail "agentccConnectors.allowInsecureRuntimeURL must be true for the default internal HTTP runtime, or set agentccConnectors.runtime.url to an https:// endpoint" -}}

@@ -2756,7 +2756,7 @@
           "properties": {
             "url": {
               "type": "string",
-              "description": "An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service."
+              "description": "Optional complete HTTPS runtime base URL. Empty uses the chart's private HTTP ClusterIP Service. An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service."
             }
           }
         },
@@ -2788,7 +2788,7 @@
             },
             "managedVendorEnabled": {
               "type": "boolean",
-              "description": "[AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials. Either this or managedVendorBridgeStandardKeys enables managed vendor resolution."
+              "description": "[AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials and standard-key fallback for managed connectors. Either this or managedVendorBridgeStandardKeys enables managed vendor resolution."
             },
             "managedVendorBridgeStandardKeys": {
               "type": "boolean",

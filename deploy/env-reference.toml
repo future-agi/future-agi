@@ -456,7 +456,7 @@ instead, and answers the same whether or not the address has an account.
     keys = ["EVAL_BLOCK_EMAILS_ENABLED"]
     default = "`false`"
     setups = ["S", "D", "H"]
-    text = "`true` emails organization owners, workspace admins and the creators of the affected projects when a plan rate limit or used-up credits block continuous evals, at most once every 7 days per workspace and cause. Needs email delivery. When it is first turned on, the check looks back 15 minutes, so older blocks are not reported. Helm: `agentccConnectors.mcpFeatures.appRegistrationEnabled` or `config.extraEnv`."
+    text = "`true` emails organization owners, workspace admins and the creators of the affected projects when a plan rate limit or used-up credits block continuous evals, at most once every 7 days per workspace and cause. Needs email delivery. When it is first turned on, the check looks back 15 minutes, so older blocks are not reported. Helm: `config.extraEnv`."
 
 [[part]]
 heading = "3. Optional integrations"
@@ -2886,7 +2886,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AGENTCC_CONNECTORS_RUNTIME_URL", "AGENTCC_REST_CONNECTORS_RUNTIME_URL", "AGENTCC_CONNECTORS_RUNTIME_ADDR"]
     default = "unset"
     setups = ["S", "D", "H"]
-    text = "Address of the connectors runtime, a second program in the gateway image (/app/agentcc-connectors --addr :8090) that serves connector apps built on a vendor REST API. Helm starts and wires the in-cluster runtime when agentccConnectors.enabled: true: the app reads http://<service>.<namespace>.svc:8090, the gateway reads the same address without the scheme, and the chart NetworkPolicy admits only gateway pods. The chart keeps HTTPS strict for explicit external URLs; its private HTTP ClusterIP URL is accepted only with agentccConnectors.allowInsecureRuntimeURL: true. Without the URL or address, the connector catalog shows runtime-backed apps as unavailable."
+    text = "Address of the connectors runtime, a second program in the gateway image (/app/agentcc-connectors --addr :8090) that serves connector apps built on a vendor REST API. Helm starts and wires the in-cluster runtime when agentccConnectors.enabled: true: the app reads `http://<service>.<namespace>.svc:8090`, the gateway reads the same address without the scheme, and the chart NetworkPolicy admits only gateway pods. The chart keeps HTTPS strict for explicit external URLs; its private HTTP ClusterIP URL is accepted only with agentccConnectors.allowInsecureRuntimeURL: true. Without the URL or address, the connector catalog shows runtime-backed apps as unavailable."
 
     [[part.section.row]]
     keys = ["AGENTCC_REST_RUNTIME_CONFIGURED"]
@@ -2904,7 +2904,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     keys = ["AGENTCC_MCP_APP_REGISTRATION_ENABLED"]
     default = "empty (off)"
     setups = ["S", "D", "H"]
-    text = "`true` lets an Owner or Admin set up a connector app whose vendor registers Future AGI as an OAuth client by itself, or reads its client document, instead of one with the organization's own OAuth app. It needs `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED`. Off, the set-up offers the own OAuth app only and says that an operator can turn this on; an app that was set up this way starts no new sign-in, and its connected accounts go on working. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `config.extraEnv`."
+    text = "`true` lets an Owner or Admin set up a connector app whose vendor registers Future AGI as an OAuth client by itself, or reads its client document, instead of one with the organization's own OAuth app. It needs `AGENTCC_MCP_UPSTREAM_OAUTH_ENABLED`. Off, the set-up offers the own OAuth app only and says that an operator can turn this on; an app that was set up this way starts no new sign-in, and its connected accounts go on working. The backend reads it; with Compose, set it in the `.env` file next to the Compose file and run `docker compose up -d` (Production: in the file you pass with `--env-file`, then your usual production command). Helm: `agentccConnectors.mcpFeatures.appRegistrationEnabled` or `config.extraEnv`."
 
     [[part.section.row]]
     keys = ["AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED"]
