@@ -60,7 +60,7 @@ func triggerReply(w http.ResponseWriter, status int, body any, err error) {
 			"connector_not_connected": 409, "binding_changed": 409, "trigger_conflict": 409, "event_conflict": 409, "trigger_disabled": 409, "delivery_not_kept": 409,
 			"invalid_body": 400, "event_unknown": 400, "filter_invalid": 400, "event_invalid": 400, "cursor_invalid": 400, "invalid_json": 400,
 			"webhook_secret_vendor_issued": 409, "webhook_secret_invalid": 400,
-			"body_too_large": 413, "content_encoding_unsupported": 415, "signature_invalid": 401, "trigger_limit_reached": 429, "trigger_rate_limited": 429,
+			"body_too_large": 413, "content_encoding_unsupported": 415, "content_type_unsupported": 415, "signature_invalid": 401, "trigger_limit_reached": 429, "trigger_rate_limited": 429,
 		}
 		if errors.As(err, &e) && known[e.Code] == e.Status && e.Status != 0 {
 			status, code = e.Status, e.Code
@@ -232,6 +232,7 @@ func (s *Server) connectorTriggerIngress(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if event.Challenge != "" {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		triggerReply(w, 200, map[string]string{"challenge": event.Challenge}, nil)
 		return
 	}
