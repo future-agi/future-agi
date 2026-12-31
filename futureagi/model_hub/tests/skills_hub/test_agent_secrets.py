@@ -192,8 +192,9 @@ def test_a_release_request_refuses_it_from_a_model(auth_client, by_person):
         "label": "production",
     }
 
-    def preview(decision):
-        body = {**params, "external_pipeline": {**pipeline, "decision": decision}}
+    def preview(decision, **more):
+        external = {**pipeline, "decision": decision}
+        body = {**params, "external_pipeline": external, **more}
         return auth_client.post(
             "/mcp/internal/tool-call/",
             {"tool_name": "preview_skill_release_request", "params": body},
@@ -205,6 +206,12 @@ def test_a_release_request_refuses_it_from_a_model(auth_client, by_person):
     assert "looks like a password or key" in json.dumps(answer.json())
     assert MADE_UP not in json.dumps(answer.json())
     assert preview("All cases passed.").status_code == 200
+
+    # The name of the label is stored and shown to the reviewers too.
+    answer = preview("All cases passed.", label=KEY)
+    assert answer.status_code == 422, answer.data
+    assert "looks like a password or key" in json.dumps(answer.json())
+    assert KEY not in json.dumps(answer.json())
 
 
 @pytest.mark.e2e

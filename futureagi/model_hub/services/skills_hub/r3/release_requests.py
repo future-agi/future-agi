@@ -254,6 +254,7 @@ def _build_packet(
     require_distribution_eligibility(candidate)
     label = transition["label"]
     _validate_name(label)
+    refuse_agent_secrets(agent=principal.agent, texts=[label])
     current = (
         skill.labels.filter(name=label)
         .values_list("version__number", flat=True)
