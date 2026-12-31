@@ -1000,8 +1000,10 @@ def test_gateway_launch_enforces_isolation_zero_secrets_callback_egress_and_ttl(
     step_env = dict(request.steps[0].env)
     assert step_env[HANDLER_ISOLATION_ENV_NAME] == HANDLER_ISOLATION_NAMESPACE
     assert step_env[PROCESS_ISOLATION_ENV_NAME] == PROCESS_ISOLATION_REQUIRED
+    assert step_env["ALK_E2B_TEMPLATE_BUILD_ID"] == SANDBOX_TEMPLATE_BUILD_ID
     assert request.env[HANDLER_ISOLATION_ENV_NAME] == HANDLER_ISOLATION_NAMESPACE
     assert request.env[PROCESS_ISOLATION_ENV_NAME] == PROCESS_ISOLATION_REQUIRED
+    assert request.env["ALK_E2B_TEMPLATE_BUILD_ID"] == SANDBOX_TEMPLATE_BUILD_ID
 
     # Zero model keys, gateway keys, or customer secrets in uploads, env, commands, or spec.
     assert json.loads(client.sandbox.fs.uploads["/run/futureagi/secrets.json"]) == {}
@@ -1056,6 +1058,35 @@ def test_default_certify_ttl_is_1800_seconds(
     gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
 
     assert client.params.ttl_seconds == 1800
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_BUILD_ID="build-from-settings-123",
+)
+def test_gateway_launch_forwards_alk_e2b_template_build_id_setting_for_env_hub_job(
+    org_and_workspace,
+    release_archives,
+    monkeypatch,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+    )
+    job = start_certification_job(version, dispatch=False)
+    gateway, client = _gateway_with_sandbox(monkeypatch, provider_name="e2b")
+    client.runtime_digest = ""
+    gateway.launch(job, endpoint_base_url=PLATFORM_CALLBACK_URL)
+
+    request = client.sandbox.process.session_request
+    step_env = dict(request.steps[0].env)
+    assert request.env["ALK_E2B_TEMPLATE_BUILD_ID"] == "build-from-settings-123"
+    assert step_env["ALK_E2B_TEMPLATE_BUILD_ID"] == "build-from-settings-123"
 
 
 @override_settings(

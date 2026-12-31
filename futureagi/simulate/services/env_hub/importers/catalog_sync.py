@@ -550,12 +550,16 @@ def promote_sealed_version(
     locked_pin.certifying_version = None
     locked_pin.state = UpstreamPinState.SEALED
     locked_pin.last_used_at = now
+    locked_pin.last_error_code = ""
+    locked_pin.last_error_message = ""
     locked_pin.save(
         update_fields=[
             "sealed_version",
             "certifying_version",
             "state",
             "last_used_at",
+            "last_error_code",
+            "last_error_message",
             "updated_at",
         ]
     )

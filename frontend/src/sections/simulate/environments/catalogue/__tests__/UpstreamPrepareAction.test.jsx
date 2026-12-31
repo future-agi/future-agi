@@ -9,10 +9,12 @@ import {
 } from "src/utils/test-utils";
 import { HARNESS_CATALOGUE_KEY } from "src/api/harness/releases";
 
+const axiosGet = vi.hoisted(() => vi.fn());
 const axiosPost = vi.hoisted(() => vi.fn());
 
 vi.mock("src/utils/axios", () => ({
   default: {
+    get: (...args) => axiosGet(...args),
     post: (...args) => axiosPost(...args),
   },
 }));
@@ -58,10 +60,12 @@ const TIER3_ENTRY = {
   license_spdx: "CC-BY-NC-4.0",
 };
 
-const renderWithClient = (ui) => {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
+const renderWithClient = (ui, existingClient = null) => {
+  const client =
+    existingClient ||
+    new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
   const invalidateSpy = vi.spyOn(client, "invalidateQueries");
   const rendered = baseRender(
     <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
@@ -69,7 +73,17 @@ const renderWithClient = (ui) => {
   return { ...rendered, client, invalidateSpy };
 };
 
+const flushQuery = async () => {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(1);
+    await Promise.resolve();
+  });
+};
+
 beforeEach(() => {
+  axiosGet.mockReset();
   axiosPost.mockReset();
 });
 
@@ -92,13 +106,91 @@ describe("UpstreamPrepareAction", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("polls /prepare/ through 202 materializing -> certifying -> 200 sealed and invalidates catalogue", async () => {
+  it("remounting with upstream_state=materializing immediately hydrates progress and polls GET (never POST)", async () => {
     vi.useFakeTimers();
     const onPrepared = vi.fn();
-    axiosPost
+    axiosGet
       .mockResolvedValueOnce({
         data: { status: "materializing", poll_after_seconds: 4 },
       })
+      .mockResolvedValueOnce({
+        data: { status: "certifying", poll_after_seconds: 4 },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          status: "sealed",
+          ref: "@upstream/nemo-pull-through",
+          version: "1.0.0",
+        },
+      });
+
+    const { invalidateSpy } = renderWithClient(
+      <UpstreamPrepareAction
+        entry={{
+          ...TIER2_ENTRY,
+          upstream_state: "materializing",
+          acquisition: {
+            kind: "upstream_prepare",
+            id: "pin-1",
+            state: "materializing",
+            stale: false,
+            poll_after_seconds: 4,
+          },
+        }}
+        onPrepared={onPrepared}
+      />,
+    );
+
+    expect(screen.getByTestId("upstream-prepare-progress")).toHaveTextContent(
+      /Importing & building package/i,
+    );
+    expect(screen.getByTestId("upstream-prepare-button")).toHaveTextContent(
+      "Importing…",
+    );
+    expect(screen.getByTestId("upstream-prepare-button")).toBeDisabled();
+    expect(axiosPost).not.toHaveBeenCalled();
+
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(axiosGet).toHaveBeenCalledWith(
+      "/simulate/api/hub/environments/upstream/nemo-pull-through/prepare/",
+      { params: { version: "1.0.0" } },
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(2);
+    expect(axiosPost).not.toHaveBeenCalled();
+    expect(screen.getByTestId("upstream-prepare-progress")).toHaveTextContent(
+      /Running certification checks/i,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(3);
+    expect(axiosPost).not.toHaveBeenCalled();
+    expect(screen.getByTestId("upstream-prepare-sealed")).toHaveTextContent(
+      /sealed and ready/i,
+    );
+    expect(onPrepared).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "sealed" }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: HARNESS_CATALOGUE_KEY,
+    });
+  });
+
+  it("calls POST once on click, polls GET through materializing -> certifying -> sealed, and invalidates catalogue + prepare status", async () => {
+    vi.useFakeTimers();
+    const onPrepared = vi.fn();
+    axiosPost.mockResolvedValueOnce({
+      data: { status: "materializing", poll_after_seconds: 4 },
+    });
+    axiosGet
       .mockResolvedValueOnce({
         data: { status: "certifying", poll_after_seconds: 4 },
       })
@@ -122,70 +214,205 @@ describe("UpstreamPrepareAction", () => {
       "Tier 2 · Pull-through",
     );
     expect(screen.getByText("NeMo Gym")).toBeInTheDocument();
+    expect(screen.getByTestId("upstream-prepare-button")).toHaveTextContent(
+      "Import to Platform",
+    );
 
     fireEvent.click(screen.getByTestId("upstream-prepare-button"));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
+    await flushQuery();
+    await flushQuery();
 
     expect(axiosPost).toHaveBeenCalledTimes(1);
     expect(axiosPost).toHaveBeenCalledWith(
       "/simulate/api/hub/environments/upstream/nemo-pull-through/prepare/",
       { version: "1.0.0" },
     );
-    expect(screen.getByTestId("upstream-prepare-progress")).toHaveTextContent(
-      /Materializing upstream environment/i,
-    );
-    expect(invalidateSpy).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(4000);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: HARNESS_CATALOGUE_KEY,
     });
-    expect(axiosPost).toHaveBeenCalledTimes(2);
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["env-hub-prepare", "upstream", "nemo-pull-through"],
+    });
+    expect(axiosGet).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("upstream-prepare-progress")).toHaveTextContent(
-      /Certifying environment package/i,
+      /Running certification checks/i,
     );
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(4000);
     });
-    expect(axiosPost).toHaveBeenCalledTimes(3);
-
+    await flushQuery();
+    // POST must NEVER be called again during polling.
+    expect(axiosPost).toHaveBeenCalledTimes(1);
+    expect(axiosGet).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("upstream-prepare-sealed")).toHaveTextContent(
       /sealed and ready/i,
     );
     expect(onPrepared).toHaveBeenCalledWith(
       expect.objectContaining({ status: "sealed" }),
     );
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: HARNESS_CATALOGUE_KEY,
-    });
   });
 
-  it("cleans up polling timers cleanly on unmount so no further requests fire", async () => {
+  it("cleans up polling cleanly on unmount so no further requests fire", async () => {
     vi.useFakeTimers();
-    axiosPost.mockResolvedValue({
+    axiosGet.mockResolvedValue({
       data: { status: "materializing", poll_after_seconds: 4 },
     });
 
     const { unmount } = renderWithClient(
-      <UpstreamPrepareAction entry={TIER2_ENTRY} pollIntervalMs={4000} />,
+      <UpstreamPrepareAction
+        entry={{ ...TIER2_ENTRY, upstream_state: "materializing" }}
+        pollIntervalMs={4000}
+      />,
     );
 
-    fireEvent.click(screen.getByTestId("upstream-prepare-button"));
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
     });
-    expect(axiosPost).toHaveBeenCalledTimes(1);
+    expect(axiosGet).toHaveBeenCalledTimes(1);
 
     unmount();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(12000);
     });
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(axiosPost).not.toHaveBeenCalled();
+  });
+
+  it("respects server poll_after_seconds clamped safely to [2, 30] seconds on GET polling", async () => {
+    vi.useFakeTimers();
+    axiosGet
+      .mockResolvedValueOnce({
+        data: { status: "materializing", poll_after_seconds: 10 },
+      })
+      .mockResolvedValueOnce({
+        data: { status: "certifying", poll_after_seconds: 0.5 },
+      })
+      .mockResolvedValueOnce({
+        data: { status: "certifying", poll_after_seconds: 120 },
+      })
+      .mockResolvedValueOnce({
+        data: { status: "sealed", ref: "@upstream/nemo-pull-through" },
+      });
+
+    renderWithClient(
+      <UpstreamPrepareAction
+        entry={{ ...TIER2_ENTRY, upstream_state: "materializing" }}
+      />,
+    );
+
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+
+    // 10s requested -> should not fire at 9s, should fire at 10s
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(9000);
+    });
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(2);
+
+    // 0.5s requested -> clamped up to 2s minimum
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1500);
+    });
+    expect(axiosGet).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(3);
+
+    // 120s requested -> clamped down to 30s maximum
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(29000);
+    });
+    expect(axiosGet).toHaveBeenCalledTimes(3);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(4);
+    expect(axiosPost).not.toHaveBeenCalled();
+    expect(screen.getByTestId("upstream-prepare-sealed")).toBeInTheDocument();
+  });
+
+  it("renders failed state with error_message and explicit Retry button that calls POST once", async () => {
+    axiosPost.mockResolvedValueOnce({
+      data: { status: "sealed", ref: "@upstream/nemo-pull-through" },
+    });
+
+    renderWithClient(
+      <UpstreamPrepareAction
+        entry={{
+          ...TIER2_ENTRY,
+          upstream_state: "failed",
+          acquisition: {
+            kind: "upstream_prepare",
+            id: "pin-1",
+            state: "failed",
+            error_code: "BUILD_ERROR",
+            error_message: "Dependency installation failed in sandbox.",
+            stale: false,
+          },
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("upstream-prepare-error")).toHaveTextContent(
+      "Dependency installation failed in sandbox.",
+    );
+    expect(screen.queryByTestId("upstream-prepare-progress")).toBeNull();
+    const retryBtn = screen.getByTestId("upstream-prepare-button");
+    expect(retryBtn).toHaveTextContent("Retry import");
+    expect(retryBtn).toBeEnabled();
+    expect(axiosGet).not.toHaveBeenCalled();
+    expect(axiosPost).not.toHaveBeenCalled();
+
+    fireEvent.click(retryBtn);
+    await waitFor(() =>
+      expect(screen.getByTestId("upstream-prepare-sealed")).toBeInTheDocument(),
+    );
     expect(axiosPost).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops polling and offers Retry when GET status reports failed or stale", async () => {
+    vi.useFakeTimers();
+    axiosGet.mockResolvedValueOnce({
+      data: {
+        status: "materializing",
+        stale: true,
+        poll_after_seconds: 4,
+      },
+    });
+
+    renderWithClient(
+      <UpstreamPrepareAction
+        entry={{ ...TIER2_ENTRY, upstream_state: "materializing" }}
+      />,
+    );
+
+    await flushQuery();
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("upstream-prepare-stale")).toHaveTextContent(
+      /Taking longer than usual — click Retry import to check or restart/i,
+    );
+    expect(screen.getByTestId("upstream-prepare-button")).toHaveTextContent(
+      "Retry import",
+    );
+    expect(screen.getByTestId("upstream-prepare-button")).toBeEnabled();
+
+    // Must not keep polling once stale.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(16000);
+    });
+    expect(axiosGet).toHaveBeenCalledTimes(1);
+    expect(axiosPost).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -256,6 +483,7 @@ describe("UpstreamPrepareAction", () => {
         );
       }
       expect(screen.queryByTestId("upstream-prepare-progress")).toBeNull();
+      expect(axiosGet).not.toHaveBeenCalled();
     },
   );
 
@@ -298,140 +526,5 @@ describe("UpstreamPrepareAction", () => {
       <UpstreamPrepareAction entry={TIER2_ENTRY} canEdit={false} />,
     );
     expect(screen.getByTestId("upstream-prepare-button")).toBeDisabled();
-  });
-
-  it("respects server poll_after_seconds clamped safely to [2, 30] seconds", async () => {
-    vi.useFakeTimers();
-    axiosPost
-      .mockResolvedValueOnce({
-        data: { status: "materializing", poll_after_seconds: 10 },
-      })
-      .mockResolvedValueOnce({
-        data: { status: "certifying", poll_after_seconds: 0.5 },
-      })
-      .mockResolvedValueOnce({
-        data: { status: "certifying", poll_after_seconds: 120 },
-      })
-      .mockResolvedValueOnce({
-        data: { status: "sealed", ref: "@upstream/nemo-pull-through" },
-      });
-
-    renderWithClient(<UpstreamPrepareAction entry={TIER2_ENTRY} />);
-
-    fireEvent.click(screen.getByTestId("upstream-prepare-button"));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(1);
-
-    // 10s requested -> should not fire at 9s, should fire at 10s
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(9000);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(2);
-
-    // 0.5s requested -> clamped up to 2s minimum
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1500);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(3);
-
-    // 120s requested -> clamped down to 30s maximum
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(29000);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(3);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(4);
-    expect(screen.getByTestId("upstream-prepare-sealed")).toBeInTheDocument();
-  });
-
-  it("treats unexpected non-sealed status as a terminal error and stops polling", async () => {
-    vi.useFakeTimers();
-    axiosPost.mockResolvedValueOnce({
-      data: { status: "failed" },
-    });
-
-    renderWithClient(<UpstreamPrepareAction entry={TIER2_ENTRY} />);
-
-    fireEvent.click(screen.getByTestId("upstream-prepare-button"));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-
-    expect(axiosPost).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("upstream-prepare-error")).toHaveTextContent(
-      /Unexpected preparation status "failed"/i,
-    );
-    expect(screen.queryByTestId("upstream-prepare-progress")).toBeNull();
-    expect(screen.getByTestId("upstream-prepare-button")).toBeEnabled();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30000);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops polling cleanly after MAX_POLL_ATTEMPTS (90) and shows a retryable timeout message", async () => {
-    vi.useFakeTimers();
-    axiosPost.mockResolvedValue({
-      data: { status: "materializing", poll_after_seconds: 2 },
-    });
-
-    renderWithClient(<UpstreamPrepareAction entry={TIER2_ENTRY} />);
-
-    fireEvent.click(screen.getByTestId("upstream-prepare-button"));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(1);
-
-    for (let i = 1; i < 90; i += 1) {
-      // eslint-disable-next-line no-await-in-loop
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(2000);
-      });
-    }
-
-    expect(axiosPost).toHaveBeenCalledTimes(90);
-    expect(screen.getByTestId("upstream-prepare-error")).toHaveTextContent(
-      /Still preparing — click Retry to check status/i,
-    );
-    expect(screen.queryByTestId("upstream-prepare-progress")).toBeNull();
-    expect(screen.getByTestId("upstream-prepare-button")).toHaveTextContent(
-      "Retry",
-    );
-    expect(screen.getByTestId("upstream-prepare-button")).toBeEnabled();
-
-    // Advancing further must NOT schedule additional polls
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30000);
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(90);
-
-    // Clicking Retry starts a fresh poll and completes when sealed
-    axiosPost.mockResolvedValueOnce({
-      data: { status: "sealed", ref: "@upstream/nemo-pull-through" },
-    });
-    fireEvent.click(screen.getByTestId("upstream-prepare-button"));
-    await act(async () => {
-      await Promise.resolve();
-      await Promise.resolve();
-    });
-    expect(axiosPost).toHaveBeenCalledTimes(91);
-    expect(screen.getByTestId("upstream-prepare-sealed")).toBeInTheDocument();
   });
 });

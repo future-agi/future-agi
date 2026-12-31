@@ -139,10 +139,10 @@ def test_request_materialization_forbids_terminal_or_tombstoned_pins(
 
 
 @pytest.mark.django_db
-def test_request_materialization_resets_state_to_pointer_on_dispatch_error() -> None:
+def test_request_materialization_transitions_to_failed_on_dispatch_error_and_allows_retry() -> None:
     class _FailingMaterializer:
         def request(self, pin: EnvHubUpstreamPin) -> str:
-            raise RuntimeError("temporal unreachable")
+            raise RuntimeError("temporal unreachable token=hf_secret1234567890")
 
     pin = _make_pin(
         tier=UpstreamStorageTier.LONG_TAIL,
@@ -153,7 +153,47 @@ def test_request_materialization_resets_state_to_pointer_on_dispatch_error() -> 
         request_materialization(pin, materializer=_FailingMaterializer())
 
     pin.refresh_from_db()
-    assert pin.state == UpstreamPinState.POINTER
+    assert pin.state == UpstreamPinState.FAILED
+    assert pin.last_error_code == "DISPATCH_FAILED"
+    assert "temporal unreachable" in pin.last_error_message
+    assert "hf_secret1234567890" not in pin.last_error_message
+    assert pin.prepare_started_at is not None
+
+    # Explicit retry from FAILED dispatches again and clears previous errors.
+    mat = SpyMaterializer()
+    retried, wf_id = request_materialization(pin, materializer=mat)
+    assert retried.state == UpstreamPinState.MATERIALIZING
+    assert retried.materialize_attempts == 2
+    assert retried.last_error_code == ""
+    assert retried.last_error_message == ""
+    assert wf_id == deterministic_workflow_id(pin)
+    assert len(mat.calls) == 1
+
+
+@pytest.mark.django_db
+def test_request_materialization_redispatches_stale_materializing_pin() -> None:
+    from datetime import timedelta
+
+    mat = SpyMaterializer()
+    pin = _make_pin(
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.MATERIALIZING,
+        repo="FineEnvs/stale-retry",
+    )
+    stale_started = timezone.now() - timedelta(minutes=60)
+    EnvHubUpstreamPin.objects.filter(pk=pin.pk).update(
+        prepare_started_at=stale_started,
+        materialize_attempts=1,
+    )
+    pin.refresh_from_db()
+
+    updated, wf_id = request_materialization(pin, materializer=mat)
+    assert updated.state == UpstreamPinState.MATERIALIZING
+    assert updated.materialize_attempts == 2
+    assert updated.prepare_started_at is not None
+    assert updated.prepare_started_at > stale_started
+    assert wf_id == deterministic_workflow_id(pin)
+    assert len(mat.calls) == 1
 
 
 @pytest.mark.django_db

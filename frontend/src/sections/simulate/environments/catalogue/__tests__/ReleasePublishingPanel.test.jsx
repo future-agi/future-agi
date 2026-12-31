@@ -69,15 +69,20 @@ describe("ReleasePublishingPanel", () => {
     enqueueSnackbar.mockReset();
   });
 
-  it("publishes a private version for an owner or admin", async () => {
+  it("shares a private version for an owner or admin creator with plain copy", async () => {
     serve({
       versions: [version(1, true), version(2, true), version(3, false)],
     });
     axiosPost.mockResolvedValue({ data: { version: 3, visibility: "org" } });
     render(<ReleasePublishingPanel release={RELEASE} canPublish />);
 
+    expect(
+      await screen.findByText(
+        "Everyone in your organization can use this exact version. It can't be changed after sharing.",
+      ),
+    ).toBeInTheDocument();
     fireEvent.click(
-      await screen.findByRole("button", { name: "Publish to organization" }),
+      screen.getByRole("button", { name: "Share with organization" }),
     );
     await waitFor(() =>
       expect(axiosPost).toHaveBeenCalledWith(
@@ -87,14 +92,51 @@ describe("ReleasePublishingPanel", () => {
     );
   });
 
-  it("hides publishing from members and system releases", async () => {
+  it("hides sharing from members, non-creators, already-shared versions, and system releases", async () => {
     serve({ versions: [version(1, true)] });
     const { unmount } = render(<ReleasePublishingPanel release={RELEASE} />);
     await screen.findByRole("button", { name: "Install version" });
     expect(
-      screen.queryByRole("button", { name: "Publish to organization" }),
+      screen.queryByRole("button", { name: "Share with organization" }),
     ).not.toBeInTheDocument();
     unmount();
+
+    const nonCreator = render(
+      <ReleasePublishingPanel
+        release={{ ...RELEASE, created_by_me: false }}
+        canPublish
+      />,
+    );
+    await screen.findByRole("button", { name: "Install version" });
+    expect(
+      screen.queryByRole("button", { name: "Share with organization" }),
+    ).not.toBeInTheDocument();
+    nonCreator.unmount();
+
+    const nonCreatorEntry = render(
+      <ReleasePublishingPanel
+        release={RELEASE}
+        entry={{ is_creator: false }}
+        canPublish
+      />,
+    );
+    await screen.findByRole("button", { name: "Install version" });
+    expect(
+      screen.queryByRole("button", { name: "Share with organization" }),
+    ).not.toBeInTheDocument();
+    nonCreatorEntry.unmount();
+
+    const alreadyShared = render(
+      <ReleasePublishingPanel
+        release={{ ...RELEASE, visibility: "org" }}
+        canPublish
+      />,
+    );
+    await screen.findByRole("button", { name: "Install version" });
+    expect(
+      screen.queryByRole("button", { name: "Share with organization" }),
+    ).not.toBeInTheDocument();
+    alreadyShared.unmount();
 
     render(
       <ReleasePublishingPanel
@@ -105,6 +147,24 @@ describe("ReleasePublishingPanel", () => {
     expect(
       screen.queryByTestId("release-publishing-panel"),
     ).not.toBeInTheDocument();
+  });
+
+  it("collapses behind a Sharing & versions toggle when collapsible is true", async () => {
+    serve({ versions: [version(1, true), version(3, false)] });
+    render(<ReleasePublishingPanel release={RELEASE} canPublish collapsible />);
+
+    const toggle = await screen.findByTestId("sharing-and-versions-toggle");
+    expect(toggle).toHaveTextContent("Sharing & versions");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(
+      screen.queryByRole("button", { name: "Share with organization" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(
+      await screen.findByRole("button", { name: "Share with organization" }),
+    ).toBeInTheDocument();
   });
 
   it("installs the picked version alongside one already installed", async () => {

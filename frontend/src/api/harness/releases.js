@@ -349,7 +349,10 @@ export const listHarnessCatalogue = async (params = {}) =>
     })
   ).data;
 
-export function useHarnessCatalogue(params = {}, { enabled = true } = {}) {
+export function useHarnessCatalogue(
+  params = {},
+  { enabled = true, refetchInterval = false } = {},
+) {
   const cleaned = cleanCatalogueParams(params);
   return useQuery({
     queryKey: [...HARNESS_CATALOGUE_KEY, cleaned],
@@ -357,6 +360,8 @@ export function useHarnessCatalogue(params = {}, { enabled = true } = {}) {
     enabled,
     staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
     refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval,
     placeholderData: (previous) => previous,
     meta: { errorHandled: true },
   });

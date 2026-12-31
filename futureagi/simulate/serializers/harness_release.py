@@ -22,10 +22,12 @@ from simulate.serializers.harness_source_review import (
     HarnessDesignSourceSelectionSerializer,
 )
 from simulate.services.harness_catalogue import (
+    ACQUISITION_KINDS,
     AGENT_TYPE_LABELS,
     CATEGORY_LABELS,
     ECOSYSTEM_LABELS,
     MAX_CATALOGUE_PAGE_SIZE,
+    PRIMARY_ACTIONS,
     RELEASE_STATUS_LABELS,
     RL_ACCESS_LABELS,
     SORT_OPTIONS,
@@ -161,6 +163,12 @@ class HarnessReleaseSerializer(serializers.Serializer):
         allow_null=True,
         required=False,
     )
+    created_by = serializers.CharField(
+        allow_null=True,
+        allow_blank=True,
+        required=False,
+    )
+    created_by_me = serializers.BooleanField(required=False)
 
 
 class HarnessReleaseListResponseSerializer(serializers.Serializer):
@@ -551,6 +559,24 @@ class HarnessCatalogueQuerySerializer(serializers.Serializer):
     page_size = serializers.IntegerField(
         min_value=1, max_value=MAX_CATALOGUE_PAGE_SIZE, required=False
     )
+    acquiring = serializers.BooleanField(required=False, default=False)
+
+
+class HarnessCatalogueAcquisitionSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=ACQUISITION_KINDS)
+    id = serializers.CharField()
+    state = serializers.CharField()
+    started_at = serializers.DateTimeField(required=False, allow_null=True)
+    error_code = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    error_message = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    stale = serializers.BooleanField(required=False, default=False)
+    poll_after_seconds = serializers.IntegerField(
+        required=False, allow_null=True, min_value=1
+    )
 
 
 class HarnessCatalogueFacetOptionSerializer(serializers.Serializer):
@@ -639,6 +665,16 @@ class HarnessCatalogueEntrySerializer(serializers.Serializer):
         required=False, allow_blank=True, allow_null=True
     )
     upstream_url = serializers.URLField(required=False, allow_null=True)
+    primary_action = serializers.ChoiceField(
+        choices=PRIMARY_ACTIONS, required=False
+    )
+    acquisition = HarnessCatalogueAcquisitionSerializer(
+        required=False, allow_null=True
+    )
+    benchmark_id = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True
+    )
+    created_by_me = serializers.BooleanField(required=False)
 
 
 class HarnessCatalogueListResponseSerializer(serializers.Serializer):
@@ -649,6 +685,9 @@ class HarnessCatalogueListResponseSerializer(serializers.Serializer):
     page_size = serializers.IntegerField(required=False, min_value=1)
     total_pages = serializers.IntegerField(required=False, min_value=1)
     facets = HarnessCatalogueFacetsSerializer()
+    features = serializers.DictField(
+        child=serializers.BooleanField(), required=False
+    )
 
 
 class HarnessCatalogueAddLinkRequestSerializer(serializers.Serializer):

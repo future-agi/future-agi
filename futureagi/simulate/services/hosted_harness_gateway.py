@@ -9778,11 +9778,20 @@ class HostedHarnessGateway:
             # that keeps an authoring ledger uses it, and hosted_entrypoint (the run phase)
             # drops it at start: its customer and judge stay on the simulator key.
             if env_hub_job is not None:
+                env_hub_build_id = str(
+                    registered_snapshot_digest
+                    or getattr(settings, "ALK_E2B_TEMPLATE_BUILD_ID", "")
+                    or ""
+                ).strip()
+                if not env_hub_build_id and ":" in (selected_snapshot or ""):
+                    env_hub_build_id = selected_snapshot.rsplit(":", 1)[1].strip()
                 authoring_exports = {
                     "PATH": _CHAT_RUNTIME_PATH,
                     HANDLER_ISOLATION_ENV_NAME: HANDLER_ISOLATION_NAMESPACE,
                     PROCESS_ISOLATION_ENV_NAME: PROCESS_ISOLATION_REQUIRED,
                 }
+                if env_hub_build_id:
+                    authoring_exports["ALK_E2B_TEMPLATE_BUILD_ID"] = env_hub_build_id
                 if overlay is not None:
                     authoring_exports["PYTHONPATH"] = "/work/alk-src"
             else:
@@ -9985,14 +9994,19 @@ class HostedHarnessGateway:
                 # Public benchmark parity/seal runs exclusively inside E2B.
                 steps = [SandboxCommandStep(benchmark_job.command)]
             elif env_hub_job is not None:
+                env_hub_step_env: list[tuple[str, str]] = [
+                    (HANDLER_ISOLATION_ENV_NAME, HANDLER_ISOLATION_NAMESPACE),
+                    (PROCESS_ISOLATION_ENV_NAME, PROCESS_ISOLATION_REQUIRED),
+                ]
+                if env_hub_build_id:
+                    env_hub_step_env.append(
+                        ("ALK_E2B_TEMPLATE_BUILD_ID", env_hub_build_id)
+                    )
                 steps = [
                     SandboxCommandStep(
                         env_hub_job.command,
                         harness=True,
-                        env=(
-                            (HANDLER_ISOLATION_ENV_NAME, HANDLER_ISOLATION_NAMESPACE),
-                            (PROCESS_ISOLATION_ENV_NAME, PROCESS_ISOLATION_REQUIRED),
-                        ),
+                        env=tuple(env_hub_step_env),
                     )
                 ]
             elif release is not None:
@@ -10147,9 +10161,16 @@ class HostedHarnessGateway:
             # reviewed end with the entrypoint.
             if runs_entrypoint:
                 steps.append(entrypoint)
-            require_isolation = (
-                env_hub_job is not None or _require_session_isolation()
-            ) and any(step.harness for step in steps)
+            from simulate.services.hosted_sandbox import sandbox_provider_name
+
+            has_code_agent = isinstance(
+                (payload.get("metadata") or {}).get(CODE_AGENT), dict
+            )
+            provider_supports_isolation = sandbox_provider_name() != "daytona"
+            require_isolation = (has_code_agent and provider_supports_isolation) or (
+                (env_hub_job is not None or _require_session_isolation())
+                and any(step.harness for step in steps)
+            )
             request = SandboxCommandRequest(
                 command=" && ".join(step.command for step in steps),
                 env=authoring_exports,

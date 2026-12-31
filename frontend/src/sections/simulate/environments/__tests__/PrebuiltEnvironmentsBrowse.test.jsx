@@ -517,8 +517,10 @@ describe("PrebuiltEnvironmentsBrowse", () => {
       within(drawer).getByText("Use it with your agent"),
     ).toBeInTheDocument();
 
-    const catalogueGetCalls = axiosGet.mock.calls.filter(([url]) =>
-      url.includes("/simulate/api/harness-releases/catalogue/"),
+    const catalogueGetCalls = axiosGet.mock.calls.filter(
+      ([url, config]) =>
+        url.includes("/simulate/api/harness-releases/catalogue/") &&
+        !config?.params?.acquiring,
     );
     expect(catalogueGetCalls).toHaveLength(1);
     assertNoMutationRequests();
@@ -541,11 +543,11 @@ describe("PrebuiltEnvironmentsBrowse", () => {
       within(drawer).getByText("Retail Customer Support"),
     ).toBeInTheDocument();
     expect(
-      within(drawer).getByRole("tab", { name: "Customize" }),
+      within(drawer).getByRole("tab", { name: "Make an editable copy" }),
     ).toHaveAttribute("aria-selected", "true");
     expect(
-      within(drawer).getByText("Customize a private copy"),
-    ).toBeInTheDocument();
+      within(drawer).getAllByText("Make an editable copy").length,
+    ).toBeGreaterThanOrEqual(2);
     assertNoMutationRequests();
   });
 
@@ -619,7 +621,7 @@ describe("PrebuiltEnvironmentsBrowse", () => {
       within(clinicDrawer).getByText("Clinic front desk"),
     ).toBeInTheDocument();
     expect(
-      within(clinicDrawer).getByRole("tab", { name: "Customize" }),
+      within(clinicDrawer).getByRole("tab", { name: "Make an editable copy" }),
     ).toHaveAttribute("aria-selected", "true");
     assertNoMutationRequests();
     clinicRender.unmount();

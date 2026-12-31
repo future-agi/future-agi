@@ -18,6 +18,7 @@ HEALTH_CHECK_UPSTREAM = "env_hub.upstream.health"
 WARM_TIER1_UPSTREAM = "env_hub.upstream.warm"
 EVICT_UPSTREAM = "env_hub.upstream.evict"
 MATERIALIZE_UPSTREAM = "env_hub.upstream.materialize"
+SWEEP_STALE_UPSTREAM = "env_hub.upstream.sweep_stale"
 
 _SOURCES_MODULE = "simulate.services.env_hub.importers.sources"
 
@@ -287,11 +288,24 @@ def materialize_upstream_pin(pin_id: str) -> dict[str, Any]:
         materializer = get_materializer()
         try:
             version = materializer.execute_materialization(pin)
-        except Exception:
+        except Exception as exc:
+            from simulate.services.env_hub.importers.state import (
+                sanitize_prepare_error,
+            )
+
+            err_code, err_msg = sanitize_prepare_error(
+                exc,
+                default_code="MATERIALIZATION_FAILED",
+            )
             EnvHubUpstreamPin.no_workspace_objects.filter(
                 pk=pin.pk,
                 state=UpstreamPinState.MATERIALIZING,
-            ).update(state=UpstreamPinState.POINTER, updated_at=timezone.now())
+            ).update(
+                state=UpstreamPinState.FAILED,
+                last_error_code=err_code,
+                last_error_message=err_msg,
+                updated_at=timezone.now(),
+            )
             raise
 
         return {
@@ -304,15 +318,47 @@ def materialize_upstream_pin(pin_id: str) -> dict[str, Any]:
         close_old_connections()
 
 
+@temporal_activity(
+    name=SWEEP_STALE_UPSTREAM,
+    time_limit=300,
+    queue="tasks_s",
+    max_retries=0,
+)
+def sweep_stale_upstream_pins(
+    stale_after_minutes: int | None = None,
+) -> dict[str, Any]:
+    """Sweep stale materializing/certifying upstream pins into ``FAILED`` independently of health checks."""
+    if not upstream_import_enabled():
+        return {"status": "skipped", "reason": "flag_off"}
+
+    from simulate.services.env_hub.importers.refresh import (
+        sweep_stale_materializing_pins,
+    )
+
+    close_old_connections()
+    try:
+        stale_reset = sweep_stale_materializing_pins(
+            stale_after_minutes=stale_after_minutes
+        )
+        return {
+            "status": "ok",
+            "stale_reset": stale_reset,
+        }
+    finally:
+        close_old_connections()
+
+
 __all__ = [
     "DISCOVER_UPSTREAM",
     "EVICT_UPSTREAM",
     "HEALTH_CHECK_UPSTREAM",
     "MATERIALIZE_UPSTREAM",
+    "SWEEP_STALE_UPSTREAM",
     "WARM_TIER1_UPSTREAM",
     "discover_upstream_pins",
     "evict_upstream_pins",
     "health_check_upstream_pins",
     "materialize_upstream_pin",
+    "sweep_stale_upstream_pins",
     "warm_tier1_upstream_pins",
 ]

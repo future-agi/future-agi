@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
@@ -63,6 +63,51 @@ export const pullEnvHubEntry = async ({ handle, name, version }) => {
   ).data;
 };
 
+export const envHubUpstreamPrepareKey = (handle, name) => [
+  "env-hub-prepare",
+  normalizeHandle(handle),
+  name,
+];
+
+export const getEnvHubUpstreamPrepareStatus = async ({
+  handle,
+  name,
+  version,
+}) => {
+  const url = apiPath("/simulate/api/hub/environments/{handle}/{name}/prepare/", {
+    handle: normalizeHandle(handle),
+    name,
+  });
+  return (
+    await axios.get(url, version ? { params: { version } } : undefined)
+  ).data;
+};
+
+export function useEnvHubUpstreamPrepareStatus({
+  handle,
+  name,
+  version,
+  enabled = false,
+  refetchInterval = false,
+} = {}) {
+  const normalizedHandle = normalizeHandle(handle);
+  return useQuery({
+    queryKey: envHubUpstreamPrepareKey(normalizedHandle, name),
+    queryFn: () =>
+      getEnvHubUpstreamPrepareStatus({
+        handle: normalizedHandle,
+        name,
+        version,
+      }),
+    enabled: Boolean(enabled && normalizedHandle && name),
+    refetchInterval,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
 export const prepareEnvHubUpstreamEntry = async ({ handle, name, version }) => {
   const payload = version ? { version } : {};
   return (
@@ -80,9 +125,14 @@ export function usePrepareEnvHubUpstreamEntry() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: prepareEnvHubUpstreamEntry,
-    onSuccess: (response) => {
+    onSuccess: (response, variables) => {
+      const prepareKey =
+        variables?.handle && variables?.name
+          ? envHubUpstreamPrepareKey(variables.handle, variables.name)
+          : ["env-hub-prepare"];
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+      queryClient.invalidateQueries({ queryKey: prepareKey });
       if (response?.status === "sealed") {
-        queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
         queryClient.invalidateQueries({ queryKey: envHubKeys.registry() });
       }
     },

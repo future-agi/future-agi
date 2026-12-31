@@ -10,7 +10,7 @@ import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import useSimulationAccess from "./hooks/useSimulationAccess";
 import CatalogueEntryDrawer from "./catalogue/CatalogueEntryDrawer";
 import EnvironmentCatalogueView from "./catalogue/EnvironmentCatalogueView";
-import { DEFAULT_SORT } from "./catalogue/catalogueParams";
+import { CATALOGUE_PAGE_SIZE, DEFAULT_SORT } from "./catalogue/catalogueParams";
 
 const HUB_QUERY_PARAM = "hub";
 const INTENT_QUERY_PARAM = "intent";
@@ -147,7 +147,7 @@ export default function PrebuiltEnvironmentsBrowse() {
     : null;
 
   const { data: catalogueData } = useHarnessCatalogue(
-    { sort: DEFAULT_SORT },
+    { sort: DEFAULT_SORT, page: 1, page_size: CATALOGUE_PAGE_SIZE },
     { enabled: isOfficialHubRef },
   );
   const entries = useMemo(

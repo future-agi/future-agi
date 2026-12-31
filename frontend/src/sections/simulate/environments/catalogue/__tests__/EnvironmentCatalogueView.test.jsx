@@ -81,6 +81,7 @@ const { default: EnvironmentsHome } = await import("../../EnvironmentsHome");
 const { default: EnvironmentCatalogueView } = await import(
   "../EnvironmentCatalogueView"
 );
+const { resolveCataloguePollInterval } = await import("../catalogueParams");
 
 const makeRelease = (id, name, title, scenarioCount = 100) => ({
   id,
@@ -1017,5 +1018,243 @@ describe("T29 Environment Catalogue", () => {
       expect(window.location.search).not.toContain("page="),
     );
     await findCardByKey("release:rel-retail");
+  });
+
+  it("enables background refetchInterval ONLY while at least one visible entry has a live non-stale acquisition", () => {
+    expect(
+      resolveCataloguePollInterval({
+        state: { data: { results: SEED_ENTRIES } },
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveCataloguePollInterval({
+        state: {
+          data: {
+            results: [
+              {
+                entry_key: "hub:upstream/stale-env",
+                acquisition: {
+                  kind: "upstream_prepare",
+                  state: "materializing",
+                  stale: true,
+                  poll_after_seconds: 4,
+                },
+              },
+              {
+                entry_key: "hub:upstream/failed-env",
+                acquisition: {
+                  kind: "upstream_prepare",
+                  state: "failed",
+                  stale: false,
+                  poll_after_seconds: 4,
+                },
+              },
+            ],
+          },
+        },
+      }),
+    ).toBe(false);
+
+    expect(
+      resolveCataloguePollInterval({
+        state: {
+          data: {
+            results: [
+              {
+                entry_key: "hub:upstream/live-a",
+                acquisition: {
+                  kind: "upstream_prepare",
+                  state: "materializing",
+                  stale: false,
+                  poll_after_seconds: 8,
+                },
+              },
+              {
+                entry_key: "public_benchmark:tau",
+                acquisition: {
+                  kind: "benchmark_import",
+                  state: "checking_parity",
+                  stale: false,
+                  poll_after_seconds: 5,
+                },
+              },
+            ],
+          },
+        },
+      }),
+    ).toBe(5000);
+  });
+
+  it("reopens CatalogueEntryDrawer from the ?entry= URL param and removes it on close", async () => {
+    renderWithQuery(
+      <EnvironmentCatalogueView onBack={vi.fn()} />,
+      "/dashboard/simulate/environments?view=worlds&entry=release:rel-retail",
+    );
+
+    expect(await screen.findByTestId("ready-panel-stub")).toHaveTextContent(
+      "Retail Order Desk on start",
+    );
+    const drawer = document.querySelector(
+      '[data-catalogue-surface="entry-drawer"]',
+    );
+    expect(drawer).not.toBeNull();
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-catalogue-surface="entry-drawer"]'),
+      ).toBeNull(),
+    );
+    expect(window.location.search).not.toContain("entry=");
+  });
+
+  it("opens ImportBenchmarkDialog pre-selected from ?import= URL param and from import_benchmark cards", async () => {
+    const benchmarkSpecEntry = {
+      ...SEED_ENTRIES[1],
+      entry_key: "public_benchmark:tau-bench-retail",
+      benchmark_id: "tau-bench-retail",
+      name: "τ-bench Retail Spec",
+      can_run: false,
+      release: null,
+      primary_action: "import_benchmark",
+      acquisition: null,
+    };
+    backendEntries = [benchmarkSpecEntry, ...SEED_ENTRIES];
+
+    const origGet = axiosGet.getMockImplementation();
+    axiosGet.mockImplementation((url, config = {}) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({
+          data: {
+            results: [
+              {
+                id: "tau-bench-retail",
+                name: "τ-bench Retail",
+                upstream: "sierra-research/tau-bench",
+                default_revision: "v1.0.0",
+                latest_revision: "v1.0.0",
+                available_revisions: [{ revision: "v1.0.0", label: "v1.0.0" }],
+                grader_label: "DB-hash grader",
+                default_repeats: 1,
+                upstream_total_tasks: 40,
+                default_splits: { train: 0, test: 40 },
+                test_only: true,
+                access_status: "available",
+              },
+            ],
+          },
+        });
+      }
+      return origGet(url, config);
+    });
+
+    renderWithQuery(
+      <EnvironmentCatalogueView onBack={vi.fn()} />,
+      "/dashboard/simulate/environments?view=worlds&source=public_benchmark",
+    );
+
+    const specCard = await findCardByKey("public_benchmark:tau-bench-retail");
+    fireEvent.click(
+      within(specCard).getByRole("button", { name: "Import" }),
+    );
+
+    await waitFor(() =>
+      expect(window.location.search).toContain("import=tau-bench-retail"),
+    );
+    expect(
+      await screen.findByText("sierra-research/tau-bench · DB-hash grader"),
+    ).toBeInTheDocument();
+  });
+
+  it("allows closing CatalogueEntryDrawer while acquiring and shows background progress toast and AcquisitionPill", async () => {
+    const preparingEntry = {
+      ...SEED_ENTRIES[4],
+      entry_key: "hub:upstream/data-agent",
+      name: "Data Agent",
+      hub_handle: "upstream",
+      hub_name: "data-agent",
+      hub_ref: "@upstream/data-agent",
+      can_prepare: true,
+      primary_action: "prepare",
+      upstream_state: "materializing",
+      acquisition: {
+        kind: "upstream_prepare",
+        id: "pin-1",
+        state: "materializing",
+        stale: false,
+        poll_after_seconds: 10,
+      },
+    };
+    backendEntries = [preparingEntry, ...SEED_ENTRIES];
+
+    const origGet = axiosGet.getMockImplementation();
+    axiosGet.mockImplementation((url, config = {}) => {
+      if (url.includes("/simulate/api/hub/environments/upstream/data-agent/prepare/")) {
+        return Promise.resolve({
+          data: { status: "materializing", poll_after_seconds: 10 },
+        });
+      }
+      if (
+        url.includes("/simulate/api/harness-releases/catalogue/") &&
+        config?.params?.acquiring
+      ) {
+        return Promise.resolve({
+          data: {
+            results: [preparingEntry],
+            total: 1,
+            filtered_total: 1,
+            facets: {},
+          },
+        });
+      }
+      return origGet(url, config);
+    });
+
+    renderWithQuery(
+      <EnvironmentCatalogueView onBack={vi.fn()} />,
+      "/dashboard/simulate/environments?view=worlds&entry=hub:upstream/data-agent",
+    );
+
+    const pill = await screen.findByTestId("acquisition-pill");
+    expect(pill).toHaveTextContent("1 importing");
+
+    const drawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+    await waitFor(() =>
+      expect(
+        document.querySelector('[data-catalogue-surface="entry-drawer"]'),
+      ).toBeNull(),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Still importing in the background. We'll show it here when it's ready.",
+      { variant: "info" },
+    );
+  });
+
+  it("opens the unified Catalogue filtered to public benchmarks when Import benchmark is clicked in EnvironmentsHome", async () => {
+    renderWithQuery(
+      <EnvironmentsHome />,
+      "/dashboard/simulate/environments?keep=1",
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Import benchmark" }),
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    expect(window.location.search).toContain("view=worlds");
+    expect(window.location.search).toContain("source=public_benchmark");
+    expect(window.location.search).toContain("from=import");
+    expect(window.location.search).toContain("keep=1");
   });
 });

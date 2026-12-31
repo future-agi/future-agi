@@ -152,7 +152,7 @@ export function useConnectAvailability({ enabled = true } = {}) {
         ? raw.hosted_runner_blockers
         : [],
     }),
-    staleTime: Infinity,
+    staleTime: 30_000,
   });
 }
 

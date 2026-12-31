@@ -42,6 +42,7 @@ from simulate.services.harness_releases import (
     archive_files,
     chat_endpoint_config,
     connects,
+    is_env_package_suite,
     is_public_benchmark_suite,
     open_adaptation_recovery,
     open_approval,
@@ -767,7 +768,11 @@ def _release_fit(
     progress.start("agent")
     world_tools = _world_tools(suite)
     is_http_chat = is_chat_endpoint_agent(agent_version)
-    allow_empty_tools = is_public_benchmark_suite(suite) or is_http_chat
+    allow_empty_tools = (
+        is_public_benchmark_suite(suite)
+        or is_env_package_suite(suite)
+        or is_http_chat
+    )
     agent = agent_of(agent_version, allow_empty_tools=allow_empty_tools)
     agent_tools, platform_actions = agent["tools"], agent["platform_actions"]
     progress.done("agent", f"{len(agent_tools)} tools")

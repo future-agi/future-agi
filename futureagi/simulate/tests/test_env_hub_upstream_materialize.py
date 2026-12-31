@@ -44,6 +44,9 @@ from simulate.services.env_hub.importers.contracts import (
     UpstreamIndexError,
 )
 from simulate.services.env_hub.importers.materialize import (
+    _GITHUB_EGRESS_DOMAINS,
+    _HF_EGRESS_DOMAINS,
+    _OCI_REGISTRY_EGRESS_DOMAINS,
     SandboxMaterializer,
     build_sandbox_import_command,
     canonical_cli_ref,
@@ -159,6 +162,7 @@ def _build_valid_harbor_archive(
 
 def _make_pin(
     *,
+    ecosystem: UpstreamEcosystem = UpstreamEcosystem.HARBOR,
     repo: str = "FineEnvs/sample",
     revision: str = VALID_SHA,
     subpath: str = "",
@@ -168,7 +172,7 @@ def _make_pin(
     oci_digests: dict[str, str] | None = None,
 ) -> EnvHubUpstreamPin:
     return EnvHubUpstreamPin.objects.create(
-        ecosystem=UpstreamEcosystem.HARBOR,
+        ecosystem=ecosystem,
         source_kind=source_kind,
         repo=repo,
         subpath=subpath,
@@ -227,8 +231,68 @@ def test_egress_allowlist_hf_github_and_mirror() -> None:
     assert "github.com" in gh_domains
     assert "huggingface.co" not in gh_domains
     assert "mirror.internal.futureagi.com" in gh_domains
+    for oci_host in _OCI_REGISTRY_EGRESS_DOMAINS:
+        assert oci_host in hf_domains
+        assert oci_host in gh_domains
     assert "*" not in hf_domains
     assert "*" not in gh_domains
+
+
+@pytest.mark.django_db
+def test_egress_allowlist_ecosystem_rules_for_oci_and_hf_datasets() -> None:
+    gh_verifiers = _make_pin(
+        ecosystem=UpstreamEcosystem.VERIFIERS,
+        source_kind=UpstreamSourceKind.GITHUB,
+        repo="PrimeIntellect-ai/verifiers",
+    )
+    gh_nemo = _make_pin(
+        ecosystem=UpstreamEcosystem.NEMO_GYM,
+        source_kind=UpstreamSourceKind.GITHUB,
+        repo="NVIDIA-NeMo/Gym",
+    )
+    hf_nemo = _make_pin(
+        ecosystem=UpstreamEcosystem.NEMO_GYM,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="nvidia/nemo-gym-sample",
+    )
+    gh_mimo = _make_pin(
+        ecosystem=UpstreamEcosystem.MIMO,
+        source_kind=UpstreamSourceKind.GITHUB,
+        repo="XiaomiMiMo/mimo-env",
+    )
+    hf_skyrl = _make_pin(
+        ecosystem=UpstreamEcosystem.SKYRL_VERL,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="NovaSky-AI/skyrl-sample",
+    )
+
+    with override_settings(ENV_HUB_REGISTRY_MIRROR=""):
+        verifiers_domains = materialization_egress_domains(gh_verifiers)
+        gh_nemo_domains = materialization_egress_domains(gh_nemo)
+        hf_nemo_domains = materialization_egress_domains(hf_nemo)
+        gh_mimo_domains = materialization_egress_domains(gh_mimo)
+        hf_skyrl_domains = materialization_egress_domains(hf_skyrl)
+
+    # Deduplicated, order-preserving: GitHub Verifiers gets GitHub + HF + OCI.
+    assert verifiers_domains == (
+        _GITHUB_EGRESS_DOMAINS + _HF_EGRESS_DOMAINS + _OCI_REGISTRY_EGRESS_DOMAINS
+    )
+    assert len(verifiers_domains) == len(set(verifiers_domains))
+
+    # GitHub NeMo Gym gets GitHub + HF, but NOT OCI registry hosts.
+    assert gh_nemo_domains == (_GITHUB_EGRESS_DOMAINS + _HF_EGRESS_DOMAINS)
+    for oci_host in _OCI_REGISTRY_EGRESS_DOMAINS:
+        assert oci_host not in gh_nemo_domains
+
+    # Non-Harbor / non-Verifiers pins do NOT get OCI registry hosts,
+    # and non-Verifiers/non-NeMo-Gym GitHub pins do NOT get HF hosts.
+    assert hf_nemo_domains == _HF_EGRESS_DOMAINS
+    assert gh_mimo_domains == _GITHUB_EGRESS_DOMAINS
+    assert hf_skyrl_domains == _HF_EGRESS_DOMAINS
+    for domains in (hf_nemo_domains, gh_mimo_domains, hf_skyrl_domains):
+        for oci_host in _OCI_REGISTRY_EGRESS_DOMAINS:
+            assert oci_host not in domains
+    assert "huggingface.co" not in gh_mimo_domains
 
 
 @pytest.mark.django_db
@@ -319,11 +383,12 @@ def test_sandbox_import_command_exact_cli_string() -> None:
     cli_ref = canonical_cli_ref(pin_to_upstream_ref(pin))
     cmd = build_sandbox_import_command(pin)
     expected_segment = (
-        f"alk env import '{cli_ref}' --ecosystem harbor --dest /work/import --json"
+        f"alk env import '{cli_ref}' --ecosystem harbor --dest /tmp/alk-import --json"
     )
     # shlex.quote omits quotes when safe (no shell metacharacters) or quotes when '#' is present.
     assert expected_segment in cmd or (
-        f"alk env import {cli_ref} --ecosystem harbor --dest /work/import --json" in cmd
+        f"alk env import {cli_ref} --ecosystem harbor --dest /tmp/alk-import --json"
+        in cmd
     )
     assert "python -m fi.alk.envkit.cli" not in cmd
 
@@ -507,7 +572,7 @@ def test_execute_materialization_promotes_certified_and_resets_state_on_error() 
         env_name="harbor-promote-certified",
     )
 
-    # 1. Error resets MATERIALIZING -> POINTER.
+    # 1. Error transitions MATERIALIZING -> FAILED with sanitized error details.
     failing_mat = SandboxMaterializer(
         sandbox_runner=lambda _p, _domains: (_ for _ in ()).throw(
             RuntimeError("sandbox crash")
@@ -522,7 +587,9 @@ def test_execute_materialization_promotes_certified_and_resets_state_on_error() 
                 failing_mat.execute_materialization(pin)
 
     pin.refresh_from_db()
-    assert pin.state == UpstreamPinState.POINTER
+    assert pin.state == UpstreamPinState.FAILED
+    assert pin.last_error_code == "MATERIALIZATION_FAILED"
+    assert "sandbox crash" in pin.last_error_message
 
     # 2. Certified version promotes to SEALED via promote_sealed_version().
     from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
@@ -571,6 +638,171 @@ def test_execute_materialization_promotes_certified_and_resets_state_on_error() 
     pin.refresh_from_db()
     assert pin.state == UpstreamPinState.SEALED
     assert pin.sealed_version_id == certified_ver.id
+
+
+@pytest.mark.django_db
+def test_execute_materialization_persists_resolved_oci_digests_when_pin_empty() -> None:
+    from django.utils import timezone as _tz
+
+    from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
+    from simulate.services.env_hub.importers.catalog_sync import (
+        ensure_upstream_publisher,
+    )
+
+    pub = ensure_upstream_publisher()
+    resolved = {"ghcr.io/fineenvs/base": VALID_OCI_DIGEST}
+
+    # 1. Async certifying branch persists lock_doc["oci_digests"] when pin.oci_digests is empty.
+    pin_pending = _make_pin(
+        repo="FineEnvs/oci-persist-pending",
+        tier=UpstreamStorageTier.FEATURED,
+        state=UpstreamPinState.MATERIALIZING,
+        oci_digests={},
+    )
+    entry_pending = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-oci-persist-pending",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="OCI Persist Pending",
+    )
+    pending_ver = EnvHubVersion.objects.create(
+        entry=entry_pending,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.PENDING,
+    )
+    archive_pending = _build_valid_harbor_archive(
+        repo="FineEnvs/oci-persist-pending",
+        oci_digests=resolved,
+        handle="upstream",
+        env_name="harbor-oci-persist-pending",
+    )
+    mat_pending = SandboxMaterializer(submit_fn=lambda **_kw: (pending_ver, None))
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch(
+            "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+            return_value=False,
+        ):
+            mat_pending.execute_materialization(
+                pin_pending, archive_bytes_provider=lambda _p: archive_pending
+            )
+
+    pin_pending.refresh_from_db()
+    assert pin_pending.state == UpstreamPinState.CERTIFYING
+    assert pin_pending.oci_digests == resolved
+
+    # 2. Sync certified branch also persists lock_doc["oci_digests"] when pin.oci_digests is empty.
+    pin_sealed = _make_pin(
+        repo="FineEnvs/oci-persist-sealed",
+        tier=UpstreamStorageTier.FEATURED,
+        state=UpstreamPinState.MATERIALIZING,
+        oci_digests={},
+    )
+    entry_sealed = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-oci-persist-sealed",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="OCI Persist Sealed",
+    )
+    certified_ver = EnvHubVersion.objects.create(
+        entry=entry_sealed,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.CERTIFIED,
+        certified_at=_tz.now(),
+        environment_digest="sha256:" + ("e" * 64),
+        suite_digest="sha256:" + ("s" * 64),
+    )
+    archive_sealed = _build_valid_harbor_archive(
+        repo="FineEnvs/oci-persist-sealed",
+        oci_digests=resolved,
+        handle="upstream",
+        env_name="harbor-oci-persist-sealed",
+    )
+    mat_sealed = SandboxMaterializer(submit_fn=lambda **_kw: (certified_ver, None))
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with (
+            patch(
+                "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.env_hub.importers.warm.warm_on_certification_success"
+            ),
+        ):
+            mat_sealed.execute_materialization(
+                pin_sealed, archive_bytes_provider=lambda _p: archive_sealed
+            )
+
+    pin_sealed.refresh_from_db()
+    assert pin_sealed.state == UpstreamPinState.SEALED
+    assert pin_sealed.oci_digests == resolved
+
+    # 3. Existing non-empty pin.oci_digests is preserved (not overwritten).
+    existing = {"ghcr.io/fineenvs/base": VALID_OCI_DIGEST}
+    pin_existing = _make_pin(
+        repo="FineEnvs/oci-preserve-existing",
+        tier=UpstreamStorageTier.FEATURED,
+        state=UpstreamPinState.MATERIALIZING,
+        oci_digests=existing,
+    )
+    entry_existing = EnvHubEntry.objects.create(
+        publisher=pub,
+        name="harbor-oci-preserve-existing",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="OCI Preserve Existing",
+    )
+    pending_existing = EnvHubVersion.objects.create(
+        entry=entry_existing,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.PENDING,
+    )
+    archive_extra = _build_valid_harbor_archive(
+        repo="FineEnvs/oci-preserve-existing",
+        oci_digests={
+            "ghcr.io/fineenvs/base": VALID_OCI_DIGEST,
+            "ghcr.io/fineenvs/extra": OTHER_OCI_DIGEST,
+        },
+        handle="upstream",
+        env_name="harbor-oci-preserve-existing",
+    )
+    mat_existing = SandboxMaterializer(submit_fn=lambda **_kw: (pending_existing, None))
+    with override_settings(ENV_HUB_UPSTREAM_IMPORT=True):
+        with patch(
+            "simulate.services.env_hub.importers.materialize.ee_gating.is_oss",
+            return_value=False,
+        ):
+            mat_existing.execute_materialization(
+                pin_existing, archive_bytes_provider=lambda _p: archive_extra
+            )
+
+    pin_existing.refresh_from_db()
+    assert pin_existing.oci_digests == existing
 
 
 def test_lazy_default_materializer_registration() -> None:
@@ -774,7 +1006,7 @@ def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejec
         updated_at=_tz.now() - timedelta(hours=3)
     )
 
-    # 4. Stale CERTIFYING pin with null certifying_version IS swept back to POINTER
+    # 4. Stale CERTIFYING pin with null certifying_version IS swept to FAILED
     pin_stale = _make_pin(
         repo="FineEnvs/async-cert-stale",
         tier=UpstreamStorageTier.LONG_TAIL,
@@ -786,7 +1018,8 @@ def test_async_certification_completion_advances_pin_to_sealed_and_handles_rejec
     reset = sweep_stale_materializing_pins(stale_after_minutes=60)
     assert reset >= 1
     pin_stale.refresh_from_db()
-    assert pin_stale.state == UpstreamPinState.POINTER
+    assert pin_stale.state == UpstreamPinState.FAILED
+    assert pin_stale.last_error_code == "PREPARE_STALE"
     assert pin_stale.certifying_version_id is None
     pin_queued.refresh_from_db()
     assert pin_queued.state == UpstreamPinState.CERTIFYING
@@ -893,3 +1126,188 @@ def test_certification_on_commit_hook_isolated_and_prepare_inline_reconcile(
     assert pin.state == UpstreamPinState.SEALED
     assert pin.sealed_version_id == ver.id
     assert pin.certifying_version_id is None
+
+
+@pytest.mark.django_db
+def test_upstream_publisher_exempt_from_public_abuse_limits() -> None:
+    from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
+    from simulate.services.env_hub.importers.catalog_sync import (
+        ensure_upstream_publisher,
+    )
+    from simulate.services.env_hub.packages import (
+        PUBLIC_SUBMISSIONS_PER_DAY_LIMIT,
+        PackageErrorCode,
+        PackageValidationError,
+        _check_public_abuse_limits,
+    )
+
+    upstream_pub = ensure_upstream_publisher()
+    upstream_entry = EnvHubEntry.objects.create(
+        publisher=upstream_pub,
+        name="harbor-abuse-limit-exempt",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Upstream Exempt Entry",
+    )
+    for idx in range(PUBLIC_SUBMISSIONS_PER_DAY_LIMIT):
+        EnvHubVersion.objects.create(
+            entry=upstream_entry,
+            version=f"1.0.{idx}",
+            semver_key=f"000001.000000.{idx:06d}",
+            packaging_kind=EnvHubPackaging.HARBOR,
+            runtime_kind="harbor",
+            license_spdx="Apache-2.0",
+            commercial_safe=True,
+            byo_only=False,
+            domain="coding",
+            modalities=["text"],
+            answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+            certification_status=EnvHubCertification.PENDING,
+        )
+
+    # @upstream is exempt from both daily and open public submission limits.
+    _check_public_abuse_limits(upstream_pub)
+
+    # Regular community publishers remain strictly rate-limited (429).
+    community_org = Organization.objects.create(name="Community Abuse Test Org")
+    community_pub = Publisher.objects.create(
+        handle="community-author",
+        kind=Publisher.Kind.ORGANIZATION,
+        owner_org=community_org,
+        display_name="Community Author",
+        tier=Publisher.Tier.COMMUNITY,
+    )
+    community_entry = EnvHubEntry.objects.create(
+        publisher=community_pub,
+        name="community-abuse-limit-entry",
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Community Rate-Limited Entry",
+    )
+    for idx in range(PUBLIC_SUBMISSIONS_PER_DAY_LIMIT):
+        EnvHubVersion.objects.create(
+            entry=community_entry,
+            version=f"1.0.{idx}",
+            semver_key=f"000001.000000.{idx:06d}",
+            packaging_kind=EnvHubPackaging.HARBOR,
+            runtime_kind="harbor",
+            license_spdx="Apache-2.0",
+            commercial_safe=True,
+            byo_only=False,
+            domain="coding",
+            modalities=["text"],
+            answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+            certification_status=EnvHubCertification.PENDING,
+        )
+
+    with pytest.raises(PackageValidationError) as exc_info:
+        _check_public_abuse_limits(community_pub)
+    assert exc_info.value.code is PackageErrorCode.DAILY_SUBMISSION_LIMIT
+    assert exc_info.value.status_code == 429
+
+
+@pytest.mark.django_db
+def test_upstream_retry_archives_rejected_version_under_strict_semver() -> None:
+    from django.utils import timezone as _tz
+
+    from simulate.models.env_hub import EnvHubAnswerExposure, EnvHubPackaging
+    from simulate.services.env_hub.importers.catalog_sync import (
+        ensure_upstream_publisher,
+        ensure_upstream_service_actor,
+    )
+    from simulate.services.env_hub.packages import (
+        PackageErrorCode,
+        PackageValidationError,
+        submit_package,
+    )
+
+    upstream_pub = ensure_upstream_publisher()
+    actor_user = ensure_upstream_service_actor(upstream_pub)
+    env_name = "harbor-retry-archive-test"
+    entry = EnvHubEntry.objects.create(
+        publisher=upstream_pub,
+        name=env_name,
+        visibility=EnvHubVisibility.PUBLIC,
+        title="Upstream Retry Test",
+    )
+    failed_ver = EnvHubVersion.objects.create(
+        entry=entry,
+        version="1.0.0",
+        semver_key="000001.000000.000000",
+        packaging_kind=EnvHubPackaging.HARBOR,
+        runtime_kind="harbor",
+        license_spdx="Apache-2.0",
+        commercial_safe=True,
+        byo_only=False,
+        domain="coding",
+        modalities=["text"],
+        answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        certification_status=EnvHubCertification.REJECTED,
+        published_at=None,
+    )
+    archive = _build_valid_harbor_archive(env_name=env_name, version="1.0.0")
+
+    with (
+        override_settings(
+            ENV_HUB_PRIVATE_PUBLISH=True,
+            ENV_HUB_PUBLIC_PUBLISH=True,
+        ),
+        patch(
+            "simulate.services.env_hub.packages.harness_releases.upload_release_archive",
+        ),
+        patch(
+            "simulate.services.env_hub.certification.dispatch_certification_on_commit",
+        ),
+    ):
+        resubmitted, _ = submit_package(
+            archive_bytes=archive,
+            organization=upstream_pub.owner_org,
+            workspace=None,
+            user=actor_user,
+            hub_token_publisher_id=upstream_pub.id,
+            visibility=EnvHubVisibility.PUBLIC,
+        )
+
+    assert resubmitted.version == "1.0.0"
+    assert resubmitted.id != failed_ver.id
+    failed_ver.refresh_from_db()
+    assert failed_ver.deleted is True
+    assert failed_ver.version == "0.0.1"
+    assert failed_ver.semver_key == "000000.000000.000001"
+
+    # Once published, retrying the same version MUST still fail with 409 VERSION_EXISTS.
+    resubmitted.certification_status = EnvHubCertification.CERTIFIED
+    resubmitted.environment_digest = "sha256:" + ("e" * 64)
+    resubmitted.suite_digest = "sha256:" + ("s" * 64)
+    resubmitted.certified_at = _tz.now()
+    resubmitted.published_at = _tz.now()
+    resubmitted.save(
+        update_fields=[
+            "certification_status",
+            "environment_digest",
+            "suite_digest",
+            "certified_at",
+            "published_at",
+        ]
+    )
+    with (
+        override_settings(
+            ENV_HUB_PRIVATE_PUBLISH=True,
+            ENV_HUB_PUBLIC_PUBLISH=True,
+        ),
+        patch(
+            "simulate.services.env_hub.packages.harness_releases.upload_release_archive",
+        ),
+        patch(
+            "simulate.services.env_hub.certification.dispatch_certification_on_commit",
+        ),
+        pytest.raises(PackageValidationError) as exc_info,
+    ):
+        submit_package(
+            archive_bytes=archive,
+            organization=upstream_pub.owner_org,
+            workspace=None,
+            user=actor_user,
+            hub_token_publisher_id=upstream_pub.id,
+            visibility=EnvHubVisibility.PUBLIC,
+        )
+    assert exc_info.value.code is PackageErrorCode.VERSION_EXISTS
+    assert exc_info.value.status_code == 409

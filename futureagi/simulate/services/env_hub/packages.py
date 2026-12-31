@@ -49,6 +49,7 @@ from simulate.models.env_hub import (
 from simulate.selectors.env_hub import is_public_version
 from simulate.serializers.env_hub import CatalogLicenseScope
 from simulate.services import harness_releases
+from simulate.services.env_hub.importers.catalog_sync import UPSTREAM_PUBLISHER_HANDLE
 from simulate.services.env_hub.licenses import (
     LICENSE_TABLE,
     LicenseDecision,
@@ -2104,6 +2105,12 @@ def _authorize_publisher(
 
 
 def _check_public_abuse_limits(publisher: Publisher) -> None:
+    # Platform-owned @upstream mirror publisher holds hundreds of upstream RL
+    # environments and is not claimable by external users; exempt it from
+    # human/community public spam limits.
+    if getattr(publisher, "handle", None) == UPSTREAM_PUBLISHER_HANDLE:
+        return
+
     day_start = timezone.now().replace(hour=0, minute=0, second=0, microsecond=0)
     daily_count = EnvHubVersion.all_objects.filter(
         entry__publisher=publisher,
@@ -2404,14 +2411,44 @@ def submit_package(
             organization=resolved_organization,
             workspace=effective_workspace,
         )
-        if EnvHubVersion.all_objects.filter(
+        existing_version = EnvHubVersion.all_objects.filter(
             entry=entry, version=validated.version
-        ).exists():
-            raise PackageValidationError(
-                PackageErrorCode.VERSION_EXISTS,
-                f"Version {validated.version} already exists for '@{publisher.handle}/{entry.name}'.",
-                status_code=status.HTTP_409_CONFLICT,
-            )
+        ).first()
+        if existing_version is not None:
+            if (
+                getattr(publisher, "handle", None) == UPSTREAM_PUBLISHER_HANDLE
+                and existing_version.certification_status
+                in (
+                    EnvHubCertification.REJECTED.value,
+                    EnvHubCertification.NONE.value,
+                )
+                and existing_version.published_at is None
+            ):
+                # Archive the rejected/failed @upstream attempt under a strict
+                # semver 0.0.N slot so retrying Import on the same upstream pin
+                # succeeds cleanly without violating envhub_version_strict_semver
+                # or losing audit history / breaking FKs.
+                existing_versions = set(
+                    EnvHubVersion.all_objects.filter(entry=entry).values_list(
+                        "version", flat=True
+                    )
+                )
+                archive_patch = 1
+                while f"0.0.{archive_patch}" in existing_versions:
+                    archive_patch += 1
+                archived_ver = f"0.0.{archive_patch}"
+                existing_version.version = archived_ver
+                existing_version.semver_key = omega_refs.semver_key(archived_ver)
+                existing_version.deleted = True
+                existing_version.save(
+                    update_fields=["version", "semver_key", "deleted", "updated_at"]
+                )
+            else:
+                raise PackageValidationError(
+                    PackageErrorCode.VERSION_EXISTS,
+                    f"Version {validated.version} already exists for '@{publisher.handle}/{entry.name}'.",
+                    status_code=status.HTTP_409_CONFLICT,
+                )
 
         try:
             with transaction.atomic():

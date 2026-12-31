@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from simulate.models.env_hub import EnvHubEntryStatus, EnvHubVersion
@@ -52,7 +53,7 @@ DEFAULT_MAX_TOMBSTONE_RATIO = 0.10
 DEFAULT_MAX_TRANSIENT_ERROR_RATIO = 0.50
 MIN_PINS_FOR_BLAST_RADIUS_GUARD = 5
 MIN_PINS_FOR_TRANSIENT_GUARD = 3
-DEFAULT_STALE_MATERIALIZING_MINUTES = 60
+DEFAULT_STALE_MATERIALIZING_MINUTES = 45
 
 
 @dataclass
@@ -313,22 +314,30 @@ def _record_moved_pin(
 
 
 def sweep_stale_materializing_pins(
-    stale_after_minutes: int = DEFAULT_STALE_MATERIALIZING_MINUTES,
+    stale_after_minutes: int | None = None,
     *,
     now: datetime | None = None,
 ) -> int:
-    """Reset stale ``MATERIALIZING`` / ``CERTIFYING`` pins and reconcile completed certifications."""
+    """Move stale ``MATERIALIZING`` / ``CERTIFYING`` pins to ``FAILED`` and reconcile completed certifications."""
     from simulate.models.env_hub import EnvHubCertification
     from simulate.services.env_hub.importers.materialize import (
         reconcile_certified_version,
     )
+    from simulate.services.env_hub.importers.state import (
+        upstream_prepare_stale_seconds,
+    )
 
     current_time = now if now is not None else timezone.now()
-    cutoff = current_time - timedelta(minutes=stale_after_minutes)
+    stale_seconds = (
+        int(stale_after_minutes) * 60
+        if stale_after_minutes is not None
+        else upstream_prepare_stale_seconds()
+    )
+    cutoff = current_time - timedelta(seconds=stale_seconds)
 
     # 1. Reconcile any CERTIFYING pin whose version already reached CERTIFIED or REJECTED.
-    #    Never reset a pin whose certifying_version is still PENDING or CERTIFYING in the
-    #    shared @upstream serial certification queue (queue wait can exceed 60 min).
+    #    Never fail a pin whose certifying_version is still PENDING or CERTIFYING in the
+    #    shared @upstream serial certification queue (queue wait can exceed the stale window).
     certifying_pins = list(
         EnvHubUpstreamPin.no_workspace_objects.select_related("certifying_version")
         .filter(state=UpstreamPinState.CERTIFYING, deleted=False)
@@ -336,6 +345,7 @@ def sweep_stale_materializing_pins(
     stale_cert_reset = 0
     for cpin in certifying_pins:
         cver = cpin.certifying_version
+        started_at = cpin.prepare_started_at or cpin.updated_at
         if (
             cver is not None
             and not cver.deleted
@@ -359,7 +369,7 @@ def sweep_stale_materializing_pins(
             or cver.deleted
             or (
                 cver.certification_status == EnvHubCertification.NONE.value
-                and cpin.updated_at <= cutoff
+                and started_at <= cutoff
             )
         ):
             EnvHubUpstreamPin.no_workspace_objects.filter(
@@ -367,18 +377,28 @@ def sweep_stale_materializing_pins(
                 state=UpstreamPinState.CERTIFYING,
             ).update(
                 certifying_version=None,
-                state=UpstreamPinState.POINTER,
+                state=UpstreamPinState.FAILED,
+                last_error_code="PREPARE_STALE",
+                last_error_message="Preparation timed out before certification completed. Retry to start again.",
                 updated_at=current_time,
             )
             stale_cert_reset += 1
 
-    # 2. Reset pins stuck in MATERIALIZING past stale_after_minutes.
-    reset_count = EnvHubUpstreamPin.no_workspace_objects.filter(
-        state=UpstreamPinState.MATERIALIZING,
-        updated_at__lte=cutoff,
-    ).update(
-        state=UpstreamPinState.POINTER,
-        updated_at=current_time,
+    # 2. Mark pins stuck in MATERIALIZING past the stale threshold as FAILED.
+    reset_count = (
+        EnvHubUpstreamPin.no_workspace_objects.filter(
+            state=UpstreamPinState.MATERIALIZING,
+        )
+        .filter(
+            Q(prepare_started_at__lte=cutoff)
+            | Q(prepare_started_at__isnull=True, updated_at__lte=cutoff)
+        )
+        .update(
+            state=UpstreamPinState.FAILED,
+            last_error_code="PREPARE_STALE",
+            last_error_message="Preparation timed out before completing. Retry to start again.",
+            updated_at=current_time,
+        )
     )
     total_reset = int(reset_count) + stale_cert_reset
     if total_reset:
@@ -387,7 +407,7 @@ def sweep_stale_materializing_pins(
             count=total_reset,
             materializing_reset=int(reset_count),
             certifying_reset=stale_cert_reset,
-            stale_after_minutes=stale_after_minutes,
+            stale_after_seconds=stale_seconds,
         )
     return total_reset
 

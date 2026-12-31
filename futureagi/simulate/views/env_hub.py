@@ -57,6 +57,9 @@ from simulate.selectors.env_hub import (
     DEFERRED_LIST_FIELDS,
     entry_for_maintainer_moderation,
     entry_for_moderation,
+    is_certified_hub_version,
+    is_official_hub_version,
+    is_public_version,
     private_notice_entry,
     private_version_for_ref,
     public_entry_for_report,
@@ -1502,6 +1505,15 @@ class EnvHubEnvironmentForkView(EnvHubPrivateAPIView):
 
     http_method_names = ["post", "options"]
 
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        if not (
+            getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)
+            or getattr(settings, "ENV_HUB_PUBLIC_API", False)
+            or getattr(settings, "ENV_HUB_UPSTREAM_IMPORT", False)
+        ):
+            raise NotFound(detail=_NOT_FOUND_DETAIL)
+        APIView.initial(self, request, *args, **kwargs)
+
     @viewer_denied("fork an environment")
     @validated_request(
         request_serializer=EnvHubForkRequestSerializer,
@@ -1586,15 +1598,38 @@ class EnvHubEnvironmentForkView(EnvHubPrivateAPIView):
 
         validated = serializer.validated_data
         requested_version = (validated.get("version") or "").strip() or None
-        source_version, notice_entry = _resolve_visible_version_or_notice(
-            organization,
-            workspace,
-            handle,
-            name,
-            requested_version=requested_version,
+        private_publish_enabled = bool(
+            getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)
         )
-        if notice_entry is not None:
-            return _private_notice_gone_response(notice_entry)
+        if private_publish_enabled:
+            source_version, notice_entry = _resolve_visible_version_or_notice(
+                organization,
+                workspace,
+                handle,
+                name,
+                requested_version=requested_version,
+            )
+            if notice_entry is not None:
+                return _private_notice_gone_response(notice_entry)
+        else:
+            normalized_handle = _normalize_handle(handle)
+            source_version = public_version_for_ref(
+                normalized_handle,
+                name,
+                version=requested_version,
+                include_preview=False,
+            )
+            if source_version is None:
+                notice_entry = public_notice_entry(normalized_handle, name)
+                if notice_entry is not None:
+                    return _private_notice_gone_response(notice_entry)
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
+            if (
+                not is_public_version(source_version)
+                or not is_certified_hub_version(source_version)
+                or is_official_hub_version(source_version)
+            ):
+                raise NotFound(detail=_NOT_FOUND_DETAIL)
         assert source_version is not None
 
         try:

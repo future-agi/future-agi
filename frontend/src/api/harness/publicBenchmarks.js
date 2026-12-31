@@ -2,7 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
-import { HARNESS_RELEASES_KEY } from "src/api/harness/releases";
+import {
+  HARNESS_CATALOGUE_KEY,
+  HARNESS_RELEASES_KEY,
+} from "src/api/harness/releases";
 import { myEnvironmentsListKey } from "src/api/simulate-environments/environments";
 import { harnessEnvironmentKey } from "src/api/simulate-environments/environment";
 import { environmentVersionsKey } from "src/api/simulate-environments/versions";
@@ -40,6 +43,7 @@ export {
 };
 
 export const PUBLIC_BENCHMARKS_KEY = ["harness-public-benchmarks"];
+export const BENCHMARK_IMPORTS_KEY = ["harness-public-benchmark-imports"];
 export const benchmarkImportKey = (importId) => [
   "harness-public-benchmark-import",
   importId,
@@ -47,6 +51,17 @@ export const benchmarkImportKey = (importId) => [
 
 export const listPublicBenchmarks = async () =>
   (await axios.get(apiPath("/simulate/api/harness-benchmarks/"))).data;
+
+export const listBenchmarkImports = async ({ benchmarkId, active } = {}) => {
+  const params = {};
+  if (benchmarkId) params.benchmark_id = benchmarkId;
+  if (active) params.active = 1;
+  return (
+    await axios.get(apiPath("/simulate/api/harness-benchmarks/imports/"), {
+      params,
+    })
+  ).data;
+};
 
 export const getBenchmarkImport = async (importId) =>
   benchmarkImportFromApi(
@@ -126,6 +141,28 @@ export function usePublicBenchmarks({ enabled = true } = {}) {
   });
 }
 
+export function useBenchmarkImports({
+  benchmarkId = null,
+  active = false,
+  enabled = true,
+} = {}) {
+  return useQuery({
+    queryKey: [
+      ...BENCHMARK_IMPORTS_KEY,
+      { benchmarkId: benchmarkId || null, active: Boolean(active) },
+    ],
+    queryFn: () => listBenchmarkImports({ benchmarkId, active }),
+    select: (data) =>
+      Array.isArray(data?.results)
+        ? data.results.map(benchmarkImportFromApi).filter(Boolean)
+        : [],
+    enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    meta: { errorHandled: true },
+  });
+}
+
 export function benchmarkPollIntervalMs(pollCount) {
   return backedOffPollMs(MIN_FALLBACK_POLL_MS, Math.max(0, pollCount - 1));
 }
@@ -186,7 +223,9 @@ export function invalidateBenchmarkLockQueries(
 ) {
   queryClient.invalidateQueries({ queryKey: myEnvironmentsListKey() });
   queryClient.invalidateQueries({ queryKey: HARNESS_RELEASES_KEY });
+  queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
   queryClient.invalidateQueries({ queryKey: PUBLIC_BENCHMARKS_KEY });
+  queryClient.invalidateQueries({ queryKey: BENCHMARK_IMPORTS_KEY });
   const supersededId =
     detail?.supersedesEnvironmentId || supersedesEnvironmentId;
   if (supersededId) {
@@ -200,23 +239,38 @@ export function invalidateBenchmarkLockQueries(
 }
 
 export function useCreateBenchmarkImport() {
+  const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: createBenchmarkImport,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+      queryClient.invalidateQueries({ queryKey: BENCHMARK_IMPORTS_KEY });
+    },
   });
 }
 
 export function useRunBenchmarkParityCheck() {
+  const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: (id) => runBenchmarkParityCheck(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+      queryClient.invalidateQueries({ queryKey: BENCHMARK_IMPORTS_KEY });
+    },
   });
 }
 
 export function useApplyBenchmarkParityFix() {
+  const queryClient = useQueryClient();
   return useMutation({
     meta: { errorHandled: true },
     mutationFn: ({ id, action }) => applyBenchmarkParityFix(id, { action }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+      queryClient.invalidateQueries({ queryKey: BENCHMARK_IMPORTS_KEY });
+    },
   });
 }
 
@@ -226,6 +280,8 @@ export function useLockBenchmarkImport() {
     meta: { errorHandled: true },
     mutationFn: ({ id, name }) => lockBenchmarkImport(id, name ? { name } : {}),
     onSuccess: (detail, variables) => {
+      queryClient.invalidateQueries({ queryKey: HARNESS_CATALOGUE_KEY });
+      queryClient.invalidateQueries({ queryKey: BENCHMARK_IMPORTS_KEY });
       if (detail?.status === "locked") {
         invalidateBenchmarkLockQueries(
           queryClient,

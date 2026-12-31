@@ -380,11 +380,10 @@ describe("Locked public benchmark connect-agent flow", () => {
       />,
     );
 
-    // Copy to edit tab is shown and initialTab="customize" opens it directly.
-    expect(screen.getByRole("tab", { name: "Copy to edit" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    // Make an editable copy tab is shown and initialTab="customize" opens it directly.
+    expect(
+      screen.getByRole("tab", { name: "Make an editable copy" }),
+    ).toHaveAttribute("aria-selected", "true");
     expect(
       screen.getByText(
         /Creates an editable private copy without modifying the locked benchmark/,
@@ -415,7 +414,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     expect(screen.getByText(/Public benchmark · release/)).toBeInTheDocument();
     expect(screen.queryByText(/Future AGI catalogue/)).toBeNull();
     expect(
-      screen.getByText(/Copy to edit creates an unlocked private copy\./),
+      screen.getByText(/Make an editable copy creates an unlocked private copy\./),
     ).toBeInTheDocument();
     expect(screen.getByText("Tasks")).toBeInTheDocument();
     expect(screen.queryByText("Scenarios")).toBeNull();
@@ -460,18 +459,19 @@ describe("Locked public benchmark connect-agent flow", () => {
     expect(onOpen).toHaveBeenCalledWith(lockedWorld, "start");
   });
 
-  it("the details' World tab labels the customize action Copy to edit for locked benchmarks", () => {
+  it("the details' World tab labels the customize action Make an editable copy for locked benchmarks", () => {
     wrap(
       <ReadyEnvironmentPanel
         item={{ world: makeLockedBenchmarkWorld(), initialTab: "world" }}
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Copy to edit" }));
-    expect(screen.getByRole("tab", { name: "Copy to edit" })).toHaveAttribute(
-      "aria-selected",
-      "true",
+    fireEvent.click(
+      screen.getByRole("button", { name: "Make an editable copy" }),
     );
+    expect(
+      screen.getByRole("tab", { name: "Make an editable copy" }),
+    ).toHaveAttribute("aria-selected", "true");
   });
 
   it("ReadyEnvironmentPanel + WorldFitReport show read-only benchmark tools and keep Connect agent / Connect and run enabled even with zero agent tools", () => {
@@ -1000,7 +1000,9 @@ describe("Locked public benchmark connect-agent flow", () => {
     expect(
       screen.getByRole("tab", { name: "Use with my agent" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Customize" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Make an editable copy" }),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "RL training" })).toBeNull();
     unmount();
 

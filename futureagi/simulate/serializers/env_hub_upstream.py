@@ -16,9 +16,14 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,39}\Z", re.ASCII)
 
 
 class UpstreamPrepareStatus(StrEnum):
-    SEALED = "sealed"
+    DISCOVERED = "discovered"
+    POINTER = "pointer"
     MATERIALIZING = "materializing"
     CERTIFYING = "certifying"
+    SEALED = "sealed"
+    FAILED = "failed"
+    REFUSED = "refused"
+    TOMBSTONED = "tombstoned"
 
 
 def normalize_and_validate_handle(raw_handle: Any) -> str:
@@ -80,7 +85,7 @@ class UpstreamPrepareRequestSerializer(serializers.Serializer):
 
 
 class UpstreamPrepareResponseSerializer(serializers.Serializer):
-    """Response contract for 200 OK (sealed) and 202 Accepted (materializing/certifying)."""
+    """Response contract for 200 OK (GET/sealed) and 202 Accepted (POST materializing/certifying)."""
 
     status = serializers.ChoiceField(
         choices=tuple(item.value for item in UpstreamPrepareStatus)
@@ -107,6 +112,14 @@ class UpstreamPrepareResponseSerializer(serializers.Serializer):
         required=False, allow_null=True, min_value=1
     )
     pin_id = serializers.UUIDField(required=False, allow_null=True)
+    started_at = serializers.DateTimeField(required=False, allow_null=True)
+    error_code = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    error_message = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    stale = serializers.BooleanField(required=False)
 
 
 class UpstreamPrepareErrorResponseSerializer(serializers.Serializer):

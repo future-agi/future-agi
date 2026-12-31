@@ -16,6 +16,7 @@ DISCOVER_UPSTREAM = "env_hub.upstream.discover"
 HEALTH_CHECK_UPSTREAM = "env_hub.upstream.health"
 WARM_TIER1_UPSTREAM = "env_hub.upstream.warm"
 EVICT_UPSTREAM = "env_hub.upstream.evict"
+SWEEP_STALE_UPSTREAM = "env_hub.upstream.sweep_stale"
 
 _TRUTHY_STRINGS: frozenset[str] = frozenset({"1", "true", "yes", "on"})
 
@@ -72,6 +73,16 @@ ENV_HUB_UPSTREAM_SCHEDULES: list[ScheduleConfig] = [
         paused=_SCHEDULES_PAUSED,
         description="Daily cold Tier 2 identification and aged tombstone hard-deletion",
     ),
+    ScheduleConfig(
+        schedule_id="env-hub-upstream-sweep-stale",
+        activity_name=SWEEP_STALE_UPSTREAM,
+        interval_seconds=600,
+        jitter_seconds=30,
+        queue="tasks_s",
+        overlap_policy=ScheduleOverlapPolicy.SKIP,
+        paused=_SCHEDULES_PAUSED,
+        description="Sweep stale materializing/certifying upstream pins every 10 minutes",
+    ),
 ]
 
 __all__ = [
@@ -79,5 +90,6 @@ __all__ = [
     "ENV_HUB_UPSTREAM_SCHEDULES",
     "EVICT_UPSTREAM",
     "HEALTH_CHECK_UPSTREAM",
+    "SWEEP_STALE_UPSTREAM",
     "WARM_TIER1_UPSTREAM",
 ]

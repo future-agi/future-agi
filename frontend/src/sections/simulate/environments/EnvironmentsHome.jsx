@@ -35,12 +35,17 @@ import {
   GITHUB_SOURCE,
   UPLOAD_SOURCE,
 } from "src/sections/agent-playground/connect/connectSources";
+import AcquisitionPill from "./catalogue/AcquisitionPill";
 import {
+  CATALOGUE_SOURCE_KIND,
   CATALOGUE_VIEW_VALUE,
+  benchmarkIdForEntry,
+  clearCatalogueFilters,
   exitCatalogueParams,
+  resolvePrimaryAction,
+  writeCatalogueParams,
 } from "./catalogue/catalogueParams";
 import { ENTRY_TAB, ENVIRONMENTS_HEADER } from "./environmentOptions";
-import ImportBenchmarkDialog from "./benchmarks/ImportBenchmarkDialog";
 import { BENCHMARK_COPY } from "./benchmarks/benchmarkCopy";
 import {
   readReturnToIssue,
@@ -103,7 +108,6 @@ const dropNewBuildParams = (q) => {
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
   const { canEdit } = useSimulationAccess();
-  const [importOpen, setImportOpen] = useState(false);
   const TabPanel = TAB_PANELS[tab];
   const [params, setParams] = useSearchParams();
   const location = useLocation();
@@ -156,18 +160,57 @@ export default function EnvironmentsHome() {
   );
 
   const openCatalogue = useCallback(
-    () =>
+    (patch) =>
       setParams(
         (current) => {
+          const opts =
+            patch &&
+            typeof patch === "object" &&
+            !("nativeEvent" in patch) &&
+            !("target" in patch)
+              ? patch
+              : {};
+          const { from = "build", ...rest } = opts;
           const q = dropNewBuildParams(new URLSearchParams(current));
           q.delete(BUILD_PARAM);
           q.set("view", CATALOGUE_VIEW_VALUE);
-          q.set("from", "build");
-          return q;
+          q.set("from", from);
+          return writeCatalogueParams(q, rest);
         },
         { replace: true },
       ),
     [setParams],
+  );
+
+  const handleOpenAcquiringEntry = useCallback(
+    (entry) => {
+      if (!entry) return;
+      const isImport =
+        entry.acquisition?.kind === "benchmark_import" ||
+        resolvePrimaryAction(entry) === "import_benchmark";
+      if (isImport) {
+        openCatalogue({
+          from: "pill",
+          source: CATALOGUE_SOURCE_KIND.PUBLIC_BENCHMARK,
+          import: benchmarkIdForEntry(entry) || "",
+          import_id: entry.acquisition?.id || "",
+        });
+        return;
+      }
+      setParams(
+        (current) => {
+          const cleared = clearCatalogueFilters(
+            dropNewBuildParams(new URLSearchParams(current)),
+          );
+          cleared.delete(BUILD_PARAM);
+          cleared.set("view", CATALOGUE_VIEW_VALUE);
+          cleared.set("from", "pill");
+          return writeCatalogueParams(cleared, { entry: entry.entry_key });
+        },
+        { replace: true },
+      );
+    },
+    [openCatalogue],
   );
 
   const backToBuild = useCallback(
@@ -282,7 +325,12 @@ export default function EnvironmentsHome() {
                 variant="outlined"
                 disabled={!canEdit}
                 startIcon={<Iconify icon="solar:import-linear" width={13} />}
-                onClick={() => setImportOpen(true)}
+                onClick={() =>
+                  openCatalogue({
+                    source: CATALOGUE_SOURCE_KIND.PUBLIC_BENCHMARK,
+                    from: "import",
+                  })
+                }
                 sx={{ color: "text.primary", borderColor: "divider" }}
               >
                 {BENCHMARK_COPY.importButton}
@@ -313,7 +361,11 @@ export default function EnvironmentsHome() {
           onDiscard: () => setDiscardWay(row.key),
         }))}
       />
-      <Box
+      <Stack
+        direction="row"
+        alignItems="center"
+        justifyContent="space-between"
+        spacing={1.5}
         sx={{
           px: 3,
           borderBottom: "1px solid",
@@ -344,7 +396,8 @@ export default function EnvironmentsHome() {
             sx={TAB_SX}
           />
         </Tabs>
-      </Box>
+        <AcquisitionPill onSelectEntry={handleOpenAcquiringEntry} />
+      </Stack>
 
       <TabPanel
         onBuild={() => setBuildWay("")}
@@ -358,7 +411,11 @@ export default function EnvironmentsHome() {
         catalogueOpen={isCatalogueView}
         onWayChange={setBuildWay}
         onBrowseCatalogue={openCatalogue}
-        onBackFromCatalogue={backToBuild}
+        onBackFromCatalogue={
+          params.get("from") === "import" || params.get("from") === "pill"
+            ? closeDrawer
+            : backToBuild
+        }
         initialContainerImage={buildWay !== null ? initialContainerImage : null}
         onClose={() => {
           setInitialContainerImage(null);
@@ -373,12 +430,6 @@ export default function EnvironmentsHome() {
           setDiscardWay(null);
         }}
       />
-      {importOpen && (
-        <ImportBenchmarkDialog
-          open={importOpen}
-          onClose={() => setImportOpen(false)}
-        />
-      )}
     </Box>
   );
 }

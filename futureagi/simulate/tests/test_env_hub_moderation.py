@@ -1535,6 +1535,7 @@ def test_catalogue_source_community_filters_by_review_and_moderation_state() -> 
         assert member_resp.data["features"] == {
             "private_registry": True,
             "community_hub": True,
+            "benchmark_import": True,
         }
         assert [item["hub_ref"] for item in member_resp.data["results"]] == [
             "@catcommauthor/comm-approved"
@@ -1604,10 +1605,13 @@ def test_catalogue_hides_community_entries_facet_and_interest_when_public_publis
         assert viewer_all.data["features"] == {
             "private_registry": True,
             "community_hub": False,
+            "benchmark_import": True,
         }
-        assert [item["hub_ref"] for item in viewer_all.data["results"]] == [
-            "@rollbackviewer/viewer-private-world"
-        ]
+        assert [
+            item["hub_ref"]
+            for item in viewer_all.data["results"]
+            if item["hub_ref"] is not None
+        ] == ["@rollbackviewer/viewer-private-world"]
         assert all(
             item["source_kind"] != CatalogueSourceKind.COMMUNITY.value
             for item in viewer_all.data["results"]
@@ -1635,6 +1639,7 @@ def test_catalogue_hides_community_entries_facet_and_interest_when_public_publis
         assert author_all.data["features"] == {
             "private_registry": True,
             "community_hub": False,
+            "benchmark_import": True,
         }
         assert all(
             item["source_kind"] != CatalogueSourceKind.COMMUNITY.value
@@ -1706,6 +1711,7 @@ def test_catalogue_hides_community_entries_facet_and_interest_when_public_publis
         assert enabled_comm.data["features"] == {
             "private_registry": True,
             "community_hub": True,
+            "benchmark_import": True,
         }
         assert [item["hub_ref"] for item in enabled_comm.data["results"]] == [
             "@rollbackauthor/rollback-comm-world"

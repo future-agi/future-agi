@@ -1565,3 +1565,133 @@ class TestBenchmarkAdaptationSecurityAndParity:
             "evaluations. Not comparable to official leaderboard scores."
         )
         assert "user simulator" not in score["note"]
+
+
+class TestEnvPackageCodeAgentConnect:
+    """P2 + P3: imported `env_package` suites allow zero-tool code agents on Fit and Create."""
+
+    def _create_env_package_suite(self, organization, workspace, storage):
+        from simulate.models import HarnessEnvironmentRelease, HarnessSuiteRelease
+
+        scenario_doc = {
+            "key": "reverse-0",
+            "name": "Reverse text 0",
+            "persona": {"name": "Evaluator", "instructions": "Reverse: hello"},
+            "goal": "Return olleh",
+            "criteria": [],
+        }
+        suite_manifest = {
+            "schema_version": SUITE_RELEASE_SCHEMA,
+            "source": "env_package",
+            "world_runtime": "env_package_world",
+            "name": "verifiers-reverse-text",
+            "scenarios": [
+                {
+                    "key": "reverse-0",
+                    "path": "scenarios/reverse-0",
+                    "origin": "base",
+                }
+            ],
+            "files": [],
+        }
+        suite_manifest["digest"] = release_manifest_digest(suite_manifest)
+        env_manifest = {
+            "schema_version": ENVIRONMENT_RELEASE_SCHEMA,
+            "source": "env_package",
+            "world_runtime": "env_package_world",
+            "name": "verifiers-reverse-text",
+            "files": [],
+        }
+        env_manifest["digest"] = release_manifest_digest(env_manifest)
+
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+            raw = canonical_json_bytes(scenario_doc)
+            info = tarfile.TarInfo(name="scenarios/reverse-0/scenario.json")
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
+        suite_key = f"harness-releases/test/{suite_manifest['digest']}.tar.gz"
+        env_key = f"harness-releases/test/{env_manifest['digest']}.tar.gz"
+        storage.objects[suite_key] = buf.getvalue()
+        storage.objects[env_key] = buf.getvalue()
+
+        env_rel = HarnessEnvironmentRelease.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            digest=env_manifest["digest"],
+            name="verifiers-reverse-text",
+            object_key=env_key,
+            manifest=env_manifest,
+            tools=[],
+            policy={},
+        )
+        suite_rel = HarnessSuiteRelease.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            environment=env_rel,
+            digest=suite_manifest["digest"],
+            name="verifiers-reverse-text",
+            object_key=suite_key,
+            manifest=suite_manifest,
+            personas=[
+                {
+                    "scenario_key": "reverse-0",
+                    "name": "Reverse text 0",
+                    "folder": "scenarios/reverse-0",
+                }
+            ],
+        )
+        return env_rel, suite_rel
+
+    def test_fit_and_adaptation_allow_zero_tool_code_agent_on_env_package_suite(
+        self, auth_client, organization, workspace, storage, monkeypatch
+    ):
+        _env_rel, suite = self._create_env_package_suite(
+            organization, workspace, storage
+        )
+        assert harness_releases.is_env_package_suite(suite) is True
+        assert is_public_benchmark_suite(suite) is False
+
+        version = _make_code_agent(
+            organization,
+            workspace,
+            monkeypatch,
+            name="Zero-Tool Reverse Agent",
+            contract=TOOLLESS_AGENT_CONTRACT,
+        )
+
+        # P3: Fit accepts zero-tool code agent on env_package suite without 409 agent_has_no_tools.
+        fit_resp = auth_client.post(
+            FIT_URL,
+            {"suite_id": str(suite.id), "agent_version_id": str(version.id)},
+            format="json",
+        )
+        assert fit_resp.status_code == 200, fit_resp.content
+
+        # P2: Create adaptation routes to direct canonical composition (no Postgres adaptation job).
+        dispatched_runs: list[str] = []
+        monkeypatch.setattr(
+            harness_releases,
+            "_run_measurable",
+            lambda job, comp_id: (dispatched_runs.append(comp_id) or job),
+        )
+        adapt_resp = auth_client.post(
+            ADAPTATIONS_URL,
+            {
+                "suite_id": str(suite.id),
+                "agent_version_id": str(version.id),
+                "name": "Reverse Agent on Verifiers",
+                "idempotency_key": "p2-env-pkg-zero-tool",
+                "mode": "run",
+            },
+            format="json",
+        )
+        assert adapt_resp.status_code == 202, adapt_resp.content
+        job_id = adapt_resp.json()["job"]["job_id"]
+        job = HostedHarnessJob.objects.get(id=job_id)
+        assert job.state == HostedHarnessJob.State.COMPLETED
+        assert harness_releases.composition_of(job) is not None
+        assert harness_releases.adaptation_of(job) is None
+        assert isinstance((job.payload.get("metadata") or {}).get(CODE_AGENT), dict)
+        assert job.payload["agent"]["connector"] == MCP_CLIENT
+        assert dispatched_runs == [str(job.id)]

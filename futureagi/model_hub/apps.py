@@ -126,6 +126,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # Prepares the full history of Error Feed escalation for one workspace.
         "prepare_feed_escalation_evidence",
         "harness_versions_backfill",
+        "import_upstream_env",
         "integrations_reencrypt",
         "migrate",
         "seal_org_api_keys",

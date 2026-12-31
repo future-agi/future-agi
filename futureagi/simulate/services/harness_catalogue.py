@@ -13,7 +13,7 @@ import re
 import shlex
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import structlog
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from django.db.models import (
     Case,
     Count,
@@ -42,8 +43,14 @@ from simulate.models import (
     HarnessCatalogueExternalEntry,
     HarnessCatalogueInterest,
     HarnessEnvironmentRelease,
+    HostedHarnessJob,
 )
 from simulate.models.env_hub import EnvHubCertification
+from simulate.models.env_hub_upstream import UpstreamPinState
+from simulate.models.harness_benchmark import (
+    BenchmarkImportStatus,
+    HarnessBenchmarkImport,
+)
 from simulate.selectors.env_hub import (
     COMMUNITY_PUBLISHER_Q,
     DEFERRED_LIST_FIELDS,
@@ -158,6 +165,20 @@ ECOSYSTEM_LABELS: dict[str, str] = {
 }
 
 SORT_OPTIONS: tuple[str, ...] = ("most_used", "name", "tasks", "recent")
+
+PRIMARY_ACTIONS: tuple[str, ...] = (
+    "use",
+    "import_benchmark",
+    "prepare",
+    "add",
+    "byo_cli",
+    "request",
+)
+
+ACQUISITION_KINDS: tuple[str, ...] = (
+    "upstream_prepare",
+    "benchmark_import",
+)
 
 MAX_EXTERNAL_ENTRIES_PER_WORKSPACE = 200
 DEFAULT_UNPAGINATED_COMMUNITY_LIMIT = 200
@@ -347,7 +368,16 @@ def _catalogue_features(*, private_registry_enabled: bool) -> dict[str, bool]:
         "community_hub": _community_hub_enabled(
             private_registry_enabled=private_registry_enabled
         ),
+        "benchmark_import": True,
     }
+
+
+def _is_public_addable_hub_version(hub_version: EnvHubVersion) -> bool:
+    return bool(
+        is_public_version(hub_version)
+        and is_certified_hub_version(hub_version)
+        and not is_official_hub_version(hub_version)
+    )
 
 
 def _can_fork_hub_version(
@@ -356,7 +386,7 @@ def _can_fork_hub_version(
     *,
     private_registry_enabled: bool,
 ) -> bool:
-    if not private_registry_enabled or hub_version is None:
+    if hub_version is None:
         return False
     if hub_version.byo_only or hub_version.environment_release_id is None:
         return False
@@ -367,10 +397,10 @@ def _can_fork_hub_version(
         or publisher.owner_org_id == organization.id
     )
     if same_org:
-        return bool(
-            hub_version.suite_release_id is not None
-            or hub_version.public_suite_release_id is not None
-        )
+        # Already owned by this org: primary action is `use`, never redundant fork/`add`.
+        return False
+    if not private_registry_enabled and not _is_public_addable_hub_version(hub_version):
+        return False
     if hub_version.public_suite_release_id is None:
         return False
     splits = hub_version.split_counts
@@ -386,8 +416,17 @@ def _can_fork_hub_version(
 
 
 _PREPARABLE_UPSTREAM_STATES = frozenset(
-    {"discovered", "pointer", "materializing", "certifying"}
+    {"discovered", "pointer", "materializing", "certifying", "failed"}
 )
+_ACQUIRING_UPSTREAM_STATES = frozenset({"materializing", "certifying", "failed"})
+_RUNNING_UPSTREAM_STATES = frozenset({"materializing", "certifying"})
+_RUNNING_BENCHMARK_IMPORT_STATES = frozenset(
+    {
+        BenchmarkImportStatus.CHECKING_PARITY.value,
+        BenchmarkImportStatus.LOCKING.value,
+    }
+)
+_DEFAULT_ACQUISITION_POLL_SECONDS = 5
 
 
 def _upstream_pins_by_version_id(
@@ -463,7 +502,10 @@ def _upstream_drawer_fields(
             "can_prepare": False,
             "upstream_byo_cli_command": None,
             "upstream_url": None,
+            "acquisition": None,
         }
+
+    from simulate.services.env_hub.importers.state import is_prepare_stale
 
     tier = int(upstream_pin.tier)
     state = str(upstream_pin.state)
@@ -490,6 +532,24 @@ def _upstream_drawer_fields(
             else f"alk env import {quoted_ref}"
         )
 
+    acquisition: dict[str, Any] | None = None
+    if state in _ACQUIRING_UPSTREAM_STATES and upstream_pin.tombstoned_at is None:
+        stale = is_prepare_stale(upstream_pin)
+        is_running = state in _RUNNING_UPSTREAM_STATES and not stale
+        started_dt = upstream_pin.prepare_started_at or upstream_pin.updated_at
+        acquisition = {
+            "kind": "upstream_prepare",
+            "id": str(upstream_pin.id),
+            "state": state,
+            "started_at": started_dt.isoformat() if started_dt is not None else None,
+            "error_code": (upstream_pin.last_error_code or None),
+            "error_message": (upstream_pin.last_error_message or None),
+            "stale": stale,
+            "poll_after_seconds": (
+                _DEFAULT_ACQUISITION_POLL_SECONDS if is_running else None
+            ),
+        }
+
     return {
         "upstream_ecosystem": str(upstream_pin.ecosystem) or None,
         "upstream_tier": tier,
@@ -498,6 +558,7 @@ def _upstream_drawer_fields(
         "can_prepare": can_prepare,
         "upstream_byo_cli_command": cli_command,
         "upstream_url": upstream_url,
+        "acquisition": acquisition,
     }
 
 
@@ -511,7 +572,23 @@ def _hub_drawer_fields(
     upstream_pin: EnvHubUpstreamPin | None = None,
 ) -> dict[str, Any]:
     upstream_fields = _upstream_drawer_fields(hub_version, upstream_pin)
-    if not private_registry_enabled or hub_version is None:
+    if hub_version is None:
+        return {
+            "hub_ref": None,
+            "hub_handle": None,
+            "hub_name": None,
+            "hub_version": None,
+            "can_fork": False,
+            "can_moderate": False,
+            "can_report": False,
+            **upstream_fields,
+        }
+    can_fork = _can_fork_hub_version(
+        hub_version,
+        organization,
+        private_registry_enabled=private_registry_enabled,
+    )
+    if not private_registry_enabled and not can_fork:
         return {
             "hub_ref": None,
             "hub_handle": None,
@@ -530,17 +607,28 @@ def _hub_drawer_fields(
         "hub_handle": publisher.handle,
         "hub_name": entry.name,
         "hub_version": hub_version.version,
-        "can_fork": _can_fork_hub_version(
-            hub_version,
-            organization,
-            private_registry_enabled=private_registry_enabled,
-        ),
+        "can_fork": can_fork,
         "can_moderate": bool(
             community_hub_enabled and user_is_maintainer and is_public
         ),
         "can_report": bool(community_hub_enabled and is_public),
         **upstream_fields,
     }
+
+
+def _primary_action(entry: Mapping[str, Any]) -> str:
+    """Choose the single canonical primary card/drawer action for any catalogue entry."""
+    if entry.get("can_run"):
+        return "use"
+    if str(entry.get("entry_key") or "").startswith("public_benchmark:"):
+        return "import_benchmark"
+    if entry.get("can_prepare"):
+        return "prepare"
+    if entry.get("byo_only"):
+        return "byo_cli"
+    if entry.get("can_fork") and entry.get("release") is None:
+        return "add"
+    return "request"
 
 
 def _official_hub_name_or_none(raw_name: str) -> str | None:
@@ -731,7 +819,23 @@ def _apply_community_sql_filters(
     q: str = "",
     category: str = "",
     release: str = "",
+    acquiring: bool = False,
 ):
+    if acquiring:
+        acquiring_pin_match = EnvHubUpstreamPin.no_workspace_objects.filter(
+            Q(sealed_version_id=OuterRef("pk"))
+            | Q(pointer_version_id=OuterRef("pk"))
+            | Q(certifying_version_id=OuterRef("pk")),
+            state__in=(
+                UpstreamPinState.MATERIALIZING,
+                UpstreamPinState.CERTIFYING,
+                UpstreamPinState.FAILED,
+            ),
+            tombstoned_at__isnull=True,
+            deleted=False,
+        )
+        qs = qs.filter(Exists(acquiring_pin_match))
+
     if ecosystem:
         pin_match = EnvHubUpstreamPin.no_workspace_objects.filter(
             Q(sealed_version_id=OuterRef("pk"))
@@ -825,6 +929,7 @@ def _community_hub_versions(
     q: str = "",
     category: str = "",
     release: str = "",
+    acquiring: bool = False,
     exclude_env_digests: Collection[str] = (),
     exclude_suite_digests: Collection[str] = (),
 ) -> tuple[EnvHubVersion, ...]:
@@ -843,6 +948,7 @@ def _community_hub_versions(
         q=q,
         category=category,
         release=release,
+        acquiring=acquiring,
     )
     return tuple(qs.order_by("-published_at", "-semver_key", "-id")[:resolved_limit])
 
@@ -1363,6 +1469,8 @@ def _serialize_release_entry(
     private_registry_enabled: bool = False,
     community_hub_enabled: bool = False,
     user_is_maintainer: bool = False,
+    user_id: Any = None,
+    creator_id: Any = None,
     catalog_by_name: dict[str, dict[str, Any]] | None = None,
     catalog_by_suite_digest: dict[str, dict[str, Any]] | None = None,
     trainable_splits_by_suite_id: Mapping[str, dict[str, int]] | None = None,
@@ -1580,7 +1688,44 @@ def _serialize_release_entry(
             hub_version, can_run=can_run
         )
 
-    return {
+    resolved_creator_id = creator_id
+    if (
+        resolved_creator_id is None
+        and not is_system
+        and hub_version is not None
+        and hub_version.submitted_by_id is not None
+    ):
+        resolved_creator_id = hub_version.submitted_by_id
+    if is_system:
+        created_by_me = False
+    elif resolved_creator_id is not None:
+        created_by_me = bool(
+            user_id is not None and str(resolved_creator_id) == str(user_id)
+        )
+    else:
+        created_by_me = bool(user_id is not None)
+
+    release_payload = {
+        **release,
+        "created_by": (
+            str(resolved_creator_id) if resolved_creator_id is not None else None
+        ),
+        "created_by_me": created_by_me,
+    }
+    benchmark_id = (
+        str(benchmark_release.get("benchmark_id") or manifest.get("benchmark_id") or "")
+        or None
+    )
+
+    drawer_fields = _hub_drawer_fields(
+        hub_version,
+        organization,
+        private_registry_enabled=private_registry_enabled,
+        community_hub_enabled=community_hub_enabled,
+        user_is_maintainer=user_is_maintainer,
+        upstream_pin=upstream_pin,
+    )
+    entry_payload: dict[str, Any] = {
         "id": str(release["id"]),
         "entry_key": resolved_entry_key,
         "name": title,
@@ -1615,7 +1760,7 @@ def _serialize_release_entry(
         "is_user_added": False,
         "system": is_system,
         "created_at": created_at.isoformat() if created_at is not None else None,
-        "release": release,
+        "release": release_payload,
         "license_spdx": (
             catalog_meta["license_spdx"] if catalog_meta else hub_metadata.license_spdx
         ),
@@ -1633,15 +1778,12 @@ def _serialize_release_entry(
         "domain": catalog_meta["domain"] if catalog_meta else None,
         "module": catalog_meta["module"] if catalog_meta else None,
         "attribution": catalog_meta["attribution"] if catalog_meta else None,
-        **_hub_drawer_fields(
-            hub_version,
-            organization,
-            private_registry_enabled=private_registry_enabled,
-            community_hub_enabled=community_hub_enabled,
-            user_is_maintainer=user_is_maintainer,
-            upstream_pin=upstream_pin,
-        ),
+        "benchmark_id": benchmark_id,
+        "created_by_me": created_by_me,
+        **drawer_fields,
     }
+    entry_payload["primary_action"] = _primary_action(entry_payload)
+    return entry_payload
 
 
 def _serialize_hub_entry(
@@ -1678,7 +1820,7 @@ def _serialize_hub_entry(
         upstream_pin=upstream_pin,
     )
 
-    return {
+    entry_payload: dict[str, Any] = {
         "id": str(hub_version.environment_release_id or hub_version.id),
         "entry_key": entry_key,
         "name": entry.title or _humanize_name(entry.name),
@@ -1719,8 +1861,12 @@ def _serialize_hub_entry(
         "system": False,
         "created_at": created_at.isoformat() if created_at is not None else None,
         "release": None,
+        "benchmark_id": None,
+        "created_by_me": False,
         **drawer_fields,
     }
+    entry_payload["primary_action"] = _primary_action(entry_payload)
+    return entry_payload
 
 
 def _serialize_external_entry(
@@ -1791,7 +1937,251 @@ def _serialize_external_entry(
         "can_prepare": False,
         "upstream_byo_cli_command": None,
         "upstream_url": None,
+        "acquisition": None,
+        "benchmark_id": None,
+        "created_by_me": False,
+        "primary_action": "request",
     }
+
+
+_BENCHMARK_CODING_RUNNER_KINDS = frozenset({"container_shell", "repo_patch_swe"})
+_BENCHMARK_DOMAIN_CATEGORY: Mapping[str, str] = {
+    "retail": "retail",
+    "airline": "travel",
+    "telecom": "saas",
+    "banking_knowledge": "banking",
+    "security_ctf": "safety",
+    "software_engineering": "software",
+    "code_generation": "software",
+    "cli_systems": "software",
+    "terminal": "software",
+    "terminal_ops": "software",
+    "competition_math": "education",
+    "grade_school_math": "education",
+    "symbolic_reasoning": "education",
+}
+
+
+def _map_benchmark_facets(
+    spec: Mapping[str, Any],
+) -> tuple[str, str | None, str]:
+    """Map a public benchmark catalog spec to canonical catalogue facets."""
+    runner_kind = str(spec.get("runner_kind") or "").strip().lower()
+    raw_agent_type = str(spec.get("agent_type") or "").strip().lower()
+    raw_category = str(spec.get("category") or "").strip().lower()
+    raw_domain = str(spec.get("domain") or "").strip().lower()
+
+    if runner_kind in _BENCHMARK_CODING_RUNNER_KINDS or raw_agent_type == "coding_agent":
+        agent_type = _HubAgentType.CODING.value
+    elif raw_agent_type in AGENT_TYPE_LABELS:
+        agent_type = raw_agent_type
+    else:
+        agent_type = _HubAgentType.CHAT.value
+
+    if (
+        runner_kind in _BENCHMARK_CODING_RUNNER_KINDS
+        or raw_category in ("coding_swe", "terminal_cli")
+        or agent_type == _HubAgentType.CODING.value
+    ):
+        task_type: str | None = _HubTaskType.CODING_TERMINAL.value
+    elif raw_category == "customer_service":
+        task_type = _HubTaskType.CUSTOMER_SUPPORT.value
+    elif raw_domain == "banking_knowledge":
+        task_type = _HubTaskType.KNOWLEDGE_SEARCH.value
+    elif raw_domain in _DOMAIN_TASK_TYPE:
+        task_type = _DOMAIN_TASK_TYPE[raw_domain].value
+    else:
+        task_type = None
+
+    if raw_domain in _BENCHMARK_DOMAIN_CATEGORY:
+        category = _BENCHMARK_DOMAIN_CATEGORY[raw_domain]
+    elif raw_domain in CATEGORY_LABELS:
+        category = raw_domain
+    elif raw_category in CATEGORY_LABELS:
+        category = raw_category
+    else:
+        category = _HubDomain.GENERAL.value
+
+    return agent_type, task_type, category
+
+
+def _benchmark_import_acquisition(
+    latest_import: HarnessBenchmarkImport | None,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """Build the unified ``acquisition`` payload from an org's latest non-locked benchmark import."""
+    if latest_import is None or latest_import.status == BenchmarkImportStatus.LOCKED:
+        return None
+
+    from simulate.services.env_hub.importers.state import (
+        upstream_prepare_stale_seconds,
+    )
+
+    state = str(latest_import.status)
+    is_running = state in _RUNNING_BENCHMARK_IMPORT_STATES
+    live_job: HostedHarnessJob | None = None
+    if state == BenchmarkImportStatus.LOCKING:
+        live_job = latest_import.lock_job if latest_import.lock_job_id else None
+    elif state == BenchmarkImportStatus.CHECKING_PARITY:
+        live_job = latest_import.parity_job if latest_import.parity_job_id else None
+
+    started_dt = (
+        (live_job.created_at if live_job is not None else None)
+        or latest_import.updated_at
+        or latest_import.created_at
+    )
+    current_time = now if now is not None else timezone.now()
+    threshold = timedelta(seconds=upstream_prepare_stale_seconds())
+
+    stale = False
+    if is_running:
+        if live_job is not None:
+            if live_job.state in (
+                HostedHarnessJob.State.FAILED,
+                HostedHarnessJob.State.CANCELED,
+            ):
+                stale = True
+            elif live_job.state != HostedHarnessJob.State.COMPLETED:
+                ref_dt = live_job.updated_at or live_job.created_at
+                if ref_dt is not None and (current_time - ref_dt) > threshold:
+                    stale = True
+        else:
+            ref_dt = latest_import.updated_at or latest_import.created_at
+            if ref_dt is not None and (current_time - ref_dt) > threshold:
+                stale = True
+
+    error_code: str | None = None
+    error_message: str | None = None
+    raw_failure = latest_import.job_failure
+    if not isinstance(raw_failure, Mapping) and live_job is not None:
+        if live_job.state in (
+            HostedHarnessJob.State.FAILED,
+            HostedHarnessJob.State.CANCELED,
+        ) and isinstance(live_job.failure, Mapping):
+            raw_failure = live_job.failure
+    if isinstance(raw_failure, Mapping):
+        error_code = str(raw_failure.get("code") or "") or None
+        error_message = str(raw_failure.get("message") or "") or None
+    elif state == BenchmarkImportStatus.PARITY_FAILED:
+        parity = (
+            latest_import.parity_report
+            if isinstance(latest_import.parity_report, Mapping)
+            else {}
+        )
+        mismatch = parity.get("mismatch") if isinstance(parity, Mapping) else None
+        error_code = "parity_failed"
+        if isinstance(mismatch, Mapping) and mismatch.get("why"):
+            error_message = str(mismatch["why"])[:500]
+        else:
+            error_message = "Reference parity check did not match upstream."
+
+    return {
+        "kind": "benchmark_import",
+        "id": str(latest_import.id),
+        "state": state,
+        "started_at": started_dt.isoformat() if started_dt is not None else None,
+        "error_code": error_code,
+        "error_message": error_message,
+        "stale": stale,
+        "poll_after_seconds": (
+            _DEFAULT_ACQUISITION_POLL_SECONDS if is_running and not stale else None
+        ),
+    }
+
+
+def _serialize_benchmark_spec_entry(
+    spec: Mapping[str, Any],
+    latest_import: HarnessBenchmarkImport | None,
+    *,
+    interest_by_key: dict[str, tuple[int, bool]],
+) -> dict[str, Any]:
+    """Serialize one importable public/private benchmark spec into the unified catalogue shape."""
+    benchmark_id = str(spec["id"])
+    entry_key = f"public_benchmark:{benchmark_id}"
+    interest_count, user_requested = interest_by_key.get(entry_key, (0, False))
+    agent_type, task_type, category = _map_benchmark_facets(spec)
+    split_counts = _parse_split_counts(spec.get("default_splits"))
+    splits = list(split_counts.keys())
+    raw_tasks = spec.get("upstream_total_tasks")
+    tasks_count = (
+        int(raw_tasks)
+        if not isinstance(raw_tasks, bool) and isinstance(raw_tasks, int)
+        else None
+    )
+    upstream_url = _safe_https_url(spec.get("upstream_url"))
+    summary = str(spec.get("summary") or "")
+    description = str(spec.get("description") or summary)
+    acquisition = _benchmark_import_acquisition(latest_import)
+
+    entry_payload: dict[str, Any] = {
+        "id": entry_key,
+        "entry_key": entry_key,
+        "name": str(spec.get("name") or _humanize_name(benchmark_id)),
+        "tagline": summary,
+        "description": description,
+        "source_kind": CatalogueSourceKind.PUBLIC_BENCHMARK.value,
+        "source_label": SOURCE_LABELS[CatalogueSourceKind.PUBLIC_BENCHMARK.value],
+        "source_host": (
+            str(spec.get("upstream") or "").strip()
+            or SOURCE_LABELS[CatalogueSourceKind.PUBLIC_BENCHMARK.value]
+        ),
+        "source_url": upstream_url,
+        "agent_type": agent_type,
+        "agent_type_label": AGENT_TYPE_LABELS[agent_type],
+        "task_type": task_type,
+        "task_type_label": TASK_TYPE_LABELS[task_type] if task_type else None,
+        "category": category,
+        "category_label": CATEGORY_LABELS[category],
+        "license_spdx": spec.get("license_spdx") or (str(spec.get("license") or "").strip() or None),
+        "license_label": spec.get("license_label"),
+        "license_notice": "",
+        "commercial_use": spec.get("commercial_use"),
+        "backed_task_count": spec.get("backed_task_count"),
+        "upstream_total_tasks": tasks_count,
+        "evaluation_only": spec.get("evaluation_only"),
+        "domain": str(spec.get("domain") or "") or None,
+        "module": spec.get("module"),
+        "attribution": spec.get("attribution"),
+        "support_status": "checks_pending",
+        "support_label": SUPPORT_LABELS["checks_pending"],
+        "support_note": str(spec.get("access_note") or ""),
+        "can_run": False,
+        "tasks_count": tasks_count,
+        "splits": splits,
+        "split_counts": split_counts,
+        "rl_access": "not_runnable",
+        "rl_access_label": RL_ACCESS_LABELS["not_runnable"],
+        "release_version": str(spec.get("default_revision") or "") or None,
+        "release_status": "unreleased",
+        "release_status_label": RELEASE_STATUS_LABELS["unreleased"],
+        "usage_count": 0,
+        "interest_count": interest_count,
+        "user_requested": user_requested,
+        "is_user_added": False,
+        "system": str(spec.get("family") or "") != "private",
+        "created_at": None,
+        "release": None,
+        "hub_ref": None,
+        "hub_handle": None,
+        "hub_name": None,
+        "hub_version": None,
+        "can_fork": False,
+        "can_moderate": False,
+        "can_report": False,
+        "upstream_ecosystem": None,
+        "upstream_tier": None,
+        "upstream_state": None,
+        "byo_only": False,
+        "can_prepare": False,
+        "upstream_byo_cli_command": None,
+        "upstream_url": upstream_url,
+        "acquisition": acquisition,
+        "benchmark_id": benchmark_id,
+        "created_by_me": False,
+    }
+    entry_payload["primary_action"] = _primary_action(entry_payload)
+    return entry_payload
 
 
 def _digest_already_seen(
@@ -1851,6 +2241,7 @@ def _safe_trainable_ready_splits(
 @dataclass(slots=True)
 class _NonCommunityContext:
     organization: Any
+    user_id: Any
     include_private_hub: bool
     community_hub_enabled: bool
     user_is_maintainer: bool
@@ -1859,8 +2250,11 @@ class _NonCommunityContext:
     catalog_by_name: dict[str, dict[str, Any]]
     catalog_by_suite_digest: dict[str, dict[str, Any]]
     trainable_splits_by_suite_id: dict[str, dict[str, int]]
+    creator_by_release_id: dict[str, Any]
     release_records: list[dict[str, Any]]
     private_records: list[dict[str, Any]]
+    benchmark_specs: list[dict[str, Any]]
+    latest_imports_by_benchmark_id: dict[str, HarnessBenchmarkImport]
     external_rows: list[HarnessCatalogueExternalEntry]
     hub_versions: list[EnvHubVersion]
     seen_env_digests: set[str]
@@ -2031,8 +2425,68 @@ def _load_non_community_context(
             )
 
     external_rows = list(_external_entries_queryset(organization, workspace))
+
+    creator_by_release_id: dict[str, Any] = {}
+    non_system_release_ids = [
+        str(rec["release"]["id"])
+        for rec in release_records
+        if not bool(rec["release"].get("system")) and rec["release"].get("id")
+    ]
+    if non_system_release_ids:
+        for row in HarnessBenchmarkImport.no_workspace_objects.filter(
+            organization=organization,
+            locked_environment_release_id__in=non_system_release_ids,
+            deleted=False,
+        ).values("locked_environment_release_id", "created_by_id"):
+            if row["created_by_id"] is not None:
+                creator_by_release_id[str(row["locked_environment_release_id"])] = row[
+                    "created_by_id"
+                ]
+
+    locked_benchmark_ids: set[str] = set()
+    for rec in release_records:
+        bench_rel = rec["release"].get("benchmark_release") or {}
+        bench_id = str(
+            bench_rel.get("benchmark_id")
+            or (rec["manifest"] or {}).get("benchmark_id")
+            or ""
+        ).strip()
+        if bench_id:
+            locked_benchmark_ids.add(bench_id)
+
+    from simulate.services.harness_releases import in_scope as _in_scope
+    from simulate.services.public_benchmarks import list_importable_benchmarks
+
+    raw_benchmark_specs = list_importable_benchmarks(organization)
+    benchmark_specs = [
+        spec
+        for spec in raw_benchmark_specs
+        if str(spec.get("id") or "") not in locked_benchmark_ids
+    ]
+    remaining_benchmark_ids = [
+        str(spec["id"]) for spec in benchmark_specs if spec.get("id")
+    ]
+    latest_imports_by_benchmark_id: dict[str, HarnessBenchmarkImport] = {}
+    if remaining_benchmark_ids:
+        latest_rows = (
+            HarnessBenchmarkImport.no_workspace_objects.filter(
+                _in_scope(workspace),
+                organization=organization,
+                benchmark_id__in=remaining_benchmark_ids,
+                deleted=False,
+            )
+            .exclude(status=BenchmarkImportStatus.LOCKED)
+            .select_related("parity_job", "lock_job")
+            .order_by("benchmark_id", "-created_at", "-id")
+            .distinct("benchmark_id")
+        )
+        latest_imports_by_benchmark_id = {
+            row.benchmark_id: row for row in latest_rows
+        }
+
     return _NonCommunityContext(
         organization=organization,
+        user_id=getattr(user, "id", None),
         include_private_hub=include_private_hub,
         community_hub_enabled=community_hub_enabled,
         user_is_maintainer=user_is_maintainer,
@@ -2041,8 +2495,11 @@ def _load_non_community_context(
         catalog_by_name=catalog_by_name,
         catalog_by_suite_digest=catalog_by_suite_digest,
         trainable_splits_by_suite_id=trainable_splits_by_suite_id,
+        creator_by_release_id=creator_by_release_id,
         release_records=release_records,
         private_records=private_records,
+        benchmark_specs=benchmark_specs,
+        latest_imports_by_benchmark_id=latest_imports_by_benchmark_id,
         external_rows=external_rows,
         hub_versions=hub_versions,
         seen_env_digests=seen_env_digests,
@@ -2075,6 +2532,8 @@ def _serialize_non_community_entries(
                 private_registry_enabled=ctx.include_private_hub,
                 community_hub_enabled=ctx.community_hub_enabled,
                 user_is_maintainer=ctx.user_is_maintainer,
+                user_id=ctx.user_id,
+                creator_id=ctx.creator_by_release_id.get(str(rec["release"]["id"])),
                 catalog_by_name=ctx.catalog_by_name,
                 catalog_by_suite_digest=ctx.catalog_by_suite_digest,
                 trainable_splits_by_suite_id=ctx.trainable_splits_by_suite_id,
@@ -2099,6 +2558,10 @@ def _serialize_non_community_entries(
                     private_registry_enabled=ctx.include_private_hub,
                     community_hub_enabled=ctx.community_hub_enabled,
                     user_is_maintainer=ctx.user_is_maintainer,
+                    user_id=ctx.user_id,
+                    creator_id=ctx.creator_by_release_id.get(
+                        str(rec["release"]["id"])
+                    ),
                 )
             )
         else:
@@ -2115,6 +2578,16 @@ def _serialize_non_community_entries(
                     upstream_pin=upstream_pins_by_version_id.get(private_version.id),
                 )
             )
+
+    for spec in ctx.benchmark_specs:
+        bench_id = str(spec["id"])
+        entries.append(
+            _serialize_benchmark_spec_entry(
+                spec,
+                ctx.latest_imports_by_benchmark_id.get(bench_id),
+                interest_by_key=ctx.interest_by_key,
+            )
+        )
 
     for external in ctx.external_rows:
         entries.append(
@@ -2206,6 +2679,15 @@ def _entry_exists_for_org(organization, workspace, entry_key: str) -> bool:
     """Check whether `entry_key` belongs to a visible catalogue entry without aggregating counts."""
     if not entry_key:
         return False
+    if entry_key.startswith("public_benchmark:"):
+        from simulate.services.public_benchmarks import list_importable_benchmarks
+
+        target_id = entry_key.removeprefix("public_benchmark:")
+        if any(
+            str(spec.get("id") or "") == target_id
+            for spec in list_importable_benchmarks(organization)
+        ):
+            return True
     if entry_key.startswith("ext:"):
         return bool(
             _external_entries_queryset(organization, workspace)
@@ -2289,6 +2771,7 @@ def _entry_matches_filters(
     source: str = "",
     ecosystem: str = "",
     release: str = "",
+    acquiring: bool = False,
 ) -> bool:
     return (
         _matches_query(entry, q)
@@ -2300,6 +2783,7 @@ def _entry_matches_filters(
         and (not source or entry["source_kind"] == source)
         and (not ecosystem or entry.get("upstream_ecosystem") == ecosystem)
         and (not release or entry["release_status"] == release)
+        and (not acquiring or entry.get("acquisition") is not None)
     )
 
 
@@ -2785,6 +3269,7 @@ def list_catalogue(
     source: str = "",
     ecosystem: str = "",
     release: str = "",
+    acquiring: bool = False,
     sort: str = "most_used",
     page: int | None = None,
     page_size: int | None = None,
@@ -2827,6 +3312,7 @@ def list_catalogue(
             or split
             or ecosystem
             or release
+            or acquiring
         )
 
         if not community_hub_enabled:
@@ -2847,6 +3333,7 @@ def list_catalogue(
                     source=source,
                     ecosystem=ecosystem,
                     release=release,
+                    acquiring=acquiring,
                 )
             ]
             ordered = _sort_entries(filtered, resolved_sort)
@@ -2880,6 +3367,7 @@ def list_catalogue(
                     source=source,
                     ecosystem=ecosystem,
                     release=release,
+                    acquiring=acquiring,
                 )
             ]
             ordered = _sort_entries(filtered, resolved_sort)
@@ -2894,6 +3382,7 @@ def list_catalogue(
                     q=q,
                     category=category,
                     release=release,
+                    acquiring=acquiring,
                     exclude_env_digests=ctx.seen_env_digests,
                     exclude_suite_digests=ctx.seen_suite_digests,
                 )
@@ -2922,6 +3411,7 @@ def list_catalogue(
                     source=source,
                     ecosystem=ecosystem,
                     release=release,
+                    acquiring=acquiring,
                 )
             ]
             ordered = _sort_entries(filtered, resolved_sort)
@@ -2982,6 +3472,7 @@ def list_catalogue(
                 source=source,
                 ecosystem=ecosystem,
                 release=release,
+                acquiring=acquiring,
             )
         ],
         resolved_sort,
@@ -3018,6 +3509,7 @@ def list_catalogue(
             q=q,
             category=category,
             release=release,
+            acquiring=acquiring,
         )
         needle = q.strip().lower()
         needs_python_community_filter = bool(

@@ -99,6 +99,7 @@ RUN_MANIFEST_SCHEMA = "futureagi.run-manifest.v1"
 ADAPTATION_RESULT_SCHEMA = "futureagi.adaptation-result.v1"
 RUNTIME_ENGINE = "postgres"
 ENV_PACKAGE_SOURCE = "env_package"
+ENV_PACKAGE_WORLD_RUNTIME = "env_package_world"
 ENV_PACKAGE_PROOF_ENGINE = "env_package_contrast"
 BENCHMARK_PROOF_ENGINES: frozenset[str] = frozenset(
     {
@@ -706,6 +707,164 @@ def is_public_benchmark_suite(suite: HarnessSuiteRelease | None) -> bool:
         env.manifest if env is not None and isinstance(env.manifest, Mapping) else {}
     )
     return env_manifest.get("source") == "public_benchmark"
+
+
+def is_env_package_suite(suite: HarnessSuiteRelease | None) -> bool:
+    """Whether `suite` (or its environment release) is an imported Env Hub ``env_package`` release."""
+    if suite is None:
+        return False
+    suite_manifest = suite.manifest if isinstance(suite.manifest, Mapping) else {}
+    if (
+        suite_manifest.get("source") == ENV_PACKAGE_SOURCE
+        or suite_manifest.get("world_runtime") == ENV_PACKAGE_WORLD_RUNTIME
+    ):
+        return True
+    env = getattr(suite, "environment", None)
+    env_manifest = (
+        env.manifest if env is not None and isinstance(env.manifest, Mapping) else {}
+    )
+    return (
+        env_manifest.get("source") == ENV_PACKAGE_SOURCE
+        or env_manifest.get("world_runtime") == ENV_PACKAGE_WORLD_RUNTIME
+    )
+
+
+def create_env_package_adaptation(
+    organization,
+    workspace,
+    *,
+    suite: HarnessSuiteRelease,
+    agent_version: AgentVersion,
+    name: str,
+    idempotency_key: str,
+    request_digest: str,
+    agent: Any = None,
+    credential_values: Mapping[str, Any] | None = None,
+    parallelism: int | None = None,
+    mode: str = "review",
+    onto: str | None = None,
+) -> HostedHarnessJob:
+    """Compose a connected code agent directly onto an imported ``env_package`` suite.
+
+    Imported Env Hub worlds run on ``env_package_world`` rather than ALK's scratch Postgres
+    ``Workbench``, so code agents compose synchronously with a canonical binding (allowing
+    zero-tool agents) instead of launching an E2B Postgres adaptation job. Honours
+    ``mode == "run"`` identically to ``create_public_benchmark_adaptation``.
+    """
+    from simulate.services import harness_fit
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+    from simulate.services.harness_credentials import mint_secret_refs
+    from simulate.services.harness_provider import _validate_secret_refs_hosted
+    from simulate.services.hosted_harness import (
+        find_replayed_job,
+        idempotency_lock_name,
+    )
+
+    chain = _chain(suite)
+    world_tools = harness_fit._world_tools(suite)
+
+    resolved = resolve_adaptation_agent(
+        organization,
+        agent_version,
+        agent=agent,
+        credential_values=credential_values,
+        allow_empty_tools=True,
+    )
+    resolved_agent = resolved.agent
+    secret_values = resolved.secret_values
+    source = resolved.source
+    code_agent = resolved.code_agent
+    read = resolved.read
+
+    _validate_secret_refs_hosted(resolved_agent.get("secret_refs") or {})
+
+    connector = str(resolved_agent.get("connector") or "")
+    config = dict(resolved_agent.get("config") or {})
+    binding = canonical_agent_binding(
+        agent_version,
+        connector,
+        config,
+        chain[-1].digest,
+        provider_digest=str(read.get("digest") or "") or None,
+    )
+    alignment = {
+        "mode": "canonical",
+        "admission": [],
+        "mapped": [
+            {"agent_tool": tool["name"], "steps": [tool["name"]]}
+            for tool in world_tools
+        ],
+        "unsupported": [],
+        "extension_candidates": [],
+        "unscorable": [],
+        "conflicts": [],
+    }
+    resolved_name = str(name or "").strip()[:255] or str(suite.name)[:255]
+
+    with transaction.atomic():
+        advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+        existing = find_replayed_job(
+            organization,
+            {},
+            idempotency_key=idempotency_key,
+            workspace=workspace,
+            lock=True,
+            request_digest=request_digest,
+        )
+        if existing is not None:
+            composition = existing
+        else:
+            bound_agent = dict(resolved_agent)
+            if secret_values:
+                minted = mint_secret_refs(organization, secret_values)
+                bound_agent["secret_refs"] = {
+                    **(bound_agent.get("secret_refs") or {}),
+                    **minted,
+                }
+            _validate_secret_refs_hosted(bound_agent.get("secret_refs") or {})
+            composition = create_composition(
+                organization,
+                workspace,
+                suite=suite,
+                agent=bound_agent,
+                agent_version=agent_version,
+                name=resolved_name,
+                idempotency_key=idempotency_key,
+                request_digest=request_digest,
+                binding=binding,
+                alignment=alignment,
+                parallelism=parallelism,
+                onto=onto,
+                source=source,
+                code_agent=code_agent,
+            )
+            update_fields: list[str] = []
+            if onto is None:
+                composition.name = resolved_name
+                update_fields.append("name")
+            if mode == "run":
+                payload = dict(composition.payload)
+                metadata = dict(payload.get("metadata") or {})
+                metadata["adaptation_result"] = {
+                    "composition_id": str(composition.id),
+                    "suite_digest": suite.digest,
+                    "binding_digest": binding["digest"],
+                    "mode": binding["mode"],
+                }
+                payload["metadata"] = metadata
+                composition.payload = payload
+                update_fields.append("payload")
+            if update_fields:
+                update_fields.append("updated_at")
+                composition.save(update_fields=update_fields)
+
+    if mode == "run":
+        result = (composition.payload.get("metadata") or {}).get(
+            "adaptation_result"
+        ) or {}
+        if not ({"run", "run_failure"} & set(result)):
+            composition = _run_measurable(composition, str(composition.id))
+    return composition
 
 
 def _check_entries(suite: dict[str, Any]) -> None:

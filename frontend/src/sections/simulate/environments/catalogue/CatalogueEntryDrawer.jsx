@@ -1,5 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useState } from "react";
+import { enqueueSnackbar } from "notistack";
 import {
   Alert,
   Box,
@@ -26,9 +27,20 @@ import LicenseBadge, { formatBackedTaskCount } from "./LicenseBadge";
 import ReleasePublishingPanel from "./ReleasePublishingPanel";
 import SupportTag from "./SupportTag";
 import UpstreamPrepareAction from "./UpstreamPrepareAction";
-import { formatCardMetaLine, formatSplitLabel } from "./catalogueParams";
+import {
+  canAddHubEntryToWorkspace,
+  formatCardMetaLine,
+  formatSplitLabel,
+  isAcquisitionRunning,
+} from "./catalogueParams";
 
 const ENTRY_DRAWER_WIDTH = { xs: "100vw", md: 760 };
+
+const UPSTREAM_ACTIVE_STATES = new Set([
+  "materializing",
+  "certifying",
+  "failed",
+]);
 
 const LINK_OUT_SX = {
   ...T13,
@@ -205,7 +217,7 @@ const formatTasksAndSplits = (entry) => {
  * Right-side detail drawer for a catalogue entry.
  * Reuses ReadyEnvironmentPanel directly when backed by a sealed HarnessEnvironmentRelease;
  * otherwise shows honest status, verified facts only (never claiming unread details),
- * and source / demand actions.
+ * and source / prepare / add / demand actions.
  */
 export default function CatalogueEntryDrawer({
   entry,
@@ -218,46 +230,69 @@ export default function CatalogueEntryDrawer({
   privateRegistryEnabled = false,
   communityHubEnabled = false,
   onForked = null,
+  onUseAdded = null,
   onModerated = null,
   onPrepared = null,
   onViewOrganizationCatalogue = null,
 }) {
   const [busy, setBusy] = useState(false);
+  const [preparingActive, setPreparingActive] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [moderateOpen, setModerateOpen] = useState(false);
   const [installChoice, setInstallChoice] = useState({
     entryKey: null,
     install: null,
   });
+  const [addedChoice, setAddedChoice] = useState({
+    entryKey: null,
+    release: null,
+  });
+  const [useAddedTab, setUseAddedTab] = useState(false);
 
   const entryKey = entry?.entry_key || "";
   useEffect(() => {
     setReportOpen(false);
     setModerateOpen(false);
+    setPreparingActive(false);
+    setAddedChoice({ entryKey: null, release: null });
+    setUseAddedTab(false);
   }, [entryKey]);
 
   const selectedInstall =
     installChoice.entryKey === entry?.entry_key ? installChoice.install : null;
-  const activeRelease = selectedInstall?.release || entry?.release || null;
+  const selectedAddedRelease =
+    addedChoice.entryKey === entry?.entry_key ? addedChoice.release : null;
+  const activeRelease =
+    selectedInstall?.release || selectedAddedRelease || entry?.release || null;
   const world = useMemo(() => {
     if (!activeRelease) return null;
     const runnable = selectedInstall
       ? selectedInstall.can_run !== false
-      : Boolean(entry?.can_run);
+      : Boolean(selectedAddedRelease || entry?.can_run);
     if (!runnable) return null;
     return readyEnvironmentFrom(activeRelease, {
       versionNumber: selectedInstall?.version ?? null,
     });
-  }, [activeRelease, entry?.can_run, selectedInstall]);
+  }, [activeRelease, entry?.can_run, selectedAddedRelease, selectedInstall]);
+
   const panelTab =
-    selectedInstall != null
+    selectedInstall != null || selectedAddedRelease != null || useAddedTab
       ? "start"
       : initialTab === "use"
         ? "start"
         : initialTab || "world";
 
+  const isAcquiring =
+    isAcquisitionRunning(entry?.acquisition) || preparingActive;
+
   const handleClose = () => {
-    if (busy) return;
+    if (busy && !isAcquiring) return;
+    if (isAcquiring) {
+      enqueueSnackbar(
+        "Still importing in the background. We'll show it here when it's ready.",
+        { variant: "info" },
+      );
+    }
     onClose();
   };
 
@@ -285,6 +320,42 @@ export default function CatalogueEntryDrawer({
   const canModerateEntry = Boolean(
     communityHubEnabled && entry?.can_moderate && hasHubRef,
   );
+  const showAddAction = canAddHubEntryToWorkspace(
+    entry,
+    privateRegistryEnabled,
+  );
+  const showUpstreamPrepare = Boolean(
+    entry &&
+      (entry.can_prepare ||
+        entry.byo_only ||
+        entry.primary_action === "prepare" ||
+        entry.acquisition?.kind === "upstream_prepare" ||
+        UPSTREAM_ACTIVE_STATES.has(entry.upstream_state)),
+  );
+  const handledByPrimaryAction = Boolean(
+    (showUpstreamPrepare && (hasHubRef || entry?.byo_only)) ||
+      (showAddAction && entry?.primary_action === "add"),
+  );
+
+  const handleForked = (result) => {
+    if (result?.release) {
+      setAddedChoice({ entryKey: entry.entry_key, release: result.release });
+      setUseAddedTab(true);
+    }
+    onForked?.(result);
+  };
+
+  const handleUseAdded = (result) => {
+    if (result?.release || world) {
+      setUseAddedTab(true);
+      return;
+    }
+    if (onUseAdded) {
+      onUseAdded(result);
+      return;
+    }
+    onViewOrganizationCatalogue?.(result);
+  };
 
   return (
     <SideDrawer
@@ -344,7 +415,7 @@ export default function CatalogueEntryDrawer({
               <IconButton
                 aria-label="Close"
                 size="small"
-                disabled={busy}
+                disabled={busy && !isAcquiring}
                 onClick={handleClose}
                 sx={{ color: "text.secondary", flexShrink: 0 }}
               >
@@ -374,7 +445,7 @@ export default function CatalogueEntryDrawer({
           </Box>
 
           <Box sx={{ flex: 1, minHeight: 0, overflow: "auto", px: 2.5, py: 2 }}>
-            {entry.release && !entry.release.system && (
+            {showAddAction && (
               <Box
                 sx={{
                   mb: 2,
@@ -383,39 +454,17 @@ export default function CatalogueEntryDrawer({
                   borderColor: "divider",
                 }}
               >
-                <ReleasePublishingPanel
-                  release={entry.release}
-                  activeReleaseId={world?.id || null}
-                  onUseInstall={(install) =>
-                    setInstallChoice({ entryKey: entry.entry_key, install })
-                  }
+                <ForkAction
+                  entry={entry}
+                  privateRegistryEnabled={privateRegistryEnabled}
                   canEdit={canEdit}
-                  canPublish={canPublish}
+                  onForked={handleForked}
+                  onUseAdded={handleUseAdded}
+                  onViewOrganizationCatalogue={onViewOrganizationCatalogue}
                 />
               </Box>
             )}
-            {privateRegistryEnabled &&
-              entry.can_fork &&
-              entry.hub_handle &&
-              entry.hub_name && (
-                <Box
-                  sx={{
-                    mb: 2,
-                    pb: 2,
-                    borderBottom: "1px solid",
-                    borderColor: "divider",
-                  }}
-                >
-                  <ForkAction
-                    entry={entry}
-                    privateRegistryEnabled={privateRegistryEnabled}
-                    canEdit={canEdit}
-                    onForked={onForked}
-                    onViewOrganizationCatalogue={onViewOrganizationCatalogue}
-                  />
-                </Box>
-              )}
-            {(entry.can_prepare || entry.byo_only) && (
+            {showUpstreamPrepare && (
               <Box
                 sx={{
                   mb: 2,
@@ -428,6 +477,7 @@ export default function CatalogueEntryDrawer({
                   entry={entry}
                   canEdit={canEdit}
                   onPrepared={onPrepared}
+                  onPreparingChange={setPreparingActive}
                 />
               </Box>
             )}
@@ -486,10 +536,7 @@ export default function CatalogueEntryDrawer({
               />
             ) : (
               <Stack spacing={2}>
-                {!(
-                  (entry.can_prepare && entry.hub_handle && entry.hub_name) ||
-                  entry.byo_only
-                ) && (
+                {!handledByPrimaryAction && (
                   <Alert severity="info" sx={{ ...T12 }}>
                     {statusNote}
                   </Alert>
@@ -604,7 +651,6 @@ export default function CatalogueEntryDrawer({
                   )}
                 </StartCard>
 
-
                 <Stack
                   direction="row"
                   spacing={1}
@@ -625,10 +671,7 @@ export default function CatalogueEntryDrawer({
                       <Iconify icon="solar:arrow-right-up-linear" width={12} />
                     </Link>
                   )}
-                  {!(
-                    (entry.can_prepare && entry.hub_handle && entry.hub_name) ||
-                    entry.byo_only
-                  ) && (
+                  {!handledByPrimaryAction && (
                     <InterestAction
                       entryKey={entry.entry_key}
                       userRequested={Boolean(entry.user_requested)}
@@ -642,6 +685,20 @@ export default function CatalogueEntryDrawer({
                   )}
                 </Stack>
               </Stack>
+            )}
+
+            {entry.release && !entry.release.system && (
+              <ReleasePublishingPanel
+                release={entry.release}
+                entry={entry}
+                activeReleaseId={world?.id || null}
+                onUseInstall={(install) =>
+                  setInstallChoice({ entryKey: entry.entry_key, install })
+                }
+                canEdit={canEdit}
+                canPublish={canPublish}
+                collapsible
+              />
             )}
           </Box>
         </Box>
@@ -684,6 +741,7 @@ CatalogueEntryDrawer.propTypes = {
   privateRegistryEnabled: PropTypes.bool,
   communityHubEnabled: PropTypes.bool,
   onForked: PropTypes.func,
+  onUseAdded: PropTypes.func,
   onModerated: PropTypes.func,
   onPrepared: PropTypes.func,
   onViewOrganizationCatalogue: PropTypes.func,

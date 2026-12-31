@@ -1114,6 +1114,7 @@ import type {
   HarnessBenchmarkImportApi,
   HarnessBenchmarkImportCreateApi,
   HarnessBenchmarkImportForbiddenApi,
+  HarnessBenchmarkImportListApi,
   HarnessBenchmarkLockRequestApi,
   HarnessBenchmarkParityCheckRequestApi,
   HarnessBenchmarkParityFixRequestApi,
@@ -2376,6 +2377,7 @@ import type {
   SimulateApiAgentPromptOptimiserListParams,
   SimulateApiAlkSimulateCallExecutionsRecordingUploadBody,
   SimulateApiCallExecutionsListParams,
+  SimulateApiHarnessBenchmarksListImportsParams,
   SimulateApiHarnessConversationsCommandsParams,
   SimulateApiHarnessConversationsSessionStoreParams,
   SimulateApiHarnessEnvironmentDesignsDocumentsBody,
@@ -119985,61 +119987,135 @@ export const simulateApiHarnessBenchmarksList = async (
   );
 };
 
-export type simulateApiHarnessBenchmarksCreateImportResponse201 = {
-  data: HarnessBenchmarkImportApi;
-  status: 201;
+export type simulateApiHarnessBenchmarksListImportsResponse200 = {
+  data: HarnessBenchmarkImportListApi;
+  status: 200;
 };
 
-export type simulateApiHarnessBenchmarksCreateImportResponse400 = {
+export type simulateApiHarnessBenchmarksListImportsResponse400 = {
   data: ApiTextErrorResponseApi;
   status: 400;
 };
 
-export type simulateApiHarnessBenchmarksCreateImportResponse403 = {
-  data: HarnessBenchmarkImportForbiddenApi;
-  status: 403;
-};
-
-export type simulateApiHarnessBenchmarksCreateImportResponse404 = {
+export type simulateApiHarnessBenchmarksListImportsResponse404 = {
   data: ApiTextErrorResponseApi;
   status: 404;
 };
 
-export type simulateApiHarnessBenchmarksCreateImportResponseDefault = {
+export type simulateApiHarnessBenchmarksListImportsResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404>;
 };
 
-export type simulateApiHarnessBenchmarksCreateImportResponseSuccess =
-  simulateApiHarnessBenchmarksCreateImportResponse201 & {
+export type simulateApiHarnessBenchmarksListImportsResponseSuccess =
+  simulateApiHarnessBenchmarksListImportsResponse200 & {
     headers: ApiResponseHeaders;
   };
-export type simulateApiHarnessBenchmarksCreateImportResponseError = (
-  | simulateApiHarnessBenchmarksCreateImportResponse400
-  | simulateApiHarnessBenchmarksCreateImportResponse403
-  | simulateApiHarnessBenchmarksCreateImportResponse404
-  | simulateApiHarnessBenchmarksCreateImportResponseDefault
+export type simulateApiHarnessBenchmarksListImportsResponseError = (
+  | simulateApiHarnessBenchmarksListImportsResponse400
+  | simulateApiHarnessBenchmarksListImportsResponse404
+  | simulateApiHarnessBenchmarksListImportsResponseDefault
 ) & {
   headers: ApiResponseHeaders;
 };
 
-export type simulateApiHarnessBenchmarksCreateImportResponse =
-  | simulateApiHarnessBenchmarksCreateImportResponseSuccess
-  | simulateApiHarnessBenchmarksCreateImportResponseError;
+export type simulateApiHarnessBenchmarksListImportsResponse =
+  | simulateApiHarnessBenchmarksListImportsResponseSuccess
+  | simulateApiHarnessBenchmarksListImportsResponseError;
 
-export const getSimulateApiHarnessBenchmarksCreateImportUrl = () => {
+export const getSimulateApiHarnessBenchmarksListImportsUrl = (
+  params?: SimulateApiHarnessBenchmarksListImportsParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/api/harness-benchmarks/imports/?${stringifiedParams}`
+    : `/simulate/api/harness-benchmarks/imports/`;
+};
+
+/**
+ * List benchmark imports scoped strictly to the caller's org and workspace.
+ */
+export const simulateApiHarnessBenchmarksListImports = async (
+  params?: SimulateApiHarnessBenchmarksListImportsParams,
+  options?: RequestInit,
+): Promise<simulateApiHarnessBenchmarksListImportsResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksListImportsResponse>(
+    getSimulateApiHarnessBenchmarksListImportsUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type simulateApiHarnessBenchmarksImportsCreateResponse201 = {
+  data: HarnessBenchmarkImportApi;
+  status: 201;
+};
+
+export type simulateApiHarnessBenchmarksImportsCreateResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHarnessBenchmarksImportsCreateResponse403 = {
+  data: HarnessBenchmarkImportForbiddenApi;
+  status: 403;
+};
+
+export type simulateApiHarnessBenchmarksImportsCreateResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHarnessBenchmarksImportsCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201 | 400 | 403 | 404>;
+};
+
+export type simulateApiHarnessBenchmarksImportsCreateResponseSuccess =
+  simulateApiHarnessBenchmarksImportsCreateResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHarnessBenchmarksImportsCreateResponseError = (
+  | simulateApiHarnessBenchmarksImportsCreateResponse400
+  | simulateApiHarnessBenchmarksImportsCreateResponse403
+  | simulateApiHarnessBenchmarksImportsCreateResponse404
+  | simulateApiHarnessBenchmarksImportsCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHarnessBenchmarksImportsCreateResponse =
+  | simulateApiHarnessBenchmarksImportsCreateResponseSuccess
+  | simulateApiHarnessBenchmarksImportsCreateResponseError;
+
+export const getSimulateApiHarnessBenchmarksImportsCreateUrl = () => {
   return `/simulate/api/harness-benchmarks/imports/`;
 };
 
 /**
  * Create a configured public benchmark import (Steps 1–2).
  */
-export const simulateApiHarnessBenchmarksCreateImport = async (
+export const simulateApiHarnessBenchmarksImportsCreate = async (
   harnessBenchmarkImportCreateApi: HarnessBenchmarkImportCreateApi,
   options?: RequestInit,
-): Promise<simulateApiHarnessBenchmarksCreateImportResponse> => {
-  return apiMutator<simulateApiHarnessBenchmarksCreateImportResponse>(
-    getSimulateApiHarnessBenchmarksCreateImportUrl(),
+): Promise<simulateApiHarnessBenchmarksImportsCreateResponse> => {
+  return apiMutator<simulateApiHarnessBenchmarksImportsCreateResponse>(
+    getSimulateApiHarnessBenchmarksImportsCreateUrl(),
     {
       ...options,
       method: "POST",
@@ -191209,6 +191285,90 @@ export const workspaceConfigStateList = async (
   );
 };
 
+export type simulateApiHubEnvironmentsPrepareListResponse200 = {
+  data: UpstreamPrepareResponseApi;
+  status: 200;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponse400 = {
+  data: ApiTextErrorResponseApi;
+  status: 400;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponse401 = {
+  data: ApiTextErrorResponseApi;
+  status: 401;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponse403 = {
+  data: ApiTextErrorResponseApi;
+  status: 403;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponse404 = {
+  data: ApiTextErrorResponseApi;
+  status: 404;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponse409 = {
+  data: UpstreamPrepareErrorResponseApi;
+  status: 409;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponse410 = {
+  data: UpstreamPrepareErrorResponseApi;
+  status: 410;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 410>;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponseSuccess =
+  simulateApiHubEnvironmentsPrepareListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateApiHubEnvironmentsPrepareListResponseError = (
+  | simulateApiHubEnvironmentsPrepareListResponse400
+  | simulateApiHubEnvironmentsPrepareListResponse401
+  | simulateApiHubEnvironmentsPrepareListResponse403
+  | simulateApiHubEnvironmentsPrepareListResponse404
+  | simulateApiHubEnvironmentsPrepareListResponse409
+  | simulateApiHubEnvironmentsPrepareListResponse410
+  | simulateApiHubEnvironmentsPrepareListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateApiHubEnvironmentsPrepareListResponse =
+  | simulateApiHubEnvironmentsPrepareListResponseSuccess
+  | simulateApiHubEnvironmentsPrepareListResponseError;
+
+export const getSimulateApiHubEnvironmentsPrepareListUrl = (
+  handle: string,
+  name: string,
+) => {
+  return `/simulate/api/hub/environments/${handle}/${name}/prepare/`;
+};
+
+/**
+ * GET/POST /simulate/api/hub/environments/{handle}/{name}/prepare/.
+ */
+export const simulateApiHubEnvironmentsPrepareList = async (
+  handle: string,
+  name: string,
+  options?: RequestInit,
+): Promise<simulateApiHubEnvironmentsPrepareListResponse> => {
+  return apiMutator<simulateApiHubEnvironmentsPrepareListResponse>(
+    getSimulateApiHubEnvironmentsPrepareListUrl(handle, name),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateApiHubEnvironmentsPrepareCreateResponse200 = {
   data: UpstreamPrepareResponseApi;
   status: 200;
@@ -191336,7 +191496,7 @@ export const getSimulateApiHubEnvironmentsPrepareCreateUrl = (
 };
 
 /**
- * POST /simulate/api/hub/environments/{handle}/{name}/prepare/.
+ * GET/POST /simulate/api/hub/environments/{handle}/{name}/prepare/.
  */
 export const simulateApiHubEnvironmentsPrepareCreate = async (
   handle: string,

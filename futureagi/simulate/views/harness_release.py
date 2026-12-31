@@ -152,6 +152,7 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
                 sort=params.get("sort", "most_used"),
                 page=params.get("page"),
                 page_size=params.get("page_size"),
+                acquiring=bool(params.get("acquiring", False)),
                 include_private_hub=bool(
                     getattr(settings, "ENV_HUB_PRIVATE_PUBLISH", False)
                 ),

@@ -10,6 +10,12 @@ import ParityCheckStep from "../ParityCheckStep";
 const navigate = vi.fn();
 const axiosGet = vi.fn();
 const axiosPost = vi.fn();
+const enqueueSnackbar = vi.hoisted(() => vi.fn());
+
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: (...args) => enqueueSnackbar(...args),
+}));
 
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
@@ -321,6 +327,7 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     navigate.mockReset();
     axiosGet.mockReset();
     axiosPost.mockReset();
+    enqueueSnackbar.mockReset();
     axiosGet.mockImplementation((url) => {
       if (url === "/simulate/api/harness-benchmarks/") {
         return Promise.resolve({ data: { results: CATALOG } });
@@ -2140,5 +2147,88 @@ describe("ImportBenchmarkDialog (3-step T26 flow)", () => {
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getAllByRole("radio")).toHaveLength(3);
     expect(searchInput).toHaveValue("");
+  });
+
+  it("resumes an existing import via initialImportId directly at Step 3 (Check and lock) without resetting", async () => {
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return Promise.resolve({ data: PARITY_PASSED });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderDialog({
+      initialBenchmarkId: "terminal-bench",
+      initialImportId: "imp-1",
+    });
+
+    expect(await screen.findByText("Matched")).toBeInTheDocument();
+    expect(
+      screen.getByRole("region", { name: "Lock as a release" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lock release" })).toBeEnabled();
+    expect(axiosPost).not.toHaveBeenCalled();
+  });
+
+  it("resumes a configured import via initialImportId at Step 2 (Version and tasks)", async () => {
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return Promise.resolve({ data: IMPORT_CREATED });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderDialog({
+      initialBenchmarkId: "terminal-bench",
+      initialImportId: "imp-1",
+    });
+
+    expect(
+      await screen.findByRole("button", { name: "Continue to check" }),
+    ).toBeInTheDocument();
+    expect(axiosPost).not.toHaveBeenCalled();
+  });
+
+  it("closes cleanly with background progress toast while parity check is running without discarding", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const checkingImport = {
+      ...IMPORT_CREATED,
+      status: "checking_parity",
+      parity_job_id: "job-parity-1",
+      parity_job_status: "running",
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url === "/simulate/api/harness-benchmarks/") {
+        return Promise.resolve({ data: { results: CATALOG } });
+      }
+      if (url === "/simulate/api/harness-benchmarks/imports/imp-1/") {
+        return Promise.resolve({ data: checkingImport });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${url}`));
+    });
+
+    renderDialog({
+      onClose,
+      initialBenchmarkId: "terminal-bench",
+      initialImportId: "imp-1",
+    });
+
+    expect(await screen.findByText(/Checking…/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Discard this import?")).toBeNull();
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Still importing in the background. We'll show it here when it's ready.",
+      { variant: "info" },
+    );
   });
 });

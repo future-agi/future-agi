@@ -5,6 +5,7 @@ import {
   clearCatalogueFilters,
   exitCatalogueParams,
   formatCardMetaLine,
+  readCatalogueOverlayParams,
   readCatalogueParams,
   validateOpenEnvironmentLink,
   writeCatalogueParams,
@@ -95,9 +96,9 @@ describe("catalogueParams URL state", () => {
     expect(cleared.get("keep")).toBe("yes");
   });
 
-  it("exits catalogue removing view, from, and filters while keeping unknown params", () => {
+  it("exits catalogue removing view, from, overlay params, and filters while keeping unknown params", () => {
     const params = new URLSearchParams(
-      "?foo=bar&tab=my-environments&view=worlds&from=build&support=ready_to_run",
+      "?foo=bar&tab=my-environments&view=worlds&from=import&support=ready_to_run&entry=hub:upstream/foo&import=tau-bench&import_id=imp-9",
     );
     const exited = exitCatalogueParams(params);
     expect(exited.get("foo")).toBe("bar");
@@ -105,6 +106,35 @@ describe("catalogueParams URL state", () => {
     expect(exited.has("view")).toBe(false);
     expect(exited.has("from")).toBe(false);
     expect(exited.has("support")).toBe(false);
+    expect(exited.has("entry")).toBe(false);
+    expect(exited.has("import")).toBe(false);
+    expect(exited.has("import_id")).toBe(false);
+  });
+
+  it("round-trips entry, import, and import_id overlay params without resetting page", () => {
+    const initial = new URLSearchParams("?view=worlds&page=3&utm=keep");
+    const withEntry = writeCatalogueParams(initial, {
+      entry: "hub:upstream/data-agent",
+    });
+    expect(withEntry.get("page")).toBe("3");
+    expect(withEntry.get("utm")).toBe("keep");
+    expect(readCatalogueOverlayParams(withEntry)).toEqual({
+      entry: "hub:upstream/data-agent",
+      import: "",
+      import_id: "",
+    });
+
+    const withImport = writeCatalogueParams(withEntry, {
+      entry: "",
+      import: "tau-bench-retail",
+      import_id: "imp-123",
+    });
+    expect(withImport.get("page")).toBe("3");
+    expect(readCatalogueOverlayParams(withImport)).toEqual({
+      entry: "",
+      import: "tau-bench-retail",
+      import_id: "imp-123",
+    });
   });
 });
 

@@ -12,6 +12,8 @@ from simulate.serializers.harness_benchmark import (
     HarnessBenchmarkCatalogListSerializer,
     HarnessBenchmarkImportCreateSerializer,
     HarnessBenchmarkImportForbiddenSerializer,
+    HarnessBenchmarkImportListQuerySerializer,
+    HarnessBenchmarkImportListSerializer,
     HarnessBenchmarkImportSerializer,
     HarnessBenchmarkLockRequestSerializer,
     HarnessBenchmarkParityCheckRequestSerializer,
@@ -27,6 +29,7 @@ from simulate.services.public_benchmarks import (
     apply_benchmark_parity_fix,
     create_benchmark_import,
     get_scoped_benchmark_import,
+    list_benchmark_imports,
     list_importable_benchmarks,
     lock_benchmark_import,
     run_benchmark_parity_check,
@@ -108,6 +111,33 @@ class HarnessBenchmarkViewSet(viewsets.ViewSet):
         return Response(
             serialize_benchmark_import(benchmark_import),
             status=status.HTTP_201_CREATED,
+        )
+
+    @validated_request(
+        query_serializer=HarnessBenchmarkImportListQuerySerializer,
+        responses={
+            200: HarnessBenchmarkImportListSerializer,
+            400: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+        },
+        request_methods=["GET"],
+        operation_id="simulate_api_harness-benchmarks_list_imports",
+    )
+    @create_import.mapping.get
+    def list_imports(self, request):
+        """List benchmark imports scoped strictly to the caller's org and workspace."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        params = request.validated_query_data
+        imports = list_benchmark_imports(
+            organization,
+            request_workspace(request),
+            benchmark_id=params.get("benchmark_id") or None,
+            active=bool(params.get("active", False)),
+        )
+        return Response(
+            {"results": [serialize_benchmark_import(row) for row in imports]}
         )
 
     @validated_request(

@@ -1638,7 +1638,7 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       "/simulate/api/harness-adaptations/{id}/approve/": ["post"],
       "/simulate/api/harness-adaptations/{id}/design/": ["get"],
       "/simulate/api/harness-benchmarks/": ["get"],
-      "/simulate/api/harness-benchmarks/imports/": ["post"],
+      "/simulate/api/harness-benchmarks/imports/": ["get", "post"],
       "/simulate/api/harness-benchmarks/imports/{import_id}/": ["get"],
       "/simulate/api/harness-benchmarks/imports/{import_id}/lock/": ["post"],
       "/simulate/api/harness-benchmarks/imports/{import_id}/parity-check/": [
@@ -1962,7 +1962,10 @@ export const API_SURFACE_CONTRACT = Object.freeze({
       ],
       "/simulate/api/hub/environments/{handle}/{name}/fork/": ["post"],
       "/simulate/api/hub/environments/{handle}/{name}/moderate/": ["post"],
-      "/simulate/api/hub/environments/{handle}/{name}/prepare/": ["post"],
+      "/simulate/api/hub/environments/{handle}/{name}/prepare/": [
+        "get",
+        "post",
+      ],
       "/simulate/api/hub/environments/{handle}/{name}/pull/": ["post"],
       "/simulate/api/hub/evidence/": ["post"],
       "/simulate/api/hub/public/environments/": ["get"],
@@ -4324,7 +4327,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   "/simulate/api/harness-adaptations/{id}/approve/": ["post"],
   "/simulate/api/harness-adaptations/{id}/design/": ["get"],
   "/simulate/api/harness-benchmarks/": ["get"],
-  "/simulate/api/harness-benchmarks/imports/": ["post"],
+  "/simulate/api/harness-benchmarks/imports/": ["get", "post"],
   "/simulate/api/harness-benchmarks/imports/{import_id}/": ["get"],
   "/simulate/api/harness-benchmarks/imports/{import_id}/lock/": ["post"],
   "/simulate/api/harness-benchmarks/imports/{import_id}/parity-check/": [
@@ -4610,7 +4613,7 @@ export const API_SURFACE_PATHS = Object.freeze({
   ],
   "/simulate/api/hub/environments/{handle}/{name}/fork/": ["post"],
   "/simulate/api/hub/environments/{handle}/{name}/moderate/": ["post"],
-  "/simulate/api/hub/environments/{handle}/{name}/prepare/": ["post"],
+  "/simulate/api/hub/environments/{handle}/{name}/prepare/": ["get", "post"],
   "/simulate/api/hub/environments/{handle}/{name}/pull/": ["post"],
   "/simulate/api/hub/evidence/": ["post"],
   "/simulate/api/hub/public/environments/": ["get"],

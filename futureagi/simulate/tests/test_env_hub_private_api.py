@@ -572,6 +572,7 @@ def test_flag_off_returns_404_on_all_new_hub_endpoints_and_hides_private_catalog
     assert cat_resp.data["features"] == {
         "private_registry": False,
         "community_hub": False,
+        "benchmark_import": True,
     }
     assert cat_resp.data["results"] == []
     assert all(
@@ -1830,8 +1831,9 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
     assert full_resp.data["features"] == {
         "private_registry": True,
         "community_hub": True,
+        "benchmark_import": True,
     }
-    assert full_resp.data["total"] == 3
+    assert full_resp.data["total"] == 3 + 22
     source_facet_sum = sum(opt["count"] for opt in full_resp.data["facets"]["source"])
     assert source_facet_sum == full_resp.data["total"]
 
@@ -1846,7 +1848,7 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
     assert retail_matches[0]["source_kind"] == "futureagi"
     assert retail_matches[0]["hub_ref"] == "@futureagi/retail"
 
-    # source=organization returns ONLY Org A's private entry, with Hub metadata & can_fork=True
+    # source=organization returns ONLY Org A's private entry, with Hub metadata & primary_action=use (no redundant same-org fork)
     org_resp = client_a.get(CATALOGUE_URL, {"source": "organization"})
     assert org_resp.status_code == status.HTTP_200_OK
     assert [item["hub_ref"] for item in org_resp.data["results"]] == [
@@ -1858,7 +1860,8 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
     assert org_item["hub_handle"] == "catorga"
     assert org_item["hub_name"] == "org-a-private"
     assert org_item["hub_version"] == "1.0.0"
-    assert org_item["can_fork"] is True
+    assert org_item["can_fork"] is False
+    assert org_item["primary_action"] == "use"
     assert org_item["release"]["digest"] == org_a_env.digest
 
     # source=community returns ONLY non-official public community entry (not @futureagi/retail!)
@@ -1874,6 +1877,7 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
     assert comm_item["hub_name"] == "comm-shared"
     assert comm_item["hub_version"] == "1.0.0"
     assert comm_item["can_fork"] is True
+    assert comm_item["primary_action"] == "add"
     assert comm_item["release"] is None
 
     # Now Org A forks @catorgb/comm-shared -> shares comm_env.digest -> STILL appears ONCE!
@@ -1887,7 +1891,7 @@ def test_catalogue_source_organization_community_and_digest_deduplication(
 
     after_fork = client_a.get(CATALOGUE_URL)
     assert after_fork.status_code == status.HTTP_200_OK
-    assert after_fork.data["total"] == 3
+    assert after_fork.data["total"] == 3 + 22
     comm_digest_items = [
         item
         for item in after_fork.data["results"]
@@ -1998,7 +2002,8 @@ def test_catalogue_shows_same_org_fork_alongside_original_and_accepts_interest(
         assert item["split_counts"] == {"train": 2, "test": 1}
         assert item["release"] is not None
         assert item["release"]["digest"] == org_env.digest
-        assert item["can_fork"] is True
+        assert item["can_fork"] is False
+        assert item["primary_action"] == "use"
     assert fork_item["hub_handle"] == "forkorg"
     assert fork_item["hub_name"] == "ops-world-fork"
     assert fork_item["hub_version"] == "1.0.0"
@@ -2229,9 +2234,14 @@ def test_flag_off_catalogue_preserves_parent_behavior_with_community_and_duplica
     with CaptureQueriesContext(connection) as empty_queries:
         empty_resp = member_a.get(CATALOGUE_URL)
     assert empty_resp.status_code == status.HTTP_200_OK, empty_resp.data
-    assert empty_resp.data["results"] == []
-    assert empty_resp.data["total"] == 0
-    assert empty_resp.data["facets"]["source"] == []
+    assert empty_resp.data["total"] == 22
+    assert all(
+        item["source_kind"] == "public_benchmark"
+        for item in empty_resp.data["results"]
+    )
+    assert empty_resp.data["facets"]["source"] == [
+        {"value": "public_benchmark", "label": "Public benchmark", "count": 22}
+    ]
     assert not any(
         "simulate_env_hub_version" in query["sql"].lower()
         for query in empty_queries.captured_queries
@@ -2305,8 +2315,11 @@ def test_flag_off_catalogue_preserves_parent_behavior_with_community_and_duplica
     with CaptureQueriesContext(connection) as populated_queries:
         populated_resp = member_a.get(CATALOGUE_URL)
     assert populated_resp.status_code == status.HTTP_200_OK, populated_resp.data
-    assert populated_resp.data["total"] == 3
-    by_id = {item["id"]: item for item in populated_resp.data["results"]}
+    assert populated_resp.data["total"] == 3 + 22
+    release_results = [
+        item for item in populated_resp.data["results"] if item["release"] is not None
+    ]
+    by_id = {item["id"]: item for item in release_results}
     assert set(by_id) == {
         str(org_matched_env.id),
         str(sys_dup_env.id),
@@ -2338,7 +2351,8 @@ def test_flag_off_catalogue_preserves_parent_behavior_with_community_and_duplica
         for item in populated_resp.data["results"]
     )
     assert populated_resp.data["facets"]["source"] == [
-        {"value": "futureagi", "label": "Future AGI", "count": 3}
+        {"value": "futureagi", "label": "Future AGI", "count": 3},
+        {"value": "public_benchmark", "label": "Public benchmark", "count": 22},
     ]
 
     hub_sql = [

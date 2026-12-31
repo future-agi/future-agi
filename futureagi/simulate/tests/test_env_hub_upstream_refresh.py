@@ -363,7 +363,9 @@ def test_sweep_stale_materializing_pins_resets_stuck_pins_only() -> None:
     assert reset_count == 1
     stale_pin.refresh_from_db()
     fresh_pin.refresh_from_db()
-    assert stale_pin.state == UpstreamPinState.POINTER
+    assert stale_pin.state == UpstreamPinState.FAILED
+    assert stale_pin.last_error_code == "PREPARE_STALE"
+    assert stale_pin.last_error_message
     assert fresh_pin.state == UpstreamPinState.MATERIALIZING
 
 

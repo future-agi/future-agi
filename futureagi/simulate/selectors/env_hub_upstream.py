@@ -229,7 +229,11 @@ def tier1_unsealed_pins(limit: int = 50) -> QuerySet[EnvHubUpstreamPin]:
         _base_pin_queryset()
         .filter(
             tier=UpstreamStorageTier.FEATURED,
-            state__in=(UpstreamPinState.DISCOVERED, UpstreamPinState.POINTER),
+            state__in=(
+                UpstreamPinState.DISCOVERED,
+                UpstreamPinState.POINTER,
+                UpstreamPinState.FAILED,
+            ),
             sealed_version__isnull=True,
             tombstoned_at__isnull=True,
         )

@@ -43,6 +43,9 @@ export const BENCHMARK_COPY = {
   lockCanceledE2B: "Sealing the locked release was canceled.",
   pollTimeout:
     "Timed out waiting for the sandbox to report back. The job may still be running — click Retry to check again.",
+  backgroundProgressToast:
+    "Still importing in the background. We'll show it here when it's ready.",
+  resumingImport: "Loading import progress…",
   selectedHiddenByFilter: "Selected · hidden by filter",
   emptyFilterNotice: "No benchmarks match your current filter.",
   connectAgentCta: "Connect your agent",

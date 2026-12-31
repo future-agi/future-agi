@@ -161,7 +161,7 @@ describe("opening a run", () => {
     fit = { ...FIT, unmeasured: [{ key: "reply", title: "Reply by email" }] };
     render();
     fireEvent.click(run());
-    for (const name of ["World", "Use with my agent", "Customize"])
+    for (const name of ["World", "Use with my agent", "Make an editable copy"])
       expect(screen.getByRole("tab", { name })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "ShopMate" })).toBeDisabled();
     expect(

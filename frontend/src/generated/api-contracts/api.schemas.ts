@@ -49323,60 +49323,6 @@ export interface HarnessBenchmarkCatalogListApi {
   results: HarnessBenchmarkCatalogEntryApi[];
 }
 
-export type HarnessBenchmarkImportCreateApiTaskSelectionMode =
-  (typeof HarnessBenchmarkImportCreateApiTaskSelectionMode)[keyof typeof HarnessBenchmarkImportCreateApiTaskSelectionMode];
-
-export const HarnessBenchmarkImportCreateApiTaskSelectionMode = {
-  all: "all",
-  subset: "subset",
-} as const;
-
-export type HarnessBenchmarkRuntimeConfigApiSandbox =
-  (typeof HarnessBenchmarkRuntimeConfigApiSandbox)[keyof typeof HarnessBenchmarkRuntimeConfigApiSandbox];
-
-export const HarnessBenchmarkRuntimeConfigApiSandbox = {
-  subprocess: "subprocess",
-  docker: "docker",
-} as const;
-
-export interface HarnessBenchmarkRuntimeConfigApi {
-  /**
-   * @minimum 1
-   * @maximum 500
-   */
-  max_turns?: number;
-  /**
-   * @minimum 1
-   * @maximum 3600
-   */
-  timeout_seconds?: number;
-  sandbox?: HarnessBenchmarkRuntimeConfigApiSandbox;
-}
-
-export interface HarnessBenchmarkImportCreateApi {
-  /**
-   * @minLength 1
-   * @maxLength 128
-   */
-  benchmark_id: string;
-  /** @maxLength 128 */
-  upstream_revision?: string;
-  task_selection_mode?: HarnessBenchmarkImportCreateApiTaskSelectionMode;
-  /** @minimum 1 */
-  subset_size?: number;
-  /** @maxItems 5000 */
-  selected_task_ids?: string[];
-  /**
-   * @minimum 1
-   * @maximum 16
-   */
-  repeats?: number;
-  runtime_config?: HarnessBenchmarkRuntimeConfigApi;
-  /** @maxLength 255 */
-  name?: string;
-  supersedes_environment_id?: string;
-}
-
 export type HarnessBenchmarkImportApiStatus =
   (typeof HarnessBenchmarkImportApiStatus)[keyof typeof HarnessBenchmarkImportApiStatus];
 
@@ -49403,46 +49349,6 @@ export type HarnessBenchmarkImportApiTaskSelectionMode =
 export const HarnessBenchmarkImportApiTaskSelectionMode = {
   all: "all",
   subset: "subset",
-} as const;
-
-export type HarnessBenchmarkImportApiRuntimeConfig = { [key: string]: string };
-
-export type HarnessBenchmarkImportApiParityJobStatus =
-  (typeof HarnessBenchmarkImportApiParityJobStatus)[keyof typeof HarnessBenchmarkImportApiParityJobStatus];
-
-export const HarnessBenchmarkImportApiParityJobStatus = {
-  received: "received",
-  queued: "queued",
-  waiting_for_capacity: "waiting_for_capacity",
-  admitted: "admitted",
-  provisioning: "provisioning",
-  running: "running",
-  finalizing: "finalizing",
-  cleaning_up: "cleaning_up",
-  retry_wait: "retry_wait",
-  parked: "parked",
-  completed: "completed",
-  failed: "failed",
-  canceled: "canceled",
-} as const;
-
-export type HarnessBenchmarkImportApiLockJobStatus =
-  (typeof HarnessBenchmarkImportApiLockJobStatus)[keyof typeof HarnessBenchmarkImportApiLockJobStatus];
-
-export const HarnessBenchmarkImportApiLockJobStatus = {
-  received: "received",
-  queued: "queued",
-  waiting_for_capacity: "waiting_for_capacity",
-  admitted: "admitted",
-  provisioning: "provisioning",
-  running: "running",
-  finalizing: "finalizing",
-  cleaning_up: "cleaning_up",
-  retry_wait: "retry_wait",
-  parked: "parked",
-  completed: "completed",
-  failed: "failed",
-  canceled: "canceled",
 } as const;
 
 export type HarnessBenchmarkParityRowApiUpstream =
@@ -49540,6 +49446,44 @@ export interface HarnessBenchmarkParityReportApi {
   grader_substitutions?: HarnessBenchmarkParityReportApiGraderSubstitutionsItem[];
 }
 
+export type HarnessBenchmarkImportApiParityJobStatus =
+  (typeof HarnessBenchmarkImportApiParityJobStatus)[keyof typeof HarnessBenchmarkImportApiParityJobStatus];
+
+export const HarnessBenchmarkImportApiParityJobStatus = {
+  received: "received",
+  queued: "queued",
+  waiting_for_capacity: "waiting_for_capacity",
+  admitted: "admitted",
+  provisioning: "provisioning",
+  running: "running",
+  finalizing: "finalizing",
+  cleaning_up: "cleaning_up",
+  retry_wait: "retry_wait",
+  parked: "parked",
+  completed: "completed",
+  failed: "failed",
+  canceled: "canceled",
+} as const;
+
+export type HarnessBenchmarkImportApiLockJobStatus =
+  (typeof HarnessBenchmarkImportApiLockJobStatus)[keyof typeof HarnessBenchmarkImportApiLockJobStatus];
+
+export const HarnessBenchmarkImportApiLockJobStatus = {
+  received: "received",
+  queued: "queued",
+  waiting_for_capacity: "waiting_for_capacity",
+  admitted: "admitted",
+  provisioning: "provisioning",
+  running: "running",
+  finalizing: "finalizing",
+  cleaning_up: "cleaning_up",
+  retry_wait: "retry_wait",
+  parked: "parked",
+  completed: "completed",
+  failed: "failed",
+  canceled: "canceled",
+} as const;
+
 export interface HarnessBenchmarkJobFailureApi {
   /**
    * @minLength 1
@@ -49584,6 +49528,8 @@ export interface HarnessBenchmarkGraderSubstitutionApi {
   /** @minLength 1 */
   reason: string;
 }
+
+export type HarnessBenchmarkImportApiRuntimeConfig = { [key: string]: string };
 
 export interface HarnessBenchmarkImportApi {
   id: string;
@@ -49655,6 +49601,64 @@ export interface HarnessBenchmarkImportApi {
   world_runtime?: string;
   unadapted_tasks?: HarnessBenchmarkUnadaptedTaskApi[];
   grader_substitutions?: HarnessBenchmarkGraderSubstitutionApi[];
+}
+
+export interface HarnessBenchmarkImportListApi {
+  results: HarnessBenchmarkImportApi[];
+}
+
+export type HarnessBenchmarkImportCreateApiTaskSelectionMode =
+  (typeof HarnessBenchmarkImportCreateApiTaskSelectionMode)[keyof typeof HarnessBenchmarkImportCreateApiTaskSelectionMode];
+
+export const HarnessBenchmarkImportCreateApiTaskSelectionMode = {
+  all: "all",
+  subset: "subset",
+} as const;
+
+export type HarnessBenchmarkRuntimeConfigApiSandbox =
+  (typeof HarnessBenchmarkRuntimeConfigApiSandbox)[keyof typeof HarnessBenchmarkRuntimeConfigApiSandbox];
+
+export const HarnessBenchmarkRuntimeConfigApiSandbox = {
+  subprocess: "subprocess",
+  docker: "docker",
+} as const;
+
+export interface HarnessBenchmarkRuntimeConfigApi {
+  /**
+   * @minimum 1
+   * @maximum 500
+   */
+  max_turns?: number;
+  /**
+   * @minimum 1
+   * @maximum 3600
+   */
+  timeout_seconds?: number;
+  sandbox?: HarnessBenchmarkRuntimeConfigApiSandbox;
+}
+
+export interface HarnessBenchmarkImportCreateApi {
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  benchmark_id: string;
+  /** @maxLength 128 */
+  upstream_revision?: string;
+  task_selection_mode?: HarnessBenchmarkImportCreateApiTaskSelectionMode;
+  /** @minimum 1 */
+  subset_size?: number;
+  /** @maxItems 5000 */
+  selected_task_ids?: string[];
+  /**
+   * @minimum 1
+   * @maximum 16
+   */
+  repeats?: number;
+  runtime_config?: HarnessBenchmarkRuntimeConfigApi;
+  /** @maxLength 255 */
+  name?: string;
+  supersedes_environment_id?: string;
 }
 
 export type HarnessBenchmarkImportForbiddenApiType =
@@ -60894,11 +60898,17 @@ export interface HarnessReleaseApi {
   derived_from: HarnessReleaseSourceApi;
   container_image?: HarnessReleaseContainerImageApi;
   benchmark_release?: HarnessReleaseApiBenchmarkRelease;
+  created_by?: string;
+  created_by_me?: boolean;
 }
 
 export interface HarnessReleaseListResponseApi {
   results: HarnessReleaseApi[];
 }
+
+export type HarnessCatalogueListResponseApiFeatures = {
+  [key: string]: boolean;
+};
 
 export type HarnessCatalogueEntryApiSourceKind =
   (typeof HarnessCatalogueEntryApiSourceKind)[keyof typeof HarnessCatalogueEntryApiSourceKind];
@@ -60996,6 +61006,40 @@ export const HarnessCatalogueEntryApiReleaseStatus = {
   unreleased: "unreleased",
 } as const;
 
+export type HarnessCatalogueEntryApiPrimaryAction =
+  (typeof HarnessCatalogueEntryApiPrimaryAction)[keyof typeof HarnessCatalogueEntryApiPrimaryAction];
+
+export const HarnessCatalogueEntryApiPrimaryAction = {
+  use: "use",
+  import_benchmark: "import_benchmark",
+  prepare: "prepare",
+  add: "add",
+  byo_cli: "byo_cli",
+  request: "request",
+} as const;
+
+export type HarnessCatalogueAcquisitionApiKind =
+  (typeof HarnessCatalogueAcquisitionApiKind)[keyof typeof HarnessCatalogueAcquisitionApiKind];
+
+export const HarnessCatalogueAcquisitionApiKind = {
+  upstream_prepare: "upstream_prepare",
+  benchmark_import: "benchmark_import",
+} as const;
+
+export interface HarnessCatalogueAcquisitionApi {
+  kind: HarnessCatalogueAcquisitionApiKind;
+  /** @minLength 1 */
+  id: string;
+  /** @minLength 1 */
+  state: string;
+  started_at?: string;
+  error_code?: string;
+  error_message?: string;
+  stale?: boolean;
+  /** @minimum 1 */
+  poll_after_seconds?: number;
+}
+
 export type HarnessCatalogueEntryApiSplitCounts = { [key: string]: number };
 
 export interface HarnessCatalogueEntryApi {
@@ -61063,6 +61107,10 @@ export interface HarnessCatalogueEntryApi {
   upstream_byo_cli_command?: string;
   /** @minLength 1 */
   upstream_url?: string;
+  primary_action?: HarnessCatalogueEntryApiPrimaryAction;
+  acquisition?: HarnessCatalogueAcquisitionApi;
+  benchmark_id?: string;
+  created_by_me?: boolean;
 }
 
 export interface HarnessCatalogueFacetOptionApi {
@@ -61095,6 +61143,7 @@ export interface HarnessCatalogueListResponseApi {
   /** @minimum 1 */
   total_pages?: number;
   facets: HarnessCatalogueFacetsApi;
+  features?: HarnessCatalogueListResponseApiFeatures;
 }
 
 export interface HarnessCatalogueInterestRequestApi {
@@ -97915,18 +97964,18 @@ export interface WorkspaceConfigStateResponseApi {
   document: WorkspaceSettingsDocumentApi;
 }
 
-export interface UpstreamPrepareRequestApi {
-  /** @maxLength 32 */
-  version?: string;
-}
-
 export type UpstreamPrepareResponseApiStatus =
   (typeof UpstreamPrepareResponseApiStatus)[keyof typeof UpstreamPrepareResponseApiStatus];
 
 export const UpstreamPrepareResponseApiStatus = {
-  sealed: "sealed",
+  discovered: "discovered",
+  pointer: "pointer",
   materializing: "materializing",
   certifying: "certifying",
+  sealed: "sealed",
+  failed: "failed",
+  refused: "refused",
+  tombstoned: "tombstoned",
 } as const;
 
 export interface UpstreamPrepareResponseApi {
@@ -97942,6 +97991,10 @@ export interface UpstreamPrepareResponseApi {
   /** @minimum 1 */
   poll_after_seconds?: number;
   pin_id?: string;
+  started_at?: string;
+  error_code?: string;
+  error_message?: string;
+  stale?: boolean;
 }
 
 export interface UpstreamPrepareErrorResponseApi {
@@ -97953,6 +98006,11 @@ export interface UpstreamPrepareErrorResponseApi {
   upstream_url?: string;
   license_spdx?: string;
   pin_id?: string;
+}
+
+export interface UpstreamPrepareRequestApi {
+  /** @maxLength 32 */
+  version?: string;
 }
 
 export type JsonRpcRequestApiJsonrpc =
@@ -105211,6 +105269,14 @@ export type SimulateApiCallExecutionsListParams = {
   limit?: number;
 };
 
+export type SimulateApiHarnessBenchmarksListImportsParams = {
+  /**
+   * @maxLength 128
+   */
+  benchmark_id?: string;
+  active?: boolean;
+};
+
 export type SimulateApiHarnessEnvironmentDesignsDocumentsBody = {
   /** One document: PDF, DOCX, XLSX, CSV, TSV, JSON, JSONL, TXT or MD. */
   file: Blob;
@@ -106192,6 +106258,7 @@ export type SimulateApiHarnessReleasesCatalogueParams = {
    * @maximum 200
    */
   page_size?: number;
+  acquiring?: boolean;
 };
 
 export type SimulateApiHarnessReleasesCatalogueAgentType =

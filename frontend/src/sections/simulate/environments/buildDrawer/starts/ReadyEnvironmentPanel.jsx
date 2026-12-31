@@ -158,10 +158,8 @@ function WorldTab({ world, onUse, onCustomize }) {
           icon={<Iconify icon="solar:lock-keyhole-linear" width={16} />}
         >
           Locked release · Train {world.lock.train} · Test {world.lock.test}{" "}
-          tasks. The source tasks and scoring checks are fixed.
-          {isLockedBenchmark
-            ? " Copy to edit creates an unlocked private copy."
-            : " Customize creates an unlocked private copy."}
+          tasks. The source tasks and scoring checks are fixed. Make an editable
+          copy creates an unlocked private copy.
         </Alert>
       )}
       {world.copyOf && !world.lock && (
@@ -331,7 +329,7 @@ function WorldTab({ world, onUse, onCustomize }) {
           onClick={onCustomize}
           sx={{ ...BTN_SX, borderColor: "divider" }}
         >
-          {isLockedBenchmark ? "Copy to edit" : "Customize"}
+          Make an editable copy
         </Button>
         <Button
           size="small"
@@ -1050,7 +1048,7 @@ function CustomizeTab({ world }) {
   };
   return (
     <StartCard
-      title={isLockedBenchmark ? "Copy to edit" : "Customize a private copy"}
+      title="Make an editable copy"
       subtitle="Your own editable copy. Its scores won't compare with this release."
     >
       <Stack sx={{ p: 2 }} spacing={1.5}>
@@ -1121,7 +1119,6 @@ export default function ReadyEnvironmentPanel({
   onOtherWorld,
 }) {
   const { world } = item;
-  const isLockedBenchmark = Boolean(world.benchmarkRelease?.isLocked);
   const readyAccess = useReadyRlAccess(world.suite?.id);
   const hasRlTraining = Boolean(
     readyAccess.data?.ready && (readyAccess.data.lock?.trainTasks ?? 0) > 0,
@@ -1171,7 +1168,7 @@ export default function ReadyEnvironmentPanel({
         <Tab label="World" {...tabProps("world")} />
         <Tab label="Use with my agent" {...tabProps("start")} />
         <Tab
-          label={isLockedBenchmark ? "Copy to edit" : "Customize"}
+          label="Make an editable copy"
           {...tabProps("customize")}
         />
         {hasRlTraining && <Tab label={RL_COPY.title} {...tabProps("rl")} />}

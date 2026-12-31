@@ -14370,6 +14370,50 @@ def test_launch_requires_isolation_on_harness_steps_when_enabled(
 
 
 @pytest.mark.django_db
+def test_launch_requires_isolation_when_code_agent_metadata_present(
+    organization, settings, monkeypatch
+):
+    from simulate.services.harness_releases import CODE_AGENT
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["metadata"] = {
+        **(payload.get("metadata") or {}),
+        CODE_AGENT: {"command": ["python", "agent.py"], "interface": {"kind": "command"}},
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-code-agent-isolation"
+    )
+    settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.RL_SESSION_REQUIRE_ISOLATION = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "ALK_HARNESS_MODEL": "gemini-3.7-flash",
+        },
+    )
+    selected_capacity = SandboxCapacity("selected", 6, 12_288, 20, 1)
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=selected_capacity,
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    assert attempt.state == HostedHarnessAttempt.State.RUNNING
+    assert client.sandbox.process.session_request.require_isolation is True
+
+
+@pytest.mark.django_db
 def test_launch_fails_fast_when_isolation_unavailable(
     organization, settings, monkeypatch
 ):

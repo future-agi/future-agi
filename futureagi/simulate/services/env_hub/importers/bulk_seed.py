@@ -42,6 +42,7 @@ from simulate.services.env_hub.importers.contracts import (
 )
 from simulate.services.env_hub.importers.indexer import index_probe
 from simulate.services.env_hub.importers.materialize import canonical_cli_ref
+from simulate.services.env_hub.importers.state import sanitize_prepare_error
 from simulate.services.env_hub.importers.sources import (
     _normalize_ecosystems,
     get_bulk_discovery_sources,
@@ -271,26 +272,46 @@ def _seal_one_pin(
                 locked.state = UpstreamPinState.MATERIALIZING
                 locked.materialize_attempts = int(locked.materialize_attempts or 0) + 1
                 locked.last_used_at = now
+                locked.prepare_started_at = now
+                locked.last_error_code = ""
+                locked.last_error_message = ""
                 locked.save(
                     update_fields=[
                         "state",
                         "materialize_attempts",
                         "last_used_at",
+                        "prepare_started_at",
+                        "last_error_code",
+                        "last_error_message",
                         "updated_at",
                     ]
                 )
                 pin.state = locked.state
                 pin.materialize_attempts = locked.materialize_attempts
                 pin.last_used_at = locked.last_used_at
+                pin.prepare_started_at = locked.prepare_started_at
+                pin.last_error_code = ""
+                pin.last_error_message = ""
 
             try:
                 version = materializer.execute_materialization(locked)
-            except Exception:
+            except Exception as exc:
+                err_code, err_msg = sanitize_prepare_error(
+                    exc,
+                    default_code="MATERIALIZATION_FAILED",
+                )
                 EnvHubUpstreamPin.no_workspace_objects.filter(
                     pk=locked.pk,
                     state=UpstreamPinState.MATERIALIZING,
-                ).update(state=UpstreamPinState.POINTER, updated_at=timezone.now())
-                pin.state = UpstreamPinState.POINTER
+                ).update(
+                    state=UpstreamPinState.FAILED,
+                    last_error_code=err_code,
+                    last_error_message=err_msg,
+                    updated_at=timezone.now(),
+                )
+                pin.state = UpstreamPinState.FAILED
+                pin.last_error_code = err_code
+                pin.last_error_message = err_msg
                 raise
 
             in_memory_sealed = locked.state == UpstreamPinState.SEALED

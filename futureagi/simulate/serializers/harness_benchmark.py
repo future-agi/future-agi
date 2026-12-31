@@ -529,6 +529,19 @@ class HarnessBenchmarkImportSerializer(serializers.Serializer):
     )
 
 
+class HarnessBenchmarkImportListQuerySerializer(serializers.Serializer):
+    """Optional query filters for ``GET /simulate/api/harness-benchmarks/imports/``."""
+
+    benchmark_id = serializers.CharField(
+        required=False, allow_blank=True, max_length=128
+    )
+    active = serializers.BooleanField(required=False, default=False)
+
+
+class HarnessBenchmarkImportListSerializer(serializers.Serializer):
+    results = HarnessBenchmarkImportSerializer(many=True)
+
+
 class HarnessBenchmarkParitySummarySerializer(serializers.Serializer):
     is_matched = serializers.BooleanField()
     matched = serializers.IntegerField()

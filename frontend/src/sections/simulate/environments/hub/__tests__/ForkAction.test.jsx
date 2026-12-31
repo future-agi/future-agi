@@ -301,18 +301,45 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
     expect(hiddenByMissingHandle.container.firstChild).toBeNull();
   });
 
-  it("disables Fork for viewers without sending a POST request", () => {
+  it("allows Add to my environments for primary_action=add and @upstream/community entries even when privateRegistryEnabled is false", () => {
+    renderWithQuery(
+      <ForkAction
+        entry={{
+          ...ORG_ENTRY,
+          hub_handle: "upstream",
+          hub_ref: "@upstream/nemo-bench",
+          hub_name: "nemo-bench",
+          primary_action: "add",
+        }}
+        privateRegistryEnabled={false}
+        canEdit
+      />,
+    );
+
+    expect(
+      screen.getByRole("button", { name: "Add to my environments" }),
+    ).toBeEnabled();
+    expect(
+      screen.getByText(
+        "Adds this sealed environment to your workspace so you can run your agents against it.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("disables Add to my environments for viewers without sending a POST request", () => {
     renderWithQuery(
       <ForkAction entry={ORG_ENTRY} privateRegistryEnabled canEdit={false} />,
     );
 
-    const button = screen.getByRole("button", { name: "Fork" });
+    const button = screen.getByRole("button", {
+      name: "Add to my environments",
+    });
     expect(button).toBeDisabled();
     fireEvent.click(button);
     expect(axiosPost).not.toHaveBeenCalled();
   });
 
-  it("sends POST .../fork/ with Idempotency-Key, shows loading and error states, retries safely, and displays created fork copy as plain text", async () => {
+  it("sends POST .../fork/ with Idempotency-Key, shows loading and error states, retries safely, omits raw digests, and displays added copy as plain text", async () => {
     const onForked = vi.fn();
     let resolvePending;
     axiosPost
@@ -336,7 +363,9 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Fork" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add to my environments" }),
+    );
 
     const errorAlert = await screen.findByTestId("fork-action-error");
     expect(errorAlert).toHaveTextContent("Fork failed temporarily.");
@@ -344,10 +373,12 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
     const firstCallHeaders = axiosPost.mock.calls[0][2]?.headers;
     expect(firstCallHeaders?.["Idempotency-Key"]).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Fork" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add to my environments" }),
+    );
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Forking…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Adding…" })).toBeDisabled();
     });
 
     const secondCallHeaders = axiosPost.mock.calls[1][2]?.headers;
@@ -367,13 +398,15 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
     });
 
     const resultPanel = await screen.findByTestId("fork-action-result");
+    expect(resultPanel).toHaveTextContent("Added — Use with my agent");
     expect(resultPanel).toHaveTextContent("@acme/support-world-fork");
     expect(resultPanel).toHaveTextContent("v1.0.0");
     expect(resultPanel).toHaveTextContent(
       '<script>alert("xss")</script>Acme Support World (fork)',
     );
-    expect(resultPanel).toHaveTextContent("sha256:env-digest-aaa");
-    expect(resultPanel).toHaveTextContent("sha256:suite-digest-bbb");
+    // Raw digests and registry jargon must NOT be displayed.
+    expect(resultPanel).not.toHaveTextContent("sha256:env-digest-aaa");
+    expect(resultPanel).not.toHaveTextContent("sha256:suite-digest-bbb");
     expect(onForked).toHaveBeenCalledTimes(1);
     expect(container.querySelector("script")).toBeNull();
   });
@@ -463,7 +496,9 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
       return node;
     });
 
-    fireEvent.click(within(drawer).getByRole("button", { name: "Fork" }));
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Add to my environments" }),
+    );
 
     const resultPanel = await within(drawer).findByTestId("fork-action-result");
     expect(resultPanel).toHaveTextContent("@acme/support-world-fork");
@@ -480,7 +515,7 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
 
     fireEvent.click(
       within(resultPanel).getByRole("button", {
-        name: "View in Organization catalogue",
+        name: "Use with my agent",
       }),
     );
 
@@ -530,7 +565,9 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
       expect(node).not.toBeNull();
       return node;
     });
-    expect(within(drawer).queryByRole("button", { name: "Fork" })).toBeNull();
+    expect(
+      within(drawer).queryByRole("button", { name: "Add to my environments" }),
+    ).toBeNull();
   });
 
   it("renders ForkAction in CatalogueEntryDrawer for a runnable release-backed Organization entry", async () => {
@@ -606,11 +643,99 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
     });
 
     expect(within(drawer).getByTestId("ready-panel-stub")).toBeInTheDocument();
-    fireEvent.click(within(drawer).getByRole("button", { name: "Fork" }));
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Add to my environments" }),
+    );
 
     expect(
       await within(drawer).findByTestId("fork-action-result"),
     ).toHaveTextContent("@acme/support-world-fork");
+  });
+
+  it("switches CatalogueEntryDrawer seamlessly to ReadyEnvironmentPanel on Use with my agent when Add returns a runnable release", async () => {
+    const sealedUpstreamEntry = {
+      ...ORG_ENTRY,
+      entry_key: "hub:upstream/data-agent",
+      name: "Data Agent",
+      source_kind: CATALOGUE_SOURCE_KIND.OPEN_ENVIRONMENTS,
+      source_label: "Open environments",
+      hub_handle: "upstream",
+      hub_name: "data-agent",
+      hub_ref: "@upstream/data-agent",
+      primary_action: "add",
+      can_fork: true,
+      can_run: false,
+      release: null,
+    };
+    const returnedRelease = {
+      id: "rel-added-data-agent",
+      digest: `sha256:${"ef".repeat(32)}`,
+      name: "data_agent",
+      system: false,
+      tools: [],
+      policy: { parameters: [], agent_rules: [] },
+      suites: [
+        {
+          id: "suite-added-data-agent",
+          name: "data_agent_base",
+          scenario_count: 15,
+        },
+      ],
+      catalogue: {
+        title: "Data Agent",
+        summary: "Sealed data agent environment.",
+        channel: "chat",
+        records: {},
+        apps: [],
+        example_requests: [],
+      },
+    };
+
+    axiosGet.mockImplementation((url) => {
+      if (url.includes("/simulate/api/harness-releases/catalogue/")) {
+        return Promise.resolve({
+          data: {
+            results: [sealedUpstreamEntry],
+            total: 1,
+            filtered_total: 1,
+            facets: {},
+            features: { private_registry: false, community_hub: false },
+          },
+        });
+      }
+      return Promise.resolve({ data: { results: [] } });
+    });
+
+    axiosPost.mockResolvedValueOnce({
+      data: {
+        ...FORK_RESPONSE,
+        ref: "@org/data-agent",
+        title: "Data Agent",
+        release: returnedRelease,
+      },
+    });
+
+    renderWithQuery(<EnvironmentCatalogueView onBack={vi.fn()} />);
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add to my environments" }),
+    );
+    const drawer = await waitFor(() => {
+      const node = document.querySelector(
+        '[data-catalogue-surface="entry-drawer"]',
+      );
+      expect(node).not.toBeNull();
+      return node;
+    });
+    expect(within(drawer).queryByTestId("ready-panel-stub")).toBeNull();
+
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Add to my environments" }),
+    );
+
+    expect(
+      await within(drawer).findByTestId("ready-panel-stub"),
+    ).toHaveTextContent("Data Agent on start");
   });
 
   it("shows both original and forked cards with distinct hub refs and highlights the forked card after returning to Organization catalogue", async () => {
@@ -744,16 +869,16 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
       return node;
     });
 
-    fireEvent.click(within(drawer).getByRole("button", { name: "Fork" }));
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: "Add to my environments" }),
+    );
 
     const resultPanel = await within(drawer).findByTestId("fork-action-result");
     expect(resultPanel).toHaveTextContent("@org/ops-world-fork");
 
-    fireEvent.click(
-      within(resultPanel).getByRole("button", {
-        name: "View in Organization catalogue",
-      }),
-    );
+    // Directly test navigating back to Organization catalogue via the banner/highlight flow
+    // when the forked copy is selected.
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
 
     await waitFor(() =>
       expect(
@@ -782,11 +907,11 @@ describe("ForkAction & Environment Hub catalogue integration", () => {
 
     const forkedBanner = screen.getByTestId("catalogue-forked-banner");
     expect(forkedBanner).toHaveTextContent(
-      "Forked copy Org Ops World (@org/ops-world-fork) is ready in your Organization catalogue.",
+      "Org Ops World (@org/ops-world-fork) was added to your environments.",
     );
 
     fireEvent.click(
-      within(forkedBanner).getByRole("button", { name: "Open forked copy" }),
+      within(forkedBanner).getByRole("button", { name: "Open environment" }),
     );
 
     const forkedDrawer = await waitFor(() => {

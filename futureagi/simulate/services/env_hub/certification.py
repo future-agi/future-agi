@@ -34,6 +34,7 @@ from simulate.services.env_hub.preview import (
     MAX_PREVIEW_BYTES,
     PreviewValidationError,
     validate_preview,
+    validate_withheld_summary,
 )
 from simulate.services.env_hub.publishing import (
     EnvHubPublishError,
@@ -976,7 +977,8 @@ def _materialize_release_dir(
     required: bool,
 ) -> tuple[Path | None, dict[str, Any] | None]:
     resolved_output = output_dir.resolve()
-    matches: list[tuple[str, Path]] = []
+    dir_matches: list[Path] = []
+    archive_matches: list[Path] = []
     for candidate_name in dir_names:
         candidate = output_dir / candidate_name
         if candidate.is_symlink():
@@ -986,7 +988,7 @@ def _materialize_release_dir(
                 domain="platform_sync",
             )
         if candidate.is_dir():
-            matches.append(("dir", candidate))
+            dir_matches.append(candidate)
     for candidate_name in archive_names:
         candidate = output_dir / candidate_name
         if candidate.is_symlink():
@@ -996,15 +998,15 @@ def _materialize_release_dir(
                 domain="platform_sync",
             )
         if candidate.is_file():
-            matches.append(("archive", candidate))
+            archive_matches.append(candidate)
 
-    if len(matches) > 1:
+    if len(dir_matches) > 1 or len(archive_matches) > 1:
         return None, _failure_envelope(
             CertificationErrorCode.RESULT_INVALID.value,
             f"Ambiguous duplicate {label} release artifacts in certification output.",
             domain="platform_sync",
         )
-    if not matches:
+    if not dir_matches and not archive_matches:
         if required:
             return None, _failure_envelope(
                 CertificationErrorCode.RELEASE_ARTIFACTS_MISSING.value,
@@ -1013,7 +1015,14 @@ def _materialize_release_dir(
             )
         return None, None
 
-    kind, path = matches[0]
+    # ``alk env certify`` emits both the materialized release directory (e.g.
+    # ``environment/``) and its tarball (e.g. ``environment_release.tar.gz``).
+    # Prefer the single materialized directory when present; its digest is
+    # independently verified against ``certificate["releases"]`` downstream.
+    if dir_matches:
+        kind, path = "dir", dir_matches[0]
+    else:
+        kind, path = "archive", archive_matches[0]
     if kind == "dir":
         if not path.resolve().is_relative_to(resolved_output):
             return None, _failure_envelope(
@@ -1101,6 +1110,17 @@ def _suite_held_out_task_ids(
     return held_out
 
 
+def _validate_certifier_preview_doc(
+    raw_preview: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Validate an ALK certifier preview document (``tasks`` + optional ``withheld`` summary)."""
+    if "withheld" in raw_preview:
+        validate_withheld_summary(raw_preview["withheld"])
+        stripped = {k: v for k, v in raw_preview.items() if k != "withheld"}
+        return dict(validate_preview(stripped))
+    return dict(validate_preview(raw_preview))
+
+
 def _load_and_validate_preview(
     output_dir: Path,
     certificate: Mapping[str, Any],
@@ -1136,7 +1156,7 @@ def _load_and_validate_preview(
                 domain="platform_sync",
             )
         try:
-            file_preview = dict(validate_preview(parsed))
+            file_preview = _validate_certifier_preview_doc(parsed)
         except PreviewValidationError as exc:
             return None, _failure_envelope(
                 CertificationErrorCode.PREVIEW_INVALID.value,
@@ -1154,7 +1174,7 @@ def _load_and_validate_preview(
                 domain="platform_sync",
             )
         try:
-            inline_preview = dict(validate_preview(raw_inline))
+            inline_preview = _validate_certifier_preview_doc(raw_inline)
         except PreviewValidationError as exc:
             return None, _failure_envelope(
                 CertificationErrorCode.PREVIEW_INVALID.value,

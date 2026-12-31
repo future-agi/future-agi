@@ -474,3 +474,93 @@ def test_prepare_returns_404_for_unknown_and_private_entries() -> None:
     assert unknown_resp.status_code == 404
     assert private_resp.status_code == 404
     assert unknown_resp.json()["code"] == private_resp.json()["code"]
+
+
+@override_settings(
+    ROOT_URLCONF=__name__,
+    ENV_HUB_PUBLIC_API=False,
+    ENV_HUB_UPSTREAM_IMPORT=True,
+)
+def test_prepare_get_returns_404_when_feature_flags_disabled() -> None:
+    client = _auth_client()
+    response = client.get(_prepare_url("upstream", "harbor-demo"))
+    assert response.status_code == 404
+
+
+@override_settings(
+    ROOT_URLCONF=__name__,
+    ENV_HUB_PUBLIC_API=True,
+    ENV_HUB_UPSTREAM_IMPORT=True,
+    ENV_HUB_UPSTREAM_STALE_SECONDS=60,
+)
+def test_prepare_get_is_read_only_reports_failed_and_stale_without_dispatch() -> None:
+    _entry, version = _make_entry_and_version(
+        name="harbor-get-status",
+        certified=False,
+    )
+    old_used = timezone.now() - timedelta(days=2)
+    pin = EnvHubUpstreamPin.objects.create(
+        ecosystem=UpstreamEcosystem.HARBOR,
+        source_kind=UpstreamSourceKind.HF_DATASET,
+        repo="FineEnvs/harbor-get-status",
+        revision=VALID_SHA,
+        tier=UpstreamStorageTier.LONG_TAIL,
+        state=UpstreamPinState.FAILED,
+        pointer_version=version,
+        upstream_license_spdx="Apache-2.0",
+        last_used_at=old_used,
+        materialize_attempts=1,
+        prepare_started_at=timezone.now() - timedelta(minutes=5),
+        last_error_code="MATERIALIZATION_FAILED",
+        last_error_message="Sandbox failed cleanly",
+    )
+
+    dispatched: list[str] = []
+    register_materializer(
+        SandboxMaterializer(
+            workflow_starter=lambda p, wf: (dispatched.append(wf) or wf)
+        )
+    )
+    try:
+        client = _auth_client()
+        # 1. GET on FAILED pin returns failed status + error without dispatching or mutating DB.
+        resp_failed = client.get(_prepare_url("upstream", "harbor-get-status"))
+        assert resp_failed.status_code == 200, resp_failed.data
+        body_failed = resp_failed.json()
+        ser_failed = UpstreamPrepareResponseSerializer(data=body_failed)
+        assert ser_failed.is_valid(), ser_failed.errors
+        assert body_failed["status"] == "failed"
+        assert body_failed["error_code"] == "MATERIALIZATION_FAILED"
+        assert body_failed["error_message"] == "Sandbox failed cleanly"
+        assert body_failed["stale"] is False
+        assert body_failed["poll_after_seconds"] is None
+        assert dispatched == []
+
+        pin.refresh_from_db()
+        assert pin.last_used_at == old_used
+        assert pin.materialize_attempts == 1
+        assert pin.state == UpstreamPinState.FAILED
+
+        # 2. GET on stale MATERIALIZING pin returns stale=True without mutating DB.
+        stale_started = timezone.now() - timedelta(seconds=120)
+        EnvHubUpstreamPin.objects.filter(pk=pin.pk).update(
+            state=UpstreamPinState.MATERIALIZING,
+            prepare_started_at=stale_started,
+            last_error_code="",
+            last_error_message="",
+        )
+        resp_stale = client.get(_prepare_url("upstream", "harbor-get-status"))
+        assert resp_stale.status_code == 200, resp_stale.data
+        body_stale = resp_stale.json()
+        ser_stale = UpstreamPrepareResponseSerializer(data=body_stale)
+        assert ser_stale.is_valid(), ser_stale.errors
+        assert body_stale["status"] == "materializing"
+        assert body_stale["stale"] is True
+        assert body_stale["poll_after_seconds"] is None
+        assert dispatched == []
+
+        pin.refresh_from_db()
+        assert pin.last_used_at == old_used
+        assert pin.materialize_attempts == 1
+    finally:
+        register_materializer(None)

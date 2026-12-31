@@ -1,9 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { renderHook, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import axios from "src/utils/axios";
 import {
   SCAN_POLL_MS,
   mapScan,
   scanOpen,
   scanPollInterval,
+  useConnectAvailability,
 } from "../agentConnect";
 
 const query = (status, data) => ({ state: { status, data } });
@@ -102,5 +107,32 @@ describe("mapScan", () => {
     });
 
     expect(scan.agents[0].entryOptions).toEqual([]);
+  });
+});
+
+describe("useConnectAvailability", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("uses a finite 30s staleTime instead of Infinity so newly enabled server flags refresh", async () => {
+    const getSpy = vi.spyOn(axios, "get").mockResolvedValue({
+      data: { reading_enabled: false },
+    });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const wrapper = ({ children }) =>
+      createElement(QueryClientProvider, { client }, children);
+
+    const { result } = renderHook(() => useConnectAvailability(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data.readingEnabled).toBe(false);
+    expect(getSpy).toHaveBeenCalledTimes(1);
+
+    const query = client
+      .getQueryCache()
+      .find({ queryKey: ["agents", "connect", "availability"] });
+    expect(query.options.staleTime).toBe(30_000);
   });
 });

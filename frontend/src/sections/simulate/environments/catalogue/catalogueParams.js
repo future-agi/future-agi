@@ -39,8 +39,125 @@ export const CATALOGUE_FILTER_KEYS = [
   "page",
 ];
 
+export const CATALOGUE_OVERLAY_KEYS = ["entry", "import", "import_id"];
+
 const FILTER_KEY_SET = new Set(CATALOGUE_FILTER_KEYS);
+const OVERLAY_KEY_SET = new Set(CATALOGUE_OVERLAY_KEYS);
 const SORT_VALUES = new Set(CATALOGUE_SORT_OPTIONS.map((o) => o.value));
+
+export const ACTIVE_ACQUISITION_STATES = new Set([
+  "materializing",
+  "certifying",
+  "checking_parity",
+  "locking",
+]);
+
+export const PAUSED_BENCHMARK_IMPORT_STATES = new Set([
+  "configured",
+  "parity_passed",
+  "parity_failed",
+]);
+
+export function isAcquisitionRunning(acquisition) {
+  return Boolean(
+    acquisition &&
+      ACTIVE_ACQUISITION_STATES.has(acquisition.state) &&
+      !acquisition.stale,
+  );
+}
+
+export function isAcquisitionFailedOrStale(acquisition) {
+  return Boolean(
+    acquisition && (acquisition.state === "failed" || acquisition.stale),
+  );
+}
+
+export function isAcquisitionPausedImport(acquisition) {
+  return Boolean(
+    acquisition &&
+      acquisition.kind === "benchmark_import" &&
+      PAUSED_BENCHMARK_IMPORT_STATES.has(acquisition.state) &&
+      !acquisition.stale,
+  );
+}
+
+export function resolvePrimaryAction(entry) {
+  if (!entry) return "request";
+  if (entry.primary_action) return entry.primary_action;
+  if (entry.can_run) return "use";
+  if (entry.can_prepare && !entry.byo_only) return "prepare";
+  if (entry.byo_only) return "byo_cli";
+  return "request";
+}
+
+export function benchmarkIdForEntry(entry) {
+  if (!entry) return null;
+  if (typeof entry.benchmark_id === "string" && entry.benchmark_id.trim()) {
+    return entry.benchmark_id.trim();
+  }
+  const fromRelease = entry.release?.benchmark_release?.benchmark_id;
+  if (typeof fromRelease === "string" && fromRelease.trim()) {
+    return fromRelease.trim();
+  }
+  if (
+    typeof entry.entry_key === "string" &&
+    entry.entry_key.startsWith("public_benchmark:")
+  ) {
+    return entry.entry_key.slice("public_benchmark:".length) || null;
+  }
+  return null;
+}
+
+const DEFAULT_POLL_SECONDS = 4;
+const MIN_POLL_SECONDS = 2;
+const MAX_POLL_SECONDS = 30;
+
+export function resolvePollDelayMs(result, fallbackMs) {
+  const rawSeconds = result?.poll_after_seconds;
+  if (typeof rawSeconds === "number" && Number.isFinite(rawSeconds)) {
+    const clampedSeconds = Math.min(
+      MAX_POLL_SECONDS,
+      Math.max(MIN_POLL_SECONDS, rawSeconds),
+    );
+    return clampedSeconds * 1000;
+  }
+  return typeof fallbackMs === "number" &&
+    Number.isFinite(fallbackMs) &&
+    fallbackMs > 0
+    ? fallbackMs
+    : DEFAULT_POLL_SECONDS * 1000;
+}
+
+export function resolveCataloguePollInterval(query) {
+  const entries = query?.state?.data?.results;
+  if (!Array.isArray(entries)) return false;
+  const running = entries.filter((entry) =>
+    isAcquisitionRunning(entry?.acquisition),
+  );
+  if (running.length === 0) return false;
+  const seconds = running
+    .map((entry) => entry.acquisition?.poll_after_seconds)
+    .filter((value) => typeof value === "number" && Number.isFinite(value));
+  const minSeconds =
+    seconds.length > 0 ? Math.min(...seconds) : DEFAULT_POLL_SECONDS;
+  return (
+    Math.min(MAX_POLL_SECONDS, Math.max(MIN_POLL_SECONDS, minSeconds)) * 1000
+  );
+}
+
+export function canAddHubEntryToWorkspace(
+  entry,
+  privateRegistryEnabled = false,
+) {
+  if (!entry?.hub_handle || !entry?.hub_name) return false;
+  if (entry.primary_action === "add") return true;
+  if (!entry.can_fork) return false;
+  const isUpstreamOrCommunity =
+    entry.hub_handle === "upstream" ||
+    entry.source_kind === CATALOGUE_SOURCE_KIND.COMMUNITY ||
+    entry.source_kind === CATALOGUE_SOURCE_KIND.OPEN_ENVIRONMENTS;
+  return privateRegistryEnabled === true || isUpstreamOrCommunity;
+}
 
 export const SPLIT_LABELS = {
   train: "Train",
@@ -141,6 +258,19 @@ export function readCatalogueParams(searchParams) {
   };
 }
 
+/** Reads catalogue overlay params (`entry`, `import`, `import_id`) from URLSearchParams. */
+export function readCatalogueOverlayParams(searchParams) {
+  const params =
+    searchParams instanceof URLSearchParams
+      ? searchParams
+      : new URLSearchParams(searchParams || "");
+  return {
+    entry: params.get("entry") || "",
+    import: params.get("import") || "",
+    import_id: params.get("import_id") || "",
+  };
+}
+
 /**
  * Updates only catalogue keys in URLSearchParams while losslessly preserving
  * all unknown query parameters. Omits `"all"`, empty values, default sort, and page 1.
@@ -152,6 +282,12 @@ export function writeCatalogueParams(currentParams, patch = {}) {
   const hasExplicitPage = Object.prototype.hasOwnProperty.call(patch, "page");
 
   Object.entries(patch).forEach(([key, value]) => {
+    if (OVERLAY_KEY_SET.has(key)) {
+      const trimmed = typeof value === "string" ? value.trim() : value;
+      if (!trimmed) next.delete(key);
+      else next.set(key, String(trimmed));
+      return;
+    }
     if (!FILTER_KEY_SET.has(key)) return;
     if (key === "page") {
       const parsed = Number.parseInt(String(value ?? ""), 10);
@@ -193,6 +329,7 @@ export function clearCatalogueFilters(currentParams) {
 /** Leaves the catalogue view while preserving unknown query params. */
 export function exitCatalogueParams(currentParams) {
   const next = clearCatalogueFilters(currentParams);
+  CATALOGUE_OVERLAY_KEYS.forEach((key) => next.delete(key));
   next.delete("view");
   next.delete("from");
   return next;

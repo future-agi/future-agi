@@ -37,11 +37,13 @@ from simulate.tasks.env_hub_upstream import (
     EVICT_UPSTREAM,
     HEALTH_CHECK_UPSTREAM,
     MATERIALIZE_UPSTREAM,
+    SWEEP_STALE_UPSTREAM,
     WARM_TIER1_UPSTREAM,
     discover_upstream_pins,
     evict_upstream_pins,
     health_check_upstream_pins,
     materialize_upstream_pin,
+    sweep_stale_upstream_pins,
     warm_tier1_upstream_pins,
 )
 from tfc.temporal.schedules import env_hub_upstream as upstream_schedules
@@ -62,7 +64,7 @@ class StubSource:
 
 def test_schedules_config_matches_activities_and_overlap_policy() -> None:
     schedules = upstream_schedules.ENV_HUB_UPSTREAM_SCHEDULES
-    assert len(schedules) == 4
+    assert len(schedules) == 5
 
     by_id = {cfg.schedule_id: cfg for cfg in schedules}
     assert set(by_id.keys()) == {
@@ -70,6 +72,7 @@ def test_schedules_config_matches_activities_and_overlap_policy() -> None:
         "env-hub-upstream-health",
         "env-hub-upstream-warm",
         "env-hub-upstream-evict",
+        "env-hub-upstream-sweep-stale",
     }
 
     assert by_id["env-hub-upstream-discover"].activity_name == DISCOVER_UPSTREAM
@@ -83,6 +86,9 @@ def test_schedules_config_matches_activities_and_overlap_policy() -> None:
 
     assert by_id["env-hub-upstream-evict"].activity_name == EVICT_UPSTREAM
     assert by_id["env-hub-upstream-evict"].cron_expression is not None
+
+    assert by_id["env-hub-upstream-sweep-stale"].activity_name == SWEEP_STALE_UPSTREAM
+    assert by_id["env-hub-upstream-sweep-stale"].interval_seconds == 600
 
     for cfg in schedules:
         assert cfg.overlap_policy == ScheduleOverlapPolicy.SKIP
@@ -195,6 +201,10 @@ def test_all_five_activities_skip_with_zero_db_or_http_when_flag_off(
             "status": "skipped",
             "reason": "flag_off",
         }
+        assert sweep_stale_upstream_pins() == {
+            "status": "skipped",
+            "reason": "flag_off",
+        }
 
 
 @pytest.mark.django_db(transaction=True)
@@ -224,4 +234,6 @@ def test_materialize_upstream_pin_activity_resets_state_on_failure() -> None:
         register_materializer(None)
 
     pin.refresh_from_db()
-    assert pin.state == UpstreamPinState.POINTER
+    assert pin.state == UpstreamPinState.FAILED
+    assert pin.last_error_code == "MATERIALIZATION_FAILED"
+    assert "boom" in pin.last_error_message

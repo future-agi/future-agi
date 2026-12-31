@@ -444,11 +444,20 @@ class TestCatalogueListingAndFilters:
         assert response.status_code == status.HTTP_200_OK, response.data
         serializer = HarnessCatalogueListResponseSerializer(data=response.data)
         assert serializer.is_valid(), serializer.errors
-        assert response.data["results"] == []
-        assert response.data["total"] == 0
-        assert response.data["filtered_total"] == 0
-        # Zero-count facet options are omitted
-        assert all(options == [] for options in response.data["facets"].values())
+        # Empty DB contains only the importable public benchmark specs (zero hardcoded releases).
+        assert response.data["total"] == 22
+        assert response.data["filtered_total"] == 22
+        assert all(
+            item["source_kind"] == "public_benchmark"
+            and item["primary_action"] == "import_benchmark"
+            and item["release"] is None
+            for item in response.data["results"]
+        )
+        assert response.data["features"]["benchmark_import"] is True
+        # Filtering to non-benchmark sources returns empty results.
+        fagi_resp = client.get(CATALOGUE_URL, {"source": "futureagi"})
+        assert fagi_resp.data["results"] == []
+        assert fagi_resp.data["filtered_total"] == 0
 
     def test_lists_real_releases_across_sources_without_fabricating_splits(
         self, organization, workspace
@@ -712,12 +721,20 @@ class TestCatalogueListingAndFilters:
         response = client.get(CATALOGUE_URL, {"sort": "most_used"})
 
         assert response.status_code == status.HTTP_200_OK, response.data
-        assert [item["name"] for item in response.data["results"]] == [
+        release_items = [
+            item for item in response.data["results"] if item["release"] is not None
+        ]
+        assert [item["name"] for item in release_items] == [
             "Custom Org",
             "Retail",
             "Banking",
         ]
-        assert [item["usage_count"] for item in response.data["results"]] == [3, 2, 1]
+        assert [item["usage_count"] for item in release_items] == [3, 2, 1]
+        assert [item["name"] for item in response.data["results"][:3]] == [
+            "Custom Org",
+            "Retail",
+            "Banking",
+        ]
 
 
 @pytest.mark.django_db
@@ -1315,12 +1332,15 @@ class TestCatalogueHubMetadataAndParity:
         serializer = HarnessCatalogueListResponseSerializer(data=api_response.data)
         assert serializer.is_valid(), serializer.errors
 
-        assert service_payload["total"] == 9
-        assert api_response.data["total"] == 9
-        assert api_response.data["filtered_total"] == 9
+        assert service_payload["total"] == 9 + 22
+        assert api_response.data["total"] == 9 + 22
+        assert api_response.data["filtered_total"] == 9 + 22
 
         for payload in (service_payload, api_response.data):
-            by_key = {item["entry_key"]: item for item in payload["results"]}
+            fagi_items = [
+                item for item in payload["results"] if item["source_kind"] == "futureagi"
+            ]
+            by_key = {item["entry_key"]: item for item in fagi_items}
             assert set(by_key) == {
                 f"futureagi:{release_name}" for release_name in EXPECTED_READY_PARITY
             }
@@ -1349,26 +1369,16 @@ class TestCatalogueHubMetadataAndParity:
             facet_key: {opt["value"]: opt["count"] for opt in options}
             for facet_key, options in api_response.data["facets"].items()
         }
-        assert facets["agent_type"] == {"voice": 2, "chat": 7}
-        assert facets["task_type"] == {
-            "customer_support": 1,
-            "scheduling": 2,
-            "transactions_billing": 2,
-            "knowledge_search": 1,
-            "hr_it_ops": 2,
-            "sales_crm": 1,
-        }
-        assert facets["category"] == {
-            "banking": 1,
-            "healthcare": 1,
-            "retail": 1,
-            "hr": 1,
-            "it_ops": 1,
-            "sales": 1,
-            "saas": 1,
-            "knowledge": 1,
-            "general": 1,
-        }
+        assert facets["agent_type"]["voice"] == 2
+        assert facets["agent_type"]["chat"] >= 7
+        assert facets["task_type"]["scheduling"] == 2
+        assert facets["task_type"]["transactions_billing"] == 2
+        assert facets["task_type"]["hr_it_ops"] == 2
+        assert facets["task_type"]["sales_crm"] == 1
+        assert facets["category"]["healthcare"] == 1
+        assert facets["category"]["hr"] == 1
+        assert facets["category"]["it_ops"] == 1
+        assert facets["category"]["sales"] == 1
 
         voice_resp = client.get(CATALOGUE_URL, {"agent_type": "voice"})
         assert {item["entry_key"] for item in voice_resp.data["results"]} == {
@@ -1380,7 +1390,9 @@ class TestCatalogueHubMetadataAndParity:
             "futureagi:hr",
             "futureagi:internal_it",
         }
-        retail_resp = client.get(CATALOGUE_URL, {"category": "retail"})
+        retail_resp = client.get(
+            CATALOGUE_URL, {"category": "retail", "source": "futureagi"}
+        )
         assert [item["entry_key"] for item in retail_resp.data["results"]] == [
             "futureagi:retail"
         ]
@@ -1434,12 +1446,15 @@ class TestCatalogueHubMetadataAndParity:
         serializer = HarnessCatalogueListResponseSerializer(data=api_response.data)
         assert serializer.is_valid(), serializer.errors
 
-        assert service_payload["total"] == 9
-        assert api_response.data["total"] == 9
-        assert api_response.data["filtered_total"] == 9
+        assert service_payload["total"] == 9 + 22
+        assert api_response.data["total"] == 9 + 22
+        assert api_response.data["filtered_total"] == 9 + 22
 
         for payload in (service_payload, api_response.data):
-            by_key = {item["entry_key"]: item for item in payload["results"]}
+            fagi_items = [
+                item for item in payload["results"] if item["source_kind"] == "futureagi"
+            ]
+            by_key = {item["entry_key"]: item for item in fagi_items}
             assert set(by_key) == {
                 f"futureagi:{release_name}" for release_name in EXPECTED_READY_PARITY
             }
@@ -2231,7 +2246,7 @@ class TestCatalogueHubMetadataAndParity:
             single_result = harness_catalogue.list_catalogue(
                 organization, workspace, workspace.created_by
             )
-        assert single_result["total"] == 1
+        assert single_result["total"] == 1 + 22
 
         for release_name in ready_names[1:]:
             _create_release(release_name, scenario_count=8, include_catalogue=False)
@@ -2241,7 +2256,7 @@ class TestCatalogueHubMetadataAndParity:
             nine_result = harness_catalogue.list_catalogue(
                 organization, workspace, workspace.created_by
             )
-        assert nine_result["total"] == 9
+        assert nine_result["total"] == 9 + 22
 
         # Constant query count regardless of number of releases (zero N+1) and no fallback query.
         assert len(nine_capture.captured_queries) == len(
@@ -2306,10 +2321,13 @@ class TestCatalogueReleaseLockSplits:
         split_facet = {
             opt["value"]: opt["count"] for opt in catalogue_resp.data["facets"]["split"]
         }
-        assert split_facet == {"train": 1, "test": 1}
+        assert split_facet["train"] >= 1
+        assert split_facet["test"] >= 1
 
         for split_value in ("train", "test"):
-            filtered = client.get(CATALOGUE_URL, {"split": split_value})
+            filtered = client.get(
+                CATALOGUE_URL, {"split": split_value, "source": "futureagi"}
+            )
             assert filtered.status_code == status.HTTP_200_OK
             keys = [item["entry_key"] for item in filtered.data["results"]]
             assert keys == ["futureagi:banking"]
@@ -2517,9 +2535,12 @@ class TestCatalogueReleaseLockSplits:
 
         with CaptureQueriesContext(connection) as queries_one:
             result_one = harness_catalogue.list_catalogue(organization, workspace, user)
-        assert len(result_one["results"]) == 1
-        assert result_one["results"][0]["split_counts"] == {"train": 70, "test": 30}
-        assert result_one["results"][0]["rl_access"] == "rl_ready"
+        release_one = [
+            item for item in result_one["results"] if item["release"] is not None
+        ]
+        assert len(release_one) == 1
+        assert release_one[0]["split_counts"] == {"train": 70, "test": 30}
+        assert release_one[0]["rl_access"] == "rl_ready"
 
         for idx in range(1, 5):
             _, suite = _create_release(
@@ -2534,11 +2555,14 @@ class TestCatalogueReleaseLockSplits:
             result_five = harness_catalogue.list_catalogue(
                 organization, workspace, user
             )
-        assert len(result_five["results"]) == 5
+        release_five = [
+            item for item in result_five["results"] if item["release"] is not None
+        ]
+        assert len(release_five) == 5
         assert all(
             item["split_counts"] == {"train": 70, "test": 30}
             and item["rl_access"] == "rl_ready"
-            for item in result_five["results"]
+            for item in release_five
         )
         assert len(queries_five) == len(queries_one)
         lock_queries = [
@@ -2902,8 +2926,11 @@ class TestCatalogueReleaseLockSplits:
         with CaptureQueriesContext(connection) as captured:
             result = harness_catalogue.list_catalogue(organization, workspace, user)
 
-        assert len(result["results"]) == 1
-        assert result["results"][0]["rl_access"] == "rl_ready"
+        release_items = [
+            item for item in result["results"] if item["release"] is not None
+        ]
+        assert len(release_items) == 1
+        assert release_items[0]["rl_access"] == "rl_ready"
         ready_queries = [
             q["sql"]
             for q in captured
@@ -2914,3 +2941,265 @@ class TestCatalogueReleaseLockSplits:
         assert latest_base.id.hex in sql.replace("-", "")
         assert old_base.id.hex not in sql.replace("-", "")
         assert custom_suite.id.hex not in sql.replace("-", "")
+
+
+@pytest.mark.django_db
+class TestUnifiedCatalogueBenchmarksAcquisitionAndActions:
+    def test_benchmark_spec_entries_dedupe_on_lock_and_track_acquisition(
+        self, organization, workspace
+    ):
+        from simulate.models.harness_benchmark import (
+            BenchmarkImportStatus,
+            HarnessBenchmarkImport,
+        )
+
+        from accounts.tests.test_rbac_regressions import (
+            _jwt_client,
+            _make_workspace_user,
+        )
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        creator_user = _make_workspace_user(
+            organization,
+            workspace,
+            org_role=OrganizationRoles.MEMBER,
+            org_level=Level.MEMBER,
+            ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+            prefix="bench-creator",
+        )
+        other_user = _make_workspace_user(
+            organization,
+            workspace,
+            org_role=OrganizationRoles.MEMBER,
+            org_level=Level.MEMBER,
+            ws_role=OrganizationRoles.WORKSPACE_MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+            prefix="bench-other",
+        )
+        creator_client = _jwt_client(creator_user, organization, workspace)
+        other_member_client = _jwt_client(other_user, organization, workspace)
+
+        # 1. Active benchmark import surfaces acquisition on spec card and matches ?acquiring=1.
+        imp = HarnessBenchmarkImport.objects.create(
+            organization=organization,
+            workspace=workspace,
+            created_by=creator_user,
+            benchmark_id="tau-bench-retail",
+            upstream_revision="59a200c",
+            release_id="tau-59a200c-retail",
+            name="Tau Bench Retail",
+            status=BenchmarkImportStatus.CHECKING_PARITY,
+        )
+        acq_resp = creator_client.get(CATALOGUE_URL, {"acquiring": "1"})
+        assert acq_resp.status_code == status.HTTP_200_OK, acq_resp.data
+        assert [item["entry_key"] for item in acq_resp.data["results"]] == [
+            "public_benchmark:tau-bench-retail"
+        ]
+        spec_entry = acq_resp.data["results"][0]
+        assert spec_entry["primary_action"] == "import_benchmark"
+        assert spec_entry["acquisition"]["kind"] == "benchmark_import"
+        assert spec_entry["acquisition"]["id"] == str(imp.id)
+        assert spec_entry["acquisition"]["state"] == "checking_parity"
+        assert spec_entry["acquisition"]["poll_after_seconds"] == 5
+
+        # 2. Once locked into an org release, the spec card is replaced by the runnable release card.
+        locked_env, _ = _create_release(
+            "tau-59a200c-retail",
+            organization=organization,
+            source_kind="public_benchmark",
+            title="τ-bench Retail",
+            scenario_count=12,
+        )
+        locked_env.workspace = workspace
+        manifest = dict(locked_env.manifest or {})
+        manifest["source"] = "public_benchmark"
+        manifest["benchmark_id"] = "tau-bench-retail"
+        locked_env.manifest = manifest
+        locked_env.save(update_fields=["workspace", "manifest"])
+        imp.status = BenchmarkImportStatus.LOCKED
+        imp.locked_environment_release = locked_env
+        imp.save(update_fields=["status", "locked_environment_release"])
+
+        creator_cat = creator_client.get(CATALOGUE_URL, {"source": "public_benchmark"})
+        keys = [item["entry_key"] for item in creator_cat.data["results"]]
+        assert "public_benchmark:tau-bench-retail" not in keys
+        assert f"release:{locked_env.digest}" in keys
+        locked_card = next(
+            item
+            for item in creator_cat.data["results"]
+            if item["entry_key"] == f"release:{locked_env.digest}"
+        )
+        assert locked_card["primary_action"] == "use"
+        assert locked_card["created_by_me"] is True
+        assert locked_card["release"]["created_by_me"] is True
+
+        # Non-creator in same org sees created_by_me=False.
+        other_cat = other_member_client.get(
+            CATALOGUE_URL, {"source": "public_benchmark"}
+        )
+        other_card = next(
+            item
+            for item in other_cat.data["results"]
+            if item["entry_key"] == f"release:{locked_env.digest}"
+        )
+        assert other_card["created_by_me"] is False
+        assert other_card["release"]["created_by_me"] is False
+
+    def test_sealed_upstream_entry_can_be_added_without_private_registry_flag(
+        self, organization, workspace, settings, monkeypatch
+    ):
+        from omega_hub.models import Publisher
+        from simulate.services import harness_releases as releases_svc
+        from simulate.models.env_hub import (
+            EnvHubAnswerExposure,
+            EnvHubCertification,
+            EnvHubEntry,
+            EnvHubEntryStatus,
+            EnvHubPackaging,
+            EnvHubVersion,
+            EnvHubVisibility,
+        )
+        from simulate.models.env_hub_upstream import (
+            EnvHubUpstreamPin,
+            UpstreamEcosystem,
+            UpstreamPinState,
+            UpstreamSourceKind,
+            UpstreamStorageTier,
+        )
+
+        upstream_org = Organization.objects.create(name="Upstream Mirrors Org")
+        upstream_pub = Publisher.objects.create(
+            handle="upstream",
+            kind=Publisher.Kind.ORGANIZATION,
+            owner_org=upstream_org,
+            display_name="Upstream Mirrors",
+            tier=Publisher.Tier.VERIFIED,
+        )
+        from simulate.tests.test_env_hub_private_api import (
+            _create_sealed_release_pair,
+        )
+
+        archive_store: dict[str, bytes] = {}
+        monkeypatch.setattr(
+            releases_svc,
+            "upload_release_archive",
+            lambda key, body: archive_store.__setitem__(key, body),
+        )
+        monkeypatch.setattr(
+            releases_svc,
+            "download_release_archive",
+            lambda key: archive_store[key],
+        )
+        monkeypatch.setattr(
+            releases_svc,
+            "_upload",
+            lambda key, body: archive_store.__setitem__(key, body),
+        )
+        monkeypatch.setattr(
+            releases_svc,
+            "_download",
+            lambda key: archive_store[key],
+        )
+        upstream_ws = Workspace.objects.create(
+            organization=upstream_org, name="Default", is_default=True
+        )
+        env_rel, suite_rel, pub_suite_rel = _create_sealed_release_pair(
+            organization=upstream_org,
+            workspace=upstream_ws,
+            name="harbor_sealed_addable",
+            archive_store=archive_store,
+        )
+        assert pub_suite_rel is not None
+        entry = EnvHubEntry.objects.create(
+            publisher=upstream_pub,
+            name="harbor-sealed-addable",
+            visibility=EnvHubVisibility.PUBLIC,
+            title="Harbor Sealed Addable",
+            summary="Sealed upstream env",
+            status=EnvHubEntryStatus.LISTED,
+        )
+        now = timezone.now()
+        hub_ver = EnvHubVersion.objects.create(
+            entry=entry,
+            version="1.0.0",
+            semver_key="000001.000000.000000",
+            package_digest="sha256:" + "a" * 64,
+            environment_digest=env_rel.digest,
+            suite_digest=suite_rel.digest,
+            environment_release=env_rel,
+            suite_release=suite_rel,
+            public_suite_release=pub_suite_rel,
+            packaging_kind=EnvHubPackaging.HARBOR,
+            runtime_kind="harbor",
+            license_spdx="Apache-2.0",
+            commercial_safe=True,
+            byo_only=False,
+            domain="software",
+            modalities=["coding"],
+            split_counts={"train": 5},
+            certification_status=EnvHubCertification.CERTIFIED,
+            certified_at=now,
+            published_at=now,
+            answer_exposure=EnvHubAnswerExposure.PUBLIC_UPSTREAM,
+        )
+        entry.latest_version = hub_ver
+        entry.save(update_fields=["latest_version"])
+        pin = EnvHubUpstreamPin.objects.create(
+            ecosystem=UpstreamEcosystem.HARBOR,
+            source_kind=UpstreamSourceKind.HF_DATASET,
+            repo="FineEnvs/harbor-sealed-addable",
+            revision="b" * 40,
+            tier=UpstreamStorageTier.LONG_TAIL,
+            state=UpstreamPinState.SEALED,
+            sealed_version=hub_ver,
+            upstream_license_spdx="Apache-2.0",
+        )
+
+        # Even with private_registry_enabled=False, sealed certified @upstream is addable!
+        assert (
+            harness_catalogue._can_fork_hub_version(
+                hub_ver, organization, private_registry_enabled=False
+            )
+            is True
+        )
+        # Same org (upstream_org) cannot redundantly fork its own entry.
+        assert (
+            harness_catalogue._can_fork_hub_version(
+                hub_ver, upstream_org, private_registry_enabled=False
+            )
+            is False
+        )
+        serialized = harness_catalogue._serialize_hub_entry(
+            hub_ver,
+            organization=organization,
+            source_kind="community",
+            usage_by_digest={},
+            interest_by_key={},
+            private_registry_enabled=False,
+            upstream_pin=pin,
+        )
+        assert serialized["can_fork"] is True
+        assert serialized["primary_action"] == "add"
+        assert serialized["hub_handle"] == "upstream"
+        assert serialized["hub_name"] == "harbor-sealed-addable"
+
+        # Fork API accepts public certified @upstream entry even when ENV_HUB_PRIVATE_PUBLISH=False!
+        Publisher.objects.create(
+            handle="callerorg",
+            kind=Publisher.Kind.ORGANIZATION,
+            owner_org=organization,
+            display_name="Caller Org",
+            tier=Publisher.Tier.COMMUNITY,
+        )
+        settings.ENV_HUB_PRIVATE_PUBLISH = False
+        settings.ENV_HUB_PUBLIC_API = True
+        client = _member_client(organization, workspace)
+        fork_resp = client.post(
+            "/simulate/api/hub/environments/upstream/harbor-sealed-addable/fork/",
+            {},
+            format="json",
+            HTTP_IDEMPOTENCY_KEY="add-upstream-no-private-flag",
+        )
+        assert fork_resp.status_code == status.HTTP_201_CREATED, fork_resp.data

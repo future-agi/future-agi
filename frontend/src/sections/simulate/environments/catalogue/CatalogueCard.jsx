@@ -1,7 +1,15 @@
 import PropTypes from "prop-types";
 import { forwardRef } from "react";
 import { alpha } from "@mui/material/styles";
-import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
+import {
+  Box,
+  Button,
+  ButtonBase,
+  Chip,
+  CircularProgress,
+  Stack,
+  Typography,
+} from "@mui/material";
 import Iconify from "src/components/iconify";
 import {
   BTN_SX,
@@ -12,11 +20,19 @@ import {
 } from "../buildDrawer/drawerStyles";
 import InterestAction from "./InterestAction";
 import LicenseBadge from "./LicenseBadge";
-import { formatCardMetaLine, labelForFilterValue } from "./catalogueParams";
+import {
+  formatCardMetaLine,
+  isAcquisitionFailedOrStale,
+  isAcquisitionPausedImport,
+  isAcquisitionRunning,
+  labelForFilterValue,
+  resolvePrimaryAction,
+} from "./catalogueParams";
 
 // The card follows the Build environment drawer's ReadyEnvironmentCard: name and
 // agent type, one line of description, a divider, one meta line. The card opens
-// on Use with my agent; only a card that can't run here keeps its own actions.
+// on Use with my agent; non-runnable cards surface one server-chosen primary
+// action or live acquisition progress.
 const CLAMP_SX = {
   ...T12,
   color: "text.secondary",
@@ -45,11 +61,34 @@ const ACTION_BTN_SX = {
   whiteSpace: "nowrap",
 };
 
+function ViewOnSourceButton({ url }) {
+  if (!url) return null;
+  return (
+    <Button
+      component="a"
+      href={url}
+      target="_blank"
+      rel="noopener noreferrer"
+      size="small"
+      variant="outlined"
+      color="inherit"
+      endIcon={<Iconify icon="solar:arrow-right-up-linear" width={12} />}
+      sx={ACTION_BTN_SX}
+    >
+      View on source
+    </Button>
+  );
+}
+
+ViewOnSourceButton.propTypes = {
+  url: PropTypes.string,
+};
+
 /**
- * Single environment card in the T29 Catalogue, in the drawer's ready-environment
- * card style. The support status leads the meta line rather than sitting in a
- * coloured badge; the source line (never fabricated for unread external links)
- * stays under the name, and actions stay status-honest.
+ * Single environment card in the Environment Catalogue, in the drawer's
+ * ready-environment card style. Each card exposes one main action chosen by
+ * `entry.primary_action` (with backwards-compatible fallback when absent) and
+ * surfaces live `entry.acquisition` state without blocking card clicks.
  */
 const CatalogueCard = forwardRef(function CatalogueCard(
   {
@@ -74,12 +113,160 @@ const CatalogueCard = forwardRef(function CatalogueCard(
     labelForFilterValue("agent_type", entry.agent_type);
   const metaLine = formatCardMetaLine(entry);
 
+  const primaryAction = resolvePrimaryAction(entry);
+  const acquisition = entry.acquisition || null;
+  const acquiringRunning = isAcquisitionRunning(acquisition);
+  const acquiringFailedOrStale = isAcquisitionFailedOrStale(acquisition);
+  const pausedBenchmarkImport = isAcquisitionPausedImport(acquisition);
+  const isImportFlow =
+    primaryAction === "import_benchmark" ||
+    acquisition?.kind === "benchmark_import";
+  const showFooter =
+    primaryAction !== "use" || acquiringRunning || acquiringFailedOrStale;
+
+  const openTargetTab = isImportFlow ? "import" : "start";
+
+  const renderPrimaryFooterAction = () => {
+    if (acquiringRunning) {
+      const progressLabel =
+        acquisition.state === "certifying" ? "Certifying…" : "Importing…";
+      return (
+        <>
+          <Chip
+            size="small"
+            role="status"
+            data-testid="card-acquisition-status"
+            icon={<CircularProgress size={12} color="inherit" />}
+            label={progressLabel}
+            sx={{
+              ...T12,
+              fontWeight: 500,
+              color: "status.info.fg",
+              bgcolor: "status.info.bg",
+              border: "1px solid",
+              borderColor: "status.info.border",
+              "& .MuiChip-icon": { ml: 0.75, mr: -0.25 },
+            }}
+          />
+          <ViewOnSourceButton url={entry.source_url} />
+        </>
+      );
+    }
+
+    if (acquiringFailedOrStale) {
+      const retryLabel = acquisition.stale
+        ? "Taking longer · Retry"
+        : "Import failed · Retry";
+      return (
+        <>
+          <Button
+            size="small"
+            variant="outlined"
+            color="error"
+            data-testid="card-acquisition-retry"
+            startIcon={<Iconify icon="solar:restart-linear" width={13} />}
+            onClick={() => onOpen(entry, isImportFlow ? "import" : "world")}
+            sx={BTN_SX}
+          >
+            {retryLabel}
+          </Button>
+          <ViewOnSourceButton url={entry.source_url} />
+        </>
+      );
+    }
+
+    switch (primaryAction) {
+      case "import_benchmark":
+        return (
+          <>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:import-linear" width={13} />}
+              onClick={() => onOpen(entry, "import")}
+              sx={BTN_SX}
+            >
+              {pausedBenchmarkImport ? "Continue import" : "Import"}
+            </Button>
+            <ViewOnSourceButton url={entry.source_url} />
+          </>
+        );
+      case "prepare":
+        return (
+          <>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:import-linear" width={13} />}
+              onClick={() => onOpen(entry, "world")}
+              sx={BTN_SX}
+            >
+              Import
+            </Button>
+            <ViewOnSourceButton url={entry.source_url} />
+          </>
+        );
+      case "add":
+        return (
+          <>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              startIcon={<Iconify icon="solar:add-circle-linear" width={13} />}
+              onClick={() => onOpen(entry, "world")}
+              sx={BTN_SX}
+            >
+              Add to my environments
+            </Button>
+            <ViewOnSourceButton url={entry.source_url} />
+          </>
+        );
+      case "byo_cli":
+        return (
+          <>
+            <Button
+              size="small"
+              variant="outlined"
+              color="warning"
+              startIcon={<Iconify icon="solar:copy-linear" width={13} />}
+              onClick={() => onOpen(entry, "world")}
+              sx={BTN_SX}
+            >
+              Import with ALK
+            </Button>
+            <ViewOnSourceButton url={entry.source_url} />
+          </>
+        );
+      case "use":
+        return null;
+      case "request":
+      default:
+        return (
+          <>
+            <ViewOnSourceButton url={entry.source_url} />
+            <InterestAction
+              entryKey={entry.entry_key}
+              userRequested={Boolean(entry.user_requested)}
+              interestCount={entry.interest_count || 0}
+              canEdit={canEdit}
+              isRequesting={isRequesting}
+              onRequestInterest={onRequestInterest}
+            />
+          </>
+        );
+    }
+  };
+
   return (
     <Box
       ref={ref}
       component="li"
       aria-label={entry.name}
       data-entry-key={entry.entry_key}
+      data-primary-action={primaryAction}
       data-highlighted={highlighted ? "true" : undefined}
       sx={{
         ...PANEL_SX,
@@ -102,7 +289,7 @@ const CatalogueCard = forwardRef(function CatalogueCard(
       }}
     >
       <ButtonBase
-        onClick={() => onOpen(entry, "start")}
+        onClick={() => onOpen(entry, openTargetTab)}
         aria-label={`Open ${entry.name}`}
         sx={{
           p: 1.5,
@@ -198,105 +385,13 @@ const CatalogueCard = forwardRef(function CatalogueCard(
         </Box>
       </ButtonBase>
 
-      {/* Ready to run: Use with my agent and Customize are in the details.
-          Tier 2 pull-through: Prepare for Platform; Tier 3 BYO: Import with ALK;
-          genuinely unsupported links keep source link + demand button. */}
-      {!entry.can_run && (
+      {showFooter && (
         <Stack
           direction="row"
+          alignItems="center"
           sx={{ px: 1.5, pb: 1.5, flexWrap: "wrap", gap: 0.75 }}
         >
-          {entry.can_prepare && !entry.byo_only ? (
-            <>
-              <Button
-                size="small"
-                variant="contained"
-                color="primary"
-                startIcon={
-                  <Iconify icon="solar:play-circle-linear" width={13} />
-                }
-                onClick={() => onOpen(entry, "world")}
-                sx={BTN_SX}
-              >
-                Prepare for Platform
-              </Button>
-              {entry.source_url && (
-                <Button
-                  component="a"
-                  href={entry.source_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-up-linear" width={12} />
-                  }
-                  sx={ACTION_BTN_SX}
-                >
-                  View on source
-                </Button>
-              )}
-            </>
-          ) : entry.byo_only ? (
-            <>
-              <Button
-                size="small"
-                variant="outlined"
-                color="warning"
-                startIcon={<Iconify icon="solar:copy-linear" width={13} />}
-                onClick={() => onOpen(entry, "world")}
-                sx={BTN_SX}
-              >
-                Import with ALK
-              </Button>
-              {entry.source_url && (
-                <Button
-                  component="a"
-                  href={entry.source_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-up-linear" width={12} />
-                  }
-                  sx={ACTION_BTN_SX}
-                >
-                  View on source
-                </Button>
-              )}
-            </>
-          ) : (
-            <>
-              {entry.source_url && (
-                <Button
-                  component="a"
-                  href={entry.source_url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-up-linear" width={12} />
-                  }
-                  sx={ACTION_BTN_SX}
-                >
-                  View on source
-                </Button>
-              )}
-              <InterestAction
-                entryKey={entry.entry_key}
-                userRequested={Boolean(entry.user_requested)}
-                interestCount={entry.interest_count || 0}
-                canEdit={canEdit}
-                isRequesting={isRequesting}
-                onRequestInterest={onRequestInterest}
-              />
-            </>
-          )}
+          {renderPrimaryFooterAction()}
         </Stack>
       )}
     </Box>
@@ -319,6 +414,25 @@ CatalogueCard.propTypes = {
     can_run: PropTypes.bool,
     can_prepare: PropTypes.bool,
     byo_only: PropTypes.bool,
+    primary_action: PropTypes.oneOf([
+      "use",
+      "import_benchmark",
+      "prepare",
+      "add",
+      "byo_cli",
+      "request",
+    ]),
+    acquisition: PropTypes.shape({
+      kind: PropTypes.string,
+      id: PropTypes.string,
+      state: PropTypes.string,
+      started_at: PropTypes.string,
+      error_code: PropTypes.string,
+      error_message: PropTypes.string,
+      stale: PropTypes.bool,
+      poll_after_seconds: PropTypes.number,
+    }),
+    benchmark_id: PropTypes.string,
     tasks_count: PropTypes.number,
     splits: PropTypes.arrayOf(PropTypes.string),
     rl_access: PropTypes.string,

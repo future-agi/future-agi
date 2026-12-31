@@ -757,6 +757,36 @@ def list_importable_benchmarks(organization: Any = None) -> list[dict[str, Any]]
     return [*public_entries, *private_entries]
 
 
+def list_benchmark_imports(
+    organization: Any,
+    workspace: Any,
+    *,
+    benchmark_id: str | None = None,
+    active: bool = False,
+    limit: int = 100,
+) -> list[HarnessBenchmarkImport]:
+    """List org/workspace-scoped benchmark imports, newest first."""
+    qs = HarnessBenchmarkImport.no_workspace_objects.filter(
+        in_scope(workspace),
+        organization=organization,
+        deleted=False,
+    ).select_related(
+        "organization",
+        "locked_environment_release",
+        "locked_suite_release",
+        "environment_job",
+        "supersedes_environment",
+        "parity_job",
+        "lock_job",
+    )
+    cleaned_benchmark_id = str(benchmark_id or "").strip()
+    if cleaned_benchmark_id:
+        qs = qs.filter(benchmark_id=cleaned_benchmark_id)
+    if active:
+        qs = qs.exclude(status=BenchmarkImportStatus.LOCKED)
+    return list(qs.order_by("-created_at", "-id")[: max(1, int(limit))])
+
+
 def get_scoped_benchmark_import(
     organization: Any,
     workspace: Any,

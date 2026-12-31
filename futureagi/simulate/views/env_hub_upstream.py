@@ -20,6 +20,7 @@ from simulate.serializers.env_hub_upstream import (
     validate_environment_name,
 )
 from simulate.services.env_hub.importers.materialize import (
+    get_upstream_prepare_status,
     prepare_upstream_entry,
     public_api_enabled,
     upstream_import_enabled,
@@ -45,15 +46,79 @@ class HubUpstreamPrepareThrottle(HubUserReadThrottle):
 
 
 class EnvHubUpstreamPrepareView(EnvHubPrivateAPIView):
-    """POST /simulate/api/hub/environments/{handle}/{name}/prepare/."""
+    """GET/POST /simulate/api/hub/environments/{handle}/{name}/prepare/."""
 
     throttle_classes = [HubUpstreamPrepareThrottle]
-    http_method_names = ["post", "options"]
+    http_method_names = ["get", "post", "options"]
 
     def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
         if not (public_api_enabled() and upstream_import_enabled()):
             raise NotFound(detail=_NOT_FOUND_DETAIL)
         APIView.initial(self, request, *args, **kwargs)
+
+    @validated_request(
+        responses={
+            200: UpstreamPrepareResponseSerializer,
+            400: ApiTextErrorResponseSerializer,
+            401: ApiTextErrorResponseSerializer,
+            403: ApiTextErrorResponseSerializer,
+            404: ApiTextErrorResponseSerializer,
+            409: UpstreamPrepareErrorResponseSerializer,
+            410: UpstreamPrepareErrorResponseSerializer,
+        },
+    )
+    def get(self, request: Request, handle: str, name: str) -> Response:
+        try:
+            normalized_handle = normalize_and_validate_handle(handle)
+        except serializers.ValidationError as exc:
+            return Response(
+                build_error_envelope(
+                    {"handle": exc.detail},
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validated_name = validate_environment_name(name)
+        except serializers.ValidationError as exc:
+            return Response(
+                build_error_envelope(
+                    {"name": exc.detail},
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_version = request.query_params.get("version")
+        query_payload = {"version": raw_version} if raw_version is not None else {}
+        serializer = UpstreamPrepareRequestSerializer(data=query_payload)
+        if not serializer.is_valid():
+            return Response(
+                build_error_envelope(
+                    serializer.errors,
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ),
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        result = get_upstream_prepare_status(
+            normalized_handle,
+            validated_name,
+            requested_version=serializer.validated_data.get("version"),
+        )
+        if result.error_code is not None:
+            return Response(
+                build_error_envelope(
+                    result.error_message or result.error_code,
+                    status_code=result.http_status,
+                    code=result.error_code,
+                    extra=result.error_extra,
+                ),
+                status=result.http_status,
+            )
+
+        return Response(result.payload, status=result.http_status)
 
     @validated_request(
         request_serializer=UpstreamPrepareRequestSerializer,

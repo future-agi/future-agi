@@ -31,6 +31,8 @@ import ViewerLock from "../components/ViewerLock";
 import useSimulationAccess from "../hooks/useSimulationAccess";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
 import { BTN_SX, OUTLINED_BTN_SX, T12, T14 } from "../buildDrawer/drawerStyles";
+import ImportBenchmarkDialog from "../benchmarks/ImportBenchmarkDialog";
+import AcquisitionPill from "./AcquisitionPill";
 import AddOpenEnvironmentDialog from "./AddOpenEnvironmentDialog";
 import CatalogueCard from "./CatalogueCard";
 import CatalogueEntryDrawer from "./CatalogueEntryDrawer";
@@ -40,10 +42,14 @@ import {
   CATALOGUE_SORT_OPTIONS,
   CATALOGUE_SOURCE_KIND,
   DEFAULT_SORT,
+  benchmarkIdForEntry,
   buildActiveFilterChips,
   clearCatalogueFilters,
   labelForFilterValue,
+  readCatalogueOverlayParams,
   readCatalogueParams,
+  resolveCataloguePollInterval,
+  resolvePrimaryAction,
   writeCatalogueParams,
 } from "./catalogueParams";
 
@@ -82,17 +88,23 @@ export default function EnvironmentCatalogueView({
     () => readCatalogueParams(searchParams),
     [searchParams],
   );
+  const overlayParams = useMemo(
+    () => readCatalogueOverlayParams(searchParams),
+    [searchParams],
+  );
   const catalogueQueryParams = useMemo(
     () => ({ ...filters, page_size: CATALOGUE_PAGE_SIZE }),
     [filters],
   );
-  const { data, isLoading, isFetching, error, refetch } =
-    useHarnessCatalogue(catalogueQueryParams);
+  const { data, isLoading, isFetching, error, refetch } = useHarnessCatalogue(
+    catalogueQueryParams,
+    { refetchInterval: resolveCataloguePollInterval },
+  );
   const interestMutation = useRecordCatalogueInterest();
 
   const [searchInput, setSearchInput] = useState(filters.q);
   const [requestingKey, setRequestingKey] = useState(null);
-  const [drawerState, setDrawerState] = useState(null);
+  const [drawerMeta, setDrawerMeta] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [highlightedKey, setHighlightedKey] = useState(null);
   const [highlightedHubRef, setHighlightedHubRef] = useState(null);
@@ -217,23 +229,83 @@ export default function EnvironmentCatalogueView({
     [canEdit, interestMutation],
   );
 
-  const handleOpenEntry = useCallback((entry, tab = "world") => {
-    setDrawerState({
-      entryKey: entry.entry_key,
-      tab,
-      fallbackEntry: entry,
-    });
-  }, []);
+  const handleOpenEntry = useCallback(
+    (entry, tab = "world") => {
+      if (!entry) return;
+      const isBenchmarkImport =
+        tab === "import" ||
+        resolvePrimaryAction(entry) === "import_benchmark" ||
+        entry.acquisition?.kind === "benchmark_import";
+      if (isBenchmarkImport) {
+        const benchmarkId = benchmarkIdForEntry(entry);
+        const importId =
+          entry.acquisition?.kind === "benchmark_import"
+            ? entry.acquisition.id || ""
+            : "";
+        setDrawerMeta(null);
+        setSearchParams(
+          (current) =>
+            writeCatalogueParams(current, {
+              entry: "",
+              import: benchmarkId || "",
+              import_id: importId,
+            }),
+          { replace: true },
+        );
+        return;
+      }
+      setDrawerMeta({
+        entryKey: entry.entry_key,
+        tab,
+        fallbackEntry: entry,
+      });
+      setSearchParams(
+        (current) =>
+          writeCatalogueParams(current, {
+            entry: entry.entry_key,
+            import: "",
+            import_id: "",
+          }),
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
+  const handleCloseDrawer = useCallback(() => {
+    setDrawerMeta(null);
+    setSearchParams(
+      (current) => writeCatalogueParams(current, { entry: "" }),
+      { replace: true },
+    );
+  }, [setSearchParams]);
+
+  const handleCloseImportDialog = useCallback(() => {
+    setSearchParams(
+      (current) =>
+        writeCatalogueParams(current, { import: "", import_id: "" }),
+      { replace: true },
+    );
+    refetch();
+  }, [setSearchParams, refetch]);
 
   const handleOpenEnvAdded = useCallback(
     (entry, created) => {
       if (!entry) return;
       const targetSource = entry.source_kind || "open_environments";
       setSearchInput("");
+      setDrawerMeta({
+        entryKey: entry.entry_key,
+        tab: "world",
+        fallbackEntry: entry,
+      });
       setSearchParams(
         (current) =>
           writeCatalogueParams(clearCatalogueFilters(current), {
             source: targetSource,
+            entry: entry.entry_key,
+            import: "",
+            import_id: "",
           }),
         { replace: true },
       );
@@ -242,42 +314,51 @@ export default function EnvironmentCatalogueView({
       setAddedBanner({ entry, created });
       setForkedBanner(null);
       setModeratedBanner(null);
-      handleOpenEntry(entry, "world");
     },
-    [setSearchParams, handleOpenEntry],
+    [setSearchParams],
   );
 
-  const handleEntryForked = useCallback((forkResult) => {
-    if (!forkResult) return;
-    setHighlightedKey(null);
-    setHighlightedHubRef(forkResult.ref || null);
-    setAddedBanner(null);
-    setForkedBanner(forkResult);
-    setModeratedBanner(null);
-  }, []);
+  const handleEntryForked = useCallback(
+    (forkResult) => {
+      if (!forkResult) return;
+      setHighlightedKey(null);
+      setHighlightedHubRef(forkResult.ref || null);
+      setAddedBanner(null);
+      setForkedBanner(forkResult);
+      setModeratedBanner(null);
+      refetch();
+    },
+    [refetch],
+  );
 
-  const handleEntryModerated = useCallback((moderationResult) => {
-    if (!moderationResult) return;
-    setAddedBanner(null);
-    setForkedBanner(null);
-    setModeratedBanner(moderationResult);
-    if (
-      moderationResult.action ===
-        ENV_HUB_COMMUNITY_MODERATION_ACTION.QUARANTINE ||
-      moderationResult.action === ENV_HUB_COMMUNITY_MODERATION_ACTION.REMOVE
-    ) {
-      setDrawerState(null);
-    }
-  }, []);
+  const handleEntryModerated = useCallback(
+    (moderationResult) => {
+      if (!moderationResult) return;
+      setAddedBanner(null);
+      setForkedBanner(null);
+      setModeratedBanner(moderationResult);
+      if (
+        moderationResult.action ===
+          ENV_HUB_COMMUNITY_MODERATION_ACTION.QUARANTINE ||
+        moderationResult.action === ENV_HUB_COMMUNITY_MODERATION_ACTION.REMOVE
+      ) {
+        handleCloseDrawer();
+      }
+    },
+    [handleCloseDrawer],
+  );
 
   const handleViewOrganizationCatalogue = useCallback(
     (forkResult) => {
-      setDrawerState(null);
+      setDrawerMeta(null);
       setSearchInput("");
       setSearchParams(
         (current) =>
           writeCatalogueParams(clearCatalogueFilters(current), {
             source: CATALOGUE_SOURCE_KIND.ORGANIZATION,
+            entry: "",
+            import: "",
+            import_id: "",
           }),
         { replace: true },
       );
@@ -291,19 +372,75 @@ export default function EnvironmentCatalogueView({
     [setSearchParams],
   );
 
+  const handleUseAddedEntry = useCallback(
+    (forkResult) => {
+      const matched = forkResult?.ref
+        ? results.find((entry) => entry.hub_ref === forkResult.ref)
+        : null;
+      if (matched && matched.can_run && matched.release) {
+        handleOpenEntry(matched, "start");
+        return;
+      }
+      handleViewOrganizationCatalogue(forkResult);
+    },
+    [results, handleOpenEntry, handleViewOrganizationCatalogue],
+  );
+
+  const handleSelectAcquisition = useCallback(
+    (entry) => {
+      if (!entry) return;
+      const isImport =
+        entry.acquisition?.kind === "benchmark_import" ||
+        resolvePrimaryAction(entry) === "import_benchmark";
+      handleOpenEntry(entry, isImport ? "import" : "world");
+    },
+    [handleOpenEntry],
+  );
+
   const forkedEntry = useMemo(() => {
     if (!forkedBanner?.ref) return null;
     return results.find((entry) => entry.hub_ref === forkedBanner.ref) || null;
   }, [forkedBanner, results]);
 
-  const selectedEntry = useMemo(() => {
-    if (!drawerState) return null;
+  const activeEntryKey = overlayParams.entry || null;
+  const matchedInPageOrMeta = useMemo(() => {
+    if (!activeEntryKey) return null;
     return (
-      results.find((entry) => entry.entry_key === drawerState.entryKey) ||
-      drawerState.fallbackEntry ||
+      results.find((entry) => entry.entry_key === activeEntryKey) ||
+      (drawerMeta?.entryKey === activeEntryKey
+        ? drawerMeta.fallbackEntry
+        : null) ||
       null
     );
-  }, [drawerState, results]);
+  }, [activeEntryKey, drawerMeta, results]);
+
+  const acquiringFallbackQuery = useHarnessCatalogue(
+    { acquiring: true },
+    { enabled: Boolean(activeEntryKey && !matchedInPageOrMeta) },
+  );
+
+  const selectedEntry = useMemo(() => {
+    if (!activeEntryKey) return null;
+    if (matchedInPageOrMeta) return matchedInPageOrMeta;
+    const acquiringResults = Array.isArray(acquiringFallbackQuery.data?.results)
+      ? acquiringFallbackQuery.data.results
+      : [];
+    return (
+      acquiringResults.find((entry) => entry.entry_key === activeEntryKey) ||
+      null
+    );
+  }, [activeEntryKey, matchedInPageOrMeta, acquiringFallbackQuery.data]);
+
+  const selectedEntryTab = useMemo(() => {
+    if (drawerMeta?.entryKey === activeEntryKey && drawerMeta.tab) {
+      return drawerMeta.tab;
+    }
+    return selectedEntry?.can_run ? "start" : "world";
+  }, [activeEntryKey, drawerMeta, selectedEntry?.can_run]);
+
+  const importDialogOpen = Boolean(
+    overlayParams.import || overlayParams.import_id,
+  );
 
   const countText =
     isLoading || (error && !data)
@@ -394,6 +531,7 @@ export default function EnvironmentCatalogueView({
             flexWrap="wrap"
             useFlexGap
           >
+            <AcquisitionPill onSelectEntry={handleSelectAcquisition} />
             <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
               <Button
                 size="small"
@@ -674,7 +812,7 @@ export default function EnvironmentCatalogueView({
                 spacing={1}
               >
                 <Box component="span" sx={{ minWidth: 0 }}>
-                  {`Forked copy ${forkedBanner.title || forkedBanner.ref} (${forkedBanner.ref}) is ready in your Organization catalogue.`}
+                  {`${forkedBanner.title || forkedBanner.ref} (${forkedBanner.ref}) was added to your environments.`}
                 </Box>
                 {forkedEntry && (
                   <Button
@@ -688,7 +826,7 @@ export default function EnvironmentCatalogueView({
                       flexShrink: 0,
                     }}
                   >
-                    Open forked copy
+                    Open environment
                   </Button>
                 )}
               </Stack>
@@ -834,8 +972,8 @@ export default function EnvironmentCatalogueView({
 
       <CatalogueEntryDrawer
         entry={selectedEntry}
-        initialTab={drawerState?.tab || "world"}
-        onClose={() => setDrawerState(null)}
+        initialTab={selectedEntryTab}
+        onClose={handleCloseDrawer}
         onRequestInterest={handleRequestInterest}
         requestingKey={requestingKey}
         canEdit={canEdit}
@@ -843,9 +981,17 @@ export default function EnvironmentCatalogueView({
         privateRegistryEnabled={privateRegistryEnabled}
         communityHubEnabled={communityHubEnabled}
         onForked={handleEntryForked}
+        onUseAdded={handleUseAddedEntry}
         onModerated={handleEntryModerated}
         onPrepared={() => refetch()}
         onViewOrganizationCatalogue={handleViewOrganizationCatalogue}
+      />
+
+      <ImportBenchmarkDialog
+        open={importDialogOpen}
+        initialBenchmarkId={overlayParams.import || null}
+        initialImportId={overlayParams.import_id || null}
+        onClose={handleCloseImportDialog}
       />
 
       <AddOpenEnvironmentDialog

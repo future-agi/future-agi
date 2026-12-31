@@ -60,7 +60,10 @@ from simulate.services.env_hub.importers.contracts import (
 )
 from simulate.services.env_hub.importers.state import (
     deterministic_workflow_id,
+    is_prepare_stale,
     request_materialization,
+    sanitize_prepare_error,
+    upstream_prepare_stale_seconds,
 )
 from simulate.services.env_hub.importers.tiers import upstream_import_enabled
 from simulate.services.env_hub.packages import (
@@ -88,7 +91,13 @@ _HF_EGRESS_DOMAINS: tuple[str, ...] = (
     "huggingface.co",
     "cdn-lfs.huggingface.co",
     "cdn-lfs-us-1.huggingface.co",
+    "cdn-lfs-eu-1.huggingface.co",
+    "datasets-server.huggingface.co",
     "cas-bridge.xethub.hf.co",
+    "cas-server.xethub.hf.co",
+    "transfer.xethub.hf.co",
+    "us.gcp.cdn.hf.co",
+    "eu.gcp.cdn.hf.co",
 )
 _GITHUB_EGRESS_DOMAINS: tuple[str, ...] = (
     "github.com",
@@ -96,6 +105,16 @@ _GITHUB_EGRESS_DOMAINS: tuple[str, ...] = (
     "codeload.github.com",
     "raw.githubusercontent.com",
     "objects.githubusercontent.com",
+)
+_OCI_REGISTRY_EGRESS_DOMAINS: tuple[str, ...] = (
+    "registry-1.docker.io",
+    "auth.docker.io",
+    "ghcr.io",
+    "gcr.io",
+    "quay.io",
+    "public.ecr.aws",
+    "mcr.microsoft.com",
+    "nvcr.io",
 )
 _TRUTHY_STRINGS = frozenset({"1", "true", "yes", "on"})
 _PREPARE_ACTIVE_STATUSES = frozenset(
@@ -181,8 +200,10 @@ def _normalize_oci_repo_key(image: str, mirror_prefix: str = "") -> str:
 def materialization_egress_domains(pin: EnvHubUpstreamPin) -> tuple[str, ...]:
     """Return the strict egress domain allowlist for isolated upstream import.
 
-    Restricted ONLY to allowlisted HF/GitHub domains for the pin's source kind
-    plus the configured ``ENV_HUB_REGISTRY_MIRROR`` host (if any).
+    Restricted ONLY to allowlisted HF/GitHub domains for the pin's source kind,
+    plus HF dataset domains for GitHub Verifiers/NeMo Gym recipes, OCI registry
+    domains for Harbor/Verifiers digest resolution, and the configured
+    ``ENV_HUB_REGISTRY_MIRROR`` host (if any).
     """
     if pin.source_kind in (
         UpstreamSourceKind.HF_DATASET,
@@ -199,6 +220,24 @@ def materialization_egress_domains(pin: EnvHubUpstreamPin) -> tuple[str, ...]:
             f"Unsupported upstream source kind {pin.source_kind!r}.",
             status_code=400,
         )
+
+    def _extend_unique(domains: tuple[str, ...]) -> None:
+        for domain in domains:
+            if domain not in base:
+                base.append(domain)
+
+    ecosystem = str(pin.ecosystem)
+    if pin.source_kind in (
+        UpstreamSourceKind.GITHUB,
+        SourceKind.GITHUB.value,
+    ) and ecosystem in (
+        Ecosystem.VERIFIERS.value,
+        Ecosystem.NEMO_GYM.value,
+    ):
+        _extend_unique(_HF_EGRESS_DOMAINS)
+
+    if ecosystem in (Ecosystem.HARBOR.value, Ecosystem.VERIFIERS.value):
+        _extend_unique(_OCI_REGISTRY_EGRESS_DOMAINS)
 
     mirror_raw = _str_setting("ENV_HUB_REGISTRY_MIRROR", "")
     mirror_host = _parse_mirror_host(mirror_raw) if mirror_raw else None
@@ -230,16 +269,41 @@ def canonical_cli_ref(ref: UpstreamRef) -> str:
     return f"{prefix}#{ref.subpath}" if ref.subpath else prefix
 
 
+_SANDBOX_STAGE_AND_PACK_PY = (
+    "from pathlib import Path; "
+    "from fi.alk.envkit.hub import PushVisibility, _build_wheel_directly, _stage_package_for_push; "
+    "from fi.alk.envkit.manifest import load_manifest; "
+    "from fi.alk.envkit.package import pack; "
+    "from fi.alk.envkit.files import select; "
+    "src = Path('/tmp/alk-import'); "
+    "staged = Path('/tmp/alk-staged'); "
+    "out = Path('/tmp/alk-out'); "
+    "manifest = load_manifest(src); "
+    "_stage_package_for_push("
+    "src, manifest, staged, "
+    "wheelhouse=None, "
+    "wheel_builder=lambda s, o: _build_wheel_directly(s, manifest, select(s, manifest), o), "
+    "wheel_downloader=None, "
+    "max_unpacked_bytes=None, "
+    "visibility=PushVisibility.PUBLIC, "
+    "allow_network=False"
+    "); "
+    "pack(staged, out, manifest=manifest, include_environment_archive=False)"
+)
+
+
 def build_sandbox_import_command(pin: EnvHubUpstreamPin) -> str:
     """Return the exact isolated sandbox command invoking ``alk env import``."""
     ref = pin_to_upstream_ref(pin)
     cli_ref = canonical_cli_ref(ref)
     return (
-        "mkdir -p /work/import /work/out && "
+        "rm -rf /tmp/alk-import /tmp/alk-staged /tmp/alk-out && "
+        "mkdir -p /tmp/alk-import /tmp/alk-staged /tmp/alk-out && "
+        'PATH="/opt/alk-venv/bin:$PATH" '
         f"alk env import {shlex.quote(cli_ref)} "
         f"--ecosystem {shlex.quote(str(pin.ecosystem))} "
-        "--dest /work/import --json && "
-        "tar -czf /work/out/package.tar.gz -C /work/import ."
+        "--dest /tmp/alk-import --json && "
+        f"/opt/alk-venv/bin/python -c {shlex.quote(_SANDBOX_STAGE_AND_PACK_PY)}"
     )
 
 
@@ -501,7 +565,7 @@ def _run_e2b_import_sandbox(
                 f"Isolated upstream import sandbox failed (exit {exec_result.exit_code}): {stderr_tail}",
                 status_code=422,
             )
-        archive_bytes: bytes = sandbox.fs.download_file("/work/out/package.tar.gz")
+        archive_bytes: bytes = sandbox.fs.download_file("/tmp/alk-out/package.tar.gz")
         return bytes(archive_bytes)
     except UpstreamIndexError:
         raise
@@ -580,7 +644,8 @@ class SandboxMaterializer(MaterializerPort):
         should_enqueue = False
         with transaction.atomic():
             locked = (
-                EnvHubUpstreamPin.no_workspace_objects.select_for_update()
+                EnvHubUpstreamPin.no_workspace_objects.select_for_update(of=("self",))
+                .select_related("certifying_version")
                 .filter(id=pin.id, deleted=False)
                 .first()
             )
@@ -605,34 +670,53 @@ class SandboxMaterializer(MaterializerPort):
                     locked.tombstone_reason or "Upstream pin has been tombstoned.",
                     status_code=410,
                 )
-            if locked.state in (
-                UpstreamPinState.SEALED,
-                UpstreamPinState.CERTIFYING,
+            if locked.state == UpstreamPinState.SEALED:
+                pin.state = locked.state
+                return workflow_id
+
+            if (
+                locked.state == UpstreamPinState.CERTIFYING
+                and not is_prepare_stale(locked)
             ):
                 pin.state = locked.state
                 return workflow_id
 
-            if locked.state == UpstreamPinState.MATERIALIZING:
+            if (
+                locked.state == UpstreamPinState.MATERIALIZING
+                and not is_prepare_stale(locked)
+            ):
                 # Only enqueue if state.request_materialization() just transitioned
                 # this pin into MATERIALIZING on this invocation; concurrent callers
                 # return the deterministic workflow ID without re-dispatching.
                 pin.state = locked.state
                 should_enqueue = just_started
             else:
+                now = timezone.now()
                 locked.state = UpstreamPinState.MATERIALIZING
                 locked.materialize_attempts = int(locked.materialize_attempts or 0) + 1
-                locked.last_used_at = timezone.now()
-                locked.save(
-                    update_fields=[
-                        "state",
-                        "materialize_attempts",
-                        "last_used_at",
-                        "updated_at",
-                    ]
-                )
+                locked.last_used_at = now
+                locked.prepare_started_at = now
+                locked.last_error_code = ""
+                locked.last_error_message = ""
+                update_fields = [
+                    "state",
+                    "materialize_attempts",
+                    "last_used_at",
+                    "prepare_started_at",
+                    "last_error_code",
+                    "last_error_message",
+                    "updated_at",
+                ]
+                if locked.certifying_version_id is not None:
+                    locked.certifying_version = None
+                    update_fields.append("certifying_version")
+                locked.save(update_fields=update_fields)
                 pin.state = locked.state
                 pin.materialize_attempts = locked.materialize_attempts
                 pin.last_used_at = locked.last_used_at
+                pin.prepare_started_at = locked.prepare_started_at
+                pin.last_error_code = ""
+                pin.last_error_message = ""
                 should_enqueue = True
 
         if should_enqueue:
@@ -641,12 +725,24 @@ class SandboxMaterializer(MaterializerPort):
                     started = self._workflow_starter(pin, workflow_id)
                     return started or workflow_id
                 return self._dispatch_live_workflow(pin, workflow_id)
-            except Exception:
+            except Exception as exc:
+                err_code, err_msg = sanitize_prepare_error(
+                    exc,
+                    default_code="DISPATCH_FAILED",
+                    force_code="DISPATCH_FAILED",
+                )
                 EnvHubUpstreamPin.no_workspace_objects.filter(
                     id=pin.id,
                     state=UpstreamPinState.MATERIALIZING,
-                ).update(state=UpstreamPinState.POINTER, updated_at=timezone.now())
-                pin.state = UpstreamPinState.POINTER
+                ).update(
+                    state=UpstreamPinState.FAILED,
+                    last_error_code=err_code,
+                    last_error_message=err_msg,
+                    updated_at=timezone.now(),
+                )
+                pin.state = UpstreamPinState.FAILED
+                pin.last_error_code = err_code
+                pin.last_error_message = err_msg
                 raise
 
         return workflow_id
@@ -715,7 +811,12 @@ class SandboxMaterializer(MaterializerPort):
             else:
                 archive_bytes = _run_e2b_import_sandbox(pin, allowed_domains)
 
-            verify_upstream_lock(archive_bytes, pin)
+            lock_doc = verify_upstream_lock(archive_bytes, pin)
+            resolved_oci_digests = (
+                dict(lock_doc["oci_digests"])
+                if lock_doc.get("oci_digests") and not pin.oci_digests
+                else None
+            )
 
             if self._publisher is not None and self._actor_user is not None:
                 upstream_publisher = self._publisher
@@ -748,7 +849,18 @@ class SandboxMaterializer(MaterializerPort):
                 )
 
             if version.certification_status == EnvHubCertification.CERTIFIED.value:
-                promote_sealed_version(pin, version)
+                with transaction.atomic():
+                    if resolved_oci_digests:
+                        locked = (
+                            EnvHubUpstreamPin.no_workspace_objects.select_for_update()
+                            .filter(id=pin.id, deleted=False)
+                            .first()
+                        )
+                        if locked is not None and not locked.oci_digests:
+                            locked.oci_digests = resolved_oci_digests
+                            locked.save(update_fields=["oci_digests", "updated_at"])
+                            pin.oci_digests = dict(locked.oci_digests)
+                    promote_sealed_version(pin, version)
                 try:
                     from simulate.services.env_hub.importers.warm import (
                         warm_on_certification_success,
@@ -772,26 +884,41 @@ class SandboxMaterializer(MaterializerPort):
                         locked.state = UpstreamPinState.CERTIFYING
                         locked.certifying_version = version
                         locked.last_used_at = timezone.now()
-                        locked.save(
-                            update_fields=[
-                                "state",
-                                "certifying_version",
-                                "last_used_at",
-                                "updated_at",
-                            ]
-                        )
+                        update_fields = [
+                            "state",
+                            "certifying_version",
+                            "last_used_at",
+                            "updated_at",
+                        ]
+                        if resolved_oci_digests and not locked.oci_digests:
+                            locked.oci_digests = resolved_oci_digests
+                            update_fields.append("oci_digests")
+                        locked.save(update_fields=update_fields)
                         pin.state = locked.state
                         pin.certifying_version = locked.certifying_version
                         pin.last_used_at = locked.last_used_at
+                        if "oci_digests" in update_fields:
+                            pin.oci_digests = dict(locked.oci_digests)
 
             return version
-        except Exception:
+        except Exception as exc:
+            err_code, err_msg = sanitize_prepare_error(
+                exc,
+                default_code="MATERIALIZATION_FAILED",
+            )
             EnvHubUpstreamPin.no_workspace_objects.filter(
                 id=pin.id,
                 state=UpstreamPinState.MATERIALIZING,
-            ).update(state=UpstreamPinState.POINTER, updated_at=timezone.now())
+            ).update(
+                state=UpstreamPinState.FAILED,
+                last_error_code=err_code,
+                last_error_message=err_msg,
+                updated_at=timezone.now(),
+            )
             if pin.state == UpstreamPinState.MATERIALIZING:
-                pin.state = UpstreamPinState.POINTER
+                pin.state = UpstreamPinState.FAILED
+                pin.last_error_code = err_code
+                pin.last_error_message = err_msg
             raise
 
 
@@ -964,6 +1091,10 @@ def prepare_upstream_entry(
                     "environment_digest": version.environment_digest or "",
                     "suite_digest": version.suite_digest or "",
                     "pin_id": None,
+                    "started_at": None,
+                    "error_code": "",
+                    "error_message": "",
+                    "stale": False,
                 },
             )
         return PrepareResult(
@@ -1078,6 +1209,14 @@ def prepare_upstream_entry(
                 "environment_digest": sealed.environment_digest or "",
                 "suite_digest": sealed.suite_digest or "",
                 "pin_id": str(updated_pin.id),
+                "started_at": (
+                    updated_pin.prepare_started_at.isoformat()
+                    if updated_pin.prepare_started_at is not None
+                    else None
+                ),
+                "error_code": "",
+                "error_message": "",
+                "stale": False,
             },
         )
 
@@ -1086,6 +1225,7 @@ def prepare_upstream_entry(
         if str(updated_pin.state) in _PREPARE_ACTIVE_STATUSES
         else UpstreamPinState.MATERIALIZING.value
     )
+    started_dt = updated_pin.prepare_started_at or updated_pin.updated_at
     return PrepareResult(
         http_status=202,
         payload={
@@ -1097,8 +1237,166 @@ def prepare_upstream_entry(
             "workflow_id": workflow_id or deterministic_workflow_id(updated_pin),
             "poll_after_seconds": DEFAULT_POLL_AFTER_SECONDS,
             "pin_id": str(updated_pin.id),
+            "started_at": started_dt.isoformat() if started_dt is not None else None,
+            "error_code": str(updated_pin.last_error_code or ""),
+            "error_message": str(updated_pin.last_error_message or ""),
+            "stale": is_prepare_stale(updated_pin),
         },
     )
+
+
+def get_upstream_prepare_status(
+    handle: str,
+    name: str,
+    *,
+    requested_version: str | None = None,
+) -> PrepareResult:
+    """Read-only prepare status lookup for an upstream Hub entry.
+
+    NEVER mutates DB rows (`last_used_at`, `materialize_attempts`, etc.) and NEVER
+    dispatches a materialization workflow.
+    """
+    entry, version, failure_kind = resolve_public_prepare_target(
+        handle,
+        name,
+        requested_version=requested_version,
+    )
+    if failure_kind == "gone":
+        return PrepareResult(
+            http_status=410,
+            payload={},
+            error_code=UpstreamErrorCode.UPSTREAM_GONE.value,
+            error_message=f"Environment '@{handle}/{name}' has been removed.",
+        )
+    if failure_kind == "not_found" or entry is None or version is None:
+        return PrepareResult(
+            http_status=404,
+            payload={},
+            error_code="NOT_FOUND",
+            error_message="Environment not found.",
+        )
+
+    pin = pin_for_prepare(entry, version, requested_version=requested_version)
+    ref_str = f"@{handle}/{name}"
+
+    if pin is None:
+        if version.yanked_at is not None:
+            return PrepareResult(
+                http_status=410,
+                payload={},
+                error_code=UpstreamErrorCode.UPSTREAM_GONE.value,
+                error_message=f"Environment '{ref_str}' version {version.version} has been yanked.",
+            )
+        if version.byo_only:
+            return PrepareResult(
+                http_status=409,
+                payload={},
+                error_code="BYO_ONLY",
+                error_message=(
+                    f"Environment '{ref_str}' is BYO-only due to upstream license restrictions "
+                    "and must be imported locally with ALK."
+                ),
+                error_extra={"license_spdx": version.license_spdx},
+            )
+        if (
+            version.certification_status == EnvHubCertification.CERTIFIED.value
+            and version.published_at is not None
+        ):
+            return PrepareResult(
+                http_status=200,
+                payload={
+                    "status": "sealed",
+                    "ref": ref_str,
+                    "handle": handle,
+                    "name": name,
+                    "version": version.version,
+                    "package_digest": version.package_digest or "",
+                    "environment_digest": version.environment_digest or "",
+                    "suite_digest": version.suite_digest or "",
+                    "pin_id": None,
+                    "workflow_id": None,
+                    "poll_after_seconds": None,
+                    "started_at": None,
+                    "error_code": "",
+                    "error_message": "",
+                    "stale": False,
+                },
+            )
+        return PrepareResult(
+            http_status=404,
+            payload={},
+            error_code="NOT_FOUND",
+            error_message="Environment not found.",
+        )
+
+    stale = is_prepare_stale(pin)
+    is_tombstoned = bool(
+        pin.state == UpstreamPinState.TOMBSTONED
+        or pin.tombstoned_at is not None
+        or (
+            pin.sealed_version is not None
+            and (pin.sealed_version.yanked_at is not None or pin.sealed_version.deleted)
+        )
+        or (
+            version.yanked_at is not None
+            and (pin.sealed_version_id is None or pin.sealed_version_id == version.pk)
+        )
+    )
+    resolved_status = (
+        UpstreamPinState.TOMBSTONED.value if is_tombstoned else str(pin.state)
+    )
+    started_dt = (
+        pin.prepare_started_at
+        if pin.prepare_started_at is not None
+        else (
+            pin.updated_at
+            if resolved_status in _PREPARE_ACTIVE_STATUSES
+            else None
+        )
+    )
+    error_code = str(pin.last_error_code or "")
+    error_message = str(pin.last_error_message or "")
+    if is_tombstoned and not error_code:
+        error_code = UpstreamErrorCode.UPSTREAM_GONE.value
+    if is_tombstoned and not error_message:
+        error_message = pin.tombstone_reason or ""
+
+    payload: dict[str, Any] = {
+        "status": resolved_status,
+        "ref": ref_str,
+        "handle": handle,
+        "name": name,
+        "version": version.version,
+        "workflow_id": deterministic_workflow_id(pin),
+        "poll_after_seconds": (
+            DEFAULT_POLL_AFTER_SECONDS
+            if resolved_status in _PREPARE_ACTIVE_STATUSES and not stale
+            else None
+        ),
+        "pin_id": str(pin.id),
+        "started_at": started_dt.isoformat() if started_dt is not None else None,
+        "error_code": error_code,
+        "error_message": error_message,
+        "stale": stale if resolved_status in _PREPARE_ACTIVE_STATUSES else False,
+    }
+
+    if (
+        resolved_status == UpstreamPinState.SEALED.value
+        and pin.sealed_version is not None
+        and not pin.sealed_version.deleted
+        and pin.sealed_version.yanked_at is None
+    ):
+        sealed = pin.sealed_version
+        payload.update(
+            {
+                "version": sealed.version,
+                "package_digest": sealed.package_digest or "",
+                "environment_digest": sealed.environment_digest or "",
+                "suite_digest": sealed.suite_digest or "",
+            }
+        )
+
+    return PrepareResult(http_status=200, payload=payload)
 
 
 def get_default_materializer() -> MaterializerPort:
@@ -1120,11 +1418,14 @@ __all__ = [
     "ensure_upstream_publisher",
     "ensure_upstream_service_actor",
     "get_default_materializer",
+    "get_upstream_prepare_status",
+    "is_prepare_stale",
     "materialization_available",
     "materialization_egress_domains",
     "pin_to_upstream_ref",
     "prepare_upstream_entry",
     "public_api_enabled",
     "upstream_import_enabled",
+    "upstream_prepare_stale_seconds",
     "verify_upstream_lock",
 ]

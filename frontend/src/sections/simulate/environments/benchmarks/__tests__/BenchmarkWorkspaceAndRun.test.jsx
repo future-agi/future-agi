@@ -1371,7 +1371,7 @@ describe("T26 Workspace & Run Surfaces (Screens 7, 8 & Official Score)", () => {
     });
     expect(startTab).toHaveAttribute("aria-selected", "true");
     expect(
-      screen.getByRole("tab", { name: "Copy to edit" }),
+      screen.getByRole("tab", { name: "Make an editable copy" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Customize" })).toBeNull();
     expect(

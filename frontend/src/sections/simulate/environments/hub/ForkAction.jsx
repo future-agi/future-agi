@@ -13,20 +13,16 @@ import { useForkEnvHubEntry } from "src/api/env-hub/registry";
 import { harnessIdempotencyKey } from "src/api/harness/harness";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { dsRadius } from "src/theme/ds-tokens";
+import { canAddHubEntryToWorkspace } from "../catalogue/catalogueParams";
 import ViewerLock from "../components/ViewerLock";
 import { WORKSPACE_COPY } from "../workspace/workspace.constants";
-
-const DIGEST_LABELS = Object.freeze([
-  { key: "environment_digest", label: "Environment digest" },
-  { key: "suite_digest", label: "Suite digest" },
-  { key: "public_suite_digest", label: "Public suite digest" },
-]);
 
 export default function ForkAction({
   entry,
   privateRegistryEnabled = false,
   canEdit = true,
   onForked = null,
+  onUseAdded = null,
   onViewOrganizationCatalogue = null,
 }) {
   const forkMutation = useForkEnvHubEntry();
@@ -42,15 +38,11 @@ export default function ForkAction({
     idempotencyKeyRef.current = null;
   }, [entryKey]);
 
-  const isForkable =
-    privateRegistryEnabled === true &&
-    Boolean(entry?.can_fork) &&
-    Boolean(entry?.hub_handle) &&
-    Boolean(entry?.hub_name);
+  const isAddable = canAddHubEntryToWorkspace(entry, privateRegistryEnabled);
 
-  if (!isForkable) return null;
+  if (!isAddable) return null;
 
-  const handleFork = async () => {
+  const handleAdd = async () => {
     if (!canEdit || forkMutation.isPending) return;
     setForkError(null);
     if (!idempotencyKeyRef.current) {
@@ -73,8 +65,7 @@ export default function ForkAction({
   };
 
   const sourceRef = entry.hub_ref || `@${entry.hub_handle}/${entry.hub_name}`;
-  const digests = forkResult?.digests || {};
-  const visibleDigests = DIGEST_LABELS.filter((item) => Boolean(digests[item.key]));
+  const handleUseAction = onUseAdded || onViewOrganizationCatalogue;
 
   return (
     <Stack spacing={1.25} data-testid="fork-action-section">
@@ -98,31 +89,33 @@ export default function ForkAction({
               : sourceRef}
           </Typography>
           <Typography sx={{ typography: "s3", color: "text.secondary" }}>
-            Create a private copy in your organization registry with identical
-            release digests.
+            Adds this sealed environment to your workspace so you can run your
+            agents against it.
           </Typography>
         </Box>
 
-        <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
-          <Button
-            size="small"
-            variant="outlined"
-            color="inherit"
-            disabled={!canEdit || forkMutation.isPending}
-            aria-busy={forkMutation.isPending ? "true" : undefined}
-            startIcon={
-              forkMutation.isPending ? (
-                <CircularProgress size={14} color="inherit" />
-              ) : (
-                <Iconify icon="solar:branching-paths-up-linear" width={15} />
-              )
-            }
-            onClick={handleFork}
-            sx={{ borderColor: "divider", flexShrink: 0 }}
-          >
-            {forkMutation.isPending ? "Forking…" : "Fork"}
-          </Button>
-        </ViewerLock>
+        {!forkResult && (
+          <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.create}>
+            <Button
+              size="small"
+              variant="contained"
+              color="primary"
+              disabled={!canEdit || forkMutation.isPending}
+              aria-busy={forkMutation.isPending ? "true" : undefined}
+              startIcon={
+                forkMutation.isPending ? (
+                  <CircularProgress size={14} color="inherit" />
+                ) : (
+                  <Iconify icon="solar:add-circle-linear" width={15} />
+                )
+              }
+              onClick={handleAdd}
+              sx={{ flexShrink: 0 }}
+            >
+              {forkMutation.isPending ? "Adding…" : "Add to my environments"}
+            </Button>
+          </ViewerLock>
+        )}
       </Stack>
 
       {forkError && (
@@ -144,38 +137,36 @@ export default function ForkAction({
             bgcolor: "status.success.bg",
           }}
         >
-          <Stack spacing={1}>
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              alignItems={{ xs: "flex-start", sm: "center" }}
-              justifyContent="space-between"
-              spacing={1}
-            >
-              <Box sx={{ minWidth: 0 }}>
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            alignItems={{ xs: "flex-start", sm: "center" }}
+            justifyContent="space-between"
+            spacing={1}
+          >
+            <Box sx={{ minWidth: 0 }}>
+              <Typography
+                sx={{
+                  typography: "s1",
+                  fontWeight: 600,
+                  color: "status.success.fg",
+                }}
+              >
+                Added — Use with my agent
+              </Typography>
+              <Typography
+                sx={{
+                  typography: "s1",
+                  fontWeight: 500,
+                  color: "text.primary",
+                  overflowWrap: "anywhere",
+                }}
+              >
+                {forkResult.title || forkResult.ref}
+              </Typography>
+              {(forkResult.ref || forkResult.version) && (
                 <Typography
                   sx={{
-                    typography: "s1",
-                    fontWeight: 600,
-                    color: "status.success.fg",
-                  }}
-                >
-                  {forkResult.created
-                    ? "Forked copy created"
-                    : "Forked copy ready"}
-                </Typography>
-                <Typography
-                  sx={{
-                    typography: "s1",
-                    fontWeight: 500,
-                    color: "text.primary",
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {forkResult.title || forkResult.ref}
-                </Typography>
-                <Typography
-                  sx={{
-                    typography: "code_sm",
+                    typography: "s3",
                     color: "text.secondary",
                     overflowWrap: "anywhere",
                   }}
@@ -183,60 +174,26 @@ export default function ForkAction({
                   {[
                     forkResult.ref,
                     forkResult.version ? `v${forkResult.version}` : "",
-                    forkResult.visibility || "",
                   ]
                     .filter(Boolean)
                     .join(" · ")}
                 </Typography>
-              </Box>
-
-              {onViewOrganizationCatalogue && (
-                <Button
-                  size="small"
-                  variant="outlined"
-                  color="inherit"
-                  endIcon={
-                    <Iconify icon="solar:arrow-right-linear" width={14} />
-                  }
-                  onClick={() => onViewOrganizationCatalogue(forkResult)}
-                  sx={{ borderColor: "divider", flexShrink: 0 }}
-                >
-                  View in Organization catalogue
-                </Button>
               )}
-            </Stack>
+            </Box>
 
-            {forkResult.forked_from?.ref && (
-              <Typography
-                sx={{
-                  typography: "s3",
-                  color: "text.secondary",
-                  overflowWrap: "anywhere",
-                }}
+            {handleUseAction && (
+              <Button
+                size="small"
+                variant="contained"
+                color="primary"
+                endIcon={
+                  <Iconify icon="solar:arrow-right-linear" width={14} />
+                }
+                onClick={() => handleUseAction(forkResult)}
+                sx={{ flexShrink: 0 }}
               >
-                {`Forked from ${forkResult.forked_from.ref}${
-                  forkResult.forked_from.version
-                    ? `@${forkResult.forked_from.version}`
-                    : ""
-                }`}
-              </Typography>
-            )}
-
-            {visibleDigests.length > 0 && (
-              <Stack spacing={0.25}>
-                {visibleDigests.map((item) => (
-                  <Typography
-                    key={item.key}
-                    sx={{
-                      typography: "code_sm",
-                      color: "text.secondary",
-                      overflowWrap: "anywhere",
-                    }}
-                  >
-                    {`${item.label}: ${digests[item.key]}`}
-                  </Typography>
-                ))}
-              </Stack>
+                Use with my agent
+              </Button>
             )}
           </Stack>
         </Box>
@@ -248,6 +205,8 @@ export default function ForkAction({
 ForkAction.propTypes = {
   entry: PropTypes.shape({
     entry_key: PropTypes.string,
+    source_kind: PropTypes.string,
+    primary_action: PropTypes.string,
     hub_ref: PropTypes.string,
     hub_handle: PropTypes.string,
     hub_name: PropTypes.string,
@@ -257,5 +216,6 @@ ForkAction.propTypes = {
   privateRegistryEnabled: PropTypes.bool,
   canEdit: PropTypes.bool,
   onForked: PropTypes.func,
+  onUseAdded: PropTypes.func,
   onViewOrganizationCatalogue: PropTypes.func,
 };

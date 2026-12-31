@@ -36,6 +36,7 @@ class UpstreamPinState(models.TextChoices):
     MATERIALIZING = "materializing", "Materializing"
     CERTIFYING = "certifying", "Certifying"
     SEALED = "sealed", "Sealed"
+    FAILED = "failed", "Failed"
     REFUSED = "refused", "Refused"
     TOMBSTONED = "tombstoned", "Tombstoned"
 
@@ -101,6 +102,9 @@ class EnvHubUpstreamPin(BaseModel):
 
     last_checked_at = models.DateTimeField(null=True, blank=True)
     last_used_at = models.DateTimeField(null=True, blank=True)
+    prepare_started_at = models.DateTimeField(null=True, blank=True)
+    last_error_code = models.CharField(max_length=64, blank=True, default="")
+    last_error_message = models.CharField(max_length=500, blank=True, default="")
     tombstoned_at = models.DateTimeField(null=True, blank=True)
     tombstone_reason = models.CharField(max_length=280, blank=True, default="")
     materialize_attempts = models.PositiveIntegerField(default=0)

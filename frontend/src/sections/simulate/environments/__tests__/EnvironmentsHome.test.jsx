@@ -381,4 +381,19 @@ describe("EnvironmentsHome", () => {
       "true",
     );
   });
+
+  it("navigates to the unified Catalogue filtered to public_benchmark when Import benchmark is clicked", async () => {
+    const user = userEvent.setup();
+    renderHome("/dashboard/simulate/environments?tab=my-environments");
+
+    await user.click(
+      await screen.findByRole("button", { name: "Import benchmark" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Catalogue" }),
+    ).toBeInTheDocument();
+    expect(lastSearch).toContain("view=worlds");
+    expect(lastSearch).toContain("from=import");
+    expect(lastSearch).toContain("source=public_benchmark");
+  });
 });

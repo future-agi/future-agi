@@ -3275,3 +3275,94 @@ def test_validate_parity_result_accepts_tolerant_notice_shapes_and_survives_seri
 
     check = HarnessBenchmarkImportSerializer(data=serialized)
     assert check.is_valid(), check.errors
+
+
+def test_list_benchmark_imports_endpoint_filters_and_org_isolation() -> None:
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    org_a = Organization.objects.create(name="Bench List Org A")
+    org_b = Organization.objects.create(name="Bench List Org B")
+    user_a = User.objects.create(email="bench-list-a@example.com", is_active=True)
+    user_b = User.objects.create(email="bench-list-b@example.com", is_active=True)
+    OrganizationMembership.no_workspace_objects.create(
+        user=user_a,
+        organization=org_a,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=user_b,
+        organization=org_b,
+        role=OrganizationRoles.ADMIN,
+        level=Level.ADMIN,
+        is_active=True,
+    )
+    ws_a = Workspace.objects.create(
+        organization=org_a, name="Default", is_default=True, created_by=user_a
+    )
+    ws_b = Workspace.objects.create(
+        organization=org_b, name="Default", is_default=True, created_by=user_b
+    )
+
+    active_tau = HarnessBenchmarkImport.objects.create(
+        organization=org_a,
+        workspace=ws_a,
+        created_by=user_a,
+        benchmark_id="tau-bench-retail",
+        upstream_revision="59a200c",
+        release_id="tau-59a200c-retail",
+        name="Tau Retail Active",
+        status=BenchmarkImportStatus.CHECKING_PARITY,
+    )
+    locked_gsm = HarnessBenchmarkImport.objects.create(
+        organization=org_a,
+        workspace=ws_a,
+        created_by=user_a,
+        benchmark_id="gsm8k",
+        upstream_revision="main",
+        release_id="gsm8k-main",
+        name="GSM8K Locked",
+        status=BenchmarkImportStatus.LOCKED,
+    )
+    HarnessBenchmarkImport.objects.create(
+        organization=org_b,
+        workspace=ws_b,
+        created_by=user_b,
+        benchmark_id="tau-bench-retail",
+        upstream_revision="59a200c",
+        release_id="tau-59a200c-retail",
+        name="Other Org Secret",
+        status=BenchmarkImportStatus.CHECKING_PARITY,
+    )
+
+    client_a = APIClient()
+    client_a.force_authenticate(user=user_a)
+    client_a.defaults["HTTP_X_ORGANIZATION_ID"] = str(org_a.id)
+    client_a.defaults["HTTP_X_WORKSPACE_ID"] = str(ws_a.id)
+
+    # All imports for Org A only (never Org B).
+    all_resp = client_a.get(IMPORTS_URL)
+    assert all_resp.status_code == 200, all_resp.data
+    assert {item["id"] for item in all_resp.data["results"]} == {
+        str(active_tau.id),
+        str(locked_gsm.id),
+    }
+
+    # Filter by ?active=1 excludes LOCKED.
+    active_resp = client_a.get(IMPORTS_URL, {"active": "1"})
+    assert active_resp.status_code == 200, active_resp.data
+    assert [item["id"] for item in active_resp.data["results"]] == [str(active_tau.id)]
+
+    # Filter by ?benchmark_id=gsm8k returns only gsm8k.
+    gsm_resp = client_a.get(IMPORTS_URL, {"benchmark_id": "gsm8k"})
+    assert gsm_resp.status_code == 200, gsm_resp.data
+    assert [item["id"] for item in gsm_resp.data["results"]] == [str(locked_gsm.id)]
+
+    # Viewer can read GET imports/ cleanly.
+    viewer = _viewer_client(org_a, ws_a)
+    viewer_resp = viewer.get(IMPORTS_URL)
+    assert viewer_resp.status_code == 200, viewer_resp.data
+    assert len(viewer_resp.data["results"]) == 2

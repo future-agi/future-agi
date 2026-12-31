@@ -67,6 +67,12 @@ def test_parse_upstream_ref_valid_and_fail_closed() -> None:
     assert traversal_exc.value.code is UpstreamErrorCode.PATH_UNSAFE
 
 
+def test_command_is_allowlisted_as_operator_startup_mutation() -> None:
+    from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
+
+    assert "import_upstream_env" in OPERATOR_STARTUP_MUTATION_COMMANDS
+
+
 def test_command_requires_at_least_one_action() -> None:
     with pytest.raises(CommandError):
         call_command("import_upstream_env")

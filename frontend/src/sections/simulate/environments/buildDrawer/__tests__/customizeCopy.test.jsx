@@ -146,7 +146,9 @@ describe("Customize a private copy", () => {
     render();
     fireEvent.change(change(), { target: { value: "Add a loyalty tier" } });
     fireEvent.click(screen.getByRole("tab", { name: "World" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Customize" }));
+    fireEvent.click(
+      screen.getByRole("tab", { name: "Make an editable copy" }),
+    );
     expect(change()).toHaveValue("Add a loyalty tier");
   });
 

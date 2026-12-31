@@ -1997,3 +1997,128 @@ def test_unsafe_or_corrupt_nested_release_archive_is_refused(
     version.refresh_from_db()
     assert version.certification_status == EnvHubCertification.REJECTED.value
     assert version.environment_release is None
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=TEMPLATE_REFERENCE,
+    ALK_E2B_TEMPLATE_BUILD_ID=TEMPLATE_BUILD_ID,
+)
+def test_paired_dir_and_archive_and_withheld_preview_summary_succeed(
+    org_and_workspace,
+    release_archives,
+    tmp_path: Path,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="paired-withheld-ok",
+    )
+    job = start_certification_job(version, dispatch=False)
+    output_dir = tmp_path / "paired_ok"
+    _build_complete_output(
+        output_dir,
+        version,
+        as_archives=False,
+        preview_doc={
+            "tasks": [
+                {
+                    "id": "train-000",
+                    "split": "train",
+                    "title": "Sample train task",
+                    "instruction": "Solve the task.",
+                    "category": "general",
+                    "modalities": ["text"],
+                    "tools": ["find_parcel"],
+                }
+            ],
+            "withheld": {
+                "test_tasks": 1,
+                "kinds": ["held-out tasks", "verifier code"],
+                "answer_exposure": "public_upstream",
+            },
+        },
+    )
+    # Mirror ``alk env certify`` emitting both materialized dirs and paired tarballs.
+    for dir_name, archive_name in (
+        ("environment", "environment_release.tar.gz"),
+        ("suite", "suite_release.tar.gz"),
+        ("public_suite", "public_suite_release.tar.gz"),
+    ):
+        (output_dir / archive_name).write_bytes(_tar_directory(output_dir / dir_name))
+
+    settled = complete_env_hub_job(
+        job, output_dir, exit_code=CertifierExitCode.CERTIFIED
+    )
+
+    assert settled.state == HostedHarnessJob.State.COMPLETED, settled.failure
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.CERTIFIED.value
+    assert version.environment_release is not None
+    assert version.suite_release is not None
+    assert version.public_suite_release is not None
+    assert "withheld" not in (version.preview or {})
+    assert len((version.preview or {}).get("tasks") or []) == 1
+
+
+@override_settings(
+    ENV_HUB_PRIVATE_PUBLISH=True,
+    HARNESS_PUBLIC_BASE_URL=PLATFORM_CALLBACK_URL,
+    ALK_E2B_TEMPLATE_REFERENCE=TEMPLATE_REFERENCE,
+    ALK_E2B_TEMPLATE_BUILD_ID=TEMPLATE_BUILD_ID,
+)
+def test_invalid_withheld_summary_in_preview_is_refused(
+    org_and_workspace,
+    release_archives,
+    tmp_path: Path,
+) -> None:
+    organization, workspace = org_and_workspace
+    publisher = _create_publisher(organization)
+    version = _create_pending_version(
+        publisher=publisher,
+        organization=organization,
+        workspace=workspace,
+        release_archives=release_archives,
+        entry_name="bad-withheld-preview",
+    )
+    job = start_certification_job(version, dispatch=False)
+    output_dir = tmp_path / "bad_withheld"
+    _build_complete_output(
+        output_dir,
+        version,
+        as_archives=False,
+        preview_doc={
+            "tasks": [
+                {
+                    "id": "train-000",
+                    "split": "train",
+                    "title": "Sample train task",
+                    "instruction": "Solve the task.",
+                    "category": "general",
+                    "modalities": ["text"],
+                    "tools": ["find_parcel"],
+                }
+            ],
+            "withheld": {
+                "test_tasks": 1,
+                "kinds": ["held-out tasks"],
+                "answer_exposure": "public_upstream",
+                "secret_answers": ["leaked"],
+            },
+        },
+    )
+
+    settled = complete_env_hub_job(
+        job, output_dir, exit_code=CertifierExitCode.CERTIFIED
+    )
+
+    assert settled.state == HostedHarnessJob.State.FAILED
+    assert settled.failure["code"] == CertificationErrorCode.PREVIEW_INVALID.value
+    version.refresh_from_db()
+    assert version.certification_status == EnvHubCertification.REJECTED.value
+    assert version.environment_release is None

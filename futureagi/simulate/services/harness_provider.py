@@ -6173,6 +6173,7 @@ class HostedHarnessProvider:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
         from simulate.services.harness_agent_versions import _require_ready
+        from simulate.services.harness_code_agents import is_code_agent
         from simulate.services.harness_fit import (
             is_chat_endpoint_agent,
             resolved_pairing,
@@ -6182,6 +6183,8 @@ class HostedHarnessProvider:
             adaptation_payload,
             composition_of,
             connect_target,
+            create_env_package_adaptation,
+            is_env_package_suite,
             is_public_benchmark_suite,
             organization_agent_version,
             refuse_pending_connect,
@@ -6260,6 +6263,24 @@ class HostedHarnessProvider:
                     parallelism=data.get("parallelism"),
                     mode=data.get("mode", "review"),
                     user=request.user,
+                )
+                return Response(
+                    serialize_job(composition), status=status.HTTP_202_ACCEPTED
+                )
+            if is_env_package_suite(suite) and is_code_agent(agent_version):
+                composition = create_env_package_adaptation(
+                    organization,
+                    workspace,
+                    suite=suite,
+                    agent_version=agent_version,
+                    name=data["name"],
+                    idempotency_key=data["idempotency_key"],
+                    request_digest=request_digest,
+                    agent=agent,
+                    credential_values=data.get("credential_values"),
+                    parallelism=data.get("parallelism"),
+                    mode=data.get("mode", "review"),
+                    onto=str(target.id) if target is not None else None,
                 )
                 return Response(
                     serialize_job(composition), status=status.HTTP_202_ACCEPTED
