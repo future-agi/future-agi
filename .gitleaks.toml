@@ -55,8 +55,15 @@ paths = [
     '''/test_mcp_server/''',              # MCP server test scaffolding directory
     '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
     '''^docs/.*\.md$''',                  # top-level documentation examples
-    # Golden usage events: synthetic org ids and hex dedup keys, no credentials.
-    '''futureagi/ee/usage/tests/fixtures/collector_observe_add\.json$''',
+]
+
+[[rules.allowlists]]
+description = "Synthetic evaluator ids and a sample routing key in web test fixtures"
+paths = [
+    '''^frontend/src/sections/common/Leaderboards/__tests__/leaderboard-preview-run-list\.test\.jsx$''',
+    '''^frontend/src/sections/develop-detail/ExperimentTab/__tests__/runs-view-served\.test\.jsx$''',
+    '''^frontend/src/sections/experiment-detail/matrix/__tests__/matrix-dataset-links-groups\.test\.jsx$''',
+    '''^frontend/src/sections/projects/Alerts/__tests__/alert-feedback-and-channels\.test\.jsx$''',
 ]
 
 [[rules.allowlists]]

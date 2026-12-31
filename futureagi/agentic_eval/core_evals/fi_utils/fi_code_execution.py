@@ -20,6 +20,23 @@ _JS_ENTRY = re.compile(r"\bfunction\s+(evaluate|main)\s*\(")
 _JS_FALLBACK = re.compile(r"^\s*(function\s|const\s|let\s|var\s)", re.MULTILINE)
 
 
+def language_of_code(code: str) -> str | None:
+    """The language ``code`` is written in, or None when it could be either.
+
+    Goes by entry-point shape (`def evaluate` vs `function evaluate`).
+    Substring matching on ``"function"`` / ``"const"`` / ``"let"`` would
+    mis-route Python evals that mention those words as data (e.g. inside
+    a keyword set) to the JS executor.
+    """
+    if _JS_ENTRY.search(code):
+        return "javascript"
+    if _PY_ENTRY.search(code):
+        return "python"
+    if _JS_FALLBACK.search(code):
+        return "javascript"
+    return None
+
+
 class CodeExecution(Step):
     """
     Step that executes user-provided code in a sandboxed environment.
@@ -37,19 +54,8 @@ class CodeExecution(Step):
     name: str | None = None
 
     def detect_language(self, code: str) -> str:
-        """Detect language by entry-point shape (`def evaluate` vs `function evaluate`).
-
-        Substring matching on ``"function"`` / ``"const"`` / ``"let"`` would
-        mis-route Python evals that mention those words as data (e.g. inside
-        a keyword set) to the JS executor.
-        """
-        if _JS_ENTRY.search(code):
-            return "javascript"
-        if _PY_ENTRY.search(code):
-            return "python"
-        if _JS_FALLBACK.search(code):
-            return "javascript"
-        return "python"
+        """The language of ``code`` (``language_of_code``), else Python."""
+        return language_of_code(code) or "python"
 
     def execute_python(self, input_data: dict[str, Any]) -> dict[str, Any] | None:
         """Execute Python code in a production-grade sandbox.

@@ -228,6 +228,7 @@ describe("Webhooks table: a long value ends in an ellipsis and shows in full on 
     const url = screen.getByText(LONG_URL);
     expect(window.getComputedStyle(url).textOverflow).toBe("ellipsis");
     expect(url).toHaveAttribute("title", LONG_URL);
+    expect(url.closest("[data-sentry-block].ph-no-capture")).not.toBeNull();
   });
 
   // At 1280 and 1024 px the Endpoint column can be narrower than the badge

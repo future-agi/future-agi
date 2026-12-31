@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -11,23 +12,62 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from conftest import WorkspaceAwareAPIClient
 from model_hub.models.choices import CellStatus
+from model_hub.models.dataset_versions import DatasetVersion
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
+from model_hub.models.evals_metric import (
+    EvalTemplate,
+    EvalTemplateVersion,
+    UserEvalMetric,
+)
 from model_hub.models.experiments import ExperimentRun, ExperimentRunItem
+from model_hub.services.dataset_preview_promote_job import run_preview_promotion
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 
 pytestmark = [
-    pytest.mark.django_db,
+    # The job scores rows in its own threads and connections.
+    pytest.mark.django_db(transaction=True),
     pytest.mark.usefixtures("urlconf_loaded_without_workspace_context"),
 ]
 
 LEADERBOARDS_URL = "/model-hub/leaderboards/"
+QUEUE = "model_hub.tasks.dataset_preview_promote.score_promoted_run.apply_async"
+EVALUATE = (
+    "model_hub.services.dataset_preview_promote."
+    "PreviewPromoteEvaluationRunner._process_eval_result"
+)
 
 
 def _promote_url(dataset_id) -> str:
     return f"/model-hub/datasets/{dataset_id}/experiment-runs/promote-preview/"
+
+
+@pytest.fixture(autouse=True)
+def credits():
+    with patch(
+        "ee.usage.services.metering.check_usage",
+        return_value=SimpleNamespace(allowed=True),
+    ) as check:
+        yield check
+
+
+def _promote_and_score(client, dataset_id, body, evaluate):
+    """The request, the queued job and the progress read the page ends with."""
+    with patch(QUEUE) as queue:
+        queued = client.post(_promote_url(dataset_id), body, format="json")
+    assert queued.status_code == 200, queued.data
+    result = queued.data["result"]
+    # The request scores nothing: every row is still to do.
+    assert result["status"] == "queued"
+    assert result["persisted_score"] is None
+    assert result["progress"]["scored_rows"] == 0
+    assert result["progress"]["pending_rows"] == result["progress"]["total_rows"] > 0
+    assert queue.call_args.kwargs["args"] == (result["run_id"],)
+    with patch(EVALUATE, evaluate):
+        run_preview_promotion(result["run_id"])
+    return client.get(_promote_url(dataset_id), {"run_id": result["run_id"]})
 
 
 def _seed_dataset_with_rows(
@@ -74,6 +114,8 @@ def _create_eval_template(organization, workspace, *, name="answer_quality"):
         owner="user",
         eval_type="llm",
         template_type="single",
+        # An open-source install refuses a run on a Turing model up front.
+        model="gpt-4o",
         config={"eval_type_id": "custom_llm"},
     )
     EvalTemplateVersion.objects.create(
@@ -116,22 +158,16 @@ def test_promote_preview_creates_persisted_experiment_run_ranked_in_get_leaderbo
             {"score": score},
         )
 
-    with patch(
-        "model_hub.services.dataset_preview_promote.PreviewPromoteEvaluationRunner._process_eval_result",
+    promote_resp = _promote_and_score(
+        auth_client,
+        dataset.id,
+        {
+            "name": "Support QA ranked run",
+            "eval_template_id": str(template.id),
+            "column_mapping": {"input": "prompt_text", "output": "model_answer"},
+        },
         fake_process_eval_result,
-    ):
-        promote_resp = auth_client.post(
-            _promote_url(dataset.id),
-            {
-                "name": "Support QA ranked run",
-                "eval_template_id": str(template.id),
-                "column_mapping": {
-                    "input": "prompt_text",
-                    "output": "model_answer",
-                },
-            },
-            format="json",
-        )
+    )
 
     assert promote_resp.status_code == 200, promote_resp.data
     promoted = promote_resp.data["result"]
@@ -151,6 +187,7 @@ def test_promote_preview_creates_persisted_experiment_run_ranked_in_get_leaderbo
         "failed_rows": 0,
         "pending_rows": 0,
         "percent_complete": 100.0,
+        "stalled": False,
     }
     assert promoted["metric_key"]
     assert (
@@ -206,19 +243,16 @@ def test_promote_preview_creates_persisted_experiment_run_ranked_in_get_leaderbo
             {"score": 0.95},
         )
 
-    with patch(
-        "model_hub.services.dataset_preview_promote.PreviewPromoteEvaluationRunner._process_eval_result",
+    second_resp = _promote_and_score(
+        auth_client,
+        dataset.id,
+        {
+            "name": "Support QA ranked run v2",
+            "eval_template_id": str(template.id),
+            "column_mapping": {"input": "prompt_text", "output": "model_answer"},
+        },
         fake_higher_eval_result,
-    ):
-        second_resp = auth_client.post(
-            _promote_url(dataset.id),
-            {
-                "name": "Support QA ranked run v2",
-                "eval_template_id": str(template.id),
-                "column_mapping": {"input": "prompt_text", "output": "model_answer"},
-            },
-            format="json",
-        )
+    )
     assert second_resp.status_code == 200, second_resp.data
     second = second_resp.data["result"]
     assert second["ordinal"] == 2
@@ -271,19 +305,76 @@ def test_promote_preview_resolves_custom_eval_config_id_and_rejects_preview_scor
     def fake_score(self, row, mappings):
         return {"output": 0.65}, CellStatus.PASS.value, {"score": 0.65}
 
-    with patch(
-        "model_hub.services.dataset_preview_promote.PreviewPromoteEvaluationRunner._process_eval_result",
-        fake_score,
-    ):
-        resp = auth_client.post(
-            _promote_url(dataset.id),
-            {"custom_eval_config_id": str(cfg.id)},
-            format="json",
-        )
+    resp = _promote_and_score(
+        auth_client, dataset.id, {"custom_eval_config_id": str(cfg.id)}, fake_score
+    )
     assert resp.status_code == 200, resp.data
     promoted = resp.data["result"]
     assert promoted["persisted_score"] == pytest.approx(0.65)
     assert ExperimentRun.no_workspace_objects.filter(id=promoted["run_id"]).exists()
+
+
+def test_promote_preview_finds_the_config_of_a_project_without_a_workspace(
+    auth_client, organization, workspace, user
+):
+    """Such a project belongs to the organization's default workspace only."""
+    second = Workspace.no_workspace_objects.create(
+        name="Second", organization=organization, is_default=False, created_by=user
+    )
+    own, other = (
+        _seed_dataset_with_rows(organization, scope, user, name=scope.name)
+        for scope in (workspace, second)
+    )
+    template = _create_eval_template(organization, workspace, name="older_quality")
+    project = Project.no_workspace_objects.create(
+        name="Older Observe Proj",
+        model_type="GenerativeLLM",
+        trace_type="observe",
+        organization=organization,
+        workspace=workspace,
+    )
+    cfg = CustomEvalConfig.no_workspace_objects.create(
+        eval_template=template,
+        project=project,
+        name="Older cfg",
+        mapping={"input": "prompt_text", "output": "model_answer"},
+    )
+
+    def promote(dataset, project_workspace):
+        # Not by save(): the save signals would fill in the current workspace.
+        Project.no_workspace_objects.filter(pk=project.pk).update(
+            workspace=project_workspace
+        )
+        EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(workspace=None)
+        EvalTemplateVersion.objects.filter(eval_template=template).update(
+            workspace=None
+        )
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(dataset.workspace or workspace)
+        with patch(QUEUE):
+            return client.post(
+                _promote_url(dataset.id),
+                {"custom_eval_config_id": str(cfg.id)},
+                format="json",
+            )
+
+    for dataset, project_workspace, status in (
+        (own, None, 200),
+        (own, second, 404),
+        (other, None, 404),
+        (other, second, 200),
+    ):
+        response = promote(dataset, project_workspace)
+        assert response.status_code == status, response.data
+
+    # A dataset without a workspace is the default workspace's too.
+    Dataset.no_workspace_objects.filter(pk=own.pk).update(workspace=None)
+    own.refresh_from_db()
+    assert own.workspace_id is None
+    refused = promote(own, second)
+    assert refused.status_code == 404
+    assert "Evaluator config not found" in str(refused.data)
 
 
 def test_promote_preview_enforces_tenant_isolation_and_empty_dataset_validation(
@@ -326,3 +417,77 @@ def test_promote_preview_enforces_tenant_isolation_and_empty_dataset_validation(
         format="json",
     )
     assert empty_resp.status_code == 400
+
+
+# With a version already saved, a promote would not have to create one. An
+# organization on the row does not make a built-in evaluator its own.
+@pytest.mark.parametrize(
+    ("has_version", "has_organization"), [(False, False), (True, False), (False, True)]
+)
+@pytest.mark.parametrize("sent_id", ["eval_template_id", "custom_eval_config_id"])
+def test_promote_preview_refuses_a_built_in_evaluator_and_saves_nothing(
+    sent_id,
+    has_version,
+    has_organization,
+    auth_client,
+    organization,
+    workspace,
+    user,
+):
+    dataset = _seed_dataset_with_rows(organization, workspace, user, name="Shared QA")
+    template = EvalTemplate.no_workspace_objects.create(
+        name=f"built-in-{uuid.uuid4().hex[:8]}",
+        owner="system",
+        eval_type="code",
+        config={
+            "eval_type_id": "CustomCodeEval",
+            "code": "def evaluate(output, **kwargs):\n    return True\n",
+            "required_keys": ["output"],
+            "output": "Pass/Fail",
+        },
+    )
+    # Saving fills in the test's own organization and workspace.
+    EvalTemplate.no_workspace_objects.filter(pk=template.pk).update(
+        organization=organization if has_organization else None, workspace=None
+    )
+    if has_version:
+        EvalTemplateVersion.objects.create(
+            eval_template=template,
+            version_number=1,
+            is_default=True,
+            organization=organization,
+            workspace=workspace,
+            config_snapshot=template.config,
+        )
+    sent = str(template.id)
+    if sent_id == "custom_eval_config_id":
+        project = Project.no_workspace_objects.create(
+            name="Built-in Proj",
+            model_type="GenerativeLLM",
+            trace_type="observe",
+            organization=organization,
+            workspace=workspace,
+        )
+        config = CustomEvalConfig.no_workspace_objects.create(
+            eval_template=template,
+            project=project,
+            name="Built-in cfg",
+            mapping={"output": "model_answer"},
+        )
+        sent = str(config.id)
+
+    response = auth_client.post(
+        _promote_url(dataset.id),
+        {sent_id: sent, "column_mapping": {"output": "model_answer"}},
+        format="json",
+    )
+
+    assert response.status_code == 400, response.data
+    assert "Built-in evaluators cannot be promoted" in str(response.data)
+    versions = EvalTemplateVersion.all_objects.filter(eval_template=template)
+    assert versions.count() == int(has_version)
+    assert not DatasetVersion.all_objects.filter(dataset=dataset).exists()
+    assert not UserEvalMetric.all_objects.filter(dataset=dataset).exists()
+    assert not ExperimentRun.all_objects.filter(
+        dataset_version__dataset=dataset
+    ).exists()

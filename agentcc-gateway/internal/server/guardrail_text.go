@@ -6,9 +6,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/requestview"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
@@ -593,6 +595,21 @@ func embeddingGuardrailRequest(req *models.EmbeddingRequest) (*models.ChatComple
 func speechGuardrailRequest(req *models.SpeechRequest) *models.ChatCompletionRequest {
 	chat, _ := requestview.Speech(req).ChatRequest(context.Background())
 	return chat
+}
+
+// selectSpeech gives rc the view of req that key policies and checks read. It is made when
+// one of them is expected to read it, and else by the first one that does. It is what the
+// caller sent, also when a check has rewritten req before that.
+func (h *Handlers) selectSpeech(r *http.Request, rc *models.RequestContext, req *models.SpeechRequest) {
+	if h.selectedRequestIsRead(r, rc) {
+		rc.SetSelectedGuardrailRequest(speechGuardrailRequest(req))
+		return
+	}
+	sent := *req
+	if checksOfCaller(h.engine)(r) == middleware.RewritingChecks {
+		sent.Options = maps.Clone(req.Options)
+	}
+	rc.MakeSelectedGuardrailRequest(func() { rc.SetSelectedGuardrailRequest(speechGuardrailRequest(&sent)) })
 }
 
 // itemText is the text of an input item's content (models.EachText), a text on

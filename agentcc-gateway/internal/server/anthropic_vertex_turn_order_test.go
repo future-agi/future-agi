@@ -241,6 +241,7 @@ func TestVertexTurnOrderContract_AnthropicMessagesAndChatCompletions(t *testing.
 		},
 	}
 
+	refused := false
 	for _, stream := range []bool{false, true} {
 		mode := "non_stream"
 		if stream {
@@ -276,12 +277,17 @@ func TestVertexTurnOrderContract_AnthropicMessagesAndChatCompletions(t *testing.
 				}
 
 				mu.Lock()
-				if len(capturedBodies) != before+1 {
-					mu.Unlock()
-					t.Fatalf("captured upstream requests = %d, want %d", len(capturedBodies)-before, 1)
-				}
-				outbound := capturedBodies[before]
+				sent := capturedBodies[before:]
 				mu.Unlock()
+				// The model's refusal of a final model turn is met once. The chats
+				// after it are sent in the form that the model takes at once.
+				if len(sent) == 2 && !refused {
+					refused, sent = true, sent[1:]
+				}
+				if len(sent) != 1 {
+					t.Fatalf("captured upstream requests = %d, want 1", len(sent))
+				}
+				outbound := sent[0]
 
 				assertVertexTurnContract(t, outbound)
 			})

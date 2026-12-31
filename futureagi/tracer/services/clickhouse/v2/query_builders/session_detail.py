@@ -6,8 +6,6 @@ Raw membership only discovers immutable keys. A replaced session ID, a cleared
 ID, or a tombstone must still participate in FINAL before membership is tested.
 """
 
-from typing import Any
-
 from tracer.services.clickhouse.query_builders.trace_usage import (
     deterministic_sum_sql,
     source_summary_sql,
@@ -29,20 +27,6 @@ _TRACES_SPAN_COLUMNS = (
 
 # So many names of a trace's failed tools go out with its row.
 FAILED_TOOL_NAMES = 3
-
-_TRACES_SPAN_COLUMNS_WITH_TRAJ = (
-    _TRACES_SPAN_COLUMNS + ", input_item_hashes, output_item_hashes, tool_def_hashes, "
-    "item_scope_id, payload_encoding, payload_envelope, created_at"
-)
-
-SESSION_OUTPUT_POINTER_COLUMNS: tuple[str, ...] = (
-    "output_span_id",
-    "output_item_scope_id",
-    "output_payload_encoding",
-    "output_payload_envelope",
-    "output_created_at",
-)
-
 
 _USAGE_COVERAGE = usage_coverage_sql(
     attrs="spans.attrs_string", prefix="spans.", include_summary=True
@@ -179,59 +163,7 @@ def build_session_detail_traces_query(
         raise ValueError(
             "Session detail pagination must be positive limit/nonnegative offset"
         )
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        trajectory_read_state,
-    )
-
-    include_traj = trajectory_read_state().projects_pointers
-    if include_traj:
-        select_messages = """trace_input.1 AS input,
-            trace_output.1 AS output,
-            trace_input.2 AS id,
-            trace_input.3 AS input_item_hashes,
-            trace_output.3 AS output_item_hashes,
-            trace_input.4 AS tool_def_hashes,
-            trace_input.5 AS item_scope_id,
-            trace_input.6 AS payload_encoding,
-            trace_input.7 AS payload_envelope,
-            trace_input.8 AS created_at,
-            trace_output.2 AS output_span_id,
-            trace_output.4 AS output_item_scope_id,
-            trace_output.5 AS output_payload_encoding,
-            trace_output.6 AS output_payload_envelope,
-            trace_output.7 AS output_created_at"""
-        root_tuple = (
-            "tuple(input, output, id, input_item_hashes, output_item_hashes, "
-            "tool_def_hashes, item_scope_id, payload_encoding, "
-            "payload_envelope, created_at)"
-        )
-        first_input_expr = (
-            "tuple(input, id, input_item_hashes, tool_def_hashes, "
-            "item_scope_id, payload_encoding, payload_envelope, created_at)"
-        )
-        last_output_expr = (
-            "tuple(output, id, output_item_hashes, item_scope_id, "
-            "payload_encoding, payload_envelope, created_at)"
-        )
-        root_input_expr = (
-            "tuple(root_messages.1, root_messages.3, root_messages.4, "
-            "root_messages.6, root_messages.7, root_messages.8, "
-            "root_messages.9, root_messages.10)"
-        )
-        root_output_expr = (
-            "tuple(root_messages.2, root_messages.3, root_messages.5, "
-            "root_messages.7, root_messages.8, root_messages.9, "
-            "root_messages.10)"
-        )
-    else:
-        select_messages = """trace_input AS input,
-            trace_output AS output"""
-        root_tuple = "tuple(input, output)"
-        first_input_expr = "input"
-        last_output_expr = "output"
-        root_input_expr = "root_messages.1"
-        root_output_expr = "root_messages.2"
-    columns = _TRACES_SPAN_COLUMNS_WITH_TRAJ if include_traj else _TRACES_SPAN_COLUMNS
+    columns = _TRACES_SPAN_COLUMNS
     pagination = "LIMIT %(limit)s OFFSET %(offset)s"
     # The earlier aggregate is only a planning hint. Both plans apply LIMIT
     # and OFFSET in SQL even if membership changes after the aggregate.
@@ -262,7 +194,8 @@ def build_session_detail_traces_query(
         {selector}
         SELECT
             trace_id,
-            {select_messages},
+            trace_input AS input,
+            trace_output AS output,
             root_latency_ms,
             tool_count,
             failed_tool_count,
@@ -277,30 +210,30 @@ def build_session_detail_traces_query(
         SELECT
             toString(trace_id) AS trace_id,
             argMin(
-                {root_tuple},
+                tuple(input, output),
                 tuple(if(parent_span_id IS NULL OR parent_span_id = '', 0, 1),
                       start_time, id, observation_type, service_name)
             ) AS root_messages,
             argMinIf(
-                {first_input_expr},
+                input,
                 tuple(start_time, id, observation_type, service_name),
                 observation_type = 'llm' AND input != ''
             ) AS first_llm_input,
             argMaxIf(
-                {last_output_expr},
+                output,
                 tuple(start_time, id, observation_type, service_name),
                 observation_type = 'llm' AND output != ''
             ) AS last_llm_output,
             if(
                 root_messages.1 != '' OR root_messages.2 != ''
                     OR countIf(observation_type = 'llm' AND input != '') = 0,
-                {root_input_expr},
+                root_messages.1,
                 first_llm_input
             ) AS trace_input,
             if(
                 root_messages.1 != '' OR root_messages.2 != ''
                     OR countIf(observation_type = 'llm' AND output != '') = 0,
-                {root_output_expr},
+                root_messages.2,
                 last_llm_output
             ) AS trace_output,
             min(CASE WHEN parent_span_id IS NULL OR parent_span_id = ''
@@ -333,93 +266,3 @@ def build_session_detail_traces_query(
             "offset": offset,
         },
     )
-
-
-def hydrate_session_detail_rows(
-    rows: list[dict[str, Any]],
-    query_fn: Any,
-    *,
-    project_id_fallback: str | None = None,
-    state: Any,
-    surface: str = "session_detail",
-) -> list[dict[str, Any]]:
-    """Hydrate session detail trace rows in place in one batched items read.
-
-    When input and output come from the same span, the row is hydrated
-    directly. When fallback splits input (first LLM) and output (last LLM)
-    across two spans, each side is hydrated against its own span's pointers
-    and envelopes, and their content states are merged. Output-span helper
-    columns are stripped before returning.
-    """
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        CONTENT_INLINE,
-        CONTENT_STATE_KEY,
-        ENCODING_ITEMS_V1,
-        hydrate_span_dicts,
-    )
-    from tracer.services.clickhouse.v2.trajectory_refs import _one_side_envelope
-
-    direct_rows: list[dict[str, Any]] = []
-    split_rows: list[dict[str, Any]] = []
-    bindings: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
-    for row in rows:
-        output_pointers = {
-            column: row.pop(column, None) for column in SESSION_OUTPUT_POINTER_COLUMNS
-        }
-        output_span_id = output_pointers["output_span_id"]
-        if output_span_id is None or output_span_id == row.get("id"):
-            direct_rows.append(row)
-            continue
-        project_id = str(row.get("project_id") or project_id_fallback or "")
-        if row.get("payload_encoding") == ENCODING_ITEMS_V1:
-            input_span = {
-                "id": row.get("id"),
-                "project_id": project_id,
-                "payload_encoding": ENCODING_ITEMS_V1,
-                "payload_envelope": _one_side_envelope(
-                    row.get("payload_envelope"), "in"
-                ),
-                "item_scope_id": row.get("item_scope_id"),
-                "input_item_hashes": row.get("input_item_hashes"),
-                "output_item_hashes": [],
-                "tool_def_hashes": row.get("tool_def_hashes"),
-                "created_at": row.get("created_at"),
-                "input": row.get("input"),
-                "output": "",
-            }
-            split_rows.append(input_span)
-            bindings.append((row, "input", input_span))
-        if output_pointers["output_payload_encoding"] == ENCODING_ITEMS_V1:
-            output_span = {
-                "id": output_span_id,
-                "project_id": project_id,
-                "payload_encoding": ENCODING_ITEMS_V1,
-                "payload_envelope": _one_side_envelope(
-                    output_pointers["output_payload_envelope"], "out"
-                ),
-                "item_scope_id": output_pointers["output_item_scope_id"],
-                "input_item_hashes": [],
-                "output_item_hashes": row.get("output_item_hashes"),
-                "tool_def_hashes": [],
-                "created_at": output_pointers["output_created_at"],
-                "input": "",
-                "output": row.get("output"),
-            }
-            split_rows.append(output_span)
-            bindings.append((row, "output", output_span))
-    hydrate_span_dicts(
-        [*direct_rows, *split_rows],
-        query_fn,
-        project_id_fallback=project_id_fallback,
-        state=state,
-        surface=surface,
-    )
-    for row, side_field, synthetic in bindings:
-        row[side_field] = synthetic.get(side_field)
-        if CONTENT_STATE_KEY in synthetic:
-            states = row.setdefault(
-                CONTENT_STATE_KEY,
-                {"input": CONTENT_INLINE, "output": CONTENT_INLINE},
-            )
-            states[side_field] = synthetic[CONTENT_STATE_KEY][side_field]
-    return rows

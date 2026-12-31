@@ -308,6 +308,10 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
       ).toHaveTextContent("Complete Claude sign-in");
 
       const pasteInput = screen.getByTestId("pool-oauth-callback-url-input");
+      // Session replay keeps only an empty box for the sign-in code.
+      expect(
+        pasteInput.closest("[data-sentry-block].ph-no-capture"),
+      ).not.toBeNull();
       fireEvent.change(pasteInput, {
         target: { value: "claude_code_99#wrong-state" },
       });
@@ -430,6 +434,25 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
         value: origLocation,
       });
     }
+  });
+
+  it("names what a gateway without a writable account store needs", async () => {
+    // The gateway's 503 (accountpool/handlers.go, ErrStoreUnavailable) as
+    // AccountPoolsOAuthStartView passes it on and src/utils/axios.js rejects it.
+    const message =
+      "This gateway has no writable place to keep connected accounts. Set GATEWAY_POOL_STORE_PATH to a file it can write, or connect Redis, then restart it.";
+    mockPost.mockRejectedValueOnce({
+      error: {
+        code: "pool_store_unavailable",
+        message,
+        type: "account_pool_error",
+      },
+      statusCode: 503,
+      transportCode: "ERR_BAD_RESPONSE",
+    });
+    renderDialog({ initialProvider: "anthropic" });
+    fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
+    expect(await screen.findByText(message)).toBeInTheDocument();
   });
 
   it("defaults to personal scope and locks Team Shared Pool and OAuth client save when canEdit=false", async () => {

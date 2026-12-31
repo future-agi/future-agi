@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   findDependentColumns,
   getColumnDependencyIds,
+  getEvalDependencyIds,
+  getPromptDependencyIds,
   rerunDependentColumnsInOrder,
   toggleDependentColumnSelection,
   waitForColumnCompletion,
@@ -131,6 +133,138 @@ describe("getColumnDependencyIds", () => {
     });
 
     expect(getColumnDependencyIds(column, allColumns)).toEqual([]);
+  });
+});
+
+describe("getEvalDependencyIds", () => {
+  const score = dynamicColumn("evaluation", {}, { name: "Score" });
+  const allColumns = [source, anotherSource, score];
+  const reads = (evaluation) => getEvalDependencyIds(evaluation, allColumns);
+
+  it.each([
+    ["a column", { output: source.id }],
+    ["a value inside a column", { output: `${source.id}.answer.text` }],
+    ["one image of a column", { images: [`${source.id}[0]`] }],
+  ])("reads %s from its mapping", (_, mapping) => {
+    // get_evals_list sends the mapping twice: beside the config and in it.
+    expect(reads({ mapping, config: { mapping } })).toEqual([source.id]);
+  });
+
+  it("takes no column from a value that only an experiment fills", () => {
+    expect(reads({ mapping: { output: "output", prompt: null } })).toEqual([]);
+    expect(reads({})).toEqual([]);
+  });
+
+  it("reads the inputs in its settings by id or name, not its own variables", () => {
+    expect(
+      reads({
+        mapping: {},
+        config: {
+          config: {
+            input: [`{{${source.id}}}`, "{{another.year}}"],
+            rule_prompt: "Is {{Score}} right?",
+          },
+        },
+      }),
+    ).toEqual([source.id, anotherSource.id]);
+    expect(reads({ config: { config: { input: [source.id] } } })).toEqual([
+      source.id,
+    ]);
+  });
+
+  it.each(["full_row", "fullRow", "dataset_row", "datasetRow"])(
+    "reads every column but the evals when it gets the row (%s)",
+    (flag) => {
+      const config = { run_config: { data_injection: { [flag]: true } } };
+      expect(reads({ mapping: {}, config })).toEqual([
+        source.id,
+        anotherSource.id,
+      ]);
+    },
+  );
+
+  it("leaves out the row and a longer tag when only sure reads count", () => {
+    const evaluation = {
+      mapping: { output: source.id },
+      config: {
+        config: { input: ["{{Expected another}}"] },
+        run_config: { data_injection: { full_row: true } },
+      },
+    };
+    expect(reads(evaluation)).toEqual([source.id, anotherSource.id]);
+    expect(
+      getEvalDependencyIds(evaluation, allColumns, { onlySure: true }),
+    ).toEqual([source.id]);
+  });
+});
+
+describe("getPromptDependencyIds", () => {
+  const spaced = { ...source, id: "spaced", name: "Ticket (new)" };
+  const allColumns = [source, anotherSource, spaced];
+  const reads = (text, settings, options) =>
+    getPromptDependencyIds(
+      {
+        messages: [
+          { role: "system", content: "Be brief." },
+          { role: "user", content: [{ type: "text", text }] },
+        ],
+        run_prompt_config: settings,
+      },
+      allColumns,
+      options,
+    );
+
+  it.each([
+    "{{source}}",
+    "{{ source.year }}",
+    "{{ source | upper }}",
+    "{% if source %}yes{% endif %}",
+    "{{#source}}yes{{/source}}",
+    `{{${source.id}[0]}}`,
+  ])("finds the column in %s", (text) => {
+    expect(reads(text)).toEqual([source.id]);
+  });
+
+  it("finds a name with spaces and signs", () => {
+    expect(reads("{{Ticket (new)}}")).toEqual(["spaced"]);
+  });
+
+  it("does not take a word outside a tag, or part of a word, for a column", () => {
+    expect(reads('source {"source": 1} {{resource}} {{source_2}}')).toEqual([]);
+  });
+
+  it("reads single braces only in an f-string prompt", () => {
+    expect(reads("{source}")).toEqual([]);
+    expect(reads("{source}", { template_format: "f-string" })).toEqual([
+      source.id,
+    ]);
+  });
+
+  it.each([
+    ["{{source}}", [source.id]],
+    ["{{ source.year | upper }}", [source.id]],
+    ["{{#source}}yes{{/source}}", [source.id]],
+    [`{{${source.id}[0]}}`, [source.id]],
+    ["{{Ticket (new)}}", ["spaced"]],
+    ["{{Expected source}} {{source (old)}}", []],
+    ["{% if source %}yes{% endif %}", []],
+  ])("is sure of the columns that are the tag itself in %s", (text, ids) => {
+    expect(reads(text, undefined, { onlySure: true })).toEqual(ids);
+  });
+
+  it("is sure of a column that is an f-string tag", () => {
+    const settings = { template_format: "f-string" };
+    expect(reads("{source} {my another}", settings)).toEqual([
+      source.id,
+      anotherSource.id,
+    ]);
+    expect(
+      reads("{source} {my another}", settings, { onlySure: true }),
+    ).toEqual([source.id]);
+  });
+
+  it("reads nothing from a prompt without messages", () => {
+    expect(getPromptDependencyIds({ messages: null }, allColumns)).toEqual([]);
   });
 });
 

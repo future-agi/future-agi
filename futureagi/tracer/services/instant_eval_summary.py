@@ -35,10 +35,6 @@ from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils import timezone
 
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_KEY,
-    CSV_UNAVAILABLE_PREFIX,
-)
 from tracer.utils.skill_files_read import (
     RESERVED_KEY_MESSAGE,
     reserved_value_key,
@@ -1945,14 +1941,6 @@ _ROW_COLUMNS = (
 _ROW_WIDTH = 12
 
 
-def _unavailable_marker(row: dict, unavailable) -> dict:
-    """``row`` with the content-unavailable marker the trace lists use when
-    its excerpt's source input could not be read in full."""
-    if unavailable:
-        row[CONTENT_UNAVAILABLE_KEY] = ["input"]
-    return row
-
-
 def _row_dict(rec) -> dict:
     (
         _,
@@ -1966,27 +1954,24 @@ def _row_dict(rec) -> dict:
         error,
         excerpt,
         trace_id,
-        excerpt_unavailable,
+        _excerpt_unavailable,
     ) = rec[:_ROW_WIDTH]
-    return _unavailable_marker(
-        {
-            "id": row_id,
-            "time": time.isoformat() if time else None,
-            "user_id": user_label or "",
-            "end_user_id": str(end_user_id) if end_user_id else None,
-            "excerpt": excerpt or "",
-            "label": excerpt or row_id,
-            "trace_id": trace_id,
-            "facets": {
-                "model": model or None,
-                "turns": turns,
-                "duration_ms": duration_ms,
-                "error": bool(error),
-            },
-            "answers": {},
+    return {
+        "id": row_id,
+        "time": time.isoformat() if time else None,
+        "user_id": user_label or "",
+        "end_user_id": str(end_user_id) if end_user_id else None,
+        "excerpt": excerpt or "",
+        "label": excerpt or row_id,
+        "trace_id": trace_id,
+        "facets": {
+            "model": model or None,
+            "turns": turns,
+            "duration_ms": duration_ms,
+            "error": bool(error),
         },
-        excerpt_unavailable,
-    )
+        "answers": {},
+    }
 
 
 def recorded_answers(view: RunView, row_pks: list[int]) -> dict[int, dict]:
@@ -2350,28 +2335,25 @@ def _user_rows_page(
     rows = []
     for rec in recs:
         uid, label, time, sessions, model, turns, duration, error = rec[:8]
-        excerpt, unavailable = latest.get(uid, ("", False))
+        excerpt, _unavailable = latest.get(uid, ("", False))
         rows.append(
-            _unavailable_marker(
-                {
-                    "id": uid,
-                    "time": time.isoformat() if time else None,
-                    "user_id": label or "",
-                    "end_user_id": uid,
-                    "excerpt": excerpt or "",
-                    "label": label or uid,
-                    "trace_id": None,
-                    "sessions": int(sessions),
-                    "facets": {
-                        "model": model or None,
-                        "turns": int(turns) if turns is not None else None,
-                        "duration_ms": int(duration) if duration is not None else None,
-                        "error": bool(error),
-                    },
-                    "answers": _user_answers(view, rec, tally.get(uid, {})),
+            {
+                "id": uid,
+                "time": time.isoformat() if time else None,
+                "user_id": label or "",
+                "end_user_id": uid,
+                "excerpt": excerpt or "",
+                "label": label or uid,
+                "trace_id": None,
+                "sessions": int(sessions),
+                "facets": {
+                    "model": model or None,
+                    "turns": int(turns) if turns is not None else None,
+                    "duration_ms": int(duration) if duration is not None else None,
+                    "error": bool(error),
                 },
-                unavailable,
-            )
+                "answers": _user_answers(view, rec, tally.get(uid, {})),
+            }
         )
     return {
         "rows": rows,
@@ -2507,12 +2489,7 @@ def iter_export(
                 row["time"] or "",
                 row["user_id"],
                 row["end_user_id"] or "",
-                # Marked as the trace exports mark a side they could not read.
-                (
-                    CSV_UNAVAILABLE_PREFIX + row["excerpt"]
-                    if row.get(CONTENT_UNAVAILABLE_KEY)
-                    else row["excerpt"]
-                ),
+                row["excerpt"],
                 facets["model"] or "",
                 "" if facets["turns"] is None else facets["turns"],
                 "" if facets["duration_ms"] is None else facets["duration_ms"],

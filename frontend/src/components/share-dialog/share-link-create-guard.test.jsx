@@ -229,7 +229,8 @@ it("clears createGuard on HTTP 403 create error without hanging or re-triggering
   expect(view.result.current.generating).toBe(false);
   expect(view.result.current.loading).toBe(false);
   expect(view.result.current.notice).toMatchObject({
-    message: "You don't have permission to share this link.",
+    message:
+      "Sharing needs edit access to this workspace. Ask a workspace admin for Member access.",
     action: null,
   });
   expect(getUncertainCreate(createGuardKey("trace", resourceId))).toBeNull();

@@ -233,8 +233,13 @@ def test_committing_a_match_writes_the_link_and_mapped_columns(actors, trace_ite
     result = client.post(URL, body, format="json").json()["result"]
     response = client.post(URL, commit_of(body, result), format="json")
     assert response.status_code == 202, response.content
+    stored = Dataset.no_workspace_objects.filter(pk=a["dataset"].pk)
+    long_ago = datetime(2026, 1, 1, tzinfo=UTC)
+    stored.update(updated_at=long_ago)
     done = dataset_imports.execute_import_job(response.json()["result"]["job_id"])
     assert done["rows_updated"] == 1
+    # The dataset list shows when the rows were changed.
+    assert stored.get().updated_at > long_ago
     answer = Column.no_workspace_objects.get(dataset=a["dataset"], name="answer")
     assert cell(row, answer) == "from the trace"
     assert cell(untouched, answer) == "keep"

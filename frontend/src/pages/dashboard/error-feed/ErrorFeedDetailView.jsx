@@ -545,18 +545,21 @@ export default function ErrorFeedDetailView() {
 
   return (
     <Box
+      data-testid="issue-page"
       sx={{
         display: "flex",
+        // On a phone the page scrolls as one, with the Triage panel at its end.
+        flexDirection: { xs: "column", md: "row" },
         flex: 1,
         height: "100%",
-        overflow: "hidden",
+        overflow: { xs: "auto", md: "hidden" },
         bgcolor: "background.paper",
       }}
     >
       {/* ── Main column ── */}
       <Box
         sx={{
-          flex: 1,
+          flex: { xs: "none", md: 1 },
           display: "flex",
           flexDirection: "column",
           overflow: "hidden",
@@ -579,7 +582,11 @@ export default function ErrorFeedDetailView() {
               on one line, the issue's type under it. Status and severity live
               in the Triage panel and the trace count on the Traces tab, so
               they aren't repeated here. */}
-          <Stack direction="row" alignItems="center" gap={2}>
+          <Stack
+            direction={{ xs: "column", md: "row" }}
+            alignItems={{ xs: "stretch", md: "center" }}
+            gap={{ xs: 1, md: 2 }}
+          >
             <Stack gap={0.5} flex={1} minWidth={0}>
               <Stack direction="row" alignItems="center" gap={1} minWidth={0}>
                 {!shared && (
@@ -646,10 +653,12 @@ export default function ErrorFeedDetailView() {
             </Stack>
 
             <Stack
+              data-testid="issue-actions"
               direction="row"
               alignItems="center"
               gap={0.75}
               flexShrink={0}
+              flexWrap={{ xs: "wrap", md: "nowrap" }}
             >
               {!shared && absoluteIssueIdx >= 0 && (
                 <Stack

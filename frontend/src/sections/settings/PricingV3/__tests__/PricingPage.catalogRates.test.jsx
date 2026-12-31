@@ -96,7 +96,9 @@ describe("Billing & Pricing customer-facing safety", () => {
         .find((r) => r.key === key)
         .rows.map((r) => [r.range, r.isFree ? "Free" : r.price]);
     const cpu = tiers("sandbox_vcpu_hours");
-    expect(cpu[0][0]).toContain("First 10 vCPU-hours");
+    expect(cpu[0][0]).toBe(
+      "First 10 vCPU-hours, shared by sandbox and deployment compute",
+    );
     expect(cpu[0][1]).toBe("Free");
     expect(cpu[1][1]).toBe("$0.03 per vCPU-hour");
     expect(tiers("sandbox_ram_gib_hours")).toEqual([

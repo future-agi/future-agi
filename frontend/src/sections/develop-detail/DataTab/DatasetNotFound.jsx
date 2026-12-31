@@ -82,15 +82,36 @@ export function useDatasetMissing(datasetId, options) {
   return useDatasetAvailability(datasetId, options).missing;
 }
 
-export function DatasetReadError({ error, onRetry }) {
-  if (isDatasetGoneError(error) || statusOfError(error) === 403)
-    return <DatasetNotFound />;
+// Why a filtered read was refused: a filter the table can't apply (a deleted
+// split, an unreadable expression), or one that reads too much in time.
+const FILTER_REFUSALS = new Set([400, 413, 503]);
+const refusalText = (error) =>
+  [error?.result, error?.detail, error?.message].find(
+    (t) => typeof t === "string" && t.trim(),
+  );
+
+/**
+ * `onClearFilters` is given while filters or a search narrow the grid. The
+ * page then says why the read was refused and offers the way back to the rows.
+ */
+export function DatasetReadError({ error, onRetry, onClearFilters }) {
+  const status = statusOfError(error);
+  if (isDatasetGoneError(error) || status === 403) return <DatasetNotFound />;
+  const filtered = Boolean(onClearFilters) && FILTER_REFUSALS.has(status);
   return (
     <Box role="alert" sx={{ p: 3 }}>
       <EmptyState
-        title="Could not load dataset"
-        body="The dataset could not be read. Retry, or return to Datasets."
+        title={
+          filtered ? "Could not filter these rows" : "Could not load dataset"
+        }
+        body={
+          (filtered && refusalText(error)) ||
+          "The dataset could not be read. Retry, or return to Datasets."
+        }
         actions={[
+          ...(onClearFilters
+            ? [{ label: "Clear filters", onClick: onClearFilters }]
+            : []),
           { label: "Retry", onClick: onRetry },
           { label: "Back to Datasets", href: paths.dashboard.develop },
         ]}
@@ -102,6 +123,7 @@ export function DatasetReadError({ error, onRetry }) {
 DatasetReadError.propTypes = {
   error: PropTypes.object,
   onRetry: PropTypes.func,
+  onClearFilters: PropTypes.func,
 };
 
 export default function DatasetNotFound() {

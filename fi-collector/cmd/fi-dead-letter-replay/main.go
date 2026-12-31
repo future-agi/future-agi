@@ -42,8 +42,8 @@ deleted them on purpose. Retention is set per organization (14 days and up),
 so pass a lower --max-age when the rows' organizations keep spans for less.
 Pass --include-older-than-retention only once that is ruled out.
 
-Spans and traces rows of a trace with a tombstoned span (deleted by a user)
-are kept in the remainder, never inserted.
+Spans and traces rows of a trace whose stored spans are all tombstoned (no live
+span identity remains) are kept in the remainder, never inserted.
 
 ClickHouse: FI_CH_URL, FI_CH_DATABASE, FI_CH_USERNAME, FI_CH_PASSWORD, as for
 the collector. The tool sets GOMEMLIMIT=64MiB unless GOMEMLIMIT is set.

@@ -171,7 +171,11 @@ export default function ReviewLinkView({ token, startItemId }) {
         sx={{ py: 12 }}
         data-testid="review-link-error"
       >
-        <Iconify icon="solar:link-broken-linear" width={36} color="text.disabled" />
+        <Iconify
+          icon="solar:link-broken-linear"
+          width={36}
+          color="text.disabled"
+        />
         <Typography variant="h6">{errorCopy(status, message)}</Typography>
       </Stack>
     );
@@ -181,7 +185,7 @@ export default function ReviewLinkView({ token, startItemId }) {
   const header = (
     <Stack spacing={0.5} sx={{ mb: 2 }}>
       <Typography variant="h5" data-testid="review-link-title">
-        Review for {view.org_name} · {view.dataset_name}
+        Review · {view.dataset_name}
       </Typography>
       <Typography variant="body2" color="text.secondary">
         {inviteLine({

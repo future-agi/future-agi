@@ -56,6 +56,22 @@ const mockOneRowDataset = () =>
     };
   });
 
+it("leaves the parameters below it in sight", async () => {
+  mockOneRowDataset();
+  const { container } = render(
+    <DatasetTestMode
+      templateId="eval"
+      initialDatasetId="dataset"
+      variables={["input"]}
+    />,
+  );
+  await screen.findByTitle("Example input");
+  // They follow this box in one scroll area: a box as high as that area
+  // pushes them below the visible part.
+  expect(container.firstChild).toHaveStyle({ flexDirection: "column" });
+  expect(container.firstChild).not.toHaveStyle({ height: "100%" });
+});
+
 describe("Code dataset playground model override", () => {
   it.each([
     "",

@@ -115,6 +115,66 @@ class CatalogMissing(APIException):
     default_code = "unavailable"
 
 
+class EventTimestampOutOfWindow(APIException):
+    """Event ``occurred_at`` lies outside the allowed ingest window (HTTP 400)."""
+
+    status_code = 400
+    default_detail = "Event timestamp is outside the allowed ingest window."
+    default_code = "invalid_timestamp"
+
+    def __init__(self, reason: str, detail: str):
+        super().__init__(detail=detail, code=reason)
+        self.reason = reason
+        self.detail_message = detail
+
+
+def validate_event_timestamp(
+    occurred_at: datetime,
+    *,
+    received_at: datetime | None = None,
+    staff_override: bool = False,
+) -> tuple[str, str] | None:
+    """Validate ``occurred_at`` against the canonical ingest time window.
+
+    Enforces ``occurred_at <= received_at + 5 min`` and
+    ``received_at - occurred_at <= 35 days`` for both ``usage-event-v1`` and
+    service-credential ingest routes. Returns ``None`` when valid, or
+    ``(reason, detail)`` when out of window. Only an explicit
+    ``staff_override=True`` (for authorized staff backfills) bypasses the window.
+    """
+    if staff_override:
+        return None
+    if occurred_at.tzinfo is None:
+        return ("malformed_event", "occurred_at must be timezone-aware UTC")
+    now = received_at or timezone.now()
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    occurred_utc = occurred_at.astimezone(UTC)
+    now_utc = now.astimezone(UTC)
+    if occurred_utc > now_utc + FUTURE_BOUND:
+        return ("occurred_at_in_future", "more than 5 minutes ahead")
+    if now_utc - occurred_utc > LATENESS_WINDOW:
+        return ("beyond_lateness_window", "older than 35 days")
+    return None
+
+
+def require_event_timestamp_in_window(
+    occurred_at: datetime,
+    *,
+    received_at: datetime | None = None,
+    staff_override: bool = False,
+) -> None:
+    """Raise ``EventTimestampOutOfWindow`` (HTTP 400) when ``occurred_at`` is out of window."""
+    violation = validate_event_timestamp(
+        occurred_at,
+        received_at=received_at,
+        staff_override=staff_override,
+    )
+    if violation is not None:
+        reason, detail = violation
+        raise EventTimestampOutOfWindow(reason, detail)
+
+
 def derive_event_id(name: str) -> str:
     """``uuid5(NAMESPACE_URL, name)``, the usage-event-v1 section 3 rule."""
     return str(uuid.uuid5(uuid.NAMESPACE_URL, name))
@@ -435,10 +495,9 @@ def _check(item: Any, *, credential, system_in_process, received_at) -> dict[str
     )
     if display.adjusted() >= 10:
         raise _Refused("malformed_event", "quantity does not fit amount_display")
-    if occurred > received_at + FUTURE_BOUND:
-        raise _Refused("occurred_at_in_future", "more than 5 minutes ahead")
-    if received_at - occurred > LATENESS_WINDOW:
-        raise _Refused("beyond_lateness_window", "older than 35 days")
+    timestamp_violation = validate_event_timestamp(occurred, received_at=received_at)
+    if timestamp_violation is not None:
+        raise _Refused(*timestamp_violation)
     storage_event_id = derive_org_event_id(
         org.pk,
         source_system=system,

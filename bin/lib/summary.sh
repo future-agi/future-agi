@@ -43,16 +43,9 @@ print_summary() { # frontend port, backend port
   [[ -n "$api_url" ]] || api_url="http://localhost:${backend_port}"
   api_url="${api_url%/}"
   gateway_port=$(env_value AGENTCC_GATEWAY_PORT 8090)
-  if _env_raw FI_UI_BIND; then
-    ui_bind=$(env_value FI_UI_BIND "")
-  else
-    ui_bind="127.0.0.1"
-  fi
-  if _env_raw FI_GATEWAY_BIND; then
-    gateway_bind=$(env_value FI_GATEWAY_BIND "")
-  else
-    gateway_bind="127.0.0.1"
-  fi
+  # Unset or empty: every interface.
+  ui_bind=$(env_value FI_UI_BIND "")
+  gateway_bind=$(env_value FI_GATEWAY_BIND "")
   ui_url="http://localhost:${frontend_port}"
   upgrade_cmd="git pull && ./bin/install"
   if (( FROM_SOURCE == 1 )) || [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]]; then
@@ -88,9 +81,10 @@ print_summary() { # frontend port, backend port
     say "  ${BOLD}1. Create your account${RESET}"
     say "     ${ui_url}   ${DIM}(a short setup check, then sign-up)${RESET}"
   fi
-  # The UI binds to FI_UI_BIND (127.0.0.1 by default) and calls the API at
-  # VITE_HOST_API (http://localhost:8000 when unset): other devices reach a
-  # working UI only once FI_UI_BIND exposes it and VITE_HOST_API names this host.
+  # The UI binds to FI_UI_BIND (127.0.0.1 in a new install, every interface when
+  # unset) and calls the API at VITE_HOST_API (http://localhost:8000 when unset):
+  # other devices reach a working UI only once FI_UI_BIND exposes it and
+  # VITE_HOST_API names this host.
   host_api=$(env_value VITE_HOST_API "")
   if [[ "$ui_bind" == "127.0.0.1" || "$ui_bind" == "localhost" || "$ui_bind" == "::1" ]]; then
     if [[ -n "$lan_ip" && "$lan_ip" != "127.0.0.1" ]]; then

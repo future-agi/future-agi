@@ -147,6 +147,28 @@ beforeEach(() => {
 });
 
 describe("TrackCategoryMenuItem", () => {
+  it("is greyed out with its reason for a Viewer, whom the server refuses", () => {
+    state.canRun = false;
+    const { onClose } = renderItem();
+    expect(item()).toHaveAttribute("title", "Viewers can't add topics.");
+    expect(item()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(item());
+    expect(track.mutateAsync).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("still leads a Viewer to a category that is a topic already", () => {
+    state.canRun = false;
+    renderItem({ tracked: { topic_id: "t1", lens: "want", sorting: false } });
+    expect(openItem()).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(openItem());
+    expect(track.mutateAsync).not.toHaveBeenCalled();
+    expect(enqueueSnackbar).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("where").at(-1)).toHaveTextContent(
+      "/dashboard/insights/p1/topics?lens=want",
+    );
+  });
+
   it("adds the category with the exact body and says it is sorting", async () => {
     track.mutateAsync.mockResolvedValueOnce({
       topic_id: "t-new",

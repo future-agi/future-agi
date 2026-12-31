@@ -105,6 +105,18 @@ const wrap = (ui) =>
     </ShellTestProviders>,
   );
 
+describe("the menu over the page on a phone", () => {
+  it("draws the cross of its close button", () => {
+    state.lgUp = false;
+    wrap(<NavVertical temporary openNav onCloseNav={vi.fn()} />);
+
+    const close = screen.getByRole("button", { name: "Close navigation" });
+    // NavVertical renders the custom close SVG asset verified by custom-icons.test.ts.
+    expect(close.querySelector('[data-testid="svg-color"]')).not.toBeNull();
+    expect(close.querySelector("[data-missing-icon]")).toBeNull();
+  });
+});
+
 describe("dashboard navigation shells mount ProductSwitcher with Viewer explanation", () => {
   it("NavVertical renders ProductSwitcher showing 'Ask an admin for access' for a Viewer", async () => {
     wrap(<NavVertical openNav onCloseNav={vi.fn()} />);

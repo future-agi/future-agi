@@ -78,8 +78,13 @@ describe("Pricing copy & catalog single-source-of-truth CI guard", () => {
     expect(pricingPageSource).toMatch(
       /buildPlatformSummaryRateRows\(\s*data\?\.pricing,/,
     );
+    // shownPricing(data) is the reply's price list, with the catalog's price of
+    // every gateway log storage mode.
     expect(pricingPageSource).toMatch(
-      /buildCatalogUsageRateRows\(\s*data\?\.pricing,/,
+      /buildCatalogUsageRateRows\(\s*shownPricing\(data\),/,
+    );
+    expect(pricingPageSource).toMatch(
+      /buildUsageRateTable\(\s*shownPricing\(data\),/,
     );
   });
 

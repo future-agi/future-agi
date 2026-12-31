@@ -346,6 +346,49 @@ class TestStaleContinuousCursor:
 
         assert [str(t.id) for t in sweeper.find_stranded_tasks()] == [str(task.id)]
 
+    @pytest.mark.parametrize("status", [EvalTaskStatus.PENDING, EvalTaskStatus.RUNNING])
+    @pytest.mark.parametrize(
+        "started_ago,last_run_ago,recovered",
+        [
+            (timedelta(hours=23), None, True),
+            (timedelta(hours=25), None, False),
+            (timedelta(days=60), timedelta(hours=23), True),
+            (timedelta(days=60), timedelta(hours=25), False),
+        ],
+    )
+    def test_a_cursorless_task_accepted_long_ago_is_not_restarted_by_itself(
+        self, make_task, temporal, status, started_ago, last_run_ago, recovered
+    ):
+        """With no cursor the restarted run evaluates, and bills, everything
+        since the later of start_time and last_run. A recent loss is recovered;
+        an old one is left as it is until its owner acts."""
+        now = timezone.now()
+        task = make_task(status=status, run_type=RunType.CONTINUOUS)
+        EvalTask.objects.filter(id=task.id).update(
+            start_time=now - started_ago,
+            last_run=None if last_run_ago is None else now - last_run_ago,
+        )
+        before = EvalTask.all_objects.filter(id=task.id).values().get()
+
+        result = sweeper.sweep_stranded_eval_tasks._original_func()
+
+        assert result["candidates"] == result["restarted"] == int(recovered)
+        assert temporal["started"] == (
+            [(str(task.id), _SWEEP_RESTART)] if recovered else []
+        )
+        if not recovered:
+            assert temporal["described"] == []
+            assert EvalTask.all_objects.filter(id=task.id).values().get() == before
+
+    def test_an_old_start_does_not_exclude_a_task_that_has_a_cursor(self, make_task):
+        """Its restart resumes from the cursor, not from the old start."""
+        task = _continuous(make_task(), cursor_age=timedelta(hours=2))
+        EvalTask.objects.filter(id=task.id).update(
+            start_time=timezone.now() - timedelta(days=60)
+        )
+
+        assert [str(t.id) for t in sweeper.find_stranded_tasks()] == [str(task.id)]
+
     def test_a_live_task_does_not_take_the_slot_again_within_the_hold(
         self, make_task, make_entry, temporal, settings, monkeypatch
     ):

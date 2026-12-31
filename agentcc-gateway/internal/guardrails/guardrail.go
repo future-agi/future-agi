@@ -126,8 +126,10 @@ type CheckInput struct {
 	SentFields models.SentFields `json:"-"`
 	// Route is set where Request has the model that the caller asked for and it is sent
 	// under another name (routeOf).
-	Route    Route                          `json:"-"`
-	Response *models.ChatCompletionResponse // nil for pre-stage
+	Route Route `json:"-"`
+	// Response is nil for pre-stage. Its texts are the answer's own bytes: a check that
+	// rewrites one puts a new Content in its place and never writes into the old one.
+	Response *models.ChatCompletionResponse
 	Metadata map[string]string
 
 	// Action is the effective rule action for this invocation. Remediating
@@ -197,6 +199,11 @@ type CheckResult struct {
 	FailureAdmitted bool `json:"-"`
 	InputRewritten  bool `json:"-"` // a remediator actually changed checked content
 	WireRewritten   bool `json:"-"` // the rewrite was written back to the forwarded wire payload
+	// Unwritten says that a check which rewrites the request matched in a part
+	// of it, in the messages or outside them (Places), that it reads but cannot
+	// rewrite. The action redact refuses such a request (unwrittenMatch); under
+	// any other action it is a match like the others.
+	Unwritten bool `json:"-"`
 	// RealtimeErr marks a verdict envelope that realtime checks refuse as
 	// unavailable. Chat checks keep the decoded verdict and ignore it.
 	RealtimeErr error                  `json:"-"`
@@ -209,7 +216,7 @@ type CheckResult struct {
 	// Places, set by a check that rewrites the request, is what it found outside
 	// the messages, with a score of its own. It decides about the rewrite of
 	// descriptions and is recorded (recordedResult). It never decides about the
-	// messages or refuses a request.
+	// messages, and refuses a request only as Unwritten says.
 	Places *CheckResult `json:"-"`
 
 	// Unread, set by a check that rewrites the request, says that its time ran
@@ -306,6 +313,21 @@ func shouldTrigger(result *CheckResult, threshold float64) bool {
 		return true
 	}
 	return !result.Pass && result.Score <= 0
+}
+
+// needsRewrite says whether a request may go on only with the rewrite of g, a
+// check on it: g's action is redact, and g takes it. A check that failed then
+// refuses the request, whatever fail_open says, and so does one with a match
+// that it cannot rewrite (unwrittenMatch).
+func needsRewrite(g Guardrail, action Action) bool {
+	return action == ActionRedact && takesRedact(g) && g.Stage() == StagePre
+}
+
+// unwrittenMatch says whether cr has a match that its check reads but cannot
+// rewrite (CheckResult.Unwritten), and what was found, in the messages or
+// outside them, is over threshold.
+func unwrittenMatch(cr *CheckResult, threshold float64) bool {
+	return cr != nil && cr.Unwritten && (shouldTrigger(cr, threshold) || shouldTrigger(cr.Places, threshold))
 }
 
 // checkResultError validates the execution envelope without reinterpreting a

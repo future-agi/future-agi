@@ -155,13 +155,15 @@ def create_dataset_version(
     description: str = "",
     metadata: JsonObject | None = None,
     source_revision: str = "",
+    lock_dataset: bool = True,
 ) -> DatasetVersion:
     """Create one complete version and its items atomically.
 
     ``dataset`` is expected to come from an already membership-scoped query;
     this function rechecks active state and all related identities before any
     insert. A fresh UUID is always generated, so this service has no update or
-    idempotency-key mode.
+    idempotency-key mode. ``lock_dataset`` is off only for a version whose
+    transaction is always rolled back.
     """
 
     if not dataset.pk:
@@ -173,12 +175,12 @@ def create_dataset_version(
         )
     if not all(isinstance(item, DatasetVersionItemInput) for item in items):
         raise _error("items", "Every item must be a DatasetVersionItemInput.")
-    authoritative_dataset = (
-        Dataset.no_workspace_objects.select_for_update(of=("self",))
-        .select_related("organization", "workspace")
-        .filter(id=dataset.pk, deleted=False)
-        .first()
-    )
+    live = Dataset.no_workspace_objects.select_related(
+        "organization", "workspace"
+    ).filter(id=dataset.pk, deleted=False)
+    if lock_dataset:
+        live = live.select_for_update(of=("self",))
+    authoritative_dataset = live.first()
     if authoritative_dataset is None:
         raise _error("dataset", "Dataset is missing, deleted, or inaccessible.")
     if (

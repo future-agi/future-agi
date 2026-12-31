@@ -308,6 +308,57 @@ func TestCandidateInherits(t *testing.T) {
 	}
 }
 
+// The reach of the org's provider rules is stable's unless the candidate names
+// its own.
+func TestCandidateInheritsTheReachOfTheProviderRules(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		name              string
+		stable, candidate *bool
+		want              bool
+	}{
+		{"neither", nil, nil, false},
+		{"stable", &yes, nil, true},
+		{"candidate on", nil, &yes, true},
+		{"candidate off", &yes, &no, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &OrgConfig{Routing: &RoutingConfig{ProviderRulesAllEndpoints: tc.stable, Rollout: &RolloutConfig{
+				Version: "v2", Percent: 10, Routing: &RoutingConfig{ProviderRulesAllEndpoints: tc.candidate}}}}
+			if got := cfg.Candidate().ProviderRulesOnAllEndpoints(); got != tc.want {
+				t.Errorf("the candidate's rules hold on all endpoints = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	var none *OrgConfig
+	if none.ProviderRulesOnAllEndpoints() {
+		t.Error("an org without a config has rules on all endpoints")
+	}
+}
+
+// WithoutProviderRules leaves the two rules out of a copy and nothing else.
+func TestWithoutProviderRules(t *testing.T) {
+	cfg := &OrgConfig{
+		Providers: map[string]*ProviderConfig{"openai": {Enabled: true}},
+		Routing: &RoutingConfig{
+			Strategy:     "weighted",
+			ProviderLock: &ProviderLockConfig{Enabled: true, DenyProviders: []string{"openai"}},
+			DataPolicy:   &DataPolicyConfig{ZDR: true},
+		},
+	}
+	before := mustJSON(t, cfg)
+	got := cfg.WithoutProviderRules()
+	if got.RestrictsProviders() || got.Routing.Strategy != "weighted" || got.Providers["openai"] != cfg.Providers["openai"] {
+		t.Errorf("copy = %+v, want the config without its two rules", got.Routing)
+	}
+	if after := mustJSON(t, cfg); after != before {
+		t.Errorf("the stored config changed:\nbefore %s\nafter  %s", before, after)
+	}
+	if plain := (&OrgConfig{}); plain.WithoutProviderRules() != plain {
+		t.Error("a config without a rule was copied")
+	}
+}
+
 // TestCandidateInheritsOneIdentityPerConfig: every call on one stored config
 // returns the same candidate *OrgConfig and *RoutingConfig, so per-config
 // state keyed on them (an org's circuit breakers, adaptive weights) builds

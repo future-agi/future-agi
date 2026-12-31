@@ -141,7 +141,6 @@ export const ADDON_DESCRIPTIONS = {
   scale: [
     "Everything in Boost",
     "Unlimited resources",
-    "Custom roles",
     "Optimization",
     "1-year data retention",
   ],
@@ -320,13 +319,6 @@ export function getV2FeatureGroups() {
           format: (v) => formatV2Custom(v),
         },
         {
-          label: "Monitors",
-          key: "monitors",
-          type: "v2",
-          optional: true,
-          format: (v) => formatV2Count(v),
-        },
-        {
           label: "Concurrent GPUs",
           key: "gpu_concurrency",
           type: "v2",
@@ -350,6 +342,21 @@ export function getV2FeatureGroups() {
           type: "v2",
           format: (v) => formatV2Count(v),
         },
+        // The next six are checked when one is created. Team and Business do
+        // not raise them, so each plan shows its number, not a tick.
+        ...[
+          ["Monitors & alerts", "monitors"],
+          ["Annotation queues", "queues"],
+          ["Automation rules", "automation_rules"],
+          ["Shadow experiments", "shadow_experiments"],
+          ["Gateway webhooks", "gateway_webhooks"],
+          ["Gateway email alerts", "gateway_email_alerts"],
+        ].map(([label, key]) => ({
+          label,
+          key,
+          type: "v2",
+          format: formatV2Count,
+        })),
         {
           label: "Included retention",
           key: "retention_included_days",

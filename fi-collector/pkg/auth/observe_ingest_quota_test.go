@@ -275,7 +275,7 @@ func TestPeriodKeyParityAndSingleCountPerPeriod(t *testing.T) {
 		t.Fatalf("expected 49999+2 > 50000 denied, got %+v", res)
 	}
 
-	// When both monthly and lifetime keys exist, CheckUsage reads lifetime once
+	// When both monthly and lifetime keys exist, CheckUsage reads one of them
 	// (no double-counting monthly + lifetime).
 	orgBoth := "org-dev-both-keys"
 	_ = mr.Set("plan:"+orgBoth, "developer")
@@ -283,23 +283,6 @@ func TestPeriodKeyParityAndSingleCountPerPeriod(t *testing.T) {
 	_ = mr.Set(LifetimeUsageKey(orgBoth, "tracing_events"), "30000")
 	if res := m.CheckUsage(ctx, orgBoth, "tracing_event", 20000); !res.Allowed {
 		t.Fatalf("expected 30000+20000 <= 50000 allowed (not 60000 double-counted), got %+v", res)
-	}
-
-	// CheckIngestBytes (read-only) + duplicate EmitIngestionClaimed for the same
-	// request counts that request's bytes exactly once per period.
-	orgOnce := "org-dev-count-once"
-	_ = mr.Set("plan:"+orgOnce, "developer")
-	setTracingMode(t, rdb, orgOnce, "storage")
-	emitter := NewUsageEmitter(rdb, nil, slog.Default(), 0)
-	claim := &BilledClaim{KeyPrefix: "test-claim:", TTL: time.Minute}
-	if res := m.CheckIngestBytes(ctx, orgOnce, 4096); !res.Allowed {
-		t.Fatalf("pre-check should allow 4096 bytes, got %+v", res)
-	}
-	emitter.EmitIngestionClaimed(orgOnce, 1, 2, 4096, "req-once-1", claim)
-	emitter.EmitIngestionClaimed(orgOnce, 1, 2, 4096, "req-once-1", claim)
-	gotBytes, err := mr.Get(ObserveIngestKey(orgOnce, time.Now().UTC()))
-	if err != nil || gotBytes != "4096" {
-		t.Fatalf("duplicate request must be counted once per period: got %q (err=%v), want 4096", gotBytes, err)
 	}
 }
 

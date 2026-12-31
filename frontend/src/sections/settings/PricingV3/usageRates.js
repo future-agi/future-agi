@@ -135,6 +135,9 @@ function rateRows(meter, dim, plan) {
   tiers.forEach((tier, index) => {
     const from = tiers[index - 1]?.up_to || 0;
     if (priceOf(tier) === 0) {
+      // At $0 without an allowance it is not on sale to this plan. "Free" would
+      // promise it.
+      if (!tier.up_to && !free) return;
       rows.push({
         range: tier.up_to
           ? `First ${count(tier.up_to)} ${billingUnit(unit)}`

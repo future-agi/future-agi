@@ -31,6 +31,7 @@ import {
 } from "src/sections/simulate/environments/workspace/improvements/fixRunView";
 import ViewerLock from "src/sections/simulate/environments/components/ViewerLock";
 import useSimulationAccess from "src/sections/simulate/environments/hooks/useSimulationAccess";
+import { useAuthContext } from "src/auth/hooks";
 
 import {
   type AgentDetailModel,
@@ -85,7 +86,10 @@ function useLastEnvironments(
 /** Epochs: every epoch for this agent across its environments, newest first. */
 export default function AgentEpochsTab() {
   const { agentId, agent } = useAgentRoute();
-  const { canEdit } = useSimulationAccess();
+  const { role } = useAuthContext() as { role?: string };
+  const { canEdit, canRun } = useSimulationAccess();
+  // Off for a role known to read only; a role not known yet holds nothing back.
+  const cannotStart = Boolean(role) && !(canEdit && canRun);
   const [params, setParams] = useSearchParams();
   const location = useLocation();
 
@@ -182,15 +186,15 @@ export default function AgentEpochsTab() {
       : [...environments, { id: envId, name: "Selected environment" }];
 
   const newEpochButton = (
-    <ViewerLock locked={!canEdit} title={COPY.viewerNewEpoch}>
+    <ViewerLock locked={cannotStart} title={COPY.viewerNewEpoch}>
       <Button
         size="small"
         variant="contained"
         color="primary"
-        disabled={!presetAgent || !canEdit}
+        disabled={!presetAgent || cannotStart}
         startIcon={<Iconify icon="solar:add-linear" width={14} />}
         onClick={() => {
-          if (!canEdit) return;
+          if (cannotStart) return;
           setCreating(true);
         }}
         data-testid="agent-epochs-new-button"
@@ -348,7 +352,7 @@ export default function AgentEpochsTab() {
           )}
         </>
       )}
-      {creating && canEdit && presetAgent && (
+      {creating && !cannotStart && presetAgent && (
         <NewEpochDrawer
           open
           agent={presetAgent}

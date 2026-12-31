@@ -213,6 +213,12 @@ describe("Webhooks round 5 group 2", () => {
     const card = screen.getByTestId("stacked-row-card");
     expect(card).toHaveTextContent("Error occurred, Guardrail triggered");
     expect(card.textContent).not.toMatch(/error\.occurred/);
+    // The address is on the card, inside a session replay block.
+    expect(
+      screen
+        .getByText(/^https:\/\/hooks\.example\.com\//)
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
     const time = card.querySelector("time");
     expect(time).not.toBeNull();
     expect(time).toHaveAttribute("title");

@@ -14,7 +14,13 @@ import { useCommandStore } from "src/sections/common/CommandPalette/commandRegis
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
 const { h, Null } = vi.hoisted(() => ({
-  h: { nav: null, bodyProps: null, line2Props: null },
+  h: {
+    nav: null,
+    bodyProps: null,
+    line2Props: null,
+    confirmProps: null,
+    deletesNow: true,
+  },
   Null: () => null,
 }));
 
@@ -61,7 +67,12 @@ vi.mock("src/sections/common/ux/CopyButton", () => ({
   copyText: async () => true,
 }));
 vi.mock("src/sections/common/ux/toast", () => ({ notify: () => {} }));
-vi.mock("src/sections/common/ux/ConfirmDialog", () => ({ default: Null }));
+vi.mock("src/sections/common/ux/ConfirmDialog", () => ({
+  default: (props) => {
+    h.confirmProps = props;
+    return null;
+  },
+}));
 vi.mock("src/sections/common/ux/oneview/Hint", () => ({
   default: Null,
   readDismissed: () => [],
@@ -175,7 +186,12 @@ vi.mock("../useRowViewUrl", () => ({
   }),
 }));
 vi.mock("src/sections/develop/realBackendCaps", () => ({
-  gridWritesClassic: () => true,
+  gridWritesClassic: () => h.deletesNow,
+}));
+// Field edits save at once in every case here.
+vi.mock("../../dataAccessGate", async (importOriginal) => ({
+  ...(await importOriginal()),
+  usesClassicDatasetWrites: () => true,
 }));
 vi.mock("../../Versions/classicWrites", () => ({
   refusalSentence: () => "",
@@ -236,8 +252,25 @@ afterEach(() => {
   h.nav = null;
   h.bodyProps = null;
   h.line2Props = null;
+  h.confirmProps = null;
+  h.deletesNow = true;
   setLaunchOverrideForTest(null);
   useCommandStore.setState({ sources: {} });
+});
+
+describe("Row view delete confirmation", () => {
+  it.each([
+    [true, /is deleted from the dataset now/],
+    [false, /is removed from the dataset when you save the next version/],
+  ])(
+    "says when the delete takes effect (deletes at once: %s)",
+    (deletesNow, sentence) => {
+      h.deletesNow = deletesNow;
+      h.nav = navWith({ ...LOADED_NO_ORDER, order: 2 });
+      render(ui());
+      expect(h.confirmProps.body).toMatch(sentence);
+    },
+  );
 });
 
 describe("Row view palette verbs (PF-1)", () => {

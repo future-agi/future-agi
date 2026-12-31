@@ -182,6 +182,25 @@ describe("unbacked Gateway UI route gating", () => {
     expect(getMock.mock.calls[0][1].params.tz).toBeTruthy();
   });
 
+  it("counts only the last 24 hours in RequestVolumeStrip, with one read and no look for the oldest request", async () => {
+    getMock.mockResolvedValue({
+      data: { status: true, result: { series: [], time_zone: "UTC" } },
+    });
+    const opened = Date.now();
+    render(<RequestVolumeStrip filters={{}} />, { wrapper: makeWrapper() });
+    expect(
+      await screen.findByText("No requests in this window."),
+    ).toBeInTheDocument();
+    expect(getMock).toHaveBeenCalledTimes(1);
+    const [url, { params }] = getMock.mock.calls[0];
+    expect(url).toBe("/agentcc/request-logs/volume/");
+    const DAY = 24 * 60 * 60 * 1000;
+    expect(Date.parse(params.start)).toBeGreaterThanOrEqual(opened - DAY);
+    expect(Date.parse(params.start)).toBeLessThanOrEqual(Date.now() - DAY);
+    // The API ends the count at its own time.
+    expect(params).not.toHaveProperty("end");
+  });
+
   it("leaves the strip out where the volume route is not served", async () => {
     expect(isVolumeRouteMissing({ statusCode: 404 })).toBe(true);
     expect(isVolumeRouteMissing({ response: { status: 501 } })).toBe(true);

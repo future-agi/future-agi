@@ -17,6 +17,10 @@ vi.mock("src/sections/project/useObserveProjectPermissions", () => ({
   default: () => ({ canEdit: mockCanEdit() }),
 }));
 
+vi.mock("src/sections/projects/runPermission", () => ({
+  useCanStartRuns: () => mockCanEdit(),
+}));
+
 vi.mock("src/api/project/saved-views", () => ({
   useGetWorkspaceSavedViews: () => ({
     data: {
@@ -72,7 +76,7 @@ describe("UsersPageTabBar viewer gate", () => {
     enqueueSnackbarMock.mockReset();
   });
 
-  it("hides Save current view and tab close control when canEdit is false", () => {
+  it("disables Save current view and hides tab close control when readOnly", () => {
     mockCanEdit.mockReturnValue(false);
     render(
       <UsersPageTabBar
@@ -83,7 +87,10 @@ describe("UsersPageTabBar viewer gate", () => {
       />,
     );
 
-    expect(document.querySelector("[data-create-view-btn]")).toBeNull();
+    expect(document.querySelector("[data-create-view-btn]")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
     expect(screen.queryByTestId("save-view-popover")).not.toBeInTheDocument();
     expect(screen.queryByTestId("close-view-v-1")).not.toBeInTheDocument();
   });

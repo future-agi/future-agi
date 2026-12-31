@@ -304,6 +304,18 @@ class DefaultUser(ImageTestCase):
             self.assertEqual(line.split()[1], "101", line)
         self.assert_running(container)
 
+    def test_the_page_answers_on_container_port_80_too(self):
+        # Compose files up to v1.68 publish container port 80.
+        result = docker("run", "-d", "-p", "127.0.0.1::8080", "-p", "127.0.0.1::80", IMAGE)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        container = result.stdout.strip()
+        self.containers.append(container)
+        self.wait_for(lambda: self.http_get(container), what="HTTP on 8080")
+        url = f"http://127.0.0.1:{self.port(container, 80)}/"
+        with urllib.request.urlopen(url, timeout=3) as response:
+            self.assertEqual(response.status, 200)
+        self.assert_running(container)
+
 
 class OldComposeFiles(ImageTestCase):
     """The Compose files up to v1.68 follow the image tag "latest" and lead to this
@@ -632,6 +644,15 @@ class ConfigOnly(ImageTestCase):
             # Docker lets any uid bind 80, which Compose files up to v1.68 publish.
             "listen 8080;\nlisten [::]:8080;\nlisten 80;\nlisten [::]:80;\n",
         )
+
+    def test_port_80_is_listed_once_when_it_is_the_http_port(self):
+        code, logs, _, out = self.generate(FRONTEND_HTTP_PORT="80")
+        self.assertEqual(code, 0, logs)
+        self.assertEqual(
+            (out / "tmp" / "futureagi-nginx" / "listen.conf").read_text(),
+            "listen 80;\nlisten [::]:80;\n",
+        )
+        self.assertIn("[entrypoint] warning: FRONTEND_HTTP_PORT is 80", logs)
 
     def test_a_normal_start_still_checks_tls(self):
         code, logs, _, _ = self.generate(

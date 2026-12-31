@@ -18,7 +18,7 @@ from typing import Any
 
 import structlog
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -203,8 +203,8 @@ def save_entered_retention(
 
 def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     """What the settings page says beside the days: whether logs are deleted by them,
-    and when the oldest log is from. On Cloud they are gone for the customer each night,
-    also while the rows wait for ``RETENTION_DELETES_DATA``."""
+    and when the oldest log is from. The page follows the same deletion switch as the
+    nightly job, so an unset Cloud switch does not claim that rows are being hidden."""
     from agentcc.models import AgentccRequestLog
 
     oldest = (
@@ -218,7 +218,7 @@ def log_retention_state(org: Any, privacy: Any) -> dict[str, Any]:
     return {
         "days": extract_privacy_request_log_days(privacy),
         "deletes": entered_log_days(org.pk, privacy) is not None
-        and (retention_deletes(entered=True) or runs_cloud()),
+        and retention_deletes(entered=True),
         "oldest_log_at": oldest.isoformat() if oldest is not None else None,
     }
 
@@ -227,17 +227,80 @@ def resolve_org_gateway_log_policy_days(org_id: str) -> int | None:
     """Return the ``gateway_logs`` window this install enforces for the organization, in days.
 
     ``None`` when there is none, and when saved windows are not enforced here. The
-    stored row must not be read instead: it can hold days that nobody chose, and logs
-    it deletes are gone for good. For the same reason a plan or a contract that cannot
-    be read raises.
+    stored row must not be read instead while plan windows are enforced: it can hold
+    days that nobody chose, and logs it deletes are gone for good. For the same
+    reason a plan or a contract that cannot be read raises when plan windows are
+    enforced; when plan windows are off, only an explicit chosen saved window counts
+    outside Cloud, and on Cloud the row never makes logs go earlier (``None``
+    without agreed contract days, else ``max(agreed, effective)``).
     """
     try:
-        from ee.usage.services.retention_policy import get_effective_retention_days
+        from ee.usage.models.retention_policy import OrganizationRetentionPolicy
+        from ee.usage.services.retention_policy import (
+            _call_with_strict,
+            _days_are_in_force,
+            _is_chosen_gateway_log_window,
+            _max_allowed_days,
+            _resolve_active_contract_retention_days,
+            _resolve_plan_config_for_org_id,
+            chosen_window_days,
+            get_effective_retention_days,
+            plan_windows_enforced,
+            saved_retention_is_enforced,
+        )
     except ImportError:
         return None
-    return _positive_int(
-        get_effective_retention_days(str(org_id), "gateway_logs", strict=True)
+    if plan_windows_enforced():
+        return _positive_int(
+            get_effective_retention_days(str(org_id), "gateway_logs", strict=True)
+        )
+    if not saved_retention_is_enforced():
+        return None
+    row = (
+        OrganizationRetentionPolicy.objects.filter(
+            organization_id=org_id,
+            data_type="gateway_logs",
+            deleted=False,
+        )
+        .only(
+            "data_type",
+            "retention_days",
+            "pending_days",
+            "pending_effective_at",
+            "days_saved_at",
+        )
+        .first()
     )
+    if row is None or not _days_are_in_force(row):
+        return None
+    now = timezone.now()
+    shortened = bool(
+        row.pending_days is not None
+        and row.pending_effective_at is not None
+        and row.pending_effective_at <= now
+    )
+    effective = chosen_window_days(row, now)
+    if effective is None:
+        return None
+    plan_cfg = _call_with_strict(
+        _resolve_plan_config_for_org_id, str(org_id), row=row, strict=True
+    )
+    if runs_cloud():
+        if plan_cfg is not None:
+            effective = min(effective, _max_allowed_days(plan_cfg))
+        agreed = _call_with_strict(
+            _resolve_active_contract_retention_days,
+            str(org_id),
+            "gateway_logs",
+            plan_cfg=plan_cfg,
+            strict=True,
+        )
+        return None if agreed is None else _positive_int(max(agreed, effective))
+    if plan_cfg is None or not _is_chosen_gateway_log_window(
+        str(org_id), effective, plan_cfg, shortened=shortened, strict=True
+    ):
+        return None
+    return _positive_int(effective)
 
 
 def _entitlement_gateway_log_days(org_id: str) -> int | None:
@@ -267,9 +330,10 @@ def resolve_org_gateway_log_retention_days(
 ) -> int | None:
     """Return the effective gateway request-log retention window in days.
 
-    The stricter (shorter) of the organization retention policy (``gateway_logs``),
-    Cloud ``PlanEntitlement`` (``retention_gateway_logs_days``), and
-    ``AgentccOrgConfig.privacy.retention.request_log_days`` wins.
+    The stricter (shorter) of the organization retention policy (``gateway_logs``)
+    and ``AgentccOrgConfig.privacy.retention.request_log_days`` wins. The plan's
+    window (``retention_gateway_logs_days``) competes only while plan windows are
+    enforced. None: nothing expires.
     """
     privacy_days = entered_log_days(org_id, privacy)
     org_policy_days = resolve_org_gateway_log_policy_days(str(org_id))
@@ -519,6 +583,18 @@ def _delete_expired_request_logs_for_org(
         batch_size,
     )
     return deleted_total
+
+
+def spend_request_logs() -> QuerySet[Any]:
+    """Every org's live request logs for a sum of money.
+
+    Expired logs are rolled up into ``AgentccSpendLedger`` before deletion, so
+    sums of money read live rows from ``AgentccRequestLog`` alongside the ledger
+    and unstored metric buckets.
+    """
+    from agentcc.models import AgentccRequestLog
+
+    return AgentccRequestLog._base_manager.filter(deleted=False)
 
 
 def log_days_entered_by(org_id: str) -> int | None:

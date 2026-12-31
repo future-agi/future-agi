@@ -401,9 +401,15 @@ async function finish(state, run, status) {
   // IT-R5 G3 (P4): the side by side page has no result banner (the fix ran
   // in place there), so it gets the toast and its way to the verdict.
   const sideBySide = /\/compare\/tasks\/?$/.test(pageOf(a.startedPath ?? ""));
-  if (!sideBySide && pageOf(window.location.pathname) === pageOf(a.startedPath))
+  // A run of only some rows has no comparison, so no banner: the toast says
+  // that it finished, on any page.
+  if (
+    url &&
+    !sideBySide &&
+    pageOf(window.location.pathname) === pageOf(a.startedPath)
+  )
     return;
-  const summary = a.baseId ? await finishedSummary(a) : null;
+  const summary = a.baseId && url ? await finishedSummary(a) : null;
   const t = iterateFinishToast(a.label, status, summary);
   enqueueSnackbar(t.text, {
     variant: t.variant,

@@ -1,4 +1,5 @@
-"""PG16 regression tests for preserving cell whitespace during local file dataset upload."""
+"""PG16 regression tests for cell whitespace during local file dataset upload: cells are
+stored stripped, as v1.68.0, "Add rows" from a file and the Hugging Face import store them."""
 
 import json
 
@@ -95,7 +96,7 @@ def test_normalize_cell_value_preserves_non_empty_whitespace():
 
 
 @pytest.mark.django_db(transaction=True)
-def test_process_dataset_from_csv_preserves_cell_whitespace_and_strips_headers(
+def test_process_dataset_from_csv_strips_cells_and_headers(
     organization, workspace, user, monkeypatch, tmp_path
 ):
     csv_path = tmp_path / "whitespace.csv"
@@ -128,11 +129,11 @@ def test_process_dataset_from_csv_preserves_cell_whitespace_and_strips_headers(
     ) == ["example", "value"]
     assert Row.objects.filter(dataset=dataset, deleted=False).count() == 9
     assert _column_values_by_row_order(dataset, "value") == [
-        "  hello  ",
-        "  indented\n  code  ",
-        "\tindented",
-        "\rcontinued",
-        "  text  ",
+        "hello",
+        "indented\n  code",
+        "indented",
+        "continued",
+        "text",
         "unchanged",
         None,
         None,
@@ -152,7 +153,7 @@ def test_process_dataset_from_csv_preserves_cell_whitespace_and_strips_headers(
 
 
 @pytest.mark.django_db(transaction=True)
-def test_process_dataset_from_jsonl_preserves_cell_whitespace_and_skips_blank_lines(
+def test_process_dataset_from_jsonl_strips_cells_and_skips_blank_lines(
     organization, workspace, user, monkeypatch, tmp_path
 ):
     jsonl_path = tmp_path / "whitespace.jsonl"
@@ -184,17 +185,17 @@ def test_process_dataset_from_jsonl_preserves_cell_whitespace_and_skips_blank_li
     ) == ["content", "id"]
     assert Row.objects.filter(dataset=dataset, deleted=False).count() == 6
     assert _column_values_by_row_order(dataset, "content") == [
-        "  hello  ",
-        "  indented\n  code  ",
-        "\tindented",
-        "\rcontinued",
+        "hello",
+        "indented\n  code",
+        "indented",
+        "continued",
         None,
         None,
     ]
 
 
 @pytest.mark.django_db(transaction=True)
-def test_process_dataset_from_excel_preserves_cell_whitespace(
+def test_process_dataset_from_excel_strips_cells(
     organization, workspace, user, monkeypatch, tmp_path
 ):
     xlsx_path = tmp_path / "whitespace.xlsx"
@@ -227,9 +228,9 @@ def test_process_dataset_from_excel_preserves_cell_whitespace(
     ) == ["example", "value"]
     assert Row.objects.filter(dataset=dataset, deleted=False).count() == 5
     assert _column_values_by_row_order(dataset, "value") == [
-        "  hello  ",
-        "  indented\n  code  ",
-        "\tindented",
+        "hello",
+        "indented\n  code",
+        "indented",
         None,
         None,
     ]
@@ -275,7 +276,7 @@ def test_process_dataset_from_csv_space_after_comma_infers_types_and_queues_medi
         "https://example.com/pic.png",
         "https://example.com/pic2.png",
     ]
-    assert _column_values_by_row_order(dataset, "note") == ["  hello  ", "  world  "]
+    assert _column_values_by_row_order(dataset, "note") == ["hello", "world"]
 
     img_col = Column.objects.get(dataset=dataset, name="img", deleted=False)
     assert img_col.status == StatusType.RUNNING.value
@@ -335,4 +336,4 @@ def test_process_dataset_from_csv_quoted_padded_typed_columns_and_media(
     ]
     assert _column_values_by_row_order(dataset, "tags") == ["[1, 2]", "[3, 4]"]
     assert _column_values_by_row_order(dataset, "meta") == ['{"k": 1}', '{"k": 2}']
-    assert _column_values_by_row_order(dataset, "note") == ["  hello  ", "\tindented\n"]
+    assert _column_values_by_row_order(dataset, "note") == ["hello", "indented"]

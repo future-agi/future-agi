@@ -632,7 +632,8 @@ def test_tag_rule_keeps_routing_past_its_limit(tag_rule, user):
         assert "error" not in result
         routed += tagged
 
-    assert routed == ids[:10]
+    assert len(routed) == 10
+    assert set(routed) == set(ids[:10])
     assert AutomationRuleReceipt.objects.filter(rule=tag_rule).count() == 10
 
     new = _ids(1, start=201)

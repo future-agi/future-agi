@@ -305,7 +305,9 @@ export const useDevelopSelectedRowsStore = create((set) => ({
   selectAll: false,
   setToggledNodes: (value) => set(() => ({ toggledNodes: value })),
   setSelectAll: (value) => set(() => ({ selectAll: value })),
-  resetSelectedRows: () => set(() => ({ selectedRows: [], selectAll: false })),
+  // Both together: the unticked rows of a select-all must not stay behind as
+  // the ticked ones.
+  resetSelectedRows: () => set(() => ({ toggledNodes: [], selectAll: false })),
 }));
 
 export const useDevelopFilterStore = create((set) => ({

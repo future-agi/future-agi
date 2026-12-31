@@ -51,7 +51,10 @@ describe("ModelOverview honest telemetry and pricing", () => {
     expect(text).not.toContain("32K");
     expect(text).not.toContain("gateway.futureagi.com");
     expect(text).not.toContain("fagi_live_");
-    expect(screen.getByText("No live traffic yet")).toBeInTheDocument();
+    // No first-token time was sent: no tile, and nothing said about traffic,
+    // which only Live health knows.
+    expect(screen.queryByText("No live traffic yet")).toBeNull();
+    expect(screen.queryByText("Median TTFT")).toBeNull();
     expect(screen.getAllByText("Not reported").length).toBeGreaterThanOrEqual(3);
   });
 

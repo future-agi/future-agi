@@ -157,7 +157,10 @@ class AddWorkspaceMemberTool(BaseTool):
         info = key_value_block(
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
-                ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                (
+                    "Workspace",
+                    f"{workspace.display_name or workspace.name} (`{workspace.id}`)",
+                ),
                 ("Role", role),
                 ("Action", action.capitalize()),
                 ("Added By", f"{actor.name} ({actor.email})"),

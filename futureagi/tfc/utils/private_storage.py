@@ -9,8 +9,9 @@ Bucket resolution rules:
   ``UPLOAD_BUCKET_NAME`` (case-insensitive).
 - Unset on bundled MinIO (``STORAGE_BUNDLED=true``, ``STORAGE_BACKEND=minio``):
   defaults to ``futureagi-private`` (or ``<upload_bucket>-private`` if equal).
-- Unset on external GCS (``STORAGE_BACKEND=gcs``): fails closed unless
-  ``ALLOW_INSECURE_GCS_SINGLE_BUCKET=true`` (logs loud ERROR once per process).
+- Unset on external GCS (``STORAGE_BACKEND=gcs``): an install with one bucket
+  keeps using ``UPLOAD_BUCKET_NAME`` with a loud ERROR log once per process.
+  The Helm chart asks a first install for the private bucket.
 - Unset on external S3/MinIO: 1-release deprecation fallback to
   ``UPLOAD_BUCKET_NAME`` with a loud ERROR log once per process.
 
@@ -110,8 +111,7 @@ def resolve_private_bucket(*, log_deprecation: bool = True) -> str:
     """Resolve the active bucket for private objects.
 
     Raises ``PrivateStorageConfigurationError`` when ``PRIVATE_STORAGE_BUCKET``
-    matches ``UPLOAD_BUCKET_NAME`` or when ``STORAGE_BACKEND=gcs`` leaves
-    ``PRIVATE_STORAGE_BUCKET`` unset without ``ALLOW_INSECURE_GCS_SINGLE_BUCKET=true``.
+    matches ``UPLOAD_BUCKET_NAME``.
     """
     upload_bucket = upload_bucket_name()
     configured = configured_private_bucket()
@@ -132,22 +132,18 @@ def resolve_private_bucket(*, log_deprecation: bool = True) -> str:
         return default_bucket
 
     if backend == "gcs":
-        if not _allow_insecure_gcs_single_bucket():
-            raise PrivateStorageConfigurationError(
-                "PRIVATE_STORAGE_BUCKET is required when STORAGE_BACKEND=gcs. "
-                "GCS cannot deny allUsers by prefix on a public upload bucket; "
-                "provision a private bucket with uniform bucket-level access and "
-                "public access prevention, or set ALLOW_INSECURE_GCS_SINGLE_BUCKET=true "
-                "only as a temporary break-glass override."
-            )
         if log_deprecation and "gcs_insecure_single_bucket" not in _logged_warnings:
             _logged_warnings.add("gcs_insecure_single_bucket")
             logger.error(
                 "private_storage_insecure_gcs_single_bucket",
                 bucket=upload_bucket,
+                accepted_by_operator=_allow_insecure_gcs_single_bucket(),
                 detail=(
-                    "ALLOW_INSECURE_GCS_SINGLE_BUCKET=true is active; private objects "
-                    "are sharing the GCS upload bucket. Configure PRIVATE_STORAGE_BUCKET."
+                    "PRIVATE_STORAGE_BUCKET is unset; private objects are sharing the "
+                    "GCS upload bucket. GCS cannot deny allUsers by prefix on a public "
+                    "bucket: provision a private bucket with uniform bucket-level "
+                    "access and public access prevention, and set "
+                    "PRIVATE_STORAGE_BUCKET."
                 ),
             )
         return upload_bucket
@@ -433,9 +429,9 @@ def presign_private_object(
 def check_private_storage_on_startup() -> None:
     """Validate private-storage config and ensure bundled private bucket on startup.
 
-    Enforces fail-closed GCS configuration when ``PRIVATE_STORAGE_BUCKET`` is
-    unset, emits the deprecation error once on external S3/MinIO when unset,
-    and ensures the bundled MinIO private bucket exists with no anonymous access.
+    Refuses a ``PRIVATE_STORAGE_BUCKET`` equal to ``UPLOAD_BUCKET_NAME``, emits
+    the error log once on external GCS/S3/MinIO when it is unset, and ensures
+    the bundled MinIO private bucket exists with no anonymous access.
     """
     bucket = resolve_private_bucket(log_deprecation=True)
     if storage_client.STORAGE_BUNDLED and storage_client.STORAGE_BACKEND == "minio":

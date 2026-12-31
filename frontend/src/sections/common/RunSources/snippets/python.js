@@ -1091,7 +1091,8 @@ export function traceUploadScript({ entry, ids }) {
   L.push("                project_name=PROJECT_NAME,");
   L.push("                project_version_name=RUN_LABEL,");
   L.push("                verbose=False,");
-  if (isOtelPreview(entry))
+  // agent.py of a harness records its steps with the global tracer.
+  if (isOtelPreview(entry) || ids?.globalTracer)
     L.push("                set_global_tracer_provider=True,");
   L.push("            )");
   L.push("        finally:");

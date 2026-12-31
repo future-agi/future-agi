@@ -18,13 +18,13 @@
 # Dockerfile.base, published as futureagi/code-executor-base by
 # .github/workflows/base-image-publish.yml.
 #
-# v1.1.4 refreshes the Debian Bookworm Python 3.11 base and OS security updates
-# on top of the multi-stage base with sandbox libs pinned to futureagi/uv.lock.
+# v1.1.5 adds the packages of the app image that code evals commonly import
+# (jsonschema, PyYAML, pydantic, lxml, openai, ...; requirements.sandbox.txt).
 # It must be published before a release builds this file; pin it by digest once it is:
-#   CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.4@sha256:<index digest>
+#   CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.5@sha256:<index digest>
 # To build without publishing, build the base locally under that tag first:
-#   docker build -f Dockerfile.base -t futureagi/code-executor-base:v1.1.4 .
-ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.4
+#   docker build -f Dockerfile.base -t futureagi/code-executor-base:v1.1.5 .
+ARG CODE_EXECUTOR_BASE=futureagi/code-executor-base:v1.1.5
 FROM ${CODE_EXECUTOR_BASE} AS init-build
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \

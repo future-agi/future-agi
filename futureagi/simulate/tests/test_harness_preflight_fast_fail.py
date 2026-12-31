@@ -239,6 +239,49 @@ def test_unverifiable_hard_env_key_emits_warn_instead_of_dropping(
     assert full_readiness["source_inspection"].python_extras == ("maps",)
 
 
+@pytest.mark.parametrize(
+    "files",
+    [
+        {
+            "requirements.txt": "openai\n",
+            "main.py": 'import os\nKEY = os.environ["TAVILY_API_KEY"]\n',
+        },
+        {
+            "package.json": '{"name": "agent", "scripts": {"start": "node index.js"}}',
+            "index.js": "const key = process.env.TAVILY_API_KEY;\n",
+        },
+    ],
+    ids=["python", "javascript"],
+)
+def test_a_service_key_only_the_code_reads_never_fails_a_version_check(
+    user, workspace, monkeypatch, files
+):
+    monkeypatch.setattr(
+        "simulate.services.harness_credential_probes.probe_all", lambda _v: []
+    )
+    with patch(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        return_value=(_tarball(files), "c" * 40),
+    ):
+        checks, readiness, _probe, source_error, _analysis = run_preflight_checks(
+            user.organization,
+            {
+                "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+                "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+            },
+            workspace_id=workspace.id,
+            block_missing_credentials=True,
+        )
+
+    by_id = {check["id"]: check for check in checks}
+    assert source_error is None
+    assert readiness["missing"] == []
+    assert readiness["unverifiable"] == ["TAVILY_API_KEY"]
+    assert by_id["credentials_present"]["status"] == "passed"
+    assert by_id["credentials_unverifiable"]["status"] == "warn"
+    assert not any(c["status"] in ("failed", "block") for c in checks)
+
+
 def test_start_scan_blocks_warm_outside_scope_repo_before_launching_sandbox(
     user, workspace, settings
 ):

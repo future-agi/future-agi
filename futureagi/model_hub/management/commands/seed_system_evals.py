@@ -73,7 +73,11 @@ logger = structlog.get_logger(__name__)
 # 58: add seven pure-Python code-specialist CustomCodeEval templates (283-289).
 # 59: add four hybrid voice CustomCodeEval templates (253-256).
 # 60: add trace-backed tool_call_loop_repetition evaluator (220).
-SYSTEM_EVALS_VERSION = 60
+# 61: latency_check, fleiss_kappa and code_complexity score 0 again when the
+#     graded text cannot be parsed: an error stops an SDK batch and drops the
+#     row from an average. Only audio_signal_metrics still raises (its settings).
+#     tone matches v1.68.0 without choice_scores.
+SYSTEM_EVALS_VERSION = 61
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
 # stable 64-bit constant works; this one is arbitrary.
@@ -116,6 +120,9 @@ def seed_evals(dry_run=False, force=False, verbose=False):
 
     from model_hub.models.choices import OwnerChoices
     from model_hub.models.evals_metric import EvalTemplate
+    from tracer.services.eval_tasks.reconciler import (
+        carry_revisions_over_template_refresh,
+    )
 
     with transaction.atomic():
         # Serialise concurrent seeders. pg_advisory_xact_lock releases at
@@ -223,7 +230,10 @@ def seed_evals(dry_run=False, force=False, verbose=False):
                 "allow_copy",
                 "updated_at",
             ]
-            system_templates.bulk_update(to_update, update_fields)
+            # An upgrade is not a user edit: continuous eval tasks keep their
+            # results instead of re-running, and re-billing, their history.
+            with carry_revisions_over_template_refresh([t.pk for t in to_update]):
+                system_templates.bulk_update(to_update, update_fields)
 
         # Update version cache
         try:

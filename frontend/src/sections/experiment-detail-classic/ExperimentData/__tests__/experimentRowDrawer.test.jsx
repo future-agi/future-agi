@@ -155,7 +155,7 @@ describe("buildExperimentRow", () => {
     expect(evalColumnFor(cols, setups[0].col, "is_concise").id).toBe("v4");
   });
 
-  it("restarts the letters in each experiment group, like the grid", () => {
+  it("continues the letters across experiment groups, like the grid", () => {
     const g2 = { id: "g2", origin: "Experiment", name: "p2" };
     const cols = [
       ...columnConfig,
@@ -167,8 +167,8 @@ describe("buildExperimentRow", () => {
       ["p1", "A", "claude"],
       ["p1", "B", "gpt-4o"],
       ["p1", "C", "sonic-3"],
-      ["p2", "A", "llama"],
-      ["p2", "B", "mistral"],
+      ["p2", "D", "llama"],
+      ["p2", "E", "mistral"],
     ]);
   });
 

@@ -4,16 +4,19 @@ const ROLE_LABELS = {
   Owner: "Owner",
   Admin: "Admin",
   Member: "Member",
+  Operator: "Operator",
   Viewer: "Viewer",
   workspace_admin: "Admin",
   workspace_member: "Member",
+  workspace_operator: "Operator",
   workspace_viewer: "Viewer",
 };
 
-const ORG_ROLES = ["Owner", "Admin", "Member", "Viewer"];
+const ORG_ROLES = ["Owner", "Admin", "Member", "Operator", "Viewer"];
 const WORKSPACE_ROLES = [
   "workspace_admin",
   "workspace_member",
+  "workspace_operator",
   "workspace_viewer",
 ];
 

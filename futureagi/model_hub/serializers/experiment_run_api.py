@@ -9,6 +9,7 @@ from model_hub.services.run_metadata_public import (
     public_run_metadata,
     reject_reserved_metadata_keys,
 )
+from model_hub.utils.remote_address import config_for_reader
 from tfc.utils.api_serializers import StrictInputSerializer
 from tfc.utils.serializer_fields import JsonValueField
 
@@ -158,7 +159,10 @@ class ExternalRunBindingSerializer(serializers.Serializer):
     metric_id = serializers.UUIDField()
     evaluator_version_id = serializers.UUIDField()
     template_id = serializers.UUIDField()
-    version_number = serializers.IntegerField()
+    version_number = serializers.IntegerField(
+        allow_null=True,
+        help_text="Null for a built-in evaluator, which has no saved version.",
+    )
     binding_config = JsonValueField(allow_null=True)
     binding_model = serializers.CharField(allow_null=True, allow_blank=True)
     prompt_messages = JsonValueField(allow_null=True)
@@ -174,6 +178,10 @@ class ExternalRunBindingSerializer(serializers.Serializer):
         # A binding's settings are returned as its run settings.
         if "binding_config" in data:
             data["binding_config"] = run_settings(data["binding_config"])
+        if "config_snapshot" in data:
+            data["config_snapshot"] = config_for_reader(
+                data["config_snapshot"], self.context.get("request")
+            )
         return data
 
 

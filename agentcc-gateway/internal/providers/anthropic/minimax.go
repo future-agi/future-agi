@@ -57,26 +57,20 @@ func (p *Provider) translateRequest(req *models.ChatCompletionRequest) (*anthrop
 			}
 		}
 	}
-	index := 0
-	for _, msg := range req.Messages {
-		if msg.Role == "system" {
-			continue
-		}
-		if index >= len(ar.Messages) {
-			break
-		}
-		if msg.Role == "assistant" {
+	for i := range ar.Messages {
+		if msg := ar.Messages[i].from; msg.Role == "assistant" {
 			var thinking []json.RawMessage
 			if len(msg.ThinkingBlocks) > 0 {
 				if err := json.Unmarshal(msg.ThinkingBlocks, &thinking); err != nil {
 					return nil, fmt.Errorf("invalid thinking_blocks: %w", err)
 				}
-			} else if msg.ReasoningContent != "" {
+			}
+			if len(thinking) == 0 && msg.ReasoningContent != "" {
 				block, _ := json.Marshal(anthropicContentBlock{Type: "thinking", Thinking: msg.ReasoningContent})
 				thinking = append(thinking, block)
 			}
 			if len(thinking) > 0 {
-				rawContent := bytes.TrimSpace(ar.Messages[index].Content)
+				rawContent := bytes.TrimSpace(ar.Messages[i].Content)
 				var content []json.RawMessage
 				switch {
 				case len(rawContent) == 0 || bytes.Equal(rawContent, []byte("null")):
@@ -100,13 +94,12 @@ func (p *Provider) translateRequest(req *models.ChatCompletionRequest) (*anthrop
 				default:
 					return nil, fmt.Errorf("invalid assistant content: unexpected JSON token")
 				}
-				ar.Messages[index].Content, err = json.Marshal(append(thinking, content...))
+				ar.Messages[i].Content, err = json.Marshal(append(thinking, content...))
 				if err != nil {
 					return nil, err
 				}
 			}
 		}
-		index++
 	}
 	return ar, nil
 }

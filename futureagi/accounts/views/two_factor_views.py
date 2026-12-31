@@ -659,6 +659,16 @@ class RecoveryCodesRegenerateView(APIView):
                 )
             if not (verify_totp_code(user, code) or verify_recovery_code(user, code)):
                 return self._gm.bad_request("Invalid code.")
+        elif has_passkey and not user.has_usable_password():
+            # Signed up through a provider, so there is no password to ask
+            # for: one of the remaining recovery codes proves the same.
+            if not code:
+                return self._gm.bad_request(
+                    "This account has no password. Enter one of your remaining "
+                    "recovery codes, or set a password with Reset Password first."
+                )
+            if not verify_recovery_code(user, code):
+                return self._gm.bad_request("Invalid code.")
         elif has_passkey:
             # Passkey-only user — require password verification
             if not password:
@@ -893,7 +903,11 @@ class OrgTwoFactorAffectedKeysView(APIView):
             if user is None:
                 continue
             workspace = key.workspace
-            workspace_name = workspace.name if workspace is not None else None
+            workspace_name = (
+                (workspace.display_name or workspace.name)
+                if workspace is not None
+                else None
+            )
             rows.append(
                 {
                     "id": key.id,
@@ -1056,7 +1070,11 @@ class OrgTwoFactorAffectedKeysView(APIView):
                     "type": key.type,
                     "api_key": mask_key(key.api_key),
                     "workspace_id": key.workspace_id,
-                    "workspace_name": workspace.name if workspace is not None else None,
+                    "workspace_name": (
+                        (workspace.display_name or workspace.name)
+                        if workspace is not None
+                        else None
+                    ),
                     "created_at": key.created_at,
                     "expires_at": key.expires_at,
                     "minted_by_id": minter.id if minter is not None else None,

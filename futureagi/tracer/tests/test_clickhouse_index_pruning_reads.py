@@ -14,6 +14,7 @@ Under ClickHouse 25.3's analyzer:
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 from unittest.mock import patch
 
 from tracer.services.clickhouse import (
@@ -21,12 +22,8 @@ from tracer.services.clickhouse import (
     cluster_rca_spans,
     span_attribute_lookups,
 )
-from tracer.services.clickhouse.v2 import trajectory_sql
 from tracer.services.clickhouse.v2.span_reader import CHSpanReader
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
+from tracer.views import observe_comment
 
 
 class _CapturingSpanReaderClient:
@@ -89,6 +86,25 @@ def test_trace_session_ids_by_trace_ids_does_not_shadow_trace_id():
     assert "trace_id IN %(trace_ids)s" in sql
 
 
+def test_comment_trace_check_uses_the_trace_id_index_under_final(monkeypatch):
+    project_id = "11111111-1111-4111-8111-111111111111"
+    client = _CapturingSpanReaderClient(rows=[(1,)])
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader",
+        lambda: nullcontext(_reader_with(client)),
+    )
+
+    assert observe_comment._trace_exists(project_id, "trace-1") is True
+
+    assert len(client.calls) == 1
+    sql, params, settings = client.calls[0]
+    assert settings.get("use_skip_indexes_if_final") == 1
+    assert "is_deleted" not in sql
+    assert "FROM spans FINAL" in sql
+    assert "project_id = %(pid)s AND trace_id = %(tid)s" in sql
+    assert params == {"pid": project_id, "tid": "trace-1"}
+
+
 def test_attribute_reads_candidate_templates_qualify_prewhere_project_id():
     templates = (
         attribute_reads._CANDIDATE_SQL,
@@ -123,10 +139,7 @@ def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
 
     pid = "11111111-1111-4111-8111-111111111111"
     tids = ["trace-1", "trace-2"]
-    with (
-        patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec),
-        pinned_read_state(TrajectoryReadState.NOT_READY),
-    ):
+    with patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec):
         cluster_rca_spans.list_spans_in_traces(pid, tids)
         cluster_rca_spans.search_spans_in_traces(pid, tids, "timeout")
         cluster_rca_spans.aggregate_span_field(pid, tids, "span_status")
@@ -137,88 +150,16 @@ def test_cluster_rca_spans_queries_preserve_trace_id_bloom_index():
         cluster_rca_spans.distinct_sessions(pid, tids)
         cluster_rca_spans.error_messages_in_traces(pid, tids)
 
-    with (
-        patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec),
-        pinned_read_state(TrajectoryReadState.READY),
-    ):
-        cluster_rca_spans.trace_roots(pid, tids)
-
-    assert len(captured) == 11
+    assert len(captured) == 10
     for sql in captured:
         assert "toString(trace_id) IN" not in sql
         assert not re.search(r"toString\(\s*trace_id\s*\)\s+AS\s+trace_id\b", sql)
         assert "trace_id IN %(tids)s" in sql
     # Ensure ORDER BY on _SPAN_COLS queries resolves the real DateTime64 column,
     # not the toString() alias: the list page's from the newest-version derived
-    # table, the search page's (the dev scan) from spans.
+    # table, the search page's from spans.
     assert "ORDER BY trace_id, latest_spans.start_time" in captured[0]
     assert "ORDER BY trace_id, spans.start_time" in captured[2]
-
-
-def test_cluster_rca_logical_reads_preserve_trace_id_bloom_index():
-    """Store on, in a scope with items: both searches take the logical path.
-    The outer rows, the row scope in the failure markers and the rebuild's
-    span reads all filter the bare ``trace_id`` against the trace-set CTE,
-    never ``toString(trace_id)``. The span list and the roots read have no
-    logical form and keep ``trace_id IN %(tids)s``."""
-    captured: list[str] = []
-
-    def _fake_exec(sql: str, _params: dict, **_kwargs):
-        captured.append(sql)
-        return []
-
-    pid = "11111111-1111-4111-8111-111111111111"
-    tids = ["trace-1", "trace-2"]
-    with (
-        patch.object(cluster_rca_spans, "_execute_read", side_effect=_fake_exec),
-        patch.object(
-            cluster_rca_spans, "_execute_read_raising", side_effect=_fake_exec
-        ),
-        pinned_read_state(TrajectoryReadState.READY),
-        trajectory_sql.pinned_compacted_scope(True),
-    ):
-        cluster_rca_spans.list_spans_in_traces(pid, tids)
-        cluster_rca_spans.search_spans_in_traces(pid, tids, "timeout")
-        cluster_rca_spans.search_trace_ids(pid, tids, "timeout")
-        cluster_rca_spans.trace_roots(pid, tids)
-
-    # Page and total, logical span search, logical trace-id search, roots;
-    # no row comes back, so no count and no items fetch.
-    assert len(captured) == 5
-    list_page, list_total, span_search, trace_search, roots = captured
-
-    scope = "trace_id IN (SELECT rca_trace_id FROM rca_traces)"
-    assert cluster_rca_spans._RCA_TRACE_SCOPE == scope
-    for sql in captured:
-        assert not re.search(r"toString\(\s*trace_id\s*\)\s*(=|IN\b)", sql)
-        assert not re.search(r"toString\(\s*trace_id\s*\)\s+AS\s+trace_id\b", sql)
-    # The trace-id search returns the id as text in its projection (no
-    # alias, so nothing is shadowed); no predicate wraps the column.
-    projection = "SELECT DISTINCT toString(trace_id)"
-    assert projection in trace_search
-    assert "toString(trace_id)" not in span_search
-    # The span page orders by the start_time column, not the toString() alias.
-    assert "ORDER BY trace_id, rca_rows.start_time" in span_search
-    assert "toString(trace_id)" not in trace_search.replace(projection, "", 1)
-    for sql in (span_search, trace_search):
-        assert sql.startswith(cluster_rca_spans._RCA_TRACE_SCOPE_CTE)
-        assert "trajectory_items" in sql
-        assert "trace_id IN %(tids)s" not in sql
-        # Outer rows filter on the trace scope in PREWHERE.
-        assert f"PREWHERE project_id = %(pid)s AND {scope}" in sql
-        # Row scope ANDed into the failure markers.
-        assert f"AND ({cluster_rca_spans._RCA_ROW_SCOPE})" in sql
-        # The rebuild's span reads.
-        assert f"AND ({scope})" in sql
-        # Every use of the trace set is the bare form.
-        uses = sql.count("(SELECT rca_trace_id FROM rca_traces)")
-        assert uses > 1
-        assert sql.count(scope) == uses
-    for sql in (list_page, list_total, roots):
-        assert "trace_id IN %(tids)s" in sql
-        assert "rca_traces" not in sql
-    assert "payload_envelope" in list_page
-    assert "ORDER BY trace_id, latest_spans.start_time" in list_page
 
 
 def test_span_attribute_lookups_preserve_trace_id_bloom_index():

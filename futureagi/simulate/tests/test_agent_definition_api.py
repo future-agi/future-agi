@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 import requests
 from django.db import DatabaseError, connection
+from django.test import override_settings
 from jsonschema import Draft7Validator
 from rest_framework import status
 
@@ -37,6 +38,9 @@ from simulate.services.provider_profile import (
 from simulate.tests.test_harness_agent_versions import _preflight
 from simulate.tests.test_provider_sync import GET, VAPI, provider_answer
 from simulate.views import agent_definition as agent_definition_views
+from tfc.capabilities import service as capabilities_service
+from tfc.capabilities import testing as capability_testing
+from tfc.licensing.types import DeploymentFlavor, DeploymentLocation
 from tracer.services import observability_switch
 from tracer.tests.test_observability_switch import (
     _agent,
@@ -48,6 +52,8 @@ from tracer.tests.test_observability_switch import (
     make_summary,
     seams,
 )
+
+preserve_capability_service = capability_testing.preserve_capability_service
 
 # ============================================================================
 # Fixtures
@@ -92,6 +98,18 @@ def agent_version(db, agent_definition):
         commit_message="First version",
         status=AgentVersion.StatusChoices.ACTIVE,
     )
+
+
+@pytest.fixture
+def self_hosted_default(preserve_capability_service, monkeypatch):
+    """A self-hosted install that leaves COLLECTOR_SERVICE_GRANTS_ENABLED unset."""
+    monkeypatch.delenv("COLLECTOR_SERVICE_GRANTS_ENABLED", raising=False)
+    capabilities_service.configure(
+        flavor=DeploymentFlavor.OSS,
+        location=DeploymentLocation.SELF_HOSTED,
+    )
+    with override_settings(COLLECTOR_SERVICE_GRANTS_ENABLED=None):
+        yield
 
 
 # ============================================================================
@@ -2970,6 +2988,31 @@ class TestCreateAgentDefinitionObservability:
         agent = AgentDefinition.no_workspace_objects.get(agent_name=name)
         assert agent.observability_provider_id is None
         assert _created() == created
+
+    def test_self_hosted_default_creates_the_agent_with_call_import_on(
+        self, auth_client, self_hosted_default
+    ):
+        name = f"SelfHosted {uuid.uuid4().hex[:8]}"
+        response = auth_client.post(self.URL, _observed_payload(name), format="json")
+
+        assert response.status_code == status.HTTP_201_CREATED, response.content
+        row = AgentDefinition.no_workspace_objects.get(
+            agent_name=name
+        ).observability_provider
+        assert (row.enabled, row.provider, row.project.name) == (True, "vapi", name)
+
+    def test_self_hosted_default_turns_a_paused_import_back_on(
+        self, auth_client, organization, workspace, self_hosted_default
+    ):
+        agent = _agent_with_row(organization, workspace, enabled=False)
+        response = auth_client.put(
+            f"/simulate/agent-definitions/{agent.id}/edit/",
+            {"observability_enabled": True},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert _stored_agent(agent).observability_provider.enabled is True
 
 
 # ============================================================================

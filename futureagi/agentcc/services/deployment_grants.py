@@ -69,19 +69,20 @@ import re
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 import httpx
 import structlog
 from django.db import router, transaction
-from django.db.models import Count, Exists, OuterRef, Q, Sum
+from django.db.models import BigIntegerField, Count, Exists, OuterRef, Q, Sum
+from django.db.models.functions import Cast, TruncDate
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditScope
 from accounts.models.workspace import Workspace
-from agentcc.models import AgentccAPIKey, AgentccRequestLog
+from agentcc.models import AgentccAPIKey, AgentccSpendLedger
 from agentcc.models.deployment_grant import (
     DEPLOYMENT_ID_PATTERN,
     GRANT_SCOPES,
@@ -96,6 +97,7 @@ from agentcc.services.gateway_client import GatewayClientError, get_gateway_clie
 from agentcc.services.gateway_membership import live_gateway_memberships
 from agentcc.services.key_notices import GATEWAY_KEY_NOTICE_TIMEOUT
 from agentcc.services.org_config_writer import lock_org
+from agentcc.services.retention import spend_request_logs
 from tfc.utils.audit import log_audit
 
 logger = structlog.get_logger(__name__)
@@ -656,40 +658,74 @@ def answer(grant: AgentccDeploymentGrant) -> dict:
 
 def spend_of(grants) -> dict:
     """``{grant id: (spent_micros, calls)}`` for ``grants``, from one aggregate
-    query that joins the request log with the grants: a workspace has one for
-    each start of its apps, and a condition for each of them made the query
-    slower with every start. A grant counts only the requests of its own
-    gateway key (in its organization) made since the grant was; the parent's and
-    other grants' requests never reach it, and revoking changes nothing. The
-    cost is summed as ``ee_agent_key_policy.workspace_agent_keys`` sums it (a
-    6-decimal ``Decimal``) and converted to whole micro-dollars exactly, half
-    up. A grant with no requests is ``(0, 0)``."""
+    query that combines live request logs and rolled-up ``AgentccSpendLedger``
+    rows for the grants: a workspace has one for each start of its apps, and a
+    condition for each of them made the query slower with every start. A grant
+    counts only the requests of its own gateway key (in its organization) made
+    since the grant was (and durable ledger rows on or after the grant's UTC
+    creation date); the parent's and other grants' requests never reach it, and
+    revoking changes nothing. The cost is summed as
+    ``ee_agent_key_policy.workspace_agent_keys`` sums it (a 6-decimal
+    ``Decimal``) and converted to whole micro-dollars exactly, half up. A grant
+    with no requests is ``(0, 0)``."""
     grants = list(grants)
     out = {grant.pk: (0, 0) for grant in grants}
     if not grants:
         return out
-    own = AgentccDeploymentGrant.objects.filter(
-        pk__in=[grant.pk for grant in grants],
+    grant_pks = [grant.pk for grant in grants]
+    key_ids = {grant.api_key.gateway_key_id for grant in grants}
+    own_logs = AgentccDeploymentGrant.objects.filter(
+        pk__in=grant_pks,
         organization_id=OuterRef("organization_id"),
         api_key__gateway_key_id=OuterRef("api_key_id"),
         created_at__lte=OuterRef("created_at"),
     )
-    rows = {
-        (row["organization_id"], row["api_key_id"]): row
-        for row in AgentccRequestLog.no_workspace_objects.filter(
-            Exists(own),
-            api_key_id__in={grant.api_key.gateway_key_id for grant in grants},
+    own_ledger = AgentccDeploymentGrant.objects.alias(
+        start_day=TruncDate("created_at", tzinfo=UTC)
+    ).filter(
+        pk__in=grant_pks,
+        organization_id=OuterRef("organization_id"),
+        api_key__gateway_key_id=OuterRef("api_key_id"),
+        start_day__lte=OuterRef("spend_date"),
+    )
+    live_qs = (
+        spend_request_logs()
+        .filter(
+            Exists(own_logs),
+            api_key_id__in=key_ids,
         )
         .values("organization_id", "api_key_id")
         .annotate(total=Sum("cost"), calls=Count("id"))
-    }
+        .order_by()
+        .values_list("organization_id", "api_key_id", "total", "calls")
+    )
+    ledger_qs = (
+        AgentccSpendLedger.no_workspace_objects.filter(
+            Exists(own_ledger),
+            api_key_id__in=key_ids,
+            deleted=False,
+        )
+        .values("organization_id", "api_key_id")
+        .annotate(
+            total=Sum("cost"),
+            calls=Cast(Sum("request_count"), output_field=BigIntegerField()),
+        )
+        .order_by()
+        .values_list("organization_id", "api_key_id", "total", "calls")
+    )
+    totals: dict[tuple[Any, str], Decimal] = {}
+    calls_by_key: dict[tuple[Any, str], int] = {}
+    for org_id, api_key_id, total, calls in live_qs.union(ledger_qs, all=True):
+        key = (org_id, api_key_id)
+        totals[key] = totals.get(key, Decimal(0)) + Decimal(total or 0)
+        calls_by_key[key] = calls_by_key.get(key, 0) + int(calls or 0)
     for grant in grants:
-        row = rows.get((grant.organization_id, grant.api_key.gateway_key_id))
-        if row:
-            micros = (Decimal(row["total"] or 0) * 1_000_000).quantize(
+        key = (grant.organization_id, grant.api_key.gateway_key_id)
+        if key in totals:
+            micros = (totals[key] * 1_000_000).quantize(
                 Decimal(1), rounding=ROUND_HALF_UP
             )
-            out[grant.pk] = (int(micros), int(row["calls"]))
+            out[grant.pk] = (int(micros), calls_by_key[key])
     return out
 
 

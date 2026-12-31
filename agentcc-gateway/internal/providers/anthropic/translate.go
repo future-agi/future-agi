@@ -46,6 +46,8 @@ type anthropicOutputFormat struct {
 type anthropicMessage struct {
 	Role    string          `json:"role"`
 	Content json.RawMessage `json:"content"`
+
+	from *models.Message // the message of the request, the first one when several were joined
 }
 
 type anthropicContentBlock struct {
@@ -203,7 +205,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 	hasSystemCacheControl := false
 	var turn *userTurn // the last message as read for joining, nil until that is needed
 	messages := models.MessagesFor(models.RouteMessages, req)
-	for _, msg := range messages {
+	for i, msg := range messages {
 		if msg.Role == "system" || msg.Role == "developer" {
 			parts := extractTextParts(msg.Content)
 			if len(parts) > 0 {
@@ -229,6 +231,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*anthropicRequest, err
 		if err != nil {
 			return nil, fmt.Errorf("translating message: %w", err)
 		}
+		am.from = &messages[i]
 		// Anthropic represents OpenAI tool turns as user messages. Consecutive
 		// tool results must be one user turn, and a tool result immediately
 		// following a user turn belongs in that same turn. Keeping all blocks

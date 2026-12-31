@@ -33,15 +33,22 @@ const (
 	// orgPolicyOtherProviderKey is a key of the org that may use no provider
 	// the org has.
 	orgPolicyOtherProviderKey = "fixture-policy-other-provider-key"
+	// orgPolicyApplicationKey is a key the org created for its application.
+	orgPolicyApplicationKey = "fixture-policy-application-key"
 )
 
+// onAllEndpoints is routing.provider_rules_all_endpoints of an org whose
+// provider rules hold on every call that reaches a provider.
+var onAllEndpoints = true
+
 // orgPolicyKeys are platform keys of the org, so each of them may bring a
-// provider key in the header.
+// provider key in the header, and one key of its application.
 func orgPolicyKeys() []config.AuthKeyConfig {
 	org := map[string]string{"org_id": orgPolicyOrg, "auth_platform_byok": "true"}
 	return []config.AuthKeyConfig{
 		{Name: "policy", Key: orgPolicyKey, Owner: "fixture", KeyType: "byok", Metadata: org},
 		{Name: "other-provider", Key: orgPolicyOtherProviderKey, Owner: "fixture", KeyType: "byok", Providers: []string{"another"}, Metadata: org},
+		{Name: "application", Key: orgPolicyApplicationKey, Owner: "fixture", KeyType: "byok", Metadata: map[string]string{"org_id": orgPolicyOrg}},
 	}
 }
 
@@ -55,6 +62,7 @@ type orgPolicyRule struct {
 func orgPolicyRules() []orgPolicyRule { return orgPolicyRulesFor(orgPolicyProvider) }
 
 // orgPolicyRulesFor is orgPolicyRules for an org whose provider is providerID.
+// Each rule holds on every endpoint.
 func orgPolicyRulesFor(providerID string) []orgPolicyRule {
 	type (
 		routing  = tenant.RoutingConfig
@@ -63,11 +71,12 @@ func orgPolicyRulesFor(providerID string) []orgPolicyRule {
 	lock := func(allowed, denied []string) func(*routing, *provider) {
 		return func(r *routing, _ *provider) {
 			r.ProviderLock = &tenant.ProviderLockConfig{Enabled: true, AllowedProviders: allowed, DenyProviders: denied}
+			r.ProviderRulesAllEndpoints = &onAllEndpoints
 		}
 	}
 	data := func(policy tenant.DataPolicyConfig, attested bool) func(*routing, *provider) {
 		return func(r *routing, p *provider) {
-			r.DataPolicy = &policy
+			r.DataPolicy, r.ProviderRulesAllEndpoints = &policy, &onAllEndpoints
 			p.ZDRAttested, p.DataRegion = attested, "us"
 		}
 	}
@@ -448,9 +457,9 @@ func (e orgPolicyEndpoint) expectServed(t *testing.T, w *httptest.ResponseRecord
 	}
 }
 
-// The organization's provider lock and data policy hold on every endpoint
-// that calls a provider: a provider they refuse is never called, and the
-// caller gets chat's refusal. A provider the same rule allows serves the call.
+// The provider lock and data policy of an organization that extends them hold
+// on every endpoint that calls a provider: a provider they refuse is never
+// called, and the caller gets chat's refusal. A provider the same rule allows serves the call.
 // A call that only removes an object or stops a run is served in both cases.
 func TestOrgRulesHoldOnEveryEndpoint(t *testing.T) {
 	for _, e := range orgPolicyEndpoints() {
@@ -478,6 +487,73 @@ func TestOrgRulesHoldOnEveryEndpoint(t *testing.T) {
 					w := e.call(srv)
 					e.expectServed(t, w, calls.Load())
 				})
+			}
+		})
+	}
+}
+
+// onChatOnly sets up an org as setUp does, with rules that the org has not
+// extended to every endpoint.
+func onChatOnly(setUp func(*tenant.RoutingConfig, *tenant.ProviderConfig)) func(*tenant.RoutingConfig, *tenant.ProviderConfig) {
+	return func(r *tenant.RoutingConfig, p *tenant.ProviderConfig) {
+		setUp(r, p)
+		r.ProviderRulesAllEndpoints = nil
+	}
+}
+
+// Rules that an organization has not extended to every endpoint hold on chat
+// completions and Messages. Every other call is served by the provider they
+// refuse, and so is a run of the platform for the organization, which is a chat
+// call with the platform's key, with a provider key in the header or without.
+func TestOrgRulesHoldOnChatAndMessagesUnlessExtended(t *testing.T) {
+	for _, e := range orgPolicyEndpoints() {
+		for _, rule := range orgPolicyRulesFor(e.providerID()) {
+			t.Run(e.name+"/"+rule.name, func(t *testing.T) {
+				srv, calls := e.gateway(t, onChatOnly(rule.refuse))
+				key := orgPolicyApplicationKey
+				if e.headerKey {
+					key = orgPolicyKey
+				}
+				w := e.callWith(srv, key)
+				switch e.name {
+				case "chat", "messages", "messages_count_tokens":
+					if n := calls.Load(); n != 0 {
+						t.Errorf("the refused provider got %d calls", n)
+					}
+					e.expectRefusal(t, w, rule)
+				default:
+					e.expectServed(t, w, calls.Load())
+				}
+				if e.name == "chat" {
+					e.expectServed(t, e.callWith(srv, orgPolicyKey), calls.Load())
+				}
+			})
+		}
+	}
+}
+
+// A model that no provider serves falls back only to a provider that the
+// organization's rules allow. A run of the platform whose fallback they refuse
+// is told that its model is not served, and the platform then sends the run to
+// its own provider; an organization that extends the rules gets their refusal.
+func TestAPlatformRunFallsBackToAProviderTheOrgRulesAllow(t *testing.T) {
+	const body = `{"model":"unlisted-model","models":["` + orgPolicyModel + `"],"messages":[{"role":"user","content":"hi"}]}`
+	rule := orgPolicyRules()[0]
+	for _, tc := range []struct {
+		name, key string
+		setUp     func(*tenant.RoutingConfig, *tenant.ProviderConfig)
+		status    int
+	}{
+		{"run_allowed", orgPolicyKey, onChatOnly(rule.allow), http.StatusOK},
+		{"run_refused", orgPolicyKey, onChatOnly(rule.refuse), http.StatusNotFound},
+		{"run_refused_extended", orgPolicyKey, rule.refuse, http.StatusForbidden},
+		{"application_refused", orgPolicyApplicationKey, onChatOnly(rule.refuse), http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, calls := orgPolicyGateway(t, "", tc.setUp)
+			w := orgPolicyPost(srv, tc.key, "/v1/chat/completions", body)
+			if served := calls.Load() == 1; w.Code != tc.status || served != (tc.status == http.StatusOK) {
+				t.Errorf("status %d after %d calls, want %d: %s", w.Code, calls.Load(), tc.status, w.Body)
 			}
 		})
 	}
@@ -537,20 +613,25 @@ func TestKeyRefusalComesBeforeTheOrgRules(t *testing.T) {
 	}
 }
 
-// MCP tool search embeds its query through the embeddings endpoint, so the
-// org's rules hold there too: a refused provider gets no call.
+// MCP tool search embeds its query through the embeddings endpoint, so rules
+// that the org extends hold there too: a refused provider gets no call.
 func TestOrgRulesHoldOnToolSearchEmbeddings(t *testing.T) {
 	for _, rule := range orgPolicyRules() {
-		for _, refused := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/refused=%t", rule.name, refused), func(t *testing.T) {
-				setUp := rule.allow
-				if refused {
-					setUp = rule.refuse
-				}
-				srv, calls := orgPolicyGateway(t, "", setUp)
-				key := srv.keyStore.Lookup(orgPolicyKey)
+		for _, tc := range []struct {
+			name    string
+			setUp   func(*tenant.RoutingConfig, *tenant.ProviderConfig)
+			refused bool
+		}{
+			{"allowed", rule.allow, false},
+			{"refused", rule.refuse, true},
+			{"rule_on_chat", onChatOnly(rule.refuse), false},
+		} {
+			t.Run(rule.name+"/"+tc.name, func(t *testing.T) {
+				refused := tc.refused
+				srv, calls := orgPolicyGateway(t, "", tc.setUp)
+				key := srv.keyStore.Lookup(orgPolicyApplicationKey)
 				parent := httptest.NewRequest(http.MethodPost, "/mcp", nil)
-				parent.Header.Set("Authorization", "Bearer "+orgPolicyKey)
+				parent.Header.Set("Authorization", "Bearer "+orgPolicyApplicationKey)
 				route := &mcpSearchEmbeddingRoute{handlers: srv.handlers, admit: func(context.Context, string, int) bool { return true }}
 				_, _, err := route.embed(context.Background(), mcp.Principal{Kind: mcp.PrincipalKey, OrgID: orgPolicyOrg, KeyID: key.ID}, parent,
 					&models.EmbeddingRequest{Model: orgPolicyModel, Input: json.RawMessage(`"hello"`)})

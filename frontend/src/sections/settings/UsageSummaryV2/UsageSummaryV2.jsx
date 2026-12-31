@@ -315,6 +315,14 @@ export function foldSimulationDimensions(dimensions) {
     SIMULATION_DIMENSION_KEYS.has(d?.key),
   );
   if (simDims.length === 0) return dimensions;
+  // Older plans give Text and Voice Simulation separate free allowances; keep
+  // their own cards so those allowances and per-meter tiers stay visible. Only
+  // the new plans count model credits and simulate_text_tokens.
+  const hasLegacyAllowances =
+    !simDims.some((d) =>
+      ["rl_environment_model_usd", "simulate_text_tokens"].includes(d.key),
+    ) && simDims.some((d) => Number(d.free_allowance || 0) > 0);
+  if (hasLegacyAllowances) return dimensions;
 
   const primary =
     simDims.find((d) => d.key === "rl_environment_model_usd") ||
@@ -324,10 +332,12 @@ export function foldSimulationDimensions(dimensions) {
     ) ||
     simDims[0];
 
-  const totalCost = simDims.reduce(
-    (sum, d) => sum + Number(d.estimated_cost || 0),
-    0,
-  );
+  // Each cost comes in whole cents, but their float sum does not.
+  // 1.1 + 2.2 = 3.3000000000000003.
+  const totalCost =
+    Math.round(
+      simDims.reduce((sum, d) => sum + Number(d.estimated_cost || 0), 0) * 100,
+    ) / 100;
   const hasActivity = simDims.some(
     (d) =>
       Number(d.current_usage || 0) > 0 || Number(d.estimated_cost || 0) > 0,
@@ -369,7 +379,10 @@ export function foldSimulationDimensions(dimensions) {
       // Each kind is counted in its own unit.
       tier_breakdown: simDims.flatMap((d) =>
         (Array.isArray(d.tier_breakdown) ? d.tier_breakdown : []).map(
-          (tier) => ({ ...tier, unit: d.display_unit }),
+          (tier) => ({
+            ...tier,
+            display_unit: tier.display_unit || d.display_unit,
+          }),
         ),
       ),
       simulation_breakdown: subMetrics,
@@ -581,6 +594,15 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
 
   const usagePct = freeAllowance > 0 ? (currentUsage / freeAllowance) * 100 : 0;
   const isOverFree = usagePct > 100;
+  const tierUnits = Array.from(
+    new Set(
+      (dim.tier_breakdown || [])
+        .map((tier) => tier.display_unit || dim.display_unit)
+        .filter(Boolean),
+    ),
+  );
+  // Rows in several units name them one by one, so the header names none.
+  const tierHeaderUnit = tierUnits.length === 1 ? tierUnits[0] : null;
 
   // Only usage that never costs anything has no limit. Paid usage is held by the
   // spend cap or the credits left, also when it has no free part of its own.
@@ -808,7 +830,7 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                   }}
                 >
                   <Typography variant="overline" color="text.secondary">
-                    {`Range${dim.display_unit && !dim.simulation_breakdown ? ` (${formatUsageUnit(dim.display_unit)})` : ""}`}
+                    {`Range${tierHeaderUnit ? ` (${formatUsageUnit(tierHeaderUnit)})` : ""}`}
                   </Typography>
                   <Typography
                     variant="overline"
@@ -832,55 +854,54 @@ function DimensionCard({ dim, periodCaption, periodMonthCount, loading }) {
                     Cost
                   </Typography>
                 </Box>
-                {dim.tier_breakdown.map((tier, i) => (
-                  <Box
-                    key={i}
-                    sx={{
-                      display: "grid",
-                      gridTemplateColumns: "1fr 120px 140px 100px",
-                      columnGap: 2,
-                      py: 0.75,
-                      borderBottom:
-                        i < dim.tier_breakdown.length - 1
-                          ? "1px solid"
-                          : "none",
-                      borderColor: "divider",
-                    }}
-                  >
-                    <Typography variant="caption" color="text.secondary">
-                      {readableTierRange(
-                        tier.range,
-                        tier.unit ?? dim.display_unit,
-                      )}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ textAlign: "right" }}
+                {dim.tier_breakdown.map((tier, i) => {
+                  const tierUnit = tier.display_unit || dim.display_unit;
+                  return (
+                    <Box
+                      key={i}
+                      sx={{
+                        display: "grid",
+                        gridTemplateColumns: "1fr 120px 140px 100px",
+                        columnGap: 2,
+                        py: 0.75,
+                        borderBottom:
+                          i < dim.tier_breakdown.length - 1
+                            ? "1px solid"
+                            : "none",
+                        borderColor: "divider",
+                      }}
                     >
-                      <LoadingValue loading={loading}>
-                        {fUsage(tier.usage, tier.unit ?? dim.display_unit)}
-                      </LoadingValue>
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ textAlign: "right" }}
-                    >
-                      {formatTierRate(tier.rate)}/
-                      {getSingularUnit(tier.unit ?? dim.display_unit)}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      fontWeight={600}
-                      sx={{ textAlign: "right" }}
-                    >
-                      <LoadingValue loading={loading}>
-                        {fMoney(tier.cost)}
-                      </LoadingValue>
-                    </Typography>
-                  </Box>
-                ))}
+                      <Typography variant="caption" color="text.secondary">
+                        {readableTierRange(tier.range, tierUnit)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ textAlign: "right" }}
+                      >
+                        <LoadingValue loading={loading}>
+                          {fUsage(tier.usage, tierUnit)}
+                        </LoadingValue>
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ textAlign: "right" }}
+                      >
+                        {formatTierRate(tier.rate)}/{getSingularUnit(tierUnit)}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        fontWeight={600}
+                        sx={{ textAlign: "right" }}
+                      >
+                        <LoadingValue loading={loading}>
+                          {fMoney(tier.cost)}
+                        </LoadingValue>
+                      </Typography>
+                    </Box>
+                  );
+                })}
               </Box>
             </Collapse>
           </Box>
@@ -903,9 +924,9 @@ const dimensionPropType = PropTypes.shape({
   tier_breakdown: PropTypes.arrayOf(
     PropTypes.shape({
       range: PropTypes.string,
-      unit: PropTypes.string,
       rate: PropTypes.string,
       cost: PropTypes.number,
+      display_unit: PropTypes.string,
     }),
   ),
   source_key: PropTypes.string,
@@ -1352,13 +1373,38 @@ export default function UsageSummaryV2({ credits = null }) {
     return overview.plan || "—";
   }, [overview]);
 
+  const billingPeriodEnded = useMemo(() => {
+    if (!effectiveBillingPeriodEnd) return false;
+    const match = String(effectiveBillingPeriodEnd)
+      .trim()
+      .match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const end = match
+      ? new Date(
+          Date.UTC(
+            Number(match[1]),
+            Number(match[2]) - 1,
+            Number(match[3]),
+            23,
+            59,
+            59,
+            999,
+          ),
+        )
+      : new Date(effectiveBillingPeriodEnd);
+    return Number.isFinite(end.getTime()) && end.getTime() < Date.now();
+  }, [effectiveBillingPeriodEnd]);
+
   const daysRemaining = useMemo(() => {
-    if (!overview || overview.plan === "free" || isRange) return null;
-    if (!effectiveBillingPeriodEnd) return null;
+    const plan = String(overview?.plan || "").toLowerCase();
+    if (!overview || plan === "free" || plan === "developer") return null;
+    if (isRange || !effectiveBillingPeriodEnd || billingPeriodEnded) {
+      return null;
+    }
     const end = new Date(effectiveBillingPeriodEnd);
+    if (!Number.isFinite(end.getTime())) return null;
     const now = new Date();
     return Math.max(0, Math.ceil((end - now) / (1000 * 60 * 60 * 24)));
-  }, [overview, effectiveBillingPeriodEnd, isRange]);
+  }, [overview, effectiveBillingPeriodEnd, billingPeriodEnded, isRange]);
 
   // A kept earlier plan shows its own few meters; the others are asked for.
   const keptPlanUnused =
@@ -1559,7 +1605,7 @@ export default function UsageSummaryV2({ credits = null }) {
                 border: "none",
               }}
             />
-            {effectiveBillingPeriodStart && (
+            {effectiveBillingPeriodStart && !billingPeriodEnded && (
               <Typography variant="body2" color="text.secondary">
                 <LoadingValue loading={loading}>
                   {formatBillingPeriodRange(
@@ -1834,6 +1880,7 @@ export default function UsageSummaryV2({ credits = null }) {
           },
           {
             label: "Free tier savings",
+            // Can be computed here; fMoney rounds it to the cent ($0.30).
             value: (
               <LoadingValue loading={loading}>
                 {fMoney(freeTierSavings)}
@@ -2025,11 +2072,20 @@ DimensionDetail.propTypes = {
 
 function DimensionDetail({ dimensions, period, periodEnd, loading }) {
   const theme = useTheme();
-  const [selectedDim, setSelectedDim] = useState(dimensions[0]?.key || "");
+  // Historical periods remain available for totals, but do not offer the
+  // carry-over meter as a chart dimension.
+  const chartableDimensions = dimensions.filter(
+    (dimension) => dimension?.key !== "earlier_plan_usage",
+  );
+  const [selectedDim, setSelectedDim] = useState(
+    chartableDimensions[0]?.key || "",
+  );
   const [selectedSourceKey, setSelectedSourceKey] = useState("");
 
   const selected =
-    dimensions.find((d) => d.key === selectedDim) || dimensions[0] || null;
+    chartableDimensions.find((d) => d.key === selectedDim) ||
+    chartableDimensions[0] ||
+    null;
   if (!selected) return null;
 
   const sourceDims =
@@ -2061,7 +2117,7 @@ function DimensionDetail({ dimensions, period, periodEnd, loading }) {
         flexWrap="wrap"
         useFlexGap
       >
-        {dimensions.map((dim) => {
+        {chartableDimensions.map((dim) => {
           const dc = DIMENSION_CONFIG[dim.key] || {};
           const isActive = dim.key === selected.key;
           return (

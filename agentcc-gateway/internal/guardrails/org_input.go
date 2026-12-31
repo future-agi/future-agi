@@ -65,14 +65,16 @@ func remediatorFailureBlocks(g Guardrail, action Action, cr *CheckResult) bool {
 }
 
 // redactStandIn is part of a check that takes the place of one that cannot run:
-// with the action redact it counts as a check that rewrites, so its failure
-// follows fail_open.
+// for pii-detection, secret-detection, and keyword-blocklist with the action
+// redact, it counts as a check that rewrites and refuses the request regardless
+// of fail_open.
 type redactStandIn struct{}
 
 func (redactStandIn) MutatesInput() bool { return false }
 
 // cloneCheckInput also copies RawMessage byte slices, tool arguments, provider
-// extras, response choices and metadata. A shallow struct copy is insufficient:
+// extras, response choices and metadata. Only the text of the answer is the same
+// (ChatCompletionResponse.Clone). A shallow struct copy is insufficient:
 // a timed-out checker can outlive the pooled request context. The models' JSON
 // codecs preserve provider extras and non-function tools.
 func cloneCheckInput(input *CheckInput) (*CheckInput, error) {

@@ -76,7 +76,7 @@ function renderDrawer() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, client };
 }
 
 async function change(label, value) {
@@ -238,6 +238,19 @@ describe("Add Model hides API keys while typing (J25.FA-003 F7)", () => {
     expect(editor.value ?? "").not.toContain(SECRET);
     expect(document.body.textContent).not.toContain(SECRET);
   });
+});
+
+// The model pickers cache their list as ["model-list", <search>, ...].
+it("has the model pickers read again once a model is added", async () => {
+  const { onClose, client } = renderDrawer();
+  client.setQueryData(["model-list", ""], { pages: [], pageParams: [] });
+  await selectProvider("Open AI");
+  await fillModel();
+  await change("API Key", SECRET);
+  await submit();
+  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+  expect(client.getQueryState(["model-list", ""]).isInvalidated).toBe(true);
 });
 
 // Synthetic service-account-shaped credentials; the key is a placeholder.

@@ -15,8 +15,10 @@ function Notice({ gatewayId, children, testId }) {
   const { data } = useGatewayConfig(gatewayId, {
     meta: { errorHandled: true },
   });
+  // Log storage mode "off" only stops storing request logs; webhooks and alert
+  // emails are still sent unless the gateway itself has request logging off.
   const isOff =
-    data?.gateway_log_storage_mode === "off" ||
+    data?.gateway_log_storage_mode !== "off" &&
     data?.logging?.request_logging === false;
   if (!isOff) return null;
 
@@ -44,9 +46,10 @@ Notice.propTypes = {
 };
 
 /**
- * The gateway makes its webhook events and alert emails from request logs, so
- * without them the webhooks and alerts of a page stay silent although each one
- * reads Active. `children` says what is not sent; the default is the webhooks'.
+ * When the gateway itself has request logging off (not merely log storage
+ * mode "off"), its webhook and alert-email events are not produced, so they
+ * stay silent although each one reads Active. `children` says what is not sent;
+ * the default is the webhooks'.
  */
 export default function LogStorageOffNotice({
   children = "Request logging is off, so requests, errors, guardrails and budgets send no webhooks. Only Batch completed is sent.",

@@ -146,3 +146,48 @@ func TestRevokeOfAnUnheldKeyRefusesItOnTheReplicaThatHoldsIt(t *testing.T) {
 		t.Error("the replica that holds the key still accepts it after the DELETE")
 	}
 }
+
+func TestRevokeOfAnUnheldAuthoringKeyRefusesItOnTheReplicaThatHoldsIt(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR required")
+	}
+	client, err := redisstate.NewClient(redisstate.Config{Address: addr, Timeout: time.Second})
+	if err != nil {
+		t.Fatal("synthetic Redis not ready")
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	suffix := fmt.Sprintf("%012x", time.Now().UnixNano())[:12]
+	id := "harness_authoring_03ea819c-3391-46ac-aa0c-" + suffix
+	raw := "sk-harness-unheld-e2e-" + suffix
+	t.Cleanup(func() { _ = client.Redis().SRem(context.Background(), "agentcc:key:revoked", id).Err() })
+	broadcaster := redisstate.NewKeyRevocationBroadcaster(client)
+
+	holder := auth.NewKeyStore(config.AuthConfig{}, true)
+	expires := time.Now().Add(time.Hour)
+	if holder.LoadFromHashes([]auth.SyncedKey{{
+		ID:        id,
+		KeyHash:   auth.HashKey(raw),
+		KeyType:   "internal",
+		Models:    []string{"gemini-3.7-flash"},
+		Metadata:  map[string]string{"access_groups": "internal"},
+		ExpiresAt: &expires,
+	}}) != 1 {
+		t.Fatal("holder authoring key fixture did not load")
+	}
+	holder.SetRevocationIdentityCheck(broadcaster.CheckCredentialRevocation)
+	if holder.Authenticate(raw) == nil {
+		t.Fatal("positive control denied before the DELETE")
+	}
+
+	answering := NewKeyHandlers(auth.NewKeyStore(config.AuthConfig{}, true), "synthetic-unheld-admin")
+	answering.SetRevocationPublisher(broadcaster)
+	status, code := revokeCode(t, answering, id)
+
+	if status != http.StatusServiceUnavailable || code != "key_not_held_tombstoned" {
+		t.Fatalf("unheld authoring revoke answered %d %q, want 503 key_not_held_tombstoned", status, code)
+	}
+	if holder.Authenticate(raw) != nil {
+		t.Error("the replica that holds the authoring key still accepts it after the DELETE")
+	}
+}

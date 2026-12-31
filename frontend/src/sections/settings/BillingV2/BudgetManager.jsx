@@ -9,7 +9,8 @@
  * The budgets reply lists what a budget can watch on the organization's plan and
  * says which saved budgets watch a name the plan counts nothing under. Those say
  * that they are not compared with the usage, or, when they were reached earlier
- * this month and still pause it, that they do and how to lift the pause.
+ * this month and still pause it, that they do and how to lift the pause. For a
+ * billing package whose reply says neither, the organization's plan decides.
  *
  * Where the installed billing package does not act on a total-spend budget,
  * or sends no budget e-mails to a budget that lists no recipients of its own,
@@ -84,12 +85,13 @@ const ACTION_LABELS = {
 // display_unit: credits, GB, requests, hits, tokens, minutes, events). A
 // total-spend threshold is in US dollars: budget enforcement compares it with
 // this billing period's usage charges so far, the Usage charges figure on the
-// Usage summary page, which includes Credits usage and leaves out the
+// Usage summary page, which includes AI Credits usage and leaves out the
 // platform fee and AI Gateway model spend paid with Future AGI credits.
 // The reply's own list is used where it has one. This one is for a billing
 // package that sends none, and names saved budgets under an older name.
+// "AI Credits" is the usage meter, not the $1 credits of the credit balance.
 const SCOPE_OPTIONS = [
-  { value: "ai_credits", label: "Credits", unit: "credits" },
+  { value: "ai_credits", label: "AI Credits", unit: "credits" },
   { value: "storage", label: "Storage", unit: "GB" },
   { value: "gateway_requests", label: "Gateway Requests", unit: "requests" },
   { value: "gateway_cache_hits", label: "Cache Hits", unit: "hits" },
@@ -106,6 +108,15 @@ const scopeOption = (scopes, scope) =>
     label: scope,
     unit: "",
   };
+
+// For a billing package that sends no list and does not say what it counts:
+// meters the current plans record under other names. On a Team or Business
+// subscription a budget on one of them never sees that usage.
+const RETIRED_SCOPES = new Set(["ai_credits", "storage", "text_sim_tokens"]);
+// Then not offered on the current plans. Tracing events are recorded only for
+// an organization billed by events instead of by GB, which this page cannot
+// see, so a saved budget on them makes no claim.
+const NOT_OFFERED_SCOPES = new Set([...RETIRED_SCOPES, "tracing_events"]);
 
 // A scope that lists its actions offers only those.
 const canPause = (scope) => !scope.actions || scope.actions.includes("pause");
@@ -271,6 +282,12 @@ const pauseNotReliable = (scope) =>
   PAUSE_REFUSES[scope]
     ? `${PAUSE_NOT_OFFERED} While this budget is reached, ${PAUSE_REFUSES[scope]} are not stored. Change it to Notify or Warn to keep them.`
     : `${PAUSE_NOT_OFFERED} Don't rely on this budget to stop it.`;
+// What a budget on a retired meter says on a Team or Business subscription.
+const SCOPE_RETIRED =
+  "This budget no longer tracks usage on your plan. Use a Total Spend budget instead.";
+// Said in the budget dialog for the AI Credits scope.
+const AI_CREDITS_COUNTS =
+  "AI Credits are usage units, not the $1 credits in your credit balance.";
 // What a total-spend pause budget that fired in this billing period says
 // under its threshold line while total spend holds usage paused: every usage
 // check for the organization is refused. Raising the budget above the spend or
@@ -294,7 +311,7 @@ const TOTAL_SPEND_PAUSE = "pause-total_spend";
 // description. AI Gateway → Budgets is the gateway's own Budgets page, as the
 // AI Gateway rail names it.
 const TOTAL_SPEND_COUNTS =
-  "Total spend is this billing period's usage charges so far, Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
+  "Total spend is this billing period's usage charges so far, AI Credits usage included: the same figure as Usage charges for this month on the Usage & Billing page. Your platform fee and AI Gateway model spend paid with AI Gateway credits are not part of it; limit AI Gateway model spend in AI Gateway → Budgets.";
 
 // The spend limit is stored as budgets that are found by these names. Under
 // another name it would go on pausing usage, out of reach of its own card.
@@ -352,7 +369,32 @@ BudgetWarning.propTypes = {
   children: PropTypes.node.isRequired,
 };
 
-export default function BudgetManager() {
+/**
+ * The budgets reply says what a budget can watch and whether a saved one is
+ * counted. These props decide it where the reply does not.
+ * `isPricingV2`: the organization is on the current plans, so a new budget
+ * offers only the meters those plans record. `isV2Subscription`: it pays for
+ * one of them. Total Spend is offered on a current plan only then: on the free
+ * plan, enforcement counts no spend for such a budget unless a Monthly Spend
+ * Limit is set too, and that limit is what covers spend there.
+ * `keepsOldFreePlan`: it is on the free plan it had before the current plans,
+ * whose usage is still recorded on the older meters, so those stay on offer.
+ */
+export default function BudgetManager({
+  isPricingV2 = false,
+  isV2Subscription = false,
+  keepsOldFreePlan = false,
+}) {
+  const offersOldMeters = !isPricingV2 || keepsOldFreePlan;
+  const planScopes = useMemo(
+    () =>
+      SCOPE_OPTIONS.filter(({ value }) =>
+        value === "total_spend"
+          ? !isPricingV2 || isV2Subscription
+          : offersOldMeters || !NOT_OFFERED_SCOPES.has(value),
+      ),
+    [isPricingV2, isV2Subscription, offersOldMeters],
+  );
   const { canEdit } = useGatewayAdmin();
   const reasonId = useId();
   const describedBy = canEdit ? undefined : reasonId;
@@ -394,12 +436,18 @@ export default function BudgetManager() {
       sectionRef.current?.scrollIntoView?.({ block: "start" });
   }, [isShown]);
 
-  const scopes = reply?.scopes?.length ? reply.scopes : SCOPE_OPTIONS;
+  const repliesWithScopes = reply?.scopes?.length > 0;
+  const scopes = repliesWithScopes ? reply.scopes : planScopes;
   // With the words of saved budgets on usage that is not offered any more.
   const knownScopes = [...scopes, ...(reply?.saved_scopes || [])];
+  // A paid current plan starts at Total Spend, everything else at the first.
+  const defaultScope =
+    !repliesWithScopes && !offersOldMeters && isV2Subscription
+      ? "total_spend"
+      : scopes[0].value;
   const newBudget = useMemo(
-    () => ({ ...draft, scope: draft.scope || scopes[0].value }),
-    [draft, scopes],
+    () => ({ ...draft, scope: draft.scope || defaultScope }),
+    [draft, defaultScope],
   );
 
   // The probe useDeploymentMode reads also says whether the installed billing
@@ -740,6 +788,13 @@ export default function BudgetManager() {
               !notCompared &&
               budget.action === "pause" &&
               !canPause(budgetScope);
+            // Where the reply does not say it, the plan does.
+            const isRetired =
+              !isOff &&
+              typeof budget.counted !== "boolean" &&
+              isPricingV2 &&
+              isV2Subscription &&
+              RETIRED_SCOPES.has(budget.scope);
             const spendSentence =
               !isOff && budget.scope === "total_spend" && totalSpendNotEnforced
                 ? totalSpendNotEnforcedText(budget.action)
@@ -824,6 +879,11 @@ export default function BudgetManager() {
                               ? NOT_COMPARED_BUT_PAUSING
                               : budgetNotCompared(budgetScope.label)}
                           </BudgetWarning>
+                        </Box>
+                      )}
+                      {isRetired && (
+                        <Box mt={0.5}>
+                          <BudgetWarning>{SCOPE_RETIRED}</BudgetWarning>
                         </Box>
                       )}
                       {missed?.length > 0 && (
@@ -1030,6 +1090,16 @@ export default function BudgetManager() {
                   )}
                 </Typography>
               )}
+              {newBudget.scope === "ai_credits" && (
+                <Typography
+                  variant="s1"
+                  component="p"
+                  color="text.secondary"
+                  mt={1}
+                >
+                  {AI_CREDITS_COUNTS}
+                </Typography>
+              )}
               {/* A total-spend budget says what it counts, whatever the
                   probe answers, and below that, when the probe says so, that
                   it is not enforced. */}
@@ -1154,3 +1224,9 @@ export default function BudgetManager() {
     </Box>
   );
 }
+
+BudgetManager.propTypes = {
+  isPricingV2: PropTypes.bool,
+  isV2Subscription: PropTypes.bool,
+  keepsOldFreePlan: PropTypes.bool,
+};

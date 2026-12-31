@@ -57,6 +57,21 @@ const CELL = {
 };
 
 describe("quickTestAttemptOf", () => {
+  it("reads an agent's stored output ports as text", () => {
+    // An agent run records the graph's output payload, {"<port>": value}.
+    const outputOf = (output) =>
+      quickTestAttemptOf(
+        { ...CELL, output, trials_detail: [{ ...TRIAL, output }] },
+        { metrics: [] },
+      ).output;
+    expect(outputOf({ response: "Refund sent." })).toBe("Refund sent.");
+    expect(outputOf({ reply: "Refund sent.", route: "billing" })).toBe(
+      '{"reply":"Refund sent.","route":"billing"}',
+    );
+    expect(outputOf("Refund sent.")).toBe("Refund sent.");
+    expect(outputOf(null)).toBeNull();
+  });
+
   it("maps the full R3 cell and the summary metrics to the attempt", () => {
     const attempt = quickTestAttemptOf(CELL, { metrics: METRICS });
     expect(attempt).toMatchObject({
@@ -90,6 +105,38 @@ describe("quickTestAttemptOf", () => {
       ],
     });
     expect(attempt.error ?? null).toBeNull();
+  });
+
+  it("words a failed evaluation's stored text itself, without a plan", () => {
+    // results_grid.py trial scores: the stored text is raw under "error".
+    const reasonOf = (explanation) =>
+      quickTestAttemptOf(
+        {
+          ...CELL,
+          trials_detail: [
+            {
+              ...TRIAL,
+              scores: {
+                "eval:polite_reply": {
+                  value: null,
+                  status: "error",
+                  passed: null,
+                  explanation,
+                },
+              },
+            },
+          ],
+        },
+        { metrics: METRICS },
+      ).evals[0].reason;
+    expect(
+      reasonOf(
+        "Rate limit reached. Please try again later or upgrade your plan.",
+      ),
+    ).toBe("The evaluation failed: Rate limit reached. Try again later.");
+    expect(reasonOf('Traceback: File "/app/x.py", line 3')).toBe(
+      "The evaluation failed.",
+    );
   });
 
   it("falls back to the cell's trace, spend and latency", () => {
