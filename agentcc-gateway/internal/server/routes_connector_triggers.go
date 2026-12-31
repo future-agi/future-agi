@@ -38,6 +38,7 @@ type ConnectorTriggerControlPlane interface {
 	AdminScope(context.Context, *http.Request, string, string, string) (ct.Scope, error)
 	ConnectedApps(context.Context, *http.Request, string) ([]ct.ConnectedApp, error)
 	Organizations(context.Context) ([]string, error)
+	ConnectorWebhookSetup
 }
 
 // everyConnector asks the events route for all connected apps of the org. No
@@ -58,6 +59,7 @@ func triggerReply(w http.ResponseWriter, status int, body any, err error) {
 			"trigger_unavailable": 503, "trigger_queue_full": 503, "trigger_not_found": 404, "trigger_not_available": 404,
 			"connector_not_connected": 409, "binding_changed": 409, "trigger_conflict": 409, "event_conflict": 409, "trigger_disabled": 409, "delivery_not_kept": 409,
 			"invalid_body": 400, "event_unknown": 400, "filter_invalid": 400, "event_invalid": 400, "cursor_invalid": 400, "invalid_json": 400,
+			"webhook_secret_vendor_issued": 409, "webhook_secret_invalid": 400,
 			"body_too_large": 413, "content_encoding_unsupported": 415, "signature_invalid": 401, "trigger_limit_reached": 429, "trigger_rate_limited": 429,
 		}
 		if errors.As(err, &e) && known[e.Code] == e.Status && e.Status != 0 {
@@ -229,6 +231,10 @@ func (s *Server) connectorTriggerIngress(w http.ResponseWriter, r *http.Request)
 		triggerRefusal(w, 404, "trigger_not_found")
 		return
 	}
+	if event.Challenge != "" {
+		triggerReply(w, 200, map[string]string{"challenge": event.Challenge}, nil)
+		return
+	}
 	_, _, err = s.connectorTriggers.Accept(r.Context(), ep, event)
 	triggerReply(w, 202, map[string]bool{"accepted": true}, err)
 }
@@ -249,6 +255,7 @@ func (s *Server) registerConnectorTriggerRoutes(router *Router) {
 		router.Handle(route.method, base+route.suffix, s.connectorTriggerAdmin(route.action))
 	}
 	router.Handle("GET", "/-/orgs/{orgId}/connectors/{connectorId}/trigger-events", s.connectorTriggerAdmin("events"))
+	s.registerConnectorWebhookSetupRoutes(router)
 }
 
 // checkTriggerAdminAuth grants only the connector trigger admin route scope.

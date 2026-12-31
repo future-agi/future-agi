@@ -94,6 +94,13 @@ type ControlPlaneOptions struct {
 	// TriggerAdminTokenDigests returns accepted lowercase 64-hex SHA-256 digests
 	// of dedicated trigger-admin bearer tokens.
 	TriggerAdminTokenDigests func() []string
+	// Secrets and SecretCodec keep the webhook secrets of the endpoints. Without
+	// them webhooks cannot be set up.
+	Secrets     WebhookSecretStore
+	SecretCodec StateCodec
+	// PublicBaseURL is server.connector_trigger_public_url: where vendors reach
+	// this gateway. Empty when it is not configured.
+	PublicBaseURL string
 	// Now optionally overrides the clock (defaults to time.Now().UTC()).
 	Now func() time.Time
 }
@@ -110,6 +117,9 @@ type ControlPlane struct {
 	adminTokens              func() []string
 	triggerAdminTokenDigests func() []string
 	nowFn                    func() time.Time
+	secrets                  WebhookSecretStore
+	secretCodec              StateCodec
+	publicBaseURL            string
 
 	endpointIDKey             []byte
 	vendorKeyMaster           []byte
@@ -174,6 +184,13 @@ func NewControlPlane(opts ControlPlaneOptions) (*ControlPlane, error) {
 		if err != nil {
 			return nil, fmt.Errorf("connector trigger control plane internal delivery key derivation: %w", err)
 		}
+		// The control plane names the person it asks for with a token under this
+		// same secret: it does not hold the gateway's state keys.
+		ak, err := hkdf.Key(sha256.New, []byte(rawSecret), []byte(actorScopeHKDFSalt), actorScopeHKDFInfo, 32)
+		if err != nil {
+			return nil, fmt.Errorf("connector trigger control plane actor key derivation: %w", err)
+		}
+		actorKeys = append(actorKeys, ak)
 	}
 
 	deliveryBase := strings.TrimRight(strings.TrimSpace(opts.DeliveryBaseURL), "/")
@@ -204,6 +221,9 @@ func NewControlPlane(opts ControlPlaneOptions) (*ControlPlane, error) {
 		adminTokens:               opts.AdminTokens,
 		triggerAdminTokenDigests:  opts.TriggerAdminTokenDigests,
 		nowFn:                     opts.Now,
+		secrets:                   opts.Secrets,
+		secretCodec:               opts.SecretCodec,
+		publicBaseURL:             opts.PublicBaseURL,
 		endpointIDKey:             endpointIDKey,
 		vendorKeyMaster:           vendorKeyMaster,
 		deliveryKeyMaster:         deliveryKeyMaster,
@@ -694,28 +714,13 @@ func (c *ControlPlane) Resolve(ctx context.Context, scope Scope, connector, even
 	b.SecretRef = "trig-" + id
 
 	if conn.active && found && b.Destination != "" {
-		if err := c.index.RecordOrg(ctx, scope.Org); err != nil {
-			return Binding{}, unavailable
-		}
 		if delivery == "webhook" {
-			rec := endpointRecord{
-				Org:                scope.Org,
-				Account:            conn.account,
-				ConnectorID:        connector,
-				AppID:              app.ID,
-				ManifestProviderID: provider.ID,
-				KeyEpoch:           keyEpoch,
-				Event:              event,
-				Personal:           conn.personal,
-				Owner:              conn.owner,
-			}
-			raw, err := json.Marshal(rec)
-			if err != nil {
-				return Binding{}, unavailable
-			}
-			if err := c.index.PutEndpoint(ctx, endpointID, raw); err != nil {
-				return Binding{}, unavailable
-			}
+			err = c.recordEndpoint(ctx, b.Endpoint, provider.ID, conn)
+		} else {
+			err = c.index.RecordOrg(ctx, scope.Org)
+		}
+		if err != nil {
+			return Binding{}, unavailable
 		}
 	}
 	return b, nil
@@ -777,18 +782,10 @@ func (c *ControlPlane) ConnectedApps(ctx context.Context, r *http.Request, org s
 	return out, nil
 }
 
-// VendorVerificationKey returns the dedicated 32-byte vendor webhook HMAC key
-// for ep, derived strictly from persistent control-plane state keys and never
-// from upstream MCP credentials.
+// VendorVerificationKey returns the first generated webhook secret for ep, the
+// one in use until it is rotated or replaced by the vendor's own.
 func (c *ControlPlane) VendorVerificationKey(ep Endpoint) ([]byte, error) {
-	if c == nil || len(c.vendorKeyMaster) < minControlPlaneKeyBytes {
-		return nil, unavailable
-	}
-	if !validSafeSegment(ep.Org) || !validID(ep.Account) || !validID(ep.ConnectorID) || !validID(ep.ProviderID) || !validID(ep.ID) || !validID(ep.KeyEpoch) || !validID(ep.Event) {
-		return nil, notFound
-	}
-	info := string(lengthPrefixed(ep.Org, ep.Account, ep.ConnectorID, ep.ProviderID, ep.ID, ep.KeyEpoch, ep.Event))
-	return hkdf.Key(sha256.New, c.vendorKeyMaster, []byte(vendorKeyHKDFSalt), info, 32)
+	return c.generatedWebhookSecret(ep, 0)
 }
 
 // settings returns the settings of an org that uses connected apps. While they
@@ -887,9 +884,9 @@ func (c *ControlPlane) ResolveEndpoint(ctx context.Context, endpointID string) (
 		Event:       rec.Event,
 	}
 	vendor := vendorFromManifest(matched)
-	key, err := c.VendorVerificationKey(ep)
+	key, err := c.webhookKey(ctx, ep)
 	if err != nil {
-		return Endpoint{}, Vendor{}, nil, unavailable
+		return Endpoint{}, Vendor{}, nil, err
 	}
 	return ep, vendor, key, nil
 }

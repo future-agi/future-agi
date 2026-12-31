@@ -1210,7 +1210,8 @@ type ServerConfig struct {
 	// Twilio (twilio-sha1), are verified against it plus the path and query
 	// exactly as received; it must match the URL registered with the vendor
 	// character for character. Unset, those trigger endpoints answer 503 and
-	// other vendors are unaffected. Read at start-up.
+	// other vendors are unaffected. It is also the base of the webhook
+	// addresses that webhook setup shows. Read at start-up.
 	ConnectorTriggerPublicURL string `yaml:"connector_trigger_public_url" json:"connector_trigger_public_url"`
 }
 

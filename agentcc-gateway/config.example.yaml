@@ -75,11 +75,13 @@ server:
   # trusted_hops it can claim any client IP, so use trusted_proxies there.
   # Set one of the two, not both.
   # trusted_hops: 1
-  # The gateway's public base URL as webhook vendors call it, for vendors that
-  # sign the request URL (Twilio's X-Twilio-Signature). It must match the URL
+  # The gateway's public base URL as webhook vendors call it: the base of the
+  # webhook addresses the Console shows, and what vendors that sign the request
+  # URL (Twilio's X-Twilio-Signature) are verified with. It must match the URL
   # registered with the vendor exactly, up to /v1/connectors/triggers/...:
   # scheme, host, any non-default port and any proxy path prefix, with no
-  # trailing slash. Unset, those trigger endpoints answer 503.
+  # trailing slash. Unset, endpoints of vendors that sign the URL answer 503,
+  # and the Console shows the gateway address of the control plane.
   # connector_trigger_public_url: "https://gateway.example.com"
 
 # Async inference (x-agentcc-async: true). Every org's jobs share one pool of
