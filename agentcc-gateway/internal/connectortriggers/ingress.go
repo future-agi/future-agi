@@ -72,6 +72,13 @@ func ReadVerifiedEvent(w http.ResponseWriter, r *http.Request, v Vendor, key []b
 	if decoder.Decode(&data) != nil || data == nil || decoder.Decode(&trailing) != io.EOF {
 		return empty, &Error{400, "invalid_json"}
 	}
+	if v.Format == "slack-v0" && data["type"] == "url_verification" {
+		challenge, _ := data["challenge"].(string)
+		if !validID(challenge) {
+			return empty, &Error{400, "event_invalid"}
+		}
+		return VerifiedEvent{Challenge: challenge}, nil
+	}
 	id, _ := pointer(data, v.EventIDPointer).(string)
 	event, _ := pointer(data, v.EventTypePointer).(string)
 	headerIdentity := v.IdentitySource == "github-headers" || v.IdentitySource == "headers"
