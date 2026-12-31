@@ -70,7 +70,6 @@ tools:
           description: QuickBooks Realm/Company ID
       additionalProperties: false
       required:
-      - realmId
       x-origin: https://quickbooks.api.intuit.com
     response:
       maxBytes: 65536
@@ -100,7 +99,6 @@ tools:
           description: QBO query (e.g. SELECT * FROM Invoice MAXRESULTS 20)
       additionalProperties: false
       required:
-      - realmId
       - query
       x-origin: https://quickbooks.api.intuit.com
     response:
@@ -143,7 +141,6 @@ tools:
           - Line
       additionalProperties: false
       required:
-      - realmId
       - body
       x-origin: https://quickbooks.api.intuit.com
     response:
@@ -183,7 +180,6 @@ tools:
           - DisplayName
       additionalProperties: false
       required:
-      - realmId
       - body
       x-origin: https://quickbooks.api.intuit.com
     response:
@@ -216,7 +212,6 @@ tools:
           description: YYYY-MM-DD
       additionalProperties: false
       required:
-      - realmId
       x-origin: https://quickbooks.api.intuit.com
     response:
       maxBytes: 65536

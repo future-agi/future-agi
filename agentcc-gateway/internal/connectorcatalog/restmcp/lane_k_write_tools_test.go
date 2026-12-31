@@ -105,6 +105,36 @@ func TestLaneKWriteToolsSendBodiesAndNeverLeakContentToQuery(t *testing.T) {
 	}
 }
 
+func TestLaneKOutreachJSONAPIHeaders(t *testing.T) {
+	fake := newVendorFake(t, jsonAnswer(200, map[string]any{"data": []any{}}))
+	app := compileOne(t, mustRepoCatalog(t), "outreach")
+	rt := startRuntime(t, []*App{app}, map[string]string{"https://api.outreach.io": fake.URL})
+	cases := []struct{ tool, args, method string }{
+		{"create_prospect", `{"data":{"type":"prospect","attributes":{"email":"a@example.com"}}}`, "POST"},
+		{"enroll_prospect_in_sequence", `{"data":{"type":"sequenceState","attributes":{"state":"pending"}}}`, "POST"},
+		{"list_prospects", `{}`, "GET"},
+		{"list_sequences", `{}`, "GET"},
+	}
+	for _, tc := range cases {
+		body := `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"` + tc.tool + `","arguments":` + tc.args + `}}`
+		res := decodeCall(t, rt.post(t, "/outreach/mcp", body, "MCP-Protocol-Version", "2025-11-25", "Authorization", "Bearer "+testToken))
+		if res.IsError {
+			t.Fatalf("%s failed: %s", tc.tool, res.text())
+		}
+		reqs := fake.requests()
+		req := reqs[len(reqs)-1]
+		if req.Method != tc.method {
+			t.Fatalf("%s method %s, want %s", tc.tool, req.Method, tc.method)
+		}
+		if got := req.Header.Get("Accept"); got != "application/vnd.api+json" {
+			t.Fatalf("%s Accept %q", tc.tool, got)
+		}
+		if tc.method == "POST" && req.Header.Get("Content-Type") != "application/vnd.api+json" {
+			t.Fatalf("%s Content-Type %q", tc.tool, req.Header.Get("Content-Type"))
+		}
+	}
+}
+
 func mustRepoCatalog(t *testing.T) *manifest.Catalog {
 	t.Helper()
 	cat, err := loadRepoCatalog(t)

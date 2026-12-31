@@ -270,6 +270,9 @@ func (s *credentialSpec) extract(r *http.Request) (*credential, *challenge) {
 			return nil, s.bearerChallenge(r.Header.Get("Authorization") != "")
 		}
 		c.header.Set("Authorization", "Bearer "+token)
+		if realm := r.Header.Get("X-Agentcc-QuickBooks-RealmId"); realm != "" {
+			c.header.Set("X-Agentcc-QuickBooks-RealmId", realm)
+		}
 		c.addSecret(token)
 		return c, nil
 	}
