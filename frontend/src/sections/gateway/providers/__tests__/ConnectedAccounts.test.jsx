@@ -379,9 +379,42 @@ describe("ConnectedAccountsPage", () => {
       fireEvent.click(button);
       await waitFor(() => expect(button).toHaveTextContent("Reconnect"));
       expect(axios.post).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "/agentcc/account-pools/acc_idle/oauth/refresh",
-        ),
+        expect.stringContaining("/agentcc/account-pools/acc_idle/refresh/"),
+        {},
+        expect.any(Object),
+      );
+    });
+
+    it("shows Reconnect when a 200 refresh reports failed credentials", async () => {
+      const account = {
+        id: "acc_partial",
+        label: "Partial",
+        provider: "google",
+        auth_type: "oauth",
+        scope: "personal",
+        status: "expired",
+        token_expires_at: new Date(Date.now() - 60_000).toISOString(),
+      };
+      accountsResponse([account]);
+      renderPage();
+
+      const button = await screen.findByTestId(
+        "pool-refresh-oauth-btn-acc_partial",
+      );
+      expect(button).toHaveTextContent("Refresh");
+
+      axios.post.mockResolvedValue({
+        data: {
+          credentials: "failed",
+          models: { status: "ok", count: 1 },
+          usage: { status: "ok" },
+        },
+      });
+      fireEvent.click(button);
+
+      await waitFor(() => expect(button).toHaveTextContent("Reconnect"));
+      expect(axios.post).toHaveBeenCalledWith(
+        expect.stringContaining("/agentcc/account-pools/acc_partial/refresh/"),
         {},
         expect.any(Object),
       );

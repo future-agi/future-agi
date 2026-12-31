@@ -649,9 +649,14 @@ export default function AccountPoolsPanel({
     run(account.id, async () => {
       try {
         const res = await refreshAccount.mutateAsync(account.id);
+        const refreshFailed =
+          res?.credentials === "failed" ||
+          res?.credentials === "reauth_required" ||
+          res?.models?.status === "failed";
         setRefreshFailedIds((prev) => {
           const next = new Set(prev);
-          next.delete(account.id);
+          if (refreshFailed) next.add(account.id);
+          else next.delete(account.id);
           return next;
         });
         const { message, variant } = res?.onlySignIn

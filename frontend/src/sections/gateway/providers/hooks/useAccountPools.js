@@ -351,7 +351,7 @@ export function useSaveOAuthClientConfig() {
 export const OAUTH_CLIENT_DELETE_AVAILABLE = false;
 
 const isMissingRoute = (err) =>
-  [404, 405, 501, 502].includes(err?.statusCode ?? err?.response?.status);
+  [404, 405, 501].includes(err?.statusCode ?? err?.response?.status);
 
 /** Removes a provider's saved OAuth client app; { supported: false } when the
  * server has no route for it. */
