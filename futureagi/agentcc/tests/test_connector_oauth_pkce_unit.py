@@ -6,7 +6,7 @@ import pytest
 
 from accounts.models import Organization, User
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
-from agentcc.services import mcp_connect_clients
+from agentcc.services import connector_oauth_discovery, mcp_connect_clients
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.services.connector_quick_connect import _declared_oauth2_discovery
 from agentcc.services.credential_manager import encrypt_token
@@ -32,6 +32,15 @@ def test_declared_flagship_oauth_preserves_provider_pkce(app_id, pkce):
     found = _declared_oauth2_discovery(provider, {})
     assert found is not None
     assert found[0].pkce is pkce
+
+
+def test_oauth_discovery_defaults_to_pkce():
+    found = connector_oauth_discovery.Discovery(
+        issuer="https://auth.example",
+        authorization_endpoint="https://auth.example/authorize",
+        token_endpoint="https://auth.example/token",
+    )
+    assert found.pkce is True
 
 
 def test_pkce_disabled_exchange_omits_code_verifier():

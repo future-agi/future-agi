@@ -51,6 +51,7 @@ class Discovery:
     scopes: tuple[str, ...] = ()
     auth_methods: tuple[str, ...] | None = None
     authorize_params: tuple[tuple[str, str], ...] = ()
+    pkce: bool = True
 
 
 def callback_url() -> str:
