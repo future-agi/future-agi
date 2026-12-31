@@ -1121,6 +1121,7 @@ puts back the target revision's copy), reading them back on every upgrade:
 | `SECRET_KEY` | signs logins, tokens and links | everyone is signed out |
 | `INTEGRATION_ENCRYPTION_KEY` | Fernet key of stored integration credentials | stored credentials cannot be decrypted |
 | `AGENTCC_INTERNAL_API_KEY` | the backend's key on the LLM gateway | the pods pick up the new one on restart |
+| `AGENTCC_MCP_STATE_KEYS` | persistent keys sealing gateway MCP state; required when `agentccConnectors.enabled=true` | changing it invalidates sealed MCP sessions |
 | `AGENTCC_ADMIN_TOKEN` | the gateway's admin API and control-plane sync | as above |
 | `PROPERTY_CATALOG_API_PASSWORD`, `PROPERTY_CATALOG_CONSUMER_PASSWORD` | ClickHouse users of the observed-attribute index (the API reads it, fi-collector writes it) | the bootstrap job resets them |
 | `AGENTCC_WEBHOOK_SECRET` | the gateway sends its request logs to the backend with it | the gateway's request logs are refused until it and the backend restart |
@@ -1153,6 +1154,7 @@ kubectl -n futureagi create secret generic futureagi-app \
   --from-literal=INTEGRATION_ENCRYPTION_KEY="$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" \
   --from-literal=AGENTCC_INTERNAL_API_KEY="$(openssl rand -hex 32)" \
   --from-literal=AGENTCC_ADMIN_TOKEN="$(openssl rand -hex 32)" \
+  --from-literal=AGENTCC_MCP_STATE_KEYS="$(openssl rand -hex 32)" \
   --from-literal=PROPERTY_CATALOG_API_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=PROPERTY_CATALOG_CONSUMER_PASSWORD="$(openssl rand -hex 16)" \
   --from-literal=AGENTCC_WEBHOOK_SECRET="$(openssl rand -hex 24)" \
@@ -1698,7 +1700,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `config.email.existingSecretKey` | `"MAILGUN_API_KEY"` | Key of the Mailgun API key in `existingSecret`. |
 | `config.extraEnv` | `{}` | Extra environment variables for the backend, workers and bootstrap job, as `NAME: value`. Every supported key: https://docs.futureagi.com/docs/self-hosting/configuration/reference (rows marked H). |
 | `config.extraEnvFrom` | `[]` | Extra `envFrom` sources for the backend, workers and bootstrap job, e.g. `[{secretRef: {name: my-env}}]`. |
-| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret. |
+| `secrets.existingSecret` | `""` | Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless agentccWebhookSecret is set) and GATEWAY_POOL_MASTER_KEY (unless gatewayPoolMasterKey is set). When agentccConnectors.enabled is true it must also contain AGENTCC_MCP_STATE_KEYS (at least 32 bytes). Empty: generated. Required with Argo CD, which cannot lookup the generated Secret. |
 | `secrets.llm.existingSecret` | `""` | Existing Secret with any of OPENAI_API_KEY, ANTHROPIC_API_KEY, GOOGLE_API_KEY, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (missing keys are fine). Overrides the values below. |
 | `secrets.llm.openaiApiKey` | `""` | [OPENAI_API_KEY] server-wide key for built-in evals and the gateway. Workspaces can also add their own in the UI. |
 | `secrets.llm.anthropicApiKey` | `""` | [ANTHROPIC_API_KEY] |
@@ -2044,6 +2046,26 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
 | `fiCollector.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `agentccConnectors.enabled` | `false` | Run the in-cluster K2 REST connector runtime and wire it to the gateway and backend. |
+| `agentccConnectors.replicas` | `2` | Replicas of the stateless connector runtime. |
+| `agentccConnectors.preStopSleepSeconds` | `10` | Seconds each runtime pod sleeps before stopping. |
+| `agentccConnectors.terminationGracePeriodSeconds` | `40` | Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain. |
+| `agentccConnectors.allowInsecureRuntimeURL` | `true` | Allow the default private HTTP ClusterIP runtime URL. Set false only when runtime.url points at an HTTPS endpoint. |
+| `agentccConnectors.runtime.url` | `""` | Optional complete HTTPS runtime base URL. Empty uses the chart's private HTTP ClusterIP Service. An explicit http:// URL is refused; use allowInsecureRuntimeURL only for the chart-owned Service. |
+| `agentccConnectors.oauthClients.existingSecret` | `""` | Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. The backend and worker pods copy it into private in-memory files; restart them after rotating this Secret. |
+| `agentccConnectors.oauthClients.key` | `"oauth-clients.json"` | Key in oauthClients.existingSecret containing the JSON document. |
+| `agentccConnectors.mcpFeatures.appRegistrationEnabled` | `false` | [AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. Off by default. |
+| `agentccConnectors.mcpFeatures.dcrOneClickEnabled` | `false` | [AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. Effective only when appRegistrationEnabled is true. |
+| `agentccConnectors.mcpFeatures.managedVendorEnabled` | `false` | [AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials and standard-key fallback for managed connectors. Either this or managedVendorBridgeStandardKeys enables managed vendor resolution. |
+| `agentccConnectors.mcpFeatures.managedVendorBridgeStandardKeys` | `false` | [AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Also fall back to standard provider key variables (for example PERPLEXITY_API_KEY) for managed connectors. It is independently opt-in. |
+| `agentccConnectors.resources` | see values.yaml | Resources of each connector runtime pod. |
+| `agentccConnectors.podAnnotations` | `{}` | Pod annotations. |
+| `agentccConnectors.podLabels` | `{}` | Extra pod labels. |
+| `agentccConnectors.nodeSelector` | `{}` | Node selector. Empty: the top-level nodeSelector. |
+| `agentccConnectors.tolerations` | `[]` | Tolerations. Empty: the top-level tolerations. |
+| `agentccConnectors.affinity` | `{}` | Affinity. Empty: the top-level affinity. |
+| `agentccConnectors.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level topologySpreadConstraints. |
+| `agentccConnectors.pdb` | `{"enabled": true, "maxUnavailable": 1}` | PodDisruptionBudget for the connector runtime. |
 | `agentccGateway.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `agentccGateway.image.repository` | `"futureagi/agentcc-gateway"` | Repository of the LLM gateway image. |
 | `agentccGateway.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |
