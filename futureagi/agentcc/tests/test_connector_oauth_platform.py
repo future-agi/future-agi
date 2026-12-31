@@ -79,6 +79,13 @@ def test_platform_oauth_clients_from_file_and_env(monkeypatch, tmp_path):
     assert "github" in missing_initial
     assert "slack" in missing_initial
     assert "gmail" in missing_initial
+    assert {"discord", "x-twitter"} <= set(missing_initial)
+    from agentcc.services import connector_oauth_clients
+
+    assert (
+        connector_oauth_clients.PREREGISTERED_PLATFORM_APPS
+        == connector_oauth_readiness.PREREGISTERED_PLATFORM_APPS
+    )
 
     clients_file = tmp_path / "oauth-clients.json"
     clients_file.write_text(

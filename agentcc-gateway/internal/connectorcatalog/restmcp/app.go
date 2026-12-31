@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -56,6 +57,11 @@ type App struct {
 	managedByName map[string]*Tool
 	managedListed []json.RawMessage
 	managedHash   string
+
+	// oauth is the app's oauth2 REST sibling, which shares /<app-id>/mcp with
+	// this api_key provider: it answers the requests whose Authorization
+	// scheme is Bearer (forRequest), with its own credential rule and tools.
+	oauth *App
 }
 
 // Tool is one tool and the REST call it makes.
@@ -149,12 +155,20 @@ func compileProviders(cat *manifest.Catalog, include func(*manifest.Provider) bo
 				continue
 			}
 			if other, dup := paths[app.Path]; dup {
+				if primary, sibling, ok := oauthSiblings(other, app); ok {
+					primary.oauth = sibling
+					if primary != other {
+						apps[slices.Index(apps, other)] = primary
+						paths[app.Path] = primary
+					}
+					continue
+				}
 				// A platform-managed REST sibling (auth.kind == managed_vendor)
 				// shares the app's /<app-id>/mcp route with the BYO api_key
 				// REST provider so the gateway can authenticate managed calls
 				// with Authorization: Bearer <platform_key> while BYO calls
 				// keep sending the provider's declared API-key header/query.
-				if other.ID == app.ID && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
+				if other.ID == app.ID && other.oauth == nil && !other.cred.oauth2 && !app.cred.oauth2 && !other.cred.noAuth && !app.cred.noAuth && ((p.Auth.Kind == manifest.AuthManagedVendor && !other.cred.bearer) || (other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey)) {
 					if other.cred.bearer && p.Auth.Kind == manifest.AuthAPIKey {
 						if rs := app.setManagedScope(other); len(rs) > 0 {
 							refused = append(refused, rs...)
@@ -187,6 +201,54 @@ func compileProviders(cat *manifest.Catalog, include func(*manifest.Provider) bo
 	}
 	return apps, refused
 }
+
+// oauthSiblings pairs an app's api_key provider with its oauth2 provider on
+// their one path: the api_key one is primary, the oauth2 one its sibling. ok is
+// false when the pair cannot share the path, because a request would not say
+// which of the two it is for. It says so only when the api_key provider takes
+// its secret in Authorization under a declared scheme other than Bearer
+// (Discord's "Bot "), and no managed sibling already claims Bearer.
+func oauthSiblings(a, b *App) (primary, sibling *App, ok bool) {
+	if a.cred.oauth2 {
+		a, b = b, a
+	}
+	if a.ID != b.ID || a.cred.oauth2 || !b.cred.oauth2 || a.oauth != nil || a.cred.bearer || a.cred.managedBearerFallback {
+		return nil, nil, false
+	}
+	return a, b, a.cred.ownScheme()
+}
+
+// ownScheme reports whether the credential's secret is sent in Authorization
+// under a declared scheme that is not Bearer.
+func (s *credentialSpec) ownScheme() bool {
+	for _, p := range s.parts {
+		if p.in != "header" || !p.secret || !strings.EqualFold(p.name, "Authorization") {
+			continue
+		}
+		scheme, _, spaced := strings.Cut(p.prefix, " ")
+		return spaced && scheme != "" && !strings.EqualFold(scheme, "Bearer")
+	}
+	return false
+}
+
+// forRequest is the provider that answers r: the oauth2 sibling when the
+// request's Authorization scheme is Bearer, else the provider itself. A
+// malformed bearer credential goes to the sibling, which refuses it, so it is
+// never sent to the vendor as the api_key provider's own.
+func (a *App) forRequest(r *http.Request) *App {
+	if a == nil || a.oauth == nil {
+		return a
+	}
+	scheme, _, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+	if strings.EqualFold(scheme, "Bearer") {
+		return a.oauth
+	}
+	return a
+}
+
+// sharesPath reports whether the app's path answers more than one tool list,
+// chosen by the request's credential.
+func (a *App) sharesPath() bool { return a.managedByName != nil || a.oauth != nil }
 
 func sameToolSet(a, b *App) bool {
 	if a == nil || b == nil || len(a.byName) != len(b.byName) {
