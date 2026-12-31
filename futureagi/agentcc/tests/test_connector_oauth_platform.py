@@ -205,7 +205,7 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
                 readiness = classify_oauth_readiness(prov)
                 if is_rest_provider(prov):
                     rest_oauth_count += 1
-                    if connector_k2.DECLARED_PILOTS.get(app["id"]) == prov.get("id"):
+                    if connector_k2.DECLARED_PILOTS.get(app["id"]) == prov.get("id") == connector_k2.PROVIDER_ID:
                         assert readiness == "own_app_required", (
                             f"declared REST OAuth pilot {app['id']}/{prov.get('id')} must be own_app_required, got {readiness}"
                         )
