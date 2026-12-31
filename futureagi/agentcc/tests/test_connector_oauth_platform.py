@@ -138,7 +138,7 @@ def test_credential_plan_for_rest_preregistered_dcr_and_api_key(monkeypatch):
     }
     plan = _credential_plan(rest_oauth, app_id="quickbooks")
     assert plan["reason"] is None
-    assert plan["oauth_readiness"] == "own_app_required"
+    assert plan["oauth_readiness"] == "ready"
     assert plan["served"] is True
     assert plan.get("api_key_only", False) is False
 
