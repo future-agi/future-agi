@@ -9,6 +9,14 @@ def has_ee(module: str) -> bool:
         return False
 
 
+def is_missing_ee(exc: ImportError) -> bool:
+    """Whether an import failed in ee/ itself, not on a package that ee/ uses.
+
+    An error that names no module counts as ee/.
+    """
+    return (exc.name or "ee").partition(".")[0] == "ee"
+
+
 # Where the Temporal worker loads Future AGI Cloud's usage hooks from, the
 # legacy EE location last (tfc/temporal/common/registry.py). They ship the
 # UsageConsumerWorkflow, the consumer of the usage:events Redis stream.
