@@ -293,17 +293,20 @@ const AgentPromptRenderer = ({
     if (currentModels.length > 1) return;
     const prev = currentModels[0];
     if (prev?.value === versionModel.value) return;
-    if (prev?.value) {
-      const oldKey = escapeModelKey(prev.value);
-      unregister?.(`${fieldPrefix}.modelParams.${oldKey}`);
-      const existingParams = getValues(`${fieldPrefix}.modelParams`);
-      if (existingParams && oldKey in existingParams) {
-        const nextParams = { ...existingParams };
-        delete nextParams[oldKey];
-        setValue(`${fieldPrefix}.modelParams`, nextParams, {
-          shouldDirty: true,
-        });
+    const existingParams = getValues?.(`${fieldPrefix}.modelParams`);
+    if (existingParams && typeof existingParams === "object") {
+      // Clear every stale modelParams entry on this single-model card (not
+      // just prev.value) so an orphaned entry from an earlier manual model
+      // override cannot be inherited via sibling firstRowParams over the new
+      // version's fallbackParams.
+      Object.keys(existingParams).forEach((key) => {
+        unregister?.(`${fieldPrefix}.modelParams.${key}`);
+      });
+      if (Object.keys(existingParams).length) {
+        setValue(`${fieldPrefix}.modelParams`, {}, { shouldDirty: true });
       }
+    } else if (prev?.value) {
+      unregister?.(`${fieldPrefix}.modelParams.${escapeModelKey(prev.value)}`);
     }
     // Preserve run identity (id, promptConfigId, runId, ranWith) when an
     // existing Edit run switches to a prompt version with a different model,
@@ -656,7 +659,36 @@ const AgentPromptRenderer = ({
                     Add model
                   </Button>
                 }
-                onChange={(e) => replace(e.target.value || [])}
+                onChange={(e) => {
+                  const nextModels = Array.isArray(e?.target?.value)
+                    ? e.target.value
+                    : [];
+                  const keepKeys = new Set(
+                    nextModels
+                      .map((m) => m?.value)
+                      .filter(Boolean)
+                      .map(escapeModelKey),
+                  );
+                  const existingParams = getValues?.(
+                    `${fieldPrefix}.modelParams`,
+                  );
+                  if (existingParams && typeof existingParams === "object") {
+                    const removedKeys = Object.keys(existingParams).filter(
+                      (key) => !keepKeys.has(key),
+                    );
+                    if (removedKeys.length) {
+                      const nextParams = { ...existingParams };
+                      removedKeys.forEach((key) => {
+                        unregister?.(`${fieldPrefix}.modelParams.${key}`);
+                        delete nextParams[key];
+                      });
+                      setValue(`${fieldPrefix}.modelParams`, nextParams, {
+                        shouldDirty: true,
+                      });
+                    }
+                  }
+                  replace(nextModels);
+                }}
               />
             </Box>
             {isSurfaceShown("exp.new") && (

@@ -537,4 +537,72 @@ describe("switching prompt version updates model and params (B1)", () => {
       model_params: { temperature: 0.2 },
     });
   });
+
+  it("drops orphaned modelParams after a manual override so the next version switch uses the new version's temperature", async () => {
+    const submit = vi.fn();
+    const inspect = vi.fn();
+    render(<Harness onSubmit={submit} onInspect={inspect} />);
+
+    // Start on v2 (gpt-4o, 0.9) and manually override model via the dropdown.
+    await waitFor(() =>
+      expect(screen.getByTestId("model-params-summary")).toHaveTextContent(
+        "temp 0.9",
+      ),
+    );
+    fireEvent.click(screen.getByText("Override model manually"));
+    await waitFor(() =>
+      expect(screen.getByText("claude-3-5-sonnet")).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("model-params-summary")).toHaveTextContent(
+        "temp 0.9",
+      ),
+    );
+
+    // Switching to v1 must adopt both v1's model (gpt-4o-mini) and v1's temp (0.2).
+    fireEvent.click(screen.getByText("Switch to v1"));
+    await waitFor(() =>
+      expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("model-params-summary")).toHaveTextContent(
+        "temp 0.2",
+      ),
+    );
+
+    fireEvent.click(screen.getByText("Submit"));
+    expect(submit.mock.lastCall[0][0]).toMatchObject({
+      prompt_version: "ver-v1",
+      model: "gpt-4o-mini",
+      model_params: { temperature: 0.2 },
+    });
+    expect(Object.keys(inspect.mock.lastCall[0][0].modelParams)).toEqual([
+      escapeModelKey("gpt-4o-mini"),
+    ]);
+
+    // Reverse direction: override on v1 (0.2), then switch to v2 (gpt-4o, 0.9).
+    fireEvent.click(screen.getByText("Override model manually"));
+    await waitFor(() =>
+      expect(screen.getByText("claude-3-5-sonnet")).toBeInTheDocument(),
+    );
+    fireEvent.click(screen.getByText("Switch to v2"));
+    await waitFor(() =>
+      expect(screen.getByText("gpt-4o")).toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("model-params-summary")).toHaveTextContent(
+        "temp 0.9",
+      ),
+    );
+
+    fireEvent.click(screen.getByText("Submit"));
+    expect(submit.mock.lastCall[0][0]).toMatchObject({
+      prompt_version: "ver-v2",
+      model: "gpt-4o",
+      model_params: { temperature: 0.9 },
+    });
+    expect(Object.keys(inspect.mock.lastCall[0][0].modelParams)).toEqual([
+      escapeModelKey("gpt-4o"),
+    ]);
+  });
 });
