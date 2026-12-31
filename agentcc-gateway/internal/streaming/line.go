@@ -92,9 +92,19 @@ const (
 var turnNames = [...]string{"ended", "overdue", "open", "held"} // by rank; the last is for both small and large
 
 var (
-	streams = newLine()
-	began   = time.Now()
+	streams            = newLine()
+	began              = time.Now()
+	disableLineForTest atomic.Int32
 )
+
+// DisableLineForTest bypasses the process-wide streaming usher goroutine for
+// testing/synctest bubbles, where an outside-bubble usher cannot touch bubbled
+// channels. Call the returned function to restore the previous setting.
+func DisableLineForTest() func() {
+	disableLineForTest.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { disableLineForTest.Add(-1) }) }
+}
 
 func newLine() *line {
 	return &line{wake: make(chan struct{}, 1), looked: math.MinInt64 / 2, orgs: map[string]int32{}}

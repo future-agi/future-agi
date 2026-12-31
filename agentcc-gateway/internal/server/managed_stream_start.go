@@ -31,14 +31,27 @@ func retryConsumesHold(rc *models.RequestContext) bool {
 
 // waitForStreamStart is waitForManagedStreamStart for a call that began at started, whose
 // stream runs in live. Limits that only begin has, like that of the model, do not count
-// the time for which the gateway let the stream wait for memory. longer reports that
-// begin had ended before the stream began or failed.
+// the time for which the gateway let the stream wait for memory, and once real model
+// activity is reported (models.StreamActivity, e.g. extended-thinking deltas) the attempt
+// timeout runs as an idle limit from the latest activity rather than from started, while
+// never exceeding live so a stalled or ping-only stream still fails over. longer reports
+// that begin had ended before the stream began or failed.
 func waitForStreamStart(begin, live context.Context, started time.Time, chunks <-chan models.StreamChunk, errs <-chan error, anyForm bool, received ...models.StreamChunk) (chunk *models.StreamChunk, prefixes []models.StreamChunk, longer bool, err error) {
 	chunk, prefixes, err = waitForManagedStreamStart(begin, chunks, errs, anyForm, received...)
 	until, limited := begin.Deadline()
+	attemptTimeout := until.Sub(started)
 	for limited && err == context.DeadlineExceeded && live.Err() == nil {
 		waits := models.StreamIsPaused(live) // first: a wait that ends now is in Waited then
 		left := time.Until(until) + answer.Waited(live, started)
+		if attemptTimeout > 0 {
+			if lastAct, ok := models.StreamLastActivity(live); ok {
+				idleUntil := lastAct.Add(attemptTimeout)
+				idleLeft := time.Until(idleUntil) + answer.Waited(live, lastAct)
+				if idleLeft > left {
+					left = idleLeft
+				}
+			}
+		}
 		if waits {
 			left = max(left, 50*time.Millisecond) // then it looks again
 		}
@@ -124,6 +137,7 @@ func waitForManagedStreamStart(ctx context.Context, chunks <-chan models.StreamC
 		}
 		if chunkShowsWork(chunk) || anyForm && seen && len(chunk.Choices) > 0 {
 			models.StreamStarted(ctx) // also by reasoning that is only kept for later here
+			models.StreamActivity(ctx)
 		}
 		seen = true
 		if chunk.Usage != nil {

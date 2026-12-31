@@ -28,7 +28,11 @@ type Flusher struct {
 
 // NewFlusher flushes to, for the stream of.
 func NewFlusher(to http.Flusher, of Stream) *Flusher {
-	return &Flusher{to: to, line: streams, turn: turn{of: of, next: make(chan struct{}, 1)}}
+	var l *line
+	if disableLineForTest.Load() == 0 {
+		l = streams
+	}
+	return &Flusher{to: to, line: l, turn: turn{of: of, next: make(chan struct{}, 1)}}
 }
 
 // Flush sends at once what is written.
@@ -83,6 +87,9 @@ func (f *Flusher) End() {
 // getting on becomes overdue. The time that it waits for its provider makes up for that, or
 // the stream of a slow provider would always go first.
 func (f *Flusher) giveWay() {
+	if f.line == nil {
+		return
+	}
 	t, now := &f.turn, time.Now()
 	f.waited = max(0, f.waited-now.Sub(f.left))
 	if f.fed >= enough {
