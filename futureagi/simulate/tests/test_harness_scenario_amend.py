@@ -972,3 +972,16 @@ def test_a_retried_build_writes_its_cases_again_under_their_own_keys(user, works
             row.scenario_key: row.id
             for row in HostedHarnessScenario.all_objects.filter(job=job)
         } == rows
+
+
+def test_a_scenario_named_after_a_number_is_not_the_one_with_that_number():
+    from simulate.services.harness_provider import scenarios_meant
+
+    suite = [{"scenario_key": f"k-{n}", "name": f"case {n}"} for n in range(1, 15)]
+    suite[2]["name"] = "Order 12 is late"
+    assert scenarios_meant("Order 12 is late", suite) == ["Order 12 is late"]
+    assert scenarios_meant(["Order 12 is late", "4"], suite) == [
+        "Order 12 is late",
+        "case 4",
+    ]
+    assert scenarios_meant("12, 13", suite) == ["case 12", "case 13"]

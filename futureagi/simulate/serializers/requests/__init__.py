@@ -17,6 +17,7 @@ from .run_test import (
     CreatePromptSimulationSerializer,
     CreateRunTestSerializer,
     PromptSimulationListQuerySerializer,
+    RunTestExecutionsQuerySerializer,
     RunTestFilterSerializer,
     UpdateRunTestSerializer,
 )
@@ -71,6 +72,7 @@ __all__ = [
     "ScenarioEditPromptsRequestSerializer",
     "ScenarioAddRowsRequestSerializer",
     "ScenarioAddColumnsRequestSerializer",
+    "RunTestExecutionsQuerySerializer",
     "RunTestFilterSerializer",
     "PromptSimulationListQuerySerializer",
     "CreateRunTestSerializer",

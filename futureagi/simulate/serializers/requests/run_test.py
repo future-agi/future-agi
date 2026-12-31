@@ -14,11 +14,28 @@ from typing import Any
 
 from rest_framework import serializers
 
-from simulate.models import AgentDefinition, RunTest, Scenarios, SimulateEvalConfig
+from simulate.models import (
+    AgentDefinition,
+    RunTest,
+    Scenarios,
+    SimulateEvalConfig,
+    TestExecution,
+)
 from simulate.serializers.requests.run_test_evals import EvalConfigDefinitionSerializer
 from simulate.serializers.run_policy import RunLimitCreditsField
 from tracer.serializers.filters import StrictInputSerializer
 from tracer.utils.workspace_scope import get_request_organization
+
+
+class RunTestExecutionsQuerySerializer(serializers.Serializer):
+    """Documents GET /run-tests/{run_test_id}/executions/ inputs; the view reads them itself."""
+
+    page = serializers.IntegerField(required=False, min_value=1)
+    limit = serializers.IntegerField(required=False, min_value=1, max_value=100)
+    status = serializers.ChoiceField(
+        required=False, choices=TestExecution.ExecutionStatus.choices
+    )
+    search = serializers.CharField(required=False, allow_blank=True)
 
 
 class RunTestFilterSerializer(StrictInputSerializer):

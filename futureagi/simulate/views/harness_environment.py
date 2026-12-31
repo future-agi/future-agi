@@ -50,6 +50,7 @@ from simulate.selectors.evidence_import import (
     evidence_project,
     import_bundle,
     open_evidence_imports,
+    readable_import_cases,
     scenario_provenance,
 )
 from simulate.selectors.evidence_review import (
@@ -273,7 +274,17 @@ from simulate.services import (
     harness_file_roles,
     harness_hand_edits,
 )
+from simulate.services.agent_answers import (
+    compact_environment,
+    compact_environment_row,
+)
 from simulate.services.agent_fix_issue import import_epoch_blocker, run_import_epoch
+from simulate.services.agent_run_answers import compact_comparison
+from simulate.services.agent_version_answers import (
+    compact_readiness,
+    compact_review,
+    compact_versions,
+)
 from simulate.services.evidence_drafts import start_drafting, stop_batches
 from simulate.services.evidence_import import (
     ErrorFeedPick,
@@ -329,6 +340,7 @@ from simulate.services.run_limit_unit import (
 )
 from simulate.services.sandbox_logs import build_job_sandbox_logs
 from simulate.throttles import HarnessSecretCompareThrottle
+from simulate.views import epoch_agent_answers
 from simulate.views.harness_starting_records import HarnessStartingRecordsMixin
 from simulate.views.sandbox_logs import (
     filters_from_request,
@@ -489,12 +501,34 @@ def _selected_keys(
     )
 
 
-def _selection_report(job, picks, *, keys, exclude, trials, audience: str = "customer"):
+def _selection_report(request, job, picks, *, keys, exclude, trials):
+    from simulate.services.harness_failure_attribution import viewer_audience
     from simulate.services.harness_readiness import resolve_pairing, selection_report
 
     pairing = resolve_pairing(job, **picks)
     keys = _selected_keys(pairing, keys=keys, exclude=exclude)
-    return selection_report(pairing, keys=keys, trials=trials, audience=audience)
+    report = selection_report(
+        pairing, keys=keys, trials=trials, audience=viewer_audience(request)
+    )
+    if getattr(request, "mcp_response", False):
+        return compact_readiness(report)
+    return report
+
+
+def _all_versions(request, job) -> dict:
+    """Every version of an environment as its caller reads it: an agent's in short."""
+    versions = version_reads.list_versions(job)
+    if getattr(request, "mcp_response", False):
+        return compact_versions(versions)
+    return dict(versions)
+
+
+def _saved(request, saved, not_active) -> dict:
+    """What a save of the drafts answers; an agent reads its versions in short."""
+    answer = {**saved, "not_active": not_active}
+    if getattr(request, "mcp_response", False):
+        answer["versions"] = compact_versions(saved["versions"])
+    return answer
 
 
 def _held_back_from(request, job, suite_version_id=None) -> tuple[str, ...]:
@@ -549,7 +583,16 @@ def _bundle(request, job, evidence_import, evidence=None, *, traces=None):
         evidence,
         readable=import_readable(request, job, evidence_import, traces=traces),
         traces=traces,
+        redacted=epoch_agent_answers.from_agent(request),
     )
+
+
+def _shown_import(request, bundle) -> dict:
+    """An import's bundle as its caller reads it: an agent's in short."""
+    data = EvidenceImportSerializer(bundle).data
+    if epoch_agent_answers.from_agent(request):
+        return epoch_agent_answers.evidence_import(data)
+    return data
 
 
 def _asked(request, job, evidence_import) -> SessionTraces:
@@ -716,7 +759,7 @@ class HarnessEnvironmentViewSet(
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        return Response(version_reads.list_versions(job))
+        return Response(_all_versions(request, job))
 
     @validated_request(responses={200: HarnessLockPreviewSerializer})
     @action(
@@ -853,15 +896,15 @@ class HarnessEnvironmentViewSet(
                 expected_default_id=expected_default_id,
                 user=request.user,
             )
-            return Response(version_reads.list_versions(moved))
+            return Response(_all_versions(request, moved))
         moved, validation = move_agent_default(
             job, identifier, expected_default_id=expected_default_id, user=request.user
         )
         if validation is None or validation.ready:
-            return Response(version_reads.list_versions(moved))
+            return Response(_all_versions(request, moved))
         return Response(
             {
-                "versions": version_reads.list_versions(moved),
+                "versions": _all_versions(request, moved),
                 "validation": validation.as_view(),
             },
             status=status.HTTP_202_ACCEPTED,
@@ -894,7 +937,7 @@ class HarnessEnvironmentViewSet(
             suite_version_id=request.validated_data["suite_version_id"],
             user=request.user,
         )
-        return Response(version_reads.list_versions(locked))
+        return Response(_all_versions(request, locked))
 
     @viewer_denied("unlock versions", advice="Ask a workspace admin or owner.")
     @validated_request(
@@ -919,7 +962,7 @@ class HarnessEnvironmentViewSet(
         unlocked = unlock_version(
             job, request.validated_data["locked_version_id"], user=request.user
         )
-        return Response(version_reads.list_versions(unlocked))
+        return Response(_all_versions(request, unlocked))
 
     def _agent_version(self, job, version_id):
         """One agent version of this environment's agent, or a 404."""
@@ -957,7 +1000,7 @@ class HarnessEnvironmentViewSet(
         version = self._agent_version(job, version_id)
         require_environments_version(job, version)
         discard_agent_version(version, by_environment=job.id)
-        return Response(version_reads.list_versions(job))
+        return Response(_all_versions(request, job))
 
     @viewer_denied("retry an agent version check")
     @validated_request(
@@ -983,9 +1026,7 @@ class HarnessEnvironmentViewSet(
         version = self._agent_version(job, version_id)
         require_environments_version(job, version)
         retry_preflight(version)
-        return Response(
-            version_reads.list_versions(job), status=status.HTTP_202_ACCEPTED
-        )
+        return Response(_all_versions(request, job), status=status.HTTP_202_ACCEPTED)
 
     @viewer_denied("create an agent version")
     @validated_request(
@@ -1781,7 +1822,10 @@ class HarnessEnvironmentViewSet(
         job = self._job(request, pk)
         if job is None:
             return self._not_found()
-        return Response(draft_review(job))
+        review = draft_review(job)
+        if getattr(request, "mcp_response", False):
+            return Response(compact_review(review))
+        return Response(review)
 
     @validated_request(
         request_serializer=HarnessReviewDecisionsSerializer,
@@ -1798,14 +1842,15 @@ class HarnessEnvironmentViewSet(
         if job is None:
             return self._not_found()
         body = request.validated_data
-        return Response(
-            record_decisions(
-                job,
-                body["decisions"],
-                expected_revisions=body["expected_revisions"],
-                user=request.user,
-            )
+        review = record_decisions(
+            job,
+            body["decisions"],
+            expected_revisions=body["expected_revisions"],
+            user=request.user,
         )
+        if getattr(request, "mcp_response", False):
+            return Response(compact_review(review))
+        return Response(review)
 
     @validated_request(
         request_serializer=HarnessDraftValidateSerializer,
@@ -2122,7 +2167,7 @@ class HarnessEnvironmentViewSet(
                 idempotency_key=body["idempotency_key"],
                 user=request.user,
             )
-            return Response({**saved, "not_active": not_active(job)})
+            return Response(_saved(request, saved, not_active(job)))
         saved = save_drafts(
             job,
             {
@@ -2138,7 +2183,7 @@ class HarnessEnvironmentViewSet(
             user=request.user,
         )
         # The cases saved as Draft: they do not run until validated.
-        return Response({**saved, "not_active": not_active(job)})
+        return Response(_saved(request, saved, not_active(job)))
 
     @viewer_denied("discard environment drafts")
     @swagger_auto_schema(
@@ -2507,13 +2552,10 @@ class HarnessEnvironmentViewSet(
         evidence_import, evidence = self._created_import(
             request, job, preload_traces=traces if restricted else None
         )
-        readable = import_readable(request, job, evidence_import, traces=traces)
         return Response(
-            EvidenceImportSerializer(
-                import_bundle(
-                    evidence_import, evidence, readable=readable, traces=traces
-                )
-            ).data,
+            _shown_import(
+                request, _bundle(request, job, evidence_import, evidence, traces=traces)
+            ),
             status=status.HTTP_201_CREATED,
         )
 
@@ -2723,9 +2765,7 @@ class HarnessEnvironmentViewSet(
         evidence_import = environment_evidence_import(job, identifier)
         if evidence_import is None:
             raise NotFound("Evidence import not found")
-        return Response(
-            EvidenceImportSerializer(_bundle(request, job, evidence_import)).data
-        )
+        return Response(_shown_import(request, _bundle(request, job, evidence_import)))
 
     @swagger_auto_schema(
         responses={204: "Discarded"},
@@ -2910,6 +2950,12 @@ class HarnessEnvironmentViewSet(
             else None
         )
         if evidence_import is None or case is None:
+            raise NotFound("Evidence case not found")
+        # A coding agent reads no case its environment holds back from it, as in
+        # evidence_import.
+        traces = SessionTraces(job.id)
+        readable = import_readable(request, job, evidence_import, traces=traces)
+        if not readable_import_cases(evidence_import, [case], readable, traces=traces):
             raise NotFound("Evidence case not found")
         return Response(
             EvidenceImportCaseDetailSerializer(
@@ -3271,16 +3317,19 @@ class HarnessEnvironmentViewSet(
         evidence_import = environment_evidence_import(job, identifier)
         if evidence_import is None:
             raise NotFound("Evidence import not found")
-        return Response(
-            EvidenceImportAddResponseSerializer(
-                {
-                    "saved": saved,
-                    "evidence_import": _bundle(
-                        request, job, evidence_import, traces=traces
-                    ),
-                }
-            ).data
-        )
+        data = EvidenceImportAddResponseSerializer(
+            {
+                "saved": saved,
+                "evidence_import": _bundle(
+                    request, job, evidence_import, traces=traces
+                ),
+            }
+        ).data
+        if epoch_agent_answers.from_agent(request):
+            data["evidence_import"] = epoch_agent_answers.evidence_import(
+                data["evidence_import"]
+            )
+        return Response(data)
 
     @validated_request(
         query_serializer=HarnessNudgeListQuerySerializer,
@@ -3382,16 +3431,14 @@ class HarnessEnvironmentViewSet(
         keys = query.pop("keys", None)
         exclude = query.pop("exclude_keys", None)
         trials = query.pop("trials")
-        from simulate.services.harness_failure_attribution import viewer_audience
-
         return Response(
             _selection_report(
+                request,
                 job,
                 query,
                 keys=keys,
                 exclude=exclude,
                 trials=trials,
-                audience=viewer_audience(request),
             )
         )
 
@@ -3411,16 +3458,14 @@ class HarnessEnvironmentViewSet(
         keys = body.pop("scenario_ids", None)
         exclude = body.pop("exclude_scenario_ids", None)
         trials = body.pop("trials")
-        from simulate.services.harness_failure_attribution import viewer_audience
-
         return Response(
             _selection_report(
+                request,
                 job,
                 body,
                 keys=keys,
                 exclude=exclude,
                 trials=trials,
-                audience=viewer_audience(request),
             )
         )
 
@@ -3710,6 +3755,8 @@ class HarnessEnvironmentViewSet(
                 ),
                 **line.pop("scenario_totals"),
             }
+        if getattr(request, "mcp_response", False):
+            page = compact_comparison(page)
         return Response(page)
 
     @validated_request(
@@ -3779,7 +3826,20 @@ class HarnessEnvironmentViewSet(
             ]
         else:
             page = []
-        response = paginator.get_paginated_response(environment_rows(page))
+        rows = environment_rows(page)
+        if getattr(request, "mcp_response", False):
+            # What list_environment_runs takes, also before the first run.
+            run_tests = {str(job.id): job.run_test_id for job in page}
+            rows = [
+                {
+                    **compact_environment_row(row),
+                    "run_test_id": str(run_tests[row["id"]])
+                    if run_tests[row["id"]]
+                    else None,
+                }
+                for row in rows
+            ]
+        response = paginator.get_paginated_response(rows)
         response.data["status_counts"] = counts
         response.data["listed_total"] = listed_total
         return response
@@ -3816,7 +3876,10 @@ class HarnessEnvironmentViewSet(
             hidden,
         )
         if version == 2:
-            return Response(HarnessEnvironmentDetailV2Serializer(detail).data)
+            detail = HarnessEnvironmentDetailV2Serializer(detail).data
+        if getattr(request, "mcp_response", False):
+            # Whole, a medium environment outgrows the MCP size limit.
+            detail = compact_environment(detail)
         return Response(detail)
 
     @action(detail=True, methods=["patch"], url_path="surface-sites")

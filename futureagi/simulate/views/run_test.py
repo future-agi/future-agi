@@ -109,6 +109,7 @@ from simulate.serializers.requests.run_test import (
     CreateRunTestSerializer,
     ExecuteRunTestSerializer,
     RunTestComponentsUpdateSerializer,
+    RunTestExecutionsQuerySerializer,
     RunTestFilterSerializer,
     UpdateRunTestSerializer,
 )
@@ -189,6 +190,7 @@ from simulate.serializers.test_execution import (
     TestExecutionStatusSerializer,
 )
 from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.agent_run_answers import compact_run
 from simulate.services.call_provider import (
     call_agent_provider_expression,
     execution_agent_provider,
@@ -2376,7 +2378,8 @@ class TestExecutionAPIView(APIView):
             # Fetch at most a bounded slice of calls per execution on this page,
             # without loading transcripts, so both DB reads and error-localizer
             # lookups stay bounded regardless of run size.
-            max_calls_per_execution = 25
+            for_agent = getattr(request, "mcp_response", False)
+            max_calls_per_execution = 0 if for_agent else 25
             page_exec_ids = [te.id for te in (result_page or ())]
             calls_by_exec: dict[Any, list[CallExecution]] = {}
             call_counts_by_exec: dict[Any, dict[str, Any]] = {}
@@ -2453,7 +2456,14 @@ class TestExecutionAPIView(APIView):
             )
 
             # Return paginated response
-            return paginator.get_paginated_response(serializer.data)
+            rows: Any = serializer.data
+            if for_agent:
+                # list_run_calls has the calls; ten runs of them outgrow the MCP limit.
+                rows = [
+                    {name: value for name, value in row.items() if name != "calls"}
+                    for row in rows
+                ]
+            return paginator.get_paginated_response(rows)
 
         except NotFound:
             raise
@@ -6792,6 +6802,7 @@ class RunTestExecutionsView(APIView):
     permission_classes = [IsAuthenticated]
 
     @swagger_auto_schema(
+        query_serializer=RunTestExecutionsQuerySerializer(),
         responses={
             200: RunTestExecutionsResponseSerializer(),
             404: RunTestErrorResponseSerializer,
@@ -7324,7 +7335,10 @@ class RunTestExecutionsView(APIView):
             execution_serializer = TestExecutionItemResponseSerializer(
                 execution_data, many=True
             )
-            response = paginator.get_paginated_response(execution_serializer.data)
+            rows: Any = execution_serializer.data
+            if getattr(request, "mcp_response", False):
+                rows = [compact_run(row) for row in rows]
+            response = paginator.get_paginated_response(rows)
             # Over every execution, not the page, so the runs summary header can
             # say how many scenarios all runs together have covered.
             response.data["covered_scenario_count"] = _covered_scenario_count(run_test)
