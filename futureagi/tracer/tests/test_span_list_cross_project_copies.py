@@ -19,6 +19,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from rest_framework import status
 
+from conftest import _reset_ch_v2_clients
 from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.evals_metric import EvalTemplate
@@ -188,6 +189,7 @@ def copies(db, organization, workspace, ch_seed, ch_eval_logger_table):
         )
     finally:
         client.close()
+    _reset_ch_v2_clients()
     yield {
         "project_a": str(project_a.id),
         "project_b": str(project_b.id),
@@ -206,6 +208,7 @@ def copies(db, organization, workspace, ch_seed, ch_eval_logger_table):
             client.command(f"TRUNCATE TABLE IF EXISTS {table}")
     finally:
         client.close()
+        _reset_ch_v2_clients()
 
 
 def _user_spans_request(copies, **extra):

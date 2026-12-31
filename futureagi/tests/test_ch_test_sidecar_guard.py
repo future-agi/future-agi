@@ -10,6 +10,7 @@ live module to those helpers, so no module resolves a port of its own.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,6 +20,7 @@ import pytest
 from clickhouse_driver.errors import ServerException
 
 from conftest import (
+    _CH_V2_CLIENT_RESETS,
     _FORWARDED_CH_PORTS,
     UnsafeClickHouseTestTarget,
     _ch_test_http_port,
@@ -467,3 +469,45 @@ def test_app_client_module_takes_its_port_from_the_guard(module):
     proof = source.index("_open_ch_test_native_client(")
     assert proof < source.index("_ch_test_native_port()")
     assert proof < source.index("ClickHouseVectorDB()")
+
+
+def test_owned_database_resets_loaded_v2_clients_on_exit(
+    recording_clients, monkeypatch
+):
+    recording_clients()
+    calls: list[str] = []
+    for module_name, reset_name in _CH_V2_CLIENT_RESETS:
+
+        def _record(name: str = module_name) -> None:
+            calls.append(name)
+
+        monkeypatch.setitem(
+            sys.modules, module_name, SimpleNamespace(**{reset_name: _record})
+        )
+
+    with _ch_test_owned_database("test_guard_", environ={"CH25_NATIVE_PORT": "39000"}):
+        assert calls == []
+
+    assert calls == [module_name for module_name, _ in _CH_V2_CLIENT_RESETS]
+
+    calls.clear()
+    with pytest.raises(RuntimeError, match="boom"):
+        with _ch_test_owned_database(
+            "test_guard_", environ={"CH25_NATIVE_PORT": "39000"}
+        ):
+            raise RuntimeError("boom")
+
+    assert calls == [module_name for module_name, _ in _CH_V2_CLIENT_RESETS]
+
+
+def test_owned_database_does_not_import_unloaded_v2_clients(
+    recording_clients, monkeypatch
+):
+    recording_clients()
+    target = "tracer.services.clickhouse.v2.end_user_dict_reader"
+    monkeypatch.delitem(sys.modules, target, raising=False)
+
+    with _ch_test_owned_database("test_guard_", environ={"CH25_NATIVE_PORT": "39000"}):
+        pass
+
+    assert target not in sys.modules
