@@ -23,6 +23,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
 	"github.com/futureagi/agentcc-gateway/internal/server"
+	"github.com/futureagi/agentcc-gateway/internal/statedir"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolcatalog"
 )
@@ -37,6 +38,7 @@ type wiringDeps struct {
 	registry       *providers.Registry
 	redis          *redisstate.Client // nil without Redis
 	stateRedis     *redisstate.Client // redis's pool with the state stores' own breaker; nil without Redis
+	stateRoot      *statedir.Root     // nil when Redis keeps state or state_dir is unset/unusable
 	keyStore       *auth.KeyStore
 	tenantStore    *tenant.Store
 	catalogStore   *catalog.Store
@@ -85,11 +87,11 @@ type wiringDeps struct {
 	// Set before the afterServer callbacks run. main remains the OTel shutdown owner.
 	alertSender *alertpkg.Sender
 	otelPlugin  *otelplugin.Plugin
-	metrics    *metrics.Registry
-	engine     *pipeline.Engine
-	server     *server.Server
-	handlers   *server.Handlers
-	ctx        context.Context // cancelled when shutdown begins
+	metrics     *metrics.Registry
+	engine      *pipeline.Engine
+	server      *server.Server
+	handlers    *server.Handlers
+	ctx         context.Context // cancelled when shutdown begins
 
 	step    string // the init running now, for error messages
 	pending []pendingWiring
