@@ -15,11 +15,13 @@ export { evaluatorLabel };
 
 const EPS = 1e-9;
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
+const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
 /**
  * The 95% range of a compare's success difference, in pts: the served
  * paired interval when the compare carries one (`ci95Pts`), else
- * compareRuns' own `range` (diffRange95). Null without one.
+ * compareRuns' own `range` (diffRange95). Null without one. A difference of
+ * two success rates is within -100 to 100 pts, so its range is too.
  * @param {object} compare  runNumbers.compareRuns(...)
  * @returns {{lo: number, hi: number}|null}
  */
@@ -27,10 +29,14 @@ export function noiseRangeOf(compare) {
   if (!compare) return null;
   if (isNum(compare.ci95Pts) && isNum(compare.deltaPts)) {
     const half = Math.abs(compare.ci95Pts);
-    return { lo: compare.deltaPts - half, hi: compare.deltaPts + half };
+    return {
+      lo: clamp(compare.deltaPts - half, -100, 100),
+      hi: clamp(compare.deltaPts + half, -100, 100),
+    };
   }
   const r = compare.range;
-  if (r && isNum(r.lo) && isNum(r.hi)) return { lo: r.lo, hi: r.hi };
+  if (r && isNum(r.lo) && isNum(r.hi))
+    return { lo: clamp(r.lo, -100, 100), hi: clamp(r.hi, -100, 100) };
   return null;
 }
 
@@ -59,7 +65,10 @@ export const dropBeyondNoise = (compare) =>
 /**
  * The confidence of a score-only pair: over the rows both runs scored, the
  * per-row score deltas (oriented by higher_is_better), their mean and a 95%
- * range (mean +/- 1.96 sd / sqrt(n), n >= 2; fewer rows are noise).
+ * range (mean +/- 1.96 sd / sqrt(n), n >= 2; fewer rows are noise). Scores
+ * run from 0 to 1, so the range stays within -1 to 1; a number output on a
+ * wider scale (a row moved by more than 1) has no such bound. The level is
+ * decided on the range before it is bounded.
  * @param {Map<string, number>[]} deltaMaps  one per score evaluator
  * @returns {{range: {lo: number, hi: number, mean: number, n: number}, level: string, word: string}}
  */
@@ -76,9 +85,16 @@ export function scoreConfidenceOf(deltaMaps) {
       ? Math.sqrt(xs.reduce((a, d) => a + (d - mean) ** 2, 0) / (n - 1))
       : 0;
   const half = n > 1 ? (1.96 * sd) / Math.sqrt(n) : 0;
-  const range = { lo: mean - half, hi: mean + half, mean, n };
-  const level =
-    n < 2 ? "noise" : range.hi < 0 ? "drop" : range.lo > 0 ? "gain" : "noise";
+  const lo = mean - half;
+  const hi = mean + half;
+  const level = n < 2 ? "noise" : hi < 0 ? "drop" : lo > 0 ? "gain" : "noise";
+  const bounded = xs.every((d) => Math.abs(d) <= 1 + EPS);
+  const range = {
+    lo: bounded ? clamp(lo, -1, 1) : lo,
+    hi: bounded ? clamp(hi, -1, 1) : hi,
+    mean,
+    n,
+  };
   return { range, level, word: CONFIDENCE_WORDS[level] };
 }
 
@@ -313,7 +329,8 @@ function combinedScoreScope(scores, compare) {
   });
   const names = scores.map((scope) => scope.label);
   return {
-    label: names.length === 2 ? names.join(" and ") : "every score evaluator",
+    // A row counts when ANY of them moved, so the name never says all did.
+    label: names.length === 2 ? names.join(" or ") : "any score evaluator",
     def: null,
     counts,
     rows,
@@ -329,6 +346,34 @@ function combinedScoreScope(scores, compare) {
     ),
     scopes: scores,
   };
+}
+
+/**
+ * The Pass/fail evaluators a compare's worse rows are on, for the sentence
+ * that counts those rows: `Short answer`, or `Judge or Short answer`. Null,
+ * so the count stands without a name, when no one or two evaluators got worse
+ * on exactly those rows (an errored try has no evaluator to name).
+ * @param {object} matrix  R3 shape=matrix
+ * @param {object} compare  runNumbers.compareRuns(...) over it
+ */
+export function worseEvaluatorsText(matrix, compare) {
+  const worse = new Set(compare?.worseIds ?? []);
+  if (!worse.size) return null;
+  const on = evaluatorsOfMatrix(
+    matrix,
+    [],
+    [compare.baseline.id, compare.candidate.id],
+  )
+    .map((def) => evaluatorScope(matrix, compare, def))
+    .filter((scope) => scope.isPassFail && scope.rows.worse.length);
+  const rows = new Set(on.flatMap((scope) => scope.rows.worse));
+  const exact =
+    rows.size === worse.size && [...rows].every((id) => worse.has(id));
+  // An evaluator nothing names comes back as its bare id: never shown.
+  const named = on.every((scope) => typeof scope.def === "object");
+  return exact && named && on.length <= 2
+    ? on.map((scope) => scope.label).join(" or ")
+    : null;
 }
 
 /** One pair, with an overall success scope and an independent scope per evaluator. */

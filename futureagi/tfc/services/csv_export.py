@@ -16,6 +16,28 @@ DEFAULT_MAX_EXPORT_ROWS = 10_000
 _SPREADSHEET_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
+# Whole texts that start with a spreadsheet prefix but cannot call a function or
+# refer to another file or program. A spreadsheet may still calculate a few of
+# them when it opens the file, such as +1-415-555-0100. The same four as
+# PLAIN_TEXT_RES in frontend/src/sections/common/export/writers.js.
+_PLAIN_TEXT_RE = re.compile(
+    "|".join(
+        (
+            # One number: -0.5, +4915, 1e-3, -1,234.50, -5%; or only a sign, as
+            # in a "-" that stands for an empty value.
+            r" *(?:[-+]?(?:\d[\d,]*(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?%?|[-+])\s*",
+            # A phone number: +1 (415) 555-0100.
+            r"\+[0-9][0-9 ().-]*",
+            # A name: @cf/meta/llama-3.1-8b, @support.
+            r"@[A-Za-z0-9._/:-]+",
+            # A list item or a remark, "- too long", without a character a
+            # function call, an external link or an embedded formula needs.
+            r"- [^(|!=]*",
+        )
+    ),
+    re.ASCII,
+)
+
 
 @dataclass(frozen=True)
 class ExportColumn:
@@ -25,16 +47,37 @@ class ExportColumn:
     source: str | Callable[[Any], Any]
 
 
+def is_plain_csv_text(text: str) -> bool:
+    """Whether ``text`` as a whole is a number, a phone number, an ``@`` name or a
+    ``- `` list item: a text that cannot call a function or refer to another file
+    or program, though a spreadsheet may calculate a few of them."""
+    return _PLAIN_TEXT_RE.fullmatch(text) is not None
+
+
+def wants_exact_csv_values(request: Any) -> bool:
+    """Whether an export goes to a program: a request made with an API key.
+
+    A program reads the values themselves, so its file holds them unchanged. A
+    file downloaded in the web app may be opened in a spreadsheet, so its cells
+    go through ``sanitize_csv_cell``.
+    """
+    return getattr(request, "org_api_key", None) is not None
+
+
 def sanitize_csv_cell(value: Any) -> Any:
     """Neutralize string values starting with spreadsheet prefix characters while
-    preserving numeric and boolean types unchanged."""
+    preserving numeric and boolean types and plain texts unchanged."""
     if value is None:
         return ""
     if isinstance(value, (bool, int, float, Decimal)):
         return value
     text = str(value)
     stripped = text.lstrip(" ")
-    if stripped and stripped[0] in _SPREADSHEET_PREFIXES:
+    if (
+        stripped
+        and stripped[0] in _SPREADSHEET_PREFIXES
+        and not is_plain_csv_text(text)
+    ):
         return f"'{text}"
     return text
 

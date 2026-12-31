@@ -709,6 +709,17 @@ class TestOrgApiKeyBackfillAndRollbackCommand:
             }
             assert _raw_secret_row(legacy_key.id)[:2] == (legacy_secret, None)
 
+        # A Helm rollback puts back a Secret without the pepper, so the next
+        # upgrade makes another one: the keys work with it before the job of
+        # that upgrade seals them again.
+        with override_settings(
+            API_SECRET_PEPPER="another-pepper-0123456789abcdef0123456789",
+            API_SECRET_PEPPERS_RETIRED="",
+            ENV_TYPE="production",
+        ):
+            _assert_rest_auth_works(legacy_key.api_key, legacy_secret, user.id)
+            _assert_rest_auth_works(retired_key.api_key, GOLDEN_SECRET, user.id)
+
     def test_reconcile_org_api_keys_skips_ephemeral_and_seals_when_persistent(
         self, user, organization, workspace
     ):

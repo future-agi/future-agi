@@ -40,6 +40,7 @@ import Iconify from "src/components/iconify";
 import ActionReason from "../components/ActionReason";
 import { useSkillsAccess } from "../utils/access";
 import ArchiveConfirmContent from "../library/archiveCopy";
+import { RunInConsoleButton } from "../components/RunInConsole";
 import ObjectHeader from "../components/ObjectHeader";
 import VersionSelect from "../components/VersionSelect";
 import { ClosableDialog } from "src/components/custom-dialog";
@@ -341,6 +342,7 @@ function DetailContent({ skill, preview }) {
                 Use skill
               </Button>
             )}
+            <RunInConsoleButton skill={skill} />
             <Button
               aria-describedby={isViewer ? "detail-action-reason-1" : undefined}
               disabled={!canWrite}

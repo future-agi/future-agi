@@ -7,6 +7,7 @@ import {
   waitFor,
 } from "src/utils/test-utils";
 import BulkExportButton from "../BulkExportButton";
+import BulkExportScheduleDialog from "../BulkExportScheduleDialog";
 
 const { post, get, enqueueSnackbar } = vi.hoisted(() => ({
   post: vi.fn(),
@@ -42,9 +43,18 @@ const columns = [
 async function openScheduleForm(destinationLabel) {
   get.mockResolvedValue({ data: { fields: columns } });
   render(
-    <BulkExportButton projectId="project" rowType="traces" filters={[]} />,
+    <BulkExportScheduleDialog
+      schedule
+      projectId="project"
+      rowType="traces"
+      filters={{ filters: [] }}
+      format="csv"
+      initialFields={[]}
+      initialCompression="none"
+      onApply={vi.fn()}
+      onClose={vi.fn()}
+    />,
   );
-  fireEvent.click(screen.getByRole("button", { name: "Schedule export" }));
   await screen.findByLabelText("Trace Name");
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Destination" }));
   fireEvent.click(
@@ -81,6 +91,11 @@ describe("warehouse export destinations", () => {
       "autocomplete",
       "off",
     );
+    expect(
+      screen
+        .getByLabelText("Service account JSON")
+        .closest("[data-sentry-block].ph-no-capture"),
+    ).not.toBeNull();
     fireEvent.click(create);
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
     const [url, body] = post.mock.calls[0];

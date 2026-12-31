@@ -115,6 +115,7 @@ import {
   groupOfColumn,
   listFields,
   matchLine,
+  queryableGroup,
   savedListState,
   urlFromFilters,
 } from "./organize/datasetListView";
@@ -274,6 +275,9 @@ const DevelopView = () => {
     (next) => setView({ f: urlFromFilters(next), page: 0 }),
     [setView],
   );
+  // The list never asks for a Group by the server would refuse.
+  const queryGroup =
+    caps.listGroupBy && serverListQuery ? queryableGroup(view.group) : "";
   const { data, isLoading, isError, error, refetch } = useDatasetListQuery({
     page: view.page,
     pageSize: view.size,
@@ -281,7 +285,7 @@ const DevelopView = () => {
     sortBy,
     sortOrder,
     filters: view.f,
-    groupBy: view.group,
+    groupBy: queryGroup,
     starred: starredOnly,
     folderPath:
       railPick(filters).kind === "folder"
@@ -291,6 +295,17 @@ const DevelopView = () => {
           : undefined,
   });
   const folderInventory = useRealFolderInventory(caps.real && caps.listFolders);
+  // The Filter and Group by menus list the values and metadata keys of every
+  // dataset, so they are read when a menu first opens, not with each page.
+  const [valuesWanted, setValuesWanted] = useState(false);
+  const readValues = caps.real && serverListQuery && valuesWanted;
+  const valuesQ = useDatasetListQuery(
+    { pageSize: 1, includeFacets: true },
+    { enabled: readValues },
+  );
+  const allValues = readValues ? valuesQ.data : null;
+  const facets = allValues?.facets ?? data?.facets;
+  const metadataTypes = allValues?.metadataTypes ?? data?.metadataTypes;
   // A refused query (a stale link's condition) keeps the page: the chips
   // stay so the condition can be removed, and the sentence says why.
   const refused = queryErrorSentence(error);
@@ -334,16 +349,11 @@ const DevelopView = () => {
   });
 
   const fields = useMemo(
-    () => listFields(data?.facets, data?.metadataTypes),
-    [data?.facets, data?.metadataTypes],
+    () => listFields(facets, metadataTypes),
+    [facets, metadataTypes],
   );
   // Group by rides the list query whenever server-backed querying is active.
-  const groupBy =
-    caps.listGroupBy &&
-    serverListQuery &&
-    fields.some((f) => f.id === view.group)
-      ? view.group
-      : "";
+  const groupBy = fields.some((f) => f.id === queryGroup) ? queryGroup : "";
   const grouped = Boolean(groupBy) && Array.isArray(data?.groups);
   const visibleGroups = useMemo(
     () =>
@@ -735,7 +745,7 @@ const DevelopView = () => {
         keywords: ["observe", "sessions", "import"],
         icon: "solar:plug-circle-linear",
         run: () => openAdd({ path: "fromProduction" }),
-        // L1: not offered on the real backend (imports are not traced).
+        // Offered with the sheet it opens (productionImportCaps).
         when: () => canCreate && caps.listFromTracesCommand,
       },
     ],
@@ -848,17 +858,36 @@ const DevelopView = () => {
   const showStarredInMore = caps.real && caps.listStars && !railShown;
   const showFolderInMore = caps.real && caps.listFolders;
   const moreItemsShown = showStarredInMore || showFolderInMore;
+  // A refused read can come from the filter, or from anything else the URL
+  // holds. Offer only what changes the next request, and always a way to ask
+  // again, so no refusal leaves a button that does nothing.
+  const filterSent = Boolean(view.f);
+  const viewSet =
+    filterSent || searching || starredOnly || Boolean(view.group || view.page);
+  const sortSet = view.sort !== LIST_URL_DEFAULTS.sort;
+  const resetListView = () => {
+    cancelPendingSearch();
+    setSearchInput("");
+    setView({ ...LIST_URL_DEFAULTS, size: view.size, starred: false });
+  };
   const emptyNode = refused ? (
     <EmptyState
       compact
       icon="solar:filter-outline"
-      title="This filter can't be answered"
+      title={
+        filterSent
+          ? "This filter can't be answered"
+          : "This view can't be answered"
+      }
       body={refused}
       actions={[
-        {
-          label: "Clear filters",
-          onClick: () => setFilters([]),
-        },
+        ...(filterSent
+          ? [{ label: "Clear filters", onClick: () => setFilters([]) }]
+          : []),
+        ...(viewSet || sortSet
+          ? [{ label: "Reset view", onClick: resetListView }]
+          : []),
+        { label: "Try again", onClick: () => refetch() },
       ]}
     />
   ) : starredOnly ? (
@@ -1112,11 +1141,21 @@ const DevelopView = () => {
             onFilters={setFilters}
             group={groupBy}
             onGroup={(group) => setView({ group, page: 0 })}
-            facets={data?.facets}
-            metadataTypes={data?.metadataTypes}
+            facets={facets}
+            metadataTypes={metadataTypes}
             items={data?.items}
             available={serverListQuery}
             disabled={listFailed}
+            onOpen={() => {
+              setValuesWanted(true);
+              if (valuesQ.isError) valuesQ.refetch();
+            }}
+            valuesLoading={readValues && valuesQ.isLoading}
+            valuesError={
+              readValues && valuesQ.isError
+                ? "Couldn't load the values. Close this and open it again to retry."
+                : null
+            }
           />
         )}
         {/* IT-R5 G2 S4: one `View` (columns and the hidden count inside),
@@ -1134,7 +1173,8 @@ const DevelopView = () => {
             caps.listSavedViews
               ? {
                   state: savedListState(view),
-                  onApply: (state) => setView(applySavedListState(state)),
+                  onApply: (state) =>
+                    setView({ starred: false, ...applySavedListState(state) }),
                   canShare: canEdit,
                 }
               : undefined
@@ -1227,8 +1267,8 @@ const DevelopView = () => {
           <DatasetFilterChips
             filters={filters}
             onFilters={setFilters}
-            facets={data?.facets}
-            metadataTypes={data?.metadataTypes}
+            facets={facets}
+            metadataTypes={metadataTypes}
             leftOut={data?.leftOut}
           />
           {(refused || linkFilterError) && (
@@ -1489,8 +1529,11 @@ const DevelopView = () => {
                 label: "Compare datasets",
                 icon: "solar:transfer-horizontal-linear",
                 onClick: () => setCompareOpen(true),
+                disabled: !canEdit,
                 hidden: selectedItems.length < 2 || isPrototypeMode(),
-                tooltip: "Compare these datasets column by column",
+                tooltip: canEdit
+                  ? "Compare these datasets column by column"
+                  : "Viewers can't compare datasets",
               },
               {
                 label: "Organize",

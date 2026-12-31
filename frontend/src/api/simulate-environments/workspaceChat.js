@@ -290,7 +290,13 @@ export function useWorkspaceChat(
       };
       setPending((prev) => [
         ...prev,
-        { id: requestId, text: content, variables },
+        {
+          id: requestId,
+          text: content,
+          // Session replay keeps only an empty box for an environment value.
+          replayBlocked: open?.type === "supply_missing_env_var",
+          variables,
+        },
       ]);
       mutate(variables);
     },
@@ -575,7 +581,12 @@ export function useWorkspaceChat(
     const extra = pending.flatMap((p) =>
       p.failed
         ? [
-            { id: `${p.id}-u`, role: "user", text: p.text },
+            {
+              id: `${p.id}-u`,
+              role: "user",
+              text: p.text,
+              replayBlocked: p.replayBlocked,
+            },
             {
               id: `${p.id}-e`,
               role: "builder",
@@ -589,7 +600,14 @@ export function useWorkspaceChat(
               ],
             },
           ]
-        : [{ id: `${p.id}-u`, role: "user", text: p.text }],
+        : [
+            {
+              id: `${p.id}-u`,
+              role: "user",
+              text: p.text,
+              replayBlocked: p.replayBlocked,
+            },
+          ],
     );
     return [...turns, ...extra];
   }, [turns, pending, retry]);

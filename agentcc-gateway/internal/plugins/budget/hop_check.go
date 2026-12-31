@@ -17,7 +17,9 @@ import (
 // spend is booked under that model, so a model whose budget is spent is
 // never reached by moving to it. It takes no cap or slot. At the global
 // tracker's levels it holds the hop's estimate against the per-model limit,
-// less what the request holds of that model already, until the request ends.
+// less what the request holds of that model already, until the request ends. When
+// less than that is left and no other call holds any of the limit, the hop is sent
+// and holds what is left.
 // Before ProcessRequest, after ProcessResponse (a mirror's target) and in a
 // dry run it only reads what is spent and held, whatever the hop costs. A
 // level past its per-model limit refuses the hop when it blocks; a throttle
@@ -58,7 +60,7 @@ func (p *Plugin) CheckHop(ctx context.Context, rc *models.RequestContext, provid
 				names = append(names, trimmed)
 			}
 			for _, name := range names {
-				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name, FullOutput: true}); e.State == Estimated {
+				if e := p.estimate(ctx, rc, Attempt{Provider: providerID, Model: name}); e.State == Estimated {
 					est, longPrompt = e.USD, e.LongPrompt
 					break
 				}

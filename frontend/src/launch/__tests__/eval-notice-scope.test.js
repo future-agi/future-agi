@@ -94,13 +94,19 @@ describe("eval version notice scope", () => {
 });
 
 describe("eval version notice scope with showUnreleased on (unreleased parts shown)", () => {
-  it("shows the notice, the chips and every inventory option without a claim", () => {
+  it("shows the notice, the chips and every inventory option but those that wait for a claim", () => {
     setLaunchOverrideForTest({ showUnreleased: true });
+    // A surface the server can't back yet stays out whatever the switch says.
+    const waitsForClaim = (option) =>
+      surfacesOfOption(option).some((s) => s.requiresClaim);
     for (const basic of [false, true]) {
       const state = launch(basic, []);
       expect(surfaceShownIn(NOTICE, state), `basic=${basic}`).toBe(true);
       expect(surfaceShownIn(CHIPS, state), `basic=${basic}`).toBe(true);
-      expect([...hiddenOptions(state)], `basic=${basic}`).toEqual([]);
+      expect(
+        [...hiddenOptions(state)].filter((o) => !waitsForClaim(o)),
+        `basic=${basic}`,
+      ).toEqual([]);
     }
   });
 });

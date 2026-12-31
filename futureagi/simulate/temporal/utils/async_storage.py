@@ -374,15 +374,16 @@ async def _convert_audio_url_to_s3_async_with_size(
             # call_id even when their optional observability project is absent.
             admission = partial(admission, call_execution_id=call_id)
         loop = asyncio.get_running_loop()
-        # Resolve the tenant and check the pause before any recording IO. Run
-        # synchronous DB/Redis admission off the activity event-loop thread.
-        await loop.run_in_executor(None, admission, project_id)
         object_key_base = _rehost_object_key_base(
             call_id, url_type, project_id, provider, provider_call_id
         )
+        # A copy that exists stores nothing new: a later poll keeps returning it.
         existing = _existing_rehosted_audio(object_key_base)
         if existing:
             return existing
+        # Resolve the tenant and check the pause before any download. Run
+        # synchronous DB/Redis admission off the activity event-loop thread.
+        await loop.run_in_executor(None, admission, project_id)
 
         # Check provider-supplied URLs before downloading. Authenticated downloads
         # start at a fixed endpoint; both paths check each new connection, including
@@ -650,13 +651,14 @@ def convert_audio_url_to_s3_sync(
             require_recording_rehost_admission,
         )
 
-        require_recording_rehost_admission(project_id)
         object_key_base = _rehost_object_key_base(
             call_id, url_type, project_id, provider
         )
+        # A copy that exists stores nothing new: a later poll keeps returning it.
         existing = _existing_rehosted_audio(object_key_base)
         if existing:
             return existing
+        require_recording_rehost_admission(project_id)
 
         if vapi_authenticated:
             audio_bytes = VapiRecordingService.download_artifact_sync(

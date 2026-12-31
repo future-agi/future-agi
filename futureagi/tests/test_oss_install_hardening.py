@@ -26,7 +26,7 @@ INSTALL_PS1 = ROOT / "bin" / "install.ps1"
 # Sourced by bin/install, bin/uninstall and bin/dev.
 INSTALL_LIB = ROOT / "bin" / "lib"
 # The code-executor base the Dockerfile pins.
-SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.4"
+SANDBOX_EXECUTOR_BASE = "futureagi/code-executor-base:v1.1.5"
 EXECUTOR_BUILD = "build -t futureagi/code-executor:local futureagi/code-executor"
 BACKFILL_SH = ROOT / "bin" / "property-catalog-backfill"
 BACKFILL_PS1 = ROOT / "bin" / "property-catalog-backfill.ps1"
@@ -513,7 +513,8 @@ project() {
 
 # "service image" for each service of the stack COMPOSE_FILE selects, as the
 # YAML `config` below lists them. Unset tags take the compose files' pinned
-# release default.
+# release default; the backend's is the oldest collector tag the tests pin, as
+# bin/install refuses a collector older than the backend.
 stack_services() {
   local version collector frontend gateway
   # As in Compose: an image tag from the environment, even empty, wins over .env.
@@ -523,7 +524,7 @@ stack_services() {
     frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
     gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
     printf '%s\n' "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
-      "backend futureagi/future-agi:${version:-v1.66.0}" \
+      "backend futureagi/future-agi:${version:-v1.52.0}" \
       "fi-collector futureagi/fi-collector:${collector:-local}" \
       "frontend futureagi/frontend:${frontend:-v1.66.0}" \
       "postgres postgres:16"
@@ -723,7 +724,7 @@ if [ "$1" = "compose" ]; then
         frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
         gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
         set -- "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
-          "backend futureagi/future-agi:${version:-v1.66.0}" \
+          "backend futureagi/future-agi:${version:-v1.52.0}" \
           "fi-collector futureagi/fi-collector:${collector:-local}" \
           "frontend futureagi/frontend:${frontend:-v1.66.0}" \
           "postgres postgres:16"
@@ -2609,9 +2610,12 @@ def test_an_existing_install_keeps_its_secrets_and_fills_only_stateless_keys(
         "PG_PASSWORD MINIO_ROOT_PASSWORD AGENTCC_INTERNAL_API_KEY AGENTCC_ADMIN_TOKEN "
         "CH_PASSWORD still use the defaults published in this repository"
     ) in stderr
-    # No state depends on these three, so an existing install gets them too.
+    # The app keeps its encryption key on the data volume: one written here
+    # would win over it and leave every saved credential unreadable.
+    assert not values.get("INTEGRATION_ENCRYPTION_KEY")
+    assert "/data/.integration-encryption-key" in stderr
+    # No state depends on these, so an existing install gets them too.
     assert re.fullmatch(r"[0-9a-f]{64}", values["REDIS_PASSWORD"])
-    assert len(base64.urlsafe_b64decode(values["INTEGRATION_ENCRYPTION_KEY"])) == 32
     # Without it the app refuses the gateway's request logs.
     assert re.fullmatch(r"[0-9a-f]{64}", values["AGENTCC_WEBHOOK_SECRET"])
     assert re.fullmatch(r"[0-9a-f]{64}", values["FI_COLLECTOR_ADMIN_TOKEN"])
@@ -2981,7 +2985,7 @@ def _published_ports(compose: Path, profile: str) -> set[str]:
             continue
         for mapping in service.get("ports", []):
             found = re.fullmatch(
-                r"(?:(?:127\.0\.0\.1|\$\{[A-Z_]+:?-127\.0\.0\.1\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
+                r"(?:(?:127\.0\.0\.1|\$\{FI_[A-Z]+_BIND-\}):)?\$\{([A-Z_]+):-(\d+)\}:\d+",
                 mapping,
             )
             assert found, (
@@ -3067,13 +3071,91 @@ def test_installer_preserves_custom_ui_and_gateway_bind_settings(
     assert values["FI_GATEWAY_BIND"] == "0.0.0.0"
 
 
+def test_a_new_install_keeps_the_ui_and_the_gateway_on_this_machine(
+    tmp_path: Path,
+) -> None:
+    script, environment, _ = _installer_sandbox(tmp_path, CI="1")
+    # An exported bind is the operator's choice, as one in .env is.
+    environment["FI_GATEWAY_BIND"] = "10.0.0.5"
+
+    code, _, stderr = _run_installer(script, environment, "--no-up")
+
+    assert code == 0, stderr
+    values = _env_values(script.parents[1])
+    assert values["FI_UI_BIND"] == "127.0.0.1"
+    assert "FI_GATEWAY_BIND" not in values
+
+
+@pytest.mark.parametrize("wipe", [False, True])
+def test_an_install_that_has_volumes_keeps_its_unset_binds(
+    tmp_path: Path, wipe: bool
+) -> None:
+    """Its containers may be gone (`docker compose down`): unset stays every
+    interface."""
+    script, environment, _ = _installer_sandbox(
+        tmp_path,
+        CI="1",
+        FAGI_STUB_VOLUMES="futureagi_app-data futureagi_postgres-data",
+    )
+    repo = script.parents[1]
+    (repo / ".env").write_text(SANDBOX_ENV_EXAMPLE, encoding="utf-8")
+
+    code, _, stderr = _run_installer(
+        script, environment, *(["--wipe-volumes"] if wipe else []), "--no-up"
+    )
+
+    assert code == 0, stderr
+    values = _env_values(repo)
+    assert "FI_UI_BIND" not in values
+    assert "FI_GATEWAY_BIND" not in values
+
+
+@pytest.mark.parametrize(
+    ("extra", "exported", "expected"),
+    [
+        ("", {}, {"FI_UI_BIND": "127.0.0.1", "FI_GATEWAY_BIND": "127.0.0.1"}),
+        (
+            "FI_UI_BIND=\n",
+            {"FI_GATEWAY_BIND": "10.0.0.5"},
+            {"FI_UI_BIND": ""},
+        ),
+    ],
+)
+def test_the_power_shell_installer_binds_a_new_install_to_this_machine(
+    tmp_path: Path, extra: str, exported: dict[str, str], expected: dict[str, str]
+) -> None:
+    if shutil.which("pwsh") is None:
+        pytest.skip("pwsh is unavailable")
+    (tmp_path / ".env").write_text("SECRET_KEY=kept\n" + extra, encoding="utf-8")
+    result = subprocess.run(
+        [
+            "pwsh",
+            "-NoProfile",
+            "-Command",
+            f". '{INSTALL_LIB / 'env.ps1'}'; . '{INSTALL_LIB / 'ports.ps1'}'; "
+            "Set-NewInstallLoopbackBinds",
+        ],
+        cwd=tmp_path,
+        env={**os.environ, **exported},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    values = _env_values(tmp_path)
+    assert values.pop("SECRET_KEY") == "kept"
+    assert values == expected
+
+
 def test_install_summary_accounts_for_loopback_ui_and_gateway_binds(
     tmp_path: Path,
 ) -> None:
     repo = tmp_path / "repo"
     shutil.copytree(ROOT / "bin", repo / "bin")
     (repo / ".env").write_text(
-        "VITE_HOST_API=http://192.0.2.10:8000\n",
+        "VITE_HOST_API=http://192.0.2.10:8000\n"
+        "FI_UI_BIND=127.0.0.1\n"
+        "FI_GATEWAY_BIND=127.0.0.1\n",
         encoding="utf-8",
     )
     script = """
@@ -3103,22 +3185,23 @@ def test_install_summary_accounts_for_loopback_ui_and_gateway_binds(
     assert "FI_UI_BIND=127.0.0.1" in loopback.stdout
     assert "FI_GATEWAY_BIND=127.0.0.1" in loopback.stdout
 
-    (repo / ".env").write_text(
-        "VITE_HOST_API=http://192.0.2.10:8000\n"
-        "FI_UI_BIND=0.0.0.0\n"
-        "FI_GATEWAY_BIND=0.0.0.0\n",
-        encoding="utf-8",
-    )
-    exposed = subprocess.run(
-        ["bash", "-c", script, "-", str(repo)],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=30,
-    )
-    assert "Other devices on your network: http://192.0.2.10:3000" in exposed.stdout
-    assert "FI_UI_BIND=127.0.0.1" not in exposed.stdout
+    # Unset is every interface, as 0.0.0.0 is.
+    for binds in ("FI_UI_BIND=0.0.0.0\nFI_GATEWAY_BIND=0.0.0.0\n", ""):
+        (repo / ".env").write_text(
+            "VITE_HOST_API=http://192.0.2.10:8000\n" + binds,
+            encoding="utf-8",
+        )
+        exposed = subprocess.run(
+            ["bash", "-c", script, "-", str(repo)],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+        assert "Other devices on your network: http://192.0.2.10:3000" in exposed.stdout
+        assert "FI_UI_BIND=" not in exposed.stdout
+        assert "FI_GATEWAY_BIND=" not in exposed.stdout
 
 
 def test_from_source_builds_every_image_in_order_and_never_pulls_them(
@@ -3135,11 +3218,13 @@ def test_from_source_builds_every_image_in_order_and_never_pulls_them(
     assert builds[:4] == [
         "build -t futureagi/future-agi:local -f futureagi/Dockerfile.oss "
         "--build-arg IMAGE_VARIANT=slim futureagi",
-        # The Skills trace UI, the Insights hub, the Topics tab and its explore
-        # views, and the change explainer stay off unless a local builder opts in.
+        # The Skills trace UI stays off unless a local builder opts in;
+        # the Insights hub, Topics, close-loop and change explainer are on by
+        # default.
         "build -t futureagi/frontend:local --build-arg VITE_SKILL_TRACES=off "
-        "--build-arg VITE_INSIGHTS_HUB=off --build-arg VITE_TOPICS_TAB=off "
-        "--build-arg VITE_TOPICS_EXPLORE=off --build-arg VITE_WHY_EXPLAINER=off "
+        "--build-arg VITE_INSIGHTS_HUB=on --build-arg VITE_TOPICS_TAB=on "
+        "--build-arg VITE_TOPICS_EXPLORE=on --build-arg VITE_TOPICS_LIVE=on "
+        "--build-arg VITE_TOPICS_CLOSE_LOOP=on --build-arg VITE_WHY_EXPLAINER=on "
         "frontend",
         "build -t futureagi/fi-collector:local fi-collector",
         "build -t futureagi/agentcc-gateway:local agentcc-gateway",
@@ -5796,6 +5881,27 @@ class TestInstallersReadThePinFromTheResolvedCollectorImage:
             "docker compose build worker-extra sidecar failed; the output above"
             " names the error. Fix it, then re-run ./bin/install." in stderr
         )
+        assert not (state / "up.argv").exists()
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            # FUTURE_AGI_VERSION empty: the compose file's release, v1.52.0 here.
+            pytest.param("FI_COLLECTOR_VERSION=v1.51.0\n", id="default-backend"),
+            pytest.param(
+                "FUTURE_AGI_VERSION=v1.53.0\nexport FI_COLLECTOR_VERSION='v1.52.0'\n",
+                id="raised-backend",
+            ),
+        ],
+    )
+    def test_a_pin_older_than_the_backend_stops_before_the_pull(
+        self, tmp_path: Path, setting: str
+    ) -> None:
+        code, _, stderr, _, state = self._install(tmp_path, setting)
+
+        assert code == 1
+        assert "is older than the backend" in stderr
+        assert not (state / "pull.argv").exists()
         assert not (state / "up.argv").exists()
 
     def test_both_installers_read_the_resolved_image_not_the_env_file(self) -> None:

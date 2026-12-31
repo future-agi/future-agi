@@ -66,7 +66,9 @@ CAUSE_CHANGE, CAUSE_REPLACED, CAUSE_DELETED = (
     "version_deleted",
 )
 
-PROTECTED_SYSTEM_LABEL_NAMES = frozenset({"production"})
+# System labels (lower case) that only admins may move. Empty: every member may move
+# Production through the API, as in v1.68.0.
+PROTECTED_SYSTEM_LABEL_NAMES: frozenset[str] = frozenset()
 
 
 class StaleLabelRevisionError(Exception):
@@ -103,7 +105,7 @@ class ProtectedPromptLabelError(Exception):
 
 
 def is_protected_label(label: PromptLabel) -> bool:
-    """Return True if ``label`` is protected (the system Production label or metadata-protected)."""
+    """Return True if ``label`` is metadata-protected or named in ``PROTECTED_SYSTEM_LABEL_NAMES``."""
     if (
         label.type == LabelTypeChoices.SYSTEM.value
         and (label.name or "").strip().lower() in PROTECTED_SYSTEM_LABEL_NAMES

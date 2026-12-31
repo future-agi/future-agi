@@ -17,11 +17,12 @@ import { EMBED_STATUS } from "./use-embed-session";
 // refused), or no hello in time.
 //
 // A surface may name its own next step through `copy`:
-// - `copy.action(status)` returns { label, onClick, testId } to replace the
+// - `copy.action(status)` returns { label, onClick, disabled, testId } to replace the
 //   default button (Reconnect, or Try again after no hello) for that state,
 //   and adds the button under the spinner while waiting. Studio uses it when a
 //   reconnect cannot bring a key back, so the button goes where one can be
-//   pasted. Without it (the Console), the panel is unchanged.
+//   pasted. Without it (the Console), the panel is unchanged. Its `secondary`,
+//   of the same shape, is a second button beside it once nothing is awaited.
 // - `copy.waitingNote` is one sentence under the spinner, e.g. that this
 //   attempt has no key and will ask for the link.
 // - `copy.slow` ({ note, retry }) is the sentence and the retry button under the
@@ -106,6 +107,7 @@ export default function EmbedGateOverlay({
       color="inherit"
       size="small"
       sx={gateActionSx}
+      disabled={action.disabled}
       onClick={action.onClick}
       data-testid={action.testId}
     >
@@ -202,6 +204,18 @@ export default function EmbedGateOverlay({
                 {status === EMBED_STATUS.timeout ? "Try again" : "Reconnect"}
               </Button>
             )}
+            {action?.secondary ? (
+              <Button
+                variant="outlined"
+                size="small"
+                color="inherit"
+                disabled={action.secondary.disabled}
+                onClick={action.secondary.onClick}
+                data-testid={action.secondary.testId}
+              >
+                {action.secondary.label}
+              </Button>
+            ) : null}
             {openHref ? (
               <Button
                 variant="outlined"

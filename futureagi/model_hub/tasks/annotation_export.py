@@ -69,7 +69,7 @@ def _iter_item_chunks(items_qs, chunk_size):
             return
 
 
-def render_export(job):
+def render_export(job, *, sanitize: bool = True):
     """Render a job's whole export into a spooled file, chunk by chunk.
 
     Returns ``(fileobj, item_count, size)`` with *fileobj* rewound and holding
@@ -85,7 +85,7 @@ def render_export(job):
     with force_primary(), transaction.atomic(using="default"):
         with connections["default"].cursor() as cursor:
             cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        return _render_export_snapshot(job)
+        return _render_export_snapshot(job, sanitize=sanitize)
 
 
 def _export_scope(job, queue):
@@ -105,7 +105,7 @@ def _export_scope(job, queue):
     return organization, job.workspace or queue.workspace
 
 
-def _render_export_snapshot(job):
+def _render_export_snapshot(job, *, sanitize: bool = True):
     from model_hub.utils.score_recording_gate import ScoreRecordingGate
     from model_hub.views.annotation_queues import (
         QUEUE_EXPORT_CSV_HEADER,
@@ -141,7 +141,7 @@ def _render_export_snapshot(job):
             writer = csv.writer(text)
             writer.writerow(QUEUE_EXPORT_CSV_HEADER)
             for chunk in _iter_item_chunks(items_qs, EXPORT_CHUNK_SIZE):
-                write_queue_export_csv_rows(writer, rows_for(chunk))
+                write_queue_export_csv_rows(writer, rows_for(chunk), sanitize=sanitize)
                 item_count += len(chunk)
         else:
             text.write("[")
@@ -256,7 +256,7 @@ def _temporal_execution():
 
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
-def export_annotation_queue_async(job_id):
+def export_annotation_queue_async(job_id, sanitize: bool = True):
     """Build a large queue export on a worker and store it for download.
 
     Triggered from ``AnnotationQueueViewSet.export_annotations`` when the queue
@@ -307,7 +307,9 @@ def export_annotation_queue_async(job_id):
             raise ValueError(
                 "The annotation queue was deleted before export completed."
             )
-        fileobj, item_count, size = render_export(job)
+        fileobj, item_count, size = (
+            render_export(job) if sanitize else render_export(job, sanitize=False)
+        )
         # Fence old attempts before touching the shared object. The row lock also
         # serializes upload + success with redelivery and parent SET_NULL deletion.
         with transaction.atomic():

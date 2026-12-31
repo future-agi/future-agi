@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: crowfly
 id: vendor-mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -39,3 +39,62 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Crowfly-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "com.crowfly.booking.created.v1"
+      description: "A booking is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Crowfly-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "ce-id"
+        eventTypeHeader: "ce-type"
+      sources:
+        - { fact: event, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+    - event: "com.crowfly.payment.created.v1"
+      description: "A payment is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Crowfly-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: headers
+        eventIdHeader: "ce-id"
+        eventTypeHeader: "ce-type"
+      sources:
+        - { fact: event, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.crowfly.org/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdHeader, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypeHeader, url: "https://developers.crowfly.org/docs/webhooks/events", fetchedAt: 2026-12-31 }

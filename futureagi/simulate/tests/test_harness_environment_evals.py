@@ -17,7 +17,10 @@ from rest_framework.test import APIClient
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
 from simulate.models import CallExecution, SimulateEvalConfig, TestExecution
-from simulate.services.harness_evals import EVAL_RUN_CREDITS, offerable_eval_names
+from simulate.services.harness_evals import (
+    JUDGED_EVAL_RUN_CREDITS,
+    offerable_eval_names,
+)
 from simulate.services.harness_run_evals import (
     EVAL_QUEUE_STAMP_WINDOW,
     EVAL_QUEUED_KEY,
@@ -321,7 +324,9 @@ def test_available_subtracts_a_row_bound_under_the_harness_own_column_name(
 
 
 @pytest.mark.django_db
-def test_selected_excludes_empty_mapping_rows(env_client, environment, workspace):
+def test_selected_excludes_empty_mapping_rows(
+    env_client, environment, workspace, dollar_credit_client
+):
     """An empty-mapping row is bound but was never selected, so it is not
     listed and does not count."""
     from simulate.services.alk_simulate_ingestion import (
@@ -351,7 +356,7 @@ def test_selected_excludes_empty_mapping_rows(env_client, environment, workspace
         {"key": "conversation", "source": "voice_recording", "label": "Call recording"}
     ]
     assert row["source"] == "system"
-    assert row["credits_per_run"] == EVAL_RUN_CREDITS
+    assert row["credits_per_run"] == JUDGED_EVAL_RUN_CREDITS
     assert row["charges_judge_tokens"] is True
 
 

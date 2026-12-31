@@ -20,7 +20,6 @@ from model_hub.models.evals_metric import EvalTemplateVersion, UserEvalMetric
 from model_hub.models.experiments import ExperimentRun, ExperimentsTable
 from model_hub.models.run_prompt import PromptVersion
 from model_hub.services.dataset_version_service import JsonObject
-from model_hub.services.eval_template_as_of import built_in_first_version
 from model_hub.services.evaluator_comparison_identity import (
     finalize_comparison_identities,
     with_comparison_identity,
@@ -33,6 +32,12 @@ from model_hub.services.experiment_run_writes import (
     _digest,
     _identities,
     pin_run_plan,
+)
+from model_hub.services.recorded_evaluators import (
+    DEFINITION,
+    DEFINITION_SOURCE,
+    is_definition,
+    recorded_version,
 )
 from model_hub.services.run_metadata_public import RESERVED_METADATA_KEYS
 from tfc.routers import force_primary
@@ -144,12 +149,26 @@ def _evaluator_snapshots(
         ):
             raise RunWriteError("evaluator template was not found in this tenant")
         selected = (selected_versions or {}).get(str(metric.id))
-        pin = (
-            EvalTemplateVersion._base_manager.filter(pk=selected).first()
-            if selected
-            else EvalTemplateVersion.objects.resolve_for_metric(metric)
-            or built_in_first_version(template)
-        )
+        # A built-in evaluator has no saved version: its definition is pinned.
+        if selected:
+            pin = EvalTemplateVersion._base_manager.filter(pk=selected).first()
+            if pin is None:
+                # Built-in evaluators are pinned by an unsaved definition
+                # fingerprint, so there is intentionally no version row to
+                # resolve when that evaluator is sent back to /evaluate/.
+                current = recorded_version(
+                    metric, version.organization_id, version.workspace_id
+                )
+                if is_definition(current) and str(current.id) == str(selected):
+                    pin = current
+                elif is_definition(current):
+                    raise RunWriteError(
+                        "This built-in evaluator changed since the run was recorded"
+                    )
+        else:
+            pin = recorded_version(
+                metric, version.organization_id, version.workspace_id
+            )
         if pin is None or pin.deleted or pin.eval_template_id != template.id:
             raise RunWriteError("evaluator has no valid resolved version")
         if pin.organization_id not in (
@@ -178,6 +197,7 @@ def _evaluator_snapshots(
                 "evaluator_version_id": str(pin.id),
                 "template_id": str(template.id),
                 "version_number": pin.version_number,
+                **({DEFINITION_SOURCE: DEFINITION} if is_definition(pin) else {}),
                 # The binding's run settings; the binding keeps its own.
                 "binding_config": run_settings(metric.config),
                 "binding_model": metric.model,

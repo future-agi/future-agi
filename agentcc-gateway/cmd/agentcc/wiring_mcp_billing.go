@@ -1223,7 +1223,8 @@ func mcpSpendPause(client *redis.Client, now func() time.Time) func(*mcp.CallCon
 		if orgID == "" {
 			return nil
 		}
-		switch paused, err := pauses.of(cc.Context(), orgID); {
+		paused, payment, err := pauses.ofWithReason(cc.Context(), orgID)
+		switch {
 		case !paused:
 			return nil
 		case err != nil:
@@ -1237,7 +1238,11 @@ func mcpSpendPause(client *redis.Client, now func() time.Time) func(*mcp.CallCon
 			}
 		}
 		d := apiErrorToMCPDenial(spendguard.ErrBudgetPaused())
-		d.Message = quotaplugin.TotalSpendPausedMessage
+		if payment {
+			d.Message = quotaplugin.PaymentPausedMessage
+		} else {
+			d.Message = quotaplugin.TotalSpendPausedMessage
+		}
 		return d
 	}
 }

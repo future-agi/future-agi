@@ -1,7 +1,7 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, fireEvent, render } from "@testing-library/react";
+import { MemoryRouter, useSearchParams } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AllCommunityModule, ModuleRegistry } from "ag-grid-community";
 import { AllEnterpriseModule } from "ag-grid-enterprise";
@@ -121,7 +121,14 @@ vi.mock(
 
 import { getDatasetQueryKey } from "src/api/develop/develop-detail";
 import logger from "src/utils/logger";
-import { useDevelopSearchStore } from "../../states";
+import {
+  useDevelopFilterStore,
+  useDevelopSearchStore,
+  useDevelopSelectedRowsStore,
+} from "../../states";
+import { describeShownRows } from "../DataGrid/shownRows";
+import { useDataGridViewStore } from "../DataGrid/useDataGridView";
+import { useAsOfViewStore } from "../Versions/versionedSource";
 import DevelopDataV2 from "../DevelopDataV2";
 import { DUMMY_ROWS } from "../common";
 
@@ -196,11 +203,13 @@ const createClient = () =>
     defaultOptions: { queries: { retry: false, staleTime: 5000 } },
   });
 
-const renderGrid = (client = createClient()) =>
+// `versioned` is the dataset page's grid; scenario grids are not.
+const renderGrid = (client = createClient(), { versioned, extra } = {}) =>
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <DevelopDataV2 datasetId="dataset-1" />
+        <DevelopDataV2 datasetId="dataset-1" versioned={versioned} />
+        {extra}
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -513,6 +522,383 @@ describe("DevelopDataV2 while an uploaded file is processing", () => {
     await advance(30000);
 
     expect(gridRowIds()).toEqual(ROW_IDS);
+  });
+});
+
+// The bar deletes what the filters leave at that moment, and with none left it
+// deletes the whole dataset. Its select all must not outlive its filters.
+describe("DevelopDataV2 select all when the filters change", () => {
+  const column = {
+    id: "col-a",
+    name: "question",
+    eval_tag: [],
+    is_frozen: null,
+    is_visible: true,
+    data_type: "text",
+    source_type: "text",
+    origin_type: "OTHERS",
+    source_id: null,
+    average_score: null,
+    order_index: 0,
+    status: "Completed",
+    metadata: { run_prompt: false, run_prompt_id: [] },
+    choices_map: {},
+    reason_column: false,
+    is_numeric_eval: false,
+    is_numeric_eval_percentage: false,
+  };
+  // GetDatasetTableView's answer (develop_dataset.py): three rows, two of
+  // them left by a filter.
+  const tableAnswer = (_url, { params }) => {
+    if (params.column_config_only)
+      return Promise.resolve({
+        data: { status: true, result: { column_config: [column] } },
+      });
+    const filtered = JSON.parse(params.filters ?? "[]").length > 0;
+    const ids = filtered ? ROW_IDS.slice(0, 2) : ROW_IDS;
+    return Promise.resolve({
+      data: {
+        status: true,
+        result: {
+          metadata: {
+            dataset_name: "Select all",
+            total_rows: ids.length,
+            total_pages: 1,
+            page_size: params.page_size,
+            current_page_index: params.current_page_index,
+            has_more: false,
+            next_page_index: null,
+            next_cursor: null,
+            is_exact: false,
+            snapshot_bound: false,
+            error_messages: [],
+            status: { dataset_status: "Completed" },
+          },
+          column_config: [column],
+          table: ids.map((row_id, order) => ({
+            row_id,
+            order,
+            "col-a": {
+              cell_id: `cell-${row_id}`,
+              cell_value: "reply",
+              metadata: {
+                response_time_ms: null,
+                token_count: null,
+                annotation: null,
+              },
+              status: "pass",
+              value_infos: null,
+              feedback_info: null,
+            },
+          })),
+          dataset_config: {},
+          synthetic_dataset: false,
+          failure_reason: null,
+          is_processing_data: false,
+          synthetic_dataset_percentage: 100,
+          synthetic_regenerate: false,
+        },
+      },
+    });
+  };
+  const filterBy = (filterValue) =>
+    useDevelopFilterStore.getState().setFilters([
+      {
+        id: "f1",
+        columnId: "col-a",
+        filterConfig: { filterType: "text", filterOp: "equals", filterValue },
+      },
+    ]);
+  const setView = (patch) =>
+    useDataGridViewStore.setState((s) => ({
+      views: {
+        ...s.views,
+        "dataset-1": { ...s.view("dataset-1"), ...patch },
+      },
+    }));
+  const stored = () => {
+    const { selectAll, toggledNodes } = useDevelopSelectedRowsStore.getState();
+    return { selectAll, toggledNodes };
+  };
+  const select = async (selection) => {
+    act(() => gridState.api.setServerSideSelectionState(selection));
+    await advance(250);
+    expect(stored()).toEqual(selection);
+  };
+  const NONE = { selectAll: false, toggledNodes: [] };
+  const ALL_BUT_ONE = { selectAll: true, toggledNodes: ["row-1"] };
+
+  const resetStores = () => {
+    useDevelopFilterStore.getState().resetFilters();
+    useDevelopSearchStore.getState().setSearch("");
+    useDevelopSelectedRowsStore.setState(NONE);
+    useDataGridViewStore.setState({ views: {} });
+    useAsOfViewStore.setState({ views: {} });
+    window.history.replaceState(null, "", "/");
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetStores();
+    gridState.api = null;
+    getMock.mockReset();
+    getMock.mockImplementation(tableAnswer);
+  });
+
+  afterEach(() => {
+    resetStores();
+    vi.useRealTimers();
+  });
+
+  // The chips and the filter panel change the store and then tell the grid;
+  // a column rename or type change only resets the store.
+  it.each([
+    ["is removed", () => useDevelopFilterStore.getState().resetFilters()],
+    ["gets another value", () => filterBy("other")],
+    ["is joined by a split", () => setView({ splitIds: ["split-1"] })],
+  ])("clears it at once when the filter %s", async (_label, change) => {
+    filterBy("reply");
+    // The dataset page's grid: only it reads splits.
+    renderGrid(undefined, { versioned: true });
+    await advance(1000);
+    expect(gridRowIds()).toEqual(ROW_IDS.slice(0, 2));
+    await select(ALL_BUT_ONE);
+
+    // No time passes: the bar must not act on the old count before the grid
+    // has read the new rows.
+    act(change);
+    expect(stored()).toEqual(NONE);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(NONE);
+
+    act(() => gridState.api.onFilterChanged());
+    await advance(1000);
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("clears it when a first filter comes on", async () => {
+    renderGrid();
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    act(() => filterBy("reply"));
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("keeps rows ticked one by one", async () => {
+    filterBy("reply");
+    renderGrid();
+    await advance(1000);
+    const ticked = { selectAll: false, toggledNodes: ["row-1"] };
+    await select(ticked);
+    act(() => useDevelopFilterStore.getState().resetFilters());
+    expect(stored()).toEqual(ticked);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(ticked);
+  });
+
+  it("clears it when the grid turns to the rows added since a version, and back", async () => {
+    renderGrid(undefined, { versioned: true });
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    const addedSince = (value) =>
+      useAsOfViewStore.getState().setView("dataset-1", { addedSince: value });
+    act(() => addedSince(5));
+    expect(stored()).toEqual(NONE);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(NONE);
+
+    act(() => useDevelopSelectedRowsStore.setState(ALL_BUT_ONE));
+    act(() => addedSince(null));
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("clears it when the URL opens a version, and when it leaves it", async () => {
+    let setParams;
+    const Probe = () => {
+      [, setParams] = useSearchParams();
+      return null;
+    };
+    renderGrid(undefined, { versioned: true, extra: <Probe /> });
+    await advance(1000);
+    // A browser router and the address bar move together.
+    const open = (version) =>
+      act(() => {
+        window.history.replaceState(null, "", version ? `/?${version}` : "/");
+        setParams(new URLSearchParams(version));
+      });
+    act(() => useDevelopSelectedRowsStore.setState(ALL_BUT_ONE));
+    open("version=5");
+    expect(stored()).toEqual(NONE);
+    act(() => useDevelopSelectedRowsStore.setState(ALL_BUT_ONE));
+    open("");
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("clears it when a sort comes on: the table may leave rows out", async () => {
+    renderGrid();
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    act(() =>
+      gridState.api.applyColumnState({
+        state: [{ colId: "col-a", sort: "desc" }],
+      }),
+    );
+    await advance(1000);
+    expect(stored()).toEqual(NONE);
+    expect(gridState.api.getServerSideSelectionState()).toEqual(NONE);
+    expect(gridState.api.getGridOption("context").shownKey).toBe(
+      describeShownRows("dataset-1", {
+        versioned: false,
+        sort: [{ column_id: "col-a", type: "descending" }],
+      }).key,
+    );
+  });
+
+  it("does not turn 'every row unticked' into 'every row but these'", async () => {
+    renderGrid();
+    await advance(1000);
+    act(() =>
+      gridState.api.setServerSideSelectionState({
+        selectAll: true,
+        toggledNodes: ROW_IDS,
+      }),
+    );
+    await advance(250);
+    expect(stored()).toEqual(NONE);
+  });
+
+  it("says which rows its count is of", async () => {
+    renderGrid();
+    await advance(1000);
+    const context = () => gridState.api.getGridOption("context");
+    expect(context()).toMatchObject({
+      totalRowCount: 3,
+      shownKey: describeShownRows("dataset-1", { versioned: false }).key,
+    });
+    act(() => filterBy("reply"));
+    // The filter is on, the count is still the earlier read's.
+    expect(context().shownKey).not.toBe(
+      describeShownRows("dataset-1", { versioned: false }).key,
+    );
+    act(() => gridState.api.onFilterChanged());
+    await advance(1000);
+    expect(context()).toMatchObject({
+      totalRowCount: 2,
+      shownKey: describeShownRows("dataset-1", { versioned: false }).key,
+    });
+  });
+
+  it("keeps it when the view changes but not its rows", async () => {
+    filterBy("reply");
+    renderGrid();
+    await advance(1000);
+    await select(ALL_BUT_ONE);
+    act(() => {
+      setView({ density: "compact" });
+      useDevelopFilterStore.getState().setDevelopFilterOpen(true);
+    });
+    await advance(250);
+    expect(stored()).toEqual(ALL_BUT_ONE);
+  });
+});
+
+describe("DevelopDataV2 cells of the dataset page", () => {
+  let rowMeta;
+  let search;
+  const Probe = () => {
+    [search] = useSearchParams();
+    return null;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    gridState.api = null;
+    server.requests = [];
+    server.columns = COLUMNS;
+    server.isDone = () => true;
+    server.delayMs = () => 0;
+    rowMeta = { status: "draft" };
+    getMock.mockReset();
+    // attach_row_meta (dataset_grid_rows.py) sets a row's status, splits,
+    // source and times there.
+    getMock.mockImplementation(async (url, config) => {
+      const answer = await detailResponse(url, config);
+      answer.data.result.table?.forEach((row, order) => {
+        Object.assign(row, { order, row_meta: { ...rowMeta } });
+      });
+      return answer;
+    });
+  });
+
+  afterEach(() => {
+    act(() => gridState.api?.deselectAll());
+    useDevelopSelectedRowsStore.setState({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    vi.useRealTimers();
+  });
+
+  const openPage = async () => {
+    const client = createClient();
+    const view = renderGrid(client, { versioned: true, extra: <Probe /> });
+    await advance(1000);
+    const cell = (colId) =>
+      view.container.querySelector(`[row-id="row-1"] [col-id="${colId}"]`);
+    expect(cell("col-a")).not.toBeNull();
+    return { client, cell };
+  };
+
+  it("redraws the system cells of a row that was read again", async () => {
+    const { client, cell } = await openPage();
+    // Row is the one system cell this narrow test grid draws.
+    const shown = (status) =>
+      cell("system:order").querySelector(
+        `[data-testid="row-status-${status}"]`,
+      );
+    expect(shown("draft")).not.toBeNull();
+
+    rowMeta = { status: "needs_review" };
+    await client.invalidateQueries({ refetchType: "none" });
+    act(() => gridState.api.refreshServerSide({ purge: false }));
+    await advance(1000);
+    expect(gridState.api.getRowNode("row-1").data.row_meta).toEqual(rowMeta);
+    expect(shown("needs_review")).not.toBeNull();
+    expect(shown("draft")).toBeNull();
+  });
+
+  it("ticks the row with Space, and keeps letters from starting an edit", async () => {
+    const { cell } = await openPage();
+    const press = (key) => fireEvent.keyDown(cell("col-a"), { key });
+    act(() => {
+      // Cancelled: the page does not scroll.
+      expect(press(" ")).toBe(false);
+    });
+    expect(gridState.api.getRowNode("row-1").isSelected()).toBe(true);
+    act(() => {
+      press(" ");
+    });
+    expect(gridState.api.getRowNode("row-1").isSelected()).toBe(false);
+    act(() => {
+      press("a");
+    });
+    expect(gridState.api.getEditingCells()).toEqual([]);
+  });
+
+  // RenderMeta's strip: time, tokens and cost, then the copy icon.
+  it("opens the row from the time and tokens of a cell, not from their copy icon", async () => {
+    const { cell } = await openPage();
+    const strip = document.createElement("div");
+    strip.className = "render-meta";
+    const time = strip.appendChild(document.createElement("span"));
+    const copy = strip.appendChild(document.createElement("div"));
+    copy.className = "render-meta-copy";
+    cell("col-a").appendChild(strip);
+
+    fireEvent.click(copy);
+    await advance(500);
+    expect(search.get("row")).toBeNull();
+
+    fireEvent.click(time);
+    await advance(500);
+    expect(search.get("row")).toBe("row-1");
   });
 });
 

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
 import structlog
@@ -12,6 +14,7 @@ from tracer.ee_boundary import (
     price_trace_investigation_usage,
 )
 from tracer.models.trace_investigation import (
+    TraceInvestigationGatewayCall,
     TraceInvestigationReport,
     TraceInvestigationSource,
 )
@@ -74,6 +77,21 @@ def _validated_cost(result: object) -> tuple[Decimal, list[str]] | None:
     return total, sorted(models)
 
 
+def billed_cost(
+    raw_cost: Decimal,
+    calls: Iterable[TraceInvestigationGatewayCall],
+    at: datetime | None = None,
+) -> Decimal:
+    """``raw_cost``, the gateway's own total for ``calls`` made at ``at`` (None
+    is now), at the prices PLATFORM_AI_PRICES_AT keeps."""
+    from agentic_eval.core_evals.run_prompt.model_pricing import platform_model_cost
+
+    for call in calls:
+        kept = Decimal(str(platform_model_cost(call.model_used, 1, at)))
+        raw_cost -= (_cost(call.cost_usd) or Decimal("0")) * (1 - kept)
+    return raw_cost
+
+
 def charge_trace_investigation(report: TraceInvestigationReport) -> None:
     """Emit one tenant-scoped, idempotent usage event after report commit.
 
@@ -113,21 +131,9 @@ def charge_trace_investigation(report: TraceInvestigationReport) -> None:
     if raw_cost == 0 and not traces:
         return
     try:
-        from agentic_eval.core_evals.run_prompt.model_pricing import (
-            platform_model_cost,
-        )
-
         # The gateway reports today's price; PLATFORM_AI_PRICES_AT may hold ours.
         if raw_cost:
-            raw_cost = sum(
-                (
-                    Decimal(str(call.cost_usd))
-                    * Decimal(str(platform_model_cost(call.model_used, 1)))
-                    for call in calls
-                    if call.cost_usd is not None
-                ),
-                Decimal("0"),
-            )
+            raw_cost = billed_cost(raw_cost, calls)
         pricing = price_trace_investigation_usage(raw_cost)
         if not pricing.applicable or pricing.credit_amount is None:
             return

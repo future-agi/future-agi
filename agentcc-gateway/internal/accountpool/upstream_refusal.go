@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // upstreamRefusal is a provider's refusal of a call that the gateway makes for
@@ -17,6 +18,8 @@ type upstreamRefusal struct {
 	status int
 	code   string // "" when the provider gave none that is known
 	reason string // "" when the code says all there is
+
+	retryAfter time.Duration // as the provider asked for, else 0
 }
 
 func (e *upstreamRefusal) Error() string {
@@ -52,6 +55,7 @@ func refusalOf(acct *Account, call string, resp *http.Response) *upstreamRefusal
 	}
 	_ = json.Unmarshal(body, &answer)
 	e := &upstreamRefusal{status: resp.StatusCode}
+	e.retryAfter, _ = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 	for _, v := range []any{answer.Error.Code, answer.Error.Type} {
 		if s, _ := v.(string); knownRefusalTypes[strings.ToLower(s)] {
 			e.code = strings.ToLower(s)

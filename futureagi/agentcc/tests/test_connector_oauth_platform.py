@@ -15,6 +15,7 @@ from agentcc.services.connector_catalog_filter import (
     OAUTH_NOT_BUILT_REASON,
     _credential_plan,
     classify_oauth_readiness,
+    enrich_app_one_click,
     is_rest_provider,
     search_and_paginate_catalog,
     summarize_catalog_counts,
@@ -79,6 +80,13 @@ def test_platform_oauth_clients_from_file_and_env(monkeypatch, tmp_path):
     assert "github" in missing_initial
     assert "slack" in missing_initial
     assert "gmail" in missing_initial
+    assert {"discord", "x-twitter"} <= set(missing_initial)
+    from agentcc.services import connector_oauth_clients
+
+    assert (
+        connector_oauth_clients.PREREGISTERED_PLATFORM_APPS
+        == connector_oauth_readiness.PREREGISTERED_PLATFORM_APPS
+    )
 
     clients_file = tmp_path / "oauth-clients.json"
     clients_file.write_text(
@@ -237,12 +245,42 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
     assert classify_oauth_readiness(remote_prov) == "ready"
     _clear_platform_oauth_env(monkeypatch)
 
-    # Jira, Confluence, and Shopify are API key only.
-    for app_id in ("jira", "confluence", "shopify"):
+    # Shopify remains API-key-only; Jira and Confluence expose the official
+    # Rovo MCP DCR provider while retaining their REST API-key fallback.
+    shopify = by_id["shopify"]
+    assert shopify["auth_mode"] == "api_key"
+    assert shopify.get("api_key_only") is True
+    assert shopify.get("auth_label") == "API key only"
+
+    for app_id in ("jira", "confluence"):
         app = by_id[app_id]
-        assert app["auth_mode"] == "api_key"
-        assert app.get("api_key_only") is True
-        assert app.get("auth_label") == "API key only"
+        rovo = next(
+            provider for provider in app["providers"] if provider["id"] == "rovo-mcp"
+        )
+        assert rovo["auth"]["kind"] == "oauth2"
+        rest = next(
+            provider
+            for provider in app["providers"]
+            if provider["id"] == "futureagi-rest"
+        )
+        assert rest["auth"]["kind"] == "api_key"
+
+        dcr_enabled = enrich_app_one_click(app, upstream_oauth=True, dcr_enabled=True)
+        assert dcr_enabled["one_click"] is True
+        assert dcr_enabled["one_click_mode"] == "oauth_dcr"
+        assert dcr_enabled["supports_one_click_oauth"] is True
+        assert any(
+            provider["id"] == "rovo-mcp" and provider.get("one_click_ready") is True
+            for provider in dcr_enabled["providers"]
+        )
+
+        dcr_disabled = enrich_app_one_click(app, upstream_oauth=True, dcr_enabled=False)
+        assert dcr_disabled["one_click"] is False
+        assert dcr_disabled["one_click_mode"] is None
+        assert any(
+            provider["id"] == "futureagi-rest" and provider["auth"]["kind"] == "api_key"
+            for provider in dcr_disabled["providers"]
+        )
 
     # REST OAuth2-only apps with no API key provider (e.g. quickbooks) stay neutral and never appear in auth_mode=oauth.
     quickbooks = by_id["quickbooks"]
@@ -306,12 +344,14 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         "AGENTCC_MCP_CATALOG_ENABLED",
         "AGENTCC_MCP_CREDENTIAL_VAULT_ENABLED",
         "AGENTCC_MCP_VIRTUAL_SERVERS_ENABLED",
+        mcp_features.CLIENT_INSTALLS,
+        mcp_features.TOOL_CALL_EXPLORER,
+        mcp_features.TOOL_CALL_DOWNLOAD,
         "AGENTCC_SIEM_EXPORT_ENABLED",
-        "AGENTCC_MCP_TOOL_CALL_EXPLORER_ENABLED",
-        "AGENTCC_MCP_TOOL_CALL_DOWNLOAD_ENABLED",
     ):
         monkeypatch.delenv(var, raising=False)
 
+    runtime = {"reason": "gateway_unreachable"}
     view = AgentccGatewayViewSet()
     fake_req = SimpleNamespace(
         user=SimpleNamespace(organization_id="org-1"),
@@ -324,7 +364,7 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
             patch("agentcc.views.gateway.AgentccOrgConfig") as mock_cfg,
             patch(
                 "agentcc.views.gateway.probe_gateway_runtime_capabilities",
-                return_value={"reason": "gateway_unreachable"},
+                return_value=runtime,
             ),
             patch(
                 "agentcc.views.gateway.virtual_servers_enabled",
@@ -336,37 +376,78 @@ def test_mcp_status_preserves_features_contract_and_hosted_client_oauth_default(
         assert resp.status_code == 200
         return resp.data["result"]["features"]
 
-    # Self-hosted default matches the mcp_status features contract.
-    assert _call_features() == {
+    # Self-hosted default: every switch the console waits for is answered.
+    self_hosted = {
         "approvals": True,
         "virtual_servers": True,
         "catalog": True,
         "credential_vault": True,
         "client_oauth": True,
         "upstream_oauth": True,
-        "k2_apps": True,
         "connector_oauth_callback_v2": True,
-        "siem_export": False,
+        "k2_apps": True,
+        "client_installs": True,
         "tool_call_explorer": True,
         "tool_call_download": True,
+        "siem_export": False,
     }
+    assert _call_features() == self_hosted
 
-    # Hosted profile defaults client_oauth to False while keeping the same keys.
+    # Hosted profile defaults the OAuth and K2 switches to False while keeping the
+    # same keys.
     monkeypatch.setenv("AGENTCC_DEPLOYMENT_PROFILE", "hosted")
     assert _call_features() == {
-        "approvals": True,
-        "virtual_servers": True,
-        "catalog": True,
-        "credential_vault": True,
+        **self_hosted,
         "client_oauth": False,
         "upstream_oauth": False,
         "k2_apps": False,
-        "connector_oauth_callback_v2": True,
-        "siem_export": False,
-        "tool_call_explorer": True,
-        "tool_call_download": True,
     }
 
     # Explicit override re-enables client_oauth on hosted.
     monkeypatch.setenv(mcp_features.CLIENT_OAUTH, "true")
     assert _call_features()["client_oauth"] is True
+
+    # Back to self-hosted defaults so every switch below starts True.
+    monkeypatch.delenv("AGENTCC_DEPLOYMENT_PROFILE")
+
+    # Each switch follows the setting the server itself checks.
+    for name, feature in (
+        (mcp_features.UPSTREAM_OAUTH, "upstream_oauth"),
+        (mcp_features.K2_APPS, "k2_apps"),
+        (mcp_features.CATALOG, "catalog"),
+        (mcp_features.CREDENTIAL_VAULT, "credential_vault"),
+        (mcp_features.CLIENT_INSTALLS, "client_installs"),
+        (mcp_features.TOOL_CALL_EXPLORER, "tool_call_explorer"),
+        (mcp_features.TOOL_CALL_DOWNLOAD, "tool_call_download"),
+    ):
+        monkeypatch.setenv(name, "false")
+        assert _call_features()[feature] is False, name
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("AGENTCC_SIEM_EXPORT_ENABLED", "true")
+    assert _call_features()["siem_export"] is True
+
+    # A switch the gateway reports off is off for the console too.
+    runtime["mcp_features_off"] = ["upstream_oauth", "catalog"]
+    offered = _call_features()
+    assert offered["upstream_oauth"] is False
+    assert offered["catalog"] is False
+    assert offered["client_oauth"] is True
+
+
+def test_the_gateways_own_switches_are_read_from_its_config():
+    from agentcc.services.gateway_runtime import probe_gateway_runtime_capabilities
+
+    config = {
+        "deployment_profile": "self-hosted",
+        "mcp": {
+            "enabled": True,
+            "catalog_enabled": True,
+            "upstream_oauth_enabled": False,
+        },
+    }
+    client = SimpleNamespace(get_config=lambda: config)
+    caps = probe_gateway_runtime_capabilities(client)
+    assert caps["mcp_features_off"] == ["upstream_oauth"]
+    # An older gateway reports none of them: nothing is taken as off.
+    config["mcp"] = {"enabled": True}
+    assert "mcp_features_off" not in probe_gateway_runtime_capabilities(client)

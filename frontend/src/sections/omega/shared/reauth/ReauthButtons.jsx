@@ -17,13 +17,14 @@ export default function ReauthButtons({
     <>
       {[action, secondaryAction].filter(Boolean).map((way, index) => (
         <Button
-          key={way.label}
+          key={index === 0 ? "first" : "second"}
           size="small"
           {...(isPrimary && index === 0
             ? { variant: "contained", color: "primary" }
             : { variant, color: "inherit" })}
+          disabled={way.disabled}
           onClick={way.onClick}
-          data-testid={index === 0 ? `${testId}-action` : `${testId}-sign-in`}
+          data-testid={index === 0 ? `${testId}-action` : `${testId}-other`}
           sx={{ flexShrink: 0 }}
         >
           {way.label}
@@ -36,6 +37,7 @@ export default function ReauthButtons({
 const wayShape = PropTypes.shape({
   label: PropTypes.string.isRequired,
   onClick: PropTypes.func.isRequired,
+  disabled: PropTypes.bool,
 });
 
 ReauthButtons.propTypes = {

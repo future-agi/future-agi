@@ -53,8 +53,12 @@ const NAMED_ID = "onboarding-assistant-b91c04";
 const UNNAMED_ID = "support-chat-7f3a21";
 const BLANK_ID = "checkout-bot-55e0d9";
 const IDLE_ID = "idle-chat-0a1b2c";
+const CLOSED_ID = "closed-chat-3d4e5f";
+// A row as the sessions API answers it (agentcc/serializers/session.py, with
+// the activity and stats that views/session.py _enrich_session_row adds).
 const session = (id, over = {}) => ({
   id: `row-${id}`,
+  organization: "org-1",
   session_id: id,
   name: id,
   status: "active",
@@ -62,12 +66,15 @@ const session = (id, over = {}) => ({
   idle_timeout_seconds: 1800,
   metadata: {},
   created_at: "2026-11-24T03:50:12.000Z",
+  updated_at: "2026-11-24T03:50:12.000Z",
   first_request_at: "2026-11-24T03:50:12.000Z",
   last_request_at: "2026-11-24T03:55:12.000Z",
   stats: {
     request_count: 3,
+    priced_request_count: 3,
+    unpriced_request_count: 0,
     total_tokens: 54,
-    total_cost: 0.00027,
+    total_cost: "0.000270",
     avg_latency_ms: 1385,
   },
   ...over,
@@ -81,6 +88,11 @@ const ROWS = [
     name: "Idle chat",
     status: "closed",
     closed_reason: "idle",
+  }),
+  session(CLOSED_ID, {
+    name: "Closed chat",
+    status: "closed",
+    closed_reason: "closed",
   }),
 ];
 const byRowId = Object.fromEntries(ROWS.map((s) => [s.id, s]));
@@ -167,11 +179,32 @@ describe("Sessions grid: an unnamed session", () => {
     expect(shown(grid)).not.toContain(BLANK_ID);
     expect(shown(grid)).not.toContain(NAMED_ID);
 
+    // Its short reference says the whole id on hover, the button in its label.
     const row = unnamed[0].closest("tr");
-    expect(
-      within(row).queryByRole("button", { name: "Copy session reference" }),
-    ).toBeNull();
-    expect(user).toBeTruthy();
+    expect(within(row).getByText("support-…7f3a21")).toHaveAttribute(
+      "title",
+      UNNAMED_ID,
+    );
+    await user.click(
+      within(row).getByRole("button", {
+        name: `Copy session reference ${UNNAMED_ID}`,
+      }),
+    );
+    expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
+  });
+
+  // Ingestion names a session by its id and stores a batch at one time, so
+  // these two rows differ in nothing but their id.
+  it("tells unnamed sessions apart by the ends of their id", async () => {
+    renderPage();
+    const table = within(await screen.findByTestId("ag-grid"));
+    const rows = (await table.findAllByText("Unnamed session")).map((el) =>
+      within(el.closest("tr")),
+    );
+    expect(rows[0].getByText("support-…7f3a21")).toBeInTheDocument();
+    expect(rows[1].getByText("checkout…55e0d9")).toBeInTheDocument();
+    const named = table.getByText("Refund flow test").closest("tr");
+    expect(shown(named)).not.toContain("…");
   });
 
   it("keeps a named session by its name", async () => {
@@ -180,7 +213,10 @@ describe("Sessions grid: an unnamed session", () => {
     const table = within(await screen.findByTestId("ag-grid"));
     const row = (await table.findByText("Refund flow test")).closest("tr");
     expect(row).not.toHaveTextContent(NAMED_ID);
-    expect(user).toBeTruthy();
+    await user.click(
+      within(row).getByRole("button", { name: "Copy session reference" }),
+    );
+    expect(writeText).toHaveBeenCalledWith(NAMED_ID);
   });
 });
 
@@ -194,14 +230,38 @@ describe("Sessions cards at 390 px: an unnamed session", () => {
     expect(shown(named).indexOf("Refund flow test")).toBe(0);
     expect(shown(unnamed).indexOf("Unnamed session")).toBe(0);
     expect(shown(blank).indexOf("Unnamed session")).toBe(0);
+    expect(within(unnamed).getByText("support-…7f3a21")).toHaveAttribute(
+      "title",
+      UNNAMED_ID,
+    );
+    expect(within(blank).getByText("checkout…55e0d9")).toBeInTheDocument();
+    expect(shown(named)).not.toContain("…");
     expect(shown(list)).not.toContain(UNNAMED_ID);
     expect(shown(list)).not.toContain(BLANK_ID);
     expect(shown(list)).not.toContain(NAMED_ID);
 
-    expect(
-      within(list).queryByRole("button", { name: "Copy session reference" }),
-    ).toBeNull();
-    expect(user).toBeTruthy();
+    await user.click(
+      within(unnamed).getByRole("button", {
+        name: `Copy session reference ${UNNAMED_ID}`,
+      }),
+    );
+    expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
+    await user.click(
+      within(named).getByRole("button", { name: "Copy session reference" }),
+    );
+    expect(writeText).toHaveBeenLastCalledWith(NAMED_ID);
+  });
+
+  it("copies without opening the session", async () => {
+    setNarrow(true);
+    const user = setupUser();
+    renderPage();
+    const list = await screen.findByRole("list", { name: "Sessions" });
+    const [, unnamed] = within(list).getAllByRole("listitem");
+    await user.click(
+      within(unnamed).getByRole("button", { name: /^Copy session reference/ }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
@@ -256,6 +316,7 @@ describe("Close session: named by its name, not its id", () => {
       }),
     ).toBeInTheDocument();
     expect(shown(dialog)).not.toContain(NAMED_ID);
+    expect(within(dialog).queryByText(/Started/)).toBeNull();
     await user.click(
       within(dialog).getByRole("button", { name: "Close session" }),
     );
@@ -276,7 +337,19 @@ describe("Close session: named by its name, not its id", () => {
         name: "Close this unnamed session?",
       }),
     ).toBeInTheDocument();
+    // It says which one, as the row does.
+    expect(
+      within(dialog).getByText(
+        /^support-…7f3a21 · Started Nov 2[34], .* · 3 requests$/,
+      ),
+    ).toBeInTheDocument();
     expect(shown(dialog)).not.toContain(UNNAMED_ID);
+    await user.click(
+      within(dialog).getByRole("button", {
+        name: `Copy session reference ${UNNAMED_ID}`,
+      }),
+    );
+    expect(writeText).toHaveBeenCalledWith(UNNAMED_ID);
     await user.click(
       within(dialog).getByRole("button", { name: "Close session" }),
     );
@@ -297,6 +370,19 @@ describe("Close session: named by its name, not its id", () => {
       }),
     ).toBeInTheDocument();
     expect(shown(dialog)).not.toContain(IDLE_ID);
+  });
+
+  it("offers no close on a session a user closed", async () => {
+    const user = setupUser();
+    renderPage();
+    await user.click(
+      await screen.findByRole("button", {
+        name: `Actions for session ${CLOSED_ID}`,
+      }),
+    );
+    expect(
+      await screen.findByRole("menuitem", { name: /^Close/ }),
+    ).toHaveAttribute("aria-disabled", "true");
   });
 
   it("says an unnamed session could not be closed, without its id", async () => {

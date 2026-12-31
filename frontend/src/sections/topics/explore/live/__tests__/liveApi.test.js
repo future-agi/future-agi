@@ -24,6 +24,7 @@ import {
   MAP_POLL_MS,
   SORTING_POLL_MS,
   mapPoll,
+  prefetchLiveRead,
   sortingPoll,
   useLiveRead,
 } from "../liveApi";
@@ -260,5 +261,29 @@ describe("what Simulate found for each topic's fix", () => {
     const [url, { params }] = vi.mocked(axios.get).mock.calls[0];
     expect(url).toBe("/tracer/topics/simulations/");
     expect(params).toMatchObject({ project_id: "p1", lens: "short" });
+  });
+
+  it("forwards quiet request options on useLiveRead and defaults them on prefetchLiveRead", async () => {
+    vi.mocked(axios.get).mockResolvedValue({
+      data: { status: true, result: { billed: true } },
+    });
+    const { result } = renderHook(
+      () =>
+        useLiveRead("pricing", { project_id: "p1" }, true, {
+          upgradeRefusalHandled: true,
+        }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(vi.mocked(axios.get).mock.calls[0][1]).toMatchObject({
+      upgradeRefusalHandled: true,
+    });
+
+    vi.mocked(axios.get).mockClear();
+    const client = new QueryClient();
+    await prefetchLiveRead(client, "map", { project_id: "p1", lens: "want" });
+    expect(vi.mocked(axios.get).mock.calls[0][1]).toMatchObject({
+      upgradeRefusalHandled: true,
+    });
   });
 });

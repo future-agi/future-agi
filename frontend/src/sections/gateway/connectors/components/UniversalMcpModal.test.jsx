@@ -9,6 +9,7 @@ import {
   buildUniversalClientSnippet,
   buildUniversalMcpUrl,
   resolveEffectiveMcpEndpoint,
+  snippetFile,
 } from "./universalMcpExposure";
 
 const OAUTH_METADATA = {
@@ -98,13 +99,13 @@ describe("UniversalMcpModal", () => {
     );
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-vscode"));
-    expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
-      ".vscode/mcp.json",
+    expect(screen.getByTestId("universal-mcp-snippet-file")).toHaveTextContent(
+      "Save in .vscode/mcp.json",
     );
     const vscodeSnippet = screen.getByTestId(
       "universal-mcp-snippet",
     ).textContent;
-    const parsedVscode = JSON.parse(vscodeSnippet.replace(/^\/\/[^\n]*\n/, ""));
+    const parsedVscode = JSON.parse(vscodeSnippet);
     expect(parsedVscode.inputs).toEqual([
       expect.objectContaining({
         id: "agentccApiKey",
@@ -304,6 +305,37 @@ describe("Virtual-server exposure resolver and modal integration", () => {
     expect(compat.mode).toBe("compat");
     expect(compat.effectiveTools).toBe(3);
     expect(compat.effectiveServerCount).toBe(1);
+
+    // The same for a connector saved with the older spelling, catalogRef
+    expect(
+      resolveEffectiveMcpEndpoint({
+        mcpConfig: {
+          ...mixedConfig,
+          servers: {
+            ...mixedConfig.servers,
+            "aws-knowledge-mcp": {
+              enabled: true,
+              catalogRef: "aws/aws-knowledge-mcp@1.0.0",
+            },
+          },
+        },
+        connectedApps: CONNECTED_APPS,
+      }),
+    ).toMatchObject({ effectiveTools: 3, effectiveServerCount: 1 });
+
+    // 5. With the access default deny, saved or absent, that view has no tools
+    for (const access of [{ default: "deny" }, undefined]) {
+      expect(
+        resolveEffectiveMcpEndpoint({
+          mcpConfig: { ...mixedConfig, access },
+          connectedApps: CONNECTED_APPS,
+        }),
+      ).toMatchObject({
+        mode: "compat",
+        effectiveTools: 0,
+        effectiveServerCount: 0,
+      });
+    }
   });
 
   it("says a key with no virtual server gets 0 tools while access is Deny, and where to change it", () => {
@@ -542,6 +574,30 @@ describe("Universal MCP search-mode, filtered, unknown, and Omega CLI exposure",
     const pill = screen.getByTestId("universal-mcp-exposure-pill");
     expect(pill.textContent).toContain("Loading effective exposure");
     expect(pill.textContent).not.toContain("7 tools");
+  });
+
+  it.each([
+    ["no overrides", null, 7],
+    ["a renamed tool", { "cloudflare-docs/search": { name: "find" } }, 7],
+    ["a tool shown again", { "cloudflare-docs/search": { hidden: false } }, 7],
+    ["a hidden tool", { "cloudflare-docs/search": { hidden: true } }, null],
+  ])("counts the members' tools with %s", (_, overrides, expected) => {
+    // A hidden tool is not served (exposes, vserver/compose.go), and the
+    // members' counts do not say whether they include it.
+    const res = resolveEffectiveMcpEndpoint({
+      mcpConfig: {
+        ...CATALOG_MCP_CONFIG,
+        virtual_servers: {
+          "docs-direct": {
+            ...CATALOG_MCP_CONFIG.virtual_servers["docs-direct"],
+            overrides,
+          },
+        },
+      },
+      selectedKeyId: "key-bound-1",
+      connectedApps: CONNECTED_APPS,
+    });
+    expect(res.effectiveTools).toBe(expected);
   });
 
   it("reports unknown tool count for members with unknown counts without fabricating 12", () => {
@@ -794,6 +850,43 @@ describe("Universal MCP Omega CLI OAuth command", () => {
     fireEvent.change(keySelect, { target: { value: "raw-id-key-1" } });
     expect(screen.getByTestId("universal-mcp-exposure-pill")).toHaveTextContent(
       "Exposes 3 tools at /mcp via triage (key-bound)",
+    );
+  });
+});
+
+describe("snippets that run as copied", () => {
+  const mcpUrl = "https://gw.example.com/mcp";
+  const snippet = (clientId, authMode = "token") =>
+    buildUniversalClientSnippet({ clientId, mcpUrl, authMode });
+
+  it.each(["cursor", "windsurf", "vscode"])(
+    "gives %s JSON a strict parser reads, and its file beside it",
+    (clientId) => {
+      for (const authMode of ["token", "oauth"]) {
+        expect(() => JSON.parse(snippet(clientId, authMode))).not.toThrow();
+      }
+      expect(snippetFile(clientId)).toMatch(/\.json$/);
+    },
+  );
+
+  it("uses the public MCP SDKs, one language per snippet", () => {
+    const python = snippet("sdk");
+    const typescript = snippet("sdk-ts");
+    expect(python).toContain("from mcp import Client");
+    expect(python).not.toMatch(/\bconst\b|\/\/ /);
+    expect(typescript).toContain('from "@modelcontextprotocol/sdk/client/');
+    expect(typescript).not.toMatch(/asyncio|^# /m);
+    for (const text of [python, typescript]) {
+      expect(text).not.toMatch(/futureagi\.mcp|@future-agi\/gateway-sdk/);
+      expect(text).toContain(JSON.stringify(mcpUrl));
+      expect(text).toContain("AGENTCC_API_KEY");
+    }
+  });
+
+  it("says that the SDKs use a key when OAuth is chosen", () => {
+    expect(snippet("sdk", "oauth")).toMatch(/^# SDK clients connect with/);
+    expect(snippet("sdk-ts", "oauth")).toMatch(
+      /^\/\/ SDK clients connect with/,
     );
   });
 });

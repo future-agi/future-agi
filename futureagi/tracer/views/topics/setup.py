@@ -14,9 +14,12 @@ returned again instead, with no workflow, no spend and no place taken in the
 hourly bound.
 
 Every view needs the topics entitlement and answers 404 while Topics is off
-for the caller's organization. Starting a preview calls models, so it needs
-the model gate, a place in the organization's hourly bound (shared with the
-grouping preview) and the credit check, and write access to the workspace.
+for the caller's organization. Starting a preview needs a place in the
+organization's hourly bound (shared with the grouping preview) and write
+access to the workspace. A sample read with the model, as the saved settings
+say, also needs the model gate and credit checks, and is charged like any
+session Topics reads; a Basic preview (no config yet, or ``basic_only``) uses
+local embeddings only and skips model and credit gates.
 """
 
 from typing import cast
@@ -44,6 +47,7 @@ from tracer.views.topics._common import (
     model_gate,
     rate_limited,
     request_organization,
+    sample_refused,
     scoped_project,
     within_hourly_bound,
 )
@@ -53,6 +57,10 @@ logger = structlog.get_logger(__name__)
 PREVIEWS_PER_HOUR = 10
 # Shared by the setup preview and the grouping preview (CONTRACT §2.5).
 PREVIEW_BOUND = "setup_preview"
+# What every preview's credit check is priced as, in session reads. Read without
+# a model, the sample is not charged; read with one, all of it is checked too
+# (``sample_refused``).
+BASIC_CREDIT_SAMPLE = 3
 START_FAILED = "The preview couldn't be started. Try again shortly."
 
 
@@ -99,13 +107,19 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
         # are bound to the asking user now.
         scope = bind_request_my_annotations_principal(request, scope)
         unit = setup_preview.unit_for(project)
-        key = setup_preview.scope_key(scope, unit)
+        # A sample read another way (another model, or redacted) is another
+        # preview; without a model every setting reads the same.
+        by_model = config is not None and not config.basic_only
+        # by_model: there is a config.
+        reading = [config.reading_model, config.redact_pii] if by_model else None  # type: ignore[union-attr]
+        key = setup_preview.scope_key(scope, unit, reading)
         reused = setup_preview.recent(project.id, key)
         if reused:
             return self._gm.success_response({"preview_id": reused})
-        denied = model_gate(self._gm, organization)
-        if denied:
-            return denied
+        if by_model:
+            denied = model_gate(self._gm, organization)
+            if denied:
+                return denied
         # A reading that can never reach a model here fails at once, saying
         # why, rather than after a sample read and a retry; it spends none of
         # the hour's previews.
@@ -116,13 +130,16 @@ class TopicSetupPreviewView(TopicsLicenseRequired, APIView):
             return rate_limited(
                 self._gm, "Too many previews this hour. Try again later."
             )
-        refused = (
-            None
-            if no_model
-            else credits_refused(
-                self._gm, organization, project, sample_size=data["sample_size"]
+        refused = None
+        if by_model and not no_model:
+            refused = credits_refused(
+                self._gm, organization, project, sample_size=BASIC_CREDIT_SAMPLE
             )
-        )
+            if not refused:
+                # The whole sample is charged (``run_preview``), not a few sessions.
+                refused = sample_refused(
+                    self._gm, organization, project, data["sample_size"]
+                )
         if refused:
             return refused
         try:

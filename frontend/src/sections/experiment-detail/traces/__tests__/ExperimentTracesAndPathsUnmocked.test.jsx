@@ -8,6 +8,7 @@ import {
   renderHook,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -93,6 +94,33 @@ afterEach(() => {
 });
 
 describe("Unmocked PathsView + r4.js + axios endpoints", () => {
+  it("reads the paths of both runs from the served route", async () => {
+    render(
+      <TestProviders
+        initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
+      >
+        <PathsView
+          datasetId="ds-1"
+          experimentId="exp-1"
+          runIds={["run-1", "run-2"]}
+          baselineId="run-1"
+        />
+      </TestProviders>,
+    );
+
+    const pathsCalls = () =>
+      mockGet.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.includes("/paths"));
+    await waitFor(() =>
+      expect(pathsCalls()).toEqual([
+        "/model-hub/r4/runs/run-2/paths/",
+        "/model-hub/r4/runs/run-1/paths/",
+      ]),
+    );
+    expect(screen.queryByTestId("paths-not-in-release")).toBeNull();
+  });
+
   it("renders PathsView cleanly without throwing when endpoints.develop.r4.runPaths is absent", async () => {
     const savedRunPaths = endpoints.develop.r4.runPaths;
     delete endpoints.develop.r4.runPaths;
@@ -128,42 +156,38 @@ describe("Unmocked PathsView + r4.js + axios endpoints", () => {
     }
   });
 
-  it("falls back cleanly to unsupported state when a configured runPaths endpoint returns 404", async () => {
-    const savedRunPaths = endpoints.develop.r4.runPaths;
-    endpoints.develop.r4.runPaths = (runId) =>
-      `/model-hub/r4/runs/${encodeURIComponent(String(runId))}/paths/`;
+  it.each([
+    // What the axios layer rejects with for a 404 without an error body.
+    ["the axios layer's error", { statusCode: 404 }],
+    ["a plain response error", { response: { status: 404 } }],
+  ])("falls back to unsupported on an older server's 404: %s", async (_, error) => {
+    mockGet.mockImplementation((url) =>
+      String(url).includes("/paths/")
+        ? Promise.reject(error)
+        : Promise.resolve({ data: { result: { results: [] } } }),
+    );
 
-    mockGet.mockImplementation((url) => {
-      if (String(url).includes("/paths/")) {
-        const err = new Error("Not Found");
-        err.response = { status: 404 };
-        return Promise.reject(err);
-      }
-      return Promise.resolve({ data: { result: { results: [] } } });
-    });
+    render(
+      <TestProviders
+        initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
+      >
+        <PathsView
+          datasetId="ds-1"
+          experimentId="exp-1"
+          runIds={["run-1"]}
+          baselineId="run-1"
+        />
+      </TestProviders>,
+    );
 
-    try {
-      render(
-        <TestProviders
-          initialEntries={["/dashboard/develop/experiment/exp-1/paths"]}
-        >
-          <PathsView
-            datasetId="ds-1"
-            experimentId="exp-1"
-            runIds={["run-1"]}
-            baselineId="run-1"
-          />
-        </TestProviders>,
-      );
-
-      await waitFor(() =>
-        expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
-          /Not available in this release/i,
-        ),
-      );
-    } finally {
-      endpoints.develop.r4.runPaths = savedRunPaths;
-    }
+    await waitFor(() =>
+      expect(screen.getByTestId("paths-not-in-release")).toHaveTextContent(
+        /Not available in this release/i,
+      ),
+    );
+    expect(
+      screen.getByRole("link", { name: /Open Matrix/i }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -244,42 +268,47 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
   });
 
   it("renders populated traces cleanly via real experiment-run-traces.js", async () => {
+    // Every field of ExperimentRunTraceSerializer, and no other.
+    const trace = (more) => ({
+      root_span_id: "root-1",
+      trial_number: 1,
+      trace_run_id: "run-3",
+      project_id: "proj-1",
+      root_span_name: "native.prompt.trial",
+      start_time: "2026-12-24T09:00:00+00:00",
+      span_count: 1,
+      trace_example_id: null,
+      trace_trial: 1,
+      ...more,
+    });
     mockGet.mockResolvedValueOnce({
       data: {
         status: true,
         result: {
           run_id: "run-3",
           traces: [
-            {
+            trace({
               trace_id: "trace-ok-1",
-              project_id: "proj-1",
               example_id: "ex-1",
-              row_order: 1,
-              trial_number: 1,
               item_status: "completed",
-              duration_ms: 1250,
-              total_tokens: 150,
+              latency_ms: 1250,
+              tokens: 1500,
               cost_usd: 0.012,
-              first_error: null,
-            },
-            {
+            }),
+            trace({
               trace_id: "trace-err-2",
-              project_id: "proj-1",
               example_id: "ex-2",
-              row_order: 2,
-              trial_number: 1,
               item_status: "failed",
-              duration_ms: 340,
-              total_tokens: 20,
-              cost_usd: 0.001,
-              first_error: "Provider timeout",
-            },
+              latency_ms: 340,
+              tokens: null,
+              cost_usd: null,
+            }),
           ],
           not_joined: [],
-          items_with_trace: 2,
+          items_with_trace: 200,
           limit: 100,
           offset: 0,
-          has_more: false,
+          has_more: true,
         },
       },
     });
@@ -296,11 +325,37 @@ describe("Unmocked TracesView + experiment-run-traces.js + axios endpoints", () 
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveAttribute("data-trace-id", "trace-ok-1");
     expect(rows[1]).toHaveAttribute("data-trace-id", "trace-err-2");
+    // The line adds up this page only, and says so when there are more.
     expect(screen.getByTestId("run-traces-summary")).toHaveTextContent(
-      /2 traces.*1 error/i,
+      "This page: 2 traces · 1 error · p50 340 ms · p90 1.3 s · $0.012",
     );
-    expect(rows[0]).toHaveTextContent("ok");
-    expect(rows[1]).toHaveTextContent("error");
+    const cells = (row) =>
+      within(row)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent);
+    expect(cells(rows[0])).toEqual([
+      "ex-1",
+      "1",
+      "ok",
+      "1.3 s",
+      "1,500",
+      "$0.012",
+      "Open",
+    ]);
+    expect(cells(rows[1])).toEqual([
+      "ex-2",
+      "1",
+      "error",
+      "340 ms",
+      "–",
+      "–",
+      "Open",
+    ]);
+    // Nothing the route does not send: no column and no filter for it.
+    expect(
+      screen.getAllByRole("columnheader").map((head) => head.textContent),
+    ).toEqual(["Row", "Try", "Status", "Duration", "Tokens", "Cost", ""]);
+    expect(screen.queryByLabelText("Failed eval")).toBeNull();
   });
 
   it("reads the run header through the served /model-hub/experiment-runs/{run_id}/ route", async () => {

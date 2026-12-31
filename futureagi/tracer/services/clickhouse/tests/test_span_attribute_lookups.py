@@ -16,10 +16,6 @@ from tracer.services.clickhouse.span_attribute_lookups import (
     spans_by_eval_attribute_call_execution_ids,
     trace_ids_with_simulator_call_execution_id,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 
 
 @pytest.fixture
@@ -238,20 +234,6 @@ class TestListAttributesForTrace:
         assert result["region"] == ["eu", "us"]
         (skill,) = result["fi.skill"]
         assert json.loads(skill) == {"name": "s"}
-
-    @pytest.mark.parametrize(
-        "refusal",
-        [
-            TrajectoryHydrationUnavailable("items_not_yet_visible"),
-            TrajectoryContentUnavailable(surface="cluster_rca"),
-        ],
-        ids=["hydration_unavailable", "content_unavailable"],
-    )
-    def test_a_trajectory_refusal_keeps_its_type(self, mock_ch, refusal):
-        mock_ch.execute_read.side_effect = refusal
-        with pytest.raises(type(refusal)) as err:
-            list_attributes_for_trace("proj-1", "t1")
-        assert err.value is refusal
 
 
 @pytest.mark.parametrize(

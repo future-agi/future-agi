@@ -188,12 +188,11 @@ def is_gateway_managed_key_channel_configured() -> bool:
 
 
 def connectors_runtime_url() -> str | None:
-    """Return the configured REST connectors runtime base URL if set."""
-    raw = getattr(settings, "AGENTCC_CONNECTORS_RUNTIME_URL", None)
-    if not raw:
-        raw = os.environ.get("AGENTCC_CONNECTORS_RUNTIME_URL", "")
-    value = str(raw or "").strip().rstrip("/")
-    return value or None
+    """The REST connectors runtime's base URL, as an add writes it: a platform
+    key is released only for the URL the add saved."""
+    from agentcc.services import connector_k2
+
+    return connector_k2.rest_runtime_url()
 
 
 def resolve_platform_vendor_key(app_id: str) -> tuple[str | None, str]:
@@ -775,21 +774,23 @@ def _dcr_one_click_enabled() -> bool:
 
 
 def is_platform_oauth_client_configured(
-    app_id: str, record: Mapping[str, Any] | None
+    app_id: str,
+    record: Mapping[str, Any] | None,
+    *,
+    clients: Mapping[str, Any] | None = None,
 ) -> bool:
     """Return True ONLY when an OAuth provider can actually complete 1-click sign-in
     in this deployment without the customer registering their own OAuth app.
 
     Requirements (OME-1453):
     - Upstream OAuth feature must be enabled (``UPSTREAM_OAUTH``).
-    - No pending ``clientApproval``.
-    - A real Future AGI platform OAuth client ID + secret is configured in the
-      operator clients file (for pre-registered platform apps) or via
-      ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID`` + ``_SECRET`` (when no URL
-      variable selects the token/revocation host); OR the operator explicitly
-      opted into dynamic client registration 1-click via
-      ``AGENTCC_MCP_DCR_ONE_CLICK_ENABLED=true`` for ``mcp_oauth`` / ``dcr`` /
-      ``cimd`` providers.
+    - Either the operator opted into dynamic client registration 1-click via
+      ``AGENTCC_MCP_DCR_ONE_CLICK_ENABLED=true`` for a ``mcp_oauth`` / ``dcr`` /
+      ``cimd`` provider with no pending ``clientApproval``; OR a real Future AGI
+      platform OAuth client ID + secret is configured in the operator clients
+      file or via ``AGENTCC_CONNECTOR_CLIENT_<GROUP>_ID`` + ``_SECRET`` (when
+      permitted by ``registration`` and ``clientSources`` and no URL variable
+      selects the token/revocation host).
     """
     if not isinstance(record, Mapping):
         return False
@@ -809,20 +810,23 @@ def is_platform_oauth_client_configured(
         return False
 
     approval = auth.get("clientApproval")
-    if (
+    pending_client_approval = (
         isinstance(approval, Mapping)
         and approval.get("required") is True
         and not approval.get("approvedAt")
-    ):
-        return False
+    )
 
     if kind == "mcp_oauth":
+        if pending_client_approval:
+            return False
         if _dcr_one_click_enabled():
             return True
         try:
             from agentcc.services import connector_oauth_readiness as readiness
 
-            return readiness.provider_platform_client_installed(record, app_id=app_id)
+            return readiness.provider_platform_client_installed(
+                record, app_id=app_id, clients=clients
+            )
         except Exception:  # noqa: BLE001 - boundary exception handling
             return False
 
@@ -830,8 +834,15 @@ def is_platform_oauth_client_configured(
     if not isinstance(oauth2, Mapping):
         return False
     registration = oauth2.get("registration") or []
-    if ("dcr" in registration or "cimd" in registration) and _dcr_one_click_enabled():
+    if (
+        ("dcr" in registration or "cimd" in registration)
+        and _dcr_one_click_enabled()
+        and not pending_client_approval
+    ):
         return True
+
+    if pending_client_approval and registration and "preregistered" not in registration:
+        return False
 
     client_sources = oauth2.get("clientSources") or []
     if client_sources and "platform" not in client_sources:
@@ -840,6 +851,8 @@ def is_platform_oauth_client_configured(
     try:
         from agentcc.services import connector_oauth_readiness as readiness
 
-        return readiness.provider_platform_client_installed(record, app_id=app_id)
+        return readiness.provider_platform_client_installed(
+            record, app_id=app_id, clients=clients
+        )
     except Exception:  # noqa: BLE001 - boundary exception handling
         return False

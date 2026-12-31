@@ -18,13 +18,21 @@ def _fallback_validate_billing_redis_database(env):
         expected = int(env["AGENTCC_REDIS_DB"])
         if expected < 0:
             raise ValueError
-        for url in (env.get("REDIS_URL", ""), getattr(settings, "REDIS_URL", "")):
+        env_billing = (env.get("AGENTCC_BILLING_REDIS_URL") or "").strip()
+        settings_billing = (
+            getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or ""
+        ).strip()
+        if env_billing or settings_billing:
+            urls = tuple(u for u in (env_billing, settings_billing) if u)
+        else:
+            urls = (env.get("REDIS_URL", ""), getattr(settings, "REDIS_URL", ""))
+        for url in urls:
             parsed = parse_url(url)
             if parsed.get("db", 0) != expected:
                 raise ValueError
     except (ValueError, TypeError, AttributeError):
         raise ImproperlyConfigured(
-            "Hosted settlement drain requires REDIS_URL database to match AGENTCC_REDIS_DB"
+            "Hosted settlement drain requires AGENTCC_BILLING_REDIS_URL (or REDIS_URL fallback) database to match AGENTCC_REDIS_DB"
         ) from None
 
 
@@ -66,7 +74,9 @@ def revocation_authority():
     step = "REDIS_URL database must match AGENTCC_REDIS_DB"
     try:
         validate_billing_redis_database(os.environ)
-        url = getattr(settings, "REDIS_URL", "")
+        url = (getattr(settings, "AGENTCC_BILLING_REDIS_URL", "") or "").strip() or (
+            getattr(settings, "REDIS_URL", "") or ""
+        ).strip()
         if not url:
             raise RevocationAuthorityUnavailable("REDIS_URL is not set")
         step = "Redis client setup failed"

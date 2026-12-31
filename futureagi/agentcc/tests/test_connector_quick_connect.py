@@ -1905,3 +1905,133 @@ def test_deny_if_excluded_still_rejects_unproven_microsoft_grant_when_lifted():
             "",
             origins=("https://login.microsoftonline.com/organizations/v2.0",),
         )
+
+
+def _shipped_bundle(tmp_path, monkeypatch, app_id: str):
+    """Only ``app_id``'s records, as the repository ships them."""
+    import gzip
+
+    from agentcc.services.connector_catalog_parts import bundle_path
+
+    with gzip.open(bundle_path()) as handle:
+        raw = json.load(handle)
+    _write_test_bundle(
+        tmp_path,
+        monkeypatch,
+        apps=[a for a in raw["apps"] if a["id"] == app_id],
+        providers=[p for p in raw["providers"] if p.get("app") == app_id],
+    )
+
+
+def test_x_oauth_signs_in_with_the_platform_client_and_keeps_the_app_key(
+    auth_client, organization, tmp_path, monkeypatch
+):
+    _shipped_bundle(tmp_path, monkeypatch, "x-twitter")
+
+    # No platform client yet: the organization's own X app, as for any vendor
+    # MCP app that signs in with a registered client. The App-only Bearer token
+    # is still there to choose.
+    own = auth_client.post(_qc_url("x-twitter"), {}, format="json")
+    assert own.status_code == 200, own.content
+    assert own.json()["result"]["mode"] == "own_oauth_app"
+    assert own.json()["result"]["client_group"] == "x-twitter"
+    key = auth_client.post(
+        _qc_url("x-twitter"), {"provider_id": "app-bearer"}, format="json"
+    )
+    assert key.status_code == 200, key.content
+    assert key.json()["result"]["mode"] == "api_key"
+    assert key.json()["result"]["provider_id"] == "app-bearer"
+
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_X_TWITTER_ID", "x-plat-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_X_TWITTER_SECRET", "x-plat-sec")
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    with patch("agentcc.services.config_push.push_org_config", return_value=True):
+        resp = auth_client.post(_qc_url("x-twitter"), {}, format="json")
+    assert resp.status_code == 200, resp.content
+    res = resp.json()["result"]
+    assert (res["status"], res["mode"]) == ("redirect", "oauth_platform")
+    assert res["authorize_url"].startswith("https://x.com/i/oauth2/authorize?")
+    query = _query_params(res["authorize_url"])
+    assert query["client_id"] == "x-plat-id"
+    assert query["code_challenge_method"] == "S256"
+    assert set(query["scope"].split()) == {
+        "tweet.read",
+        "tweet.write",
+        "users.read",
+        "offline.access",
+    }
+    state = AgentccMCPConnectState.objects.get(
+        organization=organization, server_id="x-twitter"
+    )
+    assert state.token_endpoint == "https://api.x.com/2/oauth2/token"
+    cfg = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True, deleted=False
+    )
+    server = cfg.mcp["servers"]["x-twitter"]
+    assert server["url"] == "https://api.x.com/mcp"
+    # X's token endpoint takes client_secret_basic.
+    from agentcc.services import mcp_connect_clients
+
+    assert mcp_connect_clients.declared_auth(server) == mcp_connect_clients.BASIC
+
+
+def test_discord_oauth_signs_in_with_the_platform_client_else_keeps_the_bot_token(
+    auth_client, organization, tmp_path, monkeypatch
+):
+    from agentcc.services import connector_k2
+
+    _shipped_bundle(tmp_path, monkeypatch, "discord")
+    monkeypatch.setenv(
+        "AGENTCC_CONNECTORS_RUNTIME_URL", "http://agentcc-connectors:8090"
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL", "true")
+
+    # No platform client yet: the Bot token provider, as before.
+    before = auth_client.post(_qc_url("discord"), {}, format="json")
+    assert before.status_code == 200, before.content
+    assert before.json()["result"]["mode"] == "api_key"
+    assert before.json()["result"]["provider_id"] == "futureagi-rest"
+
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_DISCORD_ID", "disc-plat-id")
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENT_DISCORD_SECRET", "disc-plat-sec")
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    with patch("agentcc.services.config_push.push_org_config", return_value=True):
+        resp = auth_client.post(_qc_url("discord"), {}, format="json")
+    assert resp.status_code == 200, resp.content
+    res = resp.json()["result"]
+    assert (res["status"], res["mode"]) == ("redirect", "oauth_platform")
+    assert res["authorize_url"].startswith("https://discord.com/oauth2/authorize?")
+    query = _query_params(res["authorize_url"])
+    assert query["client_id"] == "disc-plat-id"
+    assert query["code_challenge_method"] == "S256"
+    assert set(query["scope"].split()) == {
+        "identify",
+        "guilds",
+        "guilds.members.read",
+        "connections",
+    }
+
+    cfg = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True, deleted=False
+    )
+    server = cfg.mcp["servers"]["discord"]
+    assert server["url"] == "http://agentcc-connectors:8090/discord/mcp"
+    assert server["catalog_ref"].startswith("discord/oauth@")
+    assert server["credential"] == {"mode": "per_user"}
+    assert set(cfg.mcp["virtual_servers"]["discord"]["tools"]["include"]) == {
+        "discord/get_current_user",
+        "discord/list_my_guilds",
+        "discord/get_my_guild_member",
+        "discord/list_my_connections",
+    }
+    # Later starts and token checks use the same platform client.
+    assert connector_k2.registration(organization, "discord", server) == (
+        connector_k2.PLATFORM_CLIENT,
+        "disc-plat-id",
+    )
+    # The bot provider signs nobody in, and Discord's record is the only one of
+    # its id that may: another app's "oauth" provider is no pilot.
+    assert not connector_k2.pilot_provider(
+        {**server, "catalog_ref": "discord/futureagi-rest@1.0.1"}
+    )
+    assert connector_k2.DECLARED_PILOTS == {"discord": "oauth"}

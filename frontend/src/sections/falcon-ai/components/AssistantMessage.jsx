@@ -20,15 +20,21 @@ function questionBefore(messages, id) {
   return null;
 }
 
-export default function AssistantMessage({ message, onFeedback }) {
+// `store` is the chat this reply belongs to: an embedded chat (Imagine) keeps
+// its own, so its replies must not read the sidebar's streaming state.
+export default function AssistantMessage({
+  message,
+  onFeedback,
+  store: useChatStore = useFalconStore,
+}) {
   const [hovered, setHovered] = useState(false);
   const [feedback, setFeedback] = useState(message.feedback || null);
   const toolCalls = message.tool_calls || [];
   const blocks = message.blocks || [];
   const hasBlocks = blocks.length > 0;
-  const isStreaming = useFalconStore((s) => s.isStreaming);
-  const streamingMessageId = useFalconStore((s) => s.streamingMessageId);
-  const setPendingPrompt = useFalconStore((s) => s.setPendingPrompt);
+  const isStreaming = useChatStore((s) => s.isStreaming);
+  const streamingMessageId = useChatStore((s) => s.streamingMessageId);
+  const setPendingPrompt = useChatStore((s) => s.setPendingPrompt);
   const isThisStreaming = isStreaming && streamingMessageId === message.id;
   const isEmpty =
     !message.content && toolCalls.length === 0 && !hasBlocks && !message.error;
@@ -40,7 +46,7 @@ export default function AssistantMessage({ message, onFeedback }) {
   // Puts the question back in the message box, focused, to send again.
   const askAgain = () => {
     const question = questionBefore(
-      useFalconStore.getState().messages,
+      useChatStore.getState().messages,
       message.id,
     );
     if (question) setPendingPrompt(question);
@@ -316,4 +322,5 @@ AssistantMessage.propTypes = {
     ),
   }).isRequired,
   onFeedback: PropTypes.func,
+  store: PropTypes.func,
 };

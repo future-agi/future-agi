@@ -16,10 +16,9 @@ import { HUB_TABS, hubPath } from "./insightsHubLinks";
 // once mounted, the page writes `tab=` to the address and would pull a
 // redirect made from inside it back to Observe.
 //
-// While PostHog is still loading this organization's flags it waits, as
-// InsightsHubGate does, so a flagged organization's link does not show the
-// Observe page and then jump. With the flag off every Observe page renders as
-// it always has.
+// Insights Hub is on by default and resolves synchronously. When explicitly
+// disabled via VITE_INSIGHTS_HUB=off, every Observe page renders as it always
+// has.
 
 // Observe's page segment -> the hub tab that is now its home.
 const HUB_TAB_OF_OBSERVE_PAGE = Object.freeze({

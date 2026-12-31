@@ -141,7 +141,8 @@ func TestKeyPolicy_KeepsItsDecisionForWhatTheGatewayWrites(t *testing.T) {
 			{name: "own key, a limit in the model database", model: "org-model", org: databaseLimit(200), own: []int{200}},
 			{name: "own key with its provider's name, a limit in the model database", model: "operator/org-model", org: databaseLimit(200), own: []int{200}},
 			{name: "own key, a limit of its own below the database's", model: "org-model", extra: `,"max_tokens":9`, org: databaseLimit(200), own: []int{9}},
-			{name: "own key, the organization's maximum cost", model: "org-model", org: maximumCostPerCall(0.9), own: []int{4096}},
+			{name: "own key, the organization's maximum cost", model: "org-model", org: maximumCostPerCall(0.9), own: []int{0}},
+			{name: "own key, a maximum cost that sets a limit", model: "org-model", org: maximumCostPerCall(0.02), own: []int{1998}},
 			{name: "own key, a maximum cost that lowers the caller's limit", model: "org-model", extra: `,"max_completion_tokens":60000`, org: maximumCostPerCall(0.1), own: []int{9998}},
 			{name: "own key of a router", model: "router-model", org: ownRouterKey, credits: []int{0}},
 			{name: "credits", model: limitModel, credits: []int{4096}},
@@ -211,7 +212,7 @@ func TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent(t *testing.T) {
 		org                                    func(*tenant.OrgConfig)
 		code                                   int
 	}{
-		{"the gateway's limit", "org-model", "org-model-2", "", "request.max_tokens > 1000", maximumCostPerCall(0.9), http.StatusOK},
+		{"the gateway's limit", "org-model", "org-model-2", "", "request.max_tokens > 1000", maximumCostPerCall(0.02), http.StatusOK},
 		{"the caller's limit", "org-model", "org-model-2", `,"max_tokens":2000`, `request.model == "org-model-2" && request.max_tokens > 1000`, maximumCostPerCall(0.9), http.StatusForbidden},
 		{"the caller's user on credits", limitModel, "openai/gpt-6-sol", `,"user":"u1"`, `request.user != "u1"`, nil, http.StatusOK},
 		{"another user on credits", limitModel, "openai/gpt-6-sol", `,"user":"u2"`, `request.model == "openai/gpt-6-sol" && request.user != "u1"`, nil, http.StatusForbidden},
@@ -235,7 +236,7 @@ func TestKeyPolicy_ASecondCheckReadsWhatTheCallerSent(t *testing.T) {
 					t.Fatalf("HTTP %d after %d calls, want %d after %d: %s", w.Code, g.calls(), tc.code, want, w.Body)
 				}
 				if tc.code == http.StatusOK && tc.org != nil {
-					wantLimits(t, g.operator, 4096, 4096)
+					wantLimits(t, g.operator, 1998, 1998)
 				}
 				if body := g.managed.lastBody(); tc.org == nil && strings.Contains(body, tc.extra[len(`,"user":`):]) {
 					t.Errorf("the caller's user went out on credits: %s", body)

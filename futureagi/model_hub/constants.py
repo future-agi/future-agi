@@ -209,25 +209,25 @@ async function main() {{
 
     // 2) Define columns
     const columns = [
-      {{ name: "user_query", dataType: DataTypeChoices.TEXT }},
-      {{ name: "response_quality", dataType: DataTypeChoices.INTEGER }},
-      {{ name: "is_helpful", dataType: DataTypeChoices.BOOLEAN }},
+      {{ name: "user_query", data_type: DataTypeChoices.TEXT }},
+      {{ name: "response_quality", data_type: DataTypeChoices.INTEGER }},
+      {{ name: "is_helpful", data_type: DataTypeChoices.BOOLEAN }},
     ];
 
     // 3) Define rows
     const rows = [
       createRow({{
         cells: [
-          createCell({{ columnName: "user_query", value: "What is machine learning?" }}),
-          createCell({{ columnName: "response_quality", value: 8 }}),
-          createCell({{ columnName: "is_helpful", value: true }}),
+          createCell({{ column_name: "user_query", value: "What is machine learning?" }}),
+          createCell({{ column_name: "response_quality", value: 8 }}),
+          createCell({{ column_name: "is_helpful", value: true }}),
         ],
       }}),
       createRow({{
         cells: [
-          createCell({{ columnName: "user_query", value: "Explain quantum computing" }}),
-          createCell({{ columnName: "response_quality", value: 9 }}),
-          createCell({{ columnName: "is_helpful", value: true }}),
+          createCell({{ column_name: "user_query", value: "Explain quantum computing" }}),
+          createCell({{ column_name: "response_quality", value: 9 }}),
+          createCell({{ column_name: "is_helpful", value: true }}),
         ],
       }}),
     ];
@@ -262,16 +262,16 @@ async function main() {{
     const rows = [
       createRow({{
         cells: [
-          createCell({{ columnName: "user_query", value: "What is machine learning?" }}),
-          createCell({{ columnName: "response_quality", value: 8 }}),
-          createCell({{ columnName: "is_helpful", value: true }}),
+          createCell({{ column_name: "user_query", value: "What is machine learning?" }}),
+          createCell({{ column_name: "response_quality", value: 8 }}),
+          createCell({{ column_name: "is_helpful", value: true }}),
         ],
       }}),
       createRow({{
         cells: [
-          createCell({{ columnName: "user_query", value: "Explain quantum computing" }}),
-          createCell({{ columnName: "response_quality", value: 9 }}),
-          createCell({{ columnName: "is_helpful", value: true }}),
+          createCell({{ column_name: "user_query", value: "Explain quantum computing" }}),
+          createCell({{ column_name: "response_quality", value: 9 }}),
+          createCell({{ column_name: "is_helpful", value: true }}),
         ],
       }}),
     ];

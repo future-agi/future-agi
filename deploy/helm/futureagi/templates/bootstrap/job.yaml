@@ -33,7 +33,11 @@ bundled datastores (wave -2) are ready and before the rest of the release
 mode, plus the operator pair a hosted ENV_TYPE (production) requires. */ -}}
 {{- $omegaEnvFromPins := include "futureagi.omega.envFromPins" . | fromYaml | default dict -}}
 {{- $omegaScheduleEnv := include "futureagi.omega.scheduleEnv" . | fromYaml | default dict -}}
-{{- $component := mergeOverwrite (dict) $omegaEnvFromPins (dict
+{{- $postgresEnv := include "futureagi.postgres.jobEnv" . | fromYaml | default dict -}}
+{{- with include "futureagi.postgres.idleLimit" . -}}
+{{- $_ := set $postgresEnv "FI_BUNDLED_POSTGRES_IDLE_LIMIT" . -}}
+{{- end -}}
+{{- $component := mergeOverwrite (dict) $omegaEnvFromPins $postgresEnv (dict
       "SERVICE_TYPE" "bootstrap"
       "STARTUP_DB_MUTATION_MODE" "operator"
       "NO_STARTUP_DB_MUTATIONS" "false"

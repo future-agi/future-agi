@@ -80,15 +80,45 @@ export function formatCatalogUnitPrice(price) {
   return `$${parts[0]}.${decimals}`;
 }
 
+const THOUSAND = 1_000;
+const HUNDRED_THOUSAND = 100_000;
 const MILLION = 1_000_000;
-// Below this, a price is read per million: $0.40 per 1M, not $0.0000004.
-const PER_MILLION_BELOW = 0.0001;
+// Scale tiny per-unit prices to match public docs & marketing:
+// - below $0.00001: per 1M ($0.40 per 1M requests, $1.50 per 1M tokens)
+// - $0.00001 .. < $0.0001: per 100K ($1.00 per 100K hits)
+// - $0.0001 .. < $0.001: per 1K ($0.24 per 1K calls, $0.50 per 1K runs)
+const PER_MILLION_BELOW = 0.00001;
+const PER_100K_BELOW = 0.0001;
+const PER_1K_BELOW = 0.001;
+const TINY_QUANTITY_BELOW = 0.0001;
 
-/** "$0.048 per vCPU-hour", or "$0.40 per 1M requests" for a tiny price. */
-export function unitPriceText(price, unit) {
+/**
+ * Scaled unit hint for tiny prices, e.g. "$0.24 per 1K", "$1.00 per 100K", "$0.40 per 1M".
+ * `scaleBy` is the price that picks the scale: the lowest of a meter's tiers,
+ * so that all of them read in the same quantity.
+ */
+export function scaledUnitPriceHint(price, scaleBy = price) {
   const num = Number(price);
-  return num > 0 && num < PER_MILLION_BELOW
-    ? `${formatCatalogUnitPrice(num * MILLION)} per 1M ${billingUnit(unit)}`
+  const scale = Number(scaleBy);
+  if (!(num > 0) || !(scale > 0)) return "";
+  if (scale < PER_MILLION_BELOW) {
+    return `${formatCatalogUnitPrice(num * MILLION)} per 1M`;
+  }
+  if (scale < PER_100K_BELOW) {
+    return `${formatCatalogUnitPrice(num * HUNDRED_THOUSAND)} per 100K`;
+  }
+  if (scale < PER_1K_BELOW) {
+    return `${formatCatalogUnitPrice(num * THOUSAND)} per 1K`;
+  }
+  return "";
+}
+
+/** "$0.048 per vCPU-hour", "$0.24 per 1K calls", "$1.00 per 100K hits", or "$0.40 per 1M requests". */
+export function unitPriceText(price, unit, scaleBy = price) {
+  const num = Number(price);
+  const scaled = scaledUnitPriceHint(num, scaleBy);
+  return scaled
+    ? `${scaled} ${billingUnit(unit)}`
     : `${formatCatalogUnitPrice(num)} per ${billingUnit(unit, 1)}`;
 }
 
@@ -99,7 +129,7 @@ export function billedQuantityText(quantity, unit) {
   if (isDollarUnit(unit)) {
     return num.toLocaleString("en-US", { style: "currency", currency: "USD" });
   }
-  const isTiny = Math.abs(num) < PER_MILLION_BELOW;
+  const isTiny = Math.abs(num) < TINY_QUANTITY_BELOW;
   const text = isTiny
     ? String(Number(num.toPrecision(2)))
     : num.toLocaleString("en-US", { maximumFractionDigits: 4 });

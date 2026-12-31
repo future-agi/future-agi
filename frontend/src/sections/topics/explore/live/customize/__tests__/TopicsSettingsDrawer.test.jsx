@@ -47,10 +47,12 @@ import {
   alertChanges,
   alertsText,
   environmentChoices,
+  isVoiceUnitConfig,
   lensesBody,
   lensesChanged,
   readLabel,
   savedText,
+  unitChoicesFor,
   weekCredits,
   weekUnits,
 } from "../settingsModel";
@@ -424,6 +426,17 @@ describe("Topics settings", () => {
     );
   });
 
+  it("locks voice/simulator projects to Calls only without offering Sessions", () => {
+    setup({
+      ...CONFIG,
+      unit: "traces",
+      unit_label: { one: "call", many: "calls" },
+    });
+    expect(screen.getByRole("button", { name: "Calls" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Sessions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Traces" })).toBeNull();
+  });
+
   it("offers Add grouping from the groupings", () => {
     const onAddGrouping = vi.fn();
     setup(CONFIG, { onAddGrouping });
@@ -516,8 +529,18 @@ describe("settingsModel", () => {
 
   it("labels Read with the project's word for the unit it reads", () => {
     const runs = { unit: "traces", unit_label: { one: "run", many: "runs" } };
+    const calls = {
+      unit: "traces",
+      unit_label: { one: "call", many: "calls" },
+    };
     expect(readLabel("traces", runs)).toBe("Runs");
     expect(readLabel("sessions", runs)).toBe("Sessions");
+    expect(readLabel("traces", calls)).toBe("Calls");
     expect(readLabel("calls", { unit: "calls" })).toBe("Calls");
+    expect(isVoiceUnitConfig(calls)).toBe(true);
+    expect(isVoiceUnitConfig({ unit: "calls" })).toBe(true);
+    expect(isVoiceUnitConfig(runs)).toBe(false);
+    expect(unitChoicesFor(calls)).toEqual(["traces"]);
+    expect(unitChoicesFor(runs)).toEqual(["sessions", "traces"]);
   });
 });

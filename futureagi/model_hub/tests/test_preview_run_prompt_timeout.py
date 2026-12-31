@@ -1,12 +1,20 @@
-"""Regression tests for bounded per-row and total timeouts in prompt preview."""
+"""One prompt preview has one time budget, shared by its rows.
+
+The rows of a chat model and their retries stay within it. Image and speech
+models keep the time and the retries of their own handler.
+"""
 
 from unittest.mock import MagicMock
 
 import litellm
 import pytest
 
+from agentic_eval.core_evals.run_prompt.runprompt_handlers import base_handler
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
     ModelHandlerContext,
+)
+from agentic_eval.core_evals.run_prompt.runprompt_handlers.factory import (
+    repeats_refused_calls,
 )
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.custom_model_handler import (
     CustomModelHandler,
@@ -84,18 +92,195 @@ def test_preview_passes_bounded_timeout_to_litellm_completion(
     for call in mock_completion.call_args_list:
         timeout = call.kwargs.get("timeout")
         assert timeout is not None
-        assert 0 < timeout <= run_prompt_views.PREVIEW_RUN_PROMPT_ROW_TIMEOUT_SECONDS
+        assert 0 < timeout <= run_prompt_views.PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
         assert call.kwargs.get("num_retries") == 0
+
+
+def test_one_slow_row_may_use_the_whole_preview_time(
+    auth_client, organization, workspace, monkeypatch
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    mock_completion = MagicMock(return_value=_completion("Slow answer"))
+    monkeypatch.setattr(litellm, "completion", mock_completion)
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert response.json()["result"]["responses"] == ["Slow answer"]
+    timeout = mock_completion.call_args.kwargs["timeout"]
+    assert timeout > 240
+    assert timeout <= run_prompt_views.PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (None, 280.0),
+        ("", 280.0),
+        ("soon", 280.0),
+        ("0", 280.0),
+        ("-5", 280.0),
+        ("inf", 280.0),
+        ("nan", 280.0),
+        ("55", 55.0),
+        ("600.5", 600.5),
+    ],
+)
+def test_the_preview_time_is_a_setting(value, expected):
+    assert run_prompt_views._preview_total_timeout(value) == expected
+
+
+def _provider_error(status):
+    kwargs = {"message": "try later", "llm_provider": "openai", "model": MODEL}
+    if status == 429:
+        return litellm.RateLimitError(**kwargs)
+    return litellm.InternalServerError(**kwargs)
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    slept = []
+    monkeypatch.setattr(run_prompt_views, "_preview_sleep", slept.append)
+    return slept
+
+
+def _clock(monkeypatch, total, *values):
+    monkeypatch.setattr(
+        run_prompt_views, "PREVIEW_RUN_PROMPT_TOTAL_TIMEOUT_SECONDS", total
+    )
+    clock_values = iter(values)
+    monkeypatch.setattr(
+        run_prompt_views, "_preview_monotonic", lambda: next(clock_values)
+    )
+
+
+@pytest.mark.parametrize("status", [429, 500])
+def test_a_short_provider_refusal_is_sent_again_in_the_time_left(
+    status, auth_client, organization, workspace, monkeypatch, waits
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    _clock(monkeypatch, 50.0, 100.0, 105.0, 110.0)
+    mock_completion = MagicMock(side_effect=[_provider_error(status), _completion()])
+    monkeypatch.setattr(litellm, "completion", mock_completion)
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert response.json()["result"]["responses"] == ["Preview ok"]
+    # 45 s were left at first, then 40 s less the wait of 1 s.
+    timeouts = [call.kwargs["timeout"] for call in mock_completion.call_args_list]
+    assert timeouts == [45.0, 39.0]
+    assert waits == [1.0]
+
+
+def test_a_provider_that_keeps_refusing_ends_the_row_with_its_error(
+    auth_client, organization, workspace, monkeypatch, waits
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    mock_completion = MagicMock(side_effect=lambda **_: _raise(_provider_error(429)))
+    monkeypatch.setattr(litellm, "completion", mock_completion)
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert response.status_code == 200, response.json()
+    assert "try later" in response.json()["result"]["responses"][0]
+    assert mock_completion.call_count == 3
+    assert waits == [1.0, 2.0]
+
+
+def _raise(error):
+    raise error
+
+
+def test_a_refusal_with_no_time_left_ends_the_row(
+    auth_client, organization, workspace, monkeypatch, waits
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    _clock(monkeypatch, 50.0, 100.0, 105.0, 148.5)
+    mock_completion = MagicMock(side_effect=_provider_error(429))
+    monkeypatch.setattr(litellm, "completion", mock_completion)
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert "try later" in response.json()["result"]["responses"][0]
+    assert mock_completion.call_count == 1
+    assert waits == []
+
+
+def test_a_row_that_used_its_time_is_not_sent_again(
+    auth_client, organization, workspace, monkeypatch, waits
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    mock_completion = MagicMock(
+        side_effect=litellm.Timeout(
+            message="request timed out", model=MODEL, llm_provider="openai"
+        )
+    )
+    monkeypatch.setattr(litellm, "completion", mock_completion)
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert response.status_code == 200, response.json()
+    assert mock_completion.call_count == 1
+    assert waits == []
+
+
+def test_an_image_row_is_sent_as_often_as_its_handler_sends_it(
+    auth_client, organization, workspace, monkeypatch, waits
+):
+    """The image handler repeats a rate limited call itself; the preview adds none."""
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    monkeypatch.setattr(base_handler.time, "sleep", lambda _: None)
+    refusal = litellm.RateLimitError(
+        message="Too Many Requests", llm_provider="openai", model="gpt-image-1"
+    )
+    generate = MagicMock(side_effect=refusal)
+    monkeypatch.setattr(litellm, "image_generation", generate)
+    payload = _payload(dataset, rows=1)
+    payload["config"].update(model="gpt-image-1", output_format="image")
+
+    response = auth_client.post(URL, payload, format="json")
+
+    assert response.status_code == 200, response.json()
+    assert "Too Many Requests" in response.json()["result"]["responses"][0]
+    assert generate.call_count == base_handler.DEFAULT_MAX_RETRIES
+    assert waits == []
+
+
+@pytest.mark.parametrize(
+    "model,output_format,repeats",
+    [
+        (MODEL, "string", False),
+        ("a-model-nobody-listed", "string", False),
+        ("gpt-image-1", "image", True),
+        ("whisper-1", "string", True),
+        ("tts-1", "audio", True),
+    ],
+)
+def test_which_handlers_repeat_a_refused_call(model, output_format, repeats):
+    assert repeats_refused_calls(model, output_format) is repeats
+
+
+@pytest.mark.parametrize("failed_at, timed_out", [(150.0, True), (103.0, False)])
+def test_preview_names_a_timeout_and_keeps_other_errors(
+    auth_client, organization, workspace, monkeypatch, failed_at, timed_out
+):
+    dataset = _seed_dataset_and_key(organization, workspace, row_count=1)
+    _clock(monkeypatch, 50.0, 100.0, 100.0, failed_at)
+    monkeypatch.setattr(
+        litellm, "completion", MagicMock(side_effect=RuntimeError("provider failed"))
+    )
+
+    response = auth_client.post(URL, _payload(dataset, rows=1), format="json")
+
+    assert response.status_code == 200, response.json()
+    [answer] = response.json()["result"]["responses"]
+    assert (answer == run_prompt_views.PREVIEW_RUN_PROMPT_TIMEOUT_MESSAGE) is timed_out
 
 
 def test_preview_stops_early_when_total_timeout_budget_exhausted(
     auth_client, organization, workspace, monkeypatch
 ):
     dataset = _seed_dataset_and_key(organization, workspace, row_count=3)
-    clock_values = iter([100.0, 105.0, 160.0])
-    monkeypatch.setattr(
-        run_prompt_views, "_preview_monotonic", lambda: next(clock_values)
-    )
+    _clock(monkeypatch, 50.0, 100.0, 105.0, 160.0)
     mock_completion = MagicMock(return_value=_completion("Row 1 output"))
     monkeypatch.setattr(litellm, "completion", mock_completion)
 
@@ -178,11 +363,8 @@ def test_preview_caps_second_row_timeout_to_remaining_total_budget(
     auth_client, organization, workspace, monkeypatch
 ):
     dataset = _seed_dataset_and_key(organization, workspace, row_count=2)
-    # Deadline = 100 + 50 = 150. Row 1 sees 45s left -> 25s; Row 2 sees 10s left -> 10s.
-    clock_values = iter([100.0, 105.0, 140.0])
-    monkeypatch.setattr(
-        run_prompt_views, "_preview_monotonic", lambda: next(clock_values)
-    )
+    # Deadline = 100 + 50 = 150. Row 1 has the 45s left, Row 2 the last 10s.
+    _clock(monkeypatch, 50.0, 100.0, 105.0, 140.0)
     mock_completion = MagicMock(return_value=_completion("ok"))
     monkeypatch.setattr(litellm, "completion", mock_completion)
 
@@ -190,7 +372,7 @@ def test_preview_caps_second_row_timeout_to_remaining_total_budget(
 
     assert response.status_code == 200, response.json()
     assert mock_completion.call_count == 2
-    assert mock_completion.call_args_list[0].kwargs["timeout"] == 25.0
+    assert mock_completion.call_args_list[0].kwargs["timeout"] == 45.0
     assert mock_completion.call_args_list[0].kwargs["num_retries"] == 0
     assert mock_completion.call_args_list[1].kwargs["timeout"] == 10.0
     assert mock_completion.call_args_list[1].kwargs["num_retries"] == 0

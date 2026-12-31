@@ -392,6 +392,8 @@ def absorb_merged(
             continue
         _, target_id, merge_version = targets[best]
         with transaction.atomic():
+            # The project before the unit and its topic, as a person's change
+            # takes them: neither waits for what the other holds.
             store.lock_project(project)
             goal_id, goal_sub = spot(target_id)
             placed = store.assign(

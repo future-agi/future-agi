@@ -27,7 +27,11 @@ vi.mock("src/components/GeneratePromptDrawer", () => ({
 }));
 
 vi.mock("src/components/ImprovePromptDrawer", () => ({
-  default: () => <div data-testid="improve-prompt-drawer" />,
+  default: ({ onApplyPrompt }) => (
+    <button type="button" onClick={() => onApplyPrompt(0, "Improved")}>
+      apply improved
+    </button>
+  ),
 }));
 
 // Mock PromptCard to avoid complex dependencies
@@ -137,6 +141,30 @@ function renderPromptMessageRow(props = {}, defaultValues) {
 describe("PromptMessageRow", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("replaces only the text of a message with an improved prompt", () => {
+    const image = {
+      type: "image_url",
+      image_url: { url: "https://files.test/menu.png" },
+    };
+    const { formMethods } = renderPromptMessageRow(
+      {},
+      {
+        messages: [
+          {
+            id: "msg-1",
+            role: "user",
+            content: [{ type: "text", text: "Read the menu" }, image],
+          },
+        ],
+      },
+    );
+    fireEvent.click(screen.getByText("apply improved"));
+    expect(formMethods.getValues("messages.0.content")).toEqual([
+      { type: "text", text: "Improved" },
+      image,
+    ]);
   });
 
   it("renders message cards", () => {

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "jira"
-version: "1.0.0"
+version: "1.1.0"
 name: "Jira"
 description: "Search JQL issues, create and transition Jira tickets, manage sprints, and post comments via."
 vendor:
@@ -18,7 +18,7 @@ tags:
   - "issue-tracking"
   - "project-management"
 docsUrl: "https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/"
-defaultProvider: "futureagi-rest"
+defaultProvider: rovo-mcp
 lifecycle:
   status: "active"
 sources:

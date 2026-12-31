@@ -19,10 +19,12 @@
 # is the only code challenge method and token_endpoint_auth_methods_supported
 # is none (public clients). Scopes: documents:read, files:write, spaces:read,
 # spaces:write, analytics:read, contacts:read, contacts:write.
+# Live DCR probe on 2026-12-29 to https://docsend.com/oauth/register returned
+# HTTP 400 (none): invalid_redirect_uri.
 schema: "connector-manifest/v1#provider"
 app: docsend
 id: mcp
-version: 1.0.0
+version: 1.0.1
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -35,6 +37,11 @@ trusted: false
 accountModes: [agent, user]
 auth:
   kind: mcp_oauth
+  clientApproval:
+    required: true
+    program: "DocSend MCP DCR redirect-URI allowlist (observed live)"
+    url: https://help.dropbox.com/integrations/connect-docsend-mcp-server
+    source: https://help.dropbox.com/integrations/connect-docsend-mcp-server
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -52,4 +59,7 @@ sources:
   - fact: auth.kind
     url: https://docsend.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-21
+  - fact: auth.clientApproval
+    url: https://docsend.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-30
 x-omega: { oss: exclude }

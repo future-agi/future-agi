@@ -237,6 +237,7 @@ describe("fetchExperimentDetail run-catalog fallback for dev V2 responses", () =
         datasetId: DATASET_ID,
         experimentId: EXP_ID,
         runIds: [RUN_1, RUN_2],
+        runsLoading: false,
         baselineId: RUN_2,
       });
     });
@@ -385,5 +386,49 @@ describe("fetchExperimentDetail run-catalog fallback for dev V2 responses", () =
     expect(
       screen.queryByTestId("classic-experiment-data-view"),
     ).not.toBeInTheDocument();
+  });
+
+  it("ExperimentTraces opens the ?baseline= run when ?run= is absent, keeps ?run= ahead of ?baseline=, and ignores baseline=none", async () => {
+    const runs = [
+      { run_id: RUN_1, label: "R1", name: "Prompt A" },
+      { run_id: RUN_2, label: "R2", name: "Prompt B" },
+    ];
+    axiosGet.mockImplementation(async (url) => {
+      if (url === `/model-hub/experiments/v2/${EXP_ID}/`) {
+        return devExperimentDetailResponse({
+          runs,
+          runs_total: 2,
+          runs_has_more: false,
+          runs_next: null,
+        });
+      }
+      throw new Error(`Unexpected GET ${url}`);
+    });
+
+    searchState.params = new URLSearchParams(`baseline=${RUN_2}`);
+    renderWithQuery(<ExperimentTraces />);
+    await waitFor(() => {
+      expect(screen.getByTestId("traces-view-real-detail")).toHaveTextContent(
+        `${EXP_ID}:${RUN_2}`,
+      );
+    });
+    cleanup();
+
+    searchState.params = new URLSearchParams(`run=${RUN_1}&baseline=${RUN_2}`);
+    renderWithQuery(<ExperimentTraces />);
+    await waitFor(() => {
+      expect(screen.getByTestId("traces-view-real-detail")).toHaveTextContent(
+        `${EXP_ID}:${RUN_1}`,
+      );
+    });
+    cleanup();
+
+    searchState.params = new URLSearchParams("baseline=none");
+    renderWithQuery(<ExperimentTraces />);
+    await waitFor(() => {
+      expect(screen.getByTestId("traces-view-real-detail")).toHaveTextContent(
+        `${EXP_ID}:${RUN_1}`,
+      );
+    });
   });
 });

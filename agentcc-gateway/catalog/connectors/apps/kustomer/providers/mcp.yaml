@@ -8,7 +8,7 @@
 schema: "connector-manifest/v1#provider"
 app: kustomer
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -78,3 +78,77 @@ sources:
     url: https://developer.kustomer.com/docs/ai/mcp-server
     fetchedAt: 2026-11-19
 x-omega: { ee: exclude, oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Kustomer-Webhook-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "kustomer.conversation.create"
+      description: "A conversation is created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Kustomer-Webhook-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/name"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+    - event: "kustomer.message.create"
+      description: "A message is sent or received on any channel."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Kustomer-Webhook-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/name"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+    - event: "kustomer.customer.create"
+      description: "A customer is created by an agent, the API, chat, an import or a channel."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Kustomer-Webhook-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/name"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developer.kustomer.com/docs/events/delivery-and-retries", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developer.kustomer.com/docs/events/event-catalog", fetchedAt: 2026-12-31 }

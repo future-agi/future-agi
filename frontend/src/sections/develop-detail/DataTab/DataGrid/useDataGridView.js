@@ -8,14 +8,21 @@ import {
   useDevelopSearchStore,
   useDevelopSelectedRowsStore,
 } from "src/sections/develop-detail/states";
+import { isRealBackend } from "src/sections/develop/realBackendCaps";
+import { notify } from "src/sections/common/ux/toast";
 import {
   datasetReadFilter,
   transformFilter,
   validateFilter,
 } from "../DevelopFilters/common";
 import {
+  generatedColumnIds,
+  isSnapshotFilter,
+} from "../Versions/snapshotFilters";
+import {
   DEFAULT_DENSITY,
   DEFAULT_SYSTEM_COLS,
+  MAX_NAMED_ROW_IDS,
   normalizeDensity,
   partitionInboundFilters,
   readStored,
@@ -23,6 +30,7 @@ import {
   splitNamesParam,
   storageKey,
   systemFilters,
+  tooManyNamedRows,
   writeStored,
 } from "./dataGridView";
 
@@ -49,6 +57,49 @@ const R2_SYSTEM_DEFAULTS = {
   expression: null,
 };
 
+// A link can carry two filters the real table read has no answer for: rows
+// that fail the schema, and sources it does not record. They are left out of
+// the view (never a pill over rows it did not filter) and the page says so.
+const RECORDED_SOURCES = ["trace", "span", "session"];
+function dropUnansweredFilters(parts) {
+  if (!isRealBackend()) return false;
+  const source =
+    parts.sourceKind && !RECORDED_SOURCES.includes(parts.sourceKind);
+  const dropped = parts.invalidOnly || Boolean(source);
+  parts.invalidOnly = false;
+  if (source) parts.sourceKind = null;
+  return dropped;
+}
+
+/**
+ * A view of picked rows that one read can't name is not kept: the grid would
+ * fail to load. It says so, whatever door set it (a link, an import, a save).
+ */
+function withinNamedRowLimit(patch) {
+  if (!tooManyNamedRows(patch.rowIds)) return patch;
+  notify(
+    `The grid can show up to ${MAX_NAMED_ROW_IDS} picked rows at once. These are ${patch.rowIds.length.toLocaleString("en-US")}, so it isn't narrowed to them.`,
+    { key: "grid-row-limit", variant: "warning" },
+  );
+  return { ...patch, rowIds: [], rowIdsLabel: null };
+}
+
+/** Split ids for a link's or view's names; says which splits are gone. */
+function splitIdsFor(names, splits) {
+  const ids = splitIdsFromNames(names, splits);
+  const known = new Set(["none", ...(splits ?? []).map((s) => s.name)]);
+  const gone = String(names ?? "")
+    .split(",")
+    .map((name) => name.trim())
+    .filter((name) => name && !known.has(name));
+  if (gone.length)
+    notify(
+      `This dataset has no split named ${gone.join(", ")}, so it isn't filtered by it.`,
+      { key: "grid-link-splits", variant: "warning" },
+    );
+  return ids;
+}
+
 const initialView = (datasetId) => ({
   failedOnly: false,
   failedEvalIds: [],
@@ -74,7 +125,7 @@ export const useDataGridViewStore = create((set, get) => ({
         ...s.views,
         [datasetId]: {
           ...(s.views[datasetId] ?? initialView(datasetId)),
-          ...patch,
+          ...withinNamedRowLimit(patch),
         },
       },
     })),
@@ -103,7 +154,9 @@ export const getDataGridSearch = () => useDevelopSearchStore.getState().search;
 
 /** Clear the navigation set, not the user's sorting or column presentation. */
 export function clearDataGridFilters(datasetId) {
-  useDevelopSelectedRowsStore.setState({ selectAll: false, toggledNodes: [] });
+  if (useDevelopSelectedRowsStore.getState().selectAll) {
+    useDevelopSelectedRowsStore.setState({ selectAll: false, toggledNodes: [] });
+  }
   useDevelopFilterStore.getState().resetFilters();
   useDevelopSearchStore.getState().setSearch("");
   useDataGridViewStore.getState().patch(datasetId, {
@@ -115,6 +168,61 @@ export function clearDataGridFilters(datasetId) {
     pendingSplitNames: null,
     hydratedAt: Date.now(),
   });
+}
+
+// The toolbar's filters a saved version can't answer, each with its off value.
+const NOT_IN_SNAPSHOT = Object.freeze({
+  failedOnly: false,
+  failedEvalIds: [],
+  cellErrorOnly: false,
+  invalidOnly: false,
+  tags: [],
+  collab: null,
+  expression: null,
+});
+
+/**
+ * Turn off the filters a saved version can't answer (snapshotFilters.js), so
+ * no chip says the rows are narrowed by a filter their read leaves out. The
+ * others stay on. `columns` is the dataset's column_config, when known.
+ * @returns {boolean} whether any was on
+ */
+export function clearNonSnapshotFilters(datasetId, columns) {
+  const view = getDataGridView(datasetId);
+  const isOn = (value) => (Array.isArray(value) ? value.length > 0 : !!value);
+  const patch = Object.fromEntries(
+    Object.entries(NOT_IN_SNAPSHOT).filter(([key]) => isOn(view[key])),
+  );
+  const generated = generatedColumnIds(columns);
+  const { filters, setFilters, resetFilters } =
+    useDevelopFilterStore.getState();
+  const kept = filters.filter(
+    ({ columnId, filterConfig }) =>
+      // A row with no column yet is a blank line of the panel.
+      !columnId ||
+      isSnapshotFilter(
+        {
+          column_id: columnId,
+          filter_config: { filter_op: filterConfig?.filterOp },
+        },
+        generated,
+      ),
+  );
+  const columnsDropped = kept.length < filters.length;
+  if (!columnsDropped && !Object.keys(patch).length) return false;
+  if (columnsDropped) {
+    if (kept.length) setFilters(kept);
+    else resetFilters();
+  }
+  // `hydratedAt` is in the grid's re-query key.
+  useDataGridViewStore
+    .getState()
+    .patch(datasetId, { ...patch, hydratedAt: Date.now() });
+  notify(
+    "Saved versions hold data columns only, so filters on anything else were turned off.",
+    { key: "grid-version-filters", variant: "info" },
+  );
+  return true;
 }
 
 /** Reactive view + setters for one dataset. */
@@ -229,7 +337,7 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
     const patch = { cellErrorOnly: false, ...R2_SYSTEM_DEFAULTS };
     const failedParam = searchParams.get("failed");
     patch.failedOnly = failedParam === "1" || failedParam === "true";
-    patch.splitIds = splitIdsFromNames(searchParams.get("splits"), splits);
+    patch.splitIds = splitIdsFor(searchParams.get("splits"), splits);
     // R3 (DG#1): search, density and per-eval Failed only live in the URL.
     const fevals = searchParams.get("fevals");
     patch.failedEvalIds = fevals ? fevals.split(",").filter(Boolean) : [];
@@ -255,6 +363,11 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
         list = [];
       }
       const parts = partitionInboundFilters(list);
+      if (dropUnansweredFilters(parts))
+        notify(
+          "One of this link's row filters isn't available, so it was left out.",
+          { key: "grid-link-filter", variant: "warning" },
+        );
       if (parts.failedOnly) patch.failedOnly = true;
       if (parts.cellErrorOnly) patch.cellErrorOnly = true;
       if (parts.splitIds.length) patch.splitIds = parts.splitIds;
@@ -341,7 +454,7 @@ export function useDataGridUrlSync(datasetId, splits, { enabled = true } = {}) {
   useEffect(() => {
     if (!enabled || pendingSplitNames == null || !splits) return;
     useDataGridViewStore.getState().patch(datasetId, {
-      splitIds: splitIdsFromNames(pendingSplitNames, splits),
+      splitIds: splitIdsFor(pendingSplitNames, splits),
       pendingSplitNames: null,
     });
   }, [enabled, pendingSplitNames, splits, datasetId]);

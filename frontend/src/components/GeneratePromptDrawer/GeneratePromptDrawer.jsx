@@ -1,4 +1,5 @@
 import {
+  Alert,
   IconButton,
   Stack,
   Typography,
@@ -22,6 +23,7 @@ import { enqueueSnackbar } from "notistack";
 import { GENERATE_PROMPT_BUTTONS } from "src/utils/constants";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
 import {
+  authFailMessage,
   handleAuthFailClose,
   handleDirectPromptTerminal,
   runPromptOverSocket,
@@ -47,11 +49,14 @@ export default function GeneratePromptDrawer({
   // Identifies the run that owns the drawer. Starting a run, closing the drawer,
   // or unmounting moves it on, so late events from an older run change nothing.
   const activeRunRef = useRef(0);
+  // Ends the run under way without a message.
+  const cancelRunRef = useRef(null);
   // Registered before useActiveSocket so that on unmount the run ends before its
   // socket closes, and a stream URL that arrives later opens no socket.
   useEffect(() => {
     return () => {
       activeRunRef.current += 1;
+      cancelRunRef.current?.();
     };
   }, []);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
@@ -72,6 +77,13 @@ export default function GeneratePromptDrawer({
   const [generatedPrompt, setGeneratedPrompt] = useState("");
   const [loadingStage, setLoadingStage] = useState("");
   const [isGeneratingPrompt, setIsGeneratingPrompt] = useState(false);
+  // Why the last run gave no prompt. Stays in the drawer until the next run.
+  const [errorMessage, setErrorMessage] = useState("");
+
+  const reportFailure = (message) => {
+    setErrorMessage(message);
+    enqueueSnackbar(message, { variant: "error" });
+  };
 
   const handleButtonClick = (label) => {
     trackEvent(Events.samplePromptSelected);
@@ -95,9 +107,7 @@ export default function GeneratePromptDrawer({
         setIsGeneratingPrompt(false);
         setLoadingStage("");
         setGeneratedPrompt("");
-        enqueueSnackbar("Failed to connect. Please try again.", {
-          variant: "error",
-        });
+        reportFailure("Failed to connect. Please try again.");
         throw err;
       }
       if (!isActiveRun()) throw new Error("Prompt generation cancelled");
@@ -106,9 +116,7 @@ export default function GeneratePromptDrawer({
         setLoadingStage("");
         setGeneratedPrompt("");
         const err = new Error("Prompt stream WebSocket URL is unavailable");
-        enqueueSnackbar("Failed to connect. Please try again.", {
-          variant: "error",
-        });
+        reportFailure("Failed to connect. Please try again.");
         throw err;
       }
 
@@ -120,6 +128,11 @@ export default function GeneratePromptDrawer({
         const isSettled = () => settled;
         const markSettled = () => {
           settled = true;
+        };
+        cancelRunRef.current = () => {
+          if (settled) return;
+          settled = true;
+          reject(new Error("Prompt generation cancelled"));
         };
         const resetGenerationState = () => {
           setStreamedText("");
@@ -153,7 +166,16 @@ export default function GeneratePromptDrawer({
               expectedType: "generate_prompt",
               isSettled,
               markSettled,
-              cleanup: resetGenerationState,
+              cleanup: () => {
+                resetGenerationState();
+                if (wsData?.status !== "stopped") {
+                  setErrorMessage(
+                    wsData?.message ||
+                      wsData?.error ||
+                      "Failed to generate prompt",
+                  );
+                }
+              },
               reject,
               defaultMessage: "Failed to generate prompt",
             });
@@ -186,9 +208,8 @@ export default function GeneratePromptDrawer({
                 if (!settled) {
                   settled = true;
                   resetGenerationState();
-                  enqueueSnackbar(
+                  reportFailure(
                     "No prompt text was generated. Please try again.",
-                    { variant: "error" },
                   );
                   reject(new Error("No prompt text was generated"));
                 }
@@ -205,13 +226,10 @@ export default function GeneratePromptDrawer({
               return;
             }
             resetGenerationState();
-            enqueueSnackbar(
+            reportFailure(
               typeof err === "string"
                 ? err
                 : "Failed to connect. Please try again.",
-              {
-                variant: "error",
-              },
             );
             reject(err);
           },
@@ -225,13 +243,19 @@ export default function GeneratePromptDrawer({
               event,
               isSettled,
               markSettled,
-              cleanup: resetGenerationState,
+              cleanup: () => {
+                resetGenerationState();
+                setErrorMessage(authFailMessage(event));
+              },
               reject,
             });
             if (handled) return;
             if (settled) return;
             settled = true;
             resetGenerationState();
+            reportFailure(
+              "Connection closed before the prompt was generated. Please try again.",
+            );
             reject(
               new Error("WebSocket closed before prompt generation completed"),
             );
@@ -250,6 +274,7 @@ export default function GeneratePromptDrawer({
   const promptGeneratingMode = isGeneratingPrompt || hasGeneratedPrompt;
 
   const handleGeneratePrompt = (data) => {
+    setErrorMessage("");
     setLoadingStage("UNDERSTANDING");
     setIsGeneratingPrompt(true);
     setGeneratedPrompt("");
@@ -264,10 +289,12 @@ export default function GeneratePromptDrawer({
       setIsConfirmDialogOpen(true);
     } else {
       activeRunRef.current += 1;
+      cancelRunRef.current?.();
       closeActiveSocket();
       reset();
       onClose();
       setGeneratedPrompt("");
+      setErrorMessage("");
       setIsConfirmDialogOpen(false);
       setIsGeneratingPrompt(false);
       setLoadingStage("");
@@ -358,6 +385,9 @@ export default function GeneratePromptDrawer({
               />
             </IconButton>
           </Stack>
+          {errorMessage && !promptGeneratingMode && (
+            <Alert severity="error">{errorMessage}</Alert>
+          )}
           {promptGeneratingMode ? (
             <GeneratedPromptField
               loadingStage={loadingStage}

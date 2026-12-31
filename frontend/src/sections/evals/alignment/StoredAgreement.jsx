@@ -21,11 +21,13 @@ import { useOrganization } from "src/contexts/OrganizationContext";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import axios, { endpoints } from "src/utils/axios";
 import { isSurfaceShown } from "src/launch/launchSwitch";
-import { kappaText, pctText } from "./agreementModel";
+import { kappaText, labelSourceOf, pctText } from "./agreementModel";
 
 export default function StoredAgreement({ templateId }) {
   const [search, setSearch] = useSearchParams();
-  const [source, setSource] = useState(() => search.get("source"));
+  const [source, setSource] = useState(() =>
+    labelSourceOf(search.get("source")),
+  );
   const clearSelection = () => {
     const next = new URLSearchParams(search);
     for (const field of ["source", "dataset", "label"]) next.delete(field);

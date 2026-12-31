@@ -58,6 +58,7 @@ from tfc.temporal.experiments.types import (  # V2 types; Rerun cells types; Sto
     SetupExperimentOutput,
     SetupPromptV2Input,
     SetupPromptV2Output,
+    StartWaitingRerunInput,
     StopExperimentCleanupInput,
     StopExperimentCleanupOutput,
 )
@@ -71,6 +72,43 @@ def _get_native_evaluation_runner():
             "NativeEvaluationRunner is unavailable until eval_runner native support lands"
         )
     return runner_cls
+
+
+def _is_composite(user_eval_metric) -> bool:
+    template = user_eval_metric.template
+    return getattr(template, "template_type", "single") == "composite"
+
+
+def _evaluation_runner(user_eval_metric, **arguments) -> Any:
+    """The runner that scores this evaluator into the result cells.
+
+    A composite has no evaluator class of its own: its children score.
+    """
+    if _is_composite(user_eval_metric):
+        from model_hub.tasks.composite_runner import CompositeEvaluationRunner
+
+        try:
+            return CompositeEvaluationRunner(
+                user_eval_metric_id=user_eval_metric.id, **arguments
+            )
+        except Exception as error:
+            # It can't be loaded (a child is gone), so it never runs. As when a
+            # run fails: its waiting cells would keep the experiment running.
+            from model_hub.models.choices import StatusType
+            from model_hub.models.evals_metric import UserEvalMetric
+            from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
+            from model_hub.views.utils.evals import failed_evaluation_reason
+
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.ERROR.value
+            )
+            mark_eval_cells_stopped(
+                user_eval_metric, reason=failed_evaluation_reason(error)
+            )
+            raise
+    from model_hub.views.eval_runner import EvaluationRunner
+
+    return EvaluationRunner(user_eval_metric_id=user_eval_metric.id, **arguments)
 
 
 def _load_http_evaluation_fence():
@@ -1832,7 +1870,6 @@ def _run_base_evaluation_sync(
             maybe_complete_experiment_after_eval_stop,
         )
         from model_hub.utils.eval_cell_status import mark_eval_cells_stopped
-        from model_hub.views.eval_runner import EvaluationRunner
         from tfc.utils.distributed_state import evaluation_tracker
 
         # Guard: skip if experiment was already cancelled
@@ -1882,7 +1919,9 @@ def _run_base_evaluation_sync(
             }
 
         dataset = experiment.snapshot_dataset
-        user_eval_metric = UserEvalMetric.objects.get(id=uuid.UUID(eval_template_id))
+        user_eval_metric = UserEvalMetric.objects.select_related("template").get(
+            id=uuid.UUID(eval_template_id)
+        )
 
         # The tags column of an evaluation can share its source_id, so the score
         # column is looked up by source too.
@@ -1946,16 +1985,19 @@ def _run_base_evaluation_sync(
                 "status": "COMPLETED",
             }
 
-        runner = EvaluationRunner(
-            user_eval_metric_id=user_eval_metric.id,
+        runner = _evaluation_runner(
+            user_eval_metric,
             is_only_eval=True,
             source="experiment",
             source_configs={"experiment_id": experiment_id},
         )
-        runner.load_user_eval_metric()
+        # A composite loads itself, and creates its column when it runs.
+        composite = _is_composite(user_eval_metric)
+        if not composite:
+            runner.load_user_eval_metric()
         # A base evaluation call already sent when the experiment is stopped
         # finishes, and its result is kept: it has been paid for.
-        runner.keep_results_after_stop = True  # type: ignore[attr-defined]
+        runner.keep_results_after_stop = True
         # Override dataset to use experiment's dataset for base evaluations.
         # This is critical because user_eval_metric.dataset may differ from
         # experiment.dataset, and we need to process rows from the experiment's dataset.
@@ -2010,12 +2052,13 @@ def _run_base_evaluation_sync(
             else:
                 # Fallback: column might be directly on snapshot
                 runner.base_column = experiment.column
-        column_config = runner._get_column_config(dataset)
-        runner._create_or_update_column(dataset, column_config, new_column=True)
+        if not composite:
+            column_config = runner._get_column_config(dataset)
+            runner._create_or_update_column(dataset, column_config, new_column=True)
 
-        if user_eval_metric.config.get("reason_column"):
-            reason_column_name = f"{user_eval_metric.name}-reason"
-            runner._create_reason_column(dataset, reason_column_name)
+            if user_eval_metric.config.get("reason_column"):
+                reason_column_name = f"{user_eval_metric.name}-reason"
+                runner._create_reason_column(dataset, reason_column_name)
 
         total_rows = len(all_row_ids)
         assert dataset is not None
@@ -2122,8 +2165,11 @@ def _check_experiment_status_sync(entity_id: str) -> dict:
 
     try:
         from model_hub.models.experiments import ExperimentsTable
+        from model_hub.services.experiment_submit import whole_run_ended
         from model_hub.views.experiment_runner import check_and_update_experiment_status
 
+        # Before the status: a page that sees the end reads the new runs.
+        whole_run_ended(entity_id)
         is_complete = check_and_update_experiment_status(uuid.UUID(entity_id))
         experiment = ExperimentsTable.objects.get(id=entity_id)
 
@@ -2922,10 +2968,12 @@ def _process_batch_template_eval_sync(
             ExperimentDatasetTable,
             ExperimentsTable,
         )
-        from model_hub.services.experiment_utils import is_experiment_cancelled
+        from model_hub.services.experiment_utils import (
+            is_experiment_cancelled,
+            is_user_eval_stopped,
+        )
 
         http_evaluation_write, validate_http_eval_input = _load_http_evaluation_fence()
-        from model_hub.views.eval_runner import EvaluationRunner
         from tfc.utils.distributed_state import evaluation_tracker
 
         validate_http_eval_input(
@@ -2980,8 +3028,17 @@ def _process_batch_template_eval_sync(
 
             Reads the Stop flag, not the evaluation's ERROR status: a crashed
             batch writes ERROR too, and the batches after it must still run.
+
+            Between two batches of a composite the status counts as well: its
+            runner leaves a stopped or deleted evaluation as it is and raises
+            on a crash, so the Stop holds even when no flag could be written.
+            Not before the first batch: the status can be an earlier run's.
             """
-            if not evaluation_tracker.should_cancel(eval_template.id):
+            if not evaluation_tracker.should_cancel(eval_template.id) and not (
+                0 < sent < len(row_ids)
+                and _is_composite(eval_template)
+                and is_user_eval_stopped(eval_template.id)
+            ):
                 return False
             activity.logger.info(
                 "Batch eval %s stopped by user; sent %s/%s rows",
@@ -3023,8 +3080,8 @@ def _process_batch_template_eval_sync(
         if http_context is not None:
             config["http_context"] = http_context
 
-        runner = EvaluationRunner(
-            user_eval_metric_id=eval_template.id,
+        runner = _evaluation_runner(
+            eval_template,
             experiment_dataset=experiment_dataset,
             is_only_eval=False,
             source="experiment",
@@ -3046,7 +3103,7 @@ def _process_batch_template_eval_sync(
 
             # A call already sent when the experiment is stopped finishes,
             # and its result is kept: it has been paid for.
-            runner.keep_results_after_stop = True  # type: ignore[attr-defined]
+            runner.keep_results_after_stop = True
             for start in range(0, len(row_ids), rows_per_batch):
                 # The experiment's Stop cancels the experiment: send no new
                 # batch; rows never sent are marked stopped, in this
@@ -3693,7 +3750,6 @@ def _process_row_evals_sync(
             ExperimentDatasetTable,
             ExperimentsTable,
         )
-        from model_hub.views.eval_runner import EvaluationRunner
         from tfc.utils.distributed_state import evaluation_tracker
 
         column = Column.objects.get(id=uuid.UUID(column_id), deleted=False)
@@ -3743,8 +3799,8 @@ def _process_row_evals_sync(
                     "source": "experiment",
                 }
 
-                runner = EvaluationRunner(
-                    user_eval_metric_id=eval_template.id,
+                runner = _evaluation_runner(
+                    eval_template,
                     experiment_dataset=experiment_dataset,
                     is_only_eval=False,
                     source="experiment",
@@ -4410,6 +4466,30 @@ def _http_execution_control_sync(
             return _cleanup_running_cells_sync(experiment_id, manage_connections=False)
     finally:
         close_old_connections()
+
+
+@activity.defn
+async def start_waiting_rerun_activity(input: StartWaitingRerunInput) -> str:
+    """Start an accepted rerun when the run that is going has ended."""
+    from model_hub.services.experiment_waiting_rerun import start_waiting_rerun
+
+    def run():
+        close_old_connections()
+        try:
+            return start_waiting_rerun(
+                experiment_id=input.rerun.experiment_id,
+                request=input.rerun.request,
+                workspace_id=input.rerun.workspace_id,
+                user_id=input.rerun.user_id,
+                could_write=input.rerun.could_write,
+                new_metric_ids=input.rerun.new_metric_ids,
+                execution_key=input.execution_key,
+                take_over=input.take_over,
+            )
+        finally:
+            close_old_connections()
+
+    return cast(str, await otel_sync_to_async(run, thread_sensitive=False)())
 
 
 @activity.defn

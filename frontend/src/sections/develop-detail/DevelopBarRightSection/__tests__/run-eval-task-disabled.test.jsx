@@ -1,6 +1,6 @@
-// `Run eval task ▾` (the toolbar's primary) is off exactly when Run prompt
-// is: an empty dataset, view-only access, or no Run access. Its menu rows
-// (and so ⌘K) follow the button, and the reason is Run prompt's reason.
+// The dataset toolbar does not render a `Run eval task` button or register
+// `run-eval-task` actions in any state, while `Run prompt` follows rows and
+// dataset access gates.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -172,52 +172,45 @@ const mountWithRows = async (count) => {
 const entry = (id) => actionsFor("grid").find((a) => a.id === id);
 const evalRows = () =>
   actionsFor("grid").filter((a) => a.parent === "run-eval-task");
-const evalButton = () => screen.getByRole("button", { name: /Run eval task/ });
+const expectNoEvalTaskButton = () => {
+  expect(screen.queryByRole("button", { name: /Run eval task/i })).toBeNull();
+  expect(entry("run-eval-task")).toBeUndefined();
+  expect(evalRows()).toHaveLength(0);
+};
 
-describe("Run eval task disabled states", () => {
-  it("is enabled, with its menu rows, when the dataset has rows and Run access", async () => {
+describe("dataset toolbar has no Run eval task button", () => {
+  it("omits Run eval task even when the dataset has rows and full Run access", async () => {
     await mountWithRows(3);
     await waitFor(() => expect(entry("run-prompt").disabled).toBe(false));
-    expect(evalButton()).not.toBeDisabled();
-    expect(evalRows()).toHaveLength(2);
-    evalRows().forEach((row) => expect(row.disabled).toBe(false));
+    expectNoEvalTaskButton();
   });
 
-  it("is disabled on an empty dataset with Run prompt's reason", async () => {
+  it("omits Run eval task and disables Run prompt on an empty dataset", async () => {
     await mountWithRows(0);
-    expect(evalButton()).toBeDisabled();
     expect(entry("run-prompt").disabled).toBe(true);
-    // The menu rows (and so ⌘K) follow the button, with the same reason.
-    evalRows().forEach((row) => {
-      expect(row.disabled).toBe(true);
-      expect(row.reason).toBe("Add rows first");
-    });
+    expect(entry("run-prompt").reason).toBe("Add rows first");
+    expectNoEvalTaskButton();
   });
 
-  it("is disabled for a view-only role, like Run prompt", async () => {
+  it("omits Run eval task and disables Run prompt for a view-only role", async () => {
     fixture.role = "Viewer";
     await mountWithRows(3);
     await waitFor(() => expect(entry("run-prompt").disabled).toBe(true));
-    expect(evalButton()).toBeDisabled();
-    evalRows().forEach((row) => expect(row.disabled).toBe(true));
+    expectNoEvalTaskButton();
   });
 
-  it("is disabled with view-only dataset access (edit off)", async () => {
+  it("omits Run eval task and disables Run prompt with view-only dataset access", async () => {
     fixture.can = { edit: false, run: true, download: true };
     await mountWithRows(3);
     await waitFor(() => expect(entry("run-prompt").disabled).toBe(true));
-    expect(evalButton()).toBeDisabled();
-    evalRows().forEach((row) => expect(row.disabled).toBe(true));
+    expectNoEvalTaskButton();
   });
 
-  it("is disabled without Run access and names that reason", async () => {
+  it("omits Run eval task and disables Run prompt without Run access", async () => {
     fixture.can = { edit: true, run: false, download: true };
     await mountWithRows(3);
     await waitFor(() => expect(entry("run-prompt").disabled).toBe(true));
-    expect(evalButton()).toBeDisabled();
-    evalRows().forEach((row) => {
-      expect(row.disabled).toBe(true);
-      expect(row.reason).toBe("Ask an admin for Run access");
-    });
+    expect(entry("run-prompt").reason).toBe("Ask an admin for Run access");
+    expectNoEvalTaskButton();
   });
 });

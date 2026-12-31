@@ -31,10 +31,8 @@ from tracer.services.clickhouse.v2.schema_topology import (
 
 
 def _schema_topology_from_options(opts: dict) -> SchemaTopology:
-    environment = os.environ.get(
-        "ENV_TYPE",
-        str(getattr(settings, "ENV_TYPE", "")),
-    )
+    # Not settings.ENV_TYPE: that says "local" when nobody set one.
+    environment = os.environ.get("ENV_TYPE", "")
     cloud_deployment = os.environ.get(
         "CLOUD_DEPLOYMENT",
         str(getattr(settings, "CLOUD_DEPLOYMENT", "")),
@@ -70,15 +68,6 @@ class Command(BaseCommand):
             nargs="+",
             default=None,
             help="Only apply these specific files (relative to schema/)",
-        )
-        parser.add_argument(
-            "--allow-trajectory-store-schema",
-            dest="allow_trajectory_store_schema",
-            action="store_true",
-            help=(
-                "Allow gated schema files (040_trajectory_items.sql). Without it a "
-                "plain run skips them and naming one in --files is refused."
-            ),
         )
         parser.add_argument(
             "--replicated",
@@ -134,8 +123,6 @@ class Command(BaseCommand):
             argv.append("--force")
         if opts["files"]:
             argv.extend(["--files", *opts["files"]])
-        if opts.get("allow_trajectory_store_schema"):
-            argv.append(v2_apply.ALLOW_GATED_FLAG)
         if topology.replicated:
             argv.extend(
                 [

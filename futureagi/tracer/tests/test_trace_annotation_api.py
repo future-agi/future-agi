@@ -2230,6 +2230,31 @@ class TestTraceAnnotationAPI:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         pg_mock.assert_not_called()
 
+    def test_add_annotations_attaches_older_scores_of_its_project(
+        self, auth_client, user, organization, workspace
+    ):
+        span, label, queue, older_score = self._relational_span_with_other_copy_score(
+            user, organization, workspace
+        )
+        older_score.tracer_project_id = span.project_id
+        older_score.save(update_fields=["tracer_project_id"])
+
+        response = auth_client.post(
+            "/tracer/observation-span/add_annotations/",
+            {
+                "observation_span_id": span.id,
+                "annotation_values": {str(label.id): 4},
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        item = QueueItem.no_workspace_objects.get(
+            queue=queue, observation_span_id=span.id, deleted=False
+        )
+        older_score.refresh_from_db()
+        assert older_score.queue_item_id == item.id
+
 
 ADD_ANNOTATIONS_URL = "/tracer/observation-span/add_annotations/"
 
@@ -2458,33 +2483,6 @@ class TestAddAnnotationsCollectorSpans:
             )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST, response.data
-        assert not Score.no_workspace_objects.filter(
-            observation_span_id=span.id
-        ).exists()
-
-    def test_add_annotations_trajectory_unavailable_returns_503(
-        self, auth_client, project, star_label
-    ):
-        from tracer.services.clickhouse.v2.trajectory_hydration import (
-            TrajectoryHydrationUnavailable,
-        )
-
-        span = _make_collector_span(project)
-        reader = _CollectorReader(span)
-        reader.get = mock.Mock(
-            side_effect=TrajectoryHydrationUnavailable("items_not_yet_visible")
-        )
-
-        with mock.patch(CH_READER_PATH, return_value=reader):
-            response = self._post(
-                auth_client,
-                {
-                    "observation_span_id": span.id,
-                    "annotation_values": {str(star_label.id): 4},
-                },
-            )
-
-        assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
         assert not Score.no_workspace_objects.filter(
             observation_span_id=span.id
         ).exists()

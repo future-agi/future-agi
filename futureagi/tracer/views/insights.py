@@ -20,7 +20,9 @@ A run reads a sample of a scope: the rows of a Traces, Sessions or Users view
 does, or rows handed over by id (a selection).
 """
 
+import math
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from itertools import islice
 
 import structlog
@@ -974,16 +976,49 @@ CREDIT_MESSAGES = {
 }
 
 
-def _credit_amount(credits: float) -> str:
-    """Credits as the Ask page prints them: whole from 10 up, else to a tenth."""
-    if credits >= 10:
-        return f"{credits:,.0f}"
-    return f"{credits:.1f}".rstrip("0").rstrip(".")
+def _usd_amount(credits: float) -> str:
+    """Server credits ($0.01 each) formatted in US dollars, matching frontend
+    ``creditsAsUsd`` ("$14.74", "<$0.01", "$0.00", "–")."""
+    value = float(credits)
+    if not math.isfinite(value):
+        return "–"
+    safe = max(0.0, value)
+    if 0 < safe < 1:
+        return "<$0.01"
+    whole = math.trunc(safe)
+    cents = whole + (1 if safe - whole >= 0.5 else 0)
+    usd = Decimal(str(float(cents) / 100))
+    with localcontext() as ctx:
+        exp = usd.as_tuple().exponent
+        extra = abs(exp) if isinstance(exp, int) else 0
+        ctx.prec = max(ctx.prec, len(usd.as_tuple().digits) + extra + 10)
+        quantized = usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"${quantized:,.2f}"
 
 
-def _credit_count(credits: float) -> str:
-    amount = _credit_amount(credits)
-    return f"{amount} credit{'' if amount == '1' else 's'}"
+def _credit_amount(credits: float, unit: str | None = None) -> str:
+    """Display amount for refusal prose: US dollars on Observe/Insights Hub,
+    and $1 credits on a simulation run's ``calls``."""
+    if unit == "calls":
+        dollars = credits / 100
+        text = f"{dollars:,.2f}" if dollars >= 0.01 else f"{dollars:.4f}"
+        return text.rstrip("0").rstrip(".")
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else amount
+
+
+def _credit_count(credits: float, unit: str | None = None) -> str:
+    if unit == "calls":
+        amount = _credit_amount(credits, unit)
+        return f"{amount} credit{'' if amount == '1' else 's'}"
+    return _usd_amount(credits)
+
+
+def _credit_words(credits: float, unit: str | None = None) -> str:
+    if unit == "calls":
+        return f"about {_credit_count(credits, unit)}"
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else f"about {amount}"
 
 
 def _credit_verdict(
@@ -1006,7 +1041,7 @@ def _credit_verdict(
         refused = billing.check(org, cost_usd, cap=cap, used=used)
     if refused is None:
         return None
-    needed = billing.credits(cost_usd)
+    needed = billing.credits(cost_usd, org.id)
     left = fits = None
     # The free tier's credits, or a pause budget the step would cross: what
     # is left, and the largest report sample it pays for.
@@ -1020,20 +1055,21 @@ def _credit_verdict(
         # A report on a run's calls reads every call: no smaller sample fits.
         if unit is not None and unit != "calls":
             fits = billing.largest_sample(
-                left, MIN_SAMPLE, MAX_SAMPLE, **(sizing or {})
+                left, MIN_SAMPLE, MAX_SAMPLE, org_id=org.id, **(sizing or {})
             )
         some = left >= 0.05
         if budget:
-            amount = _credit_amount(left) if some else "no"
+            amount = _credit_amount(left, unit) if some else "no"
             have = f"your budget limit allows {amount} more"
         else:
-            have = f"you have {_credit_amount(left) if some else 'none'} left"
-        message = f"{what} needs about {_credit_count(needed)}; {have} this month."
+            have = f"you have {_credit_amount(left, unit) if some else 'none'} left"
+        needs = f"{what} needs {_credit_words(needed, unit)}"
+        message = f"{needs}; {have} this month."
         if refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
             # Sign-up and added credits: none of them come back next month.
             message = (
-                f"{what} needs about {_credit_count(needed)}; your credits are used "
-                "up. Add credits or upgrade your plan in billing to run it."
+                f"{needs}; your credits are used up. Add credits or upgrade your "
+                "plan in billing to run it."
             )
         elif fits:
             message += f" A sample of up to {fits:,} {unit} fits."
@@ -1172,7 +1208,7 @@ def _credit_estimate(
     # models when there is one.
     sizing = _sizing(unit, project, engine, step=step) if step != "draft" else {}
     cost = _step_cost(billing, step, sample_size, sizing)
-    out["credits_estimate"] = billing.credits(cost)
+    out["credits_estimate"] = billing.credits(cost, getattr(org, "id", None))
     try:
         verdict = _credit_verdict(
             billing,
@@ -2327,7 +2363,14 @@ def answer_report_question(gm, org, run, data):
     if not _spend("ask", org.id, ASKS_PER_HOUR):
         return _rate_limited(gm)
     # Asked on the engine that wrote the report.
-    refused = _credits_refused(gm, org, "ask", engine=pinned(run.settings))
+    refused = _credits_refused(
+        gm,
+        org,
+        "ask",
+        # A simulation run's page counts credits in dollars (_credit_amount).
+        unit="calls" if run.unit == "calls" else None,
+        engine=pinned(run.settings),
+    )
     if refused:
         return refused
     rows = list(InsightUnit.objects.filter(run=run, status="done", included=True))

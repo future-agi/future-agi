@@ -434,6 +434,83 @@ describe("Setting Topics up", () => {
     expect(h.start).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Set up Topics" })).toBeNull();
   });
+
+  it("locks voice/simulator projects to Calls and never offers Sessions", async () => {
+    const voiceConfig = {
+      ...CONFIG,
+      unit: "traces",
+      unit_label: { one: "call", many: "calls" },
+    };
+    setup(true, voiceConfig);
+    await waitFor(() => expect(h.start).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    expect(screen.getByText(/^Calls from all environments/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    const callsBtn = screen.getByRole("button", { name: "Calls" });
+    expect(callsBtn).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Sessions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Traces" })).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    expect(h.save).not.toHaveBeenCalled();
+    expect(screen.getByText("3 topics · 500 calls")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    expect(
+      screen.getByText(
+        "Sorts the last 30 days of calls, then each new one within about 15 minutes after it ends.",
+      ),
+    ).toBeVisible();
+  });
+
+  it("shows a clean empty state instead of a blank box when 0 sessions were previewed", async () => {
+    h.preview = {
+      data: {
+        ...PREVIEW,
+        population: 0,
+        sampled: 0,
+        topics: [],
+        daily: [],
+      },
+    };
+    setup();
+    expect(
+      await screen.findByText(
+        /No sessions from the last 30 days to preview yet/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Preview: What users want")).toBeNull();
+    expect(screen.getAllByText("Example")).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Set up Topics" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Next: preview topics" }),
+    );
+    expect(
+      screen.getByText(/No sessions from the last 30 days to preview yet/),
+    ).toBeVisible();
+    expect(screen.queryByText(/0 topics/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next: turn on" }));
+    expect(screen.getByText("No sessions to preview yet")).toBeVisible();
+  });
+
+  it("shows a clean empty state when a non-empty sample produced 0 topics", async () => {
+    h.preview = {
+      data: {
+        ...PREVIEW,
+        population: 120,
+        sampled: 120,
+        topics: [],
+      },
+    };
+    setup();
+    expect(
+      await screen.findByText(
+        /No recurring topics found in this sample of 120 sessions/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText("Preview: What users want")).toBeNull();
+  });
 });
 
 describe("setupModel", () => {

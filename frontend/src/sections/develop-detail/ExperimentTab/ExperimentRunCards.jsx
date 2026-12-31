@@ -23,6 +23,10 @@ import {
   getRunStatus,
   runProgressOf,
 } from "src/sections/common/Runs/runStatus";
+import {
+  missingScoresOf,
+  withEvalFailures,
+} from "src/sections/experiment-detail/results/evalFailureShare";
 import { BestMark } from "src/sections/common/Leaderboards/BoardParts";
 import { fmtCost, fmtPct } from "src/sections/common/format/fmt";
 import { secsOne } from "src/sections/common/Leaderboards/metricDisplay";
@@ -92,7 +96,10 @@ const STATE_WORD = {
 function RunStatusBadge({ run }) {
   const info = getRunStatus(run);
   const prog = runProgressOf(run);
-  const word = STATE_WORD[info.key] ?? info.label;
+  const word = withEvalFailures(
+    STATE_WORD[info.key] ?? info.label,
+    missingScoresOf([run]),
+  );
   const moving = info.active && info.key !== "Queued" && prog.total > 0;
   return (
     <Box

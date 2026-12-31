@@ -981,7 +981,10 @@ def test_check_creation_credentials_forwards_source_analysis_gate_and_envs(monke
     }
     monkeypatch.setattr(
         "simulate.services.harness_provider._scan_required_env_spec",
-        lambda *_a, **_kw: ([], [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]]),
+        lambda *_a, **_kw: (
+            ["TAVILY_API_KEY"],
+            [["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]],
+        ),
     )
     monkeypatch.setattr(
         "simulate.services.harness_provider._preflight_credential_probe",

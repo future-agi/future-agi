@@ -198,9 +198,10 @@ SENSITIVE_KEY_SUBSTRINGS = (
     "pagerduty_routing_key",
     "routing_key",
     # A saved provider key's hint (agentcc/services/provider_key_hint.py): the
-    # reserved extra_config key and the field name an Owner or Admin reads
+    # reserved extra_config keys and the field name an Owner or Admin reads
     # (listed in full for the whole-name scrubber below).
     "key_hint",
+    "_api_key_hint",
     "_key_hint",
 )
 # Names whose value is a map of values a user supplied for code to read, such
@@ -345,7 +346,8 @@ _HARNESS_ATTRIBUTIONS = frozenset(
     {"outside_scope", "user_actionable", "platform_internal"}
 )
 _HARNESS_PUBLIC_CODES = frozenset(
-    "agent_crashed_on_start chat_ingress_unsupported compose_unsupported "
+    "agent_crashed_on_start agent_postgres_role_missing "
+    "chat_ingress_unsupported compose_unsupported "
     "credentials_missing credentials_rejected cua_endpoint_auth_failed "
     "cua_endpoint_protocol_error cua_endpoint_timeout cua_endpoint_unreachable "
     "dependency_exited dependency_install_failed design_unfinished "

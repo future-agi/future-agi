@@ -19,6 +19,7 @@ vi.mock("src/components/custom-model-dropdown/PickedModelNotice", () => ({
   ),
 }));
 
+// eslint-disable-next-line react/prop-types
 function Harness({ defaultModel }) {
   const { control } = useForm({ defaultValues: { model: defaultModel } });
   return <AgentChatForm control={control} />;

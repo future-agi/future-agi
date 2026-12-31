@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { palette } from "src/theme/palette";
 import axios, { endpoints } from "src/utils/axios";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
+import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 import { askLink, readHandoff } from "src/sections/projects/observeHandoff";
 import { EXAMPLES } from "../askExamples";
 
@@ -524,6 +525,7 @@ const historyItem = (taskId, unit, question) => ({
 });
 
 beforeEach(() => {
+  setInsightsHubOverride(false);
   fakes.startAskRun.mockReset();
   fakes.estimate.mockReset();
   fakes.estimate.mockResolvedValue(ESTIMATE);
@@ -542,6 +544,10 @@ beforeEach(() => {
   fakes.projectLoading = false;
   globalThis.sessionStorage?.clear?.();
   globalThis.localStorage?.clear?.();
+});
+
+afterEach(() => {
+  setInsightsHubOverride(null);
 });
 
 // A voice project has no Sessions or Users, as its Observe tab bar shows:
@@ -639,7 +645,7 @@ describe("a new question the server holds for its confirm", () => {
     });
     // Not a plain error: the server's numbers, and a way to confirm them.
     expect(
-      screen.getByText(/This reads 6,000 sessions: about 360 credits\./),
+      screen.getByText(/This reads 6,000 sessions: about \$3\.60\./),
     ).toBeInTheDocument();
     // Start is the one primary: Ask Jev, which would send it unconfirmed
     // again, goes while the confirm is up, and Back is neutral.
@@ -658,6 +664,40 @@ describe("a new question the server holds for its confirm", () => {
     // The start is the viewer's own move: the first-visit strip retires,
     // though the URL is replaced on the same pathname.
     expect(fakes.retireStrip).toHaveBeenCalled();
+  });
+
+  it("keeps what to compare on the run of a question about a change", async () => {
+    fakes.startAskRun.mockResolvedValue({
+      taskId: "task-new",
+      questions: QUESTIONS,
+    });
+    const at = "2026-11-10T00:00:00.000Z";
+    renderAt(
+      askLink(PROJECT, {
+        unit: "sessions",
+        label: "Past 7D",
+        split: { lane: "prompt", value: "version-1", label: "Prompt v2.4" },
+        windows: { before: null, after: [at, "2026-11-17T00:00:00.000Z"] },
+      }),
+    );
+    await screen.findByText(/104,233 sessions in the Sessions view/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
+      target: { value: QUESTION },
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: "Ask Jev about a sample of 1,000 sessions",
+        }),
+      );
+    });
+    expect(where().params.run).toBe("task-new");
+    expect(JSON.parse(where().params.split)).toEqual({
+      by: "prompt_version",
+      value: "version-1",
+      label: "Prompt v2.4",
+      at,
+    });
   });
 
   it("drops the server's confirm when the unit changes", async () => {
@@ -1146,7 +1186,7 @@ describe("the Ask page", () => {
     const sample = screen.getByRole("radio", { name: /A sample of 1,000/ });
     expect(sample).toHaveAttribute("aria-checked", "true");
     expect(
-      within(sample).getByText(/Reads 1,000 sessions · about 60 credits/),
+      within(sample).getByText(/Reads 1,000 sessions · about \$0\.60/),
     ).toBeInTheDocument();
     // Every row is over the limit for one run.
     expect(screen.getByRole("radio", { name: /All 104,233/ })).toHaveAttribute(
@@ -1252,7 +1292,7 @@ describe("the Ask page", () => {
     );
     expect(fakes.startAskRun).not.toHaveBeenCalled();
     expect(
-      screen.getByText(/Read 20,000 sessions\? That is about 1,200 credits/),
+      screen.getByText(/Read 20,000 sessions\? That is about \$12\.00/),
     ).toBeInTheDocument();
     expect(primaryButtons()).toEqual(["Start"]);
     await act(async () => {
@@ -1338,11 +1378,11 @@ describe("the Ask page", () => {
     renderAt(askLink(PROJECT, { unit: "sessions" }));
     await screen.findByRole("radio", { name: /A sample of 1,000/ });
     const needs =
-      /This run needs about 60 credits; you have 30 left this month\./;
+      /This run needs about \$0\.60; you have \$0\.30 left this month\./;
     expect(screen.getByText(needs)).toBeInTheDocument();
     // Reading every row needs more still; why is said outside the faded,
     // disabled choice.
-    const why = screen.getByText(/needs about 6,254 credits; you have 30 left/);
+    const why = screen.getByText(/needs about \$62\.54; you have \$0\.30 left/);
     expect(why.closest("[aria-disabled='true']")).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Question 1" }), {
       target: { value: QUESTION },
@@ -1393,10 +1433,10 @@ describe("the Ask page", () => {
     await screen.findByRole("radio", { name: /A sample of 1,000/ });
     expect(
       screen.getByText(
-        /This run needs about 60 credits; your budget limit allows 30 more this month\./,
+        /This run needs about \$0\.60; your budget limit allows \$0\.30 more this month\./,
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/you have 30 left/)).toBeNull();
+    expect(screen.queryByText(/you have \$0\.30 left/)).toBeNull();
     const offers = screen.getAllByRole("button", {
       name: "Read a sample of 500 sessions instead",
     });
@@ -1466,13 +1506,13 @@ describe("the Ask page", () => {
     ).toBeGreaterThan(0);
   });
 
-  it("prints a run's credits under 1 to a tenth", () => {
+  it("prints a run's sub-cent cost as <$0.01", () => {
     fakes.askRuns["task-sessions"] = { ...runOf(), creditsUsed: 0.72 };
     renderAt(
       `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions`,
     );
-    expect(screen.getByText(/· 0\.7 credits/)).toBeInTheDocument();
-    expect(screen.queryByText(/\b1 credits\b/)).toBeNull();
+    expect(screen.getByText(/· <\$0\.01/)).toBeInTheDocument();
+    expect(screen.queryByText(/\bcredit/i)).toBeNull();
   });
 
   it("says why billing refused a start and links to billing", async () => {
@@ -1978,6 +2018,46 @@ describe("a run whose project was deleted", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.queryByText(/couldn't be loaded/)).toBeNull();
   });
+
+  // The comparison was read while the run could be: it stays in the cache.
+  it.each([
+    ["opened by its link", []],
+    ["started on this page", QUESTIONS],
+  ])(
+    "shows none of the answers of a run about a change, %s",
+    (_, questions) => {
+      const change = JSON.stringify({ at: "2026-10-14T00:00:00.000Z" });
+      const answers = (Yes, No) => ({
+        n: Yes + No,
+        answers: { [CONFIG]: { Yes, No } },
+      });
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+      });
+      client.setQueryData(
+        ["ask-split", PROJECT, "task-sessions", "UTC", change, false],
+        {
+          sides: ["Since the change", "Before the change"],
+          split: {
+            available: true,
+            with: answers(3, 1),
+            without: answers(1, 3),
+          },
+        },
+      );
+      const url = `/dashboard/observe/${PROJECT}/ask?run=task-sessions&unit=sessions&tab=sessions&split=${encodeURIComponent(change)}`;
+      fakes.askRuns["task-sessions"] = runOf();
+      const open = renderAt(url, { client });
+      expect(screen.getByText("75% Yes · 25% No")).toBeInTheDocument();
+      open.unmount();
+
+      fakes.askRuns["task-sessions"] = { ...gone(), questions };
+      renderAt(url, { client });
+      expect(screen.getByText(/This run can't be opened/)).toBeInTheDocument();
+      expect(screen.queryByText("Since the change")).toBeNull();
+      expect(screen.queryByText("75% Yes · 25% No")).toBeNull();
+    },
+  );
 
   it("keeps the retry for a read that failed on the way", () => {
     fakes.askRuns["task-sessions"] = {
@@ -3133,7 +3213,7 @@ describe("a sample size typed in", () => {
     // Costed by the server once the typing settles.
     expect(
       await within(card).findByText(
-        /Reads 1,500 sessions · about 90 credits · about 25 min/,
+        /Reads 1,500 sessions · about \$0\.90 · about 25 min/,
         {},
         { timeout: 4000 },
       ),
@@ -3318,7 +3398,7 @@ describe("a sample size typed in", () => {
     fireEvent.click(start);
     expect(fakes.startAskRun).not.toHaveBeenCalled();
     expect(
-      screen.getByText(/Read 6,000 sessions\? That is about 360 credits/),
+      screen.getByText(/Read 6,000 sessions\? That is about \$3\.60/),
     ).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Start" }));
@@ -3539,7 +3619,7 @@ describe("a sample size typed in", () => {
       expect(all).toHaveAttribute("aria-checked", "false");
       expect(
         await screen.findByText(
-          /Reads 20 sessions · about 1\.2 credits · about 30 s/,
+          /Reads 20 sessions · about \$0\.01 · about 30 s/,
           {},
           { timeout: 4000 },
         ),
@@ -3870,9 +3950,7 @@ describe("running a question again past the confirm size", () => {
       expect.objectContaining({ confirm: false }),
     );
     expect(
-      screen.getByText(
-        /Read 6,000 sessions again\? That is about 360 credits\./,
-      ),
+      screen.getByText(/Read 6,000 sessions again\? That is about \$3\.60\./),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Run again" })).toBeDisabled();
     await act(async () => {

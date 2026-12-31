@@ -80,7 +80,7 @@ from simulate.tests.test_harness_versioning_backfill import (
 from simulate.tests.test_hosted_harness_gateway import _payload
 from tracer.models.project import Project
 
-pytestmark = pytest.mark.django_db
+pytestmark = [pytest.mark.django_db, pytest.mark.usefixtures("dollar_credit_client")]
 
 
 def _req(budget_usd: float = 5.0, **extra) -> dict:

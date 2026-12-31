@@ -7,6 +7,7 @@ import {
   dollarMeterText,
   unitPriceText,
 } from "../billingUnits";
+import { fMoney } from "../UsageSummaryV2/usage-pricing";
 
 // Readable names for Pricing V2 meter keys, used when an invoice line's
 // description is a raw meter key (e.g. "sandbox_vcpu_hours"). Unknown
@@ -107,7 +108,9 @@ export function invoiceRateTexts(item) {
     return [unitPriceText(price, item.unit)];
   }
   if (quantity > 0 && amount > 0) {
-    return [`${unitPriceText(amount / quantity, item.unit)} on average`];
+    const rate = unitPriceText(amount / quantity, item.unit);
+    // Of a single unit it is the price, not an average.
+    return [quantity === 1 ? rate : `${rate} on average`];
   }
   return [];
 }
@@ -210,6 +213,34 @@ export function linesFromBreakdown(total, breakdown, items) {
     extra: withOtherLine(total, shownUsage, lines),
     meteredUsage: isSameUsage ? [] : usage,
   };
+}
+
+/**
+ * What an invoice took from the customer's balance and from the card, and what
+ * it keeps for the next one. Each figure is the first that `sources` name, and
+ * null where none does: an older server, or an invoice only we have. The
+ * breakdown sends its amounts as text.
+ */
+export function invoicePayment(...sources) {
+  const figure = (key) => {
+    const value = sources.find((one) => one?.[key] != null)?.[key];
+    return value == null ? null : amountOf(value);
+  };
+  return {
+    card: figure("amount_paid_usd"),
+    balance: figure("balance_applied_usd"),
+    kept: figure("kept_for_next_invoice_usd"),
+  };
+}
+
+/** "$0.11 from your balance, $4.94 paid by card", or "" where the total says it. */
+export function invoicePaymentText({ card, balance, kept }) {
+  if (kept > 0) return `${fMoney(kept)} kept for your next invoice`;
+  if (!(balance > 0)) return "";
+  const fromBalance = `${fMoney(balance)} from your balance`;
+  return card > 0
+    ? `${fromBalance}, ${fMoney(card)} paid by card`
+    : fromBalance;
 }
 
 /** Whether the payment provider has an invoice of its own for this row. */

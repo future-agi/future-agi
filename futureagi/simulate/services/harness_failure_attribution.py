@@ -162,6 +162,7 @@ class Attribution(models.TextChoices):
 # C2: Must stay identical to tests/fixtures/alk_failure_buckets.v1.json (D8).
 REASON_ATTRIBUTION: Mapping[str, Attribution] = {
     "agent_crashed_on_start": Attribution.USER_ACTIONABLE,
+    "agent_postgres_role_missing": Attribution.USER_ACTIONABLE,
     "build_cache_unavailable": Attribution.PLATFORM_INTERNAL,
     "callback_entrypoint_ambiguous": Attribution.USER_ACTIONABLE,
     "compose_dependency_exited": Attribution.USER_ACTIONABLE,
@@ -182,6 +183,7 @@ REASON_ATTRIBUTION: Mapping[str, Attribution] = {
 # C2 reason code -> C4 PublicFailureCode.
 PUBLIC_CODE_FOR_REASON: Mapping[str, str] = {
     "agent_crashed_on_start": "agent_crashed_on_start",
+    "agent_postgres_role_missing": "agent_postgres_role_missing",
     "build_cache_unavailable": "internal_error",
     "callback_entrypoint_ambiguous": "entrypoint_ambiguous",
     "compose_dependency_exited": "dependency_exited",
@@ -213,6 +215,10 @@ COPY: Mapping[str, str] = {
     "python_extra_missing": "Your agent needs optional dependencies that weren't installed.",
     "dependency_exited": "A service in your docker-compose file stopped while starting.",
     "agent_crashed_on_start": "Your agent stopped while starting up.",
+    "agent_postgres_role_missing": (
+        "Your agent switches to a Postgres role your project never creates. "
+        "Add a roles file that creates it, then rebuild."
+    ),
     "credentials_missing": "{name} is required and wasn't provided.",
     "credentials_rejected": "{name} was rejected by the provider.",
     "secret_in_repo": "A secret-looking value is committed at {path}:{line}. Remove it and rotate the key.",
@@ -2173,7 +2179,7 @@ def _format_public_failure(
         else "We've logged this issue."
     ]
     if charge_waived:
-        parts.append("This build won't count toward your usage.")
+        parts.append("This won't count toward your usage.")
     if can_retry:
         parts.append("Retrying usually works.")
     actions = ["retry", "contact_support"] if can_retry else ["contact_support"]

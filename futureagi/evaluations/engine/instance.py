@@ -483,10 +483,14 @@ def _normalize_code_source(code: str) -> str:
 
 @functools.lru_cache(maxsize=1)
 def _system_yaml_code_sources() -> frozenset[str]:
-    """Normalized code bodies shipped under model_hub/system_evals/."""
+    """Normalized code bodies shipped under model_hub/system_evals/, and the
+    earlier ones a user's unchanged copy may still hold."""
+    from agentic_eval.core_evals.fi_evals.function.earlier_builtin_code import (
+        EARLIER_BUILTIN_CODE,
+    )
     from model_hub.management.commands.seed_system_evals import load_yaml_evals
 
-    codes: set[str] = set()
+    codes = {_normalize_code_source(body) for body in EARLIER_BUILTIN_CODE}
     for item in load_yaml_evals():
         cfg = item.get("config")
         if isinstance(cfg, dict):
@@ -537,7 +541,19 @@ def resolve_custom_code_spec(
     - Caller-supplied override code (e.g. a system shell template with no code)
       is ``user`` unless it matches system code.
     - Empty or ambiguous inputs stay ``unknown`` so consumers keep ERROR logs.
+    - Code that calls model serving is ``system`` only on a saved system template
+      or as an exact copy: the backend scores ``system`` code of that kind as
+      the built-in eval, which must never stand in for code a user changed.
+
+    The code decides the language, as the evaluator page says. The configured
+    one counts only when the code could be either: it is "python" for every
+    eval created without one, and a built-in can take an input of that name
+    (syntax_validation's ``language``).
     """
+    from agentic_eval.core_evals.fi_evals.function.internal_service_code import (
+        builtin_for_internal_service_code,
+    )
+    from agentic_eval.core_evals.fi_utils.fi_code_execution import language_of_code
     from agentic_eval.core_evals.fi_utils.sandbox import (
         CODE_PROVENANCE_SYSTEM,
         CODE_PROVENANCE_UNKNOWN,
@@ -572,7 +588,7 @@ def resolve_custom_code_spec(
             or template_config.get("code_language")
         )
 
-    selected_language = (
+    selected_language = language_of_code(selected_code) or (
         raw_lang.strip().lower()
         if isinstance(raw_lang, str) and raw_lang.strip()
         else None
@@ -585,12 +601,18 @@ def resolve_custom_code_spec(
     owner = getattr(eval_template, "owner", None)
 
     if code_source == "template":
+        calls_serving = builtin_for_internal_service_code(selected_code) is not None
         if owner == OwnerChoices.SYSTEM.value:
-            return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
-        if owner != OwnerChoices.USER.value:
+            # "system" is also the default owner of a template built in memory.
+            state = getattr(eval_template, "_state", None)
+            unsaved = getattr(state, "adding", False) is True
+            if not (calls_serving and unsaved):
+                return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
+        elif owner != OwnerChoices.USER.value:
             return selected_code, selected_language, CODE_PROVENANCE_UNKNOWN
-        if template_config.get("function_eval") is True or bool(
-            template_config.get("original_eval_type_id")
+        elif not calls_serving and (
+            template_config.get("function_eval") is True
+            or bool(template_config.get("original_eval_type_id"))
         ):
             return selected_code, selected_language, CODE_PROVENANCE_SYSTEM
 
@@ -618,6 +640,142 @@ def _default_workspace_id(organization_id):
         .first()
     )
     return str(workspace_id) if workspace_id else None
+
+
+def _collect_agent_kb_ids(config: Any) -> list[str]:
+    """Return the final Agent evaluator KB ids in stable, de-duplicated order."""
+    if not isinstance(config, dict):
+        return []
+
+    raw_values = config.get("knowledge_bases")
+    values: list[Any]
+    if isinstance(raw_values, str):
+        values = [raw_values]
+    elif isinstance(raw_values, dict):
+        values = [key for key, enabled in raw_values.items() if enabled]
+    elif isinstance(raw_values, (list, tuple, set)):
+        values = list(raw_values)
+    else:
+        values = []
+    singular = config.get("knowledge_base_id")
+    if singular is not None:
+        values.append(singular)
+
+    ids: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if value is None:
+            continue
+        value = str(value).strip()
+        if value and value not in seen:
+            seen.add(value)
+            ids.append(value)
+    return ids
+
+
+def _attach_agent_kb_binding(
+    config: dict[str, Any],
+    *,
+    eval_class: Any,
+    actor_user_id: Any,
+    organization_id: Any,
+    workspace_id: Any,
+) -> None:
+    """Attach a server-built KB binding to an Agent evaluator config.
+
+    The caller's ``kb_binding`` is never trusted.  The binding is created only
+    from the explicitly authorized actor and tenant ids supplied to the engine,
+    then passed through AgentEvaluator's visibility and permission checks.
+    """
+    config.pop("kb_binding", None)
+    kb_ids = _collect_agent_kb_ids(config)
+    if not kb_ids:
+        return
+
+    if actor_user_id is None or organization_id is None:
+        logger.warning(
+            "agent_eval_kb_binding_not_built",
+            reason="missing_authorized_actor_or_organization",
+            kb_count=len(kb_ids),
+        )
+        return
+
+    # Use the selected evaluator's helper when available.  The guarded import
+    # keeps the OSS/CE engine usable when EE is not installed.
+    build_kb_binding = getattr(eval_class, "build_kb_binding", None)
+    if not callable(build_kb_binding):
+        try:
+            from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+        except ImportError:
+            logger.warning(
+                "agent_eval_kb_binding_not_built",
+                reason="agent_evaluator_unavailable",
+                kb_count=len(kb_ids),
+            )
+            return
+        build_kb_binding = getattr(AgentEvaluator, "build_kb_binding", None)
+    if not callable(build_kb_binding):
+        logger.warning(
+            "agent_eval_kb_binding_not_built",
+            reason="binding_builder_unavailable",
+            kb_count=len(kb_ids),
+        )
+        return
+
+    try:
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from ai_tools.base import ToolContext
+
+        user = User.objects.filter(id=actor_user_id, is_active=True).first()
+        organization = Organization.objects.filter(id=organization_id).first()
+        workspace = None
+        # When the caller authorized an organization but omitted a workspace,
+        # use the already-resolved default workspace from the final config.
+        resolved_workspace_id = (
+            workspace_id if workspace_id is not None else config.get("workspace_id")
+        )
+        if resolved_workspace_id is not None and organization is not None:
+            workspace = Workspace.no_workspace_objects.filter(
+                id=resolved_workspace_id,
+                organization=organization,
+                is_active=True,
+            ).first()
+        if (
+            user is None
+            or organization is None
+            or (resolved_workspace_id is not None and workspace is None)
+        ):
+            logger.warning(
+                "agent_eval_kb_binding_not_built",
+                reason="authorized_scope_not_found",
+                kb_count=len(kb_ids),
+            )
+            return
+        context = ToolContext(
+            user=user,
+            organization=organization,
+            workspace=workspace,
+        )
+        binding = build_kb_binding(context, kb_ids)
+    except Exception as exc:  # noqa: BLE001 - fail closed at evaluator boundary
+        logger.warning(
+            "agent_eval_kb_binding_not_built",
+            reason="binding_build_failed",
+            error_type=type(exc).__name__,
+            kb_count=len(kb_ids),
+        )
+        return
+
+    if isinstance(binding, dict):
+        config["kb_binding"] = binding
+    else:
+        logger.warning(
+            "agent_eval_kb_binding_not_built",
+            reason="authorized_scope_cannot_use_requested_kb",
+            kb_count=len(kb_ids),
+        )
 
 
 def _resolve_eval_tenant_ids(
@@ -866,12 +1024,20 @@ def prepare_eval_config(
 def _get_typesafe_api_key(organization_id, workspace_id=None):
     """The org's TypeSafe key from Settings -> AI Providers. Jev is bring your
     own key only, so a missing key fails like any other provider's."""
-    from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        LiteLLMModelManager,
+        MissingProviderKeyError,
+    )
     from model_hub.models.choices import LiteLlmModelProvider
 
-    return LiteLLMModelManager("jev").get_provider_api_key(
-        organization_id, LiteLlmModelProvider.TYPESAFE.value, workspace_id
+    provider = LiteLlmModelProvider.TYPESAFE.value
+    credential = LiteLLMModelManager("jev").get_provider_api_key(
+        organization_id, provider, workspace_id
     )
+    if not isinstance(credential, str):
+        # A key for a custom base URL: Jev only calls TypeSafe's own address.
+        raise MissingProviderKeyError(provider)
+    return credential
 
 
 def _get_decision_api_key(model, organization_id, workspace_id):
@@ -885,9 +1051,14 @@ def _get_decision_api_key(model, organization_id, workspace_id):
 
     provider = get_decision_model(model).connection
     try:
-        return LiteLLMModelManager(model).get_provider_api_key(
+        credential = LiteLLMModelManager(model).get_provider_api_key(
             organization_id, provider, workspace_id
         )
+        if not isinstance(credential, str):
+            # A key for a custom base URL: decision calls only reach the
+            # provider's own address.
+            raise MissingProviderKeyError(provider)
+        return credential
     except MissingProviderKeyError:
         raise DecisionGatewayError(
             provider, JevGatewayError("JEV_KEY_MISSING")
@@ -1057,6 +1228,11 @@ def create_eval_instance(
 
     if config is None:
         config = {}
+    elif isinstance(config, dict):
+        # A caller can never select the actor or approved KB set by sending a
+        # pre-built binding.  The trusted binding is rebuilt below after all
+        # template and runtime config has been resolved.
+        config.pop("kb_binding", None)
 
     org = None
     if organization_id:
@@ -1325,6 +1501,19 @@ def create_eval_instance(
             )
     elif config:
         config.pop("template_format", None)
+
+    if eval_type_id == "AgentEvaluator" and isinstance(config, dict):
+        _attach_agent_kb_binding(
+            config,
+            eval_class=eval_class,
+            actor_user_id=actor_user_id,
+            organization_id=organization_id,
+            workspace_id=workspace_id,
+        )
+    elif isinstance(config, dict):
+        # No other evaluator is allowed to receive this security-sensitive
+        # field, even if an upstream caller accidentally supplied it.
+        config.pop("kb_binding", None)
 
     # CustomCodeEval takes only its code (plus optional explicit language,
     # selected-code provenance and, for Pass/Fail, the pass threshold). A model

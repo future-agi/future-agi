@@ -19,7 +19,6 @@ import { keyframes } from "@mui/material/styles";
 import EmptyState from "src/components/empty-state";
 import ErrorState from "src/components/error-state";
 import Iconify from "src/components/iconify";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { answerText, isFailure } from "../instantEvalAnswers";
 import { formatWhen, unitMeta } from "../instantEvalUnits";
@@ -399,33 +398,22 @@ export default function AskRowsTable({
                   </TableCell>
                 )}
                 <TableCell>
-                  {/* A row whose input could not be read has no excerpt
-                      (its label shows) and is marked; a user's marker is
-                      their latest session's. */}
-                  <Stack direction="row" alignItems="flex-start" spacing={0.5}>
-                    <Typography
-                      variant="body2"
-                      fontWeight={isUser ? 600 : 400}
-                      sx={{
-                        display: "-webkit-box",
-                        WebkitLineClamp: 2,
-                        WebkitBoxOrient: "vertical",
-                        overflow: "hidden",
-                        wordBreak: "break-word",
-                        minWidth: 0,
-                      }}
-                    >
-                      {isUser
-                        ? record.user_id || record.label || record.id
-                        : record.excerpt || record.label || "Reading the row…"}
-                    </Typography>
-                    <ContentUnavailableChip
-                      sides={record.content_unavailable}
-                      subject={isUser ? "session" : meta.noun}
-                      compact
-                      previewShown={false}
-                    />
-                  </Stack>
+                  <Typography
+                    variant="body2"
+                    fontWeight={isUser ? 600 : 400}
+                    sx={{
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                      wordBreak: "break-word",
+                      minWidth: 0,
+                    }}
+                  >
+                    {isUser
+                      ? record.user_id || record.label || record.id
+                      : record.excerpt || record.label || "Reading the row…"}
+                  </Typography>
                   <Typography
                     variant="caption"
                     color="text.disabled"

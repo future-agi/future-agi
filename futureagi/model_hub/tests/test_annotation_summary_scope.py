@@ -117,6 +117,8 @@ class TestSplitScope:
 
         result = _result(auth_client.get(_url(ds.id)))
 
+        # The Human review tab reads these three.
+        assert set(result) == {"labels", "annotators", "header"}
         label = _label(result, numeric_label)
         assert label["count_records"] == 6
         assert label["avg_value"] == pytest.approx(5.0)

@@ -56,6 +56,11 @@ from accounts.serializers.rbac import (
     WorkspaceMemberRoleUpdateSerializer,
 )
 from accounts.services import member_role_service
+from accounts.services.builder_plan_limit import (
+    enforce_new_builder_seats,
+    invite_grants_builder,
+    is_builder_level,
+)
 from accounts.services.invite_grants import (
     INVITE_CANCEL,
     INVITE_OVERWRITE,
@@ -73,7 +78,10 @@ from accounts.services.member_role_service import (
     lock_member_role_rows,
     locked_org_level,
 )
-from accounts.services.workspace_members import list_workspace_members
+from accounts.services.workspace_members import (
+    list_workspace_members,
+    listed_seat_level,
+)
 from accounts.signals.membership_signals import (
     schedule_virtual_bundle_group_resync,
 )
@@ -534,6 +542,14 @@ class InviteCreateAPIView(APIView):
                 targets[key] = (address, account)
 
             with transaction.atomic():
+                if invite_grants_builder(target_org_level, workspace_access):
+                    enforce_new_builder_seats(
+                        organization,
+                        [
+                            acc.pk if acc is not None else None
+                            for _, acc in targets.values()
+                        ],
+                    )
                 for key in sorted(targets, key=lambda k: (k.lower(), k)):
                     address, account = targets[key]
                     try:
@@ -1281,7 +1297,7 @@ class InviteResendAPIView(APIView):
             action="invite.resent",
             scope="organization",
             target_id=invite.id,
-            changes=changes or None,
+            changes={"email": invite.target_email, **changes},
         )
 
         return gm.success_response(answer)
@@ -1714,16 +1730,22 @@ class MemberListAPIView(APIView):
             else:
                 # No workspace context — return ALL workspace memberships
                 ws_memberships = ws_by_user.get(user.id, [])
+                seat_levels = [
+                    listed_seat_level(ws_mem, mem.level_or_legacy)
+                    for ws_mem in ws_memberships
+                ]
 
                 workspaces_list = [
                     {
                         "workspace_id": str(ws_mem.workspace_id),
                         "workspace_name": ws_mem.workspace.display_name
                         or ws_mem.workspace.name,
-                        "ws_level": ws_mem.level_or_legacy,
-                        "ws_role": Level.to_ws_string(ws_mem.level_or_legacy),
+                        "ws_level": seat_level,
+                        "ws_role": Level.to_ws_string(seat_level),
                     }
-                    for ws_mem in ws_memberships
+                    for ws_mem, seat_level in zip(
+                        ws_memberships, seat_levels, strict=True
+                    )
                 ]
 
                 # Admin+ auto-gets WS Admin in all org workspaces
@@ -1753,10 +1775,9 @@ class MemberListAPIView(APIView):
                 row["workspaces"] = workspaces_list
 
                 # Keep ws_level/ws_role for backward compat (highest role)
-                if ws_memberships:
-                    best = max(ws_memberships, key=lambda m: m.level_or_legacy)
-                    row["ws_level"] = best.level_or_legacy
-                    row["ws_role"] = Level.to_ws_string(best.level_or_legacy)
+                if seat_levels:
+                    row["ws_level"] = max(seat_levels)
+                    row["ws_role"] = Level.to_ws_string(max(seat_levels))
                 elif mem.level_or_legacy >= Level.ADMIN:
                     row["ws_level"] = Level.WORKSPACE_ADMIN
                     row["ws_role"] = Level.to_ws_string(Level.WORKSPACE_ADMIN)
@@ -2181,7 +2202,7 @@ class MemberRemoveAPIView(APIView):
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_account.id
+                        organization, target_account.id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_account.id, organization_id=organization.id
@@ -2317,7 +2338,7 @@ class MemberRemoveAPIView(APIView):
                     )
 
                     created_gateway_keys = revoke_member_gateway_keys_in_atomic(
-                        organization, target_membership.user_id
+                        organization, target_membership.user_id, actor=request.user
                     )
                     revoke_member_mcp_oauth_grants(
                         target_membership.user_id, organization_id=organization.id
@@ -2727,6 +2748,22 @@ class MemberReactivateAPIView(APIView):
             # Capture the removal timestamp before reactivating so we restore
             # only the workspace seats switched off by that removal.
             deactivated_at = target_membership.updated_at
+            ws_restore_qs = WorkspaceMembership._base_manager.filter(
+                user_id=user_id,
+                workspace__organization=organization,
+                is_active=False,
+                deleted=False,
+            )
+            if deactivated_at is not None:
+                ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
+
+            # Only the roles this restore brings back count: an older builder
+            # seat that stays off does not make a Viewer a builder.
+            if is_builder_level(locked_target_level) or any(
+                is_builder_level(seat.level_or_legacy)
+                for seat in ws_restore_qs.filter(workspace__is_active=True)
+            ):
+                enforce_new_builder_seats(organization, [user_id])
 
             # Re-activate org membership
             target_membership.is_active = True
@@ -2738,14 +2775,6 @@ class MemberReactivateAPIView(APIView):
             )
 
             # Re-activate only workspace memberships deactivated by this removal.
-            ws_restore_qs = WorkspaceMembership._base_manager.filter(
-                user_id=user_id,
-                workspace__organization=organization,
-                is_active=False,
-                deleted=False,
-            )
-            if deactivated_at is not None:
-                ws_restore_qs = ws_restore_qs.filter(updated_at=deactivated_at)
             restored_ws_ids = list(ws_restore_qs.values_list("workspace_id", flat=True))
             ws_restored = ws_restore_qs.update(
                 is_active=True,
@@ -3084,6 +3113,9 @@ class WorkspaceMemberRoleUpdateAPIView(APIView):
                     return gm.forbidden_response(
                         get_error_message("WS_ROLE_ASSIGN_FORBIDDEN")
                     )
+
+            if is_builder_level(new_ws_level):
+                enforce_new_builder_seats(organization, [target_user.pk])
 
             old_level = ws_membership.level_or_legacy
             ws_membership.level = new_ws_level

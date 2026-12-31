@@ -1,4 +1,8 @@
 import {
+  creditsFromCents,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
+import {
   ANSWER_TYPES,
   YES_NO_LABELS,
 } from "src/sections/projects/LLMTracing/InstantEval/instantEvalPayloads";
@@ -160,12 +164,13 @@ export const denominatorLine = ({
     .filter(Boolean)
     .join(" · ");
 
-/** "about 0.33 credits", or null when no price is known. */
-export function creditsLabel(credits) {
-  if (credits == null || Number.isNaN(Number(credits))) return null;
-  const value = Number(credits);
-  const shown = value >= 10 ? Math.round(value) : Math.round(value * 100) / 100;
-  return `about ${shown} ${shown === 1 ? "credit" : "credits"}`;
+/**
+ * "about 0.0033 credits", or null when no price is known. An ask's price
+ * (`credits_estimate`) is in cents, on asks kept from before this too.
+ */
+export function creditsLabel(cents) {
+  if (cents == null || Number.isNaN(Number(cents))) return null;
+  return `about ${formatRunCreditsWithUnit(creditsFromCents(Number(cents)))}`;
 }
 
 /** "EVR-506J": the short id a result is known by; the full id is its title. */

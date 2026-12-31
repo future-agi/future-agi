@@ -2,7 +2,13 @@
 // #2D 81/89 = 91.0%, #2B 59/90 = 65.6%, cost per attempt $0.21 vs $0.011,
 // p50 74 s vs 9.8 s, per row vs #2B: D ▲10 ▼1.
 import { describe, expect, it } from "vitest";
-import { confidenceOf, sortVerdicts, verdictOf } from "../verdictModel";
+import {
+  ciText,
+  confidenceOf,
+  sortVerdicts,
+  successInterval,
+  verdictOf,
+} from "../verdictModel";
 
 const TS2 = {
   B: {
@@ -60,6 +66,20 @@ const vs = (l, extra = {}) => {
     ...extra,
   });
 };
+
+describe("successInterval", () => {
+  it("keeps a paired interval within -100 to 100 pts", () => {
+    const drop = successInterval({ ci95Pts: 65.3, nPaired: 3 }, -66.7);
+    expect(ciText(drop)).toBe("95% CI \u2212100.0 to \u22121.4 pts");
+    expect(drop).toMatchObject({ significant: true, paired: true, half: 65.3 });
+    expect(successInterval({ ci95Pts: 65.3 }, 66.7).hi).toBe(100);
+    expect(successInterval({ ci95Pts: 130 }, 0)).toMatchObject({
+      lo: -100,
+      hi: 100,
+      significant: false,
+    });
+  });
+});
 
 describe("verdictOf", () => {
   it("pins the TS #2D vs #2B sentence", () => {

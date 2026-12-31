@@ -40,6 +40,7 @@ import { format } from "date-fns";
 import { StatusTypes } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 import { enqueueSnackbar } from "notistack";
 import { cellIndex, useChangeSetStore } from "./Versions/changeSetStore";
+import { refusalSentence, replacesPendingCell } from "./Versions/classicWrites";
 import {
   MEDIA_TYPES,
   numberCellEdit,
@@ -298,6 +299,18 @@ export const parseDate = (value) => {
   return isNaN(date.getTime()) ? null : date;
 };
 
+// The one text form the cell API stores for a datetime (naive wall time).
+const DATETIME_CELL_FORMAT = "yyyy-MM-dd HH:mm:ss";
+
+/** Whether two cell values are the same date and time, to the second. */
+export const sameDatetimeCell = (a, b) => {
+  const text = (value) => {
+    const date = parseDate(value);
+    return date ? format(date, DATETIME_CELL_FORMAT) : "";
+  };
+  return text(a) === text(b);
+};
+
 const onConfigureDynamicColumn = (column) => {
   if (column.originType === "api_call") {
     useAddColumnApiCallStore.setState({
@@ -551,6 +564,8 @@ export const getColumnConfig = ({
     cellEditorParams: {
       maxLength: 100000,
       values: colDataType === "boolean" ? ["true", "false"] : undefined,
+      // Edit the time with the date: a date-only input reads back midnight.
+      ...(colDataType === "datetime" ? { includeTime: true } : {}),
       onCellValueChanged,
     },
     cellEditorPopup: true,
@@ -595,6 +610,12 @@ export const getColumnConfig = ({
         }
 
         const cell = params.data[eachCol.id];
+        // The editor always hands back a new Date, so AG Grid takes a cell that
+        // was only opened for an edit. `false` says nothing changed: no
+        // cellValueChanged, no write, and the stored text stays as it is.
+        if (sameDatetimeCell(cell?.cell_value ?? cell?.cellValue, date)) {
+          return false;
+        }
         if (cell && "cell_value" in cell) {
           cell.cell_value = date;
         } else if (cell) {
@@ -749,8 +770,8 @@ export const columnActionMenuItems = (
         icon: menuIcons["Edit Column Type"],
       });
     }
-    // L4: a data column's role is stored by edit_dataset_behavior (and read
-    // back from get-dataset-table) on every dataset grid, not only versioned.
+    // A data column's role is stored by edit_dataset_behavior and read back
+    // from get-dataset-table; the server refuses one on a generated column.
     if (roleContext.datasetId && column?.originType === "OTHERS") {
       const current = column?.role ?? null;
       const choose = (role) => () =>
@@ -861,10 +882,12 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
   const handlerOnSuccess = params?.onSuccess;
 
   const updateCellValue = async (payload, onSuccess, onError) => {
+    const stored = replacesPendingCell(dataset, rowId, columnId);
     try {
       await queueCellWrite(dataset, rowId, columnId, () =>
         axios.post(endpoints.develop.updateCellValue(dataset), payload),
       );
+      stored();
       onSuccess?.();
       if (typeof handlerOnSuccess === "function") {
         handlerOnSuccess();
@@ -878,8 +901,11 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
     } catch (e) {
       logger.error("Failed to update cell:", e);
       onError?.();
+      // A dataset set to reject answers which row and column broke its schema.
+      const reason =
+        e?.code === "schema_mismatch" ? refusalSentence(e, "") : "";
       enqueueSnackbar(
-        "Failed to update cell value. Reverting to previous value.",
+        `${reason || "Failed to update cell value."} Reverting to previous value.`,
         {
           variant: "error",
         },
@@ -935,9 +961,7 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
         const date = isClear ? null : new Date(newValue);
         // format rejects invalid dates before the request; null is a clear,
         // not new Date(null), which would silently persist the Unix epoch.
-        const formattedDate = isClear
-          ? ""
-          : format(date, "yyyy-MM-dd HH:mm:ss");
+        const formattedDate = isClear ? "" : format(date, DATETIME_CELL_FORMAT);
 
         updateCellValue(
           { column_id: columnId, row_id: rowId, new_value: formattedDate },
@@ -1058,9 +1082,13 @@ export const cleanChoiceLabel = (value) => {
   return String(parsed ?? value);
 };
 
-export const getLabel = (value) => {
+export const getLabel = (value, output) => {
   const v = parsePythonReprIfNeeded(value);
   if (Array.isArray(v) && v[0]) return v[0];
+  // Only a score is a percentage: a choice named "3" stays 3.
+  if (typeof v === "string" && ["choices", "numeric"].includes(output)) {
+    return v;
+  }
 
   if (v && typeof v === "object") {
     const arr = extractChoiceArray(v);

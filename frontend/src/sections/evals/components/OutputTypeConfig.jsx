@@ -20,6 +20,7 @@ import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import RequiredMark from "src/components/RequiredMark";
 import {
   DUPLICATE_CHOICE,
+  ONE_SCORED_CHOICE,
   TOO_FEW_CHOICES,
   applyChoiceDrafts,
   choiceError,
@@ -50,6 +51,10 @@ const OutputTypeConfig = ({
   // Told why the choices on screen cannot be saved ("" when they can),
   // including names typed but not accepted, so the form can hold its Save.
   onChoiceErrorChange,
+  // Told while a new choice name is being typed. The rename itself reaches
+  // onChoiceScoresChange when the field loses focus, but a form that enables
+  // Save on an unsaved change has to know before that click.
+  onChoiceDraftChange,
 }) => {
   // Category radio is locked if either the whole component is disabled OR
   // categoryLocked is explicitly set.
@@ -139,6 +144,9 @@ const OutputTypeConfig = ({
     onChange: (e) => {
       const typed = e.target.value;
       setDrafts((prev) => ({ ...prev, [label]: typed }));
+      // A blank name, or the same one with spaces, renames nothing on blur.
+      const name = typed.trim();
+      if (name && name !== label) onChoiceDraftChange?.();
     },
     onBlur: (e) => {
       if (drafts[label] === undefined) return;
@@ -218,16 +226,16 @@ const OutputTypeConfig = ({
               onChange={(e) => {
                 const val = e.target.value;
                 onOutputTypeChange(val);
-                // Auto-add a default row if switching to scoring/deterministic
-                // with no choices. Jev scores use ordered levels, and Jev
-                // rejects choice scores on a rubric, so skip the row there.
-                if (
-                  !hideChoices &&
-                  (val === "deterministic" ||
-                    (val === "percentage" && !isJevModel)) &&
-                  Object.keys(choiceScores || {}).length === 0
-                ) {
+                const hasChoices = Object.keys(choiceScores || {}).length > 0;
+                if (val === "deterministic" && !hideChoices && !hasChoices) {
                   onChoiceScoresChange({ "Choice 1": 0.5 });
+                }
+                // Scoring starts with no choices. Any choice map makes the
+                // judge pick one of its labels instead of returning a number,
+                // so only choices added in Scoring itself are kept.
+                if (val === "percentage" && hasChoices) {
+                  setDrafts({});
+                  onChoiceScoresChange({});
                 }
               }}
               sx={{
@@ -268,8 +276,10 @@ const OutputTypeConfig = ({
                 color="text.secondary"
                 sx={{ mb: 1, display: "block" }}
               >
-                Create a list of predefined categories. Each choice maps to a
-                score between 0 and 1. All choices and scores must be unique.
+                Leave this empty to get a score from 0 to 1. To have the
+                evaluator pick a category instead, add at least two choices.
+                Each choice maps to a score between 0 and 1. All choices and
+                scores must be unique.
               </Typography>
 
               {/* Score direction — flips the colour scale for negative metrics */}
@@ -366,6 +376,16 @@ const OutputTypeConfig = ({
               >
                 Add Choice
               </Button>
+              {choicesError === ONE_SCORED_CHOICE && (
+                <Typography
+                  variant="caption"
+                  color="error.main"
+                  role="alert"
+                  sx={{ display: "block" }}
+                >
+                  {choicesError}
+                </Typography>
+              )}
             </Box>
           )}
         </>
@@ -612,6 +632,7 @@ OutputTypeConfig.propTypes = {
   isJevModel: PropTypes.bool,
   modelLabel: PropTypes.string,
   onChoiceErrorChange: PropTypes.func,
+  onChoiceDraftChange: PropTypes.func,
 };
 
 export default OutputTypeConfig;

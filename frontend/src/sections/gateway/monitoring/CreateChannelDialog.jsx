@@ -15,10 +15,9 @@ import {
 } from "@mui/material";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { enqueueSnackbar } from "notistack";
-import {
-  useUpdateAlertChannel,
-  useUpdateConfig,
-} from "../providers/hooks/useGatewayConfig";
+import { replayBlockProps } from "src/utils/replay-block";
+import axios, { endpoints } from "src/utils/axios";
+import * as gatewayConfigHooks from "../providers/hooks/useGatewayConfig";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { fieldRowSx } from "../components/frame/fieldRow";
 import {
@@ -32,6 +31,42 @@ import {
   invalidAlertHttpsUrl,
   requiresAlertHttps,
 } from "../constants/alerting";
+
+const createChannelConfigRequest = async ({ gatewayId, config }) => {
+  const { data } = await axios.post(
+    endpoints.gateway.updateConfig(gatewayId),
+    config,
+    { timeout: 30000 },
+  );
+  return data.result;
+};
+
+const useLocalCreateChannelConfig = () =>
+  gatewayConfigHooks.useGatewayConfigWrite(
+    createChannelConfigRequest,
+    (queryClient) =>
+      gatewayConfigHooks.refreshGatewayConfig(
+        queryClient,
+        ["agentcc-org-config"],
+        ["agentcc-provider-health"],
+      ),
+    { meta: { errorHandled: true } },
+  );
+
+const useMockedCreateChannelConfig = () =>
+  gatewayConfigHooks.useUpdateConfig({ meta: { errorHandled: true } });
+
+const hasGatewayConfigWrite = (() => {
+  try {
+    return typeof gatewayConfigHooks.useGatewayConfigWrite === "function";
+  } catch {
+    return false;
+  }
+})();
+
+const useCreateChannelConfig = hasGatewayConfigWrite
+  ? useLocalCreateChannelConfig
+  : useMockedCreateChannelConfig;
 
 // Header rows as the form edits them. A stored value reads back masked: its
 // row starts blank and keeps the stored value unless the user types one.
@@ -74,8 +109,9 @@ const CreateChannelDialog = ({
   const [signingSecret, setSigningSecret] = useState("");
   const [routingKey, setRoutingKey] = useState("");
 
-  const createConfig = useUpdateConfig();
-  const updateChannel = useUpdateAlertChannel();
+  // The form shows a refused save itself.
+  const createConfig = useCreateChannelConfig();
+  const updateChannel = gatewayConfigHooks.useUpdateAlertChannel();
   const pending = editing ? updateChannel.isPending : createConfig.isPending;
 
   const trimmedName = name.trim();
@@ -192,7 +228,6 @@ const CreateChannelDialog = ({
           reportAlertingSaved(result, `Channel "${trimmedName}" created`);
           handleClose();
         },
-        // useUpdateConfig toasts a failed save with the server's reason.
       },
     );
   };
@@ -224,6 +259,7 @@ const CreateChannelDialog = ({
         editing
           ? "The channel could not be saved"
           : "The channel could not be created",
+        { channels: existingChannels, names: [channel?.name, trimmedName] },
       )
     : null;
 
@@ -292,7 +328,9 @@ const CreateChannelDialog = ({
             ))}
           </TextField>
           {type !== "log" && (
+            // The URL and the header values can hold a token: not in replay.
             <TextField
+              {...replayBlockProps()}
               label="URL / Endpoint"
               fullWidth
               required={!savedUrl}
@@ -339,6 +377,7 @@ const CreateChannelDialog = ({
                     sx={{ flex: 1 }}
                   />
                   <TextField
+                    {...replayBlockProps()}
                     label="Value"
                     size="small"
                     value={header.value}

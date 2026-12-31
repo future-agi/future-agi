@@ -8,9 +8,11 @@ deploy), and the writers tag what they store, so nothing is converted twice.
 from __future__ import annotations
 
 import importlib
+from decimal import Decimal
 
 import pytest
 from django.apps import apps
+from rest_framework.test import APIRequestFactory
 
 from simulate.models import AgentEpochConstraint
 from simulate.pydantic_schemas.agent_fix import (
@@ -79,48 +81,83 @@ def test_legacy_issue_launch_reads_in_dollars_not_cents():
     )
 
 
+@pytest.mark.parametrize("credits", [Decimal("0.01"), Decimal("2.5"), Decimal("15")])
+def test_an_issue_launch_is_stored_with_a_number_and_read_back(credits):
+    launch = IssueLaunch(surfaces=["prompt"], budget_credits=credits)
+    stored = launch.model_dump(mode="json")
+    assert isinstance(stored["budget_credits"], int if credits == 15 else float)
+    assert IssueLaunch.model_validate(stored).budget_credits == credits
+
+
+def _request(**headers):
+    return {"request": APIRequestFactory().post("/", **headers)}
+
+
 @pytest.mark.parametrize(
-    ("sent", "credits"),
+    ("sent", "exact", "whole"),
     [
-        (1, 1),
-        (15, 15),
-        (BUDGET_CREDITS_MAX, BUDGET_CREDITS_MAX),
-        (BUDGET_CREDITS_MAX + 1, 5),
-        (1500, 15),
-        ("1500", 15),
-        (25000, 250),
-        (LEGACY_BUDGET_CREDITS_MAX, 500),
+        (1, Decimal("0.01"), 1),
+        (50, Decimal("0.5"), 1),
+        (150, Decimal("1.5"), 1),
+        (300, 3, 3),
+        (BUDGET_CREDITS_MAX, 5, 5),
+        ("1500", 15, 15),
+        (LEGACY_BUDGET_CREDITS_MAX, BUDGET_CREDITS_MAX, BUDGET_CREDITS_MAX),
     ],
 )
-def test_request_budget_above_the_dollar_maximum_reads_as_legacy_cents(sent, credits):
-    """API callers sent budget_credits in $0.01 credits before Billing V2 (up to
-    50,000). A value above today's 500 maximum can only be one of those."""
+def test_request_budget_without_a_unit_is_in_cent_credits(sent, exact, whole):
+    body = {"budget_credits": sent}
+    fix = AgentFixContinueSerializer(data=body, context=_request())
+    assert fix.is_valid(), fix.errors
+    assert fix.validated_data["budget_credits"] == exact
+    # An agent's default budget is stored in whole $1.00 credits.
+    agent = AgentEpochConstraintsPatchSerializer(data=body, context=_request())
+    assert agent.is_valid(), agent.errors
+    assert agent.validated_data["budget_credits"] == whole
+
+
+@pytest.mark.parametrize("sent", [1, 15, BUDGET_CREDITS_MAX])
+def test_request_budget_with_the_dollar_unit_is_in_dollar_credits(sent):
     for serializer in (
-        AgentFixContinueSerializer(data={"budget_credits": sent}),
-        AgentEpochConstraintsPatchSerializer(data={"budget_credits": sent}),
+        AgentFixContinueSerializer,
+        AgentEpochConstraintsPatchSerializer,
     ):
-        assert serializer.is_valid(), serializer.errors
-        assert serializer.validated_data["budget_credits"] == credits
+        one = serializer(
+            data={"budget_credits": sent},
+            context=_request(HTTP_X_FI_CREDIT_UNIT="usd_1"),
+        )
+        assert one.is_valid(), one.errors
+        assert one.validated_data["budget_credits"] == sent
 
 
-@pytest.mark.parametrize("sent", [0, LEGACY_BUDGET_CREDITS_MAX + 1, "abc"])
-def test_request_budget_outside_both_ranges_is_still_refused(sent):
+@pytest.mark.parametrize(
+    ("sent", "headers"),
+    [
+        (0, {}),
+        (LEGACY_BUDGET_CREDITS_MAX + 1, {}),
+        ("abc", {}),
+        (0, {"HTTP_X_FI_CREDIT_UNIT": "usd_1"}),
+        (BUDGET_CREDITS_MAX + 1, {"HTTP_X_FI_CREDIT_UNIT": "usd_1"}),
+    ],
+)
+def test_request_budget_outside_its_unit_is_refused(sent, headers):
     for serializer in (
-        AgentFixContinueSerializer(data={"budget_credits": sent}),
-        AgentEpochConstraintsPatchSerializer(data={"budget_credits": sent}),
+        AgentFixContinueSerializer,
+        AgentEpochConstraintsPatchSerializer,
     ):
-        assert not serializer.is_valid()
-        assert "budget_credits" in serializer.errors
+        one = serializer(data={"budget_credits": sent}, context=_request(**headers))
+        assert not one.is_valid()
+        assert "budget_credits" in one.errors
 
 
-def test_request_budget_schema_keeps_the_dollar_maximum():
+def test_request_budget_schema_names_the_cent_credit_maximum():
     for field in (
         AgentFixLaunchSerializer().fields["budget_credits"],
         AgentFixContinueSerializer().fields["budget_credits"],
         AgentEpochConstraintsPatchSerializer().fields["budget_credits"],
     ):
         assert isinstance(field, BudgetCreditsField)
-        assert field.max_value == BUDGET_CREDITS_MAX
+        assert field.max_value == LEGACY_BUDGET_CREDITS_MAX
 
 
 @pytest.mark.django_db

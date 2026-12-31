@@ -7,6 +7,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
@@ -47,6 +48,7 @@ from simulate.services.harness_agent_versions import (
     withhold_recorded_source_keys,
 )
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.run_limit_unit import CallersCreditUnitMixin
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
@@ -179,7 +181,7 @@ class AgentVersionListView(APIView):
             return unexpected_error_response(AgentOperation.LIST_VERSIONS, e)
 
 
-class CreateAgentVersionView(APIView):
+class CreateAgentVersionView(RefusesSupportWritesMixin, APIView):
     """
     API View to create a new version of an agent definition.
     """
@@ -408,7 +410,7 @@ class AgentVersionDetailView(APIView):
             return unexpected_error_response(AgentOperation.GET_VERSION, e)
 
 
-class ActivateAgentVersionView(APIView):
+class ActivateAgentVersionView(RefusesSupportWritesMixin, APIView):
     """
     API View to activate a specific agent version.
     """
@@ -460,7 +462,9 @@ class ActivateAgentVersionView(APIView):
             return unexpected_error_response(AgentOperation.ACTIVATE_VERSION, e)
 
 
-class RestoreAgentVersionView(APIView):
+class RestoreAgentVersionView(
+    RefusesSupportWritesMixin, CallersCreditUnitMixin, APIView
+):
     """
     API View to restore an agent definition from a specific version.
     """

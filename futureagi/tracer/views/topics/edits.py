@@ -1218,6 +1218,8 @@ class TopicEditsView(TopicsLicenseRequired, APIView):
         change.read_first()
         try:
             with transaction.atomic():
+                # As a source delete takes it, before the topics and the units
+                # this change locks: neither waits on what the other holds.
                 lock_project(project)
                 done = getattr(change, op)()
                 if done.resort_ids and start_resort is None:

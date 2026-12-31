@@ -2,8 +2,9 @@
 
 from collections import defaultdict
 from math import ceil, isfinite
+from typing import Any
 
-from django.db.models import F, Q, Sum, TextField
+from django.db.models import F, Func, JSONField, Q, Sum, TextField
 from django.db.models.functions import Cast, Length
 from rest_framework.exceptions import APIException
 
@@ -31,6 +32,7 @@ from model_hub.services.experiment_run_writes import (
     dataset_version_comparison_key,
 )
 from model_hub.services.persisted_run_comparison import _bindings
+from model_hub.services.recorded_evaluators import pins_definition
 from model_hub.services.results_root_causes import pinned_metric_direction
 from model_hub.utils.workspace_scope import scoped_dataset_queryset
 from tfc.middleware.workspace_context import workspace_scope_is_empty
@@ -105,20 +107,76 @@ def live_runs(dataset):
     )
 
 
-def bounded_list(queryset, fields, limit=MAX_ITEMS):
-    """Check DB-side size before materializing JSON (UTF-8 <= four bytes/char)."""
+class _ScoresWithoutReasons(Func):
+    """``score_refs`` without the evaluators' texts; a failed score keeps its own.
+
+    A judge's text is many times the size of its score: read with every row it
+    would fill the byte limit of a run that fits without it.
+    """
+
+    output_field = JSONField()
+    template = (
+        "(SELECT COALESCE(jsonb_agg("
+        "CASE WHEN jsonb_typeof(ref) = 'object' AND ref ? 'explanation' "
+        "AND ref ->> 'status' IS DISTINCT FROM 'error' "
+        "THEN ref - 'explanation' ELSE ref END ORDER BY place), '[]'::jsonb) "
+        "FROM jsonb_array_elements(CASE jsonb_typeof(%(expressions)s) "
+        "WHEN 'array' THEN %(expressions)s ELSE '[]'::jsonb END) "
+        "WITH ORDINALITY AS refs(ref, place))"
+    )
+
+
+class _MetadataWithoutReasons(Func):
+    """An endpoint row's ``metadata`` without its evaluators' receipts.
+
+    ``score_refs`` holds the same receipts; no results read uses this copy.
+    """
+
+    output_field = JSONField()
+    template = (
+        "(CASE jsonb_typeof(%(expressions)s) WHEN 'object' THEN %(expressions)s "
+        "#- '{_futureagi_run_write,http,evaluations}' ELSE %(expressions)s END)"
+    )
+
+
+def bounded_list(queryset, fields, limit=MAX_ITEMS, *, reasons=False):
+    """Check DB-side size before materializing JSON (UTF-8 <= four bytes/char).
+
+    Evidence that fits only without the evaluators' texts is read without them,
+    unless ``reasons``; results_grid.attach_reasons reads those of the rows on
+    show. Taking them out costs time on every row, so a read that fits as it is
+    stays as it is.
+    """
     if queryset.count() > limit:
         raise ResultsReadError(
             "Selected evidence exceeds the read work limit; narrow the run set.", 503
         )
-    size = 0
-    for field in fields:
-        size += queryset.aggregate(n=Sum(Length(Cast(field, TextField()))))["n"] or 0
-    if size * 4 > MAX_BYTES:
+
+    def characters(value):
+        return queryset.aggregate(n=Sum(Length(Cast(value, TextField()))))["n"] or 0
+
+    sizes = {field: characters(field) for field in fields}
+    slim: dict[str, Any] = {}
+    if sum(sizes.values()) * 4 > MAX_BYTES and "score_refs" in sizes and not reasons:
+        slim["score_refs"] = _ScoresWithoutReasons("score_refs")
+        if "metadata" in sizes:
+            slim["metadata"] = _MetadataWithoutReasons("metadata")
+        sizes.update({field: characters(value) for field, value in slim.items()})
+    if sum(sizes.values()) * 4 > MAX_BYTES:
         raise ResultsReadError(
             "Selected evidence exceeds the read byte limit; narrow the run set.", 503
         )
-    return list(queryset)
+    if not slim:
+        return list(queryset)
+    rows = list(
+        queryset.defer(*slim).annotate(
+            **{f"slim_{field}": value for field, value in slim.items()}
+        )
+    )
+    for row in rows:
+        for field in slim:
+            setattr(row, field, getattr(row, f"slim_{field}"))
+    return rows
 
 
 def checked_runs(dataset, ids):
@@ -230,30 +288,30 @@ def validate_evaluators(dataset, runs):
         ):
             native_metrics.update(native_evaluator_metrics(dataset, run, pins))
             native_pins.extend(
-                (key, pin["evaluator_version_id"]) for key, pin in pins.items()
+                (key, pin["evaluator_version_id"], pins_definition(pin))
+                for key, pin in pins.items()
             )
         else:
             pairs.extend(pins.values())
     # A native pin is retired when its metric, template or pinned version was
-    # soft-deleted, as for external pins below; its scope was checked above.
+    # soft-deleted, as for external pins below; its scope was checked above. A
+    # pin on the evaluator's own definition (a built-in one) has no version row.
+    saved_pins = {version for _, version, definition in native_pins if not definition}
     native_versions = (
         {
             str(v.id): v
-            for v in EvalTemplateVersion._base_manager.filter(
-                id__in={version for _, version in native_pins}
-            )
+            for v in EvalTemplateVersion._base_manager.filter(id__in=saved_pins)
         }
-        if native_pins
+        if saved_pins
         else {}
     )
     native_retired = set()
-    for key, version in native_pins:
+    for key, version, definition in native_pins:
         pinned = native_versions.get(str(version))
         if (
             native_metrics[key].deleted
             or native_metrics[key].template.deleted
-            or pinned is None
-            or pinned.deleted
+            or (not definition and (pinned is None or pinned.deleted))
         ):
             native_retired.add((key, version))
     metric_ids = {p["metric_id"] for p in pairs}
@@ -269,7 +327,7 @@ def validate_evaluators(dataset, runs):
     versions = {
         str(v.id): v
         for v in EvalTemplateVersion._base_manager.filter(
-            id__in={p["evaluator_version_id"] for p in pairs}
+            id__in={p["evaluator_version_id"] for p in pairs if not pins_definition(p)}
         )
     }
     retired_pairs = set(native_retired)
@@ -280,8 +338,8 @@ def validate_evaluators(dataset, runs):
         )
         if (
             m is None
-            or v is None
-            or v.eval_template_id != m.template_id
+            or (v is None and not pins_definition(pair))
+            or (v is not None and v.eval_template_id != m.template_id)
             or pair.get("template_id", str(m.template_id)) != str(m.template_id)
         ):
             raise ResultsReadError("Evaluator not found on this dataset", 404)
@@ -294,8 +352,13 @@ def validate_evaluators(dataset, runs):
         if (
             m.organization_id not in (None, dataset.organization_id)
             or m.workspace_id not in (None, dataset.workspace_id)
-            or v.organization_id not in (None, dataset.organization_id)
-            or v.workspace_id not in (None, dataset.workspace_id)
+            or (
+                v is not None
+                and (
+                    v.organization_id not in (None, dataset.organization_id)
+                    or v.workspace_id not in (None, dataset.workspace_id)
+                )
+            )
             or (
                 not system
                 and (
@@ -305,7 +368,7 @@ def validate_evaluators(dataset, runs):
             )
         ):
             raise ResultsReadError("Evaluator not found on this dataset", 404)
-        if m.deleted or v.deleted or template.deleted:
+        if m.deleted or template.deleted or (v is not None and v.deleted):
             retired_pairs.add((pair["metric_id"], pair["evaluator_version_id"]))
     # Request-local display metadata only; no persisted state or execution grant.
     for run in runs:
@@ -415,19 +478,27 @@ def metric_shape(pin):
 def pinned_choice_scores(pin, metric=None):
     """The {label: score} map a choice pin scored with, for labels only, or None.
 
-    The pin's own map with the binding's choice-score edit laid over it, as
-    the evaluator applies them. A native pin keeps only a digest of its
-    binding config, so the live binding counts only while it is the one that
-    ran; a pin with no binding record proves no map. A multi-choice score is
-    the mean of the picked labels, so it never names one label. A label
+    The pin's own map; the binding's map only gives a score to a choice that
+    has none, as the evaluator applies them. A native pin keeps only a digest
+    of its binding config, so the live binding counts only while it is the one
+    that ran; a pin with no binding record proves no map. A multi-choice score
+    is the mean of the picked labels, so it never names one label. A label
     never gives a verdict or a direction.
     """
     from evaluations.engine.instance import choice_score_override
 
+    snapshot = pin.get("config_snapshot")
+    if snapshot is None and pin.get("explicit_pin"):
+        # A native pin names the version it ran and leaves its settings there.
+        version = getattr(metric, "pinned_version", None)
+        if version is not None and str(version.pk) == pin["evaluator_version_id"]:
+            snapshot = version.config_snapshot
     scores = pin.get("choice_scores")
+    if isinstance(snapshot, dict):
+        # As the evaluator reads a version: its own scores come first.
+        scores = scores or snapshot.get("choice_scores")
     if not isinstance(scores, dict) or not scores or "binding_config" not in pin:
         return None
-    snapshot = pin.get("config_snapshot")
     if (isinstance(snapshot, dict) and snapshot.get("multi_choice")) or getattr(
         getattr(metric, "template", None), "multi_choice", False
     ):
@@ -442,7 +513,27 @@ def pinned_choice_scores(pin, metric=None):
             return None
     else:
         config = binding
-    merged = {**scores, **(choice_score_override(config) or {})}
+    choices = snapshot.get("choices") if isinstance(snapshot, dict) else None
+    unscored = {c for c in choices or [] if isinstance(c, str)} - {*scores}
+    saved = choice_score_override(config) or {}
+    merged = {**scores, **{k: v for k, v in saved.items() if k in unscored}}
+    settings = config if isinstance(config, dict) else {}
+    run_config = settings.get("run_config")
+    if not isinstance(run_config, dict):
+        run_config = {}
+    own_map = run_config.get("choice_scores")
+    if isinstance(own_map, dict) and own_map:
+        from evaluations.decision_models import is_decision_model
+
+        template = getattr(metric, "template", None)
+        if is_decision_model(
+            run_config.get("model")
+            or settings.get("model")
+            or getattr(metric, "model", None)
+            or (getattr(template, "config", None) or {}).get("model")
+        ):
+            # A decision model scores with the map of its run settings.
+            merged = own_map
     if len(merged) > 100 or any(
         not isinstance(label, str)
         or not label.strip()
@@ -662,6 +753,64 @@ def planned_tries(plan):
     return max(counts.values())
 
 
+def recorded_target(run, native):
+    """The prompt or agent version a run made here ran, by name, with the ids
+    that open it; None for any other run.
+
+    `native` is the run's native_projection: it already proved the version live
+    and in the run's own workspace.
+    """
+    if native.get("source") != "native":
+        return None
+    identity = (run.metadata or {}).get("native_identity") or {}
+    if identity.get("selected_producer_config_hash") not in (
+        None,
+        identity.get("native_config_hash"),
+    ):
+        # It scored answers an earlier configuration gave: its own version and
+        # settings did not make them.
+        return None
+    if run.task_kind == "prompt":
+        from model_hub.models.run_prompt import PromptVersion
+
+        version = (
+            PromptVersion.no_workspace_objects.filter(pk=run.prompt_version_id)
+            .select_related("original_template")
+            .only("template_version", "original_template", "original_template__name")
+            .get()
+        )
+        model = (native.get("config") or {}).get("model") or {}
+        template = version.original_template
+        return {
+            "target_type": "prompt",
+            "target": {
+                "prompt_id": str(version.original_template_id),
+                "prompt_name": template.name if template else None,
+                "prompt_version_id": str(version.id),
+                "prompt_version_name": version.template_version,
+                "model": model.get("name"),
+                "model_params": model.get("params") or {},
+            },
+        }
+    from agent_playground.models.graph_version import GraphVersion
+
+    graph_version = (
+        GraphVersion.no_workspace_objects.filter(pk=run.agent_version_id)
+        .select_related("graph")
+        .only("version_number", "graph", "graph__name")
+        .get()
+    )
+    return {
+        "target_type": "agent",
+        "target": {
+            "graph_id": str(graph_version.graph_id),
+            "graph_name": graph_version.graph.name,
+            "version_id": str(graph_version.id),
+            "version_name": f"v{graph_version.version_number}",
+        },
+    }
+
+
 def project_run(
     run,
     *,
@@ -831,6 +980,10 @@ def project_run(
         result["availability"].update(native["availability"])
     if "config" in include:
         result["config"] = native.get("config") if native else safe_config(run)
+    if "target" in include:
+        # Under its own name: `target` and `target_type` also feed the keys and
+        # version pairs that every read of runs must give alike.
+        result["recorded_target"] = recorded_target(run, native)
     if "lineage" in include:
         result.update(
             parent_run_id=native.get("parent_run_id"),
@@ -1081,6 +1234,11 @@ def experiment_runs_detail(request, experiment, *, limit=500, offset=0):
         },
         include_unrecorded=True,
     )
+    # The run list carries only the immutable version id. Add the display
+    # number in one bulk query, matching leaderboard enrichment.
+    from model_hub.services.leaderboard_fields import enrich_dataset_version_numbers
+
+    enrich_dataset_version_numbers(experiment.dataset, page["results"])
     return {
         "runs": page["results"],
         "runs_total": page["count"],

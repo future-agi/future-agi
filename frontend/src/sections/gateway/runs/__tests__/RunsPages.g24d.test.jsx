@@ -15,9 +15,9 @@ import { readRun } from "../runModel";
 import { runsApi, serverRuns } from "../testing/runsApi";
 
 // g24d: float-noise costs and card durations.
-// Dates A13/X-3: the runs list's Last call and the run page's Started /
-// Earliest loaded call are ruled event times: absolute, in a <time> with the
-// full timestamp as its title. No age, no raw millisecond string.
+// Dates A13/X-3: the runs list's Last call and the run page's Started are
+// ruled event times: absolute, in a <time> with the full timestamp as its
+// title. No age, no raw millisecond string.
 
 vi.mock("ag-grid-react", () => import("../../logs/__tests__/fakeAgGrid"));
 
@@ -34,10 +34,6 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 // "Today" is 2026-11-24 12:00 local.
 const NOW = new Date(2026, 10, 24, 12, 0, 0);

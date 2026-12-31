@@ -172,10 +172,13 @@ class RemoveUserTool(BaseTool):
                     target_user.organization_id is not None
                     and target_user.organization_id != org.id
                 )
-                # Every organization's gateway keys go with an account that is
-                # turned off, else only the keys this organization issued.
+                # Every organization's AI Gateway keys go with an account that
+                # is turned off, else only those created in this organization.
                 revoke_member_gateway_keys_in_atomic(
-                    org if has_other_orgs else None, target_user.id
+                    org if has_other_orgs else None,
+                    target_user.id,
+                    report_organization=org,
+                    actor=actor,
                 )
                 revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
                 if not has_other_orgs:

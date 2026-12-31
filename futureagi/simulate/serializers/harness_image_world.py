@@ -187,6 +187,15 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
     created_at = serializers.DateTimeField()
     updated_at = serializers.DateTimeField()
 
+    def to_representation(self, instance):
+        from simulate.services.harness_image_world_checks import public_checks
+
+        data = super().to_representation(instance)
+        data["checks"], data["check_details"] = public_checks(
+            data["checks"], data["check_details"]
+        )
+        return data
+
     def get_status(self, obj) -> str:
         from simulate.services.harness_image_worlds import effective_inspection_status
 

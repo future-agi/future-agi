@@ -3,7 +3,7 @@
 // credentialed rule beside it keeps both, as stored, when only Fail Open changes.
 import React from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { renderPage } from "./__tests__/helpers";
@@ -95,5 +95,62 @@ describe("Guardrails > Configuration Save and activate", () => {
       "/agentcc/gateways/gw-1/update-config/",
       { guardrails: { fail_open: true }, expected_version: 3 },
     ]);
+  });
+
+  // checks: {} is what a rule switch stores beside it.
+  it.each([
+    ["with the empty checks a switch leaves", { checks: {} }],
+    ["never switched", {}],
+  ])("removes the last rule, %s", async (_state, carrier) => {
+    stored.guardrails = {
+      ...carrier,
+      rules: [
+        {
+          name: "keyword-blocklist",
+          stage: "pre",
+          mode: "sync",
+          action: "block",
+          threshold: 0.8,
+          enabled: true,
+          config: { words: ["internal only"] },
+        },
+      ],
+    };
+    const user = userEvent.setup();
+    renderPage(<GuardrailManagementSection />);
+
+    await user.click(screen.getByRole("button", { name: /^Remove/ }));
+    await user.click(
+      await screen.findByRole("button", { name: "Remove from draft" }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull(),
+    );
+    await user.click(screen.getByRole("button", { name: "Save and activate" }));
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(post.mock.calls[0].slice(0, 2)).toEqual([
+      "/agentcc/gateways/gw-1/update-config/",
+      { guardrails: { rules: [] }, expected_version: 3 },
+    ]);
+  });
+
+  it("shows the saved settings after a save, not the edit it was made from", async () => {
+    const user = userEvent.setup();
+    const view = renderPage(<GuardrailManagementSection />);
+    const failOpen = () => screen.getByRole("checkbox", { name: /fail open/i });
+    await user.click(failOpen());
+    await user.click(screen.getByRole("button", { name: "Save and activate" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/You have unsaved changes/)).toBeNull(),
+    );
+
+    // Another admin turns it off again: the next read is what the page shows.
+    stored.guardrails = { ...stored.guardrails, fail_open: true };
+    view.rerender(<GuardrailManagementSection />);
+    expect(failOpen()).toBeChecked();
+    stored.guardrails = { ...stored.guardrails, fail_open: false };
+    view.rerender(<GuardrailManagementSection />);
+    expect(failOpen()).not.toBeChecked();
   });
 });

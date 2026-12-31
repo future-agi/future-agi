@@ -673,7 +673,7 @@ function drawerHeldReason(app) {
       app.unavailable_reason,
       ...(app.providers || []).map((card) => card.connect?.reason),
       ...(app.servers || []).map((server) => server.start?.reason),
-    ].includes(`${account.toLowerCase()}_coming_soon`);
+    ].some((code) => /^(google|microsoft)_coming_soon$/.test(code));
     if (reasonReported || authFact(app, null, null, true) === "Sign in") {
       return `${account} sign-in for ${app.name} is not open in this deployment yet.`;
     }
@@ -742,7 +742,7 @@ function canTrySharedSignIn({
     signInServed(provider) &&
     server.enabled === true &&
     server.start?.state !== "unavailable" &&
-    !server.start?.reason &&
+    (server.start?.state === "ready" || !server.start?.reason) &&
     !provider.connect?.reason &&
     !server.cleanup_pending &&
     // An ambiguous shared setup may already have a grant. This inventory
@@ -1169,7 +1169,7 @@ export default function AppDetailDrawer({
         })
       )
         return;
-      const record = { scope: startScope, checking: true };
+      const record = { scope: startScope, checking: true, at: Date.now() };
       setResumed(record);
       const done = () =>
         setResumed((current) =>
@@ -1250,10 +1250,8 @@ export default function AppDetailDrawer({
   const legacyStart =
     serverStartTarget(legacyTarget, serverId) ||
     (!configureOAuth && serverDisconnectTarget(legacyTarget, serverId));
-  const tryShared =
+  const sharedNotSignedIn =
     !blockedStart &&
-    !offeredUrl &&
-    !legacyStart &&
     configureOAuth &&
     canTrySharedSignIn({
       configured: hasMatchingSetup && !oauthSetup.isFetching,
@@ -1266,6 +1264,7 @@ export default function AppDetailDrawer({
       method: methodReadiness,
       setup: oauthSetup.data,
     });
+  const tryShared = !offeredUrl && !legacyStart && sharedNotSignedIn;
   const startServerId = serverId || appId;
   const startUrl =
     offeredStart ||
@@ -1284,6 +1283,29 @@ export default function AppDetailDrawer({
     savedAccount ||
     (ownRow?.status === "active" && status !== READINESS_STATUS.REAUTH) ||
     methodReadiness?.confirmed;
+  // Back from the vendor without finishing: once reads made since then show
+  // no working account and a sign-in that is ready, nothing is unknown. Drop
+  // the resume, so the drawer offers that sign-in as a reopened one does. A
+  // read still running or failed proves nothing and keeps the notice.
+  const readSinceResume = (read) =>
+    Boolean(read?.isSuccess) &&
+    !read.isFetching &&
+    read.dataUpdatedAt >= resumedHere?.at;
+  const noAccountSaved = shared
+    ? sharedNotSignedIn && readSinceResume(catalogRead)
+    : ownRow &&
+      ownRow.status !== "active" &&
+      ownRow.start?.state === "ready" &&
+      readSinceResume(catalogRead) &&
+      readSinceResume(ownRead);
+  if (
+    resumedHere &&
+    !checkingSignIn &&
+    startUrl &&
+    !requiresAccountAction &&
+    noAccountSaved
+  )
+    setResumed(null);
   const clientRefused = signInReturn?.reason === "client_refused";
   const returnStorageUnknown =
     signInReturn?.notice?.message === SIGN_IN_STORAGE_UNCHECKED;
@@ -2653,12 +2675,13 @@ export default function AppDetailDrawer({
               <ConnectorSnippetPanel
                 appId={app.id}
                 appName={app.name}
-                slug={
-                  overviewServer?.virtual_server?.slug ||
-                  overviewServer?.server_id ||
-                  app.id
-                }
                 baseUrl={snippetBase?.url}
+                // Adding an app names its virtual server after it.
+                virtualServer={
+                  overviewServer
+                    ? (overviewServer.virtual_server?.slug ?? null)
+                    : app.id
+                }
                 placeholder={snippetBase?.kind !== "configured"}
               />
             )}

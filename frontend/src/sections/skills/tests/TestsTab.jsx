@@ -370,8 +370,15 @@ function TestsContent({ skill }) {
     </Stack>
   );
 
+  // The server's canRunTests is also false while testing is off, so say that
+  // before blaming the reader's access.
   const runSetup = suiteState ?? (
-    !canWrite ? (
+    options.data?.enabled === false ? (
+      <Alert severity="info">
+        Model tests are not available in this deployment. Saved examples remain
+        available.
+      </Alert>
+    ) : !canWrite ? (
       <Alert severity="info">
         Workspace write access is required to run tests.
       </Alert>

@@ -64,6 +64,11 @@ const GuardrailConfigurationTab = () => {
     setDirty(true);
   };
 
+  const handleReset = () => {
+    setLocalGuardrails(null);
+    setDirty(false);
+  };
+
   // Saved as the Org Config editor saves it: a policy-synced checks list stays
   // a list, a rule beside it stays a rule, and untouched entries keep their
   // stored shape, _policy and credentials. Only the guardrails are sent, so
@@ -82,20 +87,14 @@ const GuardrailConfigurationTab = () => {
         guardrails,
       },
       {
-        onSuccess: () => {
-          setDirty(false);
-        },
+        // The saved config has been read again by now: show that, not the edit.
+        onSuccess: handleReset,
         // The edit was made from guardrails that are not the saved ones now.
         onError: (err) => {
           if (isConfigConflict(err)) handleReset();
         },
       },
     );
-  };
-
-  const handleReset = () => {
-    setLocalGuardrails(null);
-    setDirty(false);
   };
 
   if (isLoading) {
@@ -225,7 +224,8 @@ const GuardrailManagementSection = () => {
 
   return (
     <GatewayPageFrame
-      adminNotice
+      // A Member changes policies too; that tab tells a Viewer itself.
+      adminNotice={current.id !== "policies"}
       title="Guardrails"
       description="Checks on the requests through this gateway, before the model is called, and on the model's answer."
     >

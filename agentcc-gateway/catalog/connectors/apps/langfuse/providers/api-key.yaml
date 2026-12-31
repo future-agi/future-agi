@@ -3,7 +3,7 @@
 schema: "connector-manifest/v1#provider"
 app: langfuse
 id: api-key
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -43,3 +43,31 @@ sources:
     url: https://langfuse.com/docs/api-and-data-platform/features/mcp-server
     fetchedAt: 2026-11-09
 x-omega: { oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# x-langfuse-signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "prompt-version"
+      description: "A prompt version changes; action says how."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-langfuse-signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://langfuse.com/docs/prompt-management/features/webhooks-slack-integrations", fetchedAt: 2026-12-31 }

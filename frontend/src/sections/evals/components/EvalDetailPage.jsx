@@ -59,6 +59,7 @@ import {
   useCompositeDetail,
   useUpdateCompositeEval,
 } from "../hooks/useCompositeEval";
+import { useCompositeChildrenUnionKeys } from "../hooks/useCompositeChildrenKeys";
 import InstructionEditor from "./InstructionEditor";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import LLMPromptEditor from "./LLMPromptEditor";
@@ -66,8 +67,9 @@ import { deriveLlmInstructions } from "../utils/llmMessageInstructions";
 import OutputTypeConfig from "./OutputTypeConfig";
 import FewShotExamples from "./FewShotExamples";
 import FewShotExamplesEditor, {
-  mergeFewShotPayload,
+  fewShotExamplesError,
   partitionFewShotItems,
+  serializeFewShotExamples,
 } from "./FewShotExamplesEditor";
 import CodeEvalEditor from "./CodeEvalEditor";
 import { isEvalTemplateReadOnly } from "src/sections/common/EvalPicker/evalReadOnly";
@@ -87,7 +89,11 @@ import EvalGroundTruthTab from "./EvalGroundTruthTab";
 import EvalAlertsTab, { buildEvalAlertCreateUrl } from "./EvalAlertsTab";
 import EvalUsageTab from "./EvalUsageTab";
 import VersionBadge from "./VersionBadge";
-import { isTypedEvalType } from "src/sections/common/EvalTypes/typedEvalTypes";
+import {
+  isTypedEvalType,
+  typedEvalLabel,
+} from "src/sections/common/EvalTypes/typedEvalTypes";
+import NotInReleaseChip from "src/components/NotInRelease/NotInReleaseChip";
 import TypedEvalDetail from "../types/TypedEvalDetail";
 import { hasTypedDetail } from "../types/typedViews";
 import AgreementTab from "../alignment/AgreementTab";
@@ -243,7 +249,10 @@ const EvalDetailPage = () => {
   const [customTagInput, setCustomTagInput] = useState("");
   const [messages, setMessages] = useState([{ role: "system", content: "" }]);
   const [fewShotExamples, setFewShotExamples] = useState([]);
-  const [inlineFewShotExamples, setInlineFewShotExamples] = useState([]);
+  const {
+    datasets: plainFewShotExamples,
+    inlineExamples: judgedFewShotExamples,
+  } = useMemo(() => partitionFewShotItems(fewShotExamples), [fewShotExamples]);
   const [templateFormat, setTemplateFormat] = useState(
     () =>
       evalData?.template_format ||
@@ -389,6 +398,10 @@ const EvalDetailPage = () => {
   }, []);
   // The composite's live detail (children, weights).
   const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
+  // Every input its children read, a Code child's signature included.
+  const compositeUnionKeys = useCompositeChildrenUnionKeys(
+    (isComposite && compositeDetail?.children) || undefined,
+  );
   // After a save the saved form is the default version: stop viewing the
   // one it was loaded from.
   const stopViewingVersion = useCallback(() => {
@@ -485,11 +498,9 @@ const EvalDetailPage = () => {
     setContextOptions(nextForm.contextOptions);
     setErrorLocalizerEnabled(nextForm.errorLocalizerEnabled);
     setMessages(nextForm.messages);
-    const { datasets: dsExamples, inlineExamples } = partitionFewShotItems(
-      nextForm.fewShotExamples || [],
-    );
-    setFewShotExamples(dsExamples);
-    setInlineFewShotExamples(inlineExamples);
+    // One list as stored: the selector shows the datasets and plain examples,
+    // the editor those with a verdict. An untouched one is saved unchanged.
+    setFewShotExamples(nextForm.fewShotExamples || []);
     setAllowNa(Boolean(nextForm.allowNa));
   }, []);
 
@@ -769,6 +780,7 @@ const EvalDetailPage = () => {
     ? resolveVersionEvalType(viewingVersion, evalData)
     : evalData?.eval_type || "llm";
   const showTypedDetail = isTypedEvalType(evalType) && hasTypedDetail(evalType);
+  const typedNotOffered = isTypedEvalType(evalType) && !showTypedDetail;
   const agreementTabs = AgreementTab.ready ? ["agreement"] : [];
   const isSystemEval = evalData?.owner === "system";
   const allowNaShown = allowNaApplies({
@@ -855,18 +867,11 @@ const EvalDetailPage = () => {
   // Extract variables for the test panel
   const variables = useMemo(() => {
     // Composite templates have no declared required_keys of their own —
-    // the authoritative list is the union of each child's required_keys
-    // (backend surfaces these on `CompositeDetailResponse.children`).
+    // the authoritative list is the union of each child's inputs.
     // Without this path the TestPlayground would show no inputs to map
     // and Run Composite would fire with an empty mapping, causing every
     // child to fail at runtime.
-    if (isComposite) {
-      const union = new Set();
-      (compositeDetail?.children || []).forEach((child) => {
-        (child?.required_keys || []).forEach((k) => union.add(k));
-      });
-      return [...union];
-    }
+    if (isComposite) return compositeUnionKeys;
     const requiredKeys =
       evalData?.config?.required_keys || evalData?.required_keys || [];
     // For code evals the instructions field is reused by the backend to
@@ -892,7 +897,7 @@ const EvalDetailPage = () => {
     evalData,
     evalType,
     isComposite,
-    compositeDetail,
+    compositeUnionKeys,
   ]);
 
   // The existing mapping/editor props retain their legacy names on the wire.
@@ -955,10 +960,6 @@ const EvalDetailPage = () => {
   const unsavedDefinition = useMemo(() => {
     if (!evalData || isSystemEval || isComposite || isViewingNonDefaultVersion)
       return null;
-    const effectiveFewShot =
-      evalType === "llm"
-        ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
-        : fewShotExamples;
     const payload = buildEvalUpdatePayload(
       {
         evalType,
@@ -980,7 +981,7 @@ const EvalDetailPage = () => {
         contextOptions,
         errorLocalizerEnabled,
         messages,
-        fewShotExamples: effectiveFewShot,
+        fewShotExamples,
       },
       { errorLocalizerAvailable, agentEvalLocked },
     );
@@ -1015,7 +1016,6 @@ const EvalDetailPage = () => {
     agentEvalLocked,
     messages,
     fewShotExamples,
-    inlineFewShotExamples,
     allowNaShown,
     allowNa,
   ]);
@@ -1046,6 +1046,11 @@ const EvalDetailPage = () => {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
+    const exampleError = fewShotExamplesError(fewShotExamples);
+    if (exampleError) {
+      enqueueSnackbar(exampleError, { variant: "error" });
+      return;
+    }
     try {
       const dataInjection = buildDataInjection(contextOptions);
       const summary =
@@ -1074,10 +1079,7 @@ const EvalDetailPage = () => {
         contextOptions,
         errorLocalizerEnabled,
         messages,
-        fewShotExamples: mergeFewShotPayload(
-          fewShotExamples,
-          inlineFewShotExamples,
-        ),
+        fewShotExamples,
       };
       // Update the template first
       const payload = {
@@ -1121,10 +1123,9 @@ const EvalDetailPage = () => {
         error_localizer_enabled: errorLocalizerActive,
         template_format: templateFormat,
         messages: evalType === "llm" ? messages : undefined,
-        few_shot_examples:
-          evalType === "llm"
-            ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
-            : undefined,
+        few_shot_examples: ["llm", "agent"].includes(evalType)
+          ? serializeFewShotExamples(fewShotExamples)
+          : undefined,
         allow_na: allowNaShown ? allowNa : undefined,
       };
       const testMapping = testPlaygroundRef.current?.getTestMapping?.() ?? null;
@@ -1202,7 +1203,6 @@ const EvalDetailPage = () => {
     jevMapping,
     messages,
     fewShotExamples,
-    inlineFewShotExamples,
     allowNa,
     allowNaShown,
     updateEval,
@@ -1303,16 +1303,9 @@ const EvalDetailPage = () => {
         const baselineFormState =
           baselineFormStateRef.current || deriveEvalFormStateFromRow(evalData);
         const buildFlags = { errorLocalizerAvailable, agentEvalLocked };
-        const effectiveFewShot =
-          evalType === "llm"
-            ? mergeFewShotPayload(fewShotExamples, inlineFewShotExamples)
-            : fewShotExamples;
         const diffPayload = diffEvalUpdatePayload(
           buildEvalUpdatePayload(baselineFormState, buildFlags),
-          buildEvalUpdatePayload(
-            { ...currentFormState, fewShotExamples: effectiveFewShot },
-            buildFlags,
-          ),
+          buildEvalUpdatePayload(currentFormState, buildFlags),
           evalType,
         );
         const savedCfg = evalData?.config || {};
@@ -1346,10 +1339,11 @@ const EvalDetailPage = () => {
         setIsTesting(false);
       }, TEST_RESULT_TIMEOUT_MS);
     } catch (error) {
-      handleTestResult(
-        false,
-        getSafeActionErrorMessage(error, "Failed to run test"),
-      );
+      const message = getSafeActionErrorMessage(error, "Failed to run test");
+      // The line beside the button is cut to a few words; a refused composite
+      // save says what to change, so show all of it.
+      if (isComposite) enqueueSnackbar(message, { variant: "error" });
+      handleTestResult(false, message);
       setIsTesting(false);
     }
   }, [
@@ -1383,7 +1377,6 @@ const EvalDetailPage = () => {
     contextOptions,
     messages,
     fewShotExamples,
-    inlineFewShotExamples,
     allowNa,
     allowNaShown,
     updateEval,
@@ -1552,7 +1545,7 @@ const EvalDetailPage = () => {
                   ? "Code"
                   : evalType === "agent"
                     ? "Agent"
-                    : "LLM";
+                    : typedEvalLabel(evalType) ?? "LLM";
               }
               const typeLabels = { code: "Code", agent: "Agent", llm: "LLM" };
               const kids =
@@ -1720,8 +1713,16 @@ const EvalDetailPage = () => {
         </Box>
       )}
 
+      {/* A typed eval this release does not offer: never the judge editor, whose
+          Save would write a judge over its definition. */}
+      {activeTab === "details" && typedNotOffered && (
+        <Box>
+          <NotInReleaseChip />
+        </Box>
+      )}
+
       {/* ═══ Eval Details Tab — playground layout ═══ */}
-      {activeTab === "details" && !showTypedDetail && (
+      {activeTab === "details" && !showTypedDetail && !typedNotOffered && (
         <Box
           sx={{ flex: 1, minHeight: 0, ...(isPhone && { overflowY: "auto" }) }}
         >
@@ -1940,23 +1941,28 @@ const EvalDetailPage = () => {
                       disabled={isSystemEval}
                       modelSelectorDisabled={false}
                     />
+                  </>
+                )}
+
+                {!isComposite && ["llm", "agent"].includes(evalType) && (
+                  <>
                     <FewShotExamples
                       isJevModel={isJevModel}
                       modelLabel={decisionLabel}
-                      selectedDatasets={fewShotExamples}
+                      selectedDatasets={plainFewShotExamples}
                       onChange={(v) => {
-                        setFewShotExamples(v);
+                        setFewShotExamples([...v, ...judgedFewShotExamples]);
                         markDirty();
                       }}
                       disabled={isSystemEval}
                     />
                     {!isJevModel && (
                       <FewShotExamplesEditor
-                        examples={inlineFewShotExamples}
+                        examples={judgedFewShotExamples}
                         outputType={outputType}
                         disabled={isSystemEval}
                         onChange={(v) => {
-                          setInlineFewShotExamples(v);
+                          setFewShotExamples([...plainFewShotExamples, ...v]);
                           markDirty();
                         }}
                       />
@@ -2058,6 +2064,7 @@ const EvalDetailPage = () => {
                         markDirty();
                       }}
                       onChoiceErrorChange={setChoiceError}
+                      onChoiceDraftChange={markDirty}
                       passThreshold={passThreshold}
                       onPassThresholdChange={(v) => {
                         setPassThreshold(v);

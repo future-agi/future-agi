@@ -230,59 +230,39 @@ def test_assign_multiple_rejects_stale_expected_revisions_atomically(
 
 
 @pytest.mark.django_db
-def test_non_admin_member_cannot_modify_production_label_but_can_modify_staging(
-    auth_client, member_client, prompt_versions, system_labels
+def test_non_admin_member_can_set_move_and_remove_production_label(
+    member_client, prompt_versions, system_labels
 ):
     template, v1, v2 = prompt_versions
     production, staging = system_labels
 
-    # Non-admin member cannot assign Production.
-    denied_assign = member_client.post(
-        f"{LABELS}/{template.id}/{production.id}/assign-label-by-id/",
-        {"version": "v1"},
-        format="json",
-    )
-    assert denied_assign.status_code == http_status.HTTP_403_FORBIDDEN
+    def assign(label, version):
+        response = member_client.post(
+            f"{LABELS}/{template.id}/{label.id}/assign-label-by-id/",
+            {"version": version},
+            format="json",
+        )
+        assert response.status_code == http_status.HTTP_200_OK, response.content
+
+    # Set on v1, then move to v2.
+    assign(production, "v1")
+    assert v1.labels.filter(id=production.id).exists()
+    assign(production, "v2")
+    assert v2.labels.filter(id=production.id).exists()
     assert not v1.labels.filter(id=production.id).exists()
 
-    # Admin assigns Production to v1.
-    admin_assign = auth_client.post(
-        f"{LABELS}/{template.id}/{production.id}/assign-label-by-id/",
-        {"version": "v1"},
-        format="json",
-    )
-    assert admin_assign.status_code == http_status.HTTP_200_OK
-
-    # Non-admin member cannot move Production to v2 or remove it from v1.
-    denied_move = member_client.post(
-        f"{LABELS}/{template.id}/{production.id}/assign-label-by-id/",
-        {"version": "v2"},
-        format="json",
-    )
-    assert denied_move.status_code == http_status.HTTP_403_FORBIDDEN
-
-    denied_remove = member_client.post(
+    # Remove from v2.
+    removed = member_client.post(
         f"{LABELS}/remove/",
-        {"label_id": str(production.id), "version_id": str(v1.id)},
+        {"label_id": str(production.id), "version_id": str(v2.id)},
         format="json",
     )
-    assert denied_remove.status_code == http_status.HTTP_403_FORBIDDEN
-    assert v1.labels.filter(id=production.id).exists()
+    assert removed.status_code == http_status.HTTP_200_OK, removed.content
+    assert not v2.labels.filter(id=production.id).exists()
 
-    # Non-admin member cannot silently strip Production via assign-multiple-labels.
-    denied_strip = member_client.post(
-        f"{LABELS}/assign-multiple-labels/",
-        {
-            "template_version_id": str(v1.id),
-            "label_ids": [str(staging.id)],
-        },
-        format="json",
-    )
-    assert denied_strip.status_code == http_status.HTTP_403_FORBIDDEN
-    assert v1.labels.filter(id=production.id).exists()
-
-    # Non-admin member CAN add Staging to v1 while keeping Production untouched on v1.
-    allowed_keep = member_client.post(
+    # Add Staging to v1 next to Production.
+    assign(production, "v1")
+    both = member_client.post(
         f"{LABELS}/assign-multiple-labels/",
         {
             "template_version_id": str(v1.id),
@@ -290,18 +270,44 @@ def test_non_admin_member_cannot_modify_production_label_but_can_modify_staging(
         },
         format="json",
     )
-    assert allowed_keep.status_code == http_status.HTTP_200_OK
+    assert both.status_code == http_status.HTTP_200_OK, both.content
     assert v1.labels.filter(id=production.id).exists()
     assert v1.labels.filter(id=staging.id).exists()
 
-    # Non-admin member CAN move Staging freely.
-    allowed_staging = member_client.post(
-        f"{LABELS}/{template.id}/{staging.id}/assign-label-by-id/",
-        {"version": "v2"},
+    # Replace the labels of v1 by Staging alone.
+    only_staging = member_client.post(
+        f"{LABELS}/assign-multiple-labels/",
+        {
+            "template_version_id": str(v1.id),
+            "label_ids": [str(staging.id)],
+        },
         format="json",
     )
-    assert allowed_staging.status_code == http_status.HTTP_200_OK
+    assert only_staging.status_code == http_status.HTTP_200_OK, only_staging.content
+    assert not v1.labels.filter(id=production.id).exists()
+    assert v1.labels.filter(id=staging.id).exists()
+
+    assign(staging, "v2")
     assert v2.labels.filter(id=staging.id).exists()
+
+
+@pytest.mark.django_db
+def test_non_admin_member_cannot_edit_or_delete_the_production_label_itself(
+    member_client, system_labels
+):
+    production, _ = system_labels
+
+    renamed = member_client.patch(
+        f"{LABELS}/{production.id}/", {"name": "Live"}, format="json"
+    )
+    assert renamed.status_code == http_status.HTTP_400_BAD_REQUEST
+
+    deleted = member_client.delete(f"{LABELS}/{production.id}/")
+    assert deleted.status_code == http_status.HTTP_400_BAD_REQUEST
+
+    production.refresh_from_db()
+    assert production.name == "Production"
+    assert production.deleted is False
 
 
 @pytest.mark.django_db

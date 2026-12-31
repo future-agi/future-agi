@@ -218,14 +218,12 @@ class UserEvalSerializer(serializers.Serializer):
                 "composite_weight_overrides must be an object mapping "
                 "child_template_id -> weight."
             )
-        cleaned = {}
-        for k, v in value.items():
-            try:
-                cleaned[str(k)] = float(v)
-            except (TypeError, ValueError):
-                raise serializers.ValidationError(  # noqa: B904
-                    f"Weight for {k!r} must be a number, got {v!r}."
-                )
+        from model_hub.utils.composite_weight_checks import weight_number
+
+        try:
+            cleaned = {str(k): weight_number(k, v) for k, v in value.items()}
+        except ValueError as e:
+            raise serializers.ValidationError(str(e)) from e
         return cleaned or None
 
 

@@ -131,8 +131,8 @@ func TestAzureResponseIsReadAndContinuedWhereItWasMade(t *testing.T) {
 	if w := send("POST", "/v1/responses", `{"model":"azure/my-codex","previous_response_id":"resp_az_1","input":"and?"}`); w.Code != http.StatusOK {
 		t.Fatalf("continued -> %d %s", w.Code, w.Body)
 	}
-	if got := a.bodies[len(a.bodies)-1]["previous_response_id"]; got != "resp_az_1" {
-		t.Errorf("sent previous_response_id %v", got)
+	if last := a.bodies[len(a.bodies)-1]; last["previous_response_id"] != "resp_az_1" || last["model"] != "my-codex" {
+		t.Errorf("sent previous_response_id %v for the model %v", last["previous_response_id"], last["model"])
 	}
 	want := "[POST /openai/v1/responses GET /openai/v1/responses/resp_az_1 POST /openai/v1/responses]"
 	if fmt.Sprint(a.calls) != want || fmt.Sprint(a.keys) != "[org-azure org-azure org-azure]" {

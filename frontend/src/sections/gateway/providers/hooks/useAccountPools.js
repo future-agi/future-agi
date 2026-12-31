@@ -10,10 +10,12 @@ import {
   normalizeOAuthProviderId,
   parseOAuthCallbackInput,
 } from "../accountPoolOAuthUtils";
+import { isFindingModels } from "../accountRefresh";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
-// Pool model discovery routes (GET /agentcc/account-pools/models and POST
-// /agentcc/account-pools/models/refresh) are registered in Django and gateway.
+// GET /account-pools/models and POST /account-pools/models/refresh are served
+// by Django (agentcc/urls_account_pools.py) and the gateway
+// (routes_account_pools.go). Every read of the list switches here.
 export const POOL_MODELS_ROUTES_AVAILABLE = true;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
 export const ACCOUNT_POOL_MODELS_QUERY_KEY = [
@@ -36,6 +38,21 @@ const POOL_REQUEST_CONFIG = {
 // there must never start the FA session refresh/logout path in the axios
 // interceptor, which skips requests already marked `_retry`.
 const SILENT_POOL_REQUEST_CONFIG = { ...POOL_REQUEST_CONFIG, _retry: true };
+
+// A row refresh asks the provider twice, and a reset is one slow provider call.
+// Each waits a little longer than the server does, so that its answer arrives.
+const ACCOUNT_REFRESH_CONFIG = { ...POOL_REQUEST_CONFIG, timeout: 35000 };
+const LIMIT_RESET_CONSUME_CONFIG = { ...POOL_REQUEST_CONFIG, timeout: 45000 };
+const FINDING_MODELS_POLL_MS = 5000;
+
+const invalidatePoolQueries = (queryClient) =>
+  Promise.all(
+    [
+      ACCOUNT_POOLS_QUERY_KEY,
+      ACCOUNT_POOL_MODELS_QUERY_KEY,
+      ACCOUNT_POOL_HEALTH_QUERY_KEY,
+    ].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+  );
 
 const poolConfig = (silent) =>
   silent ? SILENT_POOL_REQUEST_CONFIG : POOL_REQUEST_CONFIG;
@@ -68,6 +85,12 @@ export function useAccountPools({
       },
       enabled,
       staleTime: 10000,
+      // The first model list of a new account arrives on its own.
+      refetchInterval: (query) =>
+        Array.isArray(query.state.data?.accounts) &&
+        query.state.data.accounts.some(isFindingModels)
+          ? FINDING_MODELS_POLL_MS
+          : false,
       retry: 1,
       meta: { errorHandled: true },
     },
@@ -225,24 +248,80 @@ export function useExchangePoolOAuth() {
   });
 }
 
-export function useRefreshPoolOAuth() {
+/** Renews one account's sign-in if it is due, then reads its models and
+ * limits. A gateway without that route still renews the sign-in, and the
+ * answer is then { onlySignIn: true }. */
+export function useRefreshPoolAccount() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (id) => {
-      const res = await axios.post(
-        apiPath("/agentcc/account-pools/{account_id}/oauth/refresh/", {
-          account_id: id,
-        }).replace(/\/$/, ""),
-        {},
+    mutationFn: async (accountId) => {
+      try {
+        const res = await axios.post(
+          apiPath("/agentcc/account-pools/{account_id}/refresh/", {
+            account_id: accountId,
+          }),
+          {},
+          ACCOUNT_REFRESH_CONFIG,
+        );
+        return res?.data ?? res;
+      } catch (err) {
+        if (!isMissingRoute(err)) throw err;
+        await axios.post(
+          apiPath("/agentcc/account-pools/{account_id}/oauth/refresh/", {
+            account_id: accountId,
+          }),
+          {},
+          POOL_REQUEST_CONFIG,
+        );
+        return { onlySignIn: true };
+      }
+    },
+    meta: { errorHandled: true },
+    onSettled: () => {
+      invalidatePoolQueries(queryClient);
+    },
+  });
+}
+
+/** One account's limit resets as the provider reports them now. */
+export function useLimitReset(accountId) {
+  return useQuery({
+    queryKey: [...ACCOUNT_POOLS_QUERY_KEY, accountId, "limit-reset"],
+    queryFn: async () => {
+      const res = await axios.get(
+        apiPath("/agentcc/account-pools/{account_id}/limit-reset/", {
+          account_id: accountId,
+        }),
         POOL_REQUEST_CONFIG,
       );
       return res?.data ?? res;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ACCOUNT_POOLS_QUERY_KEY });
-      queryClient.invalidateQueries({
-        queryKey: ACCOUNT_POOL_HEALTH_QUERY_KEY,
-      });
+    enabled: Boolean(accountId),
+    staleTime: 0,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+}
+
+/** Spends one limit reset. Sending the same redeemRequestId again asks about
+ * the same attempt and never spends another. */
+export function useConsumeLimitReset() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ accountId, redeemRequestId }) => {
+      const res = await axios.post(
+        apiPath("/agentcc/account-pools/{account_id}/limit-reset/consume/", {
+          account_id: accountId,
+        }),
+        { redeem_request_id: redeemRequestId },
+        LIMIT_RESET_CONSUME_CONFIG,
+      );
+      return res?.data ?? res;
+    },
+    retry: false,
+    meta: { errorHandled: true },
+    onSettled: () => {
+      invalidatePoolQueries(queryClient);
     },
   });
 }

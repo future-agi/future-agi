@@ -48,7 +48,7 @@ describe("Billing & Pricing customer-facing safety", () => {
 
     expect(rows.some((r) => r.key.includes("rl_environment_model_usd"))).toBe(false);
     const serialized = JSON.stringify(
-      rows.filter((r) => r.key.includes("rl") || r.surface.toLowerCase().includes("rl")),
+      rows.filter((r) => r.key.includes("rl") || r.name.toLowerCase().includes("rl")),
     ).toLowerCase();
     for (const forbidden of [CATALOG_UNIT_PRICE_TEXT, "×", CATALOG_LABEL_MARKER]) {
       expect(serialized).not.toContain(forbidden);
@@ -91,17 +91,24 @@ describe("Billing & Pricing customer-facing safety", () => {
       },
     });
 
-    const cpuRow = rows.find((r) => r.key === "catalog-sandbox_vcpu_hours");
-    expect(cpuRow.rate).toBe("$0.03 / vCPU-hour");
-    expect(cpuRow.allowance).toContain("First 10 vCPU-hours free");
-
-    const ramRow = rows.find((r) => r.key === "catalog-sandbox_ram_gib_hours");
-    expect(ramRow.rate).toBe("$0.008 / GiB-hour");
-    expect(ramRow.allowance).toContain("First 20 GiB-hours free");
-
-    const mcpRow = rows.find((r) => r.key === "catalog-mcp_byo_calls");
-    expect(mcpRow.rate).toBe("$0.00024 / call");
-    expect(mcpRow.allowance).toContain("First 20,000 calls free");
+    const tiers = (key) =>
+      rows
+        .find((r) => r.key === key)
+        .rows.map((r) => [r.range, r.isFree ? "Free" : r.price]);
+    const cpu = tiers("sandbox_vcpu_hours");
+    expect(cpu[0][0]).toBe(
+      "First 10 vCPU-hours, shared by sandbox and deployment compute",
+    );
+    expect(cpu[0][1]).toBe("Free");
+    expect(cpu[1][1]).toBe("$0.03 per vCPU-hour");
+    expect(tiers("sandbox_ram_gib_hours")).toEqual([
+      ["First 20 GiB-hours", "Free"],
+      ["Above the free allowance", "$0.008 per GiB-hour"],
+    ]);
+    expect(tiers("mcp_byo_calls")).toEqual([
+      ["First 20,000 calls", "Free"],
+      ["Above the free allowance", "$0.24 per 1K calls"],
+    ]);
 
     // Static "Sandboxes & Deployments (CPU / RAM)" row must not be duplicated
     expect(rows.some((r) => r.key === "sandboxes_deployments")).toBe(false);
@@ -119,14 +126,14 @@ describe("Billing & Pricing customer-facing safety", () => {
     };
     const row = (rows, key) => rows.find((r) => r.key === key);
 
-    for (const rows of [
-      buildPlatformSummaryRateRows(pricing),
-      buildCatalogUsageRateRows(pricing),
-    ]) {
-      expect(row(rows, "rl_environments").rule).toBe(
-        "Active sandbox time ($0.70/vCPU-hr + $0.30/GiB-hr) + model credits + Evals · real-call scoring $0.90/min",
-      );
-    }
+    const rlRule =
+      "Active sandbox time ($0.70/vCPU-hr + $0.30/GiB-hr) + model credits + Evals · real-call scoring $0.90/min";
+    expect(
+      row(buildPlatformSummaryRateRows(pricing), "rl_environments").rule,
+    ).toBe(rlRule);
+    expect(
+      row(buildCatalogUsageRateRows(pricing), "rl_environments").rows[0].range,
+    ).toContain(rlRule);
     // The list of all rates names this one in a row of its own.
     const gatewayRate = () =>
       row(buildPlatformSummaryRateRows(pricing), "ai_gateway_direct").rate;
@@ -167,15 +174,15 @@ describe("Billing & Pricing customer-facing safety", () => {
         tiers: [{ up_to: null, price_per_unit: 0.00024 }],
       },
     });
-    const rate = (key) => rows.find((r) => r.key === `catalog-${key}`).rate;
+    const rate = (key) => rows.find((r) => r.key === key).rows.at(-1).price;
     expect(rate("deployment_edge_requests")).toBe(
-      "$0.00000025 / request ($0.25 per 1M)",
+      "$0.25 per 1M requests",
     );
     expect(rate("memory_extraction_tokens")).toBe(
-      "$0.0000015 / token ($1.50 per 1M)",
+      "$1.50 per 1M tokens",
     );
-    // Rates of $0.0001 and up keep the plain per-unit label.
-    expect(rate("mcp_byo_calls")).toBe("$0.00024 / call");
+    // Sub-mill rates read per 1K, matching public docs.
+    expect(rate("mcp_byo_calls")).toBe("$0.24 per 1K calls");
   });
 
   it("derives the annual saving from the catalog's own monthly and annual plan prices", () => {

@@ -50,7 +50,11 @@ from simulate.models.chat_message import ChatMessageModel
 from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.test_execution import CallExecution, CallTranscript, TestExecution
 from simulate.selectors.call_transcripts import with_speakers
-from simulate.services.agent_definition import resolve_api_key_for_version
+from simulate.services.agent_definition import (
+    mask_websocket_headers,
+    mask_websocket_url,
+    resolve_api_key_for_version,
+)
 from simulate.services.eval_rate_limit_retry import run_with_rate_limit_retry
 from simulate.services.evaluation_denials import record_evaluation_denial
 from simulate.services.execution_metadata import (
@@ -82,6 +86,7 @@ from simulate.utils.processing_outcomes import (
 )
 from simulate.utils.recording_sources import RECORDING_KEYS, RECORDING_URL_FIELDS
 from simulate.utils.stored_transcript_roles import call_actor_label
+from simulate.utils.template_rows import is_detached_from_template_row
 from simulate.utils.test_execution_utils import (
     accrue_run_eval_cost,
     eval_source,
@@ -95,7 +100,7 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE
 from tfc.logging.temporal import try_activity_info
 from tfc.utils.case import to_camel_case, to_snake_case
-from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.evaluation_denials import EvaluationDenied, record_usage_limit_denial
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 from tfc.utils.storage_client import server_reachable_url
 
@@ -217,6 +222,30 @@ def _enter_analyzing_locked(
         return True, prior_status
 
 
+def _skip_refused_evaluations(
+    call_execution_id: str, reason: str, child_rerun_id: str | None
+) -> None:
+    """Say on every evaluation of a refused call why it has no score.
+
+    The call workflow only logs the refusal and completes the call, which
+    would leave the scores empty with nothing to explain it.
+    """
+    from simulate.temporal.activities.small import (
+        _persist_processing_skip_state_locked,
+    )
+    from simulate.temporal.types.activities import PersistProcessingSkipStateInput
+
+    _persist_processing_skip_state_locked(
+        PersistProcessingSkipStateInput(
+            call_id=str(call_execution_id),
+            processing_skipped=True,
+            processing_skip_reason=reason,
+            mark_eval_outputs_skipped=True,
+        ),
+        child_rerun_id,
+    )
+
+
 def _leave_analyzing_on_abort_locked(
     call_id,
     child_rerun_id: str | None,
@@ -332,6 +361,9 @@ async def run_simulate_evaluations(
                     "Refusing evaluations for unverified call %s: %s",
                     input.call_execution_id,
                     unverified_reason,
+                )
+                await sync_to_async(_skip_refused_evaluations)(
+                    input.call_execution_id, unverified_reason, child_rerun_id
                 )
                 return RunSimulateEvaluationsOutput(
                     success=False,
@@ -513,18 +545,20 @@ def sealed_tool_call_lines(provider_call_data) -> list[str]:
     return lines
 
 
-def _bound_eval_transcript(text: str, *, max_chars: int | None = None) -> str:
+# What the judges read of one field (``_MAX_CONTEXT_CHARS`` of the evaluators). A
+# lower limit here would hide part of a conversation the judge can still read.
+MAX_EVAL_TRANSCRIPT_CHARS = 200_000
+
+
+def _bound_eval_transcript(
+    text: str, *, max_chars: int = MAX_EVAL_TRANSCRIPT_CHARS
+) -> str:
     """Bound an evaluation transcript to ``max_chars`` while keeping opening and end.
 
-    Defaults to ``harness_call_context.MAX_TRANSCRIPT_CHARS`` (40,000 chars) so
-    long conversations stay within the per-eval cost hold and judge context window.
+    The text starts with the agent's and the simulator's prompts, so they count too.
     """
     if not text:
         return text
-    if max_chars is None:
-        from simulate.services.harness_call_context import MAX_TRANSCRIPT_CHARS
-
-        max_chars = MAX_TRANSCRIPT_CHARS
     if max_chars <= 0 or len(text) <= max_chars:
         return text
     marker = "\n... [transcript truncated to fit evaluation budget] ...\n"
@@ -923,6 +957,48 @@ _BLOCKED_ATTRS = frozenset(
 )
 
 
+def _as_shown(name, value):
+    """`value` as an evaluation reads it: the agent's header values and endpoint URL are
+    masked as on its page, the URL also inside a version snapshot."""
+    if name == "websocket_headers":
+        return mask_websocket_headers(value)
+    if name == "websocket_url" and isinstance(value, str):
+        return mask_websocket_url(value)
+    if isinstance(value, dict) and isinstance(value.get("websocket_url"), str):
+        return {**value, "websocket_url": mask_websocket_url(value["websocket_url"])}
+    return value
+
+
+# Stored records of a hosted run and of an agent version that name the agent's
+# endpoint URL, and the keys they name it under.
+_AGENT_RECORDS = frozenset({"payload", "document", "agent_payload"})
+_ENDPOINT_URL_KEYS = frozenset(
+    {
+        "url",
+        "endpoint",
+        "endpoint_url",
+        "websocket_url",
+        "source_target_id",
+        "provider_target_id",
+    }
+)
+
+
+def _record_as_shown(value):
+    """A copy of a stored record as an evaluation reads it: its endpoint URLs are
+    masked as on the agent's page."""
+    if isinstance(value, dict):
+        return {
+            key: mask_websocket_url(item)
+            if key in _ENDPOINT_URL_KEYS and isinstance(item, str) and "://" in item
+            else _record_as_shown(item)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_record_as_shown(item) for item in value]
+    return value
+
+
 def _step_segment(current, part):
     """One hop through `current`: dict key / list index / attribute, with snake<->camel coercion."""
     if current is None:
@@ -933,7 +1009,7 @@ def _step_segment(current, part):
     if isinstance(current, dict):
         for candidate in candidates:
             if candidate in current:
-                return current[candidate]
+                return _as_shown(candidate, current[candidate])
         return _STEP_MISS
     if isinstance(current, list):
         try:
@@ -948,7 +1024,9 @@ def _step_segment(current, part):
             value = getattr(current, candidate)
             if callable(value):
                 return _STEP_MISS
-            return value
+            if candidate in _AGENT_RECORDS:
+                value = _record_as_shown(value)
+            return _as_shown(candidate, value)
     return _STEP_MISS
 
 
@@ -1339,13 +1417,9 @@ def _run_single_evaluation(
         # Batch-fetch cells for scenario columns
         cells_by_column = {}
         metadata = call_execution.call_metadata or {}
-        detached_template = metadata.get("persona_attribution") in (
-            "mapped",
-            "unknown",
-        )
         row_id = (
             None
-            if detached_template
+            if is_detached_from_template_row(metadata, call_execution)
             else (getattr(call_execution, "row_id", None) or metadata.get("row_id"))
         )
         if row_id and cell_column_ids:
@@ -3183,6 +3257,7 @@ def _run_tool_evaluation_standalone(
 
                 usage_check = check_usage(str(organization.id), api_call_type)
                 if not usage_check.allowed:
+                    record_usage_limit_denial(organization.id, usage_check)
                     raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
 
                 api_call_log_row = log_and_deduct_cost_for_api_request(
@@ -3298,21 +3373,29 @@ def _run_tool_evaluation_standalone(
                         )
                     )
 
+                    event_props = {
+                        "source": "simulate_tool_evaluation",
+                        "source_id": str(test_execution.id),
+                        "raw_cost_usd": str(actual_cost),
+                        **llm_usage_properties(agent),
+                    }
                     emit(
                         UsageEvent(
                             **usage_event_id_kwargs(step_id),
                             org_id=str(organization.id),
                             event_type=api_call_type,
                             amount=credits,
-                            properties={
-                                "source": "simulate_tool_evaluation",
-                                "source_id": str(test_execution.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **llm_usage_properties(agent),
-                            },
+                            properties=event_props,
                         )
                     )
-                    accrue_run_eval_cost(test_execution.id, credits)
+                    from ee.usage.services.plan_credits import billed_credits
+
+                    accrue_run_eval_cost(
+                        test_execution.id,
+                        billed_credits(
+                            organization.id, credits, api_call_type, event_props
+                        ),
+                    )
                 except Exception:
                     pass  # Metering failure must not break the action
 

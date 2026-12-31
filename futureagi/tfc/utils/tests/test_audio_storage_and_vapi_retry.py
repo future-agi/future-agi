@@ -228,6 +228,36 @@ def test_add_rows_reads_audio_as_the_dataset_org_and_says_it_is_newly_counted():
     assert mock_upload.call_args.kwargs["newly_counted"] is True
 
 
+@pytest.mark.parametrize(
+    ("arguments", "counted"),
+    [({}, [("observe_add", 9)]), ({"count_storage": False}, [])],
+    ids=["file-import", "edited-in-the-table"],
+)
+def test_stored_audio_counts_as_storage_unless_the_caller_says_no(arguments, counted):
+    pytest.importorskip("ee.usage.services.emitter")
+    decoder = MagicMock()
+    decoder.open.return_value = MagicMock(duration=2_000_000)
+
+    with (
+        patch.object(storage, "av", decoder),
+        patch.object(storage, "detect_audio_format", return_value="mp3"),
+        patch.object(storage, "get_storage_client") as client,
+        patch.object(storage, "ensure_bucket"),
+        patch("ee.usage.services.emitter.emit") as emit,
+    ):
+        _url, duration = storage.upload_audio_to_s3_duration(
+            base64.b64encode(b"ID3-audio").decode(),
+            object_key="audio/clip.mp3",
+            org_id=str(uuid.uuid4()),
+            **arguments,
+        )
+
+    assert duration == 2.0
+    client.return_value.put_object.assert_called_once()
+    sent = [call.args[0] for call in emit.call_args_list]
+    assert [(event.event_type, event.amount) for event in sent] == counted
+
+
 def test_datatype_converter_audio_passes_dataset_org_for_null_dataset_cell():
     dataset_id = uuid.uuid4()
     org_id = uuid.uuid4()
@@ -309,16 +339,21 @@ def test_update_cell_value_view_passes_verified_dataset_org_for_null_dataset_cel
             "model_hub.services.dataset_validators.validate_column_is_editable",
             return_value=(True, None),
         ),
+        # This dataset declares no schema that could refuse the edit.
+        patch("model_hub.views.develop_dataset.cell_edit_refusal", return_value=None),
         patch(
             "model_hub.views.develop_dataset.upload_audio_to_s3_duration",
             return_value=(audio_url, 4.2),
         ) as mock_upload,
         patch("model_hub.views.develop_dataset.Row.objects.filter"),
         patch("model_hub.views.develop_dataset.Dataset.objects.filter"),
+        patch("model_hub.views.develop_dataset.mark_dataset_updated") as mark_updated,
     ):
         response = inspect.unwrap(view.post)(view, request, str(dataset_id))
 
     assert response.status_code == 200
+    # An old cell without a dataset link moves the dataset's Updated time too.
+    mark_updated.assert_called_once_with(dataset_id)
     assert mock_upload.call_args.kwargs["org_id"] == org_id
     assert mock_upload.call_args.kwargs["newly_counted"] is True
 

@@ -4,9 +4,11 @@
 // and the saved-view state round trip (the page is never saved).
 import {
   ANSWERED_DATASET_FIELDS,
+  GROUPABLE_FIELDS,
   METADATA_PREFIX,
   isMetadataField,
   metadataFields,
+  metadataKeyOf,
   valueLabel,
 } from "./datasetFields";
 import { META_COLUMN_PREFIX } from "../datasetList";
@@ -70,6 +72,14 @@ export const groupOptions = (fields) => [
     .map((f) => ({ id: f.id, label: f.label })),
 ];
 
+/**
+ * The URL's `group` as the query may carry it, else "": the server answers 400
+ * to a field it can't group by, and a link can hold anything. A metadata key
+ * passes on its shape alone, because the keys are known only from an answer.
+ */
+export const queryableGroup = (groupId) =>
+  GROUPABLE_FIELDS.includes(groupId) || metadataKeyOf(groupId) ? groupId : "";
+
 export const GROUP_HINT = "A dataset with several tags shows under each.";
 
 /** Why a list that applies no filter or grouping can't use an entry. */
@@ -102,6 +112,8 @@ export const savedListState = (view) => ({
   size: view?.size,
   f: view?.f ?? "",
   group: view?.group ?? "",
+  // The rail's Starred pick, when it is on.
+  ...(view?.starred ? { starred: true } : {}),
 });
 
 /** A saved view's state applied to the list: the page goes back to 0. */
@@ -111,6 +123,7 @@ export const applySavedListState = (state) => ({
   ...(state?.size ? { size: state.size } : {}),
   f: state?.f ?? "",
   group: state?.group ?? "",
+  ...(state?.starred ? { starred: true } : {}),
   page: 0,
 });
 

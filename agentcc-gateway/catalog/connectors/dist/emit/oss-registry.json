@@ -1,8 +1,8 @@
 {
   "schema": "connector-oss-registry/v1",
   "bundle": {
-    "version": "2026.12.30.2",
-    "sha256": "8f860725331ef666c1fc2a5ba42a4c9fcbc1c51005e8408c86a0d62f551c2c4f"
+    "version": "2026.12.31.2",
+    "sha256": "d9dd1bc31db23cbfdc746f9a31275f67b197433375da400c6fae347841434937"
   },
   "servers": [
     {
@@ -1587,7 +1587,7 @@
     {
       "id": "x-twitter",
       "name": "X (Twitter)",
-      "description": "Search posts, look up users, and read trends and news through the X API.",
+      "description": "Search and publish posts, look up users, and read trends and news through the X API.",
       "transport": "http",
       "url": "https://api.x.com/mcp",
       "trusted": false,

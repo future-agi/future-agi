@@ -31,6 +31,12 @@ describe('skillsAccess', () => {
     expect(at(3, 3, { workspace: { currentWorkspaceRole: 'Viewer' } })).toEqual(viewer);
     expect(at(1, 1, { workspace: { currentWorkspaceRole: 'workspace_viewer' } })).toEqual(viewer);
   });
+  it('gives an Operator in the selected workspace no write access, as the server write gate does', () => {
+    const operator = { sameScope: true, ready: true, level: 2, isViewer: true, canWrite: false, canAdmin: false };
+    expect(at(3, 3, { workspace: { currentWorkspaceRole: 'workspace_operator' } })).toEqual(operator);
+    expect(at(3, 3, { workspace: { currentWorkspaceRole: 'Workspace Operator' } })).toEqual(operator);
+    expect(at(2, 2, { workspace: { currentWorkspaceRole: 'workspace_operator' } })).toEqual(operator);
+  });
   it.each([
     [3, 3, 'workspace_member', { level: 3, isViewer: false, canWrite: true, canAdmin: false }],
     [1, 3, 'workspace_member', { level: 3, isViewer: false, canWrite: true, canAdmin: false }],

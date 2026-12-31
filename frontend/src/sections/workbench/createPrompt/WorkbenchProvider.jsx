@@ -122,11 +122,13 @@ const finishAllDraftCreations = (pending) => {
   for (const columnId of pending.keys()) finishDraftCreation(pending, columnId);
 };
 
-// The page CreatePrompt shows in place of the editor when the prompt's read is
-// refused: `no_saved_version` (a viewer opened a prompt nobody saved yet) or
-// `forbidden`. Null for any other failure.
+// The page CreatePrompt shows in place of the editor when the prompt can't be
+// read: `no_saved_version` (a viewer opened a prompt nobody saved yet),
+// `forbidden`, or `not_found` (a deleted prompt or a wrong link). Null for any
+// other failure. A new prompt has no id and is never read, so it has none.
 const promptAccessStateOf = (error) => {
   const status = error?.statusCode ?? error?.response?.status ?? error?.status;
+  if (status === 404) return "not_found";
   if (status !== 403) return null;
   const code =
     error?.code ??
@@ -148,6 +150,8 @@ const WorkbenchProvider = ({ children }) => {
     promptIdRef.current = id;
   }
   const createDraftPromiseRef = useRef(null);
+  // The folder the new prompt was started from.
+  const promptFolderRef = useRef(null);
   const mountedRef = useRef(false);
   // Own waits by column identity, not position: Compare can move the columns
   // or replace them while a draft is being created.
@@ -778,6 +782,9 @@ const WorkbenchProvider = ({ children }) => {
     }
     promptIdRef.current = "new";
     createDraftPromiseRef.current = null;
+    // Read now: location.state is dropped once the selected versions are in
+    // the URL, long before the first edit creates the draft.
+    promptFolderRef.current = location.state?.promptFolder;
     setPromptName("");
     setSelectedVersions([
       {
@@ -819,6 +826,18 @@ const WorkbenchProvider = ({ children }) => {
     setVariableData({});
   }, [isNewPromptDraft]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // What a page handed over in the router state (the window to open, the folder,
+  // a row's values) is used once. useUrlState keeps that state when it writes
+  // the address, so it is dropped here once the open version is in it: a reload,
+  // Back or a switch of tabs must not apply it again.
+  useEffect(() => {
+    if (!location.state || !selectedVersions.length) return;
+    navigate(
+      { search: window.location.search },
+      { replace: true, state: null },
+    );
+  }, [location.state, navigate, selectedVersions.length]);
+
   const ensurePromptDraft = useCallback(
     async (overrides = {}) => {
       if (promptIdRef.current && promptIdRef.current !== "new") {
@@ -827,7 +846,7 @@ const WorkbenchProvider = ({ children }) => {
       if (createDraftPromiseRef.current) {
         return createDraftPromiseRef.current;
       }
-      const promptFolder = location?.state?.promptFolder;
+      const promptFolder = promptFolderRef.current;
       const body = {
         ...createDraftPayload,
         ...(promptFolder &&
@@ -1380,6 +1399,11 @@ const WorkbenchProvider = ({ children }) => {
     async ({ index, startRun }) => {
       if (startRun) {
         const payload = getSaveTemplatePayload(index, "prompt");
+        // saveAndRun has saved every edit, so run the stored version, as the
+        // socket does. For a committed version whose stored configuration has
+        // fewer fields, sending this one would run a new draft instead, and
+        // the poll below would show this version's old answer.
+        delete payload.prompt_config;
         await axios.post(
           endpoints.develop.runPrompt.runTemplatePrompt(promptIdRef.current),
           payload,

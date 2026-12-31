@@ -46,7 +46,13 @@ GroupByLabel.propTypes = { children: PropTypes.node };
  * chevron) that opens a menu of radio items, the current one checked and
  * focused on open. The hint is the button's description.
  */
-export function GroupByMenu({ options, value, onChange, disabled = false }) {
+export function GroupByMenu({
+  options,
+  value,
+  onChange,
+  disabled = false,
+  onOpen,
+}) {
   const [anchor, setAnchor] = useState(null);
   const buttonId = useId();
   const menuId = useId();
@@ -71,7 +77,10 @@ export function GroupByMenu({ options, value, onChange, disabled = false }) {
           aria-controls={open ? menuId : undefined}
           startIcon={<Iconify icon="solar:layers-linear" width={14} />}
           endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-          onClick={(e) => setAnchor(e.currentTarget)}
+          onClick={(e) => {
+            setAnchor(e.currentTarget);
+            onOpen?.();
+          }}
           sx={{
             typography: "s2",
             color: "text.secondary",
@@ -141,6 +150,7 @@ GroupByMenu.propTypes = {
   value: PropTypes.string,
   onChange: PropTypes.func.isRequired,
   disabled: PropTypes.bool,
+  onOpen: PropTypes.func,
 };
 
 // The toolbar's text-button look (as View), for the turned-off pair.
@@ -329,6 +339,10 @@ OffGroupByMenu.propTypes = {
  * Both stay on screen and list every entry, each turned off with its
  * reason; one field per metadata key the loaded rows carry (`items`) is
  * listed too. Nothing is applied or sent.
+ *
+ * `onOpen` runs when either menu opens: the values and metadata keys come from
+ * every dataset, so the host reads them only then (`valuesLoading`,
+ * `valuesError`).
  */
 export function DatasetListControls({
   filters,
@@ -340,6 +354,9 @@ export function DatasetListControls({
   items,
   available = true,
   disabled = false,
+  onOpen,
+  valuesLoading = false,
+  valuesError = null,
 }) {
   // Where the list answers no key types, the loaded rows name the keys.
   const rowTypes = useMemo(
@@ -369,12 +386,16 @@ export function DatasetListControls({
         facets={facets}
         labelOf={labelOf}
         disabled={disabled}
+        onOpen={onOpen}
+        valuesLoading={valuesLoading}
+        valuesError={valuesError}
       />
       <GroupByMenu
         options={options}
         value={group}
         onChange={onGroup}
         disabled={disabled}
+        onOpen={onOpen}
       />
     </>
   );
@@ -391,6 +412,9 @@ DatasetListControls.propTypes = {
   available: PropTypes.bool,
   // The list read failed: nothing here can act on a list that is not there.
   disabled: PropTypes.bool,
+  onOpen: PropTypes.func,
+  valuesLoading: PropTypes.bool,
+  valuesError: PropTypes.string,
 };
 
 export function DatasetFilterChips({

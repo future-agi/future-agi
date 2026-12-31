@@ -62,6 +62,31 @@ def test_serialize_cell_value_preserves_multi_key_and_non_string_and_json() -> N
     assert json.loads(_serialize_cell_value(single, data_type="json")) == single
 
 
+@pytest.mark.parametrize(
+    ("value", "stored", "as_json"),
+    [
+        ("Hello\nWorld é 你好", "Hello\nWorld é 你好", '"Hello\\nWorld é 你好"'),
+        ('Say "hi"', 'Say "hi"', '"Say \\"hi\\""'),
+        ("", "", None),
+        # A span's text such as true or 42 is read as a JSON value.
+        (True, "True", "true"),
+        (42, "42", "42"),
+        ("half \ud83d", "half \ud83d", '"half \\ud83d"'),
+        ({"a": [1]}, '{"a": [1]}', '{"a": [1]}'),
+    ],
+)
+def test_json_column_keeps_text_unless_its_cells_must_parse(
+    value, stored, as_json
+) -> None:
+    def cell(**kwargs):
+        return _serialize_cell_value(
+            value, data_type="json", field_name="input", **kwargs
+        )
+
+    assert cell() == stored
+    assert cell(json_text=True) == as_json
+
+
 def test_map_rows_unwraps_single_key_text_envelopes_for_traces_and_sessions() -> None:
     """model_hub map_rows unwraps single-key text envelopes on text columns and keeps structured dicts."""
     columns = [

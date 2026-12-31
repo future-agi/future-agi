@@ -102,7 +102,9 @@ export const VERSIONS_COPY = {
     added: "Added",
     removed: "Removed",
     changed: "Changed",
+    restored: "Restored",
     scenariosAdded: "Scenarios added",
+    scenariosRestored: "Scenarios restored",
     scenariosRemoved: "Scenarios removed",
     scenariosChanged: "Scenarios changed",
     // A scenario's fields as the server names them, in the scenario

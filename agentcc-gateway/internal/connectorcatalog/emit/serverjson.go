@@ -88,6 +88,20 @@ func serverJSONLeftOutReason(p *manifest.Provider, runtimePRM bool) string {
 	return ""
 }
 
+// ownsRuntimePath reports whether p is the rest provider that an app's one
+// server at /<app-id>/mcp is described by. A managed_vendor provider shares
+// another's path, and so does an oauth2 one beside an api_key one, which the
+// runtime tells apart by Authorization scheme (restmcp's Compile refuses the
+// pairs it cannot).
+func ownsRuntimePath(a *manifest.App, p *manifest.Provider) bool {
+	if p.Kind != manifest.KindREST || p.Auth.Kind == manifest.AuthManagedVendor {
+		return false
+	}
+	return p.Auth.Kind != manifest.AuthOAuth2 || !slices.ContainsFunc(a.Providers, func(o *manifest.Provider) bool {
+		return o.Kind == manifest.KindREST && o.Auth.Kind == manifest.AuthAPIKey
+	})
+}
+
 // ServerJSONLeftOutServers lists the servers emit/server-json leaves out, in
 // app order, for the catalog build's report.
 func ServerJSONLeftOutServers(cat *manifest.Catalog) []ServerJSONLeftOut {
@@ -123,7 +137,7 @@ func serverJSONFiles(cat *manifest.Catalog, meta Meta, runtimePRM bool) (Files, 
 	for _, a := range cat.Apps {
 		var rest []*manifest.Provider
 		for _, p := range a.Providers {
-			if p.Kind == manifest.KindREST && p.Auth.Kind != manifest.AuthManagedVendor {
+			if ownsRuntimePath(a, p) {
 				rest = append(rest, p)
 			}
 		}

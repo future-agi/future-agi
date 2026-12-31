@@ -17,7 +17,14 @@ class AgentccProviderCredential(BaseModel):
 
     Replaces the old ``AgentccOrgConfig.providers`` JSONField which stored
     credentials as plaintext inside a JSON blob.
+
+    ``workspace`` is set only by code that names one. A row without it is
+    organization-wide, and stays so whichever workspace saves it: the gateway
+    serves the whole organization with it, so the signals that fill an empty
+    workspace from the request must not hide it from the other workspaces.
     """
+
+    disable_auto_workspace_assignment = True
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     organization = models.ForeignKey(

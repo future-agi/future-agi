@@ -65,6 +65,18 @@ func TestStorageModeIngestEnforcesStoragePauseAndQuotaEvenWithNoopEmitter(t *tes
 		}
 	})
 
+	t.Run("payment_pause_refuses_http_with_402", func(t *testing.T) {
+		mr.FlushAll()
+		orgID := "org-payment-paused"
+		_ = mr.Set("plan:"+orgID, "team")
+		_ = mr.Set("pause:"+orgID+":payment", "2026-11")
+
+		rec := postTraces(orgID)
+		if rec.Code != http.StatusPaymentRequired {
+			t.Fatalf("HTTP status = %d, want 402 PaymentRequired (body=%s)", rec.Code, rec.Body.String())
+		}
+	})
+
 	t.Run("default_storage_mode_not_blocked_by_events_pause", func(t *testing.T) {
 		mr.FlushAll()
 		orgID := "org-storage-events-pause"
