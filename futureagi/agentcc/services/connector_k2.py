@@ -603,6 +603,6 @@ def sign_in(org, server_id: str, entry):
         resource="",
         scopes=declared.scopes,
         authorize_params=declared.authorize_params,
-        pkce=declared.pkce,
+        pkce=getattr(declared, "pkce", True),
     )
     return found, chosen
