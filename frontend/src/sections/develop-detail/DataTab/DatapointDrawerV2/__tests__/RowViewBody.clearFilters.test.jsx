@@ -156,3 +156,24 @@ it("clears every narrowing filter without changing presentation or another datas
     toggledNodes: [],
   });
 });
+
+it("preserves explicit individual ticks when clearing filters from the row banner", () => {
+  useDevelopSelectedRowsStore.setState({
+    selectAll: false,
+    toggledNodes: ["row-b"],
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <Drawer />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(getDataGridFilters(DATASET)).toEqual([]);
+  expect(useDevelopSearchStore.getState().search).toBe("");
+  expect(h.gridApi.current.deselectAll).not.toHaveBeenCalled();
+  const { selectAll, toggledNodes } = useDevelopSelectedRowsStore.getState();
+  expect({ selectAll, toggledNodes }).toEqual({
+    selectAll: false,
+    toggledNodes: ["row-b"],
+  });
+});

@@ -23,7 +23,7 @@ import {
 } from "src/sections/develop-detail/states";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
-import { Alert, Box, Skeleton } from "@mui/material";
+import { Alert, Box, Checkbox, Skeleton } from "@mui/material";
 import { commentGridKey } from "src/api/develop/comment-grid";
 import "./developDataGrid.css";
 import {
@@ -130,8 +130,6 @@ import {
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   clearDataGridFilters,
-  getDataGridFilters,
-  getDataGridSearch,
   getDataGridView,
   useDataGridUrlSync,
   useDataGridView,
@@ -227,23 +225,93 @@ const SkeletonHeader = () => {
   return <Skeleton width="60%" />;
 };
 
-const SelectionHeader = (props) => {
-  const onCheckboxClick = (e) => {
+const readSelectionHeaderState = (api) => {
+  const state = api?.getServerSideSelectionState?.() ?? {};
+  const selectAll = Boolean(state.selectAll);
+  const toggledNodes = Array.isArray(state.toggledNodes)
+    ? state.toggledNodes
+    : [];
+  const context = api?.getGridOption?.("context");
+  const totalRowCount =
+    context?.totalRowCount ?? context?.filteredRowCount ?? 0;
+  const allSelected =
+    (selectAll && toggledNodes.length === 0) ||
+    (!selectAll && totalRowCount > 0 && toggledNodes.length >= totalRowCount);
+  const someSelected = !allSelected && toggledNodes.length > 0;
+  return { allSelected, someSelected };
+};
+
+export const SelectionHeader = (props) => {
+  const api = props.api;
+  const [selection, setSelection] = useState(() =>
+    readSelectionHeaderState(api),
+  );
+  const storeSelectAll = useDevelopSelectedRowsStore((s) => s.selectAll);
+  const storeToggledCount = useDevelopSelectedRowsStore(
+    (s) => s.toggledNodes.length,
+  );
+
+  const sync = useCallback(() => {
+    setSelection(readSelectionHeaderState(api));
+  }, [api]);
+
+  useEffect(() => {
+    sync();
+  }, [sync, storeSelectAll, storeToggledCount]);
+
+  useEffect(() => {
+    if (!api?.addEventListener) return undefined;
+    const onChanged = () => sync();
+    api.addEventListener("selectionChanged", onChanged);
+    api.addEventListener("modelUpdated", onChanged);
+    return () => {
+      if (!api.isDestroyed?.()) {
+        api.removeEventListener?.("selectionChanged", onChanged);
+        api.removeEventListener?.("modelUpdated", onChanged);
+      }
+    };
+  }, [api, sync]);
+
+  const onCheckboxChange = (e) => {
     logger.debug("onCheckboxClick", e);
     e.stopPropagation(); // Stop event from reaching the header
-    const api = props.api;
-    const { selectAll } = api.getServerSideSelectionState();
-    if (selectAll) {
+    const { allSelected } = readSelectionHeaderState(api);
+    if (allSelected) {
       api.setServerSideSelectionState({ selectAll: false, toggledNodes: [] });
     } else {
       api.setServerSideSelectionState({ selectAll: true, toggledNodes: [] });
     }
+    sync();
   };
 
   return (
-    <div className="">
-      <div onClick={onCheckboxClick} className=""></div>
-    </div>
+    <Box
+      onClick={(e) => e.stopPropagation()}
+      sx={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        width: "100%",
+        height: "100%",
+      }}
+    >
+      <Checkbox
+        size="small"
+        checked={selection.allSelected}
+        indeterminate={selection.someSelected}
+        onChange={onCheckboxChange}
+        inputProps={{
+          "aria-label": selection.allSelected
+            ? "Deselect all rows"
+            : "Select all rows",
+        }}
+        sx={{
+          p: 0.5,
+          "& svg": { pointerEvents: "none" },
+          "& input": { zIndex: 2 },
+        }}
+      />
+    </Box>
   );
 };
 
@@ -251,6 +319,10 @@ SelectionHeader.propTypes = {
   api: PropTypes.shape({
     getServerSideSelectionState: PropTypes.func.isRequired,
     setServerSideSelectionState: PropTypes.func.isRequired,
+    getGridOption: PropTypes.func,
+    addEventListener: PropTypes.func,
+    removeEventListener: PropTypes.func,
+    isDestroyed: PropTypes.func,
   }).isRequired,
 };
 
@@ -339,6 +411,9 @@ CustomRowOverlay.propTypes = {
   updateProcessingSyntheticData: PropTypes.func,
   failureReason: PropTypes.string,
 };
+
+// The URL parameters that narrow the grid.
+const FILTER_PARAMS = ["expr", "filters", "q", "failed", "splits", "fevals"];
 
 /** Pending new rows (change-set `add_row`) as table rows with a `New` chip. */
 const pendingNewRows = (datasetId) =>
@@ -1155,7 +1230,11 @@ const DevelopDataV2 = ({
   useEffect(() => {
     useDevelopSelectedRowsStore.getState().setToggledNodes([]);
     useDevelopSelectedRowsStore.getState().setSelectAll(false);
-    gridApiRef.current?.api?.deselectAll();
+    gridApiRef.current?.api?.setServerSideSelectionState?.({
+      selectAll: false,
+      toggledNodes: [],
+    });
+    gridApiRef.current?.api?.deselectAll?.();
     return () => {
       useDevelopSelectedRowsStore.getState().setToggledNodes([]);
       useDevelopSelectedRowsStore.getState().setSelectAll(false);
@@ -1186,7 +1265,13 @@ const DevelopDataV2 = ({
         selectAll: false,
       });
       const api = gridApiRef.current?.api;
-      if (isGridApiLive(api)) api.deselectAll();
+      if (isGridApiLive(api)) {
+        api.setServerSideSelectionState?.({
+          selectAll: false,
+          toggledNodes: [],
+        });
+        api.deselectAll();
+      }
     };
     clearSelectAll();
     const stops = [
@@ -2151,21 +2236,28 @@ const DevelopDataV2 = ({
     ],
   );
 
+  const handleClearFilters = useCallback(() => {
+    clearDataGridFilters(dataset);
+    const next = new URLSearchParams(searchParams);
+    FILTER_PARAMS.forEach((key) => next.delete(key));
+    setSearchParams(next, { replace: true });
+    queryClient.removeQueries({ queryKey: ["dataset-detail", dataset] });
+    setReadFailure(null);
+  }, [dataset, queryClient, searchParams, setSearchParams]);
+
   if (readFailure?.datasetId === dataset) {
+    const shown = describeShownRows(dataset, { versioned });
+    // The URL too: a filter in it that never reached the grid's stores would
+    // come back on the next load.
     const narrowed =
-      getDataGridFilters(dataset).length > 0 || Boolean(getDataGridSearch());
+      shown.filters.length > 0 ||
+      Boolean(shown.search.trim()) ||
+      FILTER_PARAMS.some((key) => searchParams.get(key));
     return (
       <DatasetReadError
         error={readFailure.error}
         onRetry={() => setReadFailure(null)}
-        onClearFilters={
-          narrowed
-            ? () => {
-                clearDataGridFilters(dataset);
-                setReadFailure(null);
-              }
-            : undefined
-        }
+        onClearFilters={narrowed ? handleClearFilters : undefined}
       />
     );
   }

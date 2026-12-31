@@ -1,6 +1,9 @@
 import { getRandomId } from "src/utils/utils";
-import { useDevelopFilterStore } from "src/sections/develop-detail/states";
-import { validateFilter } from "../DevelopFilters/common";
+import {
+  useDevelopFilterStore,
+  useDevelopSelectedRowsStore,
+} from "src/sections/develop-detail/states";
+import { transformFilter, validateFilter } from "../DevelopFilters/common";
 
 // One-click filters from headers, the stats popover and the cell context
 // menu (G5, G7). They land in the existing filter panel's store, so they
@@ -24,12 +27,27 @@ export function addColumnFilter(
     filterConfig: { filterType, filterOp, filterValue: filterValue ?? "" },
     _meta: { parentProperty: "" },
   };
-  useDevelopFilterStore
-    .getState()
-    .setFilters((prev) => [
-      ...(prev ?? []).filter((f) => validateFilter(f) && !sameTarget(f, next)),
-      next,
-    ]);
+  const prev = useDevelopFilterStore.getState().filters ?? [];
+  const prevValid = prev.filter(validateFilter).map(transformFilter);
+  const nextFilters = [
+    ...prev.filter((f) => validateFilter(f) && !sameTarget(f, next)),
+    next,
+  ];
+  const nextValid = nextFilters.filter(validateFilter).map(transformFilter);
+  if (
+    JSON.stringify(prevValid) !== JSON.stringify(nextValid) &&
+    useDevelopSelectedRowsStore?.getState?.()?.selectAll
+  ) {
+    if (api && !api.isDestroyed?.()) {
+      api.setServerSideSelectionState?.({ selectAll: false, toggledNodes: [] });
+      api.deselectAll?.();
+    }
+    useDevelopSelectedRowsStore?.setState?.({
+      selectAll: false,
+      toggledNodes: [],
+    });
+  }
+  useDevelopFilterStore.getState().setFilters(nextFilters);
   api?.onFilterChanged?.();
 }
 
