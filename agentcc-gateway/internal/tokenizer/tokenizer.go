@@ -12,28 +12,41 @@ import (
 // cl100k_base and o200k_base averages). Adds per-message overhead tokens
 // for role and formatting (3 tokens per message + 3 tokens for the reply primer).
 func EstimateTokens(messages []models.Message) int {
+	return estimateMessages(messages, estimateStringTokens)
+}
+
+// EstimateDenseTokens is EstimateTokens with the higher count of text that
+// takes more tokens than English does: JSON with numbers, code, base64 and
+// Chinese or Japanese (denseTokenEstimate). It is for what a call has to fit
+// into before it is sent: a limit where the organization chose that, and a
+// model's context beside an output limit from the gateway.
+func EstimateDenseTokens(messages []models.Message) int {
+	return estimateMessages(messages, estimateDenseStringTokens)
+}
+
+func estimateMessages(messages []models.Message, stringTokens func(string) int) int {
 	total := 0
 	for _, msg := range messages {
 		// Per-message overhead: <|im_start|>{role}\n ... <|im_end|>\n = ~3 tokens.
 		total += 3
 
 		// Role token.
-		total += estimateStringTokens(msg.Role)
+		total += stringTokens(msg.Role)
 
 		// Content tokens.
 		if msg.Content != nil {
-			total += estimateParsedContentTokens(msg.Content, msg.ParsedContent())
+			total += estimateParsedContentTokens(msg.Content, msg.ParsedContent(), stringTokens)
 		}
 
 		// Name field.
 		if msg.Name != "" {
-			total += estimateStringTokens(msg.Name) + 1 // +1 for separator
+			total += stringTokens(msg.Name) + 1 // +1 for separator
 		}
 
 		// Tool calls (estimate from serialized JSON).
 		for _, call := range msg.FunctionCalls() {
-			total += estimateStringTokens(call.Name)
-			total += estimateStringTokens(call.Arguments)
+			total += stringTokens(call.Name)
+			total += stringTokens(call.Arguments)
 			total += 3 // overhead per tool call
 		}
 	}
@@ -44,9 +57,9 @@ func EstimateTokens(messages []models.Message) int {
 	return total
 }
 
-// EstimateText is what EstimateTokens adds for a message of role that is only text.
+// EstimateText is what EstimateDenseTokens adds for a message of role that is only text.
 func EstimateText(role, text string) int {
-	return 3 + estimateStringTokens(role) + estimateStringTokens(text)
+	return 3 + estimateDenseStringTokens(role) + estimateDenseStringTokens(text)
 }
 
 // MediaPartTokens is what an image, audio or file part counts as: OpenAI's
@@ -60,18 +73,14 @@ const MediaPartTokens = 765
 // preventing budget under-reservation.
 const maxNonImageMediaTokens = 200_000
 
-// estimateContentTokens estimates message content: a string, or an array of
-// parts, whose text parts count as text, image parts count as MediaPartTokens,
+// estimateParsedContentTokens estimates message content: a string, or an array
+// of parts, whose text parts count as text, image parts count as MediaPartTokens,
 // and inline audio/file/document parts scale conservatively with payload size.
 // Content that is neither counts from its raw JSON length, as before.
-func estimateContentTokens(raw json.RawMessage) int {
-	return estimateParsedContentTokens(raw, models.Message{Content: raw}.ParsedContent())
-}
-
-func estimateParsedContentTokens(raw json.RawMessage, parsed *models.ParsedMessageContent) int {
+func estimateParsedContentTokens(raw json.RawMessage, parsed *models.ParsedMessageContent, stringTokens func(string) int) int {
 	switch parsed.Kind {
 	case models.ContentKindString:
-		return estimateStringTokens(parsed.Text)
+		return stringTokens(parsed.Text)
 	case models.ContentKindParts:
 		total := 0
 		for _, part := range parsed.Parts {
@@ -80,7 +89,7 @@ func estimateParsedContentTokens(raw json.RawMessage, parsed *models.ParsedMessa
 				continue
 			}
 			if part.Type == "text" || part.Text != "" {
-				total += estimateStringTokens(part.Text)
+				total += stringTokens(part.Text)
 				continue
 			}
 			switch part.Type {
@@ -92,18 +101,18 @@ func estimateParsedContentTokens(raw json.RawMessage, parsed *models.ParsedMessa
 		}
 		return total
 	default:
-		return estimateStringTokens(string(raw))
+		return stringTokens(string(raw))
 	}
 }
 
-// estimateStringTokens estimates tokens from a string using the ~4 chars/token heuristic.
-// This is a reasonable approximation for cl100k_base and o200k_base encodings.
 // MediaTokens estimates the tokens of a document, audio or video part from
 // the size of its JSON: at least an image's, at most maxNonImageMediaTokens.
 func MediaTokens(size int) int {
 	return min(max(size/256, MediaPartTokens), maxNonImageMediaTokens)
 }
 
+// estimateStringTokens estimates tokens from a string using the ~4 chars/token heuristic.
+// This is a reasonable approximation for cl100k_base and o200k_base encodings.
 func estimateStringTokens(s string) int {
 	if s == "" {
 		return 0
@@ -118,16 +127,17 @@ func estimateStringTokens(s string) int {
 	// Char-based: ~1 token per 4 characters.
 	wordEst := (words * 13) / 10 // 1.3x
 	charEst := (chars + 3) / 4   // ceil(chars/4)
-	denseEst := denseTokenEstimate(s)
 
-	best := charEst
-	if wordEst > best {
-		best = wordEst
+	if wordEst > charEst {
+		return wordEst
 	}
-	if denseEst > best {
-		best = denseEst
-	}
-	return best
+	return charEst
+}
+
+// estimateDenseStringTokens is estimateStringTokens, or denseTokenEstimate when
+// that is higher.
+func estimateDenseStringTokens(s string) int {
+	return max(estimateStringTokens(s), denseTokenEstimate(s))
 }
 
 // denseTokenEstimate returns a conservative token estimate for dense text

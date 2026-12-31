@@ -481,6 +481,7 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 				"virtual_servers": map[string]any{
 					"tavily":       map[string]any{"id": "vs_01M4ZEB9E0J3AADR85Z4T4421X", "members": []string{"tavily"}},
 					"brave-search": map[string]any{"id": "vs_01M4ZEB9E0J3AADR85Z4T4422X", "members": []string{"brave-search"}},
+					"default":      map[string]any{"members": []string{"brave-search", "tavily"}, "access": map[string]any{"default_for_org": true}},
 				},
 			},
 		}
@@ -536,7 +537,8 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 	}
 
 	// 8. Step C: Real MCP initialize -> tools/list -> tools/call over HTTP for BOTH
-	// tavily and brave-search, each on its own virtual server and not on /mcp.
+	// tavily and brave-search, each on its own virtual server. /mcp lists both: the
+	// organization's default virtual server has every connector as a member.
 	open := func(endpoint string) (session, tools string) {
 		t.Helper()
 		session, _ = mcpPost(endpoint, "", "initialize", map[string]any{
@@ -559,8 +561,8 @@ func TestManagedConnectorsEndToEnd_DjangoAddProbeCallAndLedger(t *testing.T) {
 		}
 		return "/mcp/v/" + id
 	}
-	if _, tools := open("/mcp"); strings.Contains(tools, "tavily_search") || strings.Contains(tools, "web_search") {
-		t.Fatalf("a connector's tools are listed on /mcp: %s", tools)
+	if _, tools := open("/mcp"); !strings.Contains(tools, "tavily__tavily_search") || !strings.Contains(tools, "brave-search__web_search") {
+		t.Fatalf("tools/list on /mcp misses a connector of the default virtual server: %s", tools)
 	}
 	tavilyEndpoint, braveEndpoint := ownEndpoint("tavily"), ownEndpoint("brave-search")
 	tavilySession, tavilyTools := open(tavilyEndpoint)

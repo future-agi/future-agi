@@ -210,10 +210,10 @@ def test_unqualified_predicates_use_candidates_and_preserve_row_scope(
         ("latency_ms > 100", [1]),
         ("col.elapsed > 100", [1]),
         ("not (latency_ms > 100)", [0, 2]),
-        ("row = 0", [0]),
-        ("col.position = 0", [0]),
-        ("row = 0 or latency_ms > 100", [0, 1]),
-        ("row = 0 and latency_ms > 100", []),
+        ("row = 1", [0]),
+        ("col.position = 1", [0]),
+        ("row = 1 or latency_ms > 100", [0, 1]),
+        ("row = 1 and latency_ms > 100", []),
     ]:
         filtered = result(
             read(

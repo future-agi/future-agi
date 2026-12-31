@@ -18,9 +18,11 @@ from model_hub.models.annotation_queues import (
     AutomationRule,
     AutomationRuleReceipt,
     ItemAnnotation,
+    PairwiseAnnotation,
     QueueItem,
     QueueItemReviewComment,
     QueueItemReviewThread,
+    ReviewResultItem,
     annotation_queue_effective_roles,
     annotation_queue_scope_users,
     normalize_annotator_roles,
@@ -40,15 +42,19 @@ from model_hub.utils.annotation_queue_experiment_results import (
 )
 from model_hub.utils.annotation_queue_helpers import (
     FIELD_MAPPING,
+    PAIRWISE_MODE,
+    PAIRWISE_NO_LABELS_ERROR,
+    PAIRWISE_SINGLE_ITEM_ERROR,
+    PAIRWISE_SOURCE_TYPE,
     SOURCE_RECORDING_LIST_WALL_MS,
     CollectorSourceCache,
     SourceRecordingGate,
     _coerce_range_value,
     duration_from_seconds,
     get_fk_field_name,
-    render_source_cache,
+    is_pairwise_queue,
+    listed_pairwise_preview,
     resolve_source_object,
-    source_preview_unavailable,
 )
 from tfc.utils.serializer_fields import JsonValueField
 from tracer.serializers.eval_task_webhook import WebhookURLField
@@ -65,6 +71,9 @@ _RECORDING_GATED_SOURCE_TYPES = _TRACER_RECORDING_GATED_SOURCE_TYPES | frozenset
 )
 _ROLE_LIST_SCHEMA = serializers.ListField(child=serializers.CharField())
 _COUNT_SCHEMA = serializers.IntegerField()
+_REVIEW_SCHEMA = serializers.DictField(
+    child=JsonValueField(allow_null=True), allow_null=True
+)
 
 
 class QueueItemAssignedUserSerializer(serializers.Serializer):
@@ -140,6 +149,11 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
     )
     viewer_roles = serializers.SerializerMethodField()
     viewer_role = serializers.SerializerMethodField()
+    # Read-only and not named ``metadata``: from a ``metadata`` field the web app
+    # would conclude that a generic queue create stores the reviewed runs.
+    review = serializers.SerializerMethodField(
+        help_text="The experiment runs this queue reviews; null for other queues."
+    )
     deleted = serializers.BooleanField(read_only=True)
 
     class Meta:
@@ -174,6 +188,7 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             "created_by_name",
             "viewer_role",
             "viewer_roles",
+            "review",
             "deleted",
             "created_at",
         ]
@@ -198,6 +213,15 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
             self.fields["label_ids"] = serializers.ListField(
                 child=serializers.UUIDField(), write_only=True, required=False
             )
+
+    def validate_mode(self, value):
+        # The items of a queue are pairs or single sources by its mode, so a
+        # changed mode would leave items that nobody can work on.
+        if self.instance is not None and value != self.instance.mode:
+            raise serializers.ValidationError(
+                "Queue mode cannot be changed after creation."
+            )
+        return value
 
     def validate_name(self, value):
         organization = None
@@ -291,6 +315,9 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         organization, workspace = self._request_org_workspace()
 
         label_ids = attrs.get("label_ids") or []
+        mode = attrs.get("mode") or getattr(self.instance, "mode", None)
+        if label_ids and mode == PAIRWISE_MODE:
+            raise serializers.ValidationError({"label_ids": PAIRWISE_NO_LABELS_ERROR})
         if label_ids:
             requested = {str(label_id) for label_id in label_ids}
             visible = {
@@ -454,6 +481,11 @@ class AnnotationQueueSerializer(serializers.ModelSerializer):
         roles = self.get_viewer_roles(obj)
         return primary_annotator_role(roles) if roles else None
 
+    @swagger_serializer_method(serializer_or_field=_REVIEW_SCHEMA)
+    def get_review(self, obj):
+        stored = obj.metadata or {}
+        return stored if stored.get("kind") == "experiment_review" else None
+
     def _sync_labels(self, queue, label_ids):
         existing = set(
             queue.queue_labels.filter(deleted=False).values_list("label_id", flat=True)
@@ -585,34 +617,45 @@ class QueueItemListSerializer(serializers.ListSerializer):
         items = list(data)
         # Items of other source types need the CH read only without a captured
         # preview, so a fully captured page of them costs no ``spans FINAL``
-        # merge. When one item of the batch is not readable yet, each needed
-        # item is read on its own (render_source_cache).
+        # merge.
         # The span and trace items of the page are read whether captured or not:
         # a preview quotes their content, so it is served as the content is, by
         # one gate primed for the page (the evidence of each trace read once,
         # and the runs of the page's calls asked once).
+        # The same holds for the two sides of a pair.
         gated_items = [
-            item for item in items if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+            item
+            for item in items
+            if item.source_type in _RECORDING_GATED_SOURCE_TYPES
+            or item.source_type == PAIRWISE_SOURCE_TYPE
         ]
         needed = [
             item
             for item in items
             if not item.source_preview
             or item.source_type in _TRACER_RECORDING_GATED_SOURCE_TYPES
+            or item.source_type == PAIRWISE_SOURCE_TYPE
         ]
-        # An item whose source content is not readable yet (items of an
-        # items_v1 span not visible on this replica) is left out of the cache
-        # and shown as such; the rest of the page renders, never a 503 for the
-        # whole list.
-        ch_cache, unreadable = render_source_cache(needed)
+        ch_cache = CollectorSourceCache.for_items(needed)
         self.context["ch_source_cache"] = ch_cache
-        self.context["ch_source_unreadable"] = unreadable
         gate = SourceRecordingGate(
             unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
         )
         gate.prime(gated_items, ch_cache)
         self.context["preview_recording_gate"] = gate
         return super().to_representation(items)
+
+
+def _queue_item_assignees(item, assignments):
+    """``{user_id: user}`` of everyone the item is assigned to.
+
+    A round-robin or load-balanced queue sets only ``assigned_to``, without an
+    assignment row, and that person counts as assigned everywhere else.
+    """
+    assignees = {assignment.user_id: assignment.user for assignment in assignments}
+    if item.assigned_to_id:
+        assignees.setdefault(item.assigned_to_id, item.assigned_to)
+    return assignees
 
 
 class QueueItemSerializer(serializers.ModelSerializer):
@@ -710,11 +753,11 @@ class QueueItemSerializer(serializers.ModelSerializer):
             assignments = obj.assignments.filter(deleted=False).select_related("user")
         return [
             {
-                "id": str(a.user_id),
-                "name": a.user.name if a.user else None,
-                "email": a.user.email if a.user else None,
+                "id": str(user_id),
+                "name": user.name if user else None,
+                "email": user.email if user else None,
             }
-            for a in assignments
+            for user_id, user in _queue_item_assignees(obj, assignments).items()
         ]
 
     # Open-shaped by design: the keys differ per source_type (a dataset_row
@@ -722,28 +765,18 @@ class QueueItemSerializer(serializers.ModelSerializer):
     # etc.), so there is no one object shape to declare.
     @swagger_serializer_method(serializer_or_field=JsonValueField())
     def get_source_preview(self, obj):
-        if obj.source_type == "pairwise":
-            return resolve_source_preview(obj)
+        if obj.source_type == PAIRWISE_SOURCE_TYPE:
+            return self._pairwise_preview(obj)
         # Captured at add time for CH-backed sources, so rendering a page costs no
         # ``spans FINAL`` merge (TH-7211). NULL means "not captured" — a row added
         # before this existed, or a Postgres-backed source that was always cheap —
         # and falls back to the live read, same shape either way.
         ch_cache = self.context.get("ch_source_cache")
-        unreadable = self.context.get("ch_source_unreadable") or {}
         needs_read = (
             not obj.source_preview or obj.source_type in _RECORDING_GATED_SOURCE_TYPES
         )
         if ch_cache is None and needs_read:
-            # A single item (no list context) reads its source once, as a page
-            # does, so content not readable yet is shown as such instead of
-            # failing a request whose write is already done.
-            ch_cache, unreadable = render_source_cache([obj])
-        if not obj.source_preview:
-            # Not readable yet (render_source_cache): shown as such, with no
-            # content and no URL, before any live read.
-            error = unreadable.get(str(obj.pk))
-            if error is not None:
-                return source_preview_unavailable(obj, error)
+            ch_cache = CollectorSourceCache.for_items([obj])
         preview = (
             augment_experiment_result_preview(obj, obj.source_preview)
             if obj.source_preview
@@ -753,15 +786,24 @@ class QueueItemSerializer(serializers.ModelSerializer):
             return preview
         # A span or trace preview quotes the start of the content, and a call
         # preview is the call's, so each is served as the content is: with no
-        # URL at all where its run keeps no recordings. The page's gate is
-        # shared; a single item gets its own.
+        # URL at all where its run keeps no recordings.
+        return self._preview_gate().listed_preview(obj, preview, ch_cache=ch_cache)
+
+    def _preview_gate(self):
+        """The page's recording gate; a single item gets its own."""
         gate = self.context.get("preview_recording_gate")
         if gate is None:
             gate = SourceRecordingGate(
                 unavailable="withhold", wall_ms=SOURCE_RECORDING_LIST_WALL_MS
             )
             self.context["preview_recording_gate"] = gate
-        return gate.listed_preview(obj, preview, ch_cache=ch_cache)
+        return gate
+
+    def _pairwise_preview(self, obj):
+        ch_cache = self.context.get("ch_source_cache")
+        if ch_cache is None:
+            ch_cache = CollectorSourceCache.for_items([obj])
+        return listed_pairwise_preview(obj, self._preview_gate(), ch_cache=ch_cache)
 
     def get_workflow_status(self, obj):
         if obj.review_status == "pending_review":
@@ -956,6 +998,38 @@ class SubmitPairwiseSerializer(StrictInputSerializer):
     comment = serializers.CharField(
         required=False, allow_blank=True, default="", max_length=10000
     )
+    # Which item to open next, as in the complete and skip requests.
+    exclude = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list
+    )
+    exclude_review_status = serializers.CharField(required=False, allow_blank=True)
+    include_completed = serializers.BooleanField(required=False, default=False)
+
+
+class PairwiseVoteSerializer(serializers.ModelSerializer):
+    """One person's vote on a pair, as the annotation workspace shows it."""
+
+    annotator = serializers.UUIDField(source="annotator_id", allow_null=True)
+    annotator_name = serializers.CharField(
+        source="annotator.name", default=None, allow_null=True
+    )
+    annotator_email = serializers.CharField(
+        source="annotator.email", default=None, allow_null=True
+    )
+
+    class Meta:
+        model = PairwiseAnnotation
+        fields = [
+            "id",
+            "annotator",
+            "annotator_name",
+            "annotator_email",
+            "choice",
+            "comment",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
 
 
 class QueuePairItemSummarySerializer(serializers.Serializer):
@@ -982,6 +1056,7 @@ class QueueSubmitPairwiseResultSerializer(serializers.Serializer):
     comment = serializers.CharField(allow_blank=True)
     review_count = serializers.IntegerField()
     status = serializers.CharField()
+    next_item = serializers.JSONField(allow_null=True)
 
 
 class QueueSubmitPairwiseResponseSerializer(serializers.Serializer):
@@ -1236,6 +1311,15 @@ class QueueExportQuerySerializer(StrictInputSerializer):
         required=False,
     )
     status = serializers.CharField(required=False, allow_blank=True)
+    background = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text=(
+            "For API key callers: prepare the export of a queue that is too "
+            "large for one download in the background (202 with a job to poll) "
+            "instead of answering 413."
+        ),
+    )
 
 
 class QueueExportDownloadQuerySerializer(StrictInputSerializer):
@@ -1513,7 +1597,7 @@ class QueueExportRowSerializer(serializers.Serializer):
     annotation_metrics = serializers.DictField(child=JsonValueField())
     # Keyed by eval metric name -> single eval entry or list when multiple exist.
     evals = serializers.DictField(child=JsonValueField())
-    # Polymorphic across source types and content_unavailable markers.
+    # Polymorphic across source types.
     source = JsonValueField(allow_null=True)  # type: ignore[assignment]
 
 
@@ -1634,6 +1718,8 @@ class QueueAgreementLabelSerializer(serializers.Serializer):
 class QueueAgreementAnnotatorPairSerializer(serializers.Serializer):
     annotator_1_id = serializers.CharField()
     annotator_2_id = serializers.CharField()
+    annotator_1_name = serializers.CharField(allow_null=True, required=False)
+    annotator_2_name = serializers.CharField(allow_null=True, required=False)
     agreement_pct = serializers.FloatField()
     total_comparisons = serializers.IntegerField()
 
@@ -1881,6 +1967,10 @@ class QueueAnnotateDetailResultSerializer(serializers.Serializer):
     queue = serializers.JSONField()
     labels = serializers.ListField(child=serializers.JSONField())
     annotations = serializers.ListField(child=serializers.JSONField())
+    # Only for an item of a pairwise queue, which has votes and no annotations.
+    pairwise_votes = PairwiseVoteSerializer(many=True, required=False)
+    # Why the caller cannot vote on the pair now; null where they can.
+    pairwise_vote_refusal = serializers.CharField(required=False, allow_null=True)
     review_comments = serializers.ListField(child=serializers.JSONField())
     review_threads = serializers.ListField(child=serializers.JSONField())
     existing_notes = serializers.CharField(allow_blank=True)
@@ -2419,6 +2509,19 @@ class QueueLabelDetailSerializer(serializers.ModelSerializer):
         ]
 
 
+def _review_content(item, queue):
+    """The stored answer or answers an experiment-review item asks about.
+
+    The item's dataset row has the question only. None in every other queue.
+    """
+    if (queue.metadata or {}).get("kind") != "experiment_review":
+        return None
+    from model_hub.views.dataset_result_reviews import public_content
+
+    result = ReviewResultItem.objects.filter(item_id=item.id).first()
+    return public_content(result) if result else None
+
+
 class AnnotateDetailSerializer(serializers.Serializer):
     """Composite serializer for the annotation workspace detail endpoint."""
 
@@ -2478,7 +2581,19 @@ class AnnotateDetailSerializer(serializers.Serializer):
             for entry in instance.get("span_notes", [])
         ]
 
+        pairwise = {}
+        if item.source_type == PAIRWISE_SOURCE_TYPE:
+            votes = PairwiseVoteSerializer(
+                instance.get("pairwise_votes") or [], many=True
+            ).data
+            pairwise["pairwise_votes"] = [
+                {**vote, "comment": recording_gate.served_text(item, vote["comment"])}
+                for vote in votes
+            ]
+            pairwise["pairwise_vote_refusal"] = instance.get("pairwise_vote_refusal")
+
         return {
+            **pairwise,
             "item": {
                 "id": str(item.id),
                 "source_type": item.source_type,
@@ -2513,13 +2628,15 @@ class AnnotateDetailSerializer(serializers.Serializer):
                     else None
                 ),
                 "assigned_users": [
-                    {"id": str(a.user_id), "name": a.user.name if a.user else None}
-                    for a in item.assignments.filter(deleted=False).select_related(
-                        "user"
-                    )
+                    {"id": str(user_id), "name": user.name if user else None}
+                    for user_id, user in _queue_item_assignees(
+                        item,
+                        item.assignments.filter(deleted=False).select_related("user"),
+                    ).items()
                 ],
                 "source_content": source_content,
                 "source_preview": source_preview,
+                "review_content": _review_content(item, queue),
                 "review_notes": recording_gate.served_text(item, item.review_notes),
                 "reviewed_by_name": (
                     item.reviewed_by.name if item.reviewed_by else None
@@ -2607,6 +2724,24 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             "project",
         ]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if instance.webhook_url:
+            from model_hub.services.automation_destinations import (
+                project_actor,
+                rule_actor,
+            )
+            from tracer.models.monitor import mask_delivery_credential
+
+            # Only who may save this rule reads its webhook address in full, by
+            # the checks saving makes, so a form never sends a masked one back.
+            user = getattr(self.context.get("request"), "user", None)
+            if not (
+                rule_actor(instance, user) and project_actor(instance.project, user)
+            ):
+                data["webhook_url"] = mask_delivery_credential(instance.webhook_url)
+        return data
+
     def update(self, instance, validated_data):
         destination = validated_data.get("destination", instance.destination)
         if destination != instance.destination:
@@ -2619,8 +2754,34 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
         )
         return instance
 
+    def refuse_items_for_pairwise_queue(self, queue, attrs):
+        """A rule finds single items, and nothing says which two make a pair, so
+        it cannot fill a pairwise queue. One stored before may still be renamed
+        or switched off."""
+        destination = attrs.get(
+            "destination", getattr(self.instance, "destination", "queue")
+        )
+        routes_now = (
+            self.instance is None
+            or attrs.get("enabled")
+            or not {"destination", "queue"}.isdisjoint(attrs)
+        )
+        if destination == "queue" and routes_now and is_pairwise_queue(queue):
+            raise serializers.ValidationError(
+                {"destination": PAIRWISE_SINGLE_ITEM_ERROR}
+            )
+
     def get_has_webhook_secret(self, obj) -> bool:
         return bool(getattr(obj, "webhook_secret", ""))
+
+    def validate_webhook_url(self, value):
+        from tracer.models.monitor import mask_delivery_credential
+
+        # The shortened address stands for the saved one and never replaces it.
+        stored = getattr(self.instance, "webhook_url", "")
+        if value and stored and value == mask_delivery_credential(stored):
+            return stored
+        return value
 
     def validate_sampling_rate(self, value):
         import math
@@ -2848,6 +3009,9 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             and attrs.get("enabled") is False
             and set(attrs) <= {"enabled"}
         )
+        # Switching a rule off never waits for its dataset or project to exist.
+        if disable_only:
+            return attrs
         source_type = attrs.get(
             "source_type", getattr(self.instance, "source_type", None)
         )
@@ -2888,8 +3052,6 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"destination": "Dataset mapping requires a dataset destination."}
                 )
-            if disable_only:
-                return attrs
             req_user = getattr(request, "user", None)
             organization = getattr(request, "organization", None) or getattr(
                 req_user, "organization", None
@@ -2912,8 +3074,6 @@ class AutomationRuleSerializer(serializers.ModelSerializer):
             return attrs
 
         if destination == "dataset":
-            if disable_only:
-                return attrs
             from django.core.exceptions import ValidationError as DjangoValidationError
 
             from model_hub.services.automation_destinations import (

@@ -13,6 +13,7 @@ saved Azure AD token is used only when it is a literal token.
 
 import json
 import re
+import socket
 import sys
 import types
 from types import SimpleNamespace
@@ -263,6 +264,41 @@ def test_validation_with_a_saved_key_pins_the_saved_provider(
     assert kwargs["api_key"] == "synthetic-key"
     for name, value in expected.items():
         assert kwargs[name] == value
+
+
+@pytest.mark.parametrize(
+    "saved, api_base",
+    [
+        (
+            {"key": "synthetic-key", "api_base": "https://llm.example.test/v1"},
+            "https://llm.example.test/v1",
+        ),
+        ({"key": "synthetic-key", "api_base": ""}, None),
+    ],
+    ids=["own-server", "openai"],
+)
+def test_validation_of_an_edited_openai_model_calls_its_own_server(
+    monkeypatch, saved, api_base
+):
+    """The settings page edits an OpenAI-compatible model as {"key", "api_base"}:
+    its key is checked at that server, never at api.openai.com."""
+    from model_hub.utils.utils import validate_model_working
+
+    provider_call = Mock(return_value=_completion_response())
+    monkeypatch.setattr(litellm, "completion", provider_call)
+    monkeypatch.setattr(
+        "tfc.utils.ssrf_guard.socket.getaddrinfo",
+        lambda *args, **kwargs: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
+        ],
+    )
+
+    assert validate_model_working("local-llama", saved, "openai") is None
+
+    kwargs = provider_call.call_args.kwargs
+    assert kwargs["api_key"] == "synthetic-key"
+    assert kwargs["model"] == "openai/local-llama"
+    assert kwargs.get("api_base") == api_base
 
 
 @pytest.mark.parametrize("provider", ["openai", "anthropic", "bedrock"])

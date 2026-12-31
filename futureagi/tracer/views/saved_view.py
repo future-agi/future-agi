@@ -88,7 +88,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 workspace=self.request.workspace,
                 created_by=self.request.user,
                 visibility="personal",
-            )
+            ).exclude(tab_type=SavedView.DATASET_LIST_TAB)
             if tab_type:
                 queryset = queryset.filter(tab_type=tab_type)
             return queryset.select_related(
@@ -127,17 +127,13 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
         )
         role = self._workspace_roles[instance.workspace_id]
         can_write = role in RolePermissions.WRITE_ACCESS_ROLES
+        # A view shared with the project is maintained by everyone who can
+        # write to the workspace; a personal view only by its owner.
+        can_change = can_write and (owner or instance.visibility == "project")
         return {
             "is_owner": owner,
-            "can_edit": owner and can_write,
-            "can_delete": can_write
-            and (
-                owner
-                or (
-                    instance.visibility == "project"
-                    and role in RolePermissions.ADMIN_ROLES
-                )
-            ),
+            "can_edit": can_change,
+            "can_delete": can_change,
         }
 
     def get_serializer_context(self):
@@ -383,7 +379,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if not self._mutation_policy(instance)["can_edit"]:
                     return self._gm.forbidden_response(
-                        "Only the owner can change this view."
+                        "You need write access to this workspace to change this view."
                     )
                 if "expected_revision" in request.data:
                     try:
@@ -492,7 +488,7 @@ class SavedViewViewSet(BaseModelViewSetMixin, ModelViewSet):
                 )
                 if not self._mutation_policy(instance)["can_delete"]:
                     return self._gm.forbidden_response(
-                        "Only the owner can change this view."
+                        "You need write access to this workspace to change this view."
                     )
                 if "expected_revision" in request.query_params:
                     serializer = SavedViewDeleteQuerySerializer(

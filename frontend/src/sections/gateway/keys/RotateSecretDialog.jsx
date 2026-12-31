@@ -19,6 +19,8 @@ import {
 import { enqueueSnackbar } from "notistack";
 import { ClosableDialog } from "src/components/custom-dialog";
 import { getGatewayAuthenticationErrorMessage } from "src/utils/errorUtils";
+import { replayBlockProps } from "src/utils/replay-block";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 
 import EventTime from "../components/EventTime";
 import FaIcon from "../providers/ui/FaIcon";
@@ -138,6 +140,7 @@ export default function RotateSecretDialog({ open, keyData, onClose }) {
             <Box
               component="code"
               data-testid="rotated-secret"
+              {...replayBlockProps(AUTH_REPLAY_MASK_CLASS)}
               sx={{
                 fontFamily: GATEWAY_MONO,
                 typography: "code_sm",

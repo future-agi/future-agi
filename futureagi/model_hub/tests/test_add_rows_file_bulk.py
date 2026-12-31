@@ -69,13 +69,44 @@ def test_import_uses_batched_inserts(
         .values_list("row__order", "value")
     )
     assert list(values) == [(2, ""), *((7 + i, f"item-{i}") for i in range(64))]
+    # A column the file lacks is blank, not the text "None".
     assert (
-        Cell.objects.filter(
-            dataset=dataset, column__name="missing", value="None"
-        ).count()
+        Cell.objects.filter(dataset=dataset, column__name="missing", value="").count()
         == 64
     )
     assert not Cell.objects.filter(dataset=dataset, column__name="experiment").exists()
+
+
+def test_a_key_that_a_json_record_lacks_is_blank(auth_client, dataset):
+    lines = [
+        '{"title": "Refund", "steps": 2}',
+        '{"title": null, "steps": 0}',
+        '{"category": "billing"}',
+    ]
+    response = auth_client.post(
+        "/model-hub/develops/add_rows_from_file/",
+        {
+            "dataset_id": str(dataset.pk),
+            "file": SimpleUploadedFile("tasks.jsonl", "\n".join(lines).encode()),
+        },
+        format="multipart",
+    )
+    assert response.status_code == 200, response.data
+    added = Row.objects.filter(dataset=dataset).order_by("order")[1:]
+    cells = {
+        (row_id, name): value
+        for row_id, name, value in Cell.objects.filter(
+            dataset=dataset, row__in=added
+        ).values_list("row_id", "column__name", "value")
+    }
+    values = {
+        name: [cells[row.pk, name] for row in added]
+        for name in ("title", "category", "steps", "missing")
+    }
+    assert values["title"] == ["Refund", "", ""]
+    assert values["category"] == ["", "", "billing"]
+    assert [value and float(value) for value in values["steps"]] == [2, 0, ""]
+    assert values["missing"] == ["", "", ""]
 
 
 def test_media_values_are_final_when_import_returns(auth_client, dataset, monkeypatch):

@@ -85,7 +85,7 @@ class CreditCheckUnavailable(Exception):
 
 
 def credits_per_answer(org=None) -> float | None:
-    """What Jev charges for one answer, in credits, or None where Instant
+    """What one answer costs ``org``'s plan, in credits, or None where Instant
     eval isn't billed (off Cloud, or without ee). Every credit figure and
     credit check follows from it. A request reads it once and hands it on.
     On Cloud a billing config that fails to load raises

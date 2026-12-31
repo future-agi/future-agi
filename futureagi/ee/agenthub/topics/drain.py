@@ -16,13 +16,15 @@ With ``lenses`` given (a new grouping on a live project), only those lenses'
 answers and vectors are merged into the stored readings; units without a
 reading are left to the sweep.
 
-A unit with no text to read is skipped, never read from nothing or from a
-preview, and counted under its reason (``SKIP_REASONS``): ``content_unavailable``
-when a root's full content could not be read (lost or corrupt trajectory
-items, the kill switch; the loader then gives it no text at all), and
-``no_text`` when the loader found no readable input or output. A skipped unit
-is not a failure: it does not hold the sweep's watermark. A unit whose
-reading failed is noted and tried again later (``_note_unread``).
+A unit with no text to read is skipped, never read from nothing, and
+counted under its reason (``SKIP_REASONS``): ``no_text`` when the loader
+found no readable input or output. A skipped unit is not a failure: it
+does not hold the sweep's watermark. A unit whose reading failed is noted
+and tried again later (``_note_unread``).
+
+A unit left for a later pass (still going, or not answered) holds the
+project's watermark back only to its own last exchange (``waits_from``), and
+one that is never answered only for PASSES_TO_BASIC passes.
 """
 
 from __future__ import annotations
@@ -32,10 +34,11 @@ import hashlib
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
+from django.core.cache import cache
 from django.db import transaction
 
 from ee.agenthub.insights.facets import says_nothing
@@ -49,12 +52,20 @@ from ee.agenthub.topics import (
     read,
     summarise,
 )
+from tracer.utils import pii_scrubber
+from tracer.utils.pii_scrubber import PIIScrubError
 
 logger = structlog.get_logger(__name__)
 
 BATCH = 50
 WORKERS = 8
 FAILURES_TO_BASIC = 3
+# A unit that fails on this many passes, within the time below, is read basic.
+# Passes come every 90 s and one in FAILED_PASS_GAP_S counts, so a model that
+# is down for some minutes costs no unit its reading.
+PASSES_TO_BASIC = 3
+FAILED_PASSES_S = 24 * 3600
+FAILED_PASS_GAP_S = 600
 MAP_ONLY_LENS = "did"
 BUILTIN_LENS_IDS = ("want", "short", "feel")
 LIVE, BACKFILL, RESORT = "live", "backfill", "resort"
@@ -67,8 +78,8 @@ VECTOR_DECIMALS = 4
 # The window unit numbers and attributes are read over.
 DATA_WINDOW = timedelta(days=31)
 _TURN = re.compile(r"\[Turn (\d+)\]")
-CONTENT_UNAVAILABLE, NO_TEXT = "content_unavailable", "no_text"
-SKIP_REASONS = (CONTENT_UNAVAILABLE, NO_TEXT)
+NO_TEXT = "no_text"
+SKIP_REASONS = (NO_TEXT,)
 
 
 def _now() -> datetime:
@@ -155,15 +166,10 @@ def _load_units(project_id: str, unit: str, unit_ids: list[str], redact_pii: boo
 def _parse_time(value) -> datetime | None:
     """The time with its zone; one without a zone is UTC, as ClickHouse
     gives it."""
-    if not value:
-        return None
-    try:
-        moment = (
-            value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-        )
-    except ValueError:
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+    from tracer.services.analysis_retention import source_time
+
+    parsed: datetime | None = source_time(value)
+    return parsed
 
 
 def batch_source_id(project_id, reason: str, unit_ids, progress=None) -> str:
@@ -300,10 +306,8 @@ def _sentiment(value) -> int | None:
 def _metrics(numbers: dict | None, unit_text) -> dict:
     """The stored numbers: from the unit's roots, else from its text."""
     if numbers:
-        kept = {
-            k: v for k, v in numbers.items() if k not in ("started_at", "last_seen_at")
-        }
-        return kept
+        times = ("started_at", "last_started_at", "last_seen_at")
+        return {k: v for k, v in numbers.items() if k not in times}
     raw = dict(getattr(unit_text, "metrics", None) or {})
     duration_s = raw.get("duration_s")
     return {
@@ -341,7 +345,7 @@ def fact_fields(
     marked = {MARK: mark} if mark and mode == read.MODEL else {}
     started = (
         _parse_time((numbers or {}).get("started_at"))
-        or getattr(unit_text, "time", None)
+        or _parse_time(getattr(unit_text, "time", None))
         or now
     )
     last_seen = _parse_time((numbers or {}).get("last_seen_at")) or started
@@ -420,13 +424,10 @@ def _ready(unit_id, numbers, existing, config, now, reason) -> bool:
 
 
 def skip_reason(unit_text) -> str | None:
-    """Why a unit is not read: ``content_unavailable`` when a root's full
-    content could not be read, ``no_text`` when it has no readable text (or
+    """Why a unit is not read: ``no_text`` when it has no readable text (or
     the loader gave it none); None when it has text to read."""
     if unit_text is None:
         return NO_TEXT
-    if getattr(unit_text, "content_unavailable", False):
-        return CONTENT_UNAVAILABLE
     if not str(getattr(unit_text, "content", "") or "").strip():
         return NO_TEXT
     return None
@@ -445,6 +446,37 @@ def _count_skipped(totals: dict, skipped: dict[str, int], project, reason) -> No
         reason=reason,
         **skipped,
     )
+
+
+def _wait_for(totals, numbers) -> None:
+    """Notes a unit left for a later pass by the start of its last exchange:
+    a watermark no later than that finds the unit again."""
+    since = _parse_time((numbers or {}).get("last_started_at"))
+    totals.setdefault("_wait_times", []).append(since)
+
+
+def _still_going(numbers, config, now) -> bool:
+    """Whether the unit had activity within readiness_s, so it is read once
+    it is quiet. A time still to come is a wrong clock, not worth a wait."""
+    last_seen = _parse_time((numbers or {}).get("last_seen_at"))
+    quiet_since = now - timedelta(seconds=int(config.readiness_s or 0))
+    return last_seen is not None and quiet_since < last_seen <= now
+
+
+def _out_of_passes(project_id, unit_id) -> bool:
+    """Counts a pass on which the unit got no reading, at most one in
+    FAILED_PASS_GAP_S; True once it had PASSES_TO_BASIC of them, and from then
+    on. Asked for ever, one such unit would hold the project's watermark back
+    and cost a model call every pass."""
+    key = f"topics-failed-passes:{project_id}:{unit_id}"
+    try:
+        if not cache.add(f"{key}:counted", 1, timeout=FAILED_PASS_GAP_S):
+            return int(cache.get(key) or 0) >= PASSES_TO_BASIC
+        cache.add(key, 0, timeout=FAILED_PASSES_S)
+        return int(cache.incr(key)) >= PASSES_TO_BASIC
+    except Exception:  # noqa: BLE001 - without the count it is asked again
+        logger.warning("topics_drain_failed_passes_uncounted")
+        return False
 
 
 def _unit_data(project_id, unit, unit_ids, window):
@@ -540,7 +572,7 @@ def _split_repeats(ready, marks: dict, known: dict) -> tuple[list, dict[str, str
 def _drain_batch(
     project, config, unit, batch, lenses, reason, restricted, gate_denied, totals
 ):
-    from tracer.services.topics import same, store
+    from tracer.services.topics import same, store, sweep
 
     now = _now()
     window = (now - DATA_WINDOW, now + timedelta(minutes=5))
@@ -583,17 +615,33 @@ def _drain_batch(
     ready: list = []
     skipped: dict[str, int] = {}
     for unit_id in batch:
-        if not _ready(unit_id, numbers.get(unit_id), existing, config, now, reason):
-            totals["_waiting"].add(unit_id)
-            continue
+        found = numbers.get(unit_id)
         unit_text = texts.get(unit_id)
+        if not _ready(unit_id, found, existing, config, now, reason):
+            totals["_waiting"].add(unit_id)
+            if (
+                unit_text is not None
+                and _retained(unit_text, cutoff)
+                and _still_going(found, config, now)
+            ):
+                # The sweep finds a unit by when an exchange began: one that began
+                # before this pass's window closed is in no later window.
+                _wait_for(totals, found)
+            continue
         # Before the retention check: a unit with no text has no arrival
         # either, and would otherwise drop out as expired with no reason.
         why = skip_reason(unit_text)
         if why is not None:
             skipped[why] = skipped.get(why, 0) + 1
+            seen = _parse_time((found or {}).get("last_seen_at"))
+            if seen and not _still_going(found, config, now):
+                sweep.note_no_text(project.pk, unit_id, seen)
         elif _retained(unit_text, cutoff):
             ready.append(unit_text)
+        else:
+            seen = _parse_time((found or {}).get("last_seen_at"))
+            if seen and not _still_going(found, config, now):
+                sweep.note_no_text(project.pk, unit_id, seen)
     if skipped:
         _count_skipped(totals, skipped, project, reason)
     if not ready:
@@ -612,20 +660,37 @@ def _drain_batch(
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         results = list(pool.map(reader.one, to_read))
     readings: dict[str, tuple[dict, str]] = {}
+    given_up: set[str] = set()
     for unit_text, (reading, mode) in zip(to_read, results, strict=True):
+        unit_id = store.canonical_unit_id(unit_text.unit_id)
+        out_of_passes = False
         if reading is None and reader.switched:
-            reading, mode = basic.basic_reading(unit_text.content, lenses), read.BASIC
-        if reading is None:
-            totals["failed"] += 1
-            totals["_unread"][store.canonical_unit_id(unit_text.unit_id)] = (
-                str(unit_text.unit_id) in reader.unanswered
-            )
-            continue
+            mode = read.BASIC
+        elif reading is None and _out_of_passes(project.pk, unit_id):
+            mode, out_of_passes = read.BASIC, True
         if mode == read.BASIC:
-            reading = basic.local_reading(
-                unit_text.content, lenses, redact_pii=config.redact_pii
-            )
-        readings[store.canonical_unit_id(unit_text.unit_id)] = (reading, mode)
+            try:
+                reading = basic.local_reading(
+                    unit_text.content, lenses, redact_pii=config.redact_pii
+                )
+            except PIIScrubError:
+                # Never kept unredacted, and never a reason to lose the batch.
+                # Without a scanner the unit waits for one; a text the scanner
+                # can't read is left out after as many passes.
+                logger.warning("topics_drain_redaction_failed")
+                if pii_scrubber._ensure_engines() and (
+                    out_of_passes or _out_of_passes(project.pk, unit_id)
+                ):
+                    continue
+                mode = None
+        if mode is None:
+            totals["failed"] += 1
+            totals["_unread"][unit_id] = str(unit_text.unit_id) in reader.unanswered
+            _wait_for(totals, numbers.get(unit_id))
+            continue
+        if out_of_passes:
+            given_up.add(unit_id)
+        readings[unit_id] = (reading, mode)
     read_now = set(readings)
     for unit_id, first in repeats.items():
         if marks[unit_id] in known:
@@ -637,7 +702,9 @@ def _drain_batch(
         else:
             # Not read, as the first was not: both are tried again.
             totals["failed"] += 1
-            totals["_unread"][unit_id] = totals["_unread"][first]
+            if first in totals["_unread"]:
+                totals["_unread"][unit_id] = totals["_unread"][first]
+            _wait_for(totals, numbers.get(unit_id))
     if not readings:
         return
     if attribute_lens.of(lenses):
@@ -657,8 +724,10 @@ def _drain_batch(
         {unit_id: reading for unit_id, (reading, _) in readings.items()},
         lenses,
         pinned,
+        # A unit given up on is one of a project read by the model: embedded
+        # as the others are, or it could not be sorted beside them.
         local_only=gate_denied
-        or all(mode == read.BASIC for _, mode in readings.values()),
+        or (not given_up and all(mode == read.BASIC for _, mode in readings.values())),
     )
     by_model = {
         unit_id: reading
@@ -741,6 +810,8 @@ def _drain_batch(
             )
             if mode == read.BASIC:
                 totals["basic"] += 1
+                if unit_id in given_up:
+                    totals["_given_up"] = totals.get("_given_up", 0) + 1
             else:
                 totals["summarised"] += 1
                 # A repeat was not read again, so it is not billed.
@@ -787,13 +858,15 @@ def drain_units(
 ) -> dict:
     """Reads, stores and sorts the units, BATCH at a time. Returns ``{read,
     summarised, basic, failed, skipped, skipped_reasons, billed_credits,
-    paused}``: ``skipped`` counts the units with no text to read, and
-    ``skipped_reasons`` how many for each reason that occurred
-    (``SKIP_REASONS``). ``noted``, given only when there are any, is how many
-    of the ``failed`` are noted to be tried again (``_note_unread``), so the
-    sweep need not wait for them. A project whose credits ran out is paused before the
-    next batch (``paused``: True). ``billing.CreditCheckUnavailable`` is
-    raised for the caller to retry: nothing is read unchecked."""
+    paused}``, and with units left for a later pass ``waits_from``: when the
+    first of their last exchanges began (None when that is not known).
+    ``skipped`` counts the units with no text to read, and ``skipped_reasons``
+    how many for each reason that occurred (``SKIP_REASONS``). ``noted``,
+    given only when there are any, is how many of the ``failed`` are noted to
+    be tried again (``_note_unread``), so the sweep need not wait for them.
+    A project whose credits ran out is paused before the next batch
+    (``paused``: True). ``billing.CreditCheckUnavailable`` is raised for the
+    caller to retry: nothing is read unchecked."""
     from tracer.models.project import Project
     from tracer.models.topics import TopicConfig
     from tracer.services.topics import store
@@ -876,10 +949,18 @@ def drain_units(
             heartbeat()
     for name in ("_billing", "_unread", "_waiting"):
         totals.pop(name, None)
-    if totals["read"] and not restricted:
-        # A model that failed for a moment leaves a few units to basic mode; the
-        # project reads so once its readings mostly are.
-        by_model = not totals["basic"] or (
+    wait_times = totals.pop("_wait_times", [])
+    if wait_times:
+        totals["waits_from"] = (
+            None if None in wait_times else min(wait_times).isoformat()
+        )
+    given_up = totals.pop("_given_up", 0)
+    if totals["read"] > given_up and not restricted:
+        # A unit the model could not answer on, alone in its pass or not, does
+        # not make the project's readings basic; a model that failed for a
+        # moment leaves a few units to basic mode and the project reads so once
+        # its readings mostly are.
+        by_model = totals["basic"] <= given_up or (
             not gate_denied and store.mostly_read_by_model(project)
         )
         mode = read.MODEL if by_model else read.BASIC

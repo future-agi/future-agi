@@ -30,7 +30,7 @@ func TestClickHouseFileReadEvidenceStoredRows(t *testing.T) {
 	db := "files_read_it_" + suffix
 	observedDatabases(t, origin, db)
 	observedLocalSQL(t, origin, db, strings.TrimSuffix(strings.TrimSpace(observedDDL(t, "schema", "013_attributes_extra_as_string.sql")), ";"))
-	w := (&liveTrajectoryEnv{origin: origin}).writer(t, db, "", "")
+	w := (&liveClickHouseEnv{origin: origin}).writer(t, db, "", "")
 	srv := New(Config{BatchMaxRows: 1000, BatchMaxAge: time.Minute}, w, nil, NoopUsageEmitter{}, NoopMetering{},
 		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
 

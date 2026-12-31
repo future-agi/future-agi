@@ -359,6 +359,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	canonicalReq.Stream = action == "streamGenerateContent"
 	canonicalReq.TranslatedFrom = "google"
 	h.tellsFirstForm(ctx, rc)
+	h.noteOnlyProvider(ctx, rc, orgCfg, upstreamModel)
 
 	switch action {
 	case "generateContent":

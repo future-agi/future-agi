@@ -262,11 +262,28 @@ def test_real_auth_consumption_etag_zip_and_usage(
     assert missing["Content-Type"] == "application/json"
     assert missing.json()["code"] == "nothing_to_download"
     summary = result(client.get(BASE + str(hub_skill.pk) + "/usage/"))
-    assert summary["by_channel"] == {"api": 4, "download": 2, "mcp": 0}
     key = credentials[1]
+    # The web page reads files with the person's sign-in token: not a fetch.
+    api = 4 if key else 3
+    assert summary["by_channel"] == {"api": api, "download": 2, "mcp": 0}
     assert set(HubSkillUsageDaily.objects.values_list("consumer_key", flat=True)) == {
         f"key:{key.pk}" if key else f"user:{hub_skill.created_by_id}"
     }
+
+
+def test_opening_a_skill_on_the_web_page_is_not_a_fetch(
+    client, credentials, hub_skill, publish_skill
+):
+    publish_skill(hub_skill)
+    path = f"{BASE}{hub_skill.pk}/versions/1/files/"
+    for _ in range(2):
+        result(client.get(path, {"path": "SKILL.md", "offset": 0}))
+
+    # An API key is a tool's or an agent's; a sign-in token is a person's page.
+    fetches = 2 if credentials[1] else 0
+    listed = result(client.get(BASE))
+    assert [row["fetches_7d"] for row in listed["results"]] == [fetches]
+    assert result(client.get(f"{BASE}{hub_skill.pk}/usage/"))["total"] == fetches
 
 
 def test_activity_preserves_sdk_diagnosis(client, hub_skill, publish_skill):

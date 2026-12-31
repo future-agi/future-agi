@@ -122,6 +122,27 @@ def is_usage_limit(denied: Exception) -> bool:
     return isinstance(denied, exceptions.UsageLimitExceeded)
 
 
+def predates_pricing_v2(organization_id: Any) -> bool:
+    """Whether the organization existed before Pricing V2, on any plan. True where
+    that pricing is absent: nothing changed there for anyone. True as well when the
+    database cannot tell, so an outage takes nothing away from an organization."""
+    from django.db import Error as DatabaseError
+
+    entitlements = _ee("ee.cloud.billing.entitlements_v2")
+    predates = getattr(entitlements, "org_predates_pricing_v2", None)
+    if predates is None:
+        return True
+    try:
+        return bool(predates(str(organization_id)))
+    except DatabaseError:
+        logger.warning(
+            "pricing_v2_age_lookup_failed organization_id=%s",
+            organization_id,
+            exc_info=True,
+        )
+        return True
+
+
 # --- the agent evaluator ----------------------------------------------------------------
 
 

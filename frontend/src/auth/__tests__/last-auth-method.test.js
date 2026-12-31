@@ -4,6 +4,7 @@ import {
   clearPendingAuthMethod,
   confirmPendingAuthMethod,
   getLastAuthMethod,
+  hasPendingProviderSignIn,
   markAuthMethodPending,
 } from "../last-auth-method";
 
@@ -63,5 +64,33 @@ describe("last auth method", () => {
     clearPendingAuthMethod();
     confirmPendingAuthMethod();
     expect(getLastAuthMethod()).toBe("sso");
+  });
+
+  it.each([
+    ["google", true],
+    ["github", true],
+    ["microsoft", true],
+    ["sso", true],
+    ["email", false],
+    ["passkey", false],
+  ])("a started %s sign-in comes back from a provider: %s", (method, back) => {
+    markAuthMethodPending(method);
+    expect(hasPendingProviderSignIn()).toBe(back);
+  });
+
+  it("expects no provider without a recent, unfinished start", () => {
+    expect(hasPendingProviderSignIn()).toBe(false);
+
+    localStorage.setItem("fagi.pendingAuthMethod", "not json");
+    expect(hasPendingProviderSignIn()).toBe(false);
+
+    markAuthMethodPending("google");
+    confirmPendingAuthMethod();
+    expect(hasPendingProviderSignIn()).toBe(false);
+
+    vi.useFakeTimers();
+    markAuthMethodPending("google");
+    vi.advanceTimersByTime(16 * 60 * 1000);
+    expect(hasPendingProviderSignIn()).toBe(false);
   });
 });

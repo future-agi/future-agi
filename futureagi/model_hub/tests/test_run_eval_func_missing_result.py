@@ -13,8 +13,10 @@ from unittest.mock import MagicMock
 import pytest
 
 import model_hub.views.utils.evals as evals_module
+from ee.usage.services.config import BillingConfig
 from evaluations.engine.formatting import MissingEvalResult
 from model_hub.models.choices import OwnerChoices
+from model_hub.models.custom_models import CustomAIModel
 from model_hub.models.evals_metric import EvalTemplate
 from tfc.constants.api_calls import APICallStatusChoices
 
@@ -167,3 +169,105 @@ def test_a_genuine_verdict_is_formatted_and_billed_as_before(
     [row] = harness.rows
     assert row.status == APICallStatusChoices.SUCCESS.value
     assert harness.refunds == []
+
+
+@pytest.mark.parametrize(
+    ("cost", "flag"),
+    [
+        pytest.param({}, None, id="no-model-called"),
+        pytest.param(
+            {"total_cost": None, "pricing_source": "unknown"}, "unknown", id="unpriced"
+        ),
+    ],
+)
+def test_only_a_judge_whose_price_is_unknown_is_flagged(
+    cost, flag, template, organization, workspace, user, harness, monkeypatch
+):
+    """The plans from before Pricing V2 do not pay for a flagged run. An evaluator
+    that reports no cost at all paid the run fee in v1.68.0 and still does."""
+    CustomAIModel.objects.create(
+        user_model_id="my-own-model",
+        provider="openai",
+        input_token_cost=0,
+        output_token_cost=0,
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        key_config={"key": "sk-test-not-real"},
+    )
+    harness.evaluator.eval_results = [
+        {"data": {"input": "x"}, "failure": False, "reason": "ok"}
+    ]
+    harness.evaluator.cost = cost
+    events = []
+    monkeypatch.setattr(
+        evals_module, "_emit_jev_usage_billed", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr("ee.usage.services.emitter.emit", events.append)
+
+    evals_module.run_eval_func(
+        {"config": {}, "run_config": {}},
+        {"input": "x"},
+        template,
+        organization,
+        model="my-own-model",
+        workspace=workspace,
+    )
+
+    [event] = events
+    assert event.properties.get("pricing_source") == flag
+    fee = BillingConfig.get().get_eval_per_run_fee()
+    assert float(event.properties["raw_cost_usd"]) == pytest.approx(float(fee))
+
+
+@pytest.mark.parametrize("old_plan", [True, False], ids=["old-plan", "new-plan"])
+@pytest.mark.parametrize(
+    ("cost", "old_plan_credits"),
+    [
+        # $0.01 of model cost and the $0.0005 fee, and the 20% of an old plan.
+        pytest.param({"total_cost": 0.01}, 1.26, id="priced"),
+        pytest.param({"total_cost": None, "pricing_source": "unknown"}, 0, id="free"),
+    ],
+)
+def test_a_run_counts_the_credits_its_plan_is_billed(
+    cost,
+    old_plan_credits,
+    old_plan,
+    template,
+    organization,
+    workspace,
+    harness,
+    monkeypatch,
+):
+    """``on_billed`` feeds a simulation run's limit and cost page: it gets what the
+    usage consumer books for the event, which is still sent at cost."""
+    consumer = pytest.importorskip("ee.cloud.billing.consumer")
+    monkeypatch.setattr(consumer, "_org_uses_v2_first", lambda *_: not old_plan)
+    harness.evaluator.eval_results = [
+        {"data": {"input": "x"}, "failure": False, "reason": "ok"}
+    ]
+    harness.evaluator.cost = cost
+    events, counted = [], []
+    monkeypatch.setattr(
+        evals_module, "_emit_jev_usage_billed", lambda *args, **kwargs: None
+    )
+    monkeypatch.setattr("ee.usage.services.emitter.emit", events.append)
+
+    evals_module.run_eval_func(
+        {"config": {}, "run_config": {}},
+        {"input": "x"},
+        template,
+        organization,
+        workspace=workspace,
+        on_billed=counted.append,
+    )
+
+    [event] = events
+    if old_plan:
+        booked = consumer._legacy_plan_credits(
+            event.amount, event.event_type, event.properties
+        )
+        assert booked == pytest.approx(old_plan_credits)
+    else:
+        booked = event.amount
+    assert counted == [pytest.approx(booked)]

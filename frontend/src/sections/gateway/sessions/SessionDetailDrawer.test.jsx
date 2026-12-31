@@ -12,16 +12,21 @@ vi.mock("./hooks/useSessions", () => ({
 
 beforeEach(() => {
   queries.detail = {
+    // agentcc/serializers/session.py, plus views/session.py's stats.
     data: {
       id: "session-row-id",
+      organization: "org-1",
       session_id: "gateway-session-1",
       name: "Gateway Session",
       status: "active",
       metadata: { source: "test" },
       created_at: "2026-05-21T10:00:00Z",
+      updated_at: "2026-05-21T10:00:00Z",
       stats: {
         request_count: 1,
-        total_cost: "0.001",
+        priced_request_count: 1,
+        unpriced_request_count: 0,
+        total_cost: "0.001000",
         total_tokens: 42,
         avg_latency_ms: 123,
       },

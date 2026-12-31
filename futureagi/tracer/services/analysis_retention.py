@@ -584,13 +584,29 @@ def count_expired_analysis(
     return dict(zip(ANALYSIS_KINDS, counted, strict=True))
 
 
+def _plan_windows_enforced() -> bool:
+    """Whether a window that comes from the billing plan may expire data."""
+    try:
+        from ee.usage.services.retention_policy import plan_windows_enforced
+    except ImportError:
+        return False
+    return plan_windows_enforced()
+
+
 @primary_required
 def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[str, int]:
     """Use the same source cutoff as trace retention; None preserves unlimited.
 
-    A change explanation whose example pair quotes runs that arrived before
-    the cutoff, or runs of unknown arrival, is retired as on deletion: it is
-    soft-deleted and its pair's quoted turns are emptied.
+    Expiring a Topics reading or a change explanation empties its text, which
+    cannot be undone, and a cutoff does not say whether someone chose it or it
+    comes from the billing plan. Both are therefore left as they are unless
+    plan windows are enforced (``_plan_windows_enforced``). Deleting their
+    source still retires them.
+
+    While they are enforced, a change explanation whose example pair quotes
+    runs that arrived before the cutoff, or runs of unknown arrival, is
+    retired as on deletion: it is soft-deleted and its pair's quoted turns are
+    emptied.
     """
     counts = {"instant_eval_runs": 0, "insight_runs": 0, "why_explanations": 0}
     if cutoff is None:
@@ -617,6 +633,8 @@ def expire_analysis_data(*, organization_id, cutoff: datetime | None) -> dict[st
             counts["instant_eval_runs"] += 1
 
     counts["insight_runs"] = _expire_insights(organization_id, cutoff)
+    if not _plan_windows_enforced():
+        return counts
     counts["why_explanations"] = _expire_why_explanations(organization_id, cutoff)
     facts_expired = _expire_topic_facts(organization_id, cutoff)
     logger.info(
@@ -1230,6 +1248,8 @@ def _retire_copies(
     if cutoff is not None:
         copied_units = copied_units.filter(run__created_at__lte=cutoff)
     units = copied_units.filter(run__deleted=False)
+    if cutoff is not None:
+        units = units.filter(run__created_at__lte=cutoff)
     retired = 0
     while True:
         run_ids = list(
@@ -1256,10 +1276,10 @@ def _retire_copies(
 
 
 # Topics' readings of sessions and traces (facts, their topic assignments and
-# map points) follow their source like every other copy here: retention and a
-# source delete tombstone them, and the quotes and root-cause evidence that
-# cite them are dropped. The imports stay inside the functions:
-# ee/agenthub/topics/discover.py imports this module.
+# map points) follow their source like every other copy here: a source delete
+# tombstones them, as does retention while plan windows are enforced, and the
+# quotes and root-cause evidence that cite them are dropped. The imports stay
+# inside the functions: ee/agenthub/topics/discover.py imports this module.
 def _topic_store():
     """Topics' store, or None in a build without it."""
     try:

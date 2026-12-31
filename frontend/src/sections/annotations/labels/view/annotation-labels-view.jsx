@@ -231,6 +231,7 @@ export default function AnnotationLabelsView() {
         open={drawerOpen}
         onClose={handleDrawerClose}
         editLabel={editLabel}
+        canWrite={canWrite}
       />
 
       <ArchiveLabelDialog

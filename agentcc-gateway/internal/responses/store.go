@@ -17,8 +17,9 @@ import (
 const DefaultResponseTTL = 24 * time.Hour
 
 // DefaultMaxPayloadBytes is the per-object payload size limit for the shared
-// Redis response store (4 MiB, well below the 50 MB HTTP request body limit).
-const DefaultMaxPayloadBytes = 4 << 20
+// Redis response store: the 10 MiB that the gateway reads of a provider's
+// response, and room for what the gateway itself writes into it (store: true).
+const DefaultMaxPayloadBytes = 10<<20 + 64<<10
 
 // ErrPayloadTooLarge is returned when a response body exceeds the shared
 // response store's per-object size limit.

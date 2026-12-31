@@ -15,6 +15,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from agentcc.models import AgentccAPIKey, AgentccProject
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import AgentccGuardrailPolicySerializer
+from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.views.api_key import AgentccAPIKeyViewSet
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -321,6 +322,91 @@ class TestAgentccAPIKeyWorkspaceScope:
 
         assert response.status_code == status.HTTP_200_OK
         assert _gateway_ids(response) == {"gw-org", "gw-default"}
+
+    def test_active_keys_of_a_deleted_workspace_are_listed_for_who_can_revoke_them(
+        self, organization, two_workspaces, scoped_keys
+    ):
+        """An Owner or Admin finds them from every workspace, and a member the
+        keys that are their own."""
+        workspace_a, workspace_b = two_workspaces
+        AgentccAPIKey.no_workspace_objects.create(
+            gateway_key_id="gw-ws-b-revoked",
+            name="ws-b-revoked-key",
+            organization=organization,
+            workspace=workspace_b,
+            status=AgentccAPIKey.REVOKED,
+        )
+        workspace_b.is_active = False
+        workspace_b.save(update_fields=["is_active"])
+        member = _org_user(
+            organization, Level.MEMBER, OrganizationRoles.MEMBER, [workspace_a]
+        )
+        admin = _org_user(
+            organization, Level.ADMIN, OrganizationRoles.ADMIN, [workspace_a]
+        )
+        for gateway_key_id, scope_fields in (
+            ("gw-own-b", {"workspace": workspace_b}),
+            ("gw-own-proj-b", {"project": scoped_keys["project_b_key"].project}),
+        ):
+            AgentccAPIKey.no_workspace_objects.create(
+                gateway_key_id=gateway_key_id,
+                name=gateway_key_id,
+                organization=organization,
+                user=member,
+                **scope_fields,
+            )
+        scope = {"organization": organization, "workspace": workspace_a}
+        of_workspace_a = {"gw-org", "gw-ws-a", "gw-proj-a"}
+        own = {"gw-own-b", "gw-own-proj-b"}
+
+        for reader, of_workspace_b in (
+            (member, own),
+            (admin, own | {"gw-ws-b", "gw-proj-b"}),
+        ):
+            response = _call("get", "list", API_KEYS_URL, reader, **scope)
+
+            assert response.status_code == status.HTTP_200_OK
+            assert _gateway_ids(response) == of_workspace_a | of_workspace_b
+
+        key = scoped_keys["key_b"]
+        own_key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gw-own-b")
+
+        def revoke(reader, api_key):
+            path = f"{API_KEYS_URL}{api_key.id}/revoke/"
+            return _call("post", "revoke", path, reader, pk=str(api_key.id), **scope)
+
+        with patch("agentcc.services.auth_bridge.get_gateway_client") as gateway:
+            assert revoke(member, key).status_code == status.HTTP_404_NOT_FOUND
+            gateway.return_value.revoke_key.assert_not_called()
+
+            for reader, api_key in ((member, own_key), (admin, key)):
+                assert revoke(reader, api_key).status_code == status.HTTP_200_OK
+                gateway.return_value.revoke_key.assert_called_with(
+                    api_key.gateway_key_id
+                )
+                api_key.refresh_from_db()
+                assert api_key.status == AgentccAPIKey.REVOKED
+
+    def test_a_reader_without_a_user_gets_no_key_of_a_deleted_workspace(
+        self, organization, two_workspaces, scoped_keys
+    ):
+        workspace_a, workspace_b = two_workspaces
+        workspace_b.is_active = False
+        workspace_b.save(update_fields=["is_active"])
+        request = SimpleNamespace(organization=organization, workspace=workspace_a)
+
+        keys = scope_api_keys_for_request(
+            AgentccAPIKey.no_workspace_objects.filter(
+                organization=organization, deleted=False
+            ),
+            request,
+        )
+
+        assert set(keys.values_list("gateway_key_id", flat=True)) == {
+            "gw-org",
+            "gw-ws-a",
+            "gw-proj-a",
+        }
 
     @pytest.mark.parametrize(
         "hidden_key",
@@ -799,11 +885,18 @@ class TestAPIKeyNeedsAnActiveWorkspace:
             project_id=str(scoped_keys["project_b_key"].project_id),
         )
 
-        assert response.status_code == status.HTTP_403_FORBIDDEN, response.data
-        assert response.data["code"] == "personal_key_workspace_required"
-        assert key_gateway.method_calls == []
+        # In-place rotation ignores project_id overrides so an organization-wide
+        # key never gains a workspace project without an active workspace.
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        assert response.data["result"]["id"] == str(key.id)
+        key_gateway.create_key.assert_not_called()
+        key_gateway.import_keys.assert_called_once()
         stored = AgentccAPIKey._base_manager.get(pk=key.pk)
-        assert stored.status == AgentccAPIKey.ACTIVE
+        assert (stored.status, stored.workspace_id, stored.project_id) == (
+            AgentccAPIKey.ACTIVE,
+            None,
+            None,
+        )
 
 
 class TestNewAPIKeyBelongsToItsWorkspace:
@@ -897,21 +990,24 @@ class TestNewAPIKeyBelongsToItsWorkspace:
         workspace_a, workspace_b = two_workspaces
         # Only its project makes this key one of workspace B.
         key = scoped_keys["project_b_key"]
+        orig_project_id = key.project_id
         AgentccAPIKey._base_manager.filter(pk=key.pk).update(user=maker)
         in_a = {"organization": organization, "workspace": workspace_a}
         in_b = {"organization": organization, "workspace": workspace_b}
 
         response = _replace(maker, key, **in_b, project_id=None)
 
+        # In-place rotation keeps the key's project and workspace scope intact.
         assert response.status_code == status.HTTP_201_CREATED, response.data
-        new_key = AgentccAPIKey._base_manager.get(pk=response.data["result"]["id"])
-        assert (new_key.workspace_id, new_key.project_id) == (workspace_b.id, None)
-        sent = key_gateway.create_key.call_args.kwargs["metadata"]
-        assert sent["workspace_id"] == str(workspace_b.id)
+        assert response.data["result"]["id"] == str(key.id)
+        key_gateway.create_key.assert_not_called()
+        key_gateway.import_keys.assert_called_once()
+        stored = AgentccAPIKey._base_manager.get(pk=key.pk)
+        assert (stored.workspace_id, stored.project_id) == (None, orig_project_id)
         listed_in_a = _call("get", "list", API_KEYS_URL, maker, **in_a)
-        assert "gw-made" not in _gateway_ids(listed_in_a)
+        assert key.gateway_key_id not in _gateway_ids(listed_in_a)
         listed_in_b = _call("get", "list", API_KEYS_URL, maker, **in_b)
-        assert "gw-made" in _gateway_ids(listed_in_b)
+        assert key.gateway_key_id in _gateway_ids(listed_in_b)
 
     @pytest.mark.parametrize(
         "level, role",

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import importlib
 import time
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
-from django.db import OperationalError, connections, migrations, transaction
+from django.db import DataError, OperationalError, connections, migrations, transaction
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from django.db.migrations.executor import MigrationExecutor
+from django.db.migrations.operations import RunSQL
 from django.db.migrations.recorder import MigrationRecorder
 from django.db.migrations.state import ProjectState
 
@@ -74,6 +76,7 @@ def test_installed_at_startup_and_idempotent():
         MigrationExecutor.apply_migration,
         MigrationExecutor.unapply_migration,
         BaseDatabaseSchemaEditor.__enter__,
+        RunSQL._run_sql,
     )
     assert all(getattr(method, migration_timeouts._MARK, False) for method in wrapped)
     assert migration_timeouts.install_migration_timeouts() is True
@@ -81,6 +84,7 @@ def test_installed_at_startup_and_idempotent():
         MigrationExecutor.apply_migration,
         MigrationExecutor.unapply_migration,
         BaseDatabaseSchemaEditor.__enter__,
+        RunSQL._run_sql,
     ) == wrapped
 
 
@@ -154,6 +158,105 @@ def test_a_migration_blocked_on_a_lock_fails_within_the_limit(monkeypatch):
     assert (APP, migration.name) not in MigrationRecorder(
         connections["default"]
     ).applied_migrations()
+
+
+PROBE_TABLE = "tfc_migration_timeouts_probe_limits"
+CREATE_PROBE_TABLE = f'CREATE TABLE "{PROBE_TABLE}" (name text, setting text)'
+NOTE_THE_LIMITS = f'INSERT INTO "{PROBE_TABLE}" {LIMITS_SQL}'
+
+
+def _sql_steps(name: str, *steps, atomic: bool = False):
+    migration = migrations.Migration(name, APP)
+    migration.operations = [migrations.RunSQL(step) for step in steps]
+    migration.atomic = atomic
+    return migration
+
+
+@pytest.fixture
+def probe_table(transactional_db):
+    connection = connections["default"]
+    with connection.cursor() as cursor:
+        cursor.execute(CREATE_PROBE_TABLE)
+    yield connection
+    with connection.cursor() as cursor:
+        cursor.execute(f'DROP TABLE "{PROBE_TABLE}"')
+
+
+def _noted(connection) -> list[tuple[str, str]]:
+    with connection.cursor() as cursor:
+        cursor.execute(f'SELECT name, setting FROM "{PROBE_TABLE}" ORDER BY name')
+        return cursor.fetchall()
+
+
+def test_a_sql_step_of_a_non_atomic_migration_has_the_limits(probe_table, monkeypatch):
+    monkeypatch.setenv(migration_timeouts.LOCK_TIMEOUT_ENV, "1500")
+    monkeypatch.setenv(migration_timeouts.STATEMENT_TIMEOUT_ENV, "60000")
+    outside = _limits(probe_table)
+
+    _apply(_sql_steps("0006_sql_step", NOTE_THE_LIMITS))
+
+    assert _noted(probe_table) == [
+        ("lock_timeout", "1500"),
+        ("statement_timeout", "60000"),
+    ]
+    assert _limits(probe_table) == outside
+
+
+def test_a_sql_step_that_fails_leaves_nothing_of_itself(probe_table):
+    migration = _sql_steps(
+        "0007_failing_step", NOTE_THE_LIMITS, [NOTE_THE_LIMITS, ("SELECT 1/%s", [0])]
+    )
+
+    with pytest.raises(DataError):
+        _apply(migration)
+
+    # The step before it stays, as in every non-atomic migration.
+    assert len(_noted(probe_table)) == 2
+
+
+def test_a_concurrent_index_step_still_runs_outside_a_transaction(probe_table):
+    index = f"{PROBE_TABLE}_name"
+
+    _apply(
+        _sql_steps(
+            "0008_concurrent_index",
+            f'CREATE INDEX CONCURRENTLY "{index}" ON "{PROBE_TABLE}" (name)',
+            migrations.RunSQL.noop,
+        )
+    )
+
+    with probe_table.cursor() as cursor:
+        cursor.execute("SELECT to_regclass(%s) IS NOT NULL", [index])
+        assert cursor.fetchone() == (True,)
+
+
+@pytest.mark.django_db(transaction=True, databases=["default", "default_direct"])
+@pytest.mark.parametrize(
+    ("module", "table"),
+    [
+        (
+            "simulate.migrations.0188_hosted_harness_job_credential_cutoff",
+            "simulate_hosted_harness_job",
+        ),
+        ("agentcc.migrations.0057_agentccapikey_version_guard", "agentcc_api_key"),
+    ],
+)
+def test_a_non_atomic_migration_gives_up_on_a_table_in_use(monkeypatch, module, table):
+    """Another session has the table in use; the SQL steps stop at the limit."""
+    monkeypatch.setenv(migration_timeouts.LOCK_TIMEOUT_ENV, "300")
+    operations = importlib.import_module(module).Migration.operations
+    steps = [step.sql for step in operations if isinstance(step, migrations.RunSQL)]
+
+    with transaction.atomic(using="default_direct"):
+        with connections["default_direct"].cursor() as cursor:
+            # What an open transaction that wrote to the table holds.
+            cursor.execute(f"LOCK TABLE {table} IN ROW EXCLUSIVE MODE")
+            # Ends the test, not the wait, should a step have no limit.
+            cursor.execute("SET LOCAL idle_in_transaction_session_timeout = '15s'")
+        started = time.monotonic()
+        with pytest.raises(OperationalError, match="lock timeout"):
+            _apply(_sql_steps("0009_table_in_use", *steps))
+        assert time.monotonic() - started < 10
 
 
 @pytest.mark.django_db(transaction=True)

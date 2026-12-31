@@ -222,7 +222,7 @@ func TestKeyPolicy_AnAttemptDoesNotMeetTheCheckOfTheNext(t *testing.T) {
 		bothShapes(t, func(t *testing.T, stream bool) {
 			t.Run(tc.name, func(t *testing.T) {
 				g := newKeyPolicyGateway(t, func(c *tenant.OrgConfig) {
-					maximumCostPerCall(0.9)(c)
+					maximumCostPerCall(0.02)(c)
 					c.Guardrails.KeyPolicies[0].Checks = map[string]*tenant.GuardrailCheck{"rule": {Enabled: true, Action: "block", ConfidenceThreshold: 0.5, Config: map[string]interface{}{"expression": "request.max_tokens > 1000"}}}
 					c.Providers["operator"].Models = []string{"org-model", "org-model-2"}
 					c.CostTracking.CustomPricing["org-model-2"] = c.CostTracking.CustomPricing["org-model"]
@@ -251,8 +251,8 @@ func TestKeyPolicy_AnAttemptDoesNotMeetTheCheckOfTheNext(t *testing.T) {
 					t.Errorf("%d calls for 200 requests, want one or two for each", n)
 				}
 				for _, limit := range g.operator.limits() {
-					if limit != 4096 {
-						t.Fatalf("a call went out with the limit %d, want the gateway's 4096 on each", limit)
+					if limit != 1998 { // what $0.02 pays for
+						t.Fatalf("a call went out with the limit %d, want the gateway's 1998 on each", limit)
 					}
 				}
 			})

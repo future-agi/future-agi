@@ -118,7 +118,7 @@ def test_agent_loop_rechecks_usage_pause_before_second_model_call():
     tool_context = MagicMock()
     tool_context.user = SimpleNamespace(id="u-1", email="u@example.com")
     tool_context.organization = SimpleNamespace(id="org-1")
-    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS")
+    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS", display_name=None)
     tool_context.require_foreground_execution = MagicMock()
     tool_context.background_analysis = None
 
@@ -217,7 +217,7 @@ def test_agent_loop_blocks_oversized_mcp_tool_definition_against_prompt_budget()
     tool_context = MagicMock()
     tool_context.user = SimpleNamespace(id="u-1", email="u@example.com")
     tool_context.organization = SimpleNamespace(id="org-1")
-    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS")
+    tool_context.workspace = SimpleNamespace(id="ws-1", name="WS", display_name=None)
     tool_context.require_foreground_execution = MagicMock()
     tool_context.background_analysis = None
 

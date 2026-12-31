@@ -1038,8 +1038,9 @@ def run_billed_eval(
                     "log_id": str(api_call_log_row.log_id)
                     if api_call_log_row
                     else None,
-                    # Every plan counts a call as one run.
                     "unit": "check" if event_type == "code_evaluator" else "run",
+                    # One run on every plan. Plans sold before Pricing V2 pay
+                    # one credit for it, whatever the model cost.
                     "count_is_runs": True,
                     **token_usage_properties(token_usage),
                 }
@@ -1681,6 +1682,8 @@ def _run_protect(
                         "source": "standalone_v2",
                         "source_id": str(eval_template.id),
                         "unit": "check",
+                        # One check on every plan. Plans sold before Pricing V2
+                        # pay one credit for it, whatever the model cost.
                         "count_is_runs": True,
                         **token_usage_properties(token_usage),
                     }

@@ -15,6 +15,7 @@ import { PLACEHOLDER_BASE_URL, trimBaseUrl } from "../../utils/snippetBaseUrl";
 // the gateway's tool catalog API (GET /v1/tools?connector=<id>) from Python
 // or TypeScript. Copying never sends a request. The key is the gateway API
 // key the Overview quickstart uses (AGENTCC_API_KEY).
+// eslint-disable-next-line react-refresh/only-export-components
 export const API_KEY_ENV = "AGENTCC_API_KEY";
 
 const TABS = [
@@ -30,21 +31,25 @@ const FOCUS = {
 };
 
 // The gateway's per-app MCP endpoint: its origin (the base URL without /v1)
-// + /mcp/v/<slug> (or /mcp when no slug is supplied). Plain /mcp never serves
-// catalog connectors without a bound virtual server.
+// + /mcp/v/<slug> (or /mcp when no slug is supplied). An app's own virtual
+// server is served there whatever the organization lets its keys use at /mcp.
+// Plain /mcp never serves catalog connectors without a bound virtual server.
+// eslint-disable-next-line react-refresh/only-export-components
 export function gatewayMcpUrl(baseUrl, slug) {
   const base = trimBaseUrl(baseUrl) || PLACEHOLDER_BASE_URL;
-  const cleanSlug =
-    typeof slug === "string" && slug.trim() ? slug.trim() : undefined;
-  return mcpEndpoint(base, cleanSlug);
+  const cleanSlug = typeof slug === "string" ? slug.trim() : "";
+  return mcpEndpoint(base, encodeURIComponent(cleanSlug));
 }
 
+// The slug is the app's id when left out: adding an app names its virtual
+// server after it. A null slug (no virtual server of its own) gives /mcp.
+// eslint-disable-next-line react-refresh/only-export-components
 export function connectorSnippets(appId, baseUrl, slug = appId) {
   const base = trimBaseUrl(baseUrl) || PLACEHOLDER_BASE_URL;
-  const mcpUrl = gatewayMcpUrl(base, slug || appId);
+  const mcpUrl = gatewayMcpUrl(base, slug);
   const toolsUrl = `${base}/tools`;
   const id = JSON.stringify(appId);
-  const serverKey = slug || appId || "futureagi-gateway";
+  const serverKey = slug || "futureagi-gateway";
   return {
     mcp: JSON.stringify(
       {
@@ -143,10 +148,11 @@ export default function ConnectorSnippetPanel({
   appName,
   baseUrl,
   slug,
+  virtualServer = appId,
   placeholder = true,
 }) {
   const [tab, setTab] = useState("mcp");
-  const effectiveSlug = slug || appId;
+  const effectiveSlug = slug || virtualServer;
   const snippets = useMemo(
     () => connectorSnippets(appId, baseUrl, effectiveSlug),
     [appId, baseUrl, effectiveSlug],
@@ -316,7 +322,11 @@ ConnectorSnippetPanel.propTypes = {
   appId: PropTypes.string.isRequired,
   appName: PropTypes.string,
   baseUrl: PropTypes.string,
+  // The slug of the virtual server to show, before virtualServer.
   slug: PropTypes.string,
+  // The slug of the app's own virtual server, the app's id when left out;
+  // null for an app without one, which shows /mcp.
+  virtualServer: PropTypes.string,
   // The URL is the placeholder, not the gateway's confirmed address.
   placeholder: PropTypes.bool,
 };

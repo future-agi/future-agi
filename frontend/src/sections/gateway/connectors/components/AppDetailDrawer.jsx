@@ -2653,12 +2653,13 @@ export default function AppDetailDrawer({
               <ConnectorSnippetPanel
                 appId={app.id}
                 appName={app.name}
-                slug={
-                  overviewServer?.virtual_server?.slug ||
-                  overviewServer?.server_id ||
-                  app.id
-                }
                 baseUrl={snippetBase?.url}
+                // Adding an app names its virtual server after it.
+                virtualServer={
+                  overviewServer
+                    ? (overviewServer.virtual_server?.slug ?? null)
+                    : app.id
+                }
                 placeholder={snippetBase?.kind !== "configured"}
               />
             )}

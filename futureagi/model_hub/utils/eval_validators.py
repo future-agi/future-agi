@@ -129,17 +129,16 @@ def format_missing_mapping_keys_error(missing_keys: list[str]) -> str:
     return f"Mapping is missing required keys: {quoted}"
 
 
-def validate_metric_required_mapping(
+def missing_required_mapping_keys(
     eval_metric, *, effective_config: dict | None = None
-) -> None:
-    """Validate that ``eval_metric``'s mapping includes every required key.
+) -> list[str]:
+    """The non-optional required keys ``eval_metric``'s mapping leaves unmapped.
 
-    Raises ValueError naming the missing key(s) if any non-optional required key
-    is unmapped. Skips full-row data injection and custom user-built evals.
+    Empty for full-row data injection and custom user-built evals.
     """
     template = getattr(eval_metric, "template", None)
     if template is None:
-        return
+        return []
 
     template_cfg = getattr(template, "config", None) or {}
     if not isinstance(template_cfg, dict):
@@ -148,7 +147,7 @@ def validate_metric_required_mapping(
     is_composite = getattr(template, "template_type", "single") == "composite"
     is_user_custom_eval = bool(template_cfg.get("custom_eval", False))
     if not is_composite and is_user_custom_eval:
-        return
+        return []
 
     metric_cfg = (
         effective_config
@@ -166,7 +165,7 @@ def validate_metric_required_mapping(
         or {}
     )
     if isinstance(di, dict) and (di.get("full_row") or di.get("dataset_row")):
-        return
+        return []
 
     inner_cfg = metric_cfg.get("config") or {}
     if isinstance(inner_cfg, dict) and inner_cfg.get("required_keys"):
@@ -177,13 +176,23 @@ def validate_metric_required_mapping(
     else:
         required_keys = get_required_mapping_keys_for_template(template)
 
-    if not required_keys:
-        return
-
     mapping = metric_cfg.get("mapping") or {}
     if not isinstance(mapping, dict):
         mapping = {}
-    missing_keys = validate_required_key_mapping(mapping, required_keys)
+    return validate_required_key_mapping(mapping, required_keys)
+
+
+def validate_metric_required_mapping(
+    eval_metric, *, effective_config: dict | None = None
+) -> None:
+    """Validate that ``eval_metric``'s mapping includes every required key.
+
+    Raises ValueError naming the missing key(s) if any non-optional required key
+    is unmapped. Skips full-row data injection and custom user-built evals.
+    """
+    missing_keys = missing_required_mapping_keys(
+        eval_metric, effective_config=effective_config
+    )
     if missing_keys:
         raise ValueError(format_missing_mapping_keys_error(missing_keys))
 

@@ -1,14 +1,23 @@
 import React from "react";
 import PropTypes from "prop-types";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { OmegaError } from "src/sections/omega/shared/omegaStates";
 
 import DeploymentNewPage from "../DeploymentNewPage";
 import { DEFAULT_SCALING, DEFAULT_TRACING } from "../lib/scalingTracing";
 import { settingsProblems } from "../lib/settingsForm";
 import SettingsStep from "../new/SettingsStep";
-import { ID, detailView, fakeApi, renderDeployments, revisionView } from "./helpers";
+import {
+  ID,
+  detailView,
+  fakeApi,
+  renderDeployments,
+  revisionView,
+  summaryOf,
+} from "./helpers";
 import { session, workspace } from "./session-mock";
 
 const auth = vi.hoisted(() => ({ role: "Owner" }));
@@ -284,4 +293,47 @@ describe("New deployment Studio & scale-to-zero reconciliation (C1194)", () => {
     expect(payload).not.toHaveProperty("tracing");
     expect(api.updateTracing).not.toHaveBeenCalled();
   });
+});
+
+describe("New deployment whose answer was lost", () => {
+  it("repeats the same request when the name is in use since", async () => {
+    const lost = new OmegaError({ state: "unavailable", status: 503 });
+    const api = fakeApi({
+      list: vi.fn(async () => []),
+      create: vi.fn(async () => {
+        throw lost;
+      }),
+    });
+    const { queryClient } = renderDeployments(<DeploymentNewPage />, {
+      api,
+      route: "/dashboard/deployments/new",
+    });
+    await userEvent.click(await screen.findByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    const name = screen.getByTestId("deployment-name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "greeter");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+    await screen.findByTestId("deploy-error", {}, { timeout: 5000 });
+    const before = api.create.mock.calls.length;
+    expect(api.get).not.toHaveBeenCalled();
+
+    // The server had made it: the list has the name now, and the page reads it.
+    const made = detailView();
+    api.list.mockImplementation(async () => [summaryOf(made)]);
+    api.create.mockImplementation(async () => made);
+    await act(() => queryClient.invalidateQueries());
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    expect(screen.queryByTestId("review-outdated")).toBeNull();
+    await userEvent.click(screen.getByTestId("deploy-submit"));
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(before + 1));
+
+    const [input, { idempotencyKey }] = api.create.mock.calls[0];
+    expect(input.name).toBe("greeter");
+    expect(input.observe).toEqual({ enabled: false, captureContent: false });
+    expect(idempotencyKey).toBeTruthy();
+    expect(api.create.mock.calls.at(-1)).toEqual(api.create.mock.calls[0]);
+  }, 15000);
 });

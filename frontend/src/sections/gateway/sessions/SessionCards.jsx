@@ -6,7 +6,13 @@ import StackedRowCards from "../components/StackedRowCards";
 import { GatewayStatusChip } from "../components/frame";
 import EventTime from "../components/EventTime";
 import { EMPTY } from "../utils/formatters";
-import { sessionStartedAt, sessionStatus, sessionTitle } from "./sessionStatus";
+import CopyReference from "../logs/CopyReference";
+import {
+  sessionStartedAt,
+  sessionStatus,
+  sessionTitle,
+  shortReference,
+} from "./sessionStatus";
 
 // A moment as a <time> with the full timestamp as its title.
 function When({ label, value }) {
@@ -29,8 +35,8 @@ const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
  * when it is only its id), its status pill sits top right with Copy session
  * reference and the row's close menu next to it (outside the card's button,
  * so copying does not open the session; the id is not content, 1122 ruling
- * A6), and meta lines read started, last request, then requests and cost. A
- * tap or Enter opens the session.
+ * A6), and meta lines read an unnamed session's short reference, started, last
+ * request, then requests and cost. A tap or Enter opens the session.
  */
 export default function SessionCards({ rows, onOpen, renderAction, costOf }) {
   return (
@@ -41,6 +47,11 @@ export default function SessionCards({ rows, onOpen, renderAction, costOf }) {
       onOpen={onOpen}
       renderTitle={(s) => sessionTitle(s)}
       renderMeta={(s) => [
+        shortReference(s) && (
+          <span key="reference" title={s.session_id}>
+            {shortReference(s)}
+          </span>
+        ),
         <When key="started" label="Started" value={sessionStartedAt(s)} />,
         s.last_request_at ? (
           <When key="last" label="Last request" value={s.last_request_at} />
@@ -59,13 +70,23 @@ export default function SessionCards({ rows, onOpen, renderAction, costOf }) {
           s.idle_timeout_seconds,
         );
         return (
-          <Box component="span" title={st.detail || undefined}>
-            <GatewayStatusChip
-              tone={st.tone}
-              label={st.label}
-              showIcon={false}
-            />
-          </Box>
+          <>
+            <Box component="span" title={st.detail || undefined}>
+              <GatewayStatusChip
+                tone={st.tone}
+                label={st.label}
+                showIcon={false}
+              />
+            </Box>
+            {s.session_id ? (
+              <CopyReference
+                value={s.session_id}
+                noun="session"
+                compact
+                sayValue={Boolean(shortReference(s))}
+              />
+            ) : null}
+          </>
         );
       }}
       renderAction={renderAction}

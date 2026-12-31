@@ -65,6 +65,8 @@ func TestCacheKeyDecidesEveryRequestField(t *testing.T) {
 		"SettingsAsBefore": leftOut(models.AddsSettings),
 		// Made from the functions, which count.
 		"ToolWords": leftOut(&models.ToolWords{}),
+		// Set on the copy that a budget sizes.
+		"CountDense": leftOut(true),
 	}
 
 	base := BuildCacheKey(cache.NoOrgScope, "default", makeReq("gpt-4o", "hello"))
@@ -125,7 +127,11 @@ func TestCacheKeyOfExtraFields(t *testing.T) {
 		return BuildCacheKey(cache.NoOrgScope, "default", req)
 	}
 	base := key(nil)
-	for _, name := range []string{"metadata", "safety_identifier", "prompt_cache_key", "user", "stream", "stream_options"} {
+	for _, name := range []string{
+		"metadata", "safety_identifier", "prompt_cache_key", "user", "stream", "stream_options",
+		"trace_id", "request_id", "x_request_id", "conversation_id", "trace", "tags", "caller_ref", "litellm_metadata",
+		"store", "prompt_cache_retention",
+	} {
 		extra := map[string]json.RawMessage{name: json.RawMessage(`"x"`)}
 		if key(extra) != base {
 			t.Errorf("%s changes the key", name)

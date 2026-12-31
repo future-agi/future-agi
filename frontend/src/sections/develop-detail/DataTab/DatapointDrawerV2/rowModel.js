@@ -6,6 +6,7 @@ import { parseJsonString } from "src/sections/common/ValueViewer/valueKind";
 import { fmtTimeAbsolute } from "src/sections/common/format/fmt";
 import { prettyJson } from "src/sections/common/Values/jsonLines";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { normalizeEvalResult } from "../common";
 
 const USER = "OTHERS";
 const RUN_PROMPT = "run_prompt";
@@ -19,8 +20,13 @@ const GENERATED_ORIGINS = new Set([
   "api_call",
   "conditional",
   "python_code",
+  // The old-prompt and new-prompt answers an optimization wrote, and an
+  // experiment's (the server sends those for an experiment's snapshot only).
+  "optimisation",
+  "experiment",
 ]);
 const EVAL = "evaluation";
+const OPTIMISATION_EVAL = "optimisation_evaluation";
 const EVAL_REASON = "evaluation_reason";
 const HUMAN = "annotation_label";
 const PASS = 0.5;
@@ -70,8 +76,15 @@ export function evalVerdict(cell, { kind, higherIsBetter = true, threshold }) {
     return { status: "running", value: null, display: "Running…" };
   if (cell.status === "error")
     return { status: "error", value: null, display: "Error" };
-  const value = evalNumber(cell.cell_value);
-  if (value == null) return { status: "empty", value, display: "Not scored" };
+  const value = kind === "choices" ? null : evalNumber(cell.cell_value);
+  if (value == null) {
+    // The picked choices, `{score, choice}` of a scored choice, or a text
+    // such as "N/A": the result is shown as it is, without good or bad.
+    const label = normalizeEvalResult(cell.cell_value, "choices");
+    return label.kind === "choices"
+      ? { status: "neutral", value, display: label.items.join(", ") }
+      : { status: "empty", value, display: "Not scored" };
+  }
   if (kind === "pass_fail") {
     const good = higherIsBetter ? value >= PASS : value < PASS;
     return {
@@ -80,7 +93,11 @@ export function evalVerdict(cell, { kind, higherIsBetter = true, threshold }) {
       display: value >= PASS ? "Pass" : "Fail",
     };
   }
-  const display = Math.abs(value) <= 1 ? value.toFixed(2) : String(value);
+  // Up to four decimals where two would read "0.00" or cut the number.
+  const display =
+    Math.abs(value) <= 1 && (value === 0 || Math.abs(value) >= 0.01)
+      ? value.toFixed(2)
+      : String(Number(value.toFixed(4)));
   if (!Number.isFinite(threshold)) return { status: "neutral", value, display };
   const good = higherIsBetter ? value >= threshold : value <= threshold;
   return { status: good ? "pass" : "fail", value, display };
@@ -93,11 +110,14 @@ export const OPS_DEFS = {
 };
 
 /** `793 ms · 341 tok · $0.000075` parts from a generated cell. */
-export function outputFooter(cell) {
+export function outputFooter(cell, { isPrompt = false } = {}) {
   const vi = cell?.value_infos ?? {};
   const meta = vi.metadata ?? {};
-  const ms =
+  const stored =
     meta.response_time ?? vi.runtime ?? cell?.metadata?.response_time_ms;
+  // Old prompt cells hold seconds, all below 10, as the server's averages
+  // read them (response_time_aggregates).
+  const ms = isPrompt && stored > 0 && stored < 10 ? stored * 1000 : stored;
   const tokens = meta.usage?.total_tokens ?? cell?.metadata?.token_count;
   const cost = meta.cost?.total_cost;
   const parts = [];
@@ -108,11 +128,25 @@ export function outputFooter(cell) {
   return parts;
 }
 
-const evalKind = (column, meta) => {
-  const t = meta?.output_type;
-  if (t === "pass_fail" || column.data_type === "boolean") return "pass_fail";
-  if (t === "choices") return "choices";
-  return "score";
+// The output type the evaluator wrote into the cell (EvalOutputType).
+const KIND_OF_OUTPUT = {
+  "Pass/Fail": "pass_fail",
+  score: "score",
+  numeric: "score",
+  choices: "choices",
+  reason: "choices",
+};
+
+/**
+ * What an eval cell holds: what its run says, else (composites, older cells)
+ * the column's data type. Never the eval list's `output_type`: the server
+ * sends "pass_fail" there for every template that has none stored.
+ */
+const evalKind = (column, cell) => {
+  const ran = KIND_OF_OUTPUT[cell?.value_infos?.output];
+  if (ran) return ran;
+  if (column.data_type === "boolean") return "pass_fail";
+  return ["float", "integer"].includes(column.data_type) ? "score" : "choices";
 };
 
 /**
@@ -144,15 +178,19 @@ export function buildRowModel(columns = [], row = null, evals = []) {
       outputs.push({ column: c, cell: cellOf(row, c.id), evals: [] });
     } else if (c.origin_type === HUMAN) {
       sections.human.push({ column: c, cell: cellOf(row, c.id) });
-    } else if (c.origin_type === EVAL) {
+    } else if (c.origin_type === EVAL || c.origin_type === OPTIMISATION_EVAL) {
+      // An optimization's eval columns carry the id of the dataset's own eval,
+      // but they judged the optimization's answers: that eval's reason column
+      // and the output it reads are not theirs.
+      const own = c.origin_type === EVAL;
       const meta = evalById.get(c.source_id) ?? null;
       const cell = cellOf(row, c.id);
-      const reasonCol = reasonByEval.get(c.source_id);
+      const reasonCol = own ? reasonByEval.get(c.source_id) : null;
       const reason =
         cell?.value_infos?.reason ??
         (reasonCol ? cellOf(row, reasonCol)?.cell_value : null) ??
         null;
-      const kind = evalKind(c, meta);
+      const kind = evalKind(c, cell);
       sections.evals.push({
         column: c,
         cell,
@@ -164,10 +202,12 @@ export function buildRowModel(columns = [], row = null, evals = []) {
           higherIsBetter: meta?.higher_is_better ?? true,
           threshold: meta?.pass_threshold,
         }),
-        tiedTo: [
-          ...Object.values(meta?.mapping ?? meta?.config?.mapping ?? {}),
-          ...(c.metadata?.run_prompt_id ?? []),
-        ],
+        tiedTo: own
+          ? [
+              ...Object.values(meta?.mapping ?? meta?.config?.mapping ?? {}),
+              ...(c.metadata?.run_prompt_id ?? []),
+            ]
+          : [],
       });
     } else if (isUserColumn(c)) {
       const key = ["input", "expected", "metadata"].includes(c.role)

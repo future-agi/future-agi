@@ -177,6 +177,30 @@ const PRICING_V2 = {
   ],
 };
 
+// billing.yaml entitlements of the stored plan (free, payg, payg, enterprise).
+const SAME_ON_SELF_SERVE = {
+  monitors: 3,
+  queues: 3,
+  automation_rules: 1,
+  shadow_experiments: 1,
+  gateway_webhooks: 3,
+  gateway_email_alerts: 3,
+};
+const COUNTED_LIMITS = {
+  developer: SAME_ON_SELF_SERVE,
+  team: SAME_ON_SELF_SERVE,
+  business: SAME_ON_SELF_SERVE,
+  enterprise: Object.fromEntries(
+    Object.keys(SAME_ON_SELF_SERVE).map((key) => [key, -1]),
+  ),
+};
+
+// The catalog as the plans reply sends it (plans_and_addons_fields).
+const CATALOG_WITH_LIMITS = {
+  ...PRICING_V2,
+  plans: CATALOG_PLANS.map((p) => ({ ...p, ...COUNTED_LIMITS[p.key] })),
+};
+
 function v2Tier(plan, currentPlan, securityPackOn) {
   const sec =
     plan.key === "enterprise" || (plan.key === "business" && securityPackOn);
@@ -195,6 +219,7 @@ function v2Tier(plan, currentPlan, securityPackOn) {
       gateway_rpm: plan.gateway_rpm,
       mcp_servers_limit: plan.mcp_servers_limit,
       retention_included_days: plan.retention.included_days,
+      ...COUNTED_LIMITS[plan.key],
       has_saml_sso: sec,
       has_scim: plan.key === "enterprise",
       has_audit_logs: sec,
@@ -226,7 +251,7 @@ function v2Reply({
         hard_cap_usd: 450,
         plan_minimum_usd: 150,
         addon_fees_usd: securityPack ? 250 : 0,
-        pricing_v2: PRICING_V2,
+        pricing_v2: CATALOG_WITH_LIMITS,
         tiers: CATALOG_PLANS.map((p) => v2Tier(p, plan, securityPack)),
         addons: [
           {
@@ -322,7 +347,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
   });
 
   it("states the catalog's ~10% annual saving on the plans and never discounts add-ons", async () => {
-    await renderPage(v2Reply({ plan: "team" }));
+    await renderPage(v2Reply({ plan: "developer" }));
 
     const toggleBox = screen.getByTestId("annual-billing-toggle");
     expect(within(screen.getByTestId("pricing-tiers")).getByTestId(
@@ -584,10 +609,24 @@ describe("PricingPage with the Pricing V2 reply", () => {
       },
     });
 
-    // The older tier's button names the plan that it buys.
-    expect(screen.getByRole("button", { name: "Upgrade to Team" })).toBeEnabled();
-    expect(screen.queryByText("Upgrade to PAYG")).toBeNull();
-    expect(screen.queryByTestId("v2-plan-card-team")).not.toBeInTheDocument();
+    // A purchase buys Team or Business, so the buttons name those plans; no
+    // button says Pay-as-you-go while buying Team.
+    expect(
+      screen.queryByRole("button", { name: "Upgrade to PAYG" }),
+    ).not.toBeInTheDocument();
+    const newPlans = screen.getByTestId("new-plans");
+    expect(within(newPlans).getByTestId("v2-plan-card-team")).toHaveTextContent(
+      "$29.00/mo minimum",
+    );
+    expect(
+      within(newPlans).getByTestId("v2-plan-card-business"),
+    ).toHaveTextContent("$150.00/mo minimum");
+    expect(
+      within(newPlans).queryByTestId("v2-plan-card-enterprise"),
+    ).not.toBeInTheDocument();
+    expect(
+      within(newPlans).getByRole("button", { name: "Upgrade to Team" }),
+    ).toBeEnabled();
     // The switch states the catalog's saving for the plan an upgrade lands on.
     expect(
       within(screen.getByTestId("annual-billing-toggle")).getByText("Save ~10%"),
@@ -612,10 +651,53 @@ describe("PricingPage with the Pricing V2 reply", () => {
     fireEvent.click(screen.getByRole("button", { name: "Upgrade to Team" }));
     await waitFor(() => {
       expect(mockPost).toHaveBeenCalledWith("/usage/v2/plan/preview/", {
-        plan: "payg",
+        plan: "team",
         billing_interval: "annual",
       });
     });
+  });
+
+  it("offers each add-on only on the plans it is sold on, whatever add-on is active", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const securityCard = screen.getByTestId("addon-card-security_pack");
+    expect(
+      within(securityCard).getByRole("button", { name: "Add Security Pack" }),
+    ).toBeDisabled();
+    expect(
+      within(securityCard).getByTestId("addon-unavailable-security_pack"),
+    ).toHaveTextContent("Available on Business.");
+    expect(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).toBeEnabled();
+  });
+
+  it("keeps the Warm Pool on sale to a Business org that holds the Security Pack", async () => {
+    await renderPage(v2Reply({ plan: "business", securityPack: true }));
+
+    expect(
+      screen.getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).toBeEnabled();
+  });
+
+  it("tells a Developer org which plans an add-on needs, by their own names", async () => {
+    await renderPage(v2Reply({ plan: "developer" }));
+
+    const warmPool = screen.getByTestId("addon-card-sandbox_burst");
+    expect(
+      within(warmPool).getByTestId("addon-unavailable-sandbox_burst"),
+    ).toHaveTextContent("Available on Team and Business.");
+    expect(screen.queryByText(/Pay-as-you-go/)).not.toBeInTheDocument();
+  });
+
+  it("titles a move from Business to Team as a switch, not an upgrade", async () => {
+    await renderPage(v2Reply({ plan: "business" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch to Team" }));
+    expect(
+      await screen.findByRole("button", { name: "Confirm switch" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Upgrade to Team")).not.toBeInTheDocument();
   });
 
   it("offers Team as a switch, not an upgrade, to a Business org and names Business in the banner with the pack on", async () => {
@@ -878,7 +960,119 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(screen.queryByText("Team ($29.00/mo)")).not.toBeInTheDocument();
   });
 
-  it("shows which V2 plans get monitors and alerts, RBAC, SSO and audit logs", async () => {
+  // The reply for an org on Pay-as-you-go from before Pricing V2: its own tiers
+  // and add-ons with the billing.yaml entitlements, and the V2 catalog.
+  const oldPlanReply = () => ({
+    data: {
+      result: {
+        current_plan: "payg",
+        plan_v2: "team",
+        billing_interval: "monthly",
+        pricing_v2: CATALOG_WITH_LIMITS,
+        tiers: [
+          { key: "free", display_name: "Free" },
+          { key: "payg", display_name: "Pay-as-you-go" },
+        ].map((tier) => ({
+          ...tier,
+          platform_fee_monthly: 0,
+          features: { ...SAME_ON_SELF_SERVE },
+        })),
+        addons: [
+          {
+            key: "enterprise",
+            display_name: "Enterprise",
+            platform_fee_monthly: 2000,
+            features: { ...COUNTED_LIMITS.enterprise },
+          },
+        ],
+      },
+    },
+  });
+
+  // The plan cells of one row of the comparison.
+  const limitCells = (label) => {
+    const row = screen
+      .getAllByRole("row")
+      .find((r) => r.firstChild?.textContent === label);
+    return within(row)
+      .getAllByRole("cell")
+      .slice(1)
+      .map((c) => c.textContent);
+  };
+
+  it("shows an org on a new plan how many monitors, queues and rules each plan allows", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+
+    const three = ["3", "3", "3", "Unlimited"];
+    const one = ["1", "1", "1", "Unlimited"];
+    expect(limitCells("Monitors & alerts")).toEqual(three);
+    expect(limitCells("Annotation queues")).toEqual(three);
+    expect(limitCells("Automation rules")).toEqual(one);
+    expect(limitCells("Shadow experiments")).toEqual(one);
+    expect(limitCells("Gateway webhooks")).toEqual(three);
+    expect(limitCells("Gateway email alerts")).toEqual(three);
+    // The limit has one row, not one for each of its names.
+    expect(screen.queryByText("Monitors")).not.toBeInTheDocument();
+  });
+
+  it("shows an org on an old plan the same limits of its own plans", async () => {
+    await renderPage(oldPlanReply());
+
+    // Free, PAYG, Boost, Scale and Enterprise. The reply has no Boost or Scale.
+    const three = ["3", "3", "—", "—", "Unlimited"];
+    const one = ["1", "1", "—", "—", "Unlimited"];
+    expect(limitCells("Monitors & Alerts")).toEqual(three);
+    expect(limitCells("Annotation Queues")).toEqual(three);
+    expect(limitCells("Automation Rules")).toEqual(one);
+    expect(limitCells("Shadow Experiments")).toEqual(one);
+    expect(limitCells("Gateway Webhooks")).toEqual(three);
+    expect(limitCells("Gateway Email Alerts")).toEqual(three);
+  });
+
+  it.each([
+    [
+      "payg",
+      "Your monthly spend limit on the Billing page stays as it is",
+      "Default spend cap",
+    ],
+    ["free", "Default spend cap $87.00/mo, editable.", "stays as it is"],
+  ])(
+    "says what a move from %s does to the spend limit",
+    async (plan, told, notTold) => {
+      const reply = oldPlanReply();
+      reply.data.result.current_plan = plan;
+      await renderPage(reply);
+
+      const team = screen.getByTestId("v2-plan-card-team");
+      expect(team).toHaveTextContent(told);
+      expect(team).not.toHaveTextContent(notTold);
+    },
+  );
+
+  it("shows no number for a limit that the server could not read", async () => {
+    const reply = v2Reply({ plan: "team" });
+    const { result } = reply.data;
+    result.pricing_v2 = PRICING_V2;
+    result.tiers.forEach((tier) => {
+      delete tier.features.monitors;
+    });
+    await renderPage(reply);
+
+    const row = screen
+      .getAllByRole("row")
+      .find((r) => r.firstChild?.textContent === "Monitors & alerts");
+    const shown = within(row).getAllByRole("cell").slice(1);
+    expect(shown.map((c) => c.textContent)).toEqual(["—", "—", "—", "—"]);
+  });
+
+  it("promises custom roles on no old add-on, as the server grants none", async () => {
+    const { ADDON_DESCRIPTIONS } = await import("../constants");
+    expect(Object.values(ADDON_DESCRIPTIONS).flat()).not.toContain(
+      "Custom roles",
+    );
+  });
+
+  it("shows which V2 plans get RBAC, SSO and audit logs", async () => {
     await renderPage(v2Reply({ plan: "team" }));
 
     const matrixRow = (label) =>
@@ -890,7 +1084,7 @@ describe("PricingPage with the Pricing V2 reply", () => {
 
     // On every plan (billing.yaml turns them on for all plans): a check in
     // each of the four plan columns.
-    ["Monitors & alerts", "Project RBAC", "OAuth SSO"].forEach((label) => {
+    ["Project RBAC", "OAuth SSO"].forEach((label) => {
       const cells = planCells(label);
       expect(cells).toHaveLength(4);
       cells.forEach((cell) => {
@@ -922,5 +1116,287 @@ describe("PricingPage with the Pricing V2 reply", () => {
     expect(drawer).toHaveTextContent("$0.0000008 / command ($0.80 per 1M)");
     expect(drawer).not.toHaveTextContent("$0.00 / request");
     expect(drawer).not.toHaveTextContent("$0.000002 /");
+  });
+
+  // Entries of the reply's `pricing` for a Team organization, with the names of
+  // _V2_DIMENSION_DISPLAY_NAMES and the units, prices and free parts of
+  // billing.yaml.
+  const dimension = (display_name, display_unit, price, free, extra = {}) => ({
+    display_name,
+    display_unit,
+    free_allowance: free,
+    free_by_plan: {},
+    free_pool: null,
+    plan_usd: {},
+    tiers: [{ up_to: null, price_per_unit: price }],
+    ...extra,
+  });
+  const TEAM_PRICING = {
+    sandbox_vcpu_hours: dimension("Sandbox Compute", "vcpu_hour", 0.048, 10, {
+      free_pool: "sandbox_and_deployment_vcpu_hours",
+    }),
+    sandbox_volume_gb_month: dimension(
+      "Sandbox Persistent Volumes",
+      "gb_month",
+      0.13,
+      5,
+    ),
+    sandbox_gpu_t4_hours: dimension("Sandbox GPU (T4)", "gpu_hour", 0.5, 0),
+    observe_ingest_gb: dimension("Observe Ingest", "gb", 0, 1, {
+      free_pool: "observe_and_gateway_logs_gb",
+      tiers: [
+        { up_to: 1024, price_per_unit: 1 },
+        { up_to: 10240, price_per_unit: 0.75 },
+        { up_to: null, price_per_unit: 0.5 },
+      ],
+    }),
+    setup_helper_runs: dimension("Setup Helper Runs", "run", 0, 50),
+    ai_feature_usd: dimension("AI Features", "usd", 1, 0),
+  };
+  const withPricing = (reply, pricing) => {
+    reply.data.result.pricing = pricing;
+    return reply;
+  };
+  // The rows of one dimension: [tier range, price] of each. Its name spans them.
+  const priceRows = (name) => {
+    const cell = within(screen.getByTestId("usage-rate-table")).getByRole(
+      "cell",
+      { name },
+    );
+    const first = cell.closest("tr");
+    const rows = [...first.parentElement.children];
+    const start = rows.indexOf(first);
+    return rows
+      .slice(start, start + cell.rowSpan)
+      .map((row) => [...row.children].slice(-2).map((c) => c.textContent));
+  };
+
+  it("names units in words and states the free part of every price", async () => {
+    await renderPage(withPricing(v2Reply({ plan: "team" }), TEAM_PRICING));
+
+    expect(priceRows("Sandbox Compute")).toEqual([
+      [
+        "First 10 vCPU-hours, shared by sandbox and deployment compute",
+        "Free",
+      ],
+      ["Above the free allowance", "$0.048 per vCPU-hour"],
+    ]);
+    expect(priceRows("Sandbox Persistent Volumes")).toEqual([
+      ["First 5 GB-months", "Free"],
+      ["Above the free allowance", "$0.13 per GB-month"],
+    ]);
+    expect(priceRows("Sandbox GPU (T4)")).toEqual([
+      ["All usage", "$0.50 per GPU-hour"],
+    ]);
+    // The invoice takes the free gigabyte off, then prices the rest by tier.
+    expect(priceRows("Observe Ingest")).toEqual([
+      ["First 1 GB, shared by trace ingest and gateway logs", "Free"],
+      ["0 – 1,024 GB", "$1.00 per GB"],
+      ["1,024 – 10,240 GB", "$0.75 per GB"],
+      ["Above 10,240 GB", "$0.50 per GB"],
+    ]);
+    // Nothing is ever charged for these runs, so they have no price.
+    expect(screen.queryByText("Setup Helper Runs")).not.toBeInTheDocument();
+    expect(priceRows("AI Features")).toEqual([
+      ["All usage", "Billed in dollars, as used"],
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawer = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawer).toHaveTextContent("$0.048 / vCPU-hour");
+    expect(drawer).toHaveTextContent("First 10 vCPU-hours free (shared pool)");
+    expect(drawer).toHaveTextContent("$1.00 / $1 of usage");
+    expect(document.body.textContent).not.toMatch(
+      /vcpu_hour|gpu_hour|gb_month|\d gb\b|per usd/,
+    );
+  });
+
+  // The list carries the raw mode's price; the catalog has every mode.
+  const gatewayLogsReply = (plan) => {
+    const reply = withPricing(v2Reply({ plan }), {
+      ...TEAM_PRICING,
+      gateway_logs_gb: dimension("Gateway Log Storage", "gb", 0.5, 1, {
+        free_pool: "observe_and_gateway_logs_gb",
+      }),
+    });
+    reply.data.result.pricing_v2 = {
+      ...CATALOG_WITH_LIMITS,
+      gateway_log_storage_modes: [
+        {
+          key: "off",
+          display_name: "Off (zero data retention)",
+          usd_per_gb: 0,
+        },
+        { key: "raw_050", display_name: "Raw gateway logs", usd_per_gb: 0.5 },
+        {
+          key: "observe_100",
+          display_name: "Full trace and eval index",
+          usd_per_gb: 1,
+        },
+      ],
+    };
+    return reply;
+  };
+
+  it("prices no gateway log storage on Developer, which cannot turn it on", async () => {
+    await renderPage(gatewayLogsReply("developer"));
+    expect(priceRows("Sandbox GPU (T4)")).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent("Gateway Log Storage");
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawer = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawer).toHaveTextContent("Sandbox GPU (T4)");
+    expect(drawer).not.toHaveTextContent("Gateway Log Storage");
+  });
+
+  it("prices stored gateway logs per storage mode, as the invoice does", async () => {
+    await renderPage(gatewayLogsReply("team"));
+
+    expect(priceRows("Gateway Log Storage")).toEqual([
+      ["First 1 GB, shared by trace ingest and gateway logs", "Free"],
+      ["Logs off (default)", "$0.00 per GB"],
+      ["Raw logs", "$0.50 per GB"],
+      ["Full traces, where already on", "$1.00 per GB"],
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: /All usage rates/i }));
+    const drawer = await screen.findByTestId("usage-rates-drawer-body");
+    expect(drawer).toHaveTextContent(
+      "Raw logs: $0.50 per GB · Full traces, where already on: $1.00 per GB",
+    );
+  });
+
+  it("takes the price of each storage mode from the catalog", async () => {
+    // Invented prices.
+    const reply = gatewayLogsReply("team");
+    reply.data.result.pricing_v2.gateway_log_storage_modes = [
+      { key: "raw_050", display_name: "Raw gateway logs", usd_per_gb: 0.7 },
+      { key: "observe_100", display_name: "Full trace", usd_per_gb: 1.3 },
+    ];
+    await renderPage(reply);
+
+    expect(priceRows("Gateway Log Storage").slice(1)).toEqual([
+      ["Raw logs", "$0.70 per GB"],
+      ["Full traces, where already on", "$1.30 per GB"],
+    ]);
+  });
+
+  it("does not call extended retention free on Developer, which cannot buy it", async () => {
+    await renderPage(
+      withPricing(v2Reply({ plan: "developer" }), {
+        ...TEAM_PRICING,
+        // retention.extension_usd_per_gb_month of Developer is 0.
+        retention_extended_gb_month: dimension(
+          "Extended Retention",
+          "gb_month",
+          0,
+          0,
+        ),
+      }),
+    );
+    expect(priceRows("Extended Retention")).toEqual([
+      ["Not included on Developer", "Upgrade to Team or Business"],
+    ]);
+  });
+
+  it("gives no row to a meter at $0 without an allowance, which is not on sale", async () => {
+    await renderPage(
+      withPricing(v2Reply({ plan: "team" }), {
+        ...TEAM_PRICING,
+        unsold_meter: dimension("Unsold Meter", "run", 0, 0),
+      }),
+    );
+    expect(priceRows("Sandbox GPU (T4)")).toHaveLength(1);
+    expect(screen.queryByText("Unsold Meter")).not.toBeInTheDocument();
+  });
+
+  const turnAnnualOn = () =>
+    fireEvent.click(
+      within(screen.getByTestId("annual-billing-toggle")).getByRole("checkbox"),
+    );
+
+  it("offers a monthly customer a self-serve change to yearly billing", async () => {
+    await renderPage(v2Reply({ plan: "team" }));
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+
+    turnAnnualOn();
+    expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+    expect(team).toHaveTextContent("You pay for this plan by the month now.");
+    expect(team).toHaveTextContent("Billed yearly: $312.00/yr");
+    expect(within(team).getAllByRole("button")).toHaveLength(1);
+    expect(
+      within(team).getByRole("button", { name: "Change to yearly payment" }),
+    ).toBeEnabled();
+  });
+
+  it("offers no yearly billing to an organization that pays for no plan", async () => {
+    // A Startup organization whose contract has ended: Team is current, $0 paid.
+    const reply = v2Reply({ plan: "team" });
+    Object.assign(reply.data.result, {
+      plan_minimum_usd: 0,
+      custom_contract: {
+        active: false,
+        expired: true,
+        plan_key: "startup",
+        plan_display_name: "Startup Plan",
+        status: "expired",
+        custom_limits: {},
+      },
+    });
+    await renderPage(reply);
+    turnAnnualOn();
+    expect(
+      within(screen.getByTestId("v2-plan-card-team")).getByRole("button", {
+        name: "Current plan",
+      }),
+    ).toBeDisabled();
+    expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+  });
+
+  it("shows a yearly customer's own price beside Current plan, wherever the switch is", async () => {
+    await renderPage(v2Reply({ plan: "team", interval: "annual" }));
+    const team = screen.getByTestId("v2-plan-card-team");
+    for (const step of [() => {}, turnAnnualOn]) {
+      step();
+      expect(team).toHaveTextContent("Billed yearly: $312.00/yr");
+      expect(
+        within(team).getByRole("button", { name: "Current plan" }),
+      ).toBeDisabled();
+      expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+    }
+  });
+
+  it("offers no yearly switch that would take back a cancellation", async () => {
+    const reply = v2Reply({ plan: "team" });
+    Object.assign(reply.data.result, {
+      pending_cancel: true,
+      cancel_at: "2027-01-01T00:00:00+00:00",
+    });
+    await renderPage(reply);
+    turnAnnualOn();
+    const team = screen.getByTestId("v2-plan-card-team");
+    expect(team).toHaveTextContent("$29.00/mo minimum");
+    expect(
+      within(team).getByRole("button", { name: "Current plan" }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Keep my plan" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("yearly-contact")).not.toBeInTheDocument();
+  });
+
+  it("does not warn of a pause when the Security Pack costs more than the spend limit", async () => {
+    // The limit counts usage only (budget_enforcement); fees never use it up.
+    const reply = v2Reply({ plan: "business" });
+    reply.data.result.hard_cap_usd = 300;
+    await renderPage(reply);
+    fireEvent.click(screen.getByRole("button", { name: "Add Security Pack" }));
+
+    expect(
+      await screen.findByTestId("exact-charge-problem"),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(
+      /automatic pause|exceed your spend limit|Raise limit/i,
+    );
   });
 });

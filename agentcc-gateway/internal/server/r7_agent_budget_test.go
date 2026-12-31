@@ -22,8 +22,7 @@ import (
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
-	"github.com/futureagi/agentcc-gateway/internal/billing/admission"
-	"github.com/futureagi/agentcc-gateway/internal/billing/mediabound"
+	"github.com/futureagi/agentcc-gateway/internal/billing"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
@@ -95,7 +94,6 @@ func r7BudgetGateway(t *testing.T, upstreamURL string, store *redisstate.AgentBu
 	if err != nil {
 		t.Fatal(err)
 	}
-	registerOfficialOpenAI(t, registry, cfg.Providers["openai"])
 	tenants := tenant.NewStore()
 	tenants.Set(r7BudgetOpenOrg, &tenant.OrgConfig{Budgets: &tenant.BudgetsConfig{FailMode: "open"}})
 	keyStore := auth.NewKeyStore(cfg.Auth)
@@ -133,7 +131,7 @@ func r7BudgetChat(t *testing.T, ht *hookOrderTest, key, body string, headers ...
 
 const r7BudgetBody = `{"model":"gpt-4o","max_tokens":2000,"messages":[{"role":"user","content":"hi"}]}`
 
-// r7Worst is the most that r7BudgetBody can cost with an answer of maxTokens, and usd
+// r7Worst is the BYOK worst case of r7BudgetBody at maxTokens, and usd
 // writes micros as a header value.
 func r7Worst(t *testing.T, ht *hookOrderTest, maxTokens int) int64 {
 	t.Helper()
@@ -145,11 +143,8 @@ func r7Worst(t *testing.T, ht *hookOrderTest, maxTokens int) int64 {
 	if err := json.Unmarshal([]byte(r7BudgetBody), &req); err != nil {
 		t.Fatal(err)
 	}
-	cost, _, ok := admission.SureBound(&req, admission.Hop{Cards: []models.PriceCard{card}, Row: mediabound.ModelRow{ID: "openai/gpt-4o", ContextLength: 128_000}})
-	if !ok {
-		t.Fatal("no bound for a call with text")
-	}
-	return cost(maxTokens)
+	req.MaxTokens = &maxTokens
+	return billing.EstimateWorstCaseMicros(&req, card, 0, 4096)
 }
 
 func r7USD(micros int64) string { return fmt.Sprintf("%.6f", float64(micros)/1e6) }

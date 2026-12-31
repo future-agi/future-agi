@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sort"
 	"testing"
 	"time"
 
@@ -52,13 +51,7 @@ func TestAskingForTheNextCallChangesNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// What is held on the account: a cap refuses until it is above that.
-			holds := sort.Search(100000, func(n int) bool {
-				hold, ok := quota.Reserve(&accountpool.Account{ID: id, DailyTokenCap: int64(n + 1)}, 1, 0)
-				quota.Release(hold)
-				return ok
-			})
-			out += fmt.Sprintf(" %s holds=%d", view, holds)
+			out += fmt.Sprintf(" %s holds=%d", view, quota.OpenReservations(id))
 		}
 		return out
 	}

@@ -157,6 +157,43 @@ func TestOutputLimitsStayInsideTheModelTheEndpointsAndTheContext(t *testing.T) {
 	}
 }
 
+// The context is shared out by the count of the text that is sent: JSON with
+// numbers takes more tokens than prose of the same size, so it leaves less room.
+func TestTheRoomForALimitFollowsTheTextOfThePrompt(t *testing.T) {
+	const size, window, most = 200_000, 131_072, 65_536
+	prose := strings.Repeat("some plain words about the weather ", size/35)
+	proseTokens := billing.EstimateInputTokens(&models.ChatCompletionRequest{Messages: []models.Message{{Role: "user", Content: jsonText(t, prose)}}})
+	for _, tc := range []struct {
+		name, text string
+		want       []int
+	}{
+		{"prose", prose, []int{window - proseTokens*3/2, 16_384, 4_096}},
+		{"JSON with numbers", strings.Repeat(`{"id":48213,"price":19.75,"stock":307},`, size/39), nil},
+		{"hexadecimal digits", strings.Repeat("9f3a07c4e1b85d26", size/16), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newManagedGateway(t, 0)
+			rc := chatWithoutLimit("req-1")
+			defer rc.Release()
+			rc.Billing.EndpointContext, rc.Billing.EndpointMaxOutput = window, most
+			rc.Request.Messages[0].Content = jsonText(t, tc.text)
+			got, _, _ := g.plugin.outputLimits(rc, rc.Provider, "m")
+			if fmt.Sprint(got) != fmt.Sprint(tc.want) {
+				t.Fatalf("limits = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func jsonText(t *testing.T, text string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
 // drainedLedger takes the org's free credit away between the balance read and
 // the hold, as another replica's call may.
 type drainedLedger struct {

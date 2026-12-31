@@ -5,7 +5,9 @@ import {
   getChartData,
   getEvalTotal,
   getPassFailChartData,
+  readCompareEvalStats,
 } from "./chartData";
+import { getSuffixForCharts } from "./ChartsContainer/constant";
 import { Box, Typography } from "@mui/material";
 import { ShowComponent } from "src/components/show";
 import RedarChart from "./ChartsContainer/RedarChart";
@@ -18,8 +20,8 @@ import ColumnBarChart from "./ChartsContainer/ColumnBarChart";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import EvalsCardLoading from "./Loaders/EvalsCardLoading";
+import SummaryReadError from "./SummaryReadError";
 import { OutputTypes } from "../../common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
-import { buildRadarData } from "src/sections/test/Analytics/radarData";
 
 // selectedColumns for filter applied.
 const DatasetCompareEvalSummary = (props) => {
@@ -32,7 +34,7 @@ const DatasetCompareEvalSummary = (props) => {
     baseColumn,
   } = props;
 
-  const { data, isPending } = useQuery({
+  const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: [
       "prompt-compare-Summary",
       "evaluation",
@@ -49,7 +51,7 @@ const DatasetCompareEvalSummary = (props) => {
         stat_type: "evaluation",
       });
     },
-    select: (data) => data?.data?.result || {},
+    select: (data) => readCompareEvalStats(data?.data?.result),
     enabled: Boolean(selectedDatasets?.[0]),
     staleTime: 1000,
     refetchOnMount: true,
@@ -65,13 +67,53 @@ const DatasetCompareEvalSummary = (props) => {
     }
   }, [data, currentDataset, isCompare, isPending]);
 
-  const redarChart = useMemo(
-    () => buildRadarData({ data, graphData, isCompare }),
-    [graphData, isCompare, data],
-  );
+  // Not buildRadarData: that draws a null total as 0 and names no unit.
+  const redarChart = useMemo(() => {
+    const obj = {};
+    if (isCompare) {
+      Object.entries(data || {}).forEach(([id, item], index) => {
+        item.forEach((temp) => {
+          if (temp.output_type !== "score" && temp.output_type !== "Pass/Fail")
+            return;
+          if (!obj[temp.name]) obj[temp.name] = [];
+          obj[temp.name].push({
+            datasetId: id,
+            name: temp.name,
+            datasetIndex: index,
+            // null: no scored cell in this dataset, which is not 0%.
+            average: getEvalTotal(temp),
+            suffix: getSuffixForCharts(temp),
+          });
+        });
+      });
+    }
+    if (!isCompare) {
+      const redarLabel = [];
+      const redarData = [];
+      const suffix = [];
+      graphData?.forEach((item) => {
+        if (item.output_type === "score" || item.output_type === "Pass/Fail") {
+          redarLabel.push(item.name);
+          redarData.push(getEvalTotal(item));
+          suffix.push(getSuffixForCharts(item));
+        }
+      });
+
+      return { label: redarLabel, suffix, data: [{ value: redarData }] };
+    }
+
+    return obj;
+  }, [graphData, isCompare, data]);
 
   if (isPending) {
     return <EvalsCardLoading isCompare />;
+  }
+
+  // A failed read is not an empty one.
+  if (isError && !data) {
+    return (
+      <SummaryReadError label="Evaluations" error={error} onRetry={refetch} />
+    );
   }
 
   return (
@@ -167,7 +209,9 @@ const DatasetCompareEvalSummary = (props) => {
                                 fontWeight={"fontWeightRegular"}
                                 color="text.primary"
                               >
-                                {temp.average}%
+                                {temp.average == null
+                                  ? "Unknown"
+                                  : `${temp.average}${temp.suffix}`}
                               </Typography>
                             </Box>
                           );
@@ -271,7 +315,9 @@ const DatasetCompareEvalSummary = (props) => {
                               fontSize: "1rem",
                             }}
                           >
-                            {temp?.value?.[index] || 0} %
+                            {temp?.value?.[index] == null
+                              ? "Unknown"
+                              : `${temp.value[index]} ${redarChart.suffix[index]}`.trim()}
                           </Typography>
                         </Box>
                       </Box>
@@ -289,7 +335,8 @@ const DatasetCompareEvalSummary = (props) => {
             const total = isCompare ? item.average : getEvalTotal(item);
             const headerData = {
               name: item.name,
-              average: item.output_type == "choices" ? total : total || 0,
+              // null: no scored cell, which is not 0.
+              average: total ?? null,
               isNumericEval:
                 item.output_type == OutputTypes.NUMERIC
                   ? true
@@ -362,15 +409,18 @@ const DatasetCompareEvalSummary = (props) => {
             fontWeight={"fontWeightSemiBold"}
             color="status.info.fg"
           >
-            There are no common columns to compare
+            {isCompare
+              ? "No evaluation results to compare"
+              : "No evaluation results for this dataset"}
           </Typography>
           <Typography
             typography={"s3"}
             fontWeight={"fontWeightRegular"}
             color="status.info.fg"
           >
-            {"We've"} summarized each dataset. Please select one to view and
-            compare individually.
+            {isCompare
+              ? "Pass/fail, score and choice evaluations are compared here once they have run on these datasets. The Data tab compares the columns side by side."
+              : "Pass/fail, score and choice evaluations show here once they have run on it. The Data tab shows the compared columns."}
           </Typography>
         </Box>
       </ShowComponent>

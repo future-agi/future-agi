@@ -283,6 +283,8 @@ export const WORLD_CARD_COPY = {
   head: ["", "Table", "Rows", "Columns", "Tools that use it"],
   noTable: "No table",
   noToolUsesIt: "No tool uses it",
+  // No tool of this version says which tables it uses.
+  notRecorded: "Not recorded",
   primaryKey: "Primary key",
   changesThis: (desc) =>
     [desc, "changes this table"].filter(Boolean).join(" · "),

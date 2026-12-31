@@ -189,6 +189,28 @@ describe("Budgets page: tags", () => {
     ).toBeInTheDocument();
   });
 
+  it("says that model limits without a limit above them do not apply yet", () => {
+    state.budgets.tags["season:winter"] = {
+      limit: 0,
+      period: "daily",
+      per_model: { "gpt-4o": 5 },
+    };
+    const { unmount } = renderPage();
+    const winter = row("tags:season:winter");
+    const idle =
+      "Its model limits do not apply yet, because it has no limit of its own.";
+    expect(
+      winter.getByText(`${idle} Let them apply in Org config.`),
+    ).toBeInTheDocument();
+    expect(winter.getByText("Does not apply yet")).toBeVisible();
+    expect(winter.queryByText(/^Blocks only/)).toBeNull();
+    unmount();
+
+    state.orgLevel = 3;
+    renderPage();
+    expect(row("tags:season:winter").getByText(idle)).toBeInTheDocument();
+  });
+
   it("says the same on the cards of a narrow page", () => {
     window.matchMedia = (query) => ({
       ...wide(query),

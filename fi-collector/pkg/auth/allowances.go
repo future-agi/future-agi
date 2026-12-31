@@ -227,3 +227,55 @@ func (m *Metering) lookupEntitlementAllowance(
 	setCancel()
 	return allowance, true, nil
 }
+
+// isFromBeforePricingV2 reports whether the organization existed before Pricing
+// V2 according to newOrgFeature ("existed_before_pricing_v2"). Only a row with
+// value_bool = false marks a newer organization (including deleted rows, matching
+// lookupEntitlementAllowance); absent or true counts as pre-Pricing-V2 and keeps
+// monthly allowances. The answer is cached in Redis under existing_org:{org} for
+// 5 minutes. When PostgreSQL is not configured (m.pg == nil) or the entitlement
+// table is absent, it defaults to true without caching.
+func (m *Metering) isFromBeforePricingV2(ctx context.Context, orgID string) (bool, error) {
+	cacheKey := fmt.Sprintf("existing_org:%s", orgID)
+
+	getCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
+	cached, err := m.rdb.Get(getCtx, cacheKey).Result()
+	cancel()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return false, counterStoreErr("existing organization cache read", err)
+	}
+	if cached != "" {
+		return cached == "1", nil
+	}
+
+	if m.pg == nil {
+		return true, nil
+	}
+
+	const q = `SELECT NOT EXISTS (
+		SELECT 1 FROM usage_planentitlement
+		WHERE organization_id = $1
+		  AND feature = $2
+		  AND value_bool = false
+	)`
+
+	var existing bool
+	pgCtx, pgCancel := context.WithTimeout(ctx, planLookupTimeout)
+	err = m.pg.QueryRow(pgCtx, q, orgID, newOrgFeature).Scan(&existing)
+	pgCancel()
+	if err != nil {
+		if isUndefinedTableError(err) {
+			return true, nil
+		}
+		return false, fmt.Errorf("existing organization lookup: %w", err)
+	}
+
+	value := "0"
+	if existing {
+		value = "1"
+	}
+	setCtx, setCancel := context.WithTimeout(ctx, redisRequestTimeout)
+	_ = m.rdb.SetEx(setCtx, cacheKey, value, allowanceCacheTTL).Err()
+	setCancel()
+	return existing, nil
+}

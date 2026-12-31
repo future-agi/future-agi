@@ -5,8 +5,6 @@ import React from "react";
 import Iconify from "src/components/iconify";
 import { CallLogsStatus } from "./CallLogsStatus";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import ContentUnavailableChip from "src/components/traceDetailDrawer/ContentUnavailableChip";
-import { knownUnavailableSides } from "src/components/traceDetailDrawer/contentUnavailable";
 
 const CallLogsCellRenderer = (props) => {
   const value = props?.value ?? "";
@@ -38,27 +36,10 @@ const CallLogsCellRenderer = (props) => {
   let content;
 
   if (columnId === "call_summary") {
-    const dateText = (
+    content = (
       <Typography variant="caption" color="text.primary">
         {formattedDate}
       </Typography>
-    );
-    // The voice list sets `content_unavailable` when a root's full input or
-    // output could not be read; mark that call next to its date.
-    const contentUnavailable =
-      knownUnavailableSides(rowData?.content_unavailable).length > 0;
-    content = contentUnavailable ? (
-      <Box display="flex" flexDirection="row" alignItems="center" gap={0.5}>
-        {dateText}
-        <ContentUnavailableChip
-          sides={rowData.content_unavailable}
-          subject="call"
-          compact
-          previewShown={false}
-        />
-      </Box>
-    ) : (
-      dateText
     );
   } else if (columnId === "customer_name") {
     content = (

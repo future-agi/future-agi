@@ -179,6 +179,9 @@ func (e *Engine) runWithFailureAction(ctx context.Context, stage Stage, rules []
 		return result
 	}
 
+	if stage == StagePre {
+		rules = valueRulesFirst(rules, p, rp)
+	}
 	for _, rule := range rules {
 		effectiveAction, effectiveThreshold, skip := effectiveRule(rule, p, rp)
 		if skip {
@@ -213,7 +216,8 @@ func (e *Engine) runWithFailureAction(ctx context.Context, stage Stage, rules []
 		}
 
 		// Sync execution with per-guardrail timeout. On the request, a rule
-		// that rewrites it and did not finish refuses it (isolate).
+		// that rewrites it and did not finish refuses it (isolate), and so
+		// does one that failed and whose action is redact (needsRewrite).
 		checkResult, unapplied := e.runSync(ctx, rule, effectiveAction, effectiveThreshold, in, stage == StagePre)
 		if unapplied != "" {
 			result.Triggered = append(result.Triggered, TriggeredGuardrail{
@@ -246,6 +250,9 @@ func (e *Engine) runWithFailureAction(ctx context.Context, stage Stage, rules []
 		// explicitly through failureAction.
 		if stage == StagePost && failureAction != "redact" {
 			failedAction = ActionLog
+		}
+		if stage == StagePre && needsRewrite(rule.guardrail, effectiveAction) {
+			checkResult.FailureAdmitted = false
 		}
 		failureBlocks := remediatorFailureBlocks(rule.guardrail, failedAction, checkResult)
 		// In streaming redact mode a failed rule that owns a response mask must
@@ -660,6 +667,9 @@ func (e *Engine) runSync(ctx context.Context, rule resolvedRule, effectiveAction
 	}
 	if res.err == nil {
 		res.err = checkResultError(res.cr)
+	}
+	if res.err == nil && request && needsRewrite(rule.guardrail, effectiveAction) && unwrittenMatch(res.cr, effectiveThreshold) {
+		res.err = errUnwritten
 	}
 	if res.err != nil {
 		if commit != nil {

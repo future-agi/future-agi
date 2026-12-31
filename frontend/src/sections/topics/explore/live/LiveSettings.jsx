@@ -103,9 +103,15 @@ export default function LiveSettings({ projectId, config, onClose }) {
     config.status,
   );
   const paused = config.status === "paused_credits";
-  const [mode, setMode] = useState(
-    starting ? "basic" : (config.reading_mode ?? "basic"),
-  );
+  // The saved choice, not how the last sessions were read: those fall back to
+  // basic while no model answers, and saving that would turn the model off.
+  const savedMode =
+    config.basic_only == null
+      ? config.reading_mode ?? "basic"
+      : config.basic_only
+        ? "basic"
+        : "model";
+  const [mode, setMode] = useState(starting ? "basic" : savedMode);
   const [rate, setRate] = useState(
     String(Math.round((config.coverage_rate ?? 1) * 100)),
   );
@@ -157,9 +163,30 @@ export default function LiveSettings({ projectId, config, onClose }) {
     capOK &&
     quietOK &&
     (basic || (!cannotQuote && confirmAI));
+  const saveSettings = async () => {
+    const saved = await save.mutateAsync({
+      project_id: projectId,
+      reading_mode: mode,
+      coverage_rate: Number(rate) / 100,
+      readiness_s: Number(quiet) * 60,
+      redact_pii: redact,
+      ...(!basic ? { reading_model: model } : {}),
+      ...describedBody(config, about, basic),
+      ...((billed && limit !== savedLimit) || switchingToAI
+        ? { credit_cap: usdInputToCap(limit) }
+        : {}),
+    });
+    if (saved?.reading_mode !== mode)
+      throw new Error(
+        "Reading mode was not confirmed. Refresh before turning on Topics.",
+      );
+  };
   const startPreview = async () => {
     setError("");
     try {
+      // The sample is read as the saved settings say (the model, and whether
+      // personal data is redacted first), so what is on screen is saved.
+      await saveSettings();
       const result = await preview.mutateAsync({ project_id: projectId });
       if (!result?.preview_id) throw new Error("No preview was returned.");
       setPreviewId(result.preview_id);
@@ -174,24 +201,7 @@ export default function LiveSettings({ projectId, config, onClose }) {
       if (stop) {
         await disable.mutateAsync({ project_id: projectId });
       } else {
-        const saved = await save.mutateAsync({
-          project_id: projectId,
-          reading_mode: mode,
-          coverage_rate: Number(rate) / 100,
-          readiness_s: Number(quiet) * 60,
-          redact_pii: redact,
-          ...(!basic ? { reading_model: model } : {}),
-          ...describedBody(config, about, basic),
-          // A limit nobody changed is not written again, but the switch to AI
-          // always says it: left out, the server sets a limit of its own.
-          ...((billed && limit !== savedLimit) || switchingToAI
-            ? { credit_cap: usdInputToCap(limit) }
-            : {}),
-        });
-        if (saved?.reading_mode !== mode)
-          throw new Error(
-            "Reading mode was not confirmed. Refresh before turning on Topics.",
-          );
+        await saveSettings();
         if (starting || paused)
           await enable.mutateAsync({
             project_id: projectId,

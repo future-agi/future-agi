@@ -10,7 +10,7 @@ import StackedRowCards from "../components/StackedRowCards";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
-import { EMPTY, costTotal } from "../utils/formatters";
+import { EMPTY, costTotal, roundAverageCost } from "../utils/formatters";
 import { providerLabel } from "../utils/providerLabel";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
@@ -39,8 +39,9 @@ export function compareModelMetric(a, b, _nodeA, _nodeB, descending) {
   return left - right;
 }
 
-// Bound repeating-decimal quotients (e.g. 28-digit Decimal divisions) for
-// per-request cost display while keeping tiny non-zero averages readable.
+// A repeating-decimal quotient (e.g. a 28-digit Decimal division) as a short
+// number, tiny non-zero averages still readable. The grid's own text is
+// roundAverageCost's three significant digits.
 export function boundPerRequestCost(value) {
   if (value === null || value === undefined || value === "") return value;
   const n = Number(value);
@@ -151,10 +152,10 @@ const columnsFor = (isPhone, cacheOff) =>
       flex: 0.8,
       valueGetter: ({ data }) => costOrUnknown(data.avg_cost_per_request, data),
       valueFormatter: ({ data }) =>
-        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+        rowCost(roundAverageCost(data.avg_cost_per_request), data, "average")
           .text,
       tooltipValueGetter: ({ data }) =>
-        rowCost(boundPerRequestCost(data.avg_cost_per_request), data, "average")
+        rowCost(roundAverageCost(data.avg_cost_per_request), data, "average")
           .title,
     },
     {

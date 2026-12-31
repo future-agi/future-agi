@@ -185,7 +185,7 @@ describe("a pause is not an exact ceiling", () => {
     const dialog = await openDialog();
     await choose(dialog, "Action", /^Pause/);
 
-    for (const scope of [/^Credits/, /^Total Spend/]) {
+    for (const scope of [/^AI Credits/, /^Total Spend/]) {
       await choose(dialog, "Scope", scope);
       expect(within(dialog).queryByText(NOT_EXACT)).not.toBeInTheDocument();
     }

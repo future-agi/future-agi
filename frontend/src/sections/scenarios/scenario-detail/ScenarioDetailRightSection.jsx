@@ -32,7 +32,10 @@ const ScenarioDetailRightSection = ({
   return (
     <Box>
       <ShowComponent condition={isSelected}>
-        <ScenarioDetailSelectionView dataset={scenario?.dataset} />
+        {/* The dataset its grid shows (ScenarioDatasetView). */}
+        <ScenarioDetailSelectionView
+          dataset={scenario?.dataset || scenario?.dataset_id}
+        />
       </ShowComponent>
       <ShowComponent condition={!isSelected}>
         <Stack sx={{ display: "flex", flexDirection: "row", gap: 1 }}>

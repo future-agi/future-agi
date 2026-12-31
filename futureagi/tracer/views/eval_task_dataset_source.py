@@ -150,12 +150,14 @@ class EvalTaskDatasetSourceCreateView(APIView):
             task = _resolve_task_in_scope(request, task_id)
             if task is None:
                 return self._gm.not_found("Eval task not found")
+            # Attaching rewrites filters and status, which would leave a live
+            # Observe task scoring while it reads as completed.
             try:
                 ensure_dataset_task(task)
             except DatasetSourceError:
                 return self._gm.bad_request(
                     "Only a dataset eval task can be attached to a dataset. "
-                    "Create a new dataset eval task instead."
+                    "This task was not changed."
                 )
             task.filters = attach_dataset_source_to_filters(task.filters, config)
             task.save(update_fields=["filters"])

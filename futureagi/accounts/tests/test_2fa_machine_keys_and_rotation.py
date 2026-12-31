@@ -18,6 +18,7 @@ from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import OrgApiKey, User
 from accounts.models.webauthn_credential import WebAuthnCredential
+from accounts.models.workspace import Workspace
 from accounts.services.offboarding import offboard_organization_member
 from accounts.services.personal_key_lifecycle import revoke_personal_keys
 from accounts.services.totp_service import confirm_totp_device, create_totp_device
@@ -85,6 +86,8 @@ def test_affected_keys_lists_machine_keys_minted_without_2fa_and_excludes_2fa_ke
     _hosted_harness(settings)
     settings.HARNESS_VERSIONING_ENABLED = True
     environment = _versioned(_job(workspace))
+    # Renamed in the page: only the name people see changed.
+    Workspace.objects.filter(pk=workspace.pk).update(display_name="Research")
 
     # Before Require-2FA is enabled, a member without 2FA mints coding_agent and
     # rl_trainer keys, and an admin without 2FA creates/reads the system key.
@@ -170,6 +173,7 @@ def test_affected_keys_lists_machine_keys_minted_without_2fa_and_excludes_2fa_ke
     assert by_id[str(coding_key.id)]["reason"] == "minted_without_2fa"
     assert by_id[str(coding_key.id)]["can_rotate"] is False
     assert by_id[str(coding_key.id)]["minted_by_id"] == str(no_2fa_admin.id)
+    assert by_id[str(coding_key.id)]["workspace_name"] == "Research"
 
     assert by_id[str(trainer_key.id)]["type"] == "rl_trainer"
     assert by_id[str(trainer_key.id)]["reason"] == "minted_without_2fa"

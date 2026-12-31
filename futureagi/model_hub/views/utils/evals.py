@@ -969,7 +969,9 @@ def run_eval_func(
                         or ModelChoices.TURING_LARGE.value
                     )
                 )
-                _fallback = calculate_total_cost(pricing_model, _token_usage)
+                _fallback = calculate_total_cost(
+                    pricing_model, _token_usage, platform=True
+                )
                 _fallback_cost = _fallback.get("total_cost") or 0
                 _fallback_priced = _fallback
             except Exception:
@@ -1063,8 +1065,16 @@ def run_eval_func(
                         org_id=str(org.id),
                         run_id=step_id or str(api_call_log_row.log_id),
                     )
+                event_type: str = BillingEventType.JEV_EVALUATOR.value
+                event_props: dict = {}
                 if billed is None:
                     billed = credits
+                    event_type = _get_billing_event_type(
+                        api_call_type,
+                        model,
+                        evaluator=eval_instance,
+                        eval_template=template,
+                    )
                     event_props = {
                         **extra_usage_properties,
                         "source": source,
@@ -1081,16 +1091,16 @@ def run_eval_func(
                         UsageEvent(
                             **usage_event_id_kwargs(step_id),
                             org_id=str(org.id),
-                            event_type=_get_billing_event_type(
-                                api_call_type,
-                                model,
-                                evaluator=eval_instance,
-                                eval_template=template,
-                            ),
+                            event_type=event_type,
                             amount=credits,
                             properties=event_props,
                         )
                     )
+                if on_billed is not None:
+                    from ee.usage.services.plan_credits import billed_credits
+
+                    # A run's limit and cost count what the plan pays for the event.
+                    billed = billed_credits(org.id, billed, event_type, event_props)
             if on_billed is not None:
                 on_billed(billed)
         except Exception:

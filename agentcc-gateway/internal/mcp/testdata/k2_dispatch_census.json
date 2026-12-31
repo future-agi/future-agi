@@ -75,13 +75,13 @@
     "count": 1,
     "reason": "Codex OAuth Responses upstream request; account-pool OAuth credential only."
   },
-  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.doRequest|AuthorizationSet": {
+  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.send|AuthorizationSet": {
     "count": 1,
-    "reason": "Codex upstream provider request uses account pool OAuth credential"
+    "reason": "Codex upstream provider request uses account pool OAuth credential (moved from doRequest to send helper)"
   },
-  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.doRequest|DoStream": {
+  "internal/accountpool/codex_upstream.go|*CodexUpstreamProvider.send|DoStream": {
     "count": 1,
-    "reason": "Codex upstream provider HTTP dispatch"
+    "reason": "Codex upstream provider HTTP dispatch (moved from doRequest to send helper)"
   },
   "internal/accountpool/copilot_upstream.go|*CopilotUpstreamProvider.doChatRequest|AuthorizationSet": {
     "count": 1,
@@ -671,14 +671,6 @@
     "count": 1,
     "reason": "Existing non-personal-MCP module owner at this exact function/count; adding another sender anywhere requires explicit review."
   },
-  "internal/providers/gemini/gemini.go|*Provider.ChatCompletion|Do": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
-  "internal/providers/gemini/gemini.go|*Provider.StreamChatCompletion|DoStream": {
-    "count": 1,
-    "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
-  },
   "internal/providers/gemini/gemini.go|*Provider.StreamGenerateContent|DoStream": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
@@ -686,6 +678,14 @@
   "internal/providers/gemini/gemini.go|*Provider.doGenAIRequest|Do": {
     "count": 1,
     "reason": "Existing authentication handling in this named owner; exact function/count only, no file-wide attachment exemption."
+  },
+  "internal/providers/gemini/gemini.go|*Provider.generate|Do": {
+    "count": 1,
+    "reason": "The send of ChatCompletion, moved here as it was: same provider key, same client. Exact function/count only, no file-wide attachment exemption."
+  },
+  "internal/providers/gemini/gemini.go|*Provider.openStream|DoStream": {
+    "count": 1,
+    "reason": "The send of StreamChatCompletion, moved here as it was: same provider key, same client. Exact function/count only, no file-wide attachment exemption."
   },
   "internal/providers/gemini/gemini.go|*Provider.setAPIKey|AuthorizationSet": {
     "count": 1,

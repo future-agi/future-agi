@@ -32,7 +32,12 @@ import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { paths } from "src/routes/paths";
 import "src/styles/clean-data-table.css";
-import { QUEUE_ROLES, hasQueueRole, queueRoleList } from "./constants";
+import {
+  QUEUE_ROLES,
+  hasQueueRole,
+  isPairwiseQueue,
+  queueRoleList,
+} from "./constants";
 import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 
 // Skeleton cell renderer shown during loading
@@ -163,7 +168,9 @@ function LabelsCellRenderer({ data }) {
   const count = data.label_count ?? data.labels?.length ?? 0;
   return (
     <Box sx={{ display: "flex", alignItems: "center", height: "100%" }}>
-      <Typography variant="body2">{count} labels</Typography>
+      <Typography variant="body2">
+        {isPairwiseQueue(data) ? "Pairwise votes" : `${count} labels`}
+      </Typography>
     </Box>
   );
 }

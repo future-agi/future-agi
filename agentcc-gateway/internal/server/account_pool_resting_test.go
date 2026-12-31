@@ -281,7 +281,7 @@ func TestAccountFullOfCallsInFlightSaysSo(t *testing.T) {
 	key := g.key(t, "alice", nil, nil)
 	w := g.post(key, "/v1/chat/completions", restingChat(restingModel))
 	g.wantResting(t, w, 1, 1)
-	if !strings.Contains(w.Body.String(), "calls in flight") {
+	if !strings.Contains(w.Body.String(), "no room right now") {
 		t.Fatalf("message does not name the calls in flight: %s", w.Body.String())
 	}
 	q.Release(held)
