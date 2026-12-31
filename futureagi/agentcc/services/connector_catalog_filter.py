@@ -1379,6 +1379,21 @@ def filter_app_providers(
             if runnable_modes == {"api_key"}:
                 result["api_key_only"] = True
                 result["auth_label"] = "API key only"
+            from agentcc.services import connector_k2
+
+            # Connect starts the default provider, so a sign-in the gateway
+            # refuses gives way to another provider. Without a runtime for
+            # sign-ins FutureAGI's own is not connectable either: keep the first.
+            if connector_k2.runtime_url() and connector_k2.sign_in_refused(primary):
+                result["default_provider"] = next(
+                    (
+                        p.get("id")
+                        for p in ranked
+                        if not connector_k2.sign_in_refused(p)
+                        and not is_local_stdio_provider(p)
+                    ),
+                    primary.get("id"),
+                )
     return result
 
 

@@ -431,6 +431,17 @@ def gateway_serves(entry) -> bool:
     return gateway_admits(connector_catalog.provider_record(entry))
 
 
+def sign_in_refused(record) -> bool:
+    """Whether a provider ``record`` declares a sign-in the gateway refuses, so
+    its card reads ``COMING_SOON`` whatever clients are installed."""
+    return (
+        isinstance(record, Mapping)
+        and not connector_catalog._mcp_oauth(record)
+        and pilot({}, provider=record) is not None
+        and not gateway_admits(record)
+    )
+
+
 def held_back(entry) -> bool:
     """Only a pilot connector the gateway serves, or vendor MCP OAuth (discovered,
     or with the organization's own OAuth app), may sign in."""
