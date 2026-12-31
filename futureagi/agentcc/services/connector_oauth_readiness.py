@@ -387,9 +387,12 @@ def platform_client_installed(
     return get_platform_client(group, clients=clients) is not None
 
 
-def installed_client_groups_fingerprint() -> tuple[str, ...]:
+def installed_client_groups_fingerprint(
+    *, clients: Mapping[str, PlatformOAuthClient] | None = None
+) -> tuple[str, ...]:
     """Return a sorted, secret-free tuple of installed client group names."""
-    return tuple(sorted(load_platform_clients().keys()))
+    registry = clients if clients is not None else load_platform_clients()
+    return tuple(sorted(registry.keys()))
 
 
 def missing_preregistered_clients(
