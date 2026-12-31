@@ -1,7 +1,7 @@
 {
   "schema": "connector-logo-coverage-report/v2",
   "catalog_version": "2026.12.31.4",
-  "catalog_sha256": "868a740167d981186393b2e6271c04a5f56c10fafc504e80874e8ee1e832c6fb",
+  "catalog_sha256": "8646f57a4e4c0d898e455d973d2adfa59f126fa6afcf2adf0de75e6c709e10e2",
   "bundled_registry_entries": 808,
   "svg_asset_files": 858,
   "broken_svg_count": 0,
@@ -1478,14 +1478,14 @@
     }
   ],
   "active_catalog": {
-    "total": 2911,
-    "product_mark": 412,
+    "total": 2909,
+    "product_mark": 410,
     "catalog_icon": 5,
     "suite_parent": 4,
     "initials": 2490,
     "rejected_placeholder_or_broken": 0,
-    "initials_share_pct": 85.54,
-    "covered_product_specific": 417
+    "initials_share_pct": 85.6,
+    "covered_product_specific": 415
   },
   "full_catalog": {
     "total": 4148,
