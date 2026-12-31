@@ -14,9 +14,16 @@ import { HUB_TABS } from "./insightsHubLinks";
 // the server does not give is left out, and nothing shows where nothing is
 // billed (self-hosted), or while the prices load or fail.
 
+const QUIET = { upgradeRefusalHandled: true };
+
 export default function HubFitCost({ projectId, tabs }) {
-  const pricing = useLiveRead("pricing", { project_id: projectId });
-  const configQuery = useTopicsConfig(projectId);
+  const pricing = useLiveRead(
+    "pricing",
+    { project_id: projectId },
+    true,
+    QUIET,
+  );
+  const configQuery = useTopicsConfig(projectId, QUIET);
   // Topics' price needs its reading model, so wait for the settings read.
   if (configQuery.isLoading) return null;
   const line = costLine(pricing.data, configQuery.data, tabs);
