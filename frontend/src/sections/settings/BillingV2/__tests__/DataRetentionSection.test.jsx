@@ -336,6 +336,79 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
         confirm_days: 90,
       });
     });
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      expect.stringMatching(/ will change to 90 days on Dec 16, 2026$/),
+      { variant: "success" },
+    );
+  });
+
+  it("names the day the server gives for a scheduled shortening", async () => {
+    mockPost.mockImplementation((url) =>
+      Promise.resolve({
+        data: {
+          result: url.includes("/retention/preview/")
+            ? {
+                retention: {
+                  data_type: "eval_results",
+                  current_days: 180,
+                  days: 90,
+                  monthly_usd: 0,
+                  shortening: true,
+                  deletes_on: "2026-12-16",
+                },
+              }
+            : {
+                changes: {
+                  retention: {
+                    action: "shortening_scheduled",
+                    days: 90,
+                    effective_on: "2026-12-17",
+                  },
+                },
+              },
+        },
+      }),
+    );
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(await screen.findByTestId("retention-change-eval_results"));
+    fireEvent.click(await screen.findByTestId("retention-window-90"));
+    await screen.findByTestId("retention-shorten-warning");
+    fireEvent.change(screen.getByTestId("retention-confirm-input"), {
+      target: { value: "CONFIRM" },
+    });
+    fireEvent.click(screen.getByTestId("retention-save-btn"));
+
+    await waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        expect.stringMatching(/ will change to 90 days on Dec 17, 2026$/),
+        { variant: "success" },
+      ),
+    );
+  });
+
+  it("names no headroom that the server does not know", async () => {
+    mockPost.mockResolvedValue({
+      data: {
+        result: {
+          retention: {
+            data_type: "traces",
+            days: 365,
+            monthly_usd: 42,
+            hard_cap_usd: 700,
+            cap_headroom_usd: null,
+          },
+        },
+      },
+    });
+
+    renderWithQuery(<DataRetentionSection plan="business" />);
+    fireEvent.click(await screen.findByTestId("retention-change-traces"));
+    fireEvent.click(await screen.findByTestId("retention-window-365"));
+
+    const preview = await screen.findByTestId("retention-cost-preview");
+    expect(preview).toHaveTextContent("$42.00/mo");
+    expect(preview).not.toHaveTextContent(/headroom|spend cap/);
   });
 
   it("asks for CONFIRM on a longer window when the server says it is the first one that expires data", async () => {
@@ -862,7 +935,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
     renderWithQuery(<DataRetentionSection plan="business" />);
     expect(
-      await screen.findByText(/Shortening to 90d on 2026-12-18/),
+      await screen.findByText(/Shortening to 90d on Dec 18, 2026/),
     ).toBeInTheDocument();
 
     // Cancel from row button
@@ -945,7 +1018,7 @@ describe("DataRetentionSection & RetentionChangeDialog", () => {
 
     renderWithQuery(<DataRetentionSection plan="developer" />);
     expect(
-      await screen.findAllByText("Shortening to 14d on 2027-01-08"),
+      await screen.findAllByText("Shortening to 14d on Jan 8, 2027"),
     ).toHaveLength(2);
     expect(
       screen.queryByRole("button", { name: "Cancel scheduled change" }),

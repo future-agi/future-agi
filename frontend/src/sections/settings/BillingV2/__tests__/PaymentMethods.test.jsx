@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "src/utils/test-utils";
 import {
@@ -178,6 +178,14 @@ describe("PaymentMethods — single-toast on remove (TH-4510)", () => {
   });
 
   it("warns in the confirm dialog when removing the default card", async () => {
+    mockGet.mockResolvedValue({
+      data: {
+        result: [
+          ...MOCK_CARDS.data.result,
+          { id: "pm_other", brand: "Mastercard", last4: "1111" },
+        ],
+      },
+    });
     const { default: PaymentMethods } = await import("../PaymentMethods");
     renderWithQuery(<PaymentMethods />);
 
@@ -185,12 +193,47 @@ describe("PaymentMethods — single-toast on remove (TH-4510)", () => {
       expect(screen.getByText("Visa •••• 4242")).toBeInTheDocument();
     });
 
-    await userEvent.click(screen.getByTitle("Remove card"));
+    await userEvent.click(screen.getAllByTitle("Remove card")[0]);
     expect(
       screen.getByText(
-        /This is your default card\. Choose another default, or future payments may fail\./,
+        "Remove Visa •••• 4242? This is your default card. Choose another default, or future payments may fail. This cannot be undone.",
       ),
     ).toBeInTheDocument();
+  });
+
+  it.each([false, undefined])(
+    "offers no other default for the only card (paid plan: %s)",
+    async (isPaidPlan) => {
+      const { default: PaymentMethods } = await import("../PaymentMethods");
+      renderWithQuery(<PaymentMethods isPaidPlan={isPaidPlan} />);
+      await userEvent.click(await screen.findByTitle("Remove card"));
+
+      expect(
+        screen.getByText(
+          "Remove Visa •••• 4242? This is your only card, so future payments may fail. This cannot be undone.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled();
+    },
+  );
+
+  it("asks for another card before the only one of a paid plan is removed", async () => {
+    const { default: PaymentMethods } = await import("../PaymentMethods");
+    renderWithQuery(<PaymentMethods isPaidPlan />);
+    await userEvent.click(await screen.findByTitle("Remove card"));
+
+    expect(
+      screen.getByText(
+        "Visa •••• 4242 is your only card, and a paid plan needs one. Add another card, then remove this one.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Remove" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add card" }));
+
+    expect(await screen.findByText("Add Payment Method")).toBeInTheDocument();
+    expect(mockDelete).not.toHaveBeenCalled();
   });
 
   it("omits the default-card warning when removing a non-default card", async () => {
@@ -292,5 +335,71 @@ describe("PaymentMethods — single-toast on remove (TH-4510)", () => {
     }
 
     await waitFor(() => expect(readReload).toHaveBeenCalledTimes(4));
+  });
+});
+
+describe("PaymentMethods — a card past its date", () => {
+  const card = (id, expiry, isDefault) => ({
+    id,
+    brand: "visa",
+    last4: id,
+    exp_month: expiry?.[0],
+    exp_year: expiry?.[1],
+    is_default: isDefault,
+  });
+  const show = async (...cards) => {
+    mockGet.mockResolvedValue({ data: { result: cards } });
+    const { default: PaymentMethods } = await import("../PaymentMethods");
+    renderWithQuery(<PaymentMethods />);
+    await screen.findByText(`Visa •••• ${cards[0].id}`);
+  };
+  const notice = () => screen.queryByTestId("expired-default-card-notice");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-12-31T12:00:00Z"),
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("warns when the only card, the default one, has expired", async () => {
+    await show(card("1111", [11, 2026], true));
+
+    expect(screen.getByText("Expired")).toBeInTheDocument();
+    expect(notice()).toHaveTextContent(
+      "Your default card, Visa •••• 1111, has expired, so payments may fail. Add a new card.",
+    );
+  });
+
+  it.each([
+    [
+      "Choose another default card, or add a new one.",
+      "a good card",
+      [1, 2028],
+    ],
+    ["Add a new card.", "only expired cards", [2, 2020]],
+  ])("says %s with %s besides it", async (advice, _, expiry) => {
+    await show(card("1111", [11, 2026], true), card("2222", expiry, false));
+
+    expect(notice()).toHaveTextContent(`so payments may fail. ${advice}`);
+  });
+
+  it("marks another expired card and gives no warning about payments", async () => {
+    await show(card("1111", [1, 2028], true), card("2222", [2, 2020], false));
+
+    expect(screen.getAllByText("Expired")).toHaveLength(1);
+    expect(notice()).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["in its last month", [12, 2026]],
+    ["without a date", undefined],
+  ])("does not call a card %s expired", async (_, expiry) => {
+    await show(card("1111", expiry, true));
+
+    expect(screen.queryByText("Expired")).not.toBeInTheDocument();
+    expect(notice()).not.toBeInTheDocument();
   });
 });
