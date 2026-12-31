@@ -2,10 +2,19 @@
 // The drawer's "Use Cases" filter and the custom eval form's tags use the
 // categories of the Evaluations page, and keep the tags an eval already has.
 import React from "react";
+import { createTheme } from "@mui/material/styles";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useForm } from "react-hook-form";
+import { palette } from "src/theme/palette";
+import { typography } from "src/theme/typography";
 import { render, screen, userEvent } from "src/utils/test-utils";
 import { EVAL_TAGS } from "src/sections/evals/constant";
+
+const formTheme = createTheme({
+  palette: palette("light"),
+  typography,
+  spacing: (factor) => `${0.25 * factor}rem`,
+});
 
 const h = vi.hoisted(() => ({ setFormValues: vi.fn() }));
 
@@ -128,6 +137,7 @@ describe("the custom eval form's tags", () => {
           tags: savedTags("Red Teaming", "refunds", "security"),
         }}
       />,
+      { theme: formTheme },
     );
     expect(button("Security & Red Teaming")).toHaveAttribute(
       "aria-pressed",

@@ -186,11 +186,20 @@ describe("EvalsListView category chips", () => {
   });
 
   it("keep a picked category that is now empty until it is unpicked", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = () => (
+      <QueryClientProvider client={client}>
+        <EvalsListView />
+      </QueryClientProvider>
+    );
     h.data = answer({ SALES: 5, CODE: 18 });
-    render(tree());
-    h.data = answer({ CODE: 2 });
+    const { rerender } = render(view());
 
     await userEvent.click(screen.getByText("Sales · 5"));
+    h.data = answer({ CODE: 2 });
+    rerender(view());
     expect(chips()).toEqual([
       ["CODE", "Code · 2", "false"],
       ["SALES", "Sales · 0", "true"],
