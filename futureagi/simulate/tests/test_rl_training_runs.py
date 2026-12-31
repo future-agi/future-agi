@@ -1203,3 +1203,41 @@ def test_sweep_rl_sessions_closes_failed_training_runs(
     tr.refresh_from_db()
     assert tr.state == RlTrainingRun.State.FAILED
     assert tr.finished_at is not None
+
+
+def test_finish_training_run_keeps_failed_state(trainer, chat_agent, started):
+    from datetime import timedelta
+
+    from simulate.services.rl_training_runs import (
+        TRAINING_RUN_FAILED_GRACE_SECONDS,
+        sweep_failed_training_runs,
+    )
+
+    resp = _start(trainer, {"training_run": "keep-failed-run"})
+    assert resp.status_code == 201
+    job_id = resp.json()["run_id"]
+    tr = RlTrainingRun.no_workspace_objects.get(name="keep-failed-run")
+
+    aged = timezone.now() - timedelta(seconds=TRAINING_RUN_FAILED_GRACE_SECONDS + 30)
+    HostedHarnessJob.no_workspace_objects.filter(id=job_id).update(
+        state=HostedHarnessJob.State.FAILED, updated_at=aged
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=tr.id).update(updated_at=aged)
+    assert sweep_failed_training_runs() == 1
+
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FAILED
+    original_finished_at = tr.finished_at
+    assert original_finished_at is not None
+
+    finished = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps({"env_name": ENV, "training_run": "keep-failed-run"}),
+        content_type="application/json",
+    )
+    assert finished.status_code == 200
+    assert finished.json()["state"] == "failed"
+
+    tr.refresh_from_db()
+    assert tr.state == RlTrainingRun.State.FAILED
+    assert tr.finished_at == original_finished_at

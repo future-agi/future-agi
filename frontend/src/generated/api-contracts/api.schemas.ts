@@ -64360,7 +64360,7 @@ export interface RlAccessResponseApi {
   trainer_key: RlAccessTrainerKeyApi | null;
   /** Whether trainer sessions can train on this environment (voice, CUA, unlocked, built-lock bundle, and empty train-split refusals). Hosted runs are not gated by this. */
   rl_available: boolean;
-  /** Whether the active lock can be used for held-out test-split evaluation, independent of whether training tasks exist. */
+  /** Whether held-out test-split evaluation is available on the active lock given deployment evaluation settings, mode support, and test tasks, independent of whether training tasks exist. */
   held_out_available?: boolean;
   reason: string | null;
   unavailable_reason:

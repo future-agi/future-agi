@@ -1181,11 +1181,13 @@ class TestWeightedRewardRecords:
 
 class TestRlAccessSplitAndDigestDocs:
     def test_rl_access_separates_training_from_held_out_for_test_only_lock(
-        self, lock, user
+        self, lock, user, settings
     ):
         from simulate.models import HarnessLockedVersionMember
         from simulate.serializers.rl_access import RlAccessResponseSerializer
 
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
         client = _Client()
         client.force_authenticate(user=user)
         url = f"/simulate/api/rl-access/{lock.environment_id}/"
@@ -1237,6 +1239,99 @@ class TestRlAccessSplitAndDigestDocs:
         assert empty["unavailable_reason"] == "no_train_tasks"
         assert empty["held_out_available"] is False
         assert RlAccessResponseSerializer(data=empty).is_valid()
+
+    def test_held_out_available_matches_rl_ui_support_across_settings_and_modes(
+        self, lock, user, settings, monkeypatch
+    ):
+        from simulate.models import HarnessLockedVersionMember
+        from simulate.serializers.rl_access import RlAccessResponseSerializer
+        from simulate.services import rl_runs
+        from simulate.services.hosted_harness import HostedHarnessError
+
+        client = _Client()
+        client.force_authenticate(user=user)
+        access_url = f"/simulate/api/rl-access/{lock.environment_id}/"
+        support_url = f"/simulate/api/rl-ui/{lock.environment_id}/support/"
+        ws_header = str(lock.environment.workspace_id)
+
+        def read_both():
+            acc_raw = client.get(access_url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            acc = acc_raw.get("result", acc_raw)
+            sup_raw = client.get(support_url, HTTP_X_WORKSPACE_ID=ws_header).json()
+            sup = sup_raw.get("result", sup_raw)
+            return acc, sup
+
+        # Default lock is servable (policy_only supported) and not source-eligible (hosted_agent unsupported).
+        monkeypatch.setattr(
+            rl_runs,
+            "_require_eligible",
+            lambda _env: (_ for _ in ()).throw(
+                HostedHarnessError(
+                    "policy_agent_not_source", "not source", status_code=422
+                )
+            ),
+        )
+
+        # 1. Both settings off -> False on both endpoints.
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "setting_off"
+
+        # 2. Policy-only setting alone -> True for policy-supported env, False when hosted-only setting is set.
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+        acc, sup = read_both()
+        assert acc["held_out_available"] is True
+        assert sup["held_out"]["available"] is True
+        assert sup["held_out"]["reason_code"] is None
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "setting_off"
+
+        # 3. Hosted-only env (source-eligible, NOT servable for policy_only):
+        #    True ONLY when RL_TEST_EVALUATION_HOSTED_AGENT is on; False when only policy_only is on.
+        monkeypatch.setattr(rl_runs, "_require_eligible", lambda _env: None)
+        monkeypatch.setattr(
+            rl_sessions.Playable, "servable", property(lambda _self: False)
+        )
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = False
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "setting_off"
+
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = False
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+        acc, sup = read_both()
+        assert acc["held_out_available"] is True
+        assert sup["held_out"]["available"] is True
+        assert sup["held_out"]["reason_code"] is None
+
+        # 4. Train-only lock (0 test tasks) -> False on both endpoints even with both settings on.
+        settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+        settings.RL_TEST_EVALUATION_HOSTED_AGENT = True
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=lock
+        ).update(split="train")
+        acc, sup = read_both()
+        assert acc["held_out_available"] is False
+        assert sup["held_out"]["available"] is False
+        assert sup["held_out"]["reason_code"] == "no_test_tasks"
+
+        # Serializer help_text explains that deployment evaluation settings gate held_out_available.
+        help_text = (
+            RlAccessResponseSerializer().fields["held_out_available"].help_text or ""
+        ).lower()
+        assert "setting" in help_text
 
     def test_session_api_documents_release_vs_grading_provenance_digests(self):
         from simulate.serializers.rl_access import RlAccessSessionSerializer

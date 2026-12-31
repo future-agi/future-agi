@@ -5559,16 +5559,19 @@ def rl_access(
         .order_by("-locked_at")
         .first()
     )
+    from simulate.services import rl_evaluations
+
     cua_refusal = rl_built.cua_rl_refusal(environment)
     playable = Playable.of(lock) if lock is not None else None
     available, reason, reason_code = rl_availability(
         environment, lock, cua_refusal, playable=playable
     )
-    held_out_available = (
-        playable is not None
-        and reason_code in (None, "no_train_tasks")
-        and playable.servable
-        and len(playable.test_tasks()) > 0
+    held_out_available, _, _ = rl_evaluations.authored_held_out_availability(
+        environment,
+        lock,
+        playable=playable,
+        cua_refusal=cua_refusal,
+        availability_code=reason_code,
     )
     body: dict[str, Any] = {
         "environment_id": str(environment.id),

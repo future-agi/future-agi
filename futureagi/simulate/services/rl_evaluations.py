@@ -36,7 +36,7 @@ from django.utils import timezone
 from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
 from simulate.pydantic_schemas.agent_fix import HELD_BACK_VERIFIED_MIN
-from simulate.services import rl_corpora, rl_harness, rl_runs, rl_sessions
+from simulate.services import rl_built, rl_corpora, rl_harness, rl_runs, rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_provider import request_organization
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
@@ -132,6 +132,9 @@ def _hosted_target(
     )
 
 
+_UNSET: Any = object()
+
+
 def held_out_gates(*, is_ready: bool) -> tuple[bool, bool]:
     """Return ``(policy_only_enabled, hosted_agent_enabled)`` for UI and API checks."""
     if is_ready:
@@ -139,6 +142,83 @@ def held_out_gates(*, is_ready: bool) -> tuple[bool, bool]:
     return (
         bool(settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY),
         bool(settings.RL_TEST_EVALUATION_HOSTED_AGENT),
+    )
+
+
+def held_out_availability(
+    *,
+    is_ready: bool,
+    has_test_tasks: bool,
+    policy_supported: bool,
+    hosted_supported: bool,
+) -> tuple[bool, str | None, str | None]:
+    """Return ``(available, reason_code, reason)`` for held-out test evaluation.
+
+    Shared by ``rl_sessions.rl_access`` and ``rl_ui.support`` so both endpoints
+    agree on deployment settings (``held_out_gates``), mode support, and test-split
+    presence.
+    """
+    policy_on, hosted_on = held_out_gates(is_ready=is_ready)
+    if not ((policy_supported and policy_on) or (hosted_supported and hosted_on)):
+        return (
+            False,
+            "setting_off",
+            "Held-out evaluation is turned off for this environment.",
+        )
+    if not has_test_tasks:
+        return (
+            False,
+            "no_test_tasks",
+            "This environment's active lock has no held-out test tasks.",
+        )
+    return True, None, None
+
+
+def authored_held_out_availability(
+    environment,
+    lock: HarnessLockedVersion | None,
+    *,
+    playable: Any = None,
+    cua_refusal: Any = _UNSET,
+    availability_code: Any = _UNSET,
+    hosted_supported: bool | None = None,
+) -> tuple[bool, str | None, str | None]:
+    """Shared authored-environment held-out availability for ``rl_access`` and ``rl_ui.support``."""
+    if lock is None:
+        return held_out_availability(
+            is_ready=False,
+            has_test_tasks=False,
+            policy_supported=False,
+            hosted_supported=False,
+        )
+    resolved_playable = (
+        playable if playable is not None else rl_sessions.Playable.of(lock)
+    )
+    if availability_code is _UNSET:
+        resolved_cua = (
+            rl_built.cua_rl_refusal(environment)
+            if cua_refusal is _UNSET
+            else cua_refusal
+        )
+        _, _, resolved_code = rl_sessions.rl_availability(
+            environment, lock, resolved_cua, playable=resolved_playable
+        )
+    else:
+        resolved_code = availability_code
+    policy_supported = (
+        resolved_code in (None, "no_train_tasks") and resolved_playable.servable
+    )
+    if hosted_supported is None:
+        try:
+            rl_runs._require_eligible(environment)
+            hosted_supported = True
+        except HostedHarnessError:
+            hosted_supported = False
+    return held_out_availability(
+        is_ready=False,
+        has_test_tasks=bool(resolved_playable.test_tasks()),
+        policy_supported=policy_supported,
+        hosted_supported=hosted_supported,
     )
 
 

@@ -77,7 +77,7 @@ class RlAccessResponseSerializer(serializers.Serializer):
     )
     held_out_available = serializers.BooleanField(
         required=False,
-        help_text="Whether the active lock can be used for held-out test-split evaluation, independent of whether training tasks exist.",
+        help_text="Whether held-out test-split evaluation is available on the active lock given deployment evaluation settings, mode support, and test tasks, independent of whether training tasks exist.",
     )
     reason = serializers.CharField(allow_null=True)
     unavailable_reason = serializers.ChoiceField(

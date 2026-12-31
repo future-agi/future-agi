@@ -346454,7 +346454,7 @@
                 },
                 "held_out_available": {
                     "title": "Held out available",
-                    "description": "Whether the active lock can be used for held-out test-split evaluation, independent of whether training tasks exist.",
+                    "description": "Whether held-out test-split evaluation is available on the active lock given deployment evaluation settings, mode support, and test tasks, independent of whether training tasks exist.",
                     "type": "boolean"
                 },
                 "reason": {

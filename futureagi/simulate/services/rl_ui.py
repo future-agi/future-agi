@@ -436,7 +436,14 @@ def support(
         if target.playable is None:
             raise _not_locked()
         counts = target.playable.split_counts()
-        policy_on, _ = rl_evaluations.held_out_gates(is_ready=True)
+        held_out_available, held_out_code, held_out_reason = (
+            rl_evaluations.held_out_availability(
+                is_ready=True,
+                has_test_tasks=bool(target.playable.test_tasks()),
+                policy_supported=True,
+                hosted_supported=False,
+            )
+        )
         is_bench = bool(target.playable.is_bench)
         catalog_meta = rl_ui_runs.catalog_metadata_for_target(target)
         return {
@@ -466,11 +473,9 @@ def support(
                 ),
             },
             "held_out": {
-                "available": policy_on,
-                "reason_code": None if policy_on else "setting_off",
-                "reason": None
-                if policy_on
-                else "Held-out evaluation is turned off for this environment.",
+                "available": held_out_available,
+                "reason_code": held_out_code,
+                "reason": held_out_reason,
             },
             "world_runtime": target.playable.world_runtime or None,
             "unserved": dict(target.playable.unserved or {}),
@@ -536,18 +541,18 @@ def support(
             "reason": exc.message,
         }
 
-    policy_on, hosted_on = rl_evaluations.held_out_gates(is_ready=False)
-    held_out_available = (outside_payload["supported"] and policy_on) or (
-        hosted_payload["supported"] and hosted_on
+    held_out_available, held_out_code, held_out_reason = (
+        rl_evaluations.authored_held_out_availability(
+            target.environment,
+            target.lock,
+            playable=target.playable,
+            hosted_supported=hosted_payload["supported"],
+        )
     )
     held_out_payload = {
         "available": held_out_available,
-        "reason_code": None if held_out_available else "setting_off",
-        "reason": (
-            None
-            if held_out_available
-            else "Held-out evaluation is turned off for this environment."
-        ),
+        "reason_code": held_out_code,
+        "reason": held_out_reason,
     }
 
     catalog_meta = rl_ui_runs.catalog_metadata_for_target(target)

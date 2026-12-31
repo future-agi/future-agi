@@ -306,11 +306,17 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
     )
 
     with transaction.atomic():
+        run = (
+            RlTrainingRun.no_workspace_objects.select_for_update()
+            .filter(pk=run.pk)
+            .first()
+            or run
+        )
         update_fields: list[str] = []
         if checkpoint and checkpoint != run.last_checkpoint:
             run.last_checkpoint = checkpoint
             update_fields.append("last_checkpoint")
-        if run.state != target_state:
+        if run.state != RlTrainingRun.State.FAILED and run.state != target_state:
             run.state = target_state
             if run.finished_at is None:
                 run.finished_at = timezone.now()

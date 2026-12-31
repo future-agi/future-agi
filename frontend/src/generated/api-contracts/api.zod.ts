@@ -143912,7 +143912,7 @@ export const SimulateApiRlAccessReadResponse = zod.object({
     .boolean()
     .optional()
     .describe(
-      "Whether the active lock can be used for held-out test-split evaluation, independent of whether training tasks exist.",
+      "Whether held-out test-split evaluation is available on the active lock given deployment evaluation settings, mode support, and test tasks, independent of whether training tasks exist.",
     ),
   reason: zod.union([zod.string().min(1), zod.null()]),
   unavailable_reason: zod.union([
