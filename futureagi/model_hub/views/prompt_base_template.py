@@ -33,7 +33,7 @@ def distinct_category_names(categories):
     The spelling of a starter template wins, then one that is not all in lower
     or all in upper case.
     """
-    chosen = {}
+    chosen: dict[str, tuple[bool, bool, bool, str]] = {}
     for raw in categories:
         name = (raw or "").strip()
         if not name:
