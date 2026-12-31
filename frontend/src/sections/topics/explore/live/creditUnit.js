@@ -1,8 +1,10 @@
-// Topics' billing counts in credits of $0.01: the price per 1,000, what was
-// used and the project's limit (`credit_cap`) all come and go in them. Pricing
-// calls $1 a credit, so a bare "credits" beside such a number reads as 100
-// times what it is. People are shown US dollars, and only the requests keep
-// the server's unit.
+// Insights, Topics, Ask, and Why billing counts in server credits of $0.01:
+// prices per 1,000, run estimates, actual spend and project caps (`credit_cap`)
+// all come and go in them. Pricing V2 calls $1 a credit (and bills in USD), so
+// a bare "credits" beside a cent count reads as 100 times what it is. People
+// are shown US dollars, and only the requests keep the server's unit.
+
+import { formatCatalogUnitPrice } from "src/sections/settings/billingUnits";
 
 const CREDITS_PER_USD = 100;
 // Plain non-negative decimal dollars only (rejects whitespace, hex, scientific).
@@ -20,9 +22,22 @@ export function creditsAsUsd(credits) {
   return usd.toLocaleString("en-US", { style: "currency", currency: "USD" });
 }
 
+/** Prose estimate in USD: "about $0.60", "under $0.01", "about $0.00". */
+export function creditsAsUsdWords(credits) {
+  const text = creditsAsUsd(Math.max(0, Number(credits) || 0));
+  return text.startsWith("<") ? `under ${text.slice(1)}` : `about ${text}`;
+}
+
+/** Per-unit price from server credits ($0.01 each): keeps sub-cent precision
+ * ("$0.001" for 0.1 credits) using billing's catalog unit-price formatter. */
+export function creditsAsUnitUsd(credits) {
+  if (!Number.isFinite(credits)) return "–";
+  return formatCatalogUnitPrice(tidy(Math.max(0, credits) / CREDITS_PER_USD));
+}
+
 /** An estimate, "~$0.13": a started cent counts as one. */
 export const estimateAsUsd = (credits) =>
-  `~${creditsAsUsd(Math.ceil(credits))}`;
+  Number.isFinite(credits) ? `~${creditsAsUsd(Math.ceil(tidy(credits)))}` : "–";
 
 /** The server's limit as the dollars somebody types; "" where there is none. */
 export const capToUsdInput = (cap) =>

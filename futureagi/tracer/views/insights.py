@@ -21,6 +21,7 @@ does, or rows handed over by id (a selection).
 """
 
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from itertools import islice
 
 import structlog
@@ -974,21 +975,39 @@ CREDIT_MESSAGES = {
 }
 
 
+def _usd_amount(credits: float) -> str:
+    """Server credits ($0.01 each) formatted in US dollars, matching frontend
+    ``creditsAsUsd`` ("$14.74", "<$0.01", "$0.00")."""
+    usd = Decimal(str(round(max(0.0, float(credits)), 6))) / Decimal(100)
+    if 0 < usd < Decimal("0.01"):
+        return "<$0.01"
+    quantized = usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return f"${quantized:,.2f}"
+
+
 def _credit_amount(credits: float, unit: str | None = None) -> str:
-    """Credits (cents) as the Ask page prints them: whole from 10 up, else to a
-    tenth. On a simulation run's ``calls``, in the $1 credits its page counts."""
+    """Display amount for refusal prose: US dollars on Observe/Insights Hub,
+    and $1 credits on a simulation run's ``calls``."""
     if unit == "calls":
         dollars = credits / 100
         text = f"{dollars:,.2f}" if dollars >= 0.01 else f"{dollars:.4f}"
         return text.rstrip("0").rstrip(".")
-    if credits >= 10:
-        return f"{credits:,.0f}"
-    return f"{credits:.1f}".rstrip("0").rstrip(".")
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else amount
 
 
 def _credit_count(credits: float, unit: str | None = None) -> str:
-    amount = _credit_amount(credits, unit)
-    return f"{amount} credit{'' if amount == '1' else 's'}"
+    if unit == "calls":
+        amount = _credit_amount(credits, unit)
+        return f"{amount} credit{'' if amount == '1' else 's'}"
+    return _usd_amount(credits)
+
+
+def _credit_words(credits: float, unit: str | None = None) -> str:
+    if unit == "calls":
+        return f"about {_credit_count(credits, unit)}"
+    amount = _usd_amount(credits)
+    return f"under {amount[1:]}" if amount.startswith("<") else f"about {amount}"
 
 
 def _credit_verdict(
@@ -1033,7 +1052,7 @@ def _credit_verdict(
             have = f"your budget limit allows {amount} more"
         else:
             have = f"you have {_credit_amount(left, unit) if some else 'none'} left"
-        needs = f"{what} needs about {_credit_count(needed, unit)}"
+        needs = f"{what} needs {_credit_words(needed, unit)}"
         message = f"{needs}; {have} this month."
         if refused.error_code == "DEVELOPER_CREDITS_EXHAUSTED":
             # Sign-up and added credits: none of them come back next month.

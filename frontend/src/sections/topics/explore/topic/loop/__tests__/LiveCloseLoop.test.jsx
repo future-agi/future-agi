@@ -735,7 +735,7 @@ describe("Create eval", () => {
     const preview = within(panel).getByTestId("eval-preview");
     expect(preview).toHaveTextContent("FailWhere is my refund?");
     expect(preview).toHaveTextContent("PassWas RO-1 refunded?");
-    expect(within(panel).getByText("about 60 credits")).toBeVisible();
+    expect(within(panel).getByText("about $0.60")).toBeVisible();
     // It answers every new session: the project's 1,200 over 7 days.
     expect(
       within(panel).getByText("Runs on ~171 sessions a day"),
@@ -1061,7 +1061,7 @@ describe("Create eval", () => {
       );
       const change = within(panel).getByRole("button", { name: "Change eval" });
       // It opens on what the eval asks now, which is no change.
-      await within(panel).findByText("about 60 credits");
+      await within(panel).findByText("about $0.60");
       expect(change).toBeDisabled();
       reword(panel);
       await waitFor(() => expect(change).toBeEnabled());
@@ -1369,7 +1369,7 @@ describe("Create eval", () => {
     // What it answers once resumed, what that costs and what it leaves out.
     expect(
       await within(view).findByText(
-        "Nothing while paused; then every new session · 0.5 credits each",
+        "Nothing while paused; then every new session · $0.005 each",
       ),
     ).toBeVisible();
     expect(view).toHaveTextContent(

@@ -18,10 +18,8 @@ import {
   formatCount,
   formatPercent,
 } from "src/sections/projects/Insights/insightsFormat";
-import {
-  creditCount,
-  creditWords,
-} from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
+import { creditWords } from "src/sections/projects/LLMTracing/InstantEval/page/askFilter";
+import { creditsAsUnitUsd } from "src/sections/topics/explore/live/creditUnit";
 import { LiveTaskUnchecked } from "src/sections/projects/LLMTracing/InstantEval/useInstantEval";
 import { createSessionTask, findSessionTask } from "./sessionTasks";
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
@@ -357,7 +355,7 @@ export function CreateEvalStep({
       label: "Then",
       value:
         plan?.perAnswer != null
-          ? `Every new session · ${creditCount(plan.perAnswer)} each`
+          ? `Every new session · ${creditsAsUnitUsd(plan.perAnswer)} each`
           : "Every new session",
     },
   ];
