@@ -298,6 +298,12 @@ def test_agent_run_uses_the_model_saved_with_the_evaluation(
     auth_client.post(PLAYGROUND, arguments, format="json")
     assert run_eval_func.call_args.kwargs["model"] == "turing_large"
 
+    # Older rows hold a short name, which only this name map knows.
+    template.model = "small"
+    template.save(update_fields=["model"])
+    agent(RUN_SAVED, arguments)
+    assert run_eval_func.call_args.kwargs["model"] == "turing_small"
+
 
 def test_agent_run_with_a_missing_input_is_not_billed(
     agent, auth_client, organization, workspace, run_eval_func
@@ -352,6 +358,7 @@ def test_agent_run_with_an_unreadable_trace_is_not_billed(
     run_eval_func.assert_not_called()
 
 
+@pytest.mark.parametrize("eval_type", ["agent", "llm"])
 @pytest.mark.parametrize(
     ("instructions", "flags", "mapping", "reason"),
     [
@@ -364,16 +371,19 @@ def test_agent_run_with_an_unreadable_trace_is_not_billed(
         ),
         ("Pass if {{trace}} is polite.", {}, {}, "Send trace_id"),
         ("Pass if {{session}} is polite.", {}, {}, "Send session_id"),
+        ("Pass if {{span}} is polite.", {}, {}, "Send span_id"),
+        ("Pass if {{call.transcript}} is polite.", {}, {}, "cannot supply"),
+        ("Pass if {{row}} is polite.", {}, {}, "cannot supply"),
     ],
 )
 def test_agent_run_without_what_the_judge_reads_is_not_billed(
-    agent, auth_client, run_eval_func, instructions, flags, mapping, reason
+    agent, auth_client, run_eval_func, eval_type, instructions, flags, mapping, reason
 ):
     made = agent(
         "create_eval_template",
         {
             "name": "polite-judge",
-            "eval_type": "agent",
+            "eval_type": eval_type,
             "instructions": instructions,
             "data_injection": flags,
         },

@@ -8962,8 +8962,10 @@ def _playground_session_context(
     return None
 
 
-def _playground_requested_contexts(template, runtime_config) -> set[str]:
-    """Which of ``trace`` / ``session`` context the evaluator will ask for.
+def _playground_requested_contexts(
+    template, runtime_config, roots=("trace", "session")
+) -> set[str]:
+    """Which of the ``roots`` (default ``trace`` / ``session``) it will ask for.
 
     Mirrors where the evaluator reads its flags: the template's
     ``data_injection``, a runtime ``data_injection`` (top level or under
@@ -8987,11 +8989,17 @@ def _playground_requested_contexts(template, runtime_config) -> set[str]:
     for flags in sources:
         if not isinstance(flags, dict):
             continue
-        if flags.get("trace_context") or flags.get("traceContext"):
-            wanted.add("trace")
-        if flags.get("session_context") or flags.get("sessionContext"):
-            wanted.add("session")
-    root_pattern = re.compile(r"\{\{\s*(trace|session)(?:\.[A-Za-z_]\w*)*\s*\}\}")
+        for root in roots:
+            snake, camel = (
+                ("full_row", "fullRow")
+                if root == "row"
+                else (f"{root}_context", f"{root}Context")
+            )
+            if flags.get(snake) or flags.get(camel):
+                wanted.add(root)
+    root_pattern = re.compile(
+        rf"\{{\{{\s*({'|'.join(roots)})(?:\.[A-Za-z_]\w*)*\s*\}}\}}"
+    )
     for text in (
         template_config.get("rule_prompt"),
         getattr(template, "criteria", None),
@@ -9733,7 +9741,12 @@ class EvalPlayGroundAPIView(APIView):
                     )
 
             if use_saved_model:
-                model = (
+                from model_hub.services.eval_template_as_of import (
+                    normalize_legacy_model_name,
+                )
+
+                # Older rows still hold a short name, such as "small".
+                model = normalize_legacy_model_name(
                     eval_template.model
                     or (eval_template.config or {}).get("model")
                     or model
@@ -9892,6 +9905,19 @@ class EvalPlayGroundAPIView(APIView):
                         f"This evaluation reads a whole {' or '.join(wanted)}. Send "
                         f"{' or '.join(f'{name}_id' for name in wanted)}. "
                         "Nothing was run."
+                    )
+                read = _playground_requested_contexts(
+                    eval_template, runtime_config, roots=("span", "call", "row")
+                )
+                if read and not (sent or span_context or call_context or row_context):
+                    return self._gm.bad_request(
+                        f"This evaluation reads a whole {' or '.join(sorted(read))}. "
+                        + (
+                            "Send span_id. "
+                            if "span" in read
+                            else "This tool cannot supply that. "
+                        )
+                        + "Nothing was run."
                     )
 
             if (
