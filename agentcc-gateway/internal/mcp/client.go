@@ -96,6 +96,10 @@ type Client struct {
 	lastActivity   atomic.Int64  // unix nanos of last valid upstream response or notification
 	activitySeq    atomic.Uint64 // monotonic count of valid upstream responses/notifications
 	silentTimeouts atomic.Int64  // consecutive call timeouts with no intervening upstream activity
+	silenceMu      sync.Mutex    // leaf lock guarding activeLimits, nextCallToken and recentMaxLimit
+	activeLimits   map[uint64]time.Duration
+	nextCallToken  uint64
+	recentMaxLimit time.Duration
 	backoffMu      sync.Mutex
 	backoff        time.Duration // the next delay; 0 = reconnectBase
 	installedAt    time.Time     // when the current transport was installed
@@ -188,12 +192,16 @@ type CallSettings struct {
 // DefaultMaxResultBytes is mcp.max_result_bytes' default.
 const DefaultMaxResultBytes = 8 << 20
 
-const defaultToolsCacheTTL = 5 * time.Minute
+const (
+	defaultPingInterval         = 30 * time.Second
+	defaultInFlightSilenceLimit = 3 * defaultPingInterval
+	defaultToolsCacheTTL        = 5 * time.Minute
+)
 
 // NewClient creates a new MCP client for an upstream server.
 func NewClient(cfg ClientConfig) *Client {
 	if cfg.PingInterval <= 0 {
-		cfg.PingInterval = 30 * time.Second
+		cfg.PingInterval = defaultPingInterval
 	}
 	if cfg.ToolsCacheTTL <= 0 {
 		cfg.ToolsCacheTTL = defaultToolsCacheTTL
@@ -261,6 +269,96 @@ func (c *Client) recordActivity() {
 	c.lastActivity.Store(c.clockNow().UnixNano())
 	c.activitySeq.Add(1)
 	c.silentTimeouts.Store(0)
+	c.silenceMu.Lock()
+	c.recentMaxLimit = 0
+	c.silenceMu.Unlock()
+}
+
+func (c *Client) callSilenceLimit(ctx context.Context, settings CallSettings, opts CallOptions) time.Duration {
+	if timeout := firstSet(settings.Timeout, opts.Timeout); timeout > 0 {
+		return timeout
+	}
+	if opts.Longest > 0 {
+		return opts.Longest
+	}
+	if dl, ok := ctx.Deadline(); ok {
+		if rem := dl.Sub(c.clockNow()); rem > 0 {
+			return min(rem, defaultInFlightSilenceLimit)
+		}
+	}
+	return defaultInFlightSilenceLimit
+}
+
+func (c *Client) enterCall(limit time.Duration) uint64 {
+	if limit <= 0 {
+		limit = defaultInFlightSilenceLimit
+	}
+	c.silenceMu.Lock()
+	c.nextCallToken++
+	tok := c.nextCallToken
+	if c.activeLimits == nil {
+		c.activeLimits = make(map[uint64]time.Duration)
+	}
+	c.activeLimits[tok] = limit
+	if limit > c.recentMaxLimit {
+		c.recentMaxLimit = limit
+	}
+	c.silenceMu.Unlock()
+	c.inFlight.Add(1)
+	return tok
+}
+
+func (c *Client) extendCallSilence(tok uint64, limit time.Duration) {
+	if limit <= 0 {
+		return
+	}
+	c.silenceMu.Lock()
+	if cur, ok := c.activeLimits[tok]; ok && limit > cur {
+		c.activeLimits[tok] = limit
+	}
+	if limit > c.recentMaxLimit {
+		c.recentMaxLimit = limit
+	}
+	c.silenceMu.Unlock()
+}
+
+func (c *Client) leaveCall(tok uint64) {
+	c.inFlight.Add(-1)
+	c.silenceMu.Lock()
+	delete(c.activeLimits, tok)
+	c.silenceMu.Unlock()
+}
+
+func (c *Client) inFlightDeferLimit() time.Duration {
+	c.silenceMu.Lock()
+	var limit time.Duration
+	for _, d := range c.activeLimits {
+		if d > limit {
+			limit = d
+		}
+	}
+	if limit == 0 {
+		limit = c.recentMaxLimit
+	}
+	c.silenceMu.Unlock()
+	if limit <= 0 {
+		limit = defaultInFlightSilenceLimit
+	}
+	if c.cfg.PingInterval > 0 {
+		limit += c.cfg.PingInterval
+	}
+	return limit
+}
+
+func (c *Client) canDeferInFlight() bool {
+	if c.inFlight.Load() <= 0 || c.silentTimeouts.Load() > 0 {
+		return false
+	}
+	last := c.lastActivity.Load()
+	if last <= 0 {
+		return true
+	}
+	return c.clockNow().Sub(time.Unix(0, last)) < c.inFlightDeferLimit()
 }
 
 func (c *Client) recordCallTimeout(t Transport, activityBefore uint64, timeout time.Duration, err error) {
@@ -427,7 +525,11 @@ func (c *Client) install(t Transport) {
 	c.backoffMu.Lock()
 	c.installedAt = time.Now()
 	c.backoffMu.Unlock()
+	c.lastActivity.Store(c.clockNow().UnixNano())
 	c.silentTimeouts.Store(0)
+	c.silenceMu.Lock()
+	c.recentMaxLimit = 0
+	c.silenceMu.Unlock()
 	c.healthy.Store(true)
 	go c.healthLoop(monitors, t)
 	go c.refreshLoop(monitors, t)
@@ -473,8 +575,8 @@ func (c *Client) CallTool(ctx context.Context, name string, args map[string]inte
 	if err != nil {
 		return nil, err
 	}
-	c.inFlight.Add(1)
-	defer c.inFlight.Add(-1)
+	callTok := c.enterCall(c.callSilenceLimit(ctx, c.CallSettings(), CallOptions{}))
+	defer c.leaveCall(callTok)
 	activityBefore := c.activitySeq.Load()
 	params, err := json.Marshal(ToolCallParams{Name: name, Arguments: args})
 	if err != nil {
@@ -512,8 +614,8 @@ func (c *Client) ReadResource(ctx context.Context, uri string) (*ReadResourceRes
 	if err != nil {
 		return nil, fmt.Errorf("server %s is unavailable", c.serverID)
 	}
-	c.inFlight.Add(1)
-	defer c.inFlight.Add(-1)
+	callTok := c.enterCall(c.callSilenceLimit(ctx, c.CallSettings(), CallOptions{}))
+	defer c.leaveCall(callTok)
 	activityBefore := c.activitySeq.Load()
 	params, _ := json.Marshal(ReadResourceParams{URI: uri})
 	resp, err := c.exchange(ctx, t, MethodResourcesRead, params, sendOptions{}, mirrorInput{})
@@ -547,8 +649,8 @@ func (c *Client) GetPrompt(ctx context.Context, name string, arguments map[strin
 	if err != nil {
 		return nil, fmt.Errorf("server %s is unavailable", c.serverID)
 	}
-	c.inFlight.Add(1)
-	defer c.inFlight.Add(-1)
+	callTok := c.enterCall(c.callSilenceLimit(ctx, c.CallSettings(), CallOptions{}))
+	defer c.leaveCall(callTok)
 	activityBefore := c.activitySeq.Load()
 	params, _ := json.Marshal(GetPromptParams{Name: name, Arguments: arguments})
 	resp, err := c.exchange(ctx, t, MethodPromptsGet, params, sendOptions{}, mirrorInput{})
@@ -692,6 +794,9 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 	ticker := time.NewTicker(c.cfg.PingInterval)
 	defer ticker.Stop()
 
+	if c.lastActivity.Load() <= 0 {
+		c.lastActivity.Store(c.clockNow().UnixNano())
+	}
 	serialized := c.cfg.TransportType == "stdio" || c.cfg.TransportType == "sse"
 	failures := 0
 	for {
@@ -700,12 +805,13 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 			return
 		case <-ticker.C:
 		}
-		if c.inFlight.Load() > 0 && c.silentTimeouts.Load() == 0 {
+		if c.canDeferInFlight() {
 			if serialized {
 				// Serialized transports (stdio, 2024-11-05 HTTP+SSE) may not
 				// answer pings while executing a long call. Defer pings only
-				// while no call has silently timed out; process exit or SSE
-				// EOF still reports immediately via transportStopped.
+				// while no call has silently timed out and upstream silence
+				// stays within the active call silence budget; process exit or
+				// SSE EOF still reports immediately via transportStopped.
 				failures = 0
 				continue
 			}
@@ -740,7 +846,7 @@ func (c *Client) healthLoop(ctx context.Context, t Transport) {
 			failures = 0
 			continue
 		}
-		if c.inFlight.Load() > 0 && c.silentTimeouts.Load() == 0 && (pingTimedOut || errors.Is(err, context.DeadlineExceeded)) {
+		if c.canDeferInFlight() && (pingTimedOut || errors.Is(err, context.DeadlineExceeded)) {
 			failures = 0
 			continue
 		}
@@ -1588,11 +1694,10 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 	if err != nil {
 		return nil, err
 	}
-	c.inFlight.Add(1)
-	defer c.inFlight.Add(-1)
-	activityBefore := c.activitySeq.Load()
-
 	settings := c.CallSettings()
+	callTok := c.enterCall(c.callSilenceLimit(ctx, settings, opts))
+	defer c.leaveCall(callTok)
+	activityBefore := c.activitySeq.Load()
 	caller, stop, start, full := ctx, func() {}, c.clockNow(), ""
 	var pt *progressTracker
 	timeout := firstSet(settings.Timeout, opts.Timeout)
@@ -1621,6 +1726,14 @@ func (c *Client) callRaw(ctx context.Context, method string, params map[string]j
 						return 0
 					}
 				}
+				newLimit := max(timeout+more, c.clockNow().Sub(start)+more)
+				if opts.Longest > 0 && !hasProgress {
+					wholeLimit := max(opts.Longest, timeout)
+					if newLimit > wholeLimit {
+						newLimit = wholeLimit
+					}
+				}
+				c.extendCallSilence(callTok, newLimit)
 				if extender != nil {
 					extender(c.clockNow().Add(more))
 				}

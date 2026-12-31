@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/mcp/upstream/wire"
 )
 
 // fakeBusySSEServer serves the 2024-11-05 HTTP+SSE transport and lets a test
@@ -515,4 +517,346 @@ func TestHungHTTPServerRecoveredUnderSteadyOverlappingTraffic(t *testing.T) {
 	if err != nil || !resultHas(raw, "recovered-http") {
 		t.Fatalf("post-recovery HTTP call = (%s, %v), want recovered-http", raw, err)
 	}
+}
+
+func TestHungStdioServerRecoveredUnderOverlappingCallerCancels(t *testing.T) {
+	cmd, args := stdioHelperCommand("--sequential")
+	c := NewClient(ClientConfig{
+		ServerID:      "hung-stdio-cancel-overlap",
+		TransportType: "stdio",
+		Command:       cmd,
+		Args:          args,
+		PingInterval:  30 * time.Millisecond,
+		StdioGrace:    200 * time.Millisecond,
+		Call:          CallSettings{Timeout: 180 * time.Millisecond},
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	firstPID := stdioPid(t, c)
+
+	loadCtx, stopLoad := context.WithCancel(ctx)
+	var loadWG sync.WaitGroup
+	var canceledCalls atomic.Int32
+	var deadlineCalls atomic.Int32
+	loadWG.Add(1)
+	go func() {
+		defer loadWG.Done()
+		ticker := time.NewTicker(30 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			loadWG.Add(1)
+			go func() {
+				defer loadWG.Done()
+				// Cancel well before the 180ms gateway timeout so every failed call
+				// returns context.Canceled (never context.DeadlineExceeded) and
+				// silentTimeouts stays 0 while inFlight stays > 0.
+				callCtx, callCancel := context.WithCancel(loadCtx)
+				timer := time.AfterFunc(65*time.Millisecond, callCancel)
+				_, err := c.CallToolRaw(callCtx, "echo", json.RawMessage(`{"text":"wedged","delay_ms":10000}`), CallOptions{})
+				timer.Stop()
+				callCancel()
+				if errors.Is(err, context.Canceled) {
+					canceledCalls.Add(1)
+				}
+				if errors.Is(err, context.DeadlineExceeded) {
+					deadlineCalls.Add(1)
+				}
+			}()
+			select {
+			case <-loadCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() {
+		stopLoad()
+		loadWG.Wait()
+	}()
+
+	var sawUnhealthyOrRestart bool
+	for deadline := time.Now().Add(2000 * time.Millisecond); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		if !c.Healthy() {
+			sawUnhealthyOrRestart = true
+			break
+		}
+		if st, ok := c.currentTransport().(*StdioTransport); ok && st.proc != nil && st.proc.Pid() != firstPID {
+			sawUnhealthyOrRestart = true
+			break
+		}
+	}
+	stopLoad()
+	loadWG.Wait()
+	if !sawUnhealthyOrRestart {
+		t.Fatalf("wedged stdio server under overlapping caller cancels was never marked unhealthy or restarted (pid=%d healthy=%t inFlight=%d canceled=%d deadline=%d silentTimeouts=%d)",
+			firstPID, c.Healthy(), c.inFlight.Load(), canceledCalls.Load(), deadlineCalls.Load(), c.silentTimeouts.Load())
+	}
+	if deadlineCalls.Load() != 0 {
+		t.Fatalf("expected 0 DeadlineExceeded calls during early-cancel loop, got %d (canceled=%d)", deadlineCalls.Load(), canceledCalls.Load())
+	}
+	if canceledCalls.Load() == 0 {
+		t.Fatalf("expected early-canceled calls before recovery, got 0")
+	}
+	secondPID := waitReconnected(t, c, firstPID, 10*time.Second)
+	if secondPID == firstPID {
+		t.Fatalf("expected fresh stdio child PID after early-cancel hang recovery, still %d", secondPID)
+	}
+	raw, err := c.CallToolRaw(ctx, "echo", json.RawMessage(`{"text":"recovered-stdio-cancel","delay_ms":5}`), CallOptions{})
+	if err != nil || !resultHas(raw, "recovered-stdio-cancel") {
+		t.Fatalf("post-recovery stdio call = (%s, %v), want recovered-stdio-cancel", raw, err)
+	}
+}
+
+func TestHungHTTPServerRecoveredUnderOverlappingCallerCancels(t *testing.T) {
+	var wedged atomic.Bool
+	var initCount atomic.Int32
+	f := newFakeUpstream(t, "/mcp", func(f *fakeUpstream) {
+		f.onCall = func(fakeRequest, func(any)) (any, *RPCError) {
+			return map[string]any{"content": []any{map[string]any{"type": "text", "text": "recovered-http-cancel"}}}, nil
+		}
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			body, _ := io.ReadAll(r.Body)
+			var msg Message
+			if json.Unmarshal(body, &msg) == nil {
+				if msg.Method == MethodInitialize {
+					initCount.Add(1)
+				}
+				if wedged.Load() && (msg.Method == MethodToolsCall || msg.Method == MethodPing) {
+					<-r.Context().Done()
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		f.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	c := NewClient(ClientConfig{
+		ServerID:      "hung-http-cancel-overlap",
+		URL:           srv.URL + "/mcp",
+		TransportType: "http",
+		PingInterval:  30 * time.Millisecond,
+		Call:          CallSettings{Timeout: 180 * time.Millisecond},
+	})
+	c.pingTimeout = 40 * time.Millisecond
+	c.reconnectBase = 20 * time.Millisecond
+	t.Cleanup(func() { _ = c.Close() })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if initCount.Load() != 1 {
+		t.Fatalf("initial initCount = %d, want 1", initCount.Load())
+	}
+
+	wedged.Store(true)
+	loadCtx, stopLoad := context.WithCancel(ctx)
+	var loadWG sync.WaitGroup
+	var fastUnhealthy atomic.Int32
+	var canceledCalls atomic.Int32
+	var deadlineCalls atomic.Int32
+	loadWG.Add(1)
+	go func() {
+		defer loadWG.Done()
+		ticker := time.NewTicker(30 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			loadWG.Add(1)
+			go func() {
+				defer loadWG.Done()
+				callCtx, callCancel := context.WithCancel(loadCtx)
+				timer := time.AfterFunc(65*time.Millisecond, callCancel)
+				_, err := c.CallToolRaw(callCtx, "echo", nil, CallOptions{})
+				timer.Stop()
+				callCancel()
+				if errors.Is(err, context.Canceled) {
+					canceledCalls.Add(1)
+				} else if errors.Is(err, context.DeadlineExceeded) {
+					deadlineCalls.Add(1)
+				} else if err != nil {
+					fastUnhealthy.Add(1)
+				}
+			}()
+			select {
+			case <-loadCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	defer func() {
+		stopLoad()
+		loadWG.Wait()
+	}()
+
+	var sawUnhealthy bool
+	for deadline := time.Now().Add(2000 * time.Millisecond); time.Now().Before(deadline); time.Sleep(15 * time.Millisecond) {
+		if !c.Healthy() || fastUnhealthy.Load() > 0 {
+			sawUnhealthy = true
+			break
+		}
+	}
+	stopLoad()
+	loadWG.Wait()
+	if !sawUnhealthy {
+		t.Fatalf("wedged HTTP server under overlapping caller cancels was never marked unhealthy (healthy=%t inFlight=%d canceled=%d deadline=%d silentTimeouts=%d)",
+			c.Healthy(), c.inFlight.Load(), canceledCalls.Load(), deadlineCalls.Load(), c.silentTimeouts.Load())
+	}
+	if deadlineCalls.Load() != 0 {
+		t.Fatalf("expected 0 DeadlineExceeded calls during early-cancel loop, got %d (canceled=%d)", deadlineCalls.Load(), canceledCalls.Load())
+	}
+	if canceledCalls.Load() == 0 {
+		t.Fatalf("expected early-canceled calls before recovery, got 0")
+	}
+
+	wedged.Store(false)
+	for deadline := time.Now().Add(5 * time.Second); !(c.Healthy() && initCount.Load() >= 2); time.Sleep(15 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("HTTP client did not reconnect after un-wedging (healthy=%t initCount=%d)", c.Healthy(), initCount.Load())
+		}
+	}
+	raw, err := c.CallToolRaw(ctx, "echo", nil, CallOptions{})
+	if err != nil || !resultHas(raw, "recovered-http-cancel") {
+		t.Fatalf("post-recovery HTTP call = (%s, %v), want recovered-http-cancel", raw, err)
+	}
+}
+
+func TestSlowWorkingAndProgressingToolsUndisturbedBySilenceLimit(t *testing.T) {
+	t.Run("slow_tool_within_timeout", func(t *testing.T) {
+		cmd, args := stdioHelperCommand("--sequential")
+		c := NewClient(ClientConfig{
+			ServerID:      "slow-within-timeout",
+			TransportType: "stdio",
+			Command:       cmd,
+			Args:          args,
+			PingInterval:  30 * time.Millisecond,
+			Call:          CallSettings{Timeout: 450 * time.Millisecond},
+		})
+		c.pingTimeout = 40 * time.Millisecond
+		c.reconnectBase = 20 * time.Millisecond
+		t.Cleanup(func() { _ = c.Close() })
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.Connect(ctx); err != nil {
+			t.Fatalf("Connect: %v", err)
+		}
+		pidBefore := stdioPid(t, c)
+		// Start near the end of an idle ping interval to ensure idle age before
+		// call start never causes premature staleness.
+		time.Sleep(25 * time.Millisecond)
+
+		raw, err := c.CallToolRaw(ctx, "echo", json.RawMessage(`{"text":"slow-ok","delay_ms":350}`), CallOptions{})
+		if err != nil || !resultHas(raw, "slow-ok") {
+			t.Fatalf("slow stdio call within timeout = (%s, %v), want slow-ok", raw, err)
+		}
+		if pidAfter := stdioPid(t, c); pidAfter != pidBefore {
+			t.Fatalf("stdio child restarted during slow tool within timeout: pid %d -> %d", pidBefore, pidAfter)
+		}
+		if !c.Healthy() {
+			t.Fatal("client marked unhealthy during slow tool within timeout")
+		}
+	})
+
+	t.Run("slow_tool_with_long_call_goon_slot", func(t *testing.T) {
+		cmd, args := stdioHelperCommand("--sequential")
+		c := NewClient(ClientConfig{
+			ServerID:      "slow-goon-slot",
+			TransportType: "stdio",
+			Command:       cmd,
+			Args:          args,
+			PingInterval:  30 * time.Millisecond,
+			Call:          CallSettings{TimeoutDefault: true},
+		})
+		c.pingTimeout = 40 * time.Millisecond
+		c.reconnectBase = 20 * time.Millisecond
+		t.Cleanup(func() { _ = c.Close() })
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.Connect(ctx); err != nil {
+			t.Fatalf("Connect: %v", err)
+		}
+		pidBefore := stdioPid(t, c)
+		var goOnCalled atomic.Int32
+		raw, err := c.CallToolRaw(ctx, "echo", json.RawMessage(`{"text":"slow-goon-ok","delay_ms":340}`), CallOptions{
+			Timeout: 100 * time.Millisecond,
+			GoOn: func() (time.Duration, func(), string) {
+				goOnCalled.Add(1)
+				return 350 * time.Millisecond, func() {}, ""
+			},
+		})
+		if err != nil || !resultHas(raw, "slow-goon-ok") {
+			t.Fatalf("slow goOn call = (%s, %v), want slow-goon-ok", raw, err)
+		}
+		if goOnCalled.Load() != 1 {
+			t.Fatalf("GoOn called %d times, want 1", goOnCalled.Load())
+		}
+		if pidAfter := stdioPid(t, c); pidAfter != pidBefore {
+			t.Fatalf("stdio child restarted during granted long call: pid %d -> %d", pidBefore, pidAfter)
+		}
+		if !c.Healthy() {
+			t.Fatal("client marked unhealthy during granted long call")
+		}
+	})
+
+	t.Run("progressing_tool_refreshes_silence", func(t *testing.T) {
+		srv := newFakeBusySSEServer(t, true, func(req Message, emit func(any)) (any, *RPCError) {
+			tok := wire.MetaOf(req.Params)[wire.MetaProgressToken]
+			for i := 1; i <= 6; i++ {
+				time.Sleep(70 * time.Millisecond)
+				emit(map[string]any{
+					"jsonrpc": "2.0",
+					"method":  MethodProgress,
+					"params": map[string]any{
+						"progressToken": tok,
+						"progress":      i,
+						"total":         6,
+					},
+				})
+			}
+			return ToolCallResult{Content: []ContentPart{{Type: "text", Text: "progress-silence-ok"}}}, nil
+		})
+		c := NewClient(ClientConfig{
+			ServerID:      "sse-progress-silence",
+			URL:           srv.URL + "/sse",
+			TransportType: "sse",
+			PingInterval:  30 * time.Millisecond,
+			Call:          CallSettings{Timeout: 160 * time.Millisecond},
+		})
+		c.pingTimeout = 40 * time.Millisecond
+		c.reconnectBase = 20 * time.Millisecond
+		t.Cleanup(func() { _ = c.Close() })
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := c.Connect(ctx); err != nil {
+			t.Fatalf("Connect: %v", err)
+		}
+		raw, err := c.CallToolRaw(ctx, "work", json.RawMessage(`{}`), CallOptions{
+			ProgressToken: "p-silence",
+			MaxTimeout:    2 * time.Second,
+		})
+		if err != nil || !resultHas(raw, "progress-silence-ok") {
+			t.Fatalf("progressing SSE call = (%s, %v), want progress-silence-ok", raw, err)
+		}
+		if got := srv.sessions.Load(); got != 1 {
+			t.Fatalf("SSE sessions opened = %d, want 1", got)
+		}
+		if !c.Healthy() {
+			t.Fatal("client marked unhealthy during progressing tool call")
+		}
+	})
 }

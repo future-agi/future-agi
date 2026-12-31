@@ -233,14 +233,23 @@ func (p *Pool) ready(e *entry) {
 			(old.spec().source == SourceStatic || !known || old.reasonIn(cfg) == "")
 		if canDrain {
 			old.drain()
-			// Re-check store state after drain transitions old so any revocation
-			// or admission refusal that landed before drain settled is enforced.
-			cfg2, known2 := p.storeConfig()
-			if old.refusalFor(cfg2, known2) != nil || (old.spec().source != SourceStatic && known2 && old.reasonIn(cfg2) != "") {
-				p.retireLocked(old, false)
-			}
 		} else {
 			p.retireLocked(old, false)
+		}
+		// Re-check store state after publishing e and settling old so any
+		// revocation or admission refusal that raced entries.Store /
+		// old.setPending(nil) / old.drain() is enforced on both old and e.
+		cfg2, known2 := p.storeConfig()
+		if canDrain && (old.refusalFor(cfg2, known2) != nil || (old.spec().source != SourceStatic && known2 && old.reasonIn(cfg2) != "")) {
+			p.retireLocked(old, false)
+		}
+		if e.refusalFor(cfg2, known2) != nil || (e.spec().source != SourceStatic && known2 && e.reasonIn(cfg2) != "") {
+			if latest := p.current(); latest[e.id] == e {
+				trimmed := maps.Clone(latest)
+				delete(trimmed, e.id)
+				p.entries.Store(&trimmed)
+			}
+			p.retireLocked(e, true)
 		}
 	default:
 		e.retire()

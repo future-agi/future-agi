@@ -842,3 +842,106 @@ func (c *cancellableFakeClient) CallTool(ctx context.Context, name string, args 
 		return c.fakeClient.CallTool(ctx, name, args, opts)
 	}
 }
+
+func TestPoolReadyReChecksPublishedEntryAgainstStoreRevocation(t *testing.T) {
+	t.Run("revoked_missed_by_invalidate_on_entries_pending_race", func(t *testing.T) {
+		r := newRig(t, Options{})
+		u := r.factory.upstream(urlA, "work")
+		r.push("org-a", 1, `{"enabled":true,"servers":{"github":{"url":"`+urlA+`","era":"auto","credential":{"mode":"shared","credential_id":"c1","state":"active","secret":{"type":"bearer","value":"synthetic-1"}}}}}`)
+		_, tp := r.resolve("org-a")
+		pool := tp.(*Pool)
+		old := pool.current()["github"]
+		if old == nil {
+			t.Fatal("expected initial github entry")
+		}
+
+		// Build a ready replacement entry e with a live client, matching old's
+		// credential but a new era fingerprint.
+		sp2 := old.spec()
+		sp2.era = "2025-11-25"
+		sp2.fp = sp2.fp + "-v2"
+		e := newEntry(pool, sp2)
+		newClient := &fakeClient{up: u}
+		e.mu.Lock()
+		e.client = newClient
+		e.mu.Unlock()
+
+		// Simulate the exact race where invalidateCredentials loaded p.current()
+		// before p.entries.Store(&next) and read old.pending after old.setPending(nil):
+		// push v3 (revoked) before old.pending is visible so invalidateCredentials
+		// retires old without seeing e, then run Pool.ready(e).
+		r.push("org-a", 3, `{"enabled":true,"servers":{"github":{"url":"`+urlA+`","era":"2025-11-25","credential":{"mode":"shared","credential_id":"c1","state":"revoked"}}}}`)
+		old.setPending(e)
+		pool.ready(e)
+
+		if got := pool.current()["github"]; got == e {
+			t.Fatal("revoked replacement entry e remained published in pool.entries after Pool.ready")
+		}
+		if !e.isRetired() {
+			t.Fatal("revoked replacement entry e was not retired by Pool.ready")
+		}
+		eventually(t, "revoked replacement client closed", func() bool {
+			return newClient.closed.Load()
+		})
+	})
+
+	t.Run("admission_refused_during_ready_drain_retires_published_entry", func(t *testing.T) {
+		r := newRig(t, Options{})
+		u := r.factory.upstream(urlA, "work")
+		var refuse atomic.Bool
+		var armed atomic.Bool
+		var poolPtr atomic.Pointer[Pool]
+		var oldPtr atomic.Pointer[entry]
+		d := *r.deps.Load()
+		d.ClientAdmission = &readyHookPolicy{
+			onAdmit: func(req mcp.ClientAdmissionRequest) mcp.ClientAdmission {
+				if refuse.Load() {
+					return mcp.ClientAdmission{Denial: mcp.CredentialUnavailable()}
+				}
+				// Flip admission to refusing right after old's first refusalFor
+				// inside Pool.ready (so canDrain stays true and old.drain() runs),
+				// then both old and e must be caught by the post-publish re-check.
+				p := poolPtr.Load()
+				oldE := oldPtr.Load()
+				if armed.Load() && p != nil && oldE != nil && p.current()["github"] != oldE && !req.Inventory && req.Bound != nil {
+					refuse.Store(true)
+				}
+				return mcp.ClientAdmission{}
+			},
+		}
+		r.deps.Store(&d)
+
+		r.push("org-a", 1, `{"enabled":true,"servers":{"github":{"url":"`+urlA+`","era":"auto","credential":{"mode":"shared","credential_id":"c1","state":"active","secret":{"type":"bearer","value":"synthetic-1"}}}}}`)
+		_, tp := r.resolve("org-a")
+		pool := tp.(*Pool)
+		old := pool.current()["github"]
+		poolPtr.Store(pool)
+		oldPtr.Store(old)
+
+		sp2 := old.spec()
+		sp2.era = "2025-11-25"
+		sp2.fp = sp2.fp + "-v2"
+		e := newEntry(pool, sp2)
+		newClient := &fakeClient{up: u}
+		e.mu.Lock()
+		e.client = newClient
+		e.mu.Unlock()
+		old.setPending(e)
+
+		armed.Store(true)
+		pool.ready(e)
+
+		if got := pool.current()["github"]; got == e {
+			t.Fatal("admission-refused replacement entry e remained published in pool.entries after Pool.ready")
+		}
+		if !e.isRetired() {
+			t.Fatal("admission-refused replacement entry e was not retired by Pool.ready")
+		}
+		if !old.isRetired() {
+			t.Fatal("admission-refused old entry was not retired by Pool.ready")
+		}
+		eventually(t, "admission-refused replacement client closed", func() bool {
+			return newClient.closed.Load()
+		})
+	})
+}
