@@ -750,7 +750,12 @@ def test_a_span_of_a_trace_over_the_read_limit_opens(agent, stored, auth_client)
     ]
     failed = steps[6]
     failed.update(input="Look up A-77", output=_text("late"))
-    failed["span_attributes"] = {"output.value": failed["output"], "retries": 3}
+    # The cost of a call without a known price is stored as 0.
+    failed["cost"] = 0
+    failed["span_attributes"] = {
+        "output.value": failed["output"],
+        "fi.cost.kind": "unknown",
+    }
     seed_ch_spans([root, *steps])
 
     trace = agent("get_trace", id=trace_id)
@@ -762,7 +767,8 @@ def test_a_span_of_a_trace_over_the_read_limit_opens(agent, stored, auth_client)
         assert (span["id"], span["trace"]) == (failed["id"], trace_id)
         assert span["input"] == "Look up A-77"
         assert span["output"] == failed["output"]
-        assert span["span_attributes"] == {"retries": 3}
+        assert span["span_attributes"] == {"fi.cost.kind": "unknown"}
+        assert "cost" not in span
         assert "list_spans" in answer["note"]
     with pytest.raises(APIExecutionError) as error:
         agent("get_span", id="0" * 16, trace_id=trace_id)
@@ -825,6 +831,14 @@ def test_a_session_opens_by_the_name_of_the_customers_own_app(
     )
     with pytest.raises(APIExecutionError, match="No session has .* 'chat-hidden'"):
         agent("get_session", id="chat-hidden")
+
+
+@pytest.mark.parametrize("name", ["chat.7", "ana@example.com"])
+def test_a_session_name_can_hold_a_dot(agent, stored, name):
+    start = stored["now"] - timedelta(hours=1)
+    session = _session(stored["session"].project, name, start)
+    answer = agent("get_session", id=name)
+    assert answer["session_metadata"]["session_id"] == str(session.id)
 
 
 def _session(project, name, start, session_id=None):
@@ -1040,6 +1054,120 @@ def test_the_eval_cell_of_a_row(cell, shown):
     from tracer.views.agent_answers import _cell
 
     assert _cell(cell) == shown
+
+
+@pytest.mark.parametrize("tool", ["search_traces", "list_spans"])
+def test_an_eval_with_the_choices_pass_and_fail_keeps_its_words(
+    agent, stored, evals, tool
+):
+    """Its filter takes "pass", so the row must not say "Passed"."""
+    root, at = stored["spans"][0], stored["now"] - timedelta(hours=2)
+    template = EvalTemplate.objects.create(
+        name="Politeness",
+        organization=stored["session"].project.organization,
+        workspace=stored["session"].project.workspace,
+        config={"output": "choices", "choices": ["pass", "fail"]},
+        choices=["pass", "fail"],
+    )
+    config = CustomEvalConfig.objects.create(
+        name="Politeness", project=stored["session"].project, eval_template=template
+    )
+    client = _get_ch_client()
+    try:
+        client.insert(
+            "tracer_eval_logger_v2",
+            [
+                [str(uuid.uuid4()), root["trace_id"], root["id"], "span"]
+                + [str(config.id), '["pass"]', "Because.", at, at]
+            ],
+            column_names=[
+                "id",
+                "trace_id",
+                "observation_span_id",
+                "target_type",
+                "custom_eval_config_id",
+                "output_str_list",
+                "eval_explanation",
+                "created_at",
+                "updated_at",
+            ],
+        )
+    finally:
+        client.close()
+    key = "trace_id" if tool == "search_traces" else "span_id"
+    wanted = stored["failed"] if tool == "search_traces" else root["id"]
+    table = agent(
+        tool,
+        project_id=stored["project"],
+        filters=[_filter("trace_id", "equals", root["trace_id"])],
+        page_size=100,
+    )["table"]
+    cell = next(row for row in table if row[key] == wanted)[str(config.id)]
+    assert "Passed" not in json.dumps(cell)
+    assert cell["pass"]
+
+
+def _listed(entry, names=None):
+    from tracer.views.agent_answers import TRACE, list_page
+
+    result = {"table": [{"trace_id": "t", **entry}], "metadata": {}}
+    return list_page(result, TRACE, query={}, names=names or {})["table"][0]
+
+
+def test_an_issue_of_a_row_has_its_severity():
+    issue = {"cluster_id": "E-1", "title": "Loop", "status": "new", "severity": "high"}
+    row = _listed({"issues": [{**issue, "trace_count": 4}]})
+    assert row["issues"] == [issue]
+
+
+def test_an_annotation_without_a_score_shows_its_counts():
+    thumbs = {"thumbs_up": 2, "thumbs_down": 1, "annotators": {"u": {"name": "Ana"}}}
+    stars = {"score": 4.5, "annotators": {"u": {"name": "Ana"}}}
+    row = _listed({"L": thumbs, "M": stars}, {"L": "Helpful", "M": "Stars"})
+    assert row["L"] == {"thumbs_up": 2, "thumbs_down": 1}
+    assert row["M"] == 4.5
+
+
+def _opened(**entry):
+    from tracer.views.agent_answers import compact_trace
+
+    span = {"id": "s", "name": "step", "error_feed": {"cluster_ids": ["E-1"]}}
+    return compact_trace(
+        {
+            "trace": {"id": "t"},
+            "observation_spans": [{"observation_span": span, "children": [], **entry}],
+            "issues": [{"cluster_id": "E-1"}, {"cluster_id": "E-2"}],
+            "active_cluster_id": "E-1",
+        }
+    )
+
+
+def test_get_trace_marks_the_spans_of_an_issue():
+    answer = _opened()
+    assert answer["active_cluster_id"] == "E-1"
+    assert answer["spans"][0]["error_feed"] == {"cluster_ids": ["E-1"]}
+    assert "note" not in answer
+
+
+@pytest.mark.parametrize(
+    ("entry", "what"),
+    [
+        ({"eval_rollup": {"error": True}}, "Eval results"),
+        ({"annotation_unavailable": True}, "Annotations"),
+    ],
+)
+def test_get_trace_says_what_could_not_be_read(entry, what):
+    assert f"{what} could not be read now" in _opened(**entry)["note"]
+
+
+def test_skill_name_and_version_can_be_filtered_together():
+    from tracer.views.agent_answers import TRACE, checked_filters
+
+    items = [
+        _filter("skill.name", "equals", "refund", col_type="SKILL"),
+        _filter("skill.version", "equals", 3, "number", col_type="SKILL"),
+    ]
+    assert len(checked_filters(items, TRACE, [])) == 2
 
 
 # ------------------------------------------------------- projects and alerts

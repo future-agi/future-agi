@@ -2115,7 +2115,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     row.get("span_attributes"),
                 ),
                 # This payload is also an eval context, not a rounded display.
-                cost=row.get("cost"),
+                # An agent gets no cost for a span without a known price, as in get_trace.
+                cost=None if agent and cost is None else row.get("cost"),
                 # A scalar/plain-text payload is valid content, not malformed
                 # JSON to replace with {}. Keep bare GET's existing behavior.
                 input=(
@@ -4927,6 +4928,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     str(item.id): item.name  # type: ignore[attr-defined]
                     for item in (*eval_configs, *annotation_labels)
                 },
+                output_types=eval_output_types,
                 window=builder.parse_time_range(filters),
             )
 

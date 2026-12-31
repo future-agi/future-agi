@@ -7889,6 +7889,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
                     str(item.id): item.name
                     for item in (*eval_configs, *annotation_labels)
                 },
+                output_types=eval_output_types,
                 window=builder.parse_time_range(filters),
             )
 

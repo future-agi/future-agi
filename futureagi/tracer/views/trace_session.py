@@ -1440,6 +1440,9 @@ def _soft_delete_trace_session_tree(trace_sessions):
 
 class TraceSessionView(BaseModelViewSetMixin, ModelViewSet):
     permission_classes = [IsAuthenticated]
+    # A session also opens by the name its app gave it, which can hold a dot, as in
+    # an email address.
+    lookup_value_regex = r"[^/]+"
     _gm = GeneralMethods()
     serializer_class = TraceSessionSerializer
     pagination_class = HeavyListPagination

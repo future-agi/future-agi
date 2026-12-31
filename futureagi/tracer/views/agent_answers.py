@@ -303,9 +303,13 @@ def checked_filters(
                     'Tags are a list: use "filter_type": "array", "filter_op": '
                     '"contains", "filter_value": ["prod"].'
                 )
-        if problem is None and not (
-            grain == SESSION and family == "SYSTEM_METRIC"
-        ):  # Session totals and messages have a compiler of their own.
+        # Session totals and messages have a compiler of their own. A skill filter can
+        # need another one beside it, so the list read checks those as a group.
+        if (
+            problem is None
+            and family != "SKILL"
+            and not (grain == SESSION and family == "SYSTEM_METRIC")
+        ):
             try:
                 _compile(item, grain, scope)
             except UnsupportedFilterShapeError as exc:
@@ -442,7 +446,7 @@ _ROW_KEYS = {
     ),
 }
 _PREVIEWS = ("input", "output", "first_message", "last_message")
-_ISSUE_KEYS = ("cluster_id", "title", "status", "priority")
+_ISSUE_KEYS = ("cluster_id", "title", "status", "severity")
 _PAGE_KEYS = (
     "total_rows",
     "total_rows_is_lower_bound",
@@ -454,9 +458,14 @@ _PAGE_KEYS = (
 
 
 def _score(value: Any) -> Any:
-    """An annotation value without the record of who gave it."""
+    """An annotation value without the record of who gave it.
+
+    A thumbs or category label has no score, but a count for each choice.
+    """
     if isinstance(value, dict) and "annotators" in value:
-        return value.get("score")
+        if "score" in value:
+            return value["score"]
+        return {key: count for key, count in value.items() if key != "annotators"}
     return value
 
 
@@ -469,9 +478,13 @@ def _passed_or_failed(passed: Any, failed: Any) -> Any:
     return None
 
 
-def _cell(value: Any) -> Any:
-    """One eval result or annotation of a list row."""
-    if isinstance(value, dict) and value.keys() == {"pass", "fail"}:
+def _cell(value: Any, choices: bool = False) -> Any:
+    """One eval result or annotation of a list row.
+
+    ``choices``: the eval answers with one of its own words. They stay as they are,
+    also when they are "pass" and "fail", because its filter takes exactly those.
+    """
+    if not choices and isinstance(value, dict) and value.keys() == {"pass", "fail"}:
         return _passed_or_failed(value["pass"], value["fail"])
     return _score(value)
 
@@ -498,14 +511,21 @@ def list_page(
     *,
     query: dict[str, Any],
     names: dict[str, str],
+    output_types: Mapping[str, str | None] | None = None,
     window: tuple[Any, Any] | None = None,
 ) -> dict[str, Any]:
     """A list answer for an agent: facts per row, no column settings.
 
     ``names`` maps the eval config and annotation label IDs of the project to
     their names; those IDs are keys of the rows and ``column_id`` in filters.
+    ``output_types`` maps the eval config IDs to the kind of their results.
     """
     table = result["table"]
+    choices = {
+        key
+        for key, kind in (output_types or {}).items()
+        if (kind or "").lower() == "choices"
+    }
     attributes = list(
         dict.fromkeys(
             [
@@ -517,7 +537,8 @@ def list_page(
     room = min(_PAGE_BYTES, max(_LIST_BYTES, _ROW_BYTES * len(table)))
     for limit in _ROW_TEXTS:
         rows = [
-            _list_row(entry, grain, limit, query, attributes, names) for entry in table
+            _list_row(entry, grain, limit, query, attributes, names, choices)
+            for entry in table
         ]
         if sum(map(_bytes, rows)) <= room:
             break
@@ -547,6 +568,7 @@ def _list_row(
     query: dict[str, Any],
     attributes: list[str],
     names: dict[str, str],
+    choices: set[str],
 ) -> dict[str, Any]:
     if "latency" in entry and "latency_ms" not in entry:
         entry = {**entry, "latency_ms": entry["latency"]}
@@ -570,7 +592,9 @@ def _list_row(
         # Some reads serve the stored JSON text.
         row["tags"] = preview(row["tags"], 1000)
     row.update({key: entry[key] for key in attributes if key in entry})
-    row.update({key: _cell(entry[key]) for key in names if key in entry})
+    row.update(
+        {key: _cell(entry[key], key in choices) for key in names if key in entry}
+    )
     return _without_empty(row)
 
 
@@ -698,7 +722,7 @@ def _span_row(entry: dict[str, Any], began: Any, limit: int) -> dict[str, Any]:
         {"name": note.get("label_name"), "value": _score(note.get("value"))}
         for note in entry.get("annotations") or []
     ]
-    row["error_feed"] = entry.get("error_feed")
+    row["error_feed"] = span.get("error_feed")
     return _without_empty(row)
 
 
@@ -731,6 +755,9 @@ def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
         answer["summary"]["failed_span_ids"] = failed[:_MAX_FAILED]
     if result.get("issues"):
         answer["issues"] = result["issues"]
+        # The issue that the error_feed marks on the spans belong to.
+        if result.get("active_cluster_id"):
+            answer["active_cluster_id"] = result["active_cluster_id"]
 
     limit = _share(24_000, 2 * len(entries), 60, 1500)
     room = _TRACE_BYTES - _bytes(answer)
@@ -759,6 +786,25 @@ def compact_trace(result: Mapping[str, Any]) -> dict[str, Any]:
             f"This lists the first {len(kept)} of {total} spans. list_spans with a "
             "filter on trace_id pages through all of them."
         )
+    unread = [
+        what
+        for what, missing in (
+            (
+                "Eval results",
+                any((entry.get("eval_rollup") or {}).get("error") for entry in entries),
+            ),
+            (
+                "Annotations",
+                any(entry.get("annotation_unavailable") for entry in entries),
+            ),
+        )
+        if missing
+    ]
+    notes.extend(
+        f"{what} could not be read now; that none are shown does not mean that there "
+        "are none. Repeat the call."
+        for what in unread
+    )
     if notes:
         answer["note"] = " ".join(notes)
     answer["spans"] = kept
