@@ -334,7 +334,7 @@ get_epoch_candidate_patch:
     Return the code change of an Epoch's candidate as a git patch, to read or to apply with
     git apply. It changes nothing. A patch too large for one answer is refused with the list
     of its files.
-  keywords: [diff, what changed, show the fix, winner, download]
+  keywords: [winner, diff, git apply, locally, best attempt, code change, candidate fix]
   params:
     id: Epoch ID from list_epochs.
     candidate_id: Candidate ID from get_epoch, report.winner_candidate_id or candidates[].id.
@@ -387,7 +387,7 @@ list_issue_epochs:
     Tell whether anyone already started an automatic fix (Epoch) for Error Feed issues. For
     each issue it returns the newest one with its phase, test run and Epoch state; an issue
     that never had one is left out. Use it before start_issue_epoch.
-  keywords: [already tried, auto fix, fix status, duplicate work, issue history]
+  keywords: [already tried, duplicate fix, attempts on issue, fixing runs, someone working]
   params:
     cluster_ids: '1 to 100 issue IDs from list_error_clusters, comma-separated. Example: "S-12AB34CD,S-56EF78AB"'
     project_id: Optional. Only issues of this project.

@@ -4,7 +4,9 @@ list_annotation_queues:
     List the queues in which people review and label traces, calls or dataset rows: id, name, status,
     instructions, labels, annotators and your own role. Set include_counts=true to see how many items
     each queue has and how many are completed. Use the id as queue_id in list_annotation_queue_items.
-  keywords: [human review, labeling, labelling, reviewers, backlog, feedback, grading]
+  keywords:
+    [human review, labelling, reviewers, backlog, feedback, grading, comments, disagreement, agree,
+     marked complete]
   enum:
     status: [draft, active, paused, completed]
   drop: [page_size]
@@ -54,7 +56,9 @@ get_annotation_item_detail:
     values, the labels already given, and the next and previous item. It shows only your own labels;
     a reviewer or manager of the queue adds view_mode="review" to see everyone's. Call it before
     submit_annotation, which needs labels[].label_id. It changes nothing unless reserve is true.
-  keywords: [what did reviewers say, given labels, verdict, item content, label options]
+  keywords:
+    [what reviewer said, given label, verdict, label options, human labelled, disagree, agreed,
+     thumbs, comment, rating]
   enum:
     view_mode: [review]
     review_status: [pending_review, approved, rejected]

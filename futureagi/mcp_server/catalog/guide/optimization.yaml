@@ -5,7 +5,8 @@ list_optimization_runs:
     algorithm, model, status, number of trials, baseline_score, best_score and error_message. Use it
     to see if a run finished or why it failed; pass the id to get_optimization_run for the winning
     prompt.
-  keywords: [optimizer, optimiser, prompt improver, auto-tune, finished, failed]
+  keywords:
+    [optimizer, optimiser, prompt improver, auto tune, finished, failed, best prompt, improvement]
   drop: [develop_id]
   params:
     dataset_id: Only runs on this dataset. UUID from list_datasets.
@@ -21,7 +22,7 @@ get_optimization_run:
     row, with is_best=true, holds the best trial's prompt in full; the others are shortened. If its
     score_percentage_change is 0 or less, no trial beat baseline_prompt. Nothing is changed in the
     dataset or in saved prompts. While status is pending or running, the result is not final.
-  keywords: [winner, improved prompt, optimizer result, trials, before and after]
+  keywords: [winner, improved prompt, optimizer result, trials, before after, best score]
   params:
     id: Run UUID from list_optimization_runs or create_optimization_run.
   omit: [column_config, provider_logo, parameters, optimizer_model_id]
@@ -33,7 +34,9 @@ create_optimization_run:
     that are already on that dataset. It starts at once and makes paid model calls: every prompt it
     tries runs on up to 50 rows. It returns the run id; read the result with get_optimization_run. A
     column without a prompt, or a call without an evaluation, is refused.
-  keywords: [improve prompt, auto-tune, tune wording, optimizer, better prompt]
+  keywords:
+    [improve prompt automatically, tune wording, optimizer, better prompt, search ideas,
+     tweak]
   require: [user_eval_template_ids]
   params:
     name: Name for the run.

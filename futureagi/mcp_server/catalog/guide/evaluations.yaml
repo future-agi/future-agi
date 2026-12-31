@@ -58,7 +58,9 @@ create_eval_template:
     a required input. A code check needs name, eval_type "code" and code. Nothing is run
     or billed: run_evaluation tries it on one example, configure_dataset_evaluation and
     create_eval_config attach it.
-  keywords: [custom judge, new evaluator, rubric, LLM as a judge, custom metric, scorer, grader]
+  keywords:
+    [custom judge, new evaluator, rubric, llm judge, metric, scorer, grader, python code check,
+     strict pass fail, own eval]
   require: [name]
   params:
     name: 'Lowercase letters, digits, - and _ only, starting and ending with a letter or digit, without _- or -_. No other evaluation may have it. Example: "refund-needs-order-id".'
@@ -97,7 +99,9 @@ update_eval_template:
     they pin a version. Earlier results stay, but a continuous online task that pins no version
     scores its finished results again, which is billed again. Built-in evaluations cannot be edited;
     create_eval_template makes a new one.
-  keywords: [edit judge, tighten rubric, change criteria, judge prompt, stricter, new version]
+  keywords:
+    [edit judge, tighten rubric, change criteria, judge prompt, stricter, loosen, rename, correct
+     description, too harsh, evaluator]
   params:
     template_id: 'ID of a custom evaluation from list_eval_templates with owner_filter "user".'
     name: 'New name: lowercase letters, digits, - and _ only.'

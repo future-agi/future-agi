@@ -7,7 +7,9 @@ list_skills:
     path SKILL.md and, as number, the version under the label production, or
     latest_version when there is no such label. For bundles with an AGENTS.md use
     list_agent_contexts.
-  keywords: [playbook, instructions, runbook, prompt library, best practices, agent guide]
+  keywords:
+    [playbook, instructions, runbook, prompt library, best practices, agent guide, production
+     label, publish, policy, loaded]
   params:
     page: Page number, starting at 1. There is another page while page is below total_pages.
     page_size: Skills per page, 1 to 100. Default 25.
@@ -33,7 +35,7 @@ get_skill:
     it opens production. It returns no file text: read_skill_file does. 25 files
     per answer; while next_file_offset is not null, call again with file_offset set
     to it and the returned version.
-  keywords: [manifest, folder, contents, references, scripts]
+  keywords: [manifest, folder contents, reference, scripts, skill md, edit file, production]
   drop: [include_content]
   params:
     name: Exact skill name, for example refund-policy. Find it with list_skills.
@@ -141,7 +143,9 @@ list_skill_versions:
     author, date, file count and the labels on each. Use it to see what changed and
     when, and to choose a version for set_skill_label. To read the text of a version
     call read_skill_file with its number.
-  keywords: [history, changelog, who changed, rollback, previous version]
+  keywords:
+    [history, changelog, changes, rollback, previous version, production label, newest, sign off,
+     moved]
   params:
     skill_id: "UUID: id in list_skills. Not the ID of an agent context."
     page: Page number, starting at 1. There is another page while page is below total_pages.
@@ -213,7 +217,8 @@ get_skill_usage:
     worse. It counts loads that agents reported; a load does not prove that the
     agent followed the skill. To check only whether a load arrived, use
     get_latest_skill_load. The period is at most 30 days.
-  keywords: [adoption, unused, regression, who uses, which version, statistics]
+  keywords:
+    [adoption, unused, regression, usage per version, statistics, which agent loaded, dead, read]
   params:
     from: Start of the period, ISO 8601 with a time zone, for example 2026-12-24T00:00:00Z.
     to: End of the period, ISO 8601 with a time zone. At most 30 days after from, and not in the future.
@@ -242,7 +247,7 @@ get_latest_skill_load:
     null. fetch is the newest download, which is not proof of a load, and says
     whether that client can report loads. Use it after adding skill tracing or after
     a release. For counts, cost and failures use get_skill_usage.
-  keywords: [picked up, adopted, tracing works, new version in use]
+  keywords: [who loaded, anyone used, last read, picked up, when]
   params:
     resource_id: "UUID: id in list_skills or list_agent_contexts."
     kind: What resource_id is, skill or agent_context.

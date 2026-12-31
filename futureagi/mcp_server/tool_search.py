@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from typing import Any
 
 DEFAULT_LIMIT = 6
@@ -177,19 +177,46 @@ def _first_sentence(text: str) -> str:
     return sentence if len(sentence) <= 160 else sentence[:157] + "..."
 
 
+def _source_of_ids(
+    tool: Mapping[str, Any], catalog: Iterable[Mapping[str, Any]]
+) -> Mapping[str, Any] | None:
+    """The first list tool that the text or the inputs of ``tool`` name."""
+    text = f"{tool.get('inputSchema') or {}} {tool.get('description', '')}"
+    by_name = {other["name"]: other for other in catalog if other is not tool}
+    for name in re.findall(r"\blist_[a-z_]+", text):
+        if name in by_name:
+            return by_name[name]
+    return None
+
+
 def search_tools(
     tools: Iterable[Mapping[str, Any]],
     query: str = "",
     group: str | None = None,
     limit: int | None = None,
+    listed: Collection[str] = frozenset(),
 ) -> dict[str, Any]:
-    """The answer of the ``search_tools`` MCP tool."""
-    catalog = list(tools)
+    """The answer of the ``search_tools`` MCP tool.
+
+    ``listed``: the tools the caller already sees in its own list.
+    """
+    everything = catalog = list(tools)
     groups = Counter(str(tool.get("group")) for tool in catalog)
     if group:
         catalog = [tool for tool in catalog if tool.get("group") == group]
     count = max(1, min(int(limit or DEFAULT_LIMIT), MAX_LIMIT))
     matches = [tool for _, tool in rank(catalog, query)] if query.strip() else catalog
+    if query.strip() and matches and count > 1:
+        # A match often needs an ID that only a list tool gives, and people do not
+        # mention that step. The last place goes to it, unless it is there or listed.
+        source = _source_of_ids(matches[0], everything)
+        if (
+            source
+            and source["name"] not in listed
+            and source not in matches[: count - 1]
+        ):
+            rest = [tool for tool in matches if tool is not source]
+            matches = [*rest[: count - 1], source, *rest[count - 1 :]]
     answer: dict[str, Any] = {
         "tools": [
             {

@@ -292,6 +292,7 @@ def test_a_tool_the_caller_may_not_use_is_neither_listed_nor_found():
         ("start a prompt optimization", "create_optimization_run"),
         ("human annotation queue items", "list_annotation_queue_items"),
         ("run simulated calls against my agent", "run_environment"),
+        ("who changed the prompt last and roll back", "list_prompt_versions"),
         # The four that left the default list.
         ("make my own judge", "create_eval_template"),
         ("score again only the failed rows", "run_dataset_evals"),
@@ -303,6 +304,21 @@ def test_a_tool_the_caller_may_not_use_is_neither_listed_nor_found():
 def test_search_finds_the_tool_for_plain_words(words, wanted):
     found = run_search(Surface(), ALL_NAMES, {"query": words})
     assert wanted in [tool["name"] for tool in found["tools"]]
+
+
+def test_search_adds_the_tool_that_gives_the_id():
+    query = {"query": "candidate patch diff to git apply locally"}
+    found = [tool["name"] for tool in run_search(Surface(), ALL_NAMES, query)["tools"]]
+    assert found[0] == "get_epoch_candidate_patch"
+    assert found[-1] == "list_epochs" and len(found) == 6
+    # Not when the caller has it in its own list.
+    everything = run_search(_ask("toolsets=core,epoch"), ALL_NAMES, query)
+    assert "list_epochs" not in [tool["name"] for tool in everything["tools"]]
+    # And never a tool that this caller may not run.
+    allowed = ALL_NAMES - {"list_epochs"}
+    assert "list_epochs" not in str(
+        run_search(Surface(), allowed, query)["tools"][-1]["name"]
+    )
 
 
 def test_a_found_tool_says_how_to_run_it():

@@ -41,8 +41,9 @@ get_error_cluster:
     known, and rca, the stored root cause with the fix, a confidence and evidence_trace_ids. When
     rca is empty nobody has run the analysis yet, so read description and fix_hypothesis;
     start_error_cluster_analysis runs a paid analysis of one trace. Open a trace with get_trace,
-    passing row.project_id too. For what the failing traces have in common, use
-    get_error_cluster_overview.
+    passing row.project_id too. For the trend and what the failing traces have in
+    common, use get_error_cluster_overview; for all of them with cost and tokens,
+    list_error_cluster_traces.
   keywords: [root cause, why, how to fix, bug, failure, explanation]
   params:
     cluster_id: 'Issue ID from list_error_clusters, for example S-1A2B3C4D or E-1A2B3C4D.'
@@ -65,7 +66,9 @@ get_error_cluster_overview:
     of errors per day for the last 14 days, and sample failing traces with their evidence steps and
     the judge's reason. Use it when get_error_cluster has no root cause yet, or to see if an issue
     is going down. For every trace of the issue, use list_error_cluster_traces.
-  keywords: [in common, pattern, trend, getting worse, errors per day, difference]
+  keywords:
+    [common pattern, trend, getting worse, errors per day, difference, root cause group, failing vs
+     passing, since deploy, started]
   params:
     cluster_id: Issue id from list_error_clusters, for example S-1A2B3C4D.
     rep_limit: Number of sample failing traces. Send 3; the default of 20 is slow and long samples are shortened.
@@ -84,7 +87,9 @@ list_error_cluster_traces:
     plus totals for the whole issue. Use it to collect failing inputs for a dataset, or when the
     evidence traces of get_error_cluster are not enough. Pass traces[].id to get_trace to read a
     whole run.
-  keywords: [failing examples, inputs, affected runs, cost of an issue, regression set]
+  keywords:
+    [failing examples, affected runs, cost of issue, regression set, group, wrong answers, worst,
+     dataset of failures, biggest]
   params:
     cluster_id: Issue id from list_error_clusters, for example S-1A2B3C4D.
     limit: Traces per page, default 50. Send 20 when inputs are long, so that they are not shortened.

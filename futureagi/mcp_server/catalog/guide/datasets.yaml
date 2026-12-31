@@ -91,7 +91,9 @@ run_dataset_evals:
     not of list_eval_templates; to attach a new one use configure_dataset_evaluation.
     Retrying only the failed cells works for an experiment, not for a plain dataset. It
     answers at once: follow the scores in get_dataset.
-  keywords: [re-run, rescore, regrade, start checks, evaluate, retry failed scores]
+  keywords:
+    [re run, rescore, regrade, start check, evaluate again, retry failed scores, error cells,
+     broken, judge column]
   params:
     dataset_id: 'ID from list_datasets.'
     user_eval_ids: 'IDs of attached evaluations: id in list_dataset_evaluations. At least one.'
@@ -245,7 +247,8 @@ get_dataset_prompt_stats:
     (avg_cost) and time in milliseconds (avg_time) over all of them, and input, output and
     total tokens for each one. For a total, multiply by the number of rows. Cost and time
     of each single column are in get_dataset with column_config_only.
-  keywords: [spend, price, latency, slower, model usage, token count]
+  keywords:
+    [spend, price, slower model, token count, usage, money per column, cost per row, average reply]
   params:
     dataset_id: 'ID from list_datasets.'
   drop: [split_ids, version]
@@ -257,7 +260,8 @@ update_dataset_cell:
     get_dataset. The value has to fit the type of the column. Cells that a prompt, an
     evaluation or another computation fills in cannot be edited. Scores are not updated:
     run_dataset_evals scores again. To add rows use add_dataset_rows.
-  keywords: [fix, overwrite, wrong expected answer, change value, redact]
+  keywords:
+    [fix, overwrite, wrong expected answer, change value, redact, golden row, label, correct]
   require: [new_value]
   params:
     dataset_id: 'ID from list_datasets.'

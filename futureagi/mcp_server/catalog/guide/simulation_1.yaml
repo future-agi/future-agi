@@ -14,7 +14,9 @@ list_agents:
     agent_id the other agent tools take; description is the start of the agent's prompt. view options returns only id and
     agent_name. For one agent with its whole prompt use get_agent; for the environments that test agents use
     list_harness_environments.
-  keywords: [bot, assistant, voice agent, chatbot, vapi, retell, livekit, assistant id, connected]
+  keywords:
+    [bot, voice assistant, chatbot, vapi, retell, livekit, production version, rotate key secret,
+     push main branch, pull code]
   drop: [agent_definition_id]
   params:
     search: "Part of the agent's name, phone number, prompt or Vapi/Retell assistant ID, any case, for example support or asst_123."
@@ -44,7 +46,7 @@ list_test_executions:
     List the workspace's simulation runs over all agents and environments, newest first, with status, call counts
     and success rate. id is the test_execution_id that list_run_calls takes to read a run. Use it for "our latest
     runs" when no environment is named. For one agent use list_agent_runs, for one environment list_environment_runs.
-  keywords: [recent runs, simulation history, simulate, latest simulation, this week, failed runs]
+  keywords: [recent runs, history, latest simulation, this week, failed run, calls in run, any run]
   params:
     search: Part of the run's test name or agent name, any case.
     status: Keep the runs in this state.
@@ -293,7 +295,9 @@ list_agent_versions:
     in_production, source, commit_message, preflight_status (pending, passed, failed, legacy, discarded, or null
     when never checked) and check_failure. Use the id with get_agent_version, set_production_version or
     compare_agent_version_code. For the versions one environment uses, list_environment_versions.
-  keywords: [history, releases, which version is live, rollback, previous]
+  keywords:
+    [history, release, live, rollback, previous, code change, newest build, env secret, bot,
+     production line]
   params:
     agent_id: *agent
 
@@ -304,7 +308,9 @@ get_agent_version:
     change_agent_version while preflight_status is pending; check_step shows progress. passed means it can be built and
     released. failed is final: check_failure gives the reason and whether a retry can help. source is what
     create_environment_build takes.
-  keywords: [check status, preflight, why did it fail, validation, version passed]
+  keywords:
+    [check status, preflight, validation, passed, failed, pushed to main, pulled branch, merged,
+     helper]
   params:
     agent_id: *agent
     version_id: *version
@@ -457,7 +463,8 @@ find_connected_agent:
     connected for it, so that it is not registered twice. agent_id null means no agent that a build could use was found.
     secret_refs names the keys it holds; a build that names the same agent uses them and needs no key again. Not found:
     an agent an environment made and one whose check failed; list_agents with search shows those.
-  keywords: [duplicate, hooked up, already registered, already have, same assistant, existing, livekit url]
+  keywords:
+    [already registered, duplicate, livekit agent name, wss server url, someone connected, exists]
   params:
     connector: "Where the agent runs: vapi, retell (voice), retell_chat or livekit."
     assistant_id: "Vapi assistant ID or Retell agent ID, for example asst_1. Required for vapi, retell and retell_chat."
@@ -473,7 +480,9 @@ list_harness_environments:
     runs_count, run_test_id (for list_environment_runs) and last_run with test_execution_id (for list_run_calls) and
     pass_rate. status completed means built and ready for run_environment. Agents without an environment are in
     list_agents.
-  keywords: [simulation environment, sim, simulate, test suite, voice test, persona, eval run, latest run, pass rate, chatbot test]
+  keywords:
+    [simulation suite, sim env, persona, caller, voice test, rebuild, latest run, pass rate, got
+     worse, chatbot test]
   params:
     search: "Part of the environment name, repository or agent name, any case, or one exact environment ID."
     status: "completed: built, ready to run. reading, reading_sources, applying_sources, building, running: in progress. needs_review, awaiting_approval, needs_input: waiting for a person. source_failed, failed: stopped."
@@ -491,7 +500,9 @@ get_harness_environment:
     scenarios are not in this answer: list_harness_scenarios pages through them, list_environment_actors has the
     simulated people, and list_run_calls has results. evaluations.selected holds the ids rerun_run_evaluations
     takes.
-  keywords: [describe, what does it cover, tools simulated, evals used]
+  keywords:
+    [sim env, run again, trial, persona, evals used, got worse, flipped, failing, latest run, pass
+     rate]
   drop: [contract_version]
   params:
     id: &env "Environment ID (UUID): id from list_harness_environments, or job.job_id from create_environment_build."
@@ -572,7 +583,7 @@ list_environment_actors:
     Each has role, goal, facts, permitted_actions and its scenarios. Also returns revision (expected_revision of an
     edit), limits and the values an edit may use. source says whether this is the draft or the saved version. What
     one actor knows in one scenario is in get_environment_actor.
-  keywords: [persona, simulated user, who, supervisor, characters]
+  keywords: [persona, simulated user, caller, supervisor, character]
   params:
     id: *env
 

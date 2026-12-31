@@ -33,7 +33,7 @@ list_prompt_versions:
   description: >
     List the versions of one prompt, highest first: version name, labels, commit message, model,
     whether it is a draft or the default (live) version, and the first 300 characters of the text.
-    The complete text of a version is in get_prompt_run.
+    The complete text of a version and the output of its last run are in get_prompt_run.
   keywords: [prompt history, prompt revisions, live version, production version]
   params:
     id: 'ID from list_prompt_templates.'
@@ -61,7 +61,7 @@ update_prompt_template:
     prompt text, the model or any version: for that use run_prompt with is_run false and
     prompt_config. Code that loads the prompt by its old name stops finding it after a
     rename.
-  keywords: [rename prompt, move prompt, prompt folder, prompt metadata]
+  keywords: [rename prompt, move prompt, prompt metadata, untitled, note]
   params:
     id: 'Prompt template ID from list_prompt_templates.'
     name: 'New name, unique in the workspace. Example: "refund-agent-eu".'
@@ -78,7 +78,8 @@ run_prompt:
     get_prompt_run. A run replaces the earlier outputs and values of that version and
     turns a draft into a saved version. Changed text on a saved version makes a new
     version; on a draft it replaces the draft.
-  keywords: [execute prompt, test prompt, edit prompt, change system prompt, prompt variables]
+  keywords:
+    [execute, test prompt, edit prompt, change system prompt, variables, try, workbench, cheaper]
   require: [is_run]
   params:
     id: 'Prompt template ID from list_prompt_templates.'
@@ -97,7 +98,8 @@ get_prompt_run:
     failed), failed, or not_run. After run_prompt, call it every few seconds while status
     is running; output holds one answer per row of variable_names. An answer above about
     60 KB is shortened, and _mcp says so.
-  keywords: [prompt output, model answer, run status, poll prompt, old prompt version]
+  keywords:
+    [model answer, run status, poll, old version, workbench, finished, latest result]
   params:
     id: 'Prompt template ID from list_prompt_templates.'
     template_version: 'The version that run_prompt returned, or one from list_prompt_versions, such as "v4". Without it: the default (live) version, or the newest if none is the default.'

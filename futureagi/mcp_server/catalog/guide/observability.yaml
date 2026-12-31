@@ -87,7 +87,9 @@ list_spans:
     call of yesterday or the calls of one model. Rows give span_id, trace_id, name, type, status, latency in ms,
     tokens, cost, model, and shortened input and output. search_traces has one row per run instead. Without a time
     filter it covers the last 30 days. Open a row with get_span.
-  keywords: [tool errors, LLM calls, model calls, failed steps, retriever, observations]
+  keywords:
+    [error, llm call, model call, failed step, retriever, observation, slowest step, planner, took
+     longest, tool call]
   params:
     project_id: Project UUID from list_projects. Omit to search all projects of the workspace.
     filters: >-
@@ -212,7 +214,8 @@ list_alert_rules:
     List the alert rules: metric, project, threshold, how often it is checked, muted or not, status and when it
     last fired. Use it to see whether a problem is watched at all, or why no alert came. What fired is in
     list_fired_alerts.
-  keywords: [monitors, thresholds, is it monitored, no alert, muted]
+  keywords:
+    [monitor, threshold, notification, muted, pager, fired, spike warning, overnight, watch, email]
   params:
     project_id: Project UUID from list_projects, or an array of them.
     status: triggered has an alert that nobody resolved, healthy has none. A rule without a project cannot run; it is in neither and shows needs_project.

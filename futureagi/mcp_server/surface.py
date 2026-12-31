@@ -66,7 +66,7 @@ INSTRUCTIONS = (
     "Future AGI holds this team's LLM traces, errors, evaluations, datasets, "
     "prompts, experiments and agent simulations. Use it for questions about how "
     "their AI app or agent behaves, not for reading or editing local code.\n"
-    "Start: list_projects gives project IDs. Why is it failing: "
+    "Traces, errors and run_sql need a project ID from list_projects. Why is it failing: "
     "list_error_clusters, then get_error_cluster. One run: search_traces, then "
     "get_trace. One chat: list_sessions, then get_session. Totals, cost, latency, "
     "percentages: run_sql, never counting a page of rows. A test set: "
@@ -75,7 +75,9 @@ INSTRUCTIONS = (
     "If search_tools is in your list, it finds everything else: making or changing "
     "evaluators, online evaluation tasks, alerts, dashboards, spend, annotation "
     "queues, gateway logs, simulations, agent versions, prompt optimization, skills "
-    "and deleting. It also finds a tool that a description names but your list "
+    "and deleting. A test run, test call, persona or environment is a simulation, and "
+    "an agent's own prompt or version belongs to a connected agent: search for them, "
+    "they are not in traces or prompts. It also finds a tool that a description names but your list "
     "lacks: search for its exact name. Run what it finds with run_read_tool or "
     "run_write_tool, and search before saying that something is not possible. "
     "Without search_tools, use the tools you see.\n"
@@ -342,7 +344,10 @@ def run_search(
         raise SurfaceError(
             f"Unknown group {group!r}. Groups: {', '.join(TOOL_GROUPS)}."
         )
-    return search_tools(searchable(surface, allowed), query or "", group, limit)
+    listed = {tool.name for tool in registry.list_all() if surface.lists(tool)}
+    return search_tools(
+        searchable(surface, allowed), query or "", group, limit, listed=listed
+    )
 
 
 def nearest(name: str, allowed: Iterable[str], count: int = 3) -> list[str]:

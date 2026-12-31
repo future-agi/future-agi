@@ -14,7 +14,8 @@ run_environment:
     list_run_calls with it, then open single trials with get_call_execution. To repeat only what failed, send
     source_run_id with only. get_environment_run_plan shows cost and blockers without starting; stop_simulation_run stops
     a run that is going.
-  keywords: [simulate, test my agent, launch, kick off, rerun failed, regression, voice test]
+  keywords:
+    [simulate, test agent, launch, kick off, rerun failed, regression, voice test, persona, caller]
   # A copied 1 would override the trials of the run that source_run_id repeats.
   no_default: [trials]
   params:
@@ -273,7 +274,7 @@ list_environment_versions:
     default. The id values, not labels such as v3, are what run_environment, get_environment_version_diff and
     set_environment_default_version take. Also lists locked_versions. A field without a value is left out. For all
     versions of an agent use list_agent_versions.
-  keywords: [history, which version, suite version, benchmark lock]
+  keywords: [history, suite version, benchmark lock, changes, older]
   params:
     id: *env
 

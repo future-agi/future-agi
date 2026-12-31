@@ -582,12 +582,15 @@
       },
       "title": "Score a dataset again",
       "keywords": [
-        "re-run",
+        "re run",
         "rescore",
         "regrade",
-        "start checks",
-        "evaluate",
-        "retry failed scores"
+        "start check",
+        "evaluate again",
+        "retry failed scores",
+        "error cells",
+        "broken",
+        "judge column"
       ]
     },
     {
@@ -1580,10 +1583,12 @@
       "keywords": [
         "spend",
         "price",
-        "latency",
-        "slower",
-        "model usage",
-        "token count"
+        "slower model",
+        "token count",
+        "usage",
+        "money per column",
+        "cost per row",
+        "average reply"
       ]
     },
     {
@@ -1660,7 +1665,10 @@
         "overwrite",
         "wrong expected answer",
         "change value",
-        "redact"
+        "redact",
+        "golden row",
+        "label",
+        "correct"
       ]
     },
     {
@@ -2347,7 +2355,7 @@
     },
     {
       "name": "list_prompt_versions",
-      "description": "List the versions of one prompt, highest first: version name, labels, commit message, model, whether it is a draft or the default (live) version, and the first 300 characters of the text. The complete text of a version is in get_prompt_run.",
+      "description": "List the versions of one prompt, highest first: version name, labels, commit message, model, whether it is a draft or the default (live) version, and the first 300 characters of the text. The complete text of a version and the output of its last run are in get_prompt_run.",
       "group": "prompts",
       "inputSchema": {
         "type": "object",
@@ -2563,8 +2571,9 @@
       "keywords": [
         "rename prompt",
         "move prompt",
-        "prompt folder",
-        "prompt metadata"
+        "prompt metadata",
+        "untitled",
+        "note"
       ]
     },
     {
@@ -2858,11 +2867,14 @@
       },
       "title": "Run a prompt or save its text",
       "keywords": [
-        "execute prompt",
+        "execute",
         "test prompt",
         "edit prompt",
         "change system prompt",
-        "prompt variables"
+        "variables",
+        "try",
+        "workbench",
+        "cheaper"
       ]
     },
     {
@@ -2915,11 +2927,13 @@
       },
       "title": "Get prompt run results",
       "keywords": [
-        "prompt output",
         "model answer",
         "run status",
-        "poll prompt",
-        "old prompt version"
+        "poll",
+        "old version",
+        "workbench",
+        "finished",
+        "latest result"
       ]
     },
     {
@@ -3629,10 +3643,13 @@
         "custom judge",
         "new evaluator",
         "rubric",
-        "LLM as a judge",
-        "custom metric",
+        "llm judge",
+        "metric",
         "scorer",
-        "grader"
+        "grader",
+        "python code check",
+        "strict pass fail",
+        "own eval"
       ]
     },
     {
@@ -3904,7 +3921,11 @@
         "change criteria",
         "judge prompt",
         "stricter",
-        "new version"
+        "loosen",
+        "rename",
+        "correct description",
+        "too harsh",
+        "evaluator"
       ]
     },
     {
@@ -4318,7 +4339,6 @@
           },
           "template_type": {
             "type": "string",
-            "default": "",
             "minLength": 1,
             "enum": [
               "Futureagi",
@@ -4797,12 +4817,16 @@
       },
       "title": "Search spans",
       "keywords": [
-        "tool errors",
-        "LLM calls",
-        "model calls",
-        "failed steps",
+        "error",
+        "llm call",
+        "model call",
+        "failed step",
         "retriever",
-        "observations"
+        "observation",
+        "slowest step",
+        "planner",
+        "took longest",
+        "tool call"
       ]
     },
     {
@@ -5182,12 +5206,15 @@
       "title": "List online evaluation tasks",
       "keywords": [
         "live scoring",
-        "monitoring",
-        "production evals",
-        "judge stopped",
+        "monitor production",
+        "eval judge",
+        "pause",
+        "stopped",
         "automatic scoring",
-        "grading live traffic",
-        "online evaluations running"
+        "live traffic",
+        "online evaluation",
+        "sampling",
+        "wipe results"
       ]
     },
     {
@@ -5232,12 +5259,16 @@
       },
       "title": "Get an online evaluation task",
       "keywords": [
-        "is it finished",
+        "finished",
         "stuck",
         "no new scores",
         "backfill progress",
-        "how many rows",
-        "coverage"
+        "rows covered",
+        "online eval",
+        "sampling",
+        "paused",
+        "live scoring",
+        "result old"
       ]
     },
     {
@@ -5848,11 +5879,16 @@
       },
       "title": "List eval configs",
       "keywords": [
-        "attached judges",
-        "project evaluators",
-        "which model grades",
-        "what is it reading",
-        "configured checks"
+        "attached judge",
+        "project evaluator",
+        "model grader",
+        "configured checks",
+        "live scoring",
+        "online eval set",
+        "traces automatically",
+        "sample",
+        "every span",
+        "traffic"
       ]
     },
     {
@@ -5971,11 +6007,14 @@
       "title": "Set up an evaluation on a project",
       "keywords": [
         "attach judge",
-        "make attachable",
+        "attachable",
         "map inputs",
         "configure evaluator",
         "live traces",
-        "online check"
+        "online check",
+        "score span",
+        "traffic",
+        "sampling"
       ]
     },
     {
@@ -6009,7 +6048,6 @@
               "annotation_metric",
               "system_metric"
             ],
-            "default": "",
             "description": "Omit for all. system_metric is built-in columns; some are only for charts, and a filter on one is refused with the columns that work."
           },
           "source": {
@@ -6019,7 +6057,6 @@
               "spans",
               "sessions"
             ],
-            "default": "",
             "description": "traces for search_traces, spans for list_spans, sessions for list_sessions. Your own attributes are under traces and spans only; list_sessions takes the same names."
           },
           "page_size": {
@@ -6030,7 +6067,6 @@
           },
           "cursor_mode": {
             "type": "boolean",
-            "default": false,
             "description": "Always true."
           },
           "cursor": {
@@ -6288,11 +6324,16 @@
       },
       "title": "List alert rules",
       "keywords": [
-        "monitors",
-        "thresholds",
-        "is it monitored",
-        "no alert",
-        "muted"
+        "monitor",
+        "threshold",
+        "notification",
+        "muted",
+        "pager",
+        "fired",
+        "spike warning",
+        "overnight",
+        "watch",
+        "email"
       ]
     },
     {
@@ -6343,7 +6384,10 @@
         "halt",
         "too expensive",
         "turn off judge",
-        "disable"
+        "disable",
+        "live online eval",
+        "nightly",
+        "sandbox"
       ]
     },
     {
@@ -7330,7 +7374,7 @@
     },
     {
       "name": "get_error_cluster",
-      "description": "Return one issue: what goes wrong, how often, a failing trace, a working trace when one is known, and rca, the stored root cause with the fix, a confidence and evidence_trace_ids. When rca is empty nobody has run the analysis yet, so read description and fix_hypothesis; start_error_cluster_analysis runs a paid analysis of one trace. Open a trace with get_trace, passing row.project_id too. For what the failing traces have in common, use get_error_cluster_overview.",
+      "description": "Return one issue: what goes wrong, how often, a failing trace, a working trace when one is known, and rca, the stored root cause with the fix, a confidence and evidence_trace_ids. When rca is empty nobody has run the analysis yet, so read description and fix_hypothesis; start_error_cluster_analysis runs a paid analysis of one trace. Open a trace with get_trace, passing row.project_id too. For the trend and what the failing traces have in common, use get_error_cluster_overview; for all of them with cost and tokens, list_error_cluster_traces.",
       "group": "error_feed",
       "inputSchema": {
         "type": "object",
@@ -7459,12 +7503,15 @@
       },
       "title": "Compare failing and passing traces",
       "keywords": [
-        "in common",
-        "pattern",
+        "common pattern",
         "trend",
         "getting worse",
         "errors per day",
-        "difference"
+        "difference",
+        "root cause group",
+        "failing vs passing",
+        "since deploy",
+        "started"
       ],
       "entitlement": "error_feed"
     },
@@ -7533,10 +7580,14 @@
       "title": "List traces of an issue",
       "keywords": [
         "failing examples",
-        "inputs",
         "affected runs",
-        "cost of an issue",
-        "regression set"
+        "cost of issue",
+        "regression set",
+        "group",
+        "wrong answers",
+        "worst",
+        "dataset of failures",
+        "biggest"
       ],
       "entitlement": "error_feed"
     },
@@ -7614,12 +7665,15 @@
       "title": "List annotation queues",
       "keywords": [
         "human review",
-        "labeling",
         "labelling",
         "reviewers",
         "backlog",
         "feedback",
-        "grading"
+        "grading",
+        "comments",
+        "disagreement",
+        "agree",
+        "marked complete"
       ]
     },
     {
@@ -7900,11 +7954,16 @@
       },
       "title": "Open a queue item",
       "keywords": [
-        "what did reviewers say",
-        "given labels",
+        "what reviewer said",
+        "given label",
         "verdict",
-        "item content",
-        "label options"
+        "label options",
+        "human labelled",
+        "disagree",
+        "agreed",
+        "thumbs",
+        "comment",
+        "rating"
       ]
     },
     {
@@ -9167,7 +9226,7 @@
     },
     {
       "name": "get_experiment_results",
-      "description": "Compare the variants of one experiment, to see which prompt or model did best. table_data has one entry per variant: the average score of every evaluator from 0 to 100, tokens, and average_response_time in milliseconds. reverse_output true in column_config means that lower is better. Only scored_rows are in an average, and 0 with no scored rows means no result yet. It has no cost figure, and rank stays empty until somebody ranks the variants in the app. For single rows use get_dataset.",
+      "description": "Compare the variants of one experiment, to see which prompt or model did best. table_data has one entry per variant: the average score of every evaluator, tokens, and average_response_time in milliseconds. Scores are 0 to 100, but choices that are numbers, such as 1 to 5, can keep their own scale. reverse_output true in column_config means that lower is better. Only scored_rows are in an average; 0 of them means no result yet, and an evaluator missing there has no average: read its rows with get_dataset. There is no cost, and rank is empty until somebody ranks the variants in the app.",
       "group": "experiments",
       "inputSchema": {
         "type": "object",
@@ -9330,9 +9389,11 @@
         "optimizer",
         "optimiser",
         "prompt improver",
-        "auto-tune",
+        "auto tune",
         "finished",
-        "failed"
+        "failed",
+        "best prompt",
+        "improvement"
       ],
       "entitlement": "optimization"
     },
@@ -9389,7 +9450,8 @@
         "improved prompt",
         "optimizer result",
         "trials",
-        "before and after"
+        "before after",
+        "best score"
       ],
       "entitlement": "optimization"
     },
@@ -9486,11 +9548,12 @@
       },
       "title": "Start a prompt optimization",
       "keywords": [
-        "improve prompt",
-        "auto-tune",
+        "improve prompt automatically",
         "tune wording",
         "optimizer",
-        "better prompt"
+        "better prompt",
+        "search ideas",
+        "tweak"
       ],
       "entitlement": "optimization"
     },
@@ -9750,14 +9813,15 @@
       "title": "List agents",
       "keywords": [
         "bot",
-        "assistant",
-        "voice agent",
+        "voice assistant",
         "chatbot",
         "vapi",
         "retell",
         "livekit",
-        "assistant id",
-        "connected"
+        "production version",
+        "rotate key secret",
+        "push main branch",
+        "pull code"
       ]
     },
     {
@@ -9822,7 +9886,6 @@
           },
           "status": {
             "type": "string",
-            "default": "",
             "enum": [
               "pending",
               "running",
@@ -9877,11 +9940,12 @@
       "title": "List runs of the workspace",
       "keywords": [
         "recent runs",
-        "simulation history",
-        "simulate",
+        "history",
         "latest simulation",
         "this week",
-        "failed runs"
+        "failed run",
+        "calls in run",
+        "any run"
       ]
     },
     {
@@ -11741,10 +11805,15 @@
       "title": "List an agent's versions",
       "keywords": [
         "history",
-        "releases",
-        "which version is live",
+        "release",
+        "live",
         "rollback",
-        "previous"
+        "previous",
+        "code change",
+        "newest build",
+        "env secret",
+        "bot",
+        "production line"
       ]
     },
     {
@@ -11797,9 +11866,13 @@
       "keywords": [
         "check status",
         "preflight",
-        "why did it fail",
         "validation",
-        "version passed"
+        "passed",
+        "failed",
+        "pushed to main",
+        "pulled branch",
+        "merged",
+        "helper"
       ]
     },
     {
@@ -12205,13 +12278,12 @@
       },
       "title": "Is this agent already connected",
       "keywords": [
-        "duplicate",
-        "hooked up",
         "already registered",
-        "already have",
-        "same assistant",
-        "existing",
-        "livekit url"
+        "duplicate",
+        "livekit agent name",
+        "wss server url",
+        "someone connected",
+        "exists"
       ],
       "requires_settings": [
         "HARNESS_VERSIONING_ENABLED"
@@ -12321,7 +12393,7 @@
     },
     {
       "name": "get_agent_version_code_tree",
-      "description": "List the files Future AGI stored for one version of a code agent, with size and kind (text, binary, too_large), at most 5,000. Use it to see whether a file such as .env was stored. Open one with get_agent_version_code_file. For what changed between versions use compare_agent_version_code.",
+      "description": "List the files Future AGI stored for one version of a code agent, with size and kind (text, binary, too_large), at most 5,000. Open one with get_agent_version_code_file. For what changed between versions use compare_agent_version_code.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -12370,13 +12442,12 @@
         "uploaded files",
         "folder",
         "source files",
-        "env file",
         "what was uploaded"
       ]
     },
     {
       "name": "get_agent_version_code_file",
-      "description": "Return the whole text of one file Future AGI stored for a version of a code agent, to see the code that really runs or compare it with a local copy. It comes back as stored, so a stored .env file shows its values. A binary file or one over 1 MB has a kind and no content. For the lines that changed between two versions use get_agent_version_code_patches.",
+      "description": "Return the whole text of one file Future AGI stored for a version of a code agent, to see the code that really runs or compare it with a local copy. Files that hold secrets, such as .env or *.pem, come without content. A binary file or one over 1 MB has a kind and no content. For the lines that changed between two versions use get_agent_version_code_patches.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -12555,7 +12626,7 @@
     },
     {
       "name": "get_agent_version_code_patches",
-      "description": "Return the changed lines of chosen files between two versions of a code agent. Take the paths from compare_agent_version_code. A binary or very large file has no lines. Ask for a few files at a time, at most 25.",
+      "description": "Return the changed lines of chosen files between two versions of a code agent. Take the paths from compare_agent_version_code. A binary or very large file has no lines, and files that hold secrets, such as .env, come without them. Ask for a few files at a time, at most 25.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -12732,15 +12803,15 @@
       },
       "title": "List simulation environments",
       "keywords": [
-        "simulation environment",
-        "sim",
-        "simulate",
-        "test suite",
-        "voice test",
+        "simulation suite",
+        "sim env",
         "persona",
-        "eval run",
+        "caller",
+        "voice test",
+        "rebuild",
         "latest run",
         "pass rate",
+        "got worse",
         "chatbot test"
       ]
     },
@@ -14453,10 +14524,16 @@
       },
       "title": "Open a simulation environment",
       "keywords": [
-        "describe",
-        "what does it cover",
-        "tools simulated",
-        "evals used"
+        "sim env",
+        "run again",
+        "trial",
+        "persona",
+        "evals used",
+        "got worse",
+        "flipped",
+        "failing",
+        "latest run",
+        "pass rate"
       ]
     },
     {
@@ -14509,9 +14586,9 @@
       "keywords": [
         "persona",
         "simulated user",
-        "who",
+        "caller",
         "supervisor",
-        "characters"
+        "character"
       ],
       "requires_settings": [
         "HARNESS_VERSIONING_ENABLED",
@@ -16677,12 +16754,14 @@
       "title": "Run a simulation",
       "keywords": [
         "simulate",
-        "test my agent",
+        "test agent",
         "launch",
         "kick off",
         "rerun failed",
         "regression",
-        "voice test"
+        "voice test",
+        "persona",
+        "caller"
       ]
     },
     {
@@ -17333,9 +17412,10 @@
       "title": "List an environment's versions",
       "keywords": [
         "history",
-        "which version",
         "suite version",
-        "benchmark lock"
+        "benchmark lock",
+        "changes",
+        "older"
       ],
       "requires_settings": [
         "HARNESS_VERSIONING_ENABLED"
@@ -20899,12 +20979,16 @@
       },
       "title": "List an environment's runs",
       "keywords": [
-        "run history",
-        "previous simulations",
+        "history",
+        "previous simulation",
         "last week",
         "trend",
         "pass rate",
-        "regression"
+        "regression",
+        "got worse",
+        "flipped scenario",
+        "trials",
+        "finished"
       ]
     },
     {
@@ -21046,13 +21130,15 @@
       "title": "Read a run's results",
       "keywords": [
         "failed trials",
-        "why red",
-        "results",
+        "red results",
         "simulated conversations",
         "progress",
-        "is it finished",
+        "finished",
         "pass rate",
-        "test cases"
+        "test case",
+        "persona",
+        "transcript",
+        "caller"
       ]
     },
     {
@@ -21233,11 +21319,11 @@
       },
       "title": "Where trials of a scenario diverge",
       "keywords": [
-        "flaky",
-        "split",
-        "different path",
-        "nondeterministic",
-        "compare attempts"
+        "tries diverged",
+        "where split",
+        "same scenario different path",
+        "branches",
+        "repeat attempts"
       ]
     },
     {
@@ -21529,13 +21615,13 @@
       },
       "title": "Grade a finished run with a new eval",
       "keywords": [
-        "score",
-        "judge",
-        "metric",
-        "add check",
-        "evaluator",
-        "eval template",
-        "finished run"
+        "score finished calls",
+        "attach judge",
+        "afterwards",
+        "same conversations",
+        "politeness",
+        "without calling again",
+        "last run"
       ]
     },
     {
@@ -23684,11 +23770,13 @@
       },
       "title": "Get a candidate's patch",
       "keywords": [
-        "diff",
-        "what changed",
-        "show the fix",
         "winner",
-        "download"
+        "diff",
+        "git apply",
+        "locally",
+        "best attempt",
+        "code change",
+        "candidate fix"
       ],
       "entitlement": "fix_my_agent"
     },
@@ -23919,10 +24007,10 @@
       "title": "Find fix attempts for issues",
       "keywords": [
         "already tried",
-        "auto fix",
-        "fix status",
-        "duplicate work",
-        "issue history"
+        "duplicate fix",
+        "attempts on issue",
+        "fixing runs",
+        "someone working"
       ],
       "entitlement": "fix_my_agent"
     },
@@ -24327,8 +24415,13 @@
         "base url",
         "endpoint",
         "proxy",
-        "connect",
-        "gateway status"
+        "connected gateway",
+        "status",
+        "providers",
+        "model fallback",
+        "timeout",
+        "rate limit",
+        "routes"
       ]
     },
     {
@@ -24858,12 +24951,16 @@
       },
       "title": "Get gateway totals",
       "keywords": [
-        "spend",
-        "LLM cost",
+        "llm spend",
+        "cost",
         "p95",
         "error rate",
         "traffic",
-        "cache hits"
+        "cache hit",
+        "provider",
+        "rate limit",
+        "expensive",
+        "429"
       ]
     },
     {
@@ -24988,10 +25085,16 @@
       },
       "title": "List dashboards",
       "keywords": [
-        "panels",
-        "reports",
-        "saved views",
-        "overview"
+        "panel",
+        "report",
+        "saved view",
+        "overview board",
+        "tile",
+        "health",
+        "widget chart",
+        "latency line",
+        "ops",
+        "add widget"
       ]
     },
     {
@@ -25037,8 +25140,11 @@
       "title": "Open a dashboard",
       "keywords": [
         "panels",
-        "chart setup",
-        "metric definition"
+        "tile",
+        "board setup",
+        "metric definition",
+        "number shown",
+        "widget chart"
       ]
     },
     {
@@ -25092,7 +25198,10 @@
       "keywords": [
         "new board",
         "chart board",
-        "dashboard setup"
+        "setup",
+        "monday report",
+        "daily numbers",
+        "team overview"
       ]
     },
     {
@@ -25212,7 +25321,12 @@
       "keywords": [
         "charts",
         "panels",
-        "widget list"
+        "tile",
+        "board overview",
+        "filter",
+        "count",
+        "latency line",
+        "wrong number"
       ]
     },
     {
@@ -25264,8 +25378,12 @@
       "title": "Read dashboard widget",
       "keywords": [
         "panel config",
-        "widget details",
-        "chart query"
+        "query",
+        "tile",
+        "filter",
+        "swap line bar",
+        "always zero",
+        "board"
       ]
     },
     {
@@ -25358,7 +25476,12 @@
         "add panel",
         "new graph",
         "save chart",
-        "plot"
+        "plot",
+        "board",
+        "error rate",
+        "p95 latency",
+        "daily volume",
+        "tile"
       ]
     },
     {
@@ -25515,7 +25638,10 @@
       "keywords": [
         "run chart",
         "panel data",
-        "graph numbers"
+        "graph numbers",
+        "tile",
+        "always zero",
+        "count on board"
       ]
     },
     {
@@ -26132,11 +26258,16 @@
       },
       "title": "Query dashboard metrics",
       "keywords": [
-        "p95",
+        "p95 latency",
         "cost trend",
         "error rate",
-        "pass rate",
-        "chart"
+        "pass rate chart",
+        "token volume",
+        "traffic per year",
+        "compare months",
+        "average per user",
+        "slow requests",
+        "total spend"
       ]
     },
     {
@@ -26252,10 +26383,16 @@
       },
       "title": "List chartable metrics",
       "keywords": [
-        "eval scores",
-        "dimensions",
-        "fields",
-        "chart catalog"
+        "eval score",
+        "dimension field",
+        "chart",
+        "token volume",
+        "cost per model",
+        "error rate",
+        "p95 latency",
+        "daily traffic",
+        "total requests",
+        "split by user"
       ]
     },
     {
@@ -26383,8 +26520,11 @@
       "title": "List filter values",
       "keywords": [
         "distinct values",
-        "filter choices",
-        "attribute values"
+        "choices",
+        "attribute values",
+        "which environments",
+        "which models",
+        "users"
       ]
     },
     {
@@ -26561,7 +26701,11 @@
         "runbook",
         "prompt library",
         "best practices",
-        "agent guide"
+        "agent guide",
+        "production label",
+        "publish",
+        "policy",
+        "loaded"
       ]
     },
     {
@@ -26635,10 +26779,12 @@
       "title": "List the files of a skill",
       "keywords": [
         "manifest",
-        "folder",
-        "contents",
-        "references",
-        "scripts"
+        "folder contents",
+        "reference",
+        "scripts",
+        "skill md",
+        "edit file",
+        "production"
       ]
     },
     {
@@ -28019,9 +28165,13 @@
       "keywords": [
         "history",
         "changelog",
-        "who changed",
+        "changes",
         "rollback",
-        "previous version"
+        "previous version",
+        "production label",
+        "newest",
+        "sign off",
+        "moved"
       ]
     },
     {
@@ -28505,9 +28655,11 @@
         "adoption",
         "unused",
         "regression",
-        "who uses",
-        "which version",
-        "statistics"
+        "usage per version",
+        "statistics",
+        "which agent loaded",
+        "dead",
+        "read"
       ]
     },
     {
@@ -28570,10 +28722,11 @@
       },
       "title": "Check for a skill load",
       "keywords": [
+        "who loaded",
+        "anyone used",
+        "last read",
         "picked up",
-        "adopted",
-        "tracing works",
-        "new version in use"
+        "when"
       ]
     },
     {

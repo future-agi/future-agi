@@ -7,7 +7,9 @@ list_eval_tasks:
     filters, and last_run for each, newest first. The id is what get_eval_task,
     pause_eval_task, resume_eval_task and update_eval_task take. Evaluations on a dataset
     are in list_dataset_evaluations.
-  keywords: [live scoring, monitoring, production evals, judge stopped, automatic scoring, grading live traffic, online evaluations running]
+  keywords:
+    [live scoring, monitor production, eval judge, pause, stopped, automatic scoring, live traffic,
+     online evaluation, sampling, wipe results]
   params:
     project_id: 'Project ID from list_projects. Without it, tasks of every project in the workspace.'
     name: 'Part of the task name, in any letter case.'
@@ -27,7 +29,9 @@ get_eval_task:
     list_eval_task_errors says why. The evaluations, their input mapping and judge
     model are in list_eval_configs with task_id. Scores are read with search_traces or
     run_sql.
-  keywords: [is it finished, stuck, no new scores, backfill progress, how many rows, coverage]
+  keywords:
+    [finished, stuck, no new scores, backfill progress, rows covered, online eval, sampling,
+     paused, live scoring, result old]
   params:
     id: 'Task ID from list_eval_tasks or create_eval_task.'
 
@@ -149,7 +153,9 @@ pause_eval_task:
     Pause a running online evaluation task, so that it scores nothing more and costs
     nothing more. All results stay. Only a task with status running can be paused, and
     evaluations already in progress may still finish. resume_eval_task continues it.
-  keywords: [stop scoring, hold, halt, too expensive, turn off judge, disable]
+  keywords:
+    [stop scoring, hold, halt, too expensive, turn off judge, disable, live online eval, nightly,
+     sandbox]
   params:
     eval_task_id: 'Task ID from list_eval_tasks.'
 
@@ -173,7 +179,9 @@ list_eval_configs:
     same project; eval_template is the evaluation it runs. task_id gives what one online
     task scores with, project_id everything set up on a project. create_eval_config adds
     a missing one.
-  keywords: [attached judges, project evaluators, which model grades, what is it reading, configured checks]
+  keywords:
+    [attached judge, project evaluator, model grader, configured checks, live scoring, online eval
+     set, traces automatically, sample, every span, traffic]
   params:
     project_id: 'Project ID from list_projects. Without it, configs of every project in the workspace.'
     task_id: 'Task ID from list_eval_tasks: only the configs this task uses.'
@@ -188,7 +196,9 @@ create_eval_config:
     input comes from, and scores nothing by itself. Names are unique in a project;
     list_eval_configs shows the existing ones. get_span shows the attributes a span really has; rows without
     a mapped attribute are skipped.
-  keywords: [attach judge, make attachable, map inputs, configure evaluator, live traces, online check]
+  keywords:
+    [attach judge, attachable, map inputs, configure evaluator, live traces, online check, score
+     span, traffic, sampling]
   require: [name, mapping]
   params:
     eval_template: 'Evaluation ID from list_eval_templates.'

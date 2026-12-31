@@ -4,7 +4,9 @@ list_gateways:
     Return the base_url of the AI gateway, its health, and how many providers and models are set up.
     Use it to find the address an OpenAI-compatible client must call. Every organization has exactly
     one gateway, with the id "default"; its settings are in get_gateway_config.
-  keywords: [base url, endpoint, proxy, connect, gateway status]
+  keywords:
+    [base url, endpoint, proxy, connected gateway, status, providers, model fallback, timeout, rate
+     limit, routes]
 
 get_gateway_config:
   title: Read the gateway settings
@@ -102,7 +104,8 @@ get_gateway_analytics:
     before. Without start and end it covers the last 24 hours. It has no split by model, user or key;
     for single requests use list_gateway_request_logs. For the Future AGI bill use
     get_usage_overview.
-  keywords: [spend, LLM cost, p95, error rate, traffic, cache hits]
+  keywords:
+    [llm spend, cost, p95, error rate, traffic, cache hit, provider, rate limit, expensive, "429"]
   drop: [granularity]
   params:
     start: 'Start of the range, ISO 8601 with zone, for example 2026-12-24T00:00:00Z. Default: 24 hours ago.'

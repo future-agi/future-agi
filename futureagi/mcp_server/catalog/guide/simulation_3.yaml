@@ -13,7 +13,9 @@ list_environment_runs:
     scenario and trial counts, versions used and cost. Take run_test_id from the row in list_harness_environments. Read a
     run with list_run_calls; compare two or more with compare_environment_runs. For the runs of one agent over all
     environments use list_agent_runs.
-  keywords: [run history, previous simulations, last week, trend, pass rate, regression]
+  keywords:
+    [history, previous simulation, last week, trend, pass rate, regression, got worse, flipped
+     scenario, trials, finished]
   params:
     run_test_id: "run_test_id of the environment in list_harness_environments. It is not the environment ID."
     status: "Only runs in this state."
@@ -28,7 +30,9 @@ list_run_calls:
     and the checks that did not pass. This is the tool to poll while a run goes and to find what failed: execution.status
     ends as completed, failed or cancelled. Long reasons are cut; get_call_execution has them whole, with the transcript.
     For percentiles, costs and failure breakdowns of the whole run use get_run_analytics.
-  keywords: [failed trials, why red, results, simulated conversations, progress, is it finished, pass rate, test cases]
+  keywords:
+    [failed trials, red results, simulated conversations, progress, finished, pass rate, test case,
+     persona, transcript, caller]
   params:
     test_execution_id: &run "Run ID: test_execution_id from run_environment or last_run in list_harness_environments, or id from list_environment_runs."
     search: "Text in the goal, scenario name, end reason or error message, any case."
@@ -70,7 +74,7 @@ get_run_trial_routes:
     Line up all trials of one scenario in a run, step by step, and show the first step where they went different ways. Use
     it when the same scenario passes once and fails another time. tool_calls adds the tools called; compare puts two
     trials side by side.
-  keywords: [flaky, split, different path, nondeterministic, compare attempts]
+  keywords: [tries diverged, where split, same scenario different path, branches, repeat attempts]
   params:
     test_execution_id: *run
     scenario_key: "source_scenario_key of a call in list_run_calls."
@@ -111,7 +115,9 @@ add_run_evaluation:
     Add an evaluation to an environment and grade the calls of one finished run with it, without running the calls again.
     Later runs of the environment use it too. Grading calls models and may incur usage charges. To repeat evals the
     environment already has use rerun_run_evaluations.
-  keywords: [score, judge, metric, add check, evaluator, eval template, finished run]
+  keywords:
+    [score finished calls, attach judge, afterwards, same conversations, politeness, without
+     calling again, last run]
   params:
     id: *env
     execution_id: &finished_run "Finished run: id from list_environment_runs, or test_execution_id."
