@@ -32,7 +32,6 @@ from simulate.services.harness_catalogue import (
     SUPPORT_LABELS,
     TASK_TYPE_LABELS,
 )
-from tfc.utils.serializer_fields import JsonValueField
 
 
 class HarnessReleaseParentSerializer(serializers.Serializer):
@@ -157,7 +156,6 @@ class HarnessReleaseSerializer(serializers.Serializer):
         help_text="Pinned container image provenance when built from a container image.",
     )
     benchmark_release = serializers.DictField(
-        child=JsonValueField(allow_null=True),
         allow_null=True,
         required=False,
     )

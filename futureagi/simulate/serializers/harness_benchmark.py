@@ -8,7 +8,6 @@ from rest_framework import serializers
 
 from simulate.models import HostedHarnessJob
 from tfc.utils.api_serializers import ViewerReadOnlyErrorSerializer
-from tfc.utils.serializer_fields import JsonValueField
 
 
 class HarnessBenchmarkImportForbiddenSerializer(ViewerReadOnlyErrorSerializer):
@@ -268,12 +267,8 @@ class HarnessBenchmarkCatalogEntrySerializer(serializers.Serializer):
     attribution = serializers.CharField(
         required=False, allow_blank=True, allow_null=True
     )
-    default_runtime_config = serializers.DictField(
-        child=JsonValueField(allow_null=True)
-    )
-    upstream_runtime_config = serializers.DictField(
-        child=JsonValueField(allow_null=True)
-    )
+    default_runtime_config = serializers.DictField()
+    upstream_runtime_config = serializers.DictField()
     known_failure_task = serializers.CharField()
     sample_tasks = serializers.ListField(child=serializers.CharField())
     subset_presets = HarnessBenchmarkSubsetPresetSerializer(many=True)

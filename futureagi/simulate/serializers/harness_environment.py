@@ -405,12 +405,8 @@ class HarnessEnvironmentFieldsSerializer(serializers.Serializer):
     # Whether the environment follows its agent's production version or stays
     # pinned to the one above.
     agent_policy = serializers.ChoiceField(choices=("follow", "pinned"))
-    benchmark_release = serializers.DictField(
-        child=JsonValueField(allow_null=True), allow_null=True, required=False
-    )
-    upstream_update = serializers.DictField(
-        child=JsonValueField(allow_null=True), allow_null=True, required=False
-    )
+    benchmark_release = serializers.DictField(allow_null=True, required=False)
+    upstream_update = serializers.DictField(allow_null=True, required=False)
     last_updated = serializers.DateTimeField(allow_null=True)
     created_at = serializers.DateTimeField()
 
@@ -2723,12 +2719,8 @@ class HarnessVersionsSerializer(serializers.Serializer):
     environment = HarnessVersionSerializer(many=True)
     suite = HarnessVersionSerializer(many=True)
     locked_versions = HarnessLockedVersionSerializer(many=True)
-    benchmark_release = serializers.DictField(
-        child=JsonValueField(allow_null=True), allow_null=True, required=False
-    )
-    upstream_update = serializers.DictField(
-        child=JsonValueField(allow_null=True), allow_null=True, required=False
-    )
+    benchmark_release = serializers.DictField(allow_null=True, required=False)
+    upstream_update = serializers.DictField(allow_null=True, required=False)
 
 
 class HarnessLockVersionSerializer(StrictInputSerializer):

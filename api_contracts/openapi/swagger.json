@@ -314383,20 +314383,16 @@
                     "title": "Default runtime config",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     }
                 },
                 "upstream_runtime_config": {
                     "title": "Upstream runtime config",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     }
                 },
                 "known_failure_task": {
@@ -315904,10 +315900,8 @@
                     "title": "Benchmark release",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -315915,10 +315909,8 @@
                     "title": "Upstream update",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -317132,10 +317124,8 @@
                     "title": "Benchmark release",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -317143,10 +317133,8 @@
                     "title": "Upstream update",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -330220,10 +330208,8 @@
                     "title": "Benchmark release",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -330231,10 +330217,8 @@
                     "title": "Upstream update",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 }
@@ -336267,9 +336251,7 @@
                     "type": "object",
                     "additionalProperties": {
                         "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -337796,10 +337778,8 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
+                            "type": "string",
+                            "x-nullable": true
                         }
                     }
                 },
@@ -337808,10 +337788,8 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
+                            "type": "string",
+                            "x-nullable": true
                         }
                     }
                 },
@@ -337820,10 +337798,8 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
+                            "type": "string",
+                            "x-nullable": true
                         }
                     }
                 },
@@ -337832,10 +337808,8 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
+                            "type": "string",
+                            "x-nullable": true
                         }
                     }
                 },
@@ -337844,10 +337818,8 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
+                            "type": "string",
+                            "x-nullable": true
                         }
                     }
                 },
@@ -337856,10 +337828,8 @@
                     "items": {
                         "type": "object",
                         "additionalProperties": {
-                            "type": "object",
-                            "x-nullable": true,
-                            "x-json-value": true,
-                            "description": "Any valid JSON value."
+                            "type": "string",
+                            "x-nullable": true
                         }
                     }
                 },
@@ -341651,10 +341621,8 @@
                     "title": "Benchmark release",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 }
@@ -346468,10 +346436,8 @@
                     "title": "Surface",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     },
                     "x-nullable": true
                 },
@@ -346830,10 +346796,8 @@
                     "title": "Arguments",
                     "type": "object",
                     "additionalProperties": {
-                        "type": "object",
-                        "x-nullable": true,
-                        "x-json-value": true,
-                        "description": "Any valid JSON value."
+                        "type": "string",
+                        "x-nullable": true
                     }
                 },
                 "ok": {
@@ -346843,9 +346807,7 @@
                 "output": {
                     "title": "Output",
                     "type": "object",
-                    "x-nullable": true,
-                    "x-json-value": true,
-                    "description": "Any valid JSON value."
+                    "x-nullable": true
                 }
             }
         },

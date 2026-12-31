@@ -1,8 +1,9 @@
-"""Regression tests for RL front-door, UI, evaluation, serializer, and key cleanup fixes."""
+"""Regression tests for RL front-door, UI, evaluation, and key cleanup fixes."""
 
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -14,32 +15,17 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import OrgApiKey
-from accounts.models.workspace import Workspace
 from simulate.models import (
     HarnessEnvironmentRelease,
+    HarnessEnvironmentVersion,
     HarnessLockedVersion,
     HarnessSuiteRelease,
-    HostedHarnessJob,
     RlEvaluation,
     RlEvaluationTrial,
     RlSession,
     RlTrainingRun,
 )
 from simulate.models.harness_versioning import HashKind
-from simulate.serializers.harness_benchmark import (
-    HarnessBenchmarkCatalogEntrySerializer,
-)
-from simulate.serializers.harness_environment import (
-    HarnessEnvironmentFieldsSerializer,
-    HarnessVersionsSerializer,
-)
-from simulate.serializers.harness_image_world import HarnessImageWorldResponseSerializer
-from simulate.serializers.harness_release import HarnessReleaseSerializer
-from simulate.serializers.harness_starting_records import (
-    HarnessStartingRecordSerializer,
-)
-from simulate.serializers.rl_access import RlAccessResponseSerializer
-from simulate.serializers.rl_ui import RlUiAttemptReplayItemSerializer
 from simulate.services import (
     hosted_harness,
     rl_corpora,
@@ -73,7 +59,6 @@ from simulate.tests.test_rl_ui_endpoints import (
     _ui_url,
 )
 from simulate.views.rl_front_door import TaskRangeView
-from tfc.utils.serializer_fields import JsonValueField
 
 __all__ = ["provider"]
 
@@ -448,6 +433,297 @@ def test_own_playable_refuses_ambiguous_published_release_name_across_two_enviro
     assert RlSession.no_workspace_objects.get(id=sid).locked_version_id == lock.id
 
 
+def _add_second_active_sealed_lock(
+    existing_lock: HarnessLockedVersion, user
+) -> HarnessLockedVersion:
+    """Create a second active sealed lock on the same environment with distinct digests."""
+    environment = existing_lock.environment
+    old_ev = existing_lock.environment_version
+    new_env_digest = "sha256:" + "1" * 64
+    new_suite_digest = "sha256:" + "2" * 64
+    env_release = HarnessEnvironmentRelease.no_workspace_objects.create(
+        organization=environment.organization,
+        digest=new_env_digest,
+        name=ENV,
+        object_key="releases/env-v2",
+        manifest={},
+    )
+    HarnessSuiteRelease.no_workspace_objects.create(
+        organization=environment.organization,
+        environment=env_release,
+        digest=new_suite_digest,
+        name="v2",
+        object_key="releases/suite-v2",
+        manifest={},
+    )
+    new_env_version = HarnessEnvironmentVersion.no_workspace_objects.create(
+        job=environment,
+        organization=environment.organization,
+        workspace=environment.workspace,
+        version_number=old_ev.version_number + 1,
+        status="active",
+        origin="manual",
+        hash=new_env_digest,
+        hash_kind=HashKind.RELEASE,
+        archive_object_key=f"{old_ev.archive_object_key}-v2",
+        archive_sha256="1" * 64,
+        archive_size=old_ev.archive_size,
+        parent=old_ev,
+    )
+    environment.environment_version = new_env_version
+    environment.save(update_fields=["environment_version", "updated_at"])
+    _suite(environment, _scenarios(20))
+    lock_version(
+        environment,
+        environment_version_id=new_env_version.id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    newer_lock = (
+        HarnessLockedVersion.no_workspace_objects.filter(environment=environment)
+        .exclude(id=existing_lock.id)
+        .order_by("-locked_at")
+        .first()
+    )
+    assert newer_lock is not None
+    newer_lock.suite_version.hash_kind = HashKind.RELEASE
+    newer_lock.suite_version.hash = new_suite_digest
+    newer_lock.suite_version.save(update_fields=["hash_kind", "hash"])
+    HarnessLockedVersion.no_workspace_objects.filter(id=newer_lock.id).update(
+        locked_at=existing_lock.locked_at + timedelta(minutes=5)
+    )
+    newer_lock.refresh_from_db()
+    existing_lock.refresh_from_db()
+    assert existing_lock.unlocked_at is None
+    assert newer_lock.unlocked_at is None
+    return newer_lock
+
+
+def test_own_playable_ambiguous_message_guides_lock_id_or_bound_key(
+    trainer, user, workspace, lock, storage
+):
+    _publish_second_lock_same_release_name(user, workspace, storage, lock)
+
+    ambiguous = trainer.post(
+        f"{BASE}/create_session",
+        data="",
+        content_type="text/plain",
+        HTTP_X_DEPLOYMENT=ENV,
+    )
+    assert ambiguous.status_code == 409
+    body = ambiguous.json()
+    assert body["error"] == "environment_ambiguous"
+    assert "send X-Lock-Id, or use a key limited to one environment" in body["message"]
+    assert "rename one" not in body["message"].lower()
+
+
+def test_own_playable_release_digest_pin_disambiguates_shared_release_name(
+    trainer, user, workspace, lock, storage
+):
+    second_lock = _publish_second_lock_same_release_name(user, workspace, storage, lock)
+
+    for digest, expected_lock in (
+        (lock.environment_version.hash, lock),
+        (lock.suite_version.hash, lock),
+        (
+            f"{second_lock.environment_version.hash}:{second_lock.suite_version.hash}",
+            second_lock,
+        ),
+    ):
+        pinned = trainer.post(
+            f"{BASE}/create_session",
+            data="",
+            content_type="text/plain",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_RELEASE_DIGEST=digest,
+        )
+        assert pinned.status_code == 200, (digest, pinned.content)
+        sid = _events(_content(pinned))[0][1]
+        assert (
+            RlSession.no_workspace_objects.get(id=sid).locked_version_id
+            == expected_lock.id
+        )
+
+    wrong_digest = trainer.post(
+        f"{BASE}/create_session",
+        data="",
+        content_type="text/plain",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_RELEASE_DIGEST="sha256:" + "0" * 64,
+    )
+    assert wrong_digest.status_code == 409
+    assert wrong_digest.json()["error"] == "lock_mismatch"
+
+    # When both environments share the exact same release digest, digest pin is still ambiguous.
+    second_lock.environment_version.hash = lock.environment_version.hash
+    second_lock.environment_version.save(update_fields=["hash"])
+    still_ambiguous = trainer.post(
+        f"{BASE}/create_session",
+        data="",
+        content_type="text/plain",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_RELEASE_DIGEST=lock.environment_version.hash,
+    )
+    assert still_ambiguous.status_code == 409
+    assert still_ambiguous.json()["error"] == "environment_ambiguous"
+
+
+def test_finish_training_run_with_policy_refuses_not_locked_when_environment_unlocked(
+    trainer, user, workspace, lock, storage, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    monkeypatch.setattr(
+        "simulate.services.rl_test_trials.begin", lambda *args, **kwargs: None
+    )
+
+    env_a = lock.environment
+    env_a.name = ENV
+    env_a.save(update_fields=["name", "updated_at"])
+
+    opened = trainer.post(
+        f"{BASE}/create_session",
+        data="",
+        content_type="text/plain",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_FI_TRAINING_RUN="unlocked-finish-run",
+        HTTP_X_FI_CHECKPOINT="ckpt-1",
+    )
+    assert opened.status_code == 200
+    assert _events(_content(opened))
+
+    # Another environment still serves the same name, while env_a is unlocked.
+    _publish_second_lock_same_release_name(user, workspace, storage, lock)
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        unlocked_at=timezone.now()
+    )
+
+    resp = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(
+            {
+                "training_run": "unlocked-finish-run",
+                "checkpoint": "ckpt-1",
+                "policy": {
+                    "base_url": "https://checkpoint.example.com/v1",
+                    "api_key": KEY,
+                    "model": "qwen-ckpt-1",
+                },
+            }
+        ),
+        content_type="application/json",
+    )
+    assert resp.status_code == 409, resp.content
+    assert resp.json()["error"] == "not_locked"
+
+    run = RlTrainingRun.no_workspace_objects.get(name="unlocked-finish-run")
+    assert run.state == RlTrainingRun.State.RUNNING
+    assert not RlEvaluation.no_workspace_objects.filter(training_run=run).exists()
+
+
+def test_finish_training_run_with_policy_honors_lock_id_and_verifies_lock_pin(
+    trainer, user, lock, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    monkeypatch.setattr(
+        "simulate.services.rl_test_trials.begin", lambda *args, **kwargs: None
+    )
+
+    older_lock = lock
+    newer_lock = _add_second_active_sealed_lock(older_lock, user)
+
+    opened = trainer.post(
+        f"{BASE}/create_session",
+        data="",
+        content_type="text/plain",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_LOCK_ID=str(older_lock.id),
+        HTTP_X_FI_TRAINING_RUN="pinned-finish-run",
+        HTTP_X_FI_CHECKPOINT="ckpt-1",
+    )
+    assert opened.status_code == 200
+    assert _events(_content(opened))
+
+    payload = {
+        "training_run": "pinned-finish-run",
+        "checkpoint": "ckpt-1",
+        "policy": {
+            "base_url": "https://checkpoint.example.com/v1",
+            "api_key": KEY,
+            "model": "qwen-ckpt-1",
+        },
+    }
+
+    # Matching X-Lock-Id paired with a mismatched X-Release-Digest must be refused.
+    bad_digest = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(payload),
+        content_type="application/json",
+        HTTP_X_LOCK_ID=str(older_lock.id),
+        HTTP_X_RELEASE_DIGEST=newer_lock.environment_version.hash,
+    )
+    assert bad_digest.status_code == 409, bad_digest.content
+    assert bad_digest.json()["error"] == "lock_mismatch"
+
+    # Unknown X-Lock-Id must be refused.
+    bad_lock = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(payload),
+        content_type="application/json",
+        HTTP_X_LOCK_ID=str(uuid.uuid4()),
+    )
+    assert bad_lock.status_code == 409, bad_lock.content
+    assert bad_lock.json()["error"] == "lock_mismatch"
+
+    run = RlTrainingRun.no_workspace_objects.get(name="pinned-finish-run")
+    assert run.state == RlTrainingRun.State.RUNNING
+    assert not RlEvaluation.no_workspace_objects.filter(training_run=run).exists()
+
+    # Pinning older_lock via X-Lock-Id evaluates older_lock instead of newer_lock.
+    ok = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(payload),
+        content_type="application/json",
+        HTTP_X_LOCK_ID=str(older_lock.id),
+    )
+    assert ok.status_code == 200, ok.content
+    ev = RlEvaluation.no_workspace_objects.get(id=ok.json()["evaluation_id"])
+    assert ev.locked_version_id == older_lock.id
+    assert ev.locked_version_id != newer_lock.id
+
+    # Pinning older_lock via X-Release-Digest alone also selects older_lock.
+    opened_digest = trainer.post(
+        f"{BASE}/create_session",
+        data="",
+        content_type="text/plain",
+        HTTP_X_DEPLOYMENT=ENV,
+        HTTP_X_LOCK_ID=str(older_lock.id),
+        HTTP_X_FI_TRAINING_RUN="digest-pinned-finish-run",
+        HTTP_X_FI_CHECKPOINT="ckpt-2",
+    )
+    assert opened_digest.status_code == 200
+    assert _events(_content(opened_digest))
+
+    ok_digest = trainer.post(
+        f"{BASE}/training_runs/finish",
+        data=json.dumps(
+            {
+                **payload,
+                "training_run": "digest-pinned-finish-run",
+                "checkpoint": "ckpt-2",
+            }
+        ),
+        content_type="application/json",
+        HTTP_X_RELEASE_DIGEST=(
+            f"{older_lock.environment_version.hash}:{older_lock.suite_version.hash}"
+        ),
+    )
+    assert ok_digest.status_code == 200, ok_digest.content
+    ev_digest = RlEvaluation.no_workspace_objects.get(
+        id=ok_digest.json()["evaluation_id"]
+    )
+    assert ev_digest.locked_version_id == older_lock.id
+
+
 # --- 6. Bulk delete vs start_evaluation concurrency & lock ordering -------------------
 
 
@@ -708,82 +984,10 @@ def test_held_out_list_and_runs_use_constant_queries_for_finished_evaluations(
     )
 
 
-# --- 8. Serializer JsonValueField across all 7 serializers ----------------------------
+# --- 8. Deleting an environment revokes its bound rl_trainer keys --------------------
 
 
-def test_all_seven_serializers_use_json_value_field_for_open_json_values():
-    rl_access_surface = RlAccessResponseSerializer().fields["surface"]
-    assert isinstance(rl_access_surface.child, JsonValueField)
-
-    replay_fields = RlUiAttemptReplayItemSerializer().fields
-    assert isinstance(replay_fields["arguments"].child, JsonValueField)
-    assert isinstance(replay_fields["output"], JsonValueField)
-    replay_ser = RlUiAttemptReplayItemSerializer(
-        data={
-            "role": "tool",
-            "tool": "lookup",
-            "arguments": {
-                "count": 3,
-                "active": True,
-                "tags": ["a"],
-                "nested": {"k": 1},
-            },
-            "ok": True,
-            "output": "plain scalar string",
-        }
-    )
-    assert replay_ser.is_valid(), replay_ser.errors
-
-    env_fields = HarnessEnvironmentFieldsSerializer().fields
-    assert isinstance(env_fields["benchmark_release"].child, JsonValueField)
-    assert isinstance(env_fields["upstream_update"].child, JsonValueField)
-
-    versions_fields = HarnessVersionsSerializer().fields
-    assert isinstance(versions_fields["benchmark_release"].child, JsonValueField)
-    assert isinstance(versions_fields["upstream_update"].child, JsonValueField)
-
-    release_fields = HarnessReleaseSerializer().fields
-    assert isinstance(release_fields["benchmark_release"].child, JsonValueField)
-
-    image_world_fields = HarnessImageWorldResponseSerializer().fields
-    for name in (
-        "tables",
-        "tools",
-        "personal_data",
-        "relationships",
-        "stages",
-        "not_read",
-    ):
-        assert isinstance(image_world_fields[name].child.child, JsonValueField), name
-
-    benchmark_fields = HarnessBenchmarkCatalogEntrySerializer().fields
-    assert isinstance(benchmark_fields["default_runtime_config"].child, JsonValueField)
-    assert isinstance(benchmark_fields["upstream_runtime_config"].child, JsonValueField)
-
-    starting_record_fields = HarnessStartingRecordSerializer().fields
-    assert isinstance(starting_record_fields["fields"].child, JsonValueField)
-    rec_ser = HarnessStartingRecordSerializer(
-        data={
-            "kind": "row",
-            "path": ["order", "id"],
-            "label": "order.id",
-            "table": "orders",
-            "key_field": "id",
-            "key": "ord-1",
-            "status": "seeded",
-            "summary": "ord-1",
-            "fields": {"id": "ord-1", "total_cents": 2500, "paid": True, "note": None},
-            "note": None,
-            "choices": [],
-        }
-    )
-    assert rec_ser.is_valid(), rec_ser.errors
-
-
-# --- 9. Deleting an environment revokes & hides its bound rl_trainer keys -------------
-
-
-def test_delete_environment_revokes_bound_rl_trainer_keys_and_hides_from_list(
+def test_delete_environment_revokes_bound_rl_trainer_keys(
     signed_in_client,
     user,
     workspace,
@@ -793,10 +997,6 @@ def test_delete_environment_revokes_bound_rl_trainer_keys_and_hides_from_list(
 ):
     env1 = _environment(user, workspace, storage, "env-del-1")
     env2 = _environment(user, workspace, storage, "env-del-2")
-    env3_already_deleted = _environment(user, workspace, storage, "env-del-3")
-    HostedHarnessJob.no_workspace_objects.filter(id=env3_already_deleted.id).update(
-        deleted=True, deleted_at=timezone.now()
-    )
 
     bound_1 = OrgApiKey.no_workspace_objects.create(
         organization=workspace.organization,
@@ -821,14 +1021,6 @@ def test_delete_environment_revokes_bound_rl_trainer_keys_and_hides_from_list(
         type="rl_trainer",
         minted_by=user,
         simulation_environment_id=None,
-    )
-    legacy_deleted_env_key = OrgApiKey.no_workspace_objects.create(
-        organization=workspace.organization,
-        workspace=workspace,
-        name="trainer-legacy-deleted-env",
-        type="rl_trainer",
-        minted_by=user,
-        simulation_environment_id=env3_already_deleted.id,
     )
 
     revoked_pairs: list[tuple[str, str | None]] = []
@@ -863,39 +1055,5 @@ def test_delete_environment_revokes_bound_rl_trainer_keys_and_hides_from_list(
     assert listed.status_code == 200, listed.content
     listed_ids = {str(row["id"]) for row in listed.json()["result"]["table"]}
     assert str(bound_1.id) not in listed_ids
-    assert str(legacy_deleted_env_key.id) not in listed_ids
     assert str(bound_2.id) in listed_ids
     assert str(ws_key.id) in listed_ids
-
-
-def test_get_secret_keys_hides_org_scoped_rl_trainer_key_for_deleted_env_in_other_workspace(
-    signed_in_client, user, workspace, storage
-):
-    other_ws = Workspace.objects.create(
-        organization=workspace.organization,
-        name="Secondary WS",
-        is_default=False,
-        is_active=True,
-        created_by=user,
-    )
-    env_in_other_ws = _environment(user, other_ws, storage, "env-other-ws")
-    HostedHarnessJob._base_manager.filter(id=env_in_other_ws.id).update(
-        deleted=True, deleted_at=timezone.now()
-    )
-
-    org_scoped_key = OrgApiKey(
-        organization=workspace.organization,
-        workspace=None,
-        name="trainer-org-scoped-deleted-other-ws",
-        type="rl_trainer",
-        minted_by=user,
-        simulation_environment_id=env_in_other_ws.id,
-    )
-    org_scoped_key.disable_auto_workspace_assignment = True
-    org_scoped_key.save(force_insert=True)
-    assert org_scoped_key.workspace_id is None
-
-    listed = signed_in_client.get("/accounts/key/get_secret_keys/?page_size=50")
-    assert listed.status_code == 200, listed.content
-    listed_ids = {str(row["id"]) for row in listed.json()["result"]["table"]}
-    assert str(org_scoped_key.id) not in listed_ids

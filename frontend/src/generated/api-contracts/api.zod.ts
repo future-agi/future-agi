@@ -102826,14 +102826,8 @@ export const SimulateApiHarnessBenchmarksListResponse = zod.object({
       evaluation_only: zod.boolean().optional(),
       module: zod.string().optional(),
       attribution: zod.string().optional(),
-      default_runtime_config: zod.record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      ),
-      upstream_runtime_config: zod.record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      ),
+      default_runtime_config: zod.record(zod.string(), zod.string()),
+      upstream_runtime_config: zod.record(zod.string(), zod.string()),
       known_failure_task: zod.string().min(1),
       sample_tasks: zod.array(zod.string().min(1)),
       subset_presets: zod.array(
@@ -103507,18 +103501,8 @@ export const SimulateApiHarnessEnvironmentsListResponse = zod.object({
         version_number: zod.number(),
       }),
       agent_policy: zod.enum(["follow", "pinned"]),
-      benchmark_release: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
-      upstream_update: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
+      benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+      upstream_update: zod.record(zod.string(), zod.string()).optional(),
       last_updated: zod.iso.datetime({ offset: true }),
       created_at: zod.iso.datetime({ offset: true }),
       agent: zod.object({
@@ -104813,18 +104797,8 @@ export const SimulateApiHarnessEnvironmentsReadResponse = zod.object({
       version_number: zod.number(),
     }),
     agent_policy: zod.enum(["follow", "pinned"]),
-    benchmark_release: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
-    upstream_update: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
+    benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+    upstream_update: zod.record(zod.string(), zod.string()).optional(),
     last_updated: zod.iso.datetime({ offset: true }),
     created_at: zod.iso.datetime({ offset: true }),
     flows_count: zod.number(),
@@ -105938,18 +105912,8 @@ export const SimulateApiHarnessEnvironmentsPartialUpdateResponse = zod.object({
       version_number: zod.number(),
     }),
     agent_policy: zod.enum(["follow", "pinned"]),
-    benchmark_release: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
-    upstream_update: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
+    benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+    upstream_update: zod.record(zod.string(), zod.string()).optional(),
     last_updated: zod.iso.datetime({ offset: true }),
     created_at: zod.iso.datetime({ offset: true }),
     flows_count: zod.number(),
@@ -119382,18 +119346,8 @@ export const SimulateApiHarnessEnvironmentsDraftsSaveDraftsResponse =
           label: zod.string().min(1),
         }),
       ),
-      benchmark_release: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
-      upstream_update: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
+      benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+      upstream_update: zod.record(zod.string(), zod.string()).optional(),
     }),
     not_active: zod
       .array(zod.record(zod.string(), zod.string()))
@@ -119646,18 +119600,8 @@ export const SimulateApiHarnessEnvironmentsEvaluationsSetToolCallEvaluationRespo
         version_number: zod.number(),
       }),
       agent_policy: zod.enum(["follow", "pinned"]),
-      benchmark_release: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
-      upstream_update: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
+      benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+      upstream_update: zod.record(zod.string(), zod.string()).optional(),
       last_updated: zod.iso.datetime({ offset: true }),
       created_at: zod.iso.datetime({ offset: true }),
       flows_count: zod.number(),
@@ -120982,18 +120926,8 @@ export const SimulateApiHarnessEnvironmentsEvaluationsEvalRequirementResponse =
         version_number: zod.number(),
       }),
       agent_policy: zod.enum(["follow", "pinned"]),
-      benchmark_release: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
-      upstream_update: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
+      benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+      upstream_update: zod.record(zod.string(), zod.string()).optional(),
       last_updated: zod.iso.datetime({ offset: true }),
       created_at: zod.iso.datetime({ offset: true }),
       flows_count: zod.number(),
@@ -130497,10 +130431,7 @@ export const SimulateApiHarnessEnvironmentsStartingRecordsResponse = zod.object(
             "The row in one line: its key, then up to 2 of its other values; null when missing.",
           ),
         fields: zod
-          .record(
-            zod.string(),
-            zod.looseObject({}).describe("Any valid JSON value."),
-          )
+          .record(zod.string(), zod.looseObject({}))
           .describe("The row as the world is seeded with it."),
         note: zod
           .string()
@@ -131543,12 +131474,8 @@ export const SimulateApiHarnessEnvironmentsVersionsResponse = zod.object({
       label: zod.string().min(1),
     }),
   ),
-  benchmark_release: zod
-    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
-    .optional(),
-  upstream_update: zod
-    .record(zod.string(), zod.looseObject({}).describe("Any valid JSON value."))
-    .optional(),
+  benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+  upstream_update: zod.record(zod.string(), zod.string()).optional(),
 });
 
 /**
@@ -132052,18 +131979,8 @@ export const SimulateApiHarnessEnvironmentsVersionsAgentDiscardAgentVersionRespo
         label: zod.string().min(1),
       }),
     ),
-    benchmark_release: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
-    upstream_update: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
+    benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+    upstream_update: zod.record(zod.string(), zod.string()).optional(),
   });
 
 /**
@@ -132748,18 +132665,8 @@ export const SimulateApiHarnessEnvironmentsVersionsLockVersionResponse =
         label: zod.string().min(1),
       }),
     ),
-    benchmark_release: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
-    upstream_update: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
+    benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+    upstream_update: zod.record(zod.string(), zod.string()).optional(),
   });
 
 /**
@@ -133335,18 +133242,8 @@ export const SimulateApiHarnessEnvironmentsVersionsUnlockVersionResponse =
         label: zod.string().min(1),
       }),
     ),
-    benchmark_release: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
-    upstream_update: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
+    benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+    upstream_update: zod.record(zod.string(), zod.string()).optional(),
   });
 
 /**
@@ -133802,18 +133699,8 @@ export const SimulateApiHarnessEnvironmentsVersionsMoveDefaultResponse =
         label: zod.string().min(1),
       }),
     ),
-    benchmark_release: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
-    upstream_update: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
+    benchmark_release: zod.record(zod.string(), zod.string()).optional(),
+    upstream_update: zod.record(zod.string(), zod.string()).optional(),
   });
 
 /**
@@ -133894,42 +133781,12 @@ export const SimulateApiHarnessImageWorldsListResponse = zod.object({
       resolved_image_digest: zod.string(),
       status: zod.string().optional(),
       design_job_id: zod.guid().optional(),
-      tables: zod.array(
-        zod.record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        ),
-      ),
-      tools: zod.array(
-        zod.record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        ),
-      ),
-      personal_data: zod.array(
-        zod.record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        ),
-      ),
-      relationships: zod.array(
-        zod.record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        ),
-      ),
-      stages: zod.array(
-        zod.record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        ),
-      ),
-      not_read: zod.array(
-        zod.record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        ),
-      ),
+      tables: zod.array(zod.record(zod.string(), zod.string())),
+      tools: zod.array(zod.record(zod.string(), zod.string())),
+      personal_data: zod.array(zod.record(zod.string(), zod.string())),
+      relationships: zod.array(zod.record(zod.string(), zod.string())),
+      stages: zod.array(zod.record(zod.string(), zod.string())),
+      not_read: zod.array(zod.record(zod.string(), zod.string())),
       artifact_sources: zod.looseObject({}).optional(),
       reviews: zod.record(zod.string(), zod.boolean()),
       checks: zod.record(zod.string(), zod.string().min(1)),
@@ -134035,42 +133892,12 @@ export const SimulateApiHarnessImageWorldsReadResponse = zod.object({
   resolved_image_digest: zod.string(),
   status: zod.string().optional(),
   design_job_id: zod.guid().optional(),
-  tables: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  tools: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  personal_data: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  relationships: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  stages: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  not_read: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
+  tables: zod.array(zod.record(zod.string(), zod.string())),
+  tools: zod.array(zod.record(zod.string(), zod.string())),
+  personal_data: zod.array(zod.record(zod.string(), zod.string())),
+  relationships: zod.array(zod.record(zod.string(), zod.string())),
+  stages: zod.array(zod.record(zod.string(), zod.string())),
+  not_read: zod.array(zod.record(zod.string(), zod.string())),
   artifact_sources: zod.looseObject({}).optional(),
   reviews: zod.record(zod.string(), zod.boolean()),
   checks: zod.record(zod.string(), zod.string().min(1)),
@@ -134118,42 +133945,12 @@ export const SimulateApiHarnessImageWorldsProveResponse = zod.object({
   resolved_image_digest: zod.string(),
   status: zod.string().optional(),
   design_job_id: zod.guid().optional(),
-  tables: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  tools: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  personal_data: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  relationships: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  stages: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  not_read: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
+  tables: zod.array(zod.record(zod.string(), zod.string())),
+  tools: zod.array(zod.record(zod.string(), zod.string())),
+  personal_data: zod.array(zod.record(zod.string(), zod.string())),
+  relationships: zod.array(zod.record(zod.string(), zod.string())),
+  stages: zod.array(zod.record(zod.string(), zod.string())),
+  not_read: zod.array(zod.record(zod.string(), zod.string())),
   artifact_sources: zod.looseObject({}).optional(),
   reviews: zod.record(zod.string(), zod.boolean()),
   checks: zod.record(zod.string(), zod.string().min(1)),
@@ -134213,42 +134010,12 @@ export const SimulateApiHarnessImageWorldsReviewResponse = zod.object({
   resolved_image_digest: zod.string(),
   status: zod.string().optional(),
   design_job_id: zod.guid().optional(),
-  tables: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  tools: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  personal_data: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  relationships: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  stages: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
-  not_read: zod.array(
-    zod.record(
-      zod.string(),
-      zod.looseObject({}).describe("Any valid JSON value."),
-    ),
-  ),
+  tables: zod.array(zod.record(zod.string(), zod.string())),
+  tools: zod.array(zod.record(zod.string(), zod.string())),
+  personal_data: zod.array(zod.record(zod.string(), zod.string())),
+  relationships: zod.array(zod.record(zod.string(), zod.string())),
+  stages: zod.array(zod.record(zod.string(), zod.string())),
+  not_read: zod.array(zod.record(zod.string(), zod.string())),
   artifact_sources: zod.looseObject({}).optional(),
   reviews: zod.record(zod.string(), zod.boolean()),
   checks: zod.record(zod.string(), zod.string().min(1)),
@@ -139540,12 +139307,7 @@ export const SimulateApiHarnessReleasesListResponse = zod.object({
             .optional(),
         })
         .optional(),
-      benchmark_release: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
+      benchmark_release: zod.record(zod.string(), zod.string()).optional(),
     }),
   ),
 });
@@ -139806,12 +139568,7 @@ export const SimulateApiHarnessReleasesCatalogueResponse = zod.object({
               .optional(),
           })
           .optional(),
-        benchmark_release: zod
-          .record(
-            zod.string(),
-            zod.looseObject({}).describe("Any valid JSON value."),
-          )
-          .optional(),
+        benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
       license_spdx: zod.string().optional(),
       license_label: zod.string().optional(),
@@ -140106,12 +139863,7 @@ export const SimulateApiHarnessReleasesCatalogueOpenEnvironmentsResponse =
               .optional(),
           })
           .optional(),
-        benchmark_release: zod
-          .record(
-            zod.string(),
-            zod.looseObject({}).describe("Any valid JSON value."),
-          )
-          .optional(),
+        benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
       license_spdx: zod.string().optional(),
       license_label: zod.string().optional(),
@@ -140470,12 +140222,7 @@ export const SimulateApiHarnessReleasesPublishingInstallResponse = zod.object({
           .optional(),
       })
       .optional(),
-    benchmark_release: zod
-      .record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      )
-      .optional(),
+    benchmark_release: zod.record(zod.string(), zod.string()).optional(),
   }),
 });
 
@@ -140630,12 +140377,7 @@ export const SimulateApiHarnessReleasesPublishingInstallsResponse = zod.object({
               .optional(),
           })
           .optional(),
-        benchmark_release: zod
-          .record(
-            zod.string(),
-            zod.looseObject({}).describe("Any valid JSON value."),
-          )
-          .optional(),
+        benchmark_release: zod.record(zod.string(), zod.string()).optional(),
       }),
     }),
   ),
@@ -144148,13 +143890,7 @@ export const SimulateApiRlAccessReadResponse = zod.object({
     zod.null(),
   ]),
   surface: zod
-    .union([
-      zod.record(
-        zod.string(),
-        zod.looseObject({}).describe("Any valid JSON value."),
-      ),
-      zod.null(),
-    ])
+    .union([zod.record(zod.string(), zod.string()), zod.null()])
     .optional(),
   trainer_key: zod.union([
     zod.object({
@@ -144396,19 +144132,9 @@ export const SimulateApiRlUiReadyAttemptsReadResponse = zod.object({
       role: zod.string().min(1),
       text: zod.string().optional(),
       tool: zod.string().optional(),
-      arguments: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
+      arguments: zod.record(zod.string(), zod.string()).optional(),
       ok: zod.boolean().optional(),
-      output: zod
-        .union([
-          zod.looseObject({}).describe("Any valid JSON value."),
-          zod.null(),
-        ])
-        .optional(),
+      output: zod.union([zod.looseObject({}), zod.null()]).optional(),
     }),
   ),
   not_scored_reason: zod.union([zod.string().min(1), zod.null()]),
@@ -145589,19 +145315,9 @@ export const SimulateApiRlUiAttemptsReadResponse = zod.object({
       role: zod.string().min(1),
       text: zod.string().optional(),
       tool: zod.string().optional(),
-      arguments: zod
-        .record(
-          zod.string(),
-          zod.looseObject({}).describe("Any valid JSON value."),
-        )
-        .optional(),
+      arguments: zod.record(zod.string(), zod.string()).optional(),
       ok: zod.boolean().optional(),
-      output: zod
-        .union([
-          zod.looseObject({}).describe("Any valid JSON value."),
-          zod.null(),
-        ])
-        .optional(),
+      output: zod.union([zod.looseObject({}), zod.null()]).optional(),
     }),
   ),
   not_scored_reason: zod.union([zod.string().min(1), zod.null()]),

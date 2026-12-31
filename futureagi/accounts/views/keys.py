@@ -4,7 +4,6 @@ from math import ceil
 
 import structlog
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
@@ -591,22 +590,10 @@ class SecretKeyAPIViewSet(ViewSet):
             # Build base queryset with select_related to avoid N+1 queries
             # Sandbox ingest keys and the platform's own emit keys belong to
             # the platform, not to the user.
-            # Imported here: accounts cannot depend on simulate at load.
-            from simulate.models import HostedHarnessJob
-
-            deleted_environments = HostedHarnessJob._base_manager.filter(
-                organization=user_organization,
-                deleted=True,
-                id=OuterRef("simulation_environment_id"),
-            )
             apiKeys = (
                 _managed_keys(user_organization, request)
                 .filter(deleted=False)
                 .exclude(type__in=("ingest", "platform_emit"))
-                .exclude(
-                    Q(type="rl_trainer", simulation_environment_id__isnull=False)
-                    & Exists(deleted_environments)
-                )
                 .select_related("user", "minted_by")
                 .annotate(creator_name=Coalesce("user__name", "minted_by__name"))
                 .order_by(order_by, "id")

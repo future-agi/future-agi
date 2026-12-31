@@ -10,7 +10,6 @@ from simulate.models.harness_image_world import (
     RELEASE_NAME_REGEX,
     REVIEW_SECTIONS,
 )
-from tfc.utils.serializer_fields import JsonValueField
 
 _CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 _MAX_SUPPLIED_ARTIFACT_BYTES = 5 * 1024 * 1024  # 5 MiB
@@ -171,24 +170,12 @@ class HarnessImageWorldResponseSerializer(serializers.Serializer):
     resolved_image_digest = serializers.CharField(allow_blank=True)
     status = serializers.SerializerMethodField()
     design_job_id = serializers.UUIDField(allow_null=True, read_only=True)
-    tables = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
-    tools = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
-    personal_data = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
-    relationships = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
-    stages = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
-    not_read = serializers.ListField(
-        child=serializers.DictField(child=JsonValueField(allow_null=True))
-    )
+    tables = serializers.ListField(child=serializers.DictField())
+    tools = serializers.ListField(child=serializers.DictField())
+    personal_data = serializers.ListField(child=serializers.DictField())
+    relationships = serializers.ListField(child=serializers.DictField())
+    stages = serializers.ListField(child=serializers.DictField())
+    not_read = serializers.ListField(child=serializers.DictField())
     artifact_sources = serializers.SerializerMethodField()
     reviews = serializers.DictField(child=serializers.BooleanField())
     checks = serializers.DictField(child=serializers.CharField())
