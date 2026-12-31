@@ -29,6 +29,14 @@ const access = vi.hoisted(() => ({
   archivedReady: false,
   canAdmin: true,
 }));
+// Whether the Omega Console is offered here; off unless a test turns it on.
+const omega = vi.hoisted(() => ({ enabled: false }));
+vi.mock("src/sections/omega/shell/useOmegaConsole", () => ({
+  useOmegaConsole: () => ({ enabled: omega.enabled }),
+}));
+vi.mock("src/sections/omega/shell/useOmegaProducts", () => ({
+  useOmegaProductStatus: () => "admitted",
+}));
 // posthog-js as a hosted build sees it. It reports itself uninitialised
 // unless a test turns it on, as the real module does in this suite.
 const posthogStub = vi.hoisted(() => ({
@@ -86,7 +94,12 @@ vi.mock("../components/VersionSelect", () => ({
     </select>
   ),
 }));
-vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+// Only the toast is replaced: the Console's access check reaches the app
+// snackbar, whose styles wrap notistack's own components.
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
+}));
 vi.mock("src/api/skills/j1-migration-export", () => ({
   useMigrationExport: () => ({ mutateAsync: vi.fn() }),
 }));
@@ -1211,6 +1224,31 @@ describe("the usage window behind Runtime", () => {
       expect(reopened).not.toHaveProperty("cursor");
     },
   );
+});
+
+describe("Run in Omega Console", () => {
+  afterEach(() => {
+    omega.enabled = false;
+  });
+  const link = () =>
+    screen.queryByRole("link", { name: "Run in Omega Console" });
+
+  it("opens a Console chat with this skill, beside Edit", () => {
+    omega.enabled = true;
+    show();
+    expect(link()).toHaveAttribute(
+      "href",
+      "/dashboard/console/chat?platformSkill=skill-a&skillName=support-policy",
+    );
+    expect(
+      screen.getByRole("link", { name: "Resume your draft" }),
+    ).toBeVisible();
+  });
+
+  it("is absent where the Console is off", () => {
+    show();
+    expect(link()).toBeNull();
+  });
 });
 
 describe("with skillTraces off, nothing from runtime/ renders", () => {

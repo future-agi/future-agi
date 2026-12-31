@@ -55,6 +55,7 @@ import { useConsoleKey } from "./use-console-key";
 import { useConsoleReauth } from "./use-console-reauth";
 import { useConsoleSignInExpired } from "./useConsoleSignInExpired";
 import { useHostNavigateMessages } from "./use-host-navigate";
+import { useHostSkillsMessages } from "./use-host-skills";
 import { useHostWorkspaceMessages } from "./use-host-workspaces";
 
 // The Omega Console in a full-width frame. The frame gets fresh Omega session
@@ -193,6 +194,8 @@ export default function ConsoleFrame({
     expectedOrigin,
     enabled: connected,
   });
+  // The workspace's skills from /dashboard/skills (use-host-skills.js).
+  useHostSkillsMessages({ containerRef, expectedOrigin, enabled: connected });
   // The bridge the Console uses to open the app palette (mounted once for the
   // whole route by its layout) and to hand it its commands.
   useConsolePaletteBridge({ containerRef, expectedOrigin, enabled: connected });
