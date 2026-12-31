@@ -4417,6 +4417,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT, DEADLOCK_PARTIAL_RETRY_MESSAGE
             )
+        except (Http404, APIException):
+            raise
         except (DjangoValidationError, ValueError):
             return self._gm.bad_request("Invalid template ID.")
         except Exception as e:

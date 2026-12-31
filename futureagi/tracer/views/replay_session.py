@@ -1,10 +1,12 @@
 from typing import cast
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.http import Http404
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import APIException, NotFound, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -167,8 +169,11 @@ class ReplaySessionView(ViewSet):
             serializer = self.get_serializer(replay_session)
             return self._gm.success_response(serializer.data)
 
-        except ReplaySession.DoesNotExist:
+        except (ReplaySession.DoesNotExist, DjangoValidationError, ValueError):
             return self._gm.not_found(get_error_message("REPLAY_SESSION_NOT_FOUND"))
+
+        except (Http404, APIException):
+            raise
 
         except Exception as e:
             logger.exception("Error retrieving replay session", error=str(e))

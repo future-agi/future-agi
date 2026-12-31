@@ -12,6 +12,7 @@ from typing import Any
 
 import pandas as pd
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import DatabaseError, connection, transaction
 from django.db.models import Count, Exists, Max, OuterRef, Prefetch, Q, QuerySet
 from django.http import FileResponse, Http404
@@ -5025,12 +5026,15 @@ class DownloadExperimentsView(APIView):
             # user download another organization's experiment as CSV. Another
             # organization's (or a deleted) experiment answers 404, as the
             # experiment's other reads do.
-            experiment = (
-                _scoped_experiment_queryset(request)
-                .prefetch_related("user_eval_template_ids")
-                .filter(id=experiment_id)
-                .first()
-            )
+            try:
+                experiment = (
+                    _scoped_experiment_queryset(request)
+                    .prefetch_related("user_eval_template_ids")
+                    .filter(id=experiment_id)
+                    .first()
+                )
+            except (DjangoValidationError, ValueError):
+                return self._gm.not_found("Experiment not found")
             if experiment is None:
                 return self._gm.not_found("Experiment not found")
 
@@ -5288,6 +5292,8 @@ class DownloadExperimentsView(APIView):
 
             return response
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in downloading the dataset: {str(e)}")
             return self._gm.internal_server_error_response(
