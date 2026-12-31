@@ -41,6 +41,12 @@ describe("TagsCell", () => {
     expect(screen.getByText("v2")).toBeInTheDocument();
   });
 
+  it("renders a legacy JSON-text tag list instead of treating it as empty", () => {
+    render(<TagsCell value='["real","sdk"]' />);
+    expect(screen.getByText("real")).toBeInTheDocument();
+    expect(screen.getByText("sdk")).toBeInTheDocument();
+  });
+
   it("shows overflow count for more than 2 tags", () => {
     render(<TagsCell value={["a", "b", "c", "d"]} />);
     expect(screen.getByText("a")).toBeInTheDocument();

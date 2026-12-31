@@ -778,11 +778,23 @@ def test_detail_span_tags_and_project_scope(saved_ch):
         (None, []),
     ],
 )
-def test_list_row_tags_are_a_list(raw, expected):
+@pytest.mark.parametrize("saved_tags_on", [False, True])
+def test_list_row_tags_are_a_list(raw, expected, settings, saved_tags_on):
     from tracer.views.trace import _trace_list_row_tags
 
+    settings.FI_SAVED_TAGS_ENABLED = saved_tags_on
     # The list grid's Tags cell only shows a list; ClickHouse returns JSON text.
     assert _trace_list_row_tags({"trace_tags": raw}) == expected
+
+
+@pytest.mark.parametrize("saved_tags_on", [False, True])
+def test_two_ingested_sdk_tags_survive_list_parsing(settings, saved_tags_on):
+    from tracer.views.trace import _trace_list_row_tags
+
+    settings.FI_SAVED_TAGS_ENABLED = saved_tags_on
+    tags = _trace_list_row_tags({"trace_tags": '["real", "sdk"]'})
+    assert tags == ["real", "sdk"]
+    assert isinstance(tags, list)
 
 
 # --------------------------------------------------------------------------- #

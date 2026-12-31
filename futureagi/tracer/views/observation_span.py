@@ -218,6 +218,7 @@ from tracer.services.clickhouse.v2.query_builders.span_list import (
 )
 from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
 from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
+from tracer.services.clickhouse.v2.saved_tags_overlay import parse_ingested_tags
 from tracer.services.clickhouse.v2.saved_tags_writer import (
     ENTITY_SPAN,
     InvalidTagsError,
@@ -235,6 +236,7 @@ from tracer.services.clickhouse.v2.span_selectors import (
     merge_content_rows,
     merged_row_span_attributes,
 )
+from tracer.services.clickhouse.v2.trace_detail_reads import read_saved_tags
 from tracer.services.clickhouse.v2.trace_session_dict_reader import (
     resolve_session_filter_values,
 )
@@ -1493,6 +1495,36 @@ def _batch_pg_trace_span_marks(
     return result, over_bound
 
 
+def _overlay_saved_span_list_tags(
+    rows: list[dict[str, Any]], *, analytics, project_id: str | None = None
+) -> None:
+    """Overlay saved span tags onto a page, preserving an explicit empty list."""
+
+    if not rows or not saved_tags_enabled():
+        return
+    ids_by_project: dict[str, list[str]] = defaultdict(list)
+    for row in rows:
+        span_id = row.get("id")
+        row_project_id = row.get("project_id") or project_id
+        if span_id and row_project_id:
+            ids_by_project[str(row_project_id)].append(str(span_id))
+    for row_project_id, span_ids in ids_by_project.items():
+        saved = read_saved_tags(
+            analytics=analytics,
+            project_id=row_project_id,
+            entity_type=ENTITY_SPAN,
+            entity_ids=span_ids,
+        )
+        if not saved:
+            continue
+        for row in rows:
+            if str(row.get("project_id") or project_id or "") != row_project_id:
+                continue
+            tags = saved.get(str(row.get("id")))
+            if tags is not None:
+                row["tags"] = tags
+
+
 class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -1579,6 +1611,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             "completion_tokens": span.completion_tokens,
             "model": span.model,
             "provider": span.provider,
+            "tags": parse_ingested_tags(span.tags),
             "cost": round(span.cost, 6) if span.cost is not None else None,
         }
 
@@ -4497,6 +4530,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             keys=(
                 "input",
                 "output",
+                "tags",
                 "attributes_extra",
                 "attrs_string",
                 "attrs_number",
@@ -4510,6 +4544,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 _SpanListFailure("content_replay_incomplete"),
                 "Span data changed during hydration. Please retry.",
             )
+
+        _overlay_saved_span_list_tags(
+            result.data, analytics=analytics, project_id=project_id
+        )
 
         self._span_list_phase = "response"
         # Build column config (from PG config tables)
@@ -4616,6 +4654,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "completion_tokens": row.get("completion_tokens"),
                 "model": row.get("model"),
                 "provider": row.get("provider"),
+                "tags": parse_ingested_tags(row.get("tags")),
                 "cost": round(cost, 6) if cost is not None else None,
             }
 
@@ -4983,6 +5022,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 merge_keys: tuple[str, ...] = (
                     "input",
                     "output",
+                    "tags",
                     "metadata",
                     "attributes_extra",
                     "attrs_string",
@@ -5000,6 +5040,10 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                         _SpanListFailure("content_replay_incomplete"),
                         "Span data changed during hydration. Please retry.",
                     )
+
+        _overlay_saved_span_list_tags(
+            result.data, analytics=analytics, project_id=project_id
+        )
 
         # A bounded filtered read intentionally reports the proven lower bound;
         # re-running the old full-window count would reintroduce the timeout the
@@ -5158,6 +5202,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 "span_name": row.get("name", ""),
                 "start_time": row.get("start_time"),
                 "status": row.get("status"),
+                "tags": parse_ingested_tags(row.get("tags")),
             }
 
             # Add eval metrics
