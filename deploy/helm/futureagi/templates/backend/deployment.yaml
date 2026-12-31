@@ -10,6 +10,8 @@ application divides what a pod may hold (Topics' reader connections) by it. */ -
 {{- $componentEnv := mergeOverwrite (dict) $omegaEnvFromPins (dict "SERVICE_TYPE" "backend" "STARTUP_SCHEMA_GUARD_ENABLED" "true" "GRANIAN_WORKERS" (toString $b.granian.workers)) $omegaIssuerEnv $omegaHostEventsEnv -}}
 {{- $env := include "futureagi.env.python" (dict "root" . "component" $componentEnv "overrides" $b.extraEnv) -}}
 {{- $containerSecurity := include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $b.containerSecurityContext) -}}
+{{- $connectorOAuthSecret := dig "oauthClients" "existingSecret" "" (.Values.agentccConnectors | default dict) -}}
+{{- $connectorOAuthKey := dig "oauthClients" "key" "oauth-clients.json" (.Values.agentccConnectors | default dict) -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -160,6 +162,11 @@ spec:
             {{- with $b.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if $connectorOAuthSecret }}
+            - name: connector-oauth-clients
+              mountPath: /run/futureagi-connectors
+              readOnly: true
+            {{- end }}
         {{- with include "futureagi.omega.backend.tlsSidecar" . | trim }}
         {{- . | nindent 8 }}
         {{- end }}
@@ -170,4 +177,12 @@ spec:
         {{- end }}
         {{- with $b.extraVolumes }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if $connectorOAuthSecret }}
+        - name: connector-oauth-clients
+          secret:
+            secretName: {{ $connectorOAuthSecret }}
+            items:
+              - key: {{ $connectorOAuthKey }}
+                path: oauth-clients.json
         {{- end }}

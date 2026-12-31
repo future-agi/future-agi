@@ -223,6 +223,28 @@ while the API is only port-forwarded. */ -}}
       "ALK_HOSTED_SANDBOX_MAX_CONCURRENT" (toString $v.config.hostedSandboxMaxConcurrent)
       "AWS_REGION" $v.secrets.llm.awsRegion
 -}}
+{{- $connectors := $v.agentccConnectors | default dict -}}
+{{- if and $connectors (eq (get (.component | default dict) "SERVICE_TYPE" | default "") "backend") (eq (include "futureagi.agentccConnectors.enabled" $root) "true") -}}
+{{- $connectorURL := dig "runtime" "url" "" $connectors | trim -}}
+{{- if not $connectorURL -}}
+{{- $connectorURL = printf "%s://%s" (dig "runtime" "scheme" "http" $connectors) (include "futureagi.agentccConnectors.dialAddress" $root) -}}
+{{- end -}}
+{{- $_ := set $plain "AGENTCC_CONNECTORS_RUNTIME_URL" $connectorURL -}}
+{{- $_ := set $plain "AGENTCC_REST_CONNECTORS_RUNTIME_URL" $connectorURL -}}
+{{- $_ := set $plain "AGENTCC_MCP_DJANGO_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
+{{- if dig "allowInsecureRuntimeURL" false $connectors -}}
+{{- $_ := set $plain "AGENTCC_CONNECTORS_ALLOW_INSECURE_RUNTIME_URL" "true" -}}
+{{- end -}}
+{{- $features := dig "mcpFeatures" (dict) $connectors -}}
+{{- $_ := set $plain "AGENTCC_MCP_APP_REGISTRATION_ENABLED" (toString (dig "appRegistrationEnabled" true $features)) -}}
+{{- $_ := set $plain "AGENTCC_MCP_DCR_ONE_CLICK_ENABLED" (toString (dig "dcrOneClickEnabled" true $features)) -}}
+{{- $_ := set $plain "AGENTCC_MANAGED_VENDOR_ENABLED" (toString (dig "managedVendorEnabled" false $features)) -}}
+{{- $_ := set $plain "AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS" (toString (dig "managedVendorBridgeStandardKeys" false $features)) -}}
+{{- $oauthSecret := dig "oauthClients" "existingSecret" "" $connectors -}}
+{{- if $oauthSecret -}}
+{{- $_ := set $plain "AGENTCC_CONNECTOR_CLIENTS_FILE" "/run/futureagi-connectors/oauth-clients.json" -}}
+{{- end -}}
+{{- end -}}
 {{- /* CORS_ALLOWED_ORIGINS: explicit origins; "*" leaves it unset (every
 origin); empty allows the UI's origin and extraCsrfOrigins, never every origin
 by default. The UI's origin is its public URL, else the port-forwarded
@@ -611,6 +633,18 @@ starting without it (ephemeral vault key, NOTES warns); cloud requires it. */ -}
 {{- end -}}
 {{- if $g.deploymentEnvironment -}}
 {{- $_ := set $plain "AGENTCC_DEPLOYMENT_ENVIRONMENT" (toString $g.deploymentEnvironment) -}}
+{{- end -}}
+{{- /* The connector runtime is private to this release. Its HTTP hop is
+explicitly enabled only by the connector profile; extraEnv still wins below. */ -}}
+{{- $connectors := $v.agentccConnectors | default dict -}}
+{{- if and $connectors (eq (include "futureagi.agentccConnectors.enabled" $root) "true") -}}
+{{- $connectorURL := dig "runtime" "url" "" $connectors | trim -}}
+{{- if not $connectorURL -}}
+{{- $connectorURL = printf "%s://%s" (dig "runtime" "scheme" "http" $connectors) (include "futureagi.agentccConnectors.dialAddress" $root) -}}
+{{- end -}}
+{{- $_ := set $plain "AGENTCC_CONNECTORS_RUNTIME_ADDR" (include "futureagi.agentccConnectors.dialAddress" $root) -}}
+{{- $_ := set $plain "AGENTCC_MCP_K2_RUNTIME_URL" $connectorURL -}}
+{{- $_ := set $plain "AGENTCC_MCP_DJANGO_BASE_URL" (printf "http://%s:%v" $backend $v.backend.service.port) -}}
 {{- end -}}
 {{- $plain = mergeOverwrite $plain (include "futureagi.env.platform" (dict "root" $root "kind" "gateway") | fromYaml) $overrides -}}
 {{- if $g.tls.enabled -}}

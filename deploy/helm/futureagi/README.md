@@ -2044,6 +2044,27 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `fiCollector.tolerations` | `[]` | Tolerations. Empty: the top-level `tolerations`. |
 | `fiCollector.affinity` | `{}` | Affinity. Empty: the top-level `affinity`. |
 | `fiCollector.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level `topologySpreadConstraints`. |
+| `agentccConnectors.enabled` | `false` | Run the in-cluster K2 REST connector runtime and wire it to the gateway and backend. |
+| `agentccConnectors.replicas` | `2` | Replicas of the stateless connector runtime. |
+| `agentccConnectors.preStopSleepSeconds` | `10` | Seconds each runtime pod sleeps before stopping. |
+| `agentccConnectors.terminationGracePeriodSeconds` | `40` | Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain. |
+| `agentccConnectors.allowInsecureRuntimeURL` | `true` | Explicitly allow the chart's private HTTP runtime URL. Set false only when runtime.url points at an HTTPS endpoint. |
+| `agentccConnectors.runtime.scheme` | `"http"` | Runtime URL scheme. The bundled runtime listens on HTTP; use https only with an HTTPS front end. |
+| `agentccConnectors.runtime.url` | `""` | Optional complete runtime base URL. Empty uses the in-cluster agentcc-connectors Service. |
+| `agentccConnectors.oauthClients.existingSecret` | `""` | Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset. |
+| `agentccConnectors.oauthClients.key` | `"oauth-clients.json"` | Key in oauthClients.existingSecret containing the JSON document. |
+| `agentccConnectors.mcpFeatures.appRegistrationEnabled` | `true` | [AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client. |
+| `agentccConnectors.mcpFeatures.dcrOneClickEnabled` | `true` | [AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors. |
+| `agentccConnectors.mcpFeatures.managedVendorEnabled` | `false` | [AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials. Off by default outside this explicit connector profile. |
+| `agentccConnectors.mcpFeatures.managedVendorBridgeStandardKeys` | `false` | [AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Bridge standard provider keys into managed vendor connectors. |
+| `agentccConnectors.resources` | see values.yaml | Resources of each connector runtime pod. |
+| `agentccConnectors.podAnnotations` | `{}` | Pod annotations. |
+| `agentccConnectors.podLabels` | `{}` | Extra pod labels. |
+| `agentccConnectors.nodeSelector` | `{}` | Node selector. Empty: the top-level nodeSelector. |
+| `agentccConnectors.tolerations` | `[]` | Tolerations. Empty: the top-level tolerations. |
+| `agentccConnectors.affinity` | `{}` | Affinity. Empty: the top-level affinity. |
+| `agentccConnectors.topologySpreadConstraints` | `[]` | Topology spread constraints. Empty: the top-level topologySpreadConstraints. |
+| `agentccConnectors.pdb` | `{"enabled": true, "maxUnavailable": 1}` | PodDisruptionBudget for the connector runtime. |
 | `agentccGateway.image.registry` | `""` | Registry. Empty: `image.registry`. |
 | `agentccGateway.image.repository` | `"futureagi/agentcc-gateway"` | Repository of the LLM gateway image. |
 | `agentccGateway.image.tag` | `""` | Tag. Empty: `image.tag`, else the chart's appVersion. |

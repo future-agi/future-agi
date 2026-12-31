@@ -978,6 +978,58 @@ fiCollector:
   # -- Topology spread constraints. Empty: the top-level `topologySpreadConstraints`.
   topologySpreadConstraints: []
 
+
+agentccConnectors:
+  # -- Run the in-cluster K2 REST connector runtime and wire it to the gateway and backend.
+  enabled: false
+  # -- Replicas of the stateless connector runtime.
+  replicas: 2
+  # -- Seconds each runtime pod sleeps before stopping.
+  preStopSleepSeconds: 10
+  # -- Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain.
+  terminationGracePeriodSeconds: 40
+  # -- Explicitly allow the chart's private HTTP runtime URL. Set false only when runtime.url points at an HTTPS endpoint.
+  allowInsecureRuntimeURL: true
+  runtime:
+    # -- Runtime URL scheme. The bundled runtime listens on HTTP; use https only with an HTTPS front end.
+    scheme: http
+    # -- Optional complete runtime base URL. Empty uses the in-cluster agentcc-connectors Service.
+    url: ""
+  oauthClients:
+    # -- Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset.
+    existingSecret: ""
+    # -- Key in oauthClients.existingSecret containing the JSON document.
+    key: oauth-clients.json
+  mcpFeatures:
+    # -- [AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client.
+    appRegistrationEnabled: true
+    # -- [AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors.
+    dcrOneClickEnabled: true
+    # -- [AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials. Off by default outside this explicit connector profile.
+    managedVendorEnabled: false
+    # -- [AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Bridge standard provider keys into managed vendor connectors.
+    managedVendorBridgeStandardKeys: false
+  # -- Resources of each connector runtime pod.
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits: { cpu: "1", memory: 512Mi }
+  # -- Pod annotations.
+  podAnnotations: {}
+  # -- Extra pod labels.
+  podLabels: {}
+  # -- Node selector. Empty: the top-level nodeSelector.
+  nodeSelector: {}
+  # -- Tolerations. Empty: the top-level tolerations.
+  tolerations: []
+  # -- Affinity. Empty: the top-level affinity.
+  affinity: {}
+  # -- Topology spread constraints. Empty: the top-level topologySpreadConstraints.
+  topologySpreadConstraints: []
+  # -- PodDisruptionBudget for the connector runtime.
+  pdb:
+    enabled: true
+    maxUnavailable: 1
+
 agentccGateway:
   image:
     # -- Registry. Empty: `image.registry`.

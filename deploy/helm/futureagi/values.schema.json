@@ -2723,6 +2723,126 @@
         }
       }
     },
+    "agentccConnectors": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Run the in-cluster K2 REST connector runtime and wire it to the gateway and backend."
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Replicas of the stateless connector runtime."
+        },
+        "preStopSleepSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Seconds each runtime pod sleeps before stopping."
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Runtime termination grace period. Must cover preStopSleepSeconds plus the runtime drain."
+        },
+        "allowInsecureRuntimeURL": {
+          "type": "boolean",
+          "description": "Explicitly allow the chart's private HTTP runtime URL. Set false only when runtime.url points at an HTTPS endpoint."
+        },
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scheme": {
+              "type": "string",
+              "description": "Runtime URL scheme. The bundled runtime listens on HTTP; use https only with an HTTPS front end."
+            },
+            "url": {
+              "type": "string",
+              "description": "Optional complete runtime base URL. Empty uses the in-cluster agentcc-connectors Service."
+            }
+          }
+        },
+        "oauthClients": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "existingSecret": {
+              "type": "string",
+              "description": "Existing Secret containing the platform OAuth client document. Empty leaves AGENTCC_CONNECTOR_CLIENTS_FILE unset."
+            },
+            "key": {
+              "type": "string",
+              "description": "Key in oauthClients.existingSecret containing the JSON document."
+            }
+          }
+        },
+        "mcpFeatures": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "appRegistrationEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_APP_REGISTRATION_ENABLED] Allow catalog vendors to register the deployment OAuth client."
+            },
+            "dcrOneClickEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MCP_DCR_ONE_CLICK_ENABLED] Enable one-click dynamic client registration for supported MCP OAuth vendors."
+            },
+            "managedVendorEnabled": {
+              "type": "boolean",
+              "description": "[AGENTCC_MANAGED_VENDOR_ENABLED] Enable managed vendor credentials. Off by default outside this explicit connector profile."
+            },
+            "managedVendorBridgeStandardKeys": {
+              "type": "boolean",
+              "description": "[AGENTCC_MANAGED_VENDOR_BRIDGE_STANDARD_KEYS] Bridge standard provider keys into managed vendor connectors."
+            }
+          }
+        },
+        "resources": {
+          "type": "object",
+          "description": "Resources of each connector runtime pod."
+        },
+        "podAnnotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Pod annotations."
+        },
+        "podLabels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra pod labels."
+        },
+        "nodeSelector": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Node selector. Empty: the top-level nodeSelector."
+        },
+        "tolerations": {
+          "type": "array",
+          "description": "Tolerations. Empty: the top-level tolerations."
+        },
+        "affinity": {
+          "type": "object",
+          "description": "Affinity. Empty: the top-level affinity."
+        },
+        "topologySpreadConstraints": {
+          "type": "array",
+          "description": "Topology spread constraints. Empty: the top-level topologySpreadConstraints."
+        },
+        "pdb": {
+          "type": "object",
+          "description": "PodDisruptionBudget for the connector runtime."
+        }
+      }
+    },
     "agentccGateway": {
       "type": "object",
       "additionalProperties": false,
