@@ -170,6 +170,18 @@ describe("a code eval stored with a judge model", () => {
       "a built-in code template",
       { template_details: { config: { eval_type_id: "IsJson" } } },
     ],
+    [
+      "WordCountInRange",
+      { template_details: { config: { eval_type_id: "WordCountInRange" } } },
+    ],
+    [
+      "OneLine",
+      { template_details: { config: { eval_type_id: "OneLine" } } },
+    ],
+    [
+      "CodeComplexity",
+      { template_details: { config: { eval_type_id: "CodeComplexity" } } },
+    ],
   ])("adds no judge to a duplicate, known by %s", (_, extra) => {
     const dup = valuesFromExperiment(
       {
