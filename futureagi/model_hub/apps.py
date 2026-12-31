@@ -79,6 +79,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         # --apply deletes the trace data that is past retention; the plan form
         # (bare or --check) is admitted by _ch_trace_retention_read_only.
         "ch_trace_retention",
+        # Applies TrajectDB hot->warm->cold->tape->expire tiering policy via
+        # the admin API (--dry-run validates and prints the payload only).
+        "apply_trajectdb_retention_policy",
         # Starts/steers the resumable Vapi recording backfill workflow.
         "backfill_vapi_minimal",
         # Seats every active member below Admin who is in no workspace, such as

@@ -93,8 +93,6 @@ def test_mutation_guard_rejects_unsafe_management_commands(command):
         "backfill_legacy_scans",
         "backfill_score_tracer_project",
         "bootstrap_postgres",
-        "ch25_apply_schema",
-        "ch25_remove_pg",
         "createcachetable",
         "drop_legacy_observation_span",
         "encrypt_agent_api_keys",
@@ -392,11 +390,20 @@ def test_cloud_ready_blocks_manage_py_shell_before_any_startup_mutation(monkeypa
         ModelHubConfig("model_hub", sys.modules["model_hub"]).ready()
 
 
-def test_cloud_operator_schema_command_skips_appconfig_mutations(monkeypatch):
+@pytest.mark.parametrize("command", ["ch25_apply_schema", "ch25_remove_pg"])
+def test_retired_schema_commands_are_refused_even_for_the_operator(
+    monkeypatch, command
+):
+    monkeypatch.setenv("SERVICE_TYPE", "bootstrap")
+    monkeypatch.setenv("STARTUP_DB_MUTATION_MODE", "operator")
+    assert operator_startup_mutation_authorized(["manage.py", command]) is False
+
+
+def test_cloud_operator_command_skips_appconfig_mutations(monkeypatch):
     monkeypatch.setenv("ENV_TYPE", "production")
     monkeypatch.setenv("SERVICE_TYPE", "bootstrap")
     monkeypatch.setenv("STARTUP_DB_MUTATION_MODE", "operator")
-    monkeypatch.setattr(sys, "argv", ["manage.py", "ch25_apply_schema"])
+    monkeypatch.setattr(sys, "argv", ["manage.py", "createcachetable"])
     connect = Mock()
     monkeypatch.setattr("model_hub.apps.post_migrate.connect", connect)
 

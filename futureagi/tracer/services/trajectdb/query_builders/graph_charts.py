@@ -14,11 +14,13 @@ from typing import Any
 
 from .dashboard_view_helpers import (
     _CHART_TRACE_MARGIN,
+    _MEASURED,
     _NUMERIC_COLUMNS,
     ObserveChartReader,
     bucket_sql,
 )
 from .dashboard_base import bucket_sql as bucket_sql_ns
+from .filters import root_arms
 from .merged_ids import NIL_ID, SESSION_REMAP, USER_REMAP, every_id_sql, survivor_map_sql
 from .trace_view_helpers import SpanViewListBuilder
 from .user_time_series import UserDetailTimeSeriesQueryBuilder
@@ -51,8 +53,14 @@ def matching_owners(context: str, project_id: str, filters: Sequence[Mapping[str
     return _renamed(f"SELECT base.k AS asked_id {page._matching(bound)}", bound.params, "owner_")
 
 
-# The span a voice call is listed by; its turns are the spans below it.
-_CALL_ROOT = "parent_span_id IS NULL AND attributes['observation_type'] = 'conversation'"
+# The span a voice call is listed by, when it is a root; its turns are the spans
+# below it. Which spans are roots is asked with ``root_arms``: a test of
+# ``parent_span_id`` reads every call whole, its transcript included.
+_CALL = "attributes['observation_type'] = 'conversation'"
+# What only the root of a call has. The test that it is one is taken out of the
+# value, which then needs nothing but attributes.
+_OF_CALLS = frozenset({"agent_talk_percentage"})
+_ROOT_TEST = "parent_span_id IS NULL AND "
 
 
 def _is_voice_list(filters: Sequence[Mapping[str, Any]]) -> bool:
@@ -143,21 +151,25 @@ class GridChartReader(ObserveChartReader):
 
     def _chosen_spans(self, only: str = "1 = 1", flags: str = "") -> tuple[str, str, dict[str, Any]]:
         if self.grain == "voice":
-            only = f"({only}) AND {_CALL_ROOT}"
+            return self._calls(only, flags)
+        return self._read_spans(only, flags)
+
+    def _calls(self, only: str, flags: str) -> tuple[str, str, dict[str, Any]]:
+        """``_chosen_spans`` of calls: the roots that say so and, one by one, the
+        older ones that do not."""
+        reads = [self._read_spans(f"({only}) AND {_CALL} AND {arm}", flags) for arm in root_arms(self._WINDOW)]
+        relation = " UNION ALL ".join(f"SELECT * FROM ({read}) AS arm_{n}" for n, (read, _, _) in enumerate(reads))
+        params = {name: value for _, _, values in reads for name, value in values.items()}
+        return relation, reads[0][1], params
+
+    def _read_spans(self, only: str, flags: str) -> tuple[str, str, dict[str, Any]]:
         if self.grain == "span" or not self.narrowing:
             return super()._chosen_spans(only, flags)
         # All spans of the traces: read as if nothing narrowed, then kept to them.
         listed = SpanViewListBuilder(self.project_id, filters=[item for item in self.filters if item not in self.narrowing])
-        predicate, _ = listed.compiled()
+        arms = listed.row_arms()
         params = {**listed.params, "project_id": self.project_id, **self._window_params()}
-        relation = (
-            f"SELECT {bucket_sql(self.interval, 'start_ns', self.start, self.end)} AS time_bucket, trace_id, "
-            "span_id, name, kind, status, duration_ms, cost_usd, total_tokens, input_tokens, "
-            f"output_tokens{flags} FROM spans WHERE {self._WINDOW} AND {only}"
-            + (f" AND {predicate}" if predicate else "")
-            + f" AND trace_id IN ({self._scored_traces(params)})"
-        )
-        return relation, "1 = 1", params
+        return self._read_arms(f"{only} AND trace_id IN ({self._scored_traces(params)})", arms, flags), "1 = 1", params
 
     def _window_params(self) -> dict[str, int]:
         from .why_events import to_ns
@@ -180,7 +192,9 @@ class GridChartReader(ObserveChartReader):
         mean, and nothing where no span has it."""
         rows = []
         if not self.empty:
-            relation, tests, params = self._chosen_spans(flags=f", {_NUMERIC_COLUMNS[metric]} AS derived")
+            value = _NUMERIC_COLUMNS[metric].replace(_ROOT_TEST, "")
+            chosen = self._calls if metric in _OF_CALLS else self._chosen_spans
+            relation, tests, params = chosen(f"{_MEASURED[metric]} IS NOT NULL", f", {value} AS derived")
             rows = self._rows((
                 f"SELECT time_bucket, avg(derived) AS value FROM ({relation}) AS chosen "
                 f"WHERE {tests} AND derived IS NOT NULL GROUP BY time_bucket ORDER BY time_bucket", params))
@@ -236,7 +250,7 @@ class UserDetailChartBuilder(UserDetailTimeSeriesQueryBuilder):
         sql = f"""WITH {ctes}
         SELECT used.bucket AS time_bucket,
             uniqExactIf(ifNull(sessions.survivor, used.session), used.session != '' AND used.session != '{NIL_ID}') AS session_count,
-            uniqExact(used.trace_id) AS trace_count,
+            uniqExact(used.trace) AS trace_count,
             round(sum(used.cost), 12) AS cost, round(sum(used.cost), 12) AS cost_known_subtotal,
             sum(used.priced) AS known_cost_fact_count, sum(used.unpriced) AS unknown_cost_fact_count,
             sum(used.input_tokens) AS input_tokens, sum(used.output_tokens) AS output_tokens

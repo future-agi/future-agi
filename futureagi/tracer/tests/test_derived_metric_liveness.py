@@ -50,7 +50,7 @@ def test_large_native_arrival_batch_routes_to_repair_without_consuming_cursors(
     monkeypatch.setattr(changes, "discover_changes", lambda *args, **kwargs: batch)
     definitions = [SimpleNamespace(level=level, inputs=[])]
     if overflow:
-        with pytest.raises(changes.arrivals.ContinuousCandidateOverflow):
+        with pytest.raises(changes.MetricChangeOverflow):
             backfill.incremental_changes(None, writer, None, definitions, now=NOW)
     else:
         assert (
@@ -68,10 +68,8 @@ def test_initial_coverage_proof_requires_zero_cursors_and_empty_parent(
     from tracer.services.derived_metrics import backfill, changes
     from tracer.services.derived_metrics.queries import Scope
     from tracer.services.derived_metrics.refresh import RefreshWriter
-    from tracer.tests.test_derived_metric_backfill import (
-        EmptyPolicyRecorder,
-        make_version,
-    )
+    from tracer.tests._metric_store import RecordingStore
+    from tracer.tests.test_derived_metric_backfill import make_version
 
     state = state_factory()
     definition = make_version(state.project, workspace)
@@ -81,7 +79,7 @@ def test_initial_coverage_proof_requires_zero_cursors_and_empty_parent(
     lease = ProjectLease(grant, clock=lambda: NOW)
     writer = RefreshWriter(
         lease,
-        EmptyPolicyRecorder(),
+        RecordingStore(),
         org_id=workspace.organization_id,
         workspace_id=workspace.id,
         retention_days=lambda: 90,
@@ -128,6 +126,7 @@ def test_deadline_is_not_normalized_into_an_ordinary_read_failure(
     from unittest.mock import Mock
 
     from tracer.services.derived_metrics import changes
+    from tracer.services.derived_metrics.publication import MetricStore
 
     state = state_factory()
     grant = MetricProjectRefresh.take_lease(
@@ -136,13 +135,10 @@ def test_deadline_is_not_normalized_into_an_ordinary_read_failure(
     lease = ProjectLease(grant, clock=lambda: NOW, deadline=monotonic() - 1)
     client = Mock()
     with pytest.raises(MetricPassDeadline):
-        changes.read(
-            admission.NativeMetricAnalytics(client, lease=lease),
-            "SELECT 1",
-            {},
-            changes.MetricReadBudget(),
-        )
-    client.execute.assert_not_called()
+        changes.BudgetedStore(
+            MetricStore(client, lease=lease), changes.MetricReadBudget()
+        ).execute("SELECT 1")
+    client.query.assert_not_called()
     lease.release()
 
 
@@ -171,7 +167,7 @@ def test_yield_after_publication_clears_old_backoff_but_preserves_request(
     enabled, state_factory
 ):
     from tracer.services.derived_metrics.refresh import RefreshWriter
-    from tracer.tests.test_derived_metric_refresh import Recorder
+    from tracer.tests._metric_store import RecordingStore
 
     state = state_factory(
         pending_backfill=True,
@@ -183,7 +179,9 @@ def test_yield_after_publication_clears_old_backoff_but_preserves_request(
     (reservation,) = admission.reserve_projects(clock=lambda: NOW)
 
     def run(lease, purpose):
-        writer = RefreshWriter(lease, Recorder(), org_id=state.project.organization_id)
+        writer = RefreshWriter(
+            lease, RecordingStore(), org_id=state.project.organization_id
+        )
         attempt = writer.begin(purpose="backfill")
         writer.seal(attempt)
         writer.stage_and_publish(attempt)

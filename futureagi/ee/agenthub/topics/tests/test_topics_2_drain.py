@@ -139,9 +139,10 @@ class World:
             if unit_id in self.missing:
                 continue
             if unit_id in self.unavailable:
-                # As the Insights loaders mark a root whose full content
-                # could not be read: no text and no arrival at all.
-                loaded[unit_id] = UnitText(unit_id=unit_id, content_unavailable=True)
+                # A loader's mark on a unit whose full content could not be
+                # read: no text and no arrival at all.
+                loaded[unit_id] = unit = UnitText(unit_id=unit_id)
+                unit.content_unavailable = True
                 continue
             said = self.says.get(
                 unit_id, f"{TEXT}\n\n[Turn 3] User: Bye from {unit_id}"

@@ -70,6 +70,16 @@ _TYPED_KEY_EXCEPTIONS = frozenset({"llm.prompt_template.version"})
 ROOT_MARK = "fi.is_root"
 TAGS_MARK = "fi.tags"
 
+# The ``payload_encoding`` of a span whose shown input and output are whole in
+# ``span_search_index``. Any other word, or none, says nothing of the index, and
+# the span is searched itself. Must match PayloadIndexed in the collector's
+# ``pkg/curatedwriter``.
+SEARCH_INDEX_TABLE = "span_search_index"
+PAYLOAD_INLINE = "inline"
+PAYLOAD_INDEXED = "indexed"
+# A longer input or output is left out of the index, and its span not marked.
+MAX_INDEXED_BYTES = 64 * 1024
+
 # Columns a same-named attribute would replace (see the module docstring), and
 # the marks. ``span_reader`` shows none of them as an attribute of the sender.
 GUARDED_COLUMNS = (
@@ -82,6 +92,7 @@ GUARDED_COLUMNS = (
     "output",
     "trace_name",
     "prompt_version",
+    "payload_encoding",
     ROOT_MARK,
     TAGS_MARK,
 )
@@ -371,16 +382,48 @@ def _json_value(value: Any) -> Any:
         return None
 
 
+_ANY_VALUE_KEYS = frozenset(
+    {
+        "string_value",
+        "stringValue",
+        "int_value",
+        "intValue",
+        "double_value",
+        "doubleValue",
+        "bool_value",
+        "boolValue",
+    }
+)
+
+
+def _unwrap_tag_item(item: Any) -> Any:
+    if not isinstance(item, Mapping):
+        return item
+    if isinstance(item.get("name"), str):
+        return item["name"]
+    if len(item) == 1:
+        key, value = next(iter(item.items()))
+        if key in _ANY_VALUE_KEYS and (
+            value is None or isinstance(value, (str, int, float, bool))
+        ):
+            return value
+    return item
+
+
 def tag_names(tags: Any) -> list[str]:
     """The names of a stored tag list: a string as it is, an object's name.
 
     The ``tags`` column holds strings only, and the tag filter matches names.
+    A protobuf/SDK wrapped list object ``{"values": [...]}`` (parsed or JSON
+    text) is unwrapped to its element list, and single-key OTel ``AnyValue``
+    elements (e.g. ``{"string_value": "prod"}``) are unwrapped to their values.
     """
     names: list[str] = []
     values = _json_value(tags)
+    if isinstance(values, Mapping):
+        values = values.get("values")
     for item in values if isinstance(values, (list, tuple)) else ():
-        if isinstance(item, Mapping) and isinstance(item.get("name"), str):
-            item = item["name"]
+        item = _unwrap_tag_item(item)
         if item is None or item == "":
             continue
         names.append(item if isinstance(item, str) else json_text(item))
@@ -675,6 +718,7 @@ def span_row(span: Mapping[str, Any], *, ingested_at_ns: int) -> dict[str, Any]:
         "eval_status": as_text(span.get("eval_status")),
         "input": content_text(span.get("input")),
         "output": content_text(span.get("output")),
+        "payload_encoding": PAYLOAD_INLINE,
         "tags": tag_names(span.get("tags")),
         "events": event_rows(span.get("span_events")),
         "resource_attrs": object_text(resource),
@@ -701,6 +745,58 @@ def span_row(span: Mapping[str, Any], *, ingested_at_ns: int) -> dict[str, Any]:
     row["attrs_bool"] = {key: bool(value) for key, value in booleans.items()}
     row["attributes_extra"] = json_text(overflow)
     return row
+
+
+# -- the search index --------------------------------------------------------
+
+
+def _indexed_text(text: str) -> str | None:
+    """``text`` as the lists show and search it, a JSON string without its
+    quotes (``trace_view_helpers._content_sql``). ``None`` when it is too long
+    for the index, or when the server could read it in another way."""
+    if text.startswith('"') and text.endswith('"'):
+        try:
+            decoded = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(decoded, str):
+            return None
+        text = decoded
+    if "\x00" in text:
+        return None
+    try:
+        return text if len(text.encode()) <= MAX_INDEXED_BYTES else None
+    except UnicodeEncodeError:
+        return None
+
+
+def search_index_row(row: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+    """The ``span_search_index`` row of a ``span_row``, and whether its texts
+    are whole. One that is not has neither text: it is searched in ``spans``."""
+    texts = [_indexed_text(row[side]) for side in ("input", "output")]
+    whole = None not in texts
+    shown_input, shown_output = texts if whole else ("", "")
+    started = as_utc(row["start_time"])
+    marks = row["attrs_string"]
+    return {
+        "project_id": row["project_id"],
+        "trace_id": row["trace_id"],
+        "span_id": row["span_id"],
+        "start_ns": epoch_ns(started) if started else 0,
+        "parent_span_id": "" if marks[ROOT_MARK] == "1" else row["parent_span_id"],
+        "is_root": int(marks[ROOT_MARK] == "1"),
+        "tags_text": marks[TAGS_MARK],
+        "input_text": shown_input,
+        "output_text": shown_output,
+        "_version": row["_version"],
+        "is_deleted": 0,
+    }, whole
+
+
+def mark_indexed(row: dict[str, Any]) -> None:
+    """Say on a ``span_row`` that its texts are whole in the index."""
+    row["payload_encoding"] = PAYLOAD_INDEXED
+    row["attrs_string"]["payload_encoding"] = PAYLOAD_INDEXED
 
 
 # -- traces ------------------------------------------------------------------
@@ -735,7 +831,9 @@ def trace_row(trace: Any, *, version_ns: int) -> dict[str, Any]:
 
 __all__ = [
     "GUARDED_COLUMNS",
+    "PAYLOAD_INDEXED",
     "ROOT_MARK",
+    "SEARCH_INDEX_TABLE",
     "SPAN_FIELDS",
     "TAGS_MARK",
     "AdapterError",
@@ -749,8 +847,10 @@ __all__ = [
     "extract_release",
     "is_root_parent",
     "json_text",
+    "mark_indexed",
     "merged_metadata",
     "object_text",
+    "search_index_row",
     "span_row",
     "split_attributes",
     "storable_time",

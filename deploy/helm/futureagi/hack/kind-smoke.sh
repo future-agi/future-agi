@@ -89,7 +89,18 @@ else
   say "load the Future AGI images ($tag)"
   for image in "${images[@]}"; do
     docker image inspect "$image:$tag" >/dev/null || fail "$image:$tag is not in the local Docker daemon"
-    kind load docker-image "$image:$tag" --name "$cluster"
+    if ! kind load docker-image "$image:$tag" --name "$cluster"; then
+      arch=$(uname -m)
+      case "$arch" in
+        x86_64|amd64) platform="linux/amd64" ;;
+        aarch64|arm64) platform="linux/arm64" ;;
+        *) fail "failed to load $image:$tag into kind (unsupported host arch $arch)" ;;
+      esac
+      tar="$work/$(echo "$image" | tr '/:' '__').tar"
+      docker save --platform "$platform" -o "$tar" "$image:$tag"
+      kind load image-archive "$tar" --name "$cluster"
+      rm -f "$tar"
+    fi
   done
 fi
 
@@ -159,8 +170,19 @@ kubectl -n "$ns" exec "statefulset/$release-trajectdb" -- \
   "SELECT name FROM system.tables WHERE database = 'default'" | grep -x curated_traces >/dev/null ||
   fail "the bootstrap job did not create the TrajectDB tables"
 # Ready once it has copied every PostgreSQL table and follows the changes.
-kubectl -n "$ns" exec "deploy/$release-pg-mirror" -- \
-  trajectdb healthcheck --url http://127.0.0.1:8082/readyz || fail "pg-mirror is not ready"
+# On bundled installs pg-mirror probes /healthz during install so post-install
+# bootstrap can create the 17 PostgreSQL tables first; wait briefly for its
+# reconnect loop to finish initial snapshot sync and flip /readyz to 200.
+pg_mirror_ready=0
+for _ in $(seq 1 40); do
+  if kubectl -n "$ns" exec "deploy/$release-pg-mirror" -- \
+    trajectdb healthcheck --url http://127.0.0.1:8082/readyz >/dev/null 2>&1; then
+    pg_mirror_ready=1
+    break
+  fi
+  sleep 3
+done
+[ "$pg_mirror_ready" = 1 ] || fail "pg-mirror is not ready"
 echo "ok   TrajectDB schema and pg-mirror"
 
 say "a second account with manage.py create_user (install notes, step 3)"

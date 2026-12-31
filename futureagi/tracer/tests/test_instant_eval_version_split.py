@@ -39,6 +39,8 @@ from tracer.services import instant_eval_rows as rows_service
 from tracer.services import instant_eval_summary as summary_service
 from tracer.services import instant_eval_version_split as version_split
 from tracer.services.instant_eval_answers import forget_answers, record_answer
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.span_reader import SESSION_REMAP
 from tracer.services.trajectdb.writers.deletes import delete_spans as erase_spans
 from tracer.tests._tdb_seed import seed_spans
 from tracer.tests.test_instant_eval_scale import SUMMARY, _control, _start, _summary
@@ -64,74 +66,7 @@ from tracer.views import instant_eval_scale
 NEW = str(uuid.UUID(int=7001))
 OLD = str(uuid.UUID(int=7002))
 W = datetime(2026, 10, 2, tzinfo=UTC)
-EPOCH = datetime(1970, 1, 1)
 
-# The facet reads without the split by version, frozen here so a change to them
-# shows up as a failing test, not as a test that follows it.
-BASE_FACET_SQL = {
-    "sessions": (
-        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
-        "SELECT toString(trace_session_id) AS rid, min(start_time) AS t, min(created_at) AS source_created_at, "
-        "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, "
-        "uniqExactIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS turns, "
-        "dateDiff('millisecond', min(start_time), max(coalesce(end_time, start_time))) AS dur, "
-        "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
-        "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name, "
-        "max(coalesce(end_time, start_time)) AS t_end, "
-        "groupUniqArrayIf(trace_id, parent_span_id = '' OR parent_span_id IS NULL) AS traces, "
-        "minIf(start_time, model != '') AS m_at, "
-        "minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw_at "
-        ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
-        "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND (observation_type, service_name, toStartOfHour(start_time), "
-        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
-        "toStartOfHour(start_time), trace_id, id, max(_version) "
-        "FROM spans WHERE project_id = %(pid)s "
-        "AND trace_id IN (SELECT trace_id FROM spans WHERE project_id = %(pid)s "
-        "AND toString(trace_session_id) IN (SELECT rid FROM asked) {hours}) {hours} "
-        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
-        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
-        "AND toString(trace_session_id) IN (SELECT rid FROM asked) {window} "
-        "GROUP BY trace_session_id"
-    ),
-    "traces": (
-        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
-        "SELECT trace_id AS rid, minIf(start_time, parent_span_id = '' OR parent_span_id IS NULL) AS t, min(created_at) AS source_created_at, "
-        "anyIf(end_user_id, end_user_id IS NOT NULL) AS uid, toUInt64(0) AS turns, "
-        "maxIf(latency_ms, parent_span_id = '' OR parent_span_id IS NULL) AS dur, "
-        "max(status = 'ERROR') AS err, argMinIf(model, start_time, model != '') AS m, "
-        "argMinIf(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s), "
-        "start_time, parent_span_id = '' OR parent_span_id IS NULL) AS raw, '' AS tid, '' AS kind, '' AS name "
-        ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
-        "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND (observation_type, service_name, toStartOfHour(start_time), "
-        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
-        "toStartOfHour(start_time), trace_id, id, max(_version) "
-        "FROM spans WHERE project_id = %(pid)s "
-        "AND trace_id IN (SELECT rid FROM asked) {hours} "
-        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
-        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
-        "AND trace_id IN (SELECT rid FROM asked) {window} GROUP BY trace_id"
-    ),
-    "spans": (
-        "WITH asked AS (SELECT arrayJoin(%(ids)s) AS rid) "
-        "SELECT id AS rid, any(start_time) AS t, min(created_at) AS source_created_at, any(end_user_id) AS uid, toUInt64(0) AS turns, "
-        "any(latency_ms) AS dur, max(status = 'ERROR') AS err, any(model) AS m, "
-        "any(substringUTF8(if(attrs_string['input.value'] != '', attrs_string['input.value'], input), 1, %(raw)s)) AS raw, "
-        "any(trace_id) AS tid, any(observation_type) AS kind, any(name) AS name "
-        ", groupUniqArrayIf(toString(trace_session_id), isNotNull(trace_session_id)) AS source_session_ids "
-        "FROM spans WHERE project_id = %(pid)s AND is_deleted = 0 "
-        "AND (observation_type, service_name, toStartOfHour(start_time), "
-        "trace_id, id, _version) IN (SELECT observation_type, service_name, "
-        "toStartOfHour(start_time), trace_id, id, max(_version) "
-        "FROM spans WHERE project_id = %(pid)s "
-        "AND id IN (SELECT rid FROM asked) {hours} "
-        "GROUP BY observation_type, service_name, toStartOfHour(start_time), "
-        "trace_id, id HAVING argMax(is_deleted, _version) = 0) "
-        "AND id IN (SELECT rid FROM asked) {window} GROUP BY id"
-    ),
-}
 # The columns a run's rows were written with before the split by version.
 BASE_ROW_COLUMNS = [
     "task_id",
@@ -255,196 +190,103 @@ def test_the_migration_only_adds_a_nullable_column():
 
 
 # ─── The facet read ──────────────────────────────────────────────────────────
-def _fake_ch(monkeypatch, rows_for):
-    """ClickHouse answering each read with ``rows_for(sql, ids)``."""
-    reads = []
+def _llm_span(project, trace, span_id, at, version, session=None):
+    return {
+        "project_id": project,
+        "trace_id": trace,
+        "id": span_id,
+        "observation_type": "llm",
+        "name": "call",
+        "trace_session_id": session,
+        "model": "gpt-4.1",
+        "status": "OK",
+        "prompt_version_id": version,
+        "start_time": at,
+        "end_time": at + timedelta(milliseconds=5),
+    }
 
-    def ch(sql, params):
-        reads.append(sql)
-        return rows_for(sql, list(params["ids"]))
 
-    monkeypatch.setattr(rows_service, "_ch", ch)
-    monkeypatch.setattr(rows_service, "_user_survivors", lambda ids: {})
-    return reads
-
-
-def _is_version_read(sql: str) -> bool:
-    return "AS pv," in sql
-
-
-def _trace_rows(sql, ids):
-    if _is_version_read(sql):
-        return [
-            {"rid": rid, "pv": _version(rid), "pv_at": W, "pv_sid": rid}
-            for rid in ids
-            if _version(rid)
+@pytest.mark.django_db
+def test_a_version_is_read_a_day_either_side_of_the_window():
+    """As every facet is: a row runs past the edges of the run's window, but
+    a span of another week says nothing about it."""
+    project, trace = str(uuid.uuid4()), str(uuid.uuid4())
+    start, end = W + timedelta(hours=10), W + timedelta(hours=34)
+    seed_spans(
+        [
+            _llm_span(project, trace, "long ago", start - timedelta(hours=25), NEW),
+            _llm_span(project, trace, "before", start - timedelta(hours=23), OLD),
+            _llm_span(project, trace, "in it", start, NEW),
         ]
-    return [
-        {
-            "rid": rid,
-            "t": W,
-            "source_created_at": W,
-            "uid": None,
-            "turns": 0,
-            "dur": 5,
-            "err": 0,
-            "m": "gpt-4.1",
-            "raw": "",
-            "tid": "",
-            "kind": "llm",
-            "name": "call",
-            "source_session_ids": [],
-        }
-        for rid in ids
-    ]
-
-
-def test_the_facet_reads_are_the_ones_from_before_the_split():
-    assert rows_service._FACET_SQL == BASE_FACET_SQL
-
-
-@pytest.mark.parametrize("row_type", ["sessions", "traces", "spans"])
-def test_the_version_read_keeps_one_state_per_row_from_each_spans_latest_revision(
-    row_type,
-):
-    window = ((">=", "w_start"), ("<", "w_end"))
-    sql = rows_service._version_sql(row_type, window)
-    # One first version per row, not every version the row ran.
-    assert "groupUniqArray" not in sql and "groupArray" not in sql
-    assert "argMin(v, (t, sid)) AS pv," in sql
-    # Only LLM spans, each at its latest revision: the revisions one replaces
-    # share its type and the hour of its start, not always the start.
-    latest = "argMax(tuple(start_time, prompt_version_id, is_deleted), _version)"
-    assert latest in sql
-    inner, outer = sql.split("GROUP BY rid, sid, toStartOfHour(start_time)", 1)
-    assert "observation_type = 'llm'" in inner
-    # Deleted and unlinked spans are left out only after that, so an older
-    # revision never stands in for them.
-    assert "is_deleted =" not in inner
-    assert "tupleElement(cur, 3) = 0" in outer
-    # Whole hours are read; the window applies to each span's latest start.
-    assert "start_time >= %(h_w_start)s AND start_time < %(h_w_end)s" in inner
-    assert "tupleElement(cur, 1) >= %(w_start)s" in outer
-    assert "tupleElement(cur, 1) < %(w_end)s" in outer
-    assert f"{rows_service._FACET_KEY[row_type]} IN %(ids)s" in inner
-    assert "project_id = %(pid)s" in inner
-
-
-def test_a_windowed_version_read_takes_whole_hours_around_the_facet_reads_window(
-    monkeypatch,
-):
-    reads = []
-
-    def ch(sql, params):
-        reads.append((sql, params))
-        return _trace_rows(sql, list(params["ids"]))
-
-    monkeypatch.setattr(rows_service, "_ch", ch)
-    monkeypatch.setattr(rows_service, "_user_survivors", lambda ids: {})
-    start = datetime(2026, 10, 2, 10, 37, tzinfo=UTC)
-    end = datetime(2026, 10, 3, 10, 20, tzinfo=UTC)
-    ids = [str(uuid.UUID(int=i + 1)) for i in range(4)]
-    rows_service.read_facets("p", "traces", ids, start=start, end=end, versions=True)
-    (_, base), (sql, params) = reads
-    assert sql == rows_service._version_sql(
-        "traces", ((">=", "w_start"), ("<", "w_end"))
     )
-    assert (params["w_start"], params["w_end"]) == (base["w_start"], base["w_end"])
-    # A day either side of the run's window, out to whole hours.
-    assert params["h_w_start"] == datetime(2026, 10, 1, 10)
-    assert params["h_w_end"] == datetime(2026, 10, 4, 11)
 
-
-def test_switched_off_read_facets_sends_only_the_base_read_and_gives_no_version(
-    monkeypatch,
-):
-    reads = _fake_ch(monkeypatch, _trace_rows)
-    ids = [str(uuid.UUID(int=i + 1)) for i in range(4)]
-    got = rows_service.read_facets("p", "traces", ids)
-    assert reads == [BASE_FACET_SQL["traces"].format(window="", hours="")]
-    assert len(got) == 4
-    assert all("prompt_version" not in facets for facets in got.values())
-
-
-def test_switched_on_read_facets_adds_a_version_read_after_the_base_one(
-    monkeypatch,
-):
-    reads = _fake_ch(monkeypatch, _trace_rows)
-    ids = [str(uuid.UUID(int=i + 1)) for i in range(4)]
-    got = rows_service.read_facets("p", "traces", ids, versions=True)
-    assert reads == [
-        BASE_FACET_SQL["traces"].format(window="", hours=""),
-        rows_service._version_sql("traces"),
-    ]
-    assert {rid: f["prompt_version"] for rid, f in got.items()} == {
-        rid: _version(rid) for rid in ids
-    }
-
-
-def test_a_session_read_under_two_ids_takes_its_earliest_versioned_span(monkeypatch):
-    s1, a1, s2, a2, s3, a3 = (str(uuid.UUID(int=i)) for i in (11, 12, 21, 22, 31, 32))
-
-    def resolve(kind, ids):
-        # Each session was also read under a second id.
-        return (
-            {s1: [s1], s2: [s2], s3: [s3]},
-            {s1: s1, a1: s1, s2: s2, a2: s2, s3: s3, a3: s3},
+    def version(**window):
+        got = rows_service.read_facets(
+            project, "traces", [trace], versions=True, **window
         )
+        return got[trace]["prompt_version"]
 
-    monkeypatch.setattr(rows_service, "_resolve", resolve)
-    hour = timedelta(hours=1)
-    first = {
-        # (when its first versioned span starts, that span's id, its version)
-        # The earlier part wins, though its span id and version sort last.
-        s1: (W + 2 * hour, "a", NEW),
-        a1: (W + hour, "z", OLD),
-        # A part that ran no version leaves the other part's.
-        s2: (W + hour, "a", OLD),
-        # The same start: the smaller span id wins.
-        s3: (W, "b", NEW),
-        a3: (W, "a", OLD),
-    }
+    assert version(start=start, end=end) == OLD
+    assert version() == NEW
 
-    def session_rows(sql, ids):
-        if _is_version_read(sql):
-            return [
-                {"rid": rid, "pv_at": at, "pv_sid": sid, "pv": version}
-                for rid in ids
-                if rid in first
-                for at, sid, version in [first[rid]]
-            ]
-        return [
-            {
-                "rid": rid,
-                "t": W,
-                "source_created_at": W,
-                "uid": None,
-                "turns": 1,
-                "dur": 5,
-                "err": 0,
-                "m": "",
-                "m_at": EPOCH,
-                "raw": "",
-                "raw_at": EPOCH,
-                "tid": "",
-                "kind": "",
-                "name": "",
-                "t_end": W + hour,
-                "traces": [],
-                "source_session_ids": [],
-            }
-            for rid in ids
+
+@pytest.mark.django_db
+def test_a_version_is_given_only_when_asked_for():
+    """Switched off, the facets are the same but for the version."""
+    project = str(uuid.uuid4())
+    versions = {str(uuid.uuid4()): version for version in (NEW, OLD, None)}
+    seed_spans(
+        [
+            _llm_span(project, trace, f"{trace}-llm", W, version)
+            for trace, version in versions.items()
         ]
+    )
+    off = rows_service.read_facets(project, "traces", list(versions))
+    on = rows_service.read_facets(project, "traces", list(versions), versions=True)
+    assert set(off) == set(versions)
+    assert all("prompt_version" not in facets for facets in off.values())
+    assert {rid: facets.pop("prompt_version") for rid, facets in on.items()} == {
+        rid: version or "" for rid, version in versions.items()
+    }
+    assert on == off
 
-    _fake_ch(monkeypatch, session_rows)
-    got = rows_service.read_facets("p", "sessions", [s1, s2, s3], versions=True)
+
+@pytest.mark.django_db
+def test_a_session_read_under_two_ids_takes_its_earliest_versioned_span():
+    project = str(uuid.uuid4())
+    # Each session was also read under a second id, larger than its first.
+    pairs = [sorted(str(uuid.uuid4()) for _ in range(2)) for _ in range(3)]
+    (s1, a1), (s2, a2), (s3, a3) = pairs
+    get_trajectdb_client().insert_rows(
+        SESSION_REMAP,
+        [
+            {"old_id": one, "new_id": f"new-{s}", "project_id": project, "version": 1}
+            for s, a in pairs
+            for one in (s, a)
+        ],
+    )
+    hour = timedelta(hours=1)
+    seed_spans(
+        _llm_span(project, f"{project}-{session}", span_id, at, version, session)
+        for session, at, span_id, version in (
+            # The earlier part wins, though its span id and version sort last.
+            (s1, W + 2 * hour, "a1", NEW),
+            (a1, W + hour, "z1", OLD),
+            # A part that ran no version leaves the other part's.
+            (s2, W + hour, "a2", OLD),
+            (a2, W, "z2", None),
+            # The same start: the smaller span id wins.
+            (s3, W, "b3", NEW),
+            (a3, W, "a3", OLD),
+        )
+    )
+
+    got = rows_service.read_facets(project, "sessions", [s1, s2, s3], versions=True)
     assert {s: got[s]["prompt_version"] for s in (s1, s2, s3)} == {
         s1: OLD,
         s2: OLD,
         s3: OLD,
     }
-    plain = rows_service.read_facets("p", "sessions", [s1, s2, s3])
-    assert all("prompt_version" not in facets for facets in plain.values())
 
 
 @pytest.mark.integration

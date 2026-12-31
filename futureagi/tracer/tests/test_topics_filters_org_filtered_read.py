@@ -17,6 +17,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
+from django.core.cache import cache
 
 from tracer.services import instant_eval_rows as rows_service
 from tracer.services.topics import analytics, org_overview, scope, store
@@ -599,17 +600,14 @@ def test_fewer_matches_than_topics_read_skip_the_count_of_every_session(
     reads, monkeypatch
 ):
     monkeypatch.setattr(scope, "CACHE_MAX_IDS", 2)
-    builder = scope_tests.CountBuilder(scope_tests.COUNT_SQL)
-    monkeypatch.setattr(rows_service, "_builder", lambda *a, **k: (builder, "id"))
-    asked = []
+    reads["ids"] = [f"r-{i}" for i in range(3)]
+    counted = []
 
-    def ch(sql, params):
-        asked.append(sql)
-        if sql.startswith("SELECT count() AS n"):
-            return [{"n": 3}]
-        return scope_tests.bounded([f"r-{i}" for i in range(3)])
+    def count(*args, **kwargs):
+        counted.append(args)
+        return SimpleNamespace(count=3)
 
-    monkeypatch.setattr(rows_service, "_ch", ch)
+    monkeypatch.setattr(rows_service, "count_population", count)
     monkeypatch.setattr(scope, "_read_more_than", lambda *a: True)
     found = scope.matching_unit_ids(
         "p1", "sessions", [scope_tests.MODEL], scope_tests.WINDOW
@@ -617,7 +615,16 @@ def test_fewer_matches_than_topics_read_skip_the_count_of_every_session(
 
     assert found == {"r-0", "r-1", "r-2"}
     assert not isinstance(found, scope.AllUnits)
-    assert not any(sql.startswith("SELECT count() AS n") for sql in asked)
+    assert counted == []
+
+    # Unless Topics read no more than that: then the count tells.
+    cache.clear()
+    monkeypatch.setattr(scope, "_read_more_than", lambda *a: False)
+    every = scope.matching_unit_ids(
+        "p1", "sessions", [scope_tests.MODEL], scope_tests.WINDOW
+    )
+    assert isinstance(every, scope.AllUnits)
+    assert len(counted) == 1
 
 
 def test_topics_reading_more_units_is_read_off_the_window_count(

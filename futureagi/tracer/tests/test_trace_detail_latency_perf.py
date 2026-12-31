@@ -1,4 +1,4 @@
-"""Regression tests for trace-detail ClickHouse index pruning and PG admission reads."""
+"""Regression tests for the reads a trace page saves, in the store and in PG."""
 
 from __future__ import annotations
 
@@ -15,7 +15,9 @@ from accounts.models.workspace import WorkspaceMembership
 from model_hub.models.develop_annotations import AnnotationsLabels
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tracer.services.trajectdb.client import TrajectDbClient
 from tracer.services.trajectdb.trace_detail_reads import read_trace_detail
+from tracer.tests._tdb_seed import seed_spans
 from tracer.utils.request_authority import (
     project_queryset_for_request,
     write_access_under_lock,
@@ -23,82 +25,44 @@ from tracer.utils.request_authority import (
 from tracer.views.trace import TraceView
 
 
-class _RecordingAnalytics:
-    def __init__(self, responses: list[list[dict]]):
-        self.responses = list(responses)
-        self.calls: list[tuple[str, dict, dict]] = []
+@pytest.mark.django_db
+@pytest.mark.parametrize("labels, reads_scores", [((), False), (None, True)])
+def test_a_trace_without_labels_to_show_reads_no_scores(
+    observe_project, monkeypatch, labels, reads_scores
+):
+    trace_id = f"{observe_project.id}-trace"
+    seed_spans(
+        [
+            {
+                "project_id": str(observe_project.id),
+                "trace_id": trace_id,
+                "id": "S1",
+                "name": "root-span",
+                "observation_type": "llm",
+                "status": "OK",
+                "start_time": datetime(2026, 1, 1, tzinfo=UTC),
+                "end_time": datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC),
+            }
+        ]
+    )
+    statements: list[str] = []
+    query = TrajectDbClient.query
 
-    def execute_ch_query(self, query, params=None, *, timeout_ms=None, settings=None):
-        self.calls.append((query, dict(params or {}), dict(settings or {})))
-        rows = self.responses.pop(0) if self.responses else []
-        return SimpleNamespace(data=rows, complete=True)
+    def recorded(self, sql, *args, **kwargs):
+        statements.append(sql)
+        return query(self, sql, *args, **kwargs)
 
+    monkeypatch.setattr(TrajectDbClient, "query", recorded)
+    detail = read_trace_detail(
+        project_ids=[str(observe_project.id)],
+        trace_id=trace_id,
+        annotation_label_ids_resolver=lambda _project_id: labels,
+    )
 
-def _sample_identity_row(project_id: str, trace_id: str = "T1") -> dict:
-    return {
-        "project_id": project_id,
-        "trace_id": trace_id,
-        "span_id": "S1",
-        "start_time": datetime(2026, 1, 1, tzinfo=UTC),
-        "latest_is_deleted": 0,
-        "latest_version": 1,
-        "has_superseded_rows": 0,
-    }
-
-
-def _sample_span_row(project_id: str, trace_id: str = "T1") -> dict:
-    return {
-        "id": "S1",
-        "trace_id": trace_id,
-        "parent_span_id": None,
-        "name": "root-span",
-        "observation_type": "llm",
-        "start_time": datetime(2026, 1, 1, tzinfo=UTC),
-        "end_time": datetime(2026, 1, 1, 0, 0, 1, tzinfo=UTC),
-        "input": '{"q": "hi"}',
-        "output": '{"a": "ok"}',
-        "model": "gpt-4o",
-        "latency_ms": 120,
-        "prompt_tokens": 10,
-        "completion_tokens": 5,
-        "total_tokens": 15,
-        "cost": 0.001,
-        "status": "OK",
-        "status_message": None,
-        "tags": "[]",
-        "span_events": "[]",
-        "provider": "openai",
-        "span_attributes": "{}",
-        "project_version_id": None,
-        "custom_eval_config_id": None,
-        "trace_session_id": None,
-        "metadata_json": "{}",
-        "attrs_string": {},
-        "attrs_number": {},
-        "attrs_bool": {},
-    }
-
-
-@pytest.mark.unit
-class TestClickHouseKeyPruningAndSettings:
-
-
-    def test_read_trace_detail_skips_clickhouse_annotation_query_on_empty_label_list(
-        self,
-    ):
-        analytics = _RecordingAnalytics(
-            [[_sample_identity_row("P1")], [_sample_span_row("P1")]]
-        )
-        detail = read_trace_detail(
-            analytics=analytics,
-            project_ids=["P1"],
-            trace_id="T1",
-            annotation_label_ids_resolver=lambda _pid: (),
-        )
-        assert detail.query_count == 2
-        assert detail.annotations == ()
-        assert len(analytics.calls) == 2
-        assert all("model_hub_score" not in call[0] for call in analytics.calls)
+    assert [span["id"] for span in detail.spans] == ["S1"]
+    assert detail.annotations == ()
+    assert detail.query_count == len(statements)
+    assert any("model_hub_score" in sql for sql in statements) is reads_scores
 
 
 def _numeric_label(name, organization, workspace, *, deleted=False):

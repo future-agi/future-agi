@@ -48,17 +48,12 @@ def _make_alert(monitor, *, created_at):
 
 @pytest.mark.django_db
 class TestOverviewContracts:
-    @patch("model_hub.views.overview.get_model_hourly_volume")
     @patch("model_hub.views.overview.timezone.now")
-    def test_overview_uses_active_workspace_models_for_volume_and_issues(
-        self, mock_now, mock_get_model_hourly_volume, auth_client, user, workspace
+    def test_overview_uses_active_workspace_models_for_issues(
+        self, mock_now, auth_client, user, workspace
     ):
         now = timezone.make_aware(datetime.datetime(2026, 6, 1, 12, 30))
         mock_now.return_value = now
-        mock_get_model_hourly_volume.side_effect = [
-            ([{"x": now, "y": 2}], 2),
-            ([{"x": now, "y": 5}], 5),
-        ]
 
         model = _make_model(
             organization=user.organization,
@@ -92,15 +87,11 @@ class TestOverviewContracts:
 
         assert response.status_code == status.HTTP_200_OK
         payload = response.json()
-        assert payload["volume"]["total_count"] == 2
-        assert payload["volume"]["change"] == pytest.approx(-33.3333333333)
+        # The logged events the volume counted are retired: 24 empty hours.
+        assert payload["volume"]["total_count"] == 0
+        assert payload["volume"]["change"] == 0
+        assert [point["y"] for point in payload["volume"]["volume"]] == [0] * 24
         assert payload["issues"]["total_count"] == 2
         assert payload["issues"]["change"] == 100
         assert len(payload["issues"]["last_day"]) == 24
         assert sum(point["y"] for point in payload["issues"]["last_day"]) == 2
-
-        first_call = mock_get_model_hourly_volume.call_args_list[0].kwargs
-        second_call = mock_get_model_hourly_volume.call_args_list[1].kwargs
-        assert first_call["model_ids"] == [str(model.id)]
-        assert second_call["model_ids"] == [str(model.id)]
-        assert second_call["hours"] == 48

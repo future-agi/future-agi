@@ -11,6 +11,9 @@ from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from tfc.tests.schema_default_helpers import field_schema
 from tracer.serializers.trace import UsersQuerySerializer
+from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
+    USER_EVAL_METRICS,
+)
 from tracer.services.users_list_manager import UsersListManager
 from tracer.views.trace import UsersView
 
@@ -69,8 +72,8 @@ def _assert_projection(method, columns, normalized, monkeypatch):
         return SimpleNamespace(values_list=lambda *args: [(project_id, "Project")])
 
     def list_payload(manager, **kwargs):
-        captured["metrics"] = manager.metric_keys
-        captured["evals"] = manager.needs_evals
+        captured["metrics"] = manager.requested_columns - set(USER_EVAL_METRICS)
+        captured["evals"] = manager.requested_columns >= set(USER_EVAL_METRICS)
         return {}
 
     # Replace I/O only; routing, validation, projection resolution and manager

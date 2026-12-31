@@ -4,7 +4,6 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from django.conf import settings
 from django.utils import timezone
 
 from accounts.models.organization import Organization
@@ -19,6 +18,8 @@ from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
+from tracer.services.trajectdb.eval_loader import get_observation_span
+from tracer.tests._tdb_seed import seed_span
 from tracer.utils import eval as eval_module
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
@@ -27,15 +28,16 @@ RUN_PARAMS = {"input": "synthetic question", "output": "synthetic answer"}
 
 
 @pytest.fixture(autouse=True)
-def _postgres_eval_source(monkeypatch):
-    monkeypatch.setattr(settings, "EVAL_SPAN_READ_SOURCE", "postgres", raising=False)
+def _no_workspace_context():
     clear_workspace_context()
     yield
     clear_workspace_context()
 
 
 def _make_span(project: Project, trace: Trace) -> ObservationSpan:
-    return ObservationSpan.objects.create(
+    """A span in Postgres and in TrajectDB, where the evaluation reads it: a
+    refusal is then of its trace, not of a span nobody finds."""
+    span = ObservationSpan.objects.create(
         id=f"span_{uuid.uuid4().hex[:16]}",
         project=project,
         trace=trace,
@@ -51,6 +53,8 @@ def _make_span(project: Project, trace: Trace) -> ObservationSpan:
         },
         status="OK",
     )
+    seed_span(span)
+    return span
 
 
 def _assert_no_eval_logger(span: ObservationSpan, trace: Trace) -> None:
@@ -291,6 +295,23 @@ def test_same_org_trace_moved_to_another_project_still_records_eval_logger(
     uncached_span = ObservationSpan.objects.get(id=moved_span.id)
     assert "project" not in uncached_span._state.fields_cache
     assert eval_module._span_trace_belongs_to_span_org(uncached_span) is True
+
+
+def test_a_trace_only_the_collector_wrote_is_the_spans_own(project):
+    """Such a trace has no row in Postgres: it is known by its spans alone."""
+    span_id, trace_id = f"span_{uuid.uuid4().hex[:16]}", str(uuid.uuid4())
+    seed_span(
+        {
+            "id": span_id,
+            "trace_id": trace_id,
+            "project_id": str(project.id),
+            "start_time": timezone.now(),
+        }
+    )
+    span = get_observation_span(span_id, project_id=str(project.id))
+
+    assert not Trace._base_manager.filter(id=trace_id).exists()
+    assert eval_module._span_trace_belongs_to_span_org(span) is True
 
 
 def test_same_project_span_trace_succeeds_in_observe_eval(

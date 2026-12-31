@@ -274,14 +274,14 @@ class TestTraceSpanCompositeBranch:
                 tracer_eval, "_execute_composite_on_span", return_value={"value": 0.5}
             ) as mock_composite,
             patch.object(tracer_eval.CustomEvalConfig.objects, "using") as mock_cfg_db,
-            patch.object(
-                tracer_eval.ObservationSpan.objects, "select_related"
-            ) as mock_span_select,
+            patch(
+                "tracer.services.trajectdb.eval_loader.get_observation_span"
+            ) as mock_span,
         ):
             fake_span = MagicMock()
             fake_span.project.organization.id = "org-1"
             fake_span.project.workspace = None
-            mock_span_select.return_value.get.return_value = fake_span
+            mock_span.return_value = fake_span
 
             fake_config = MagicMock()
             fake_config.eval_template = aggregated_composite

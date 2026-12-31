@@ -663,23 +663,55 @@ def test_live_the_schema_files_alone_feed_every_dictionary_and_view():
         assert consistency.table_engines(store.client, TARGETS) == _all_tables()
         columns = dict([*_DICTIONARIES.values(), *_VIEWS.values()])
         ids = {table: str(uuid.uuid4()) for table in columns}
+        row_id = str(uuid.uuid4())
         gone = str(uuid.uuid4())
         with psycopg.connect(dsn, autocommit=True) as pg:
             for table in MIRRORED_TABLES:
                 column = columns.get(table, "note")
+                extra = ""
+                if table == "model_hub_cell":
+                    extra = ", dataset_id uuid, column_id uuid, row_id uuid"
+                elif table in ("model_hub_column", "model_hub_row"):
+                    extra = ", dataset_id uuid"
                 pg.execute(
-                    f"CREATE TABLE {table} (id uuid PRIMARY KEY, {column} text, "
+                    f"CREATE TABLE {table} (id uuid PRIMARY KEY, {column} text{extra}, "
                     "deleted boolean NOT NULL DEFAULT false, "
                     "created_at timestamptz NOT NULL DEFAULT now())"
                 )
-            for table, column in columns.items():
-                pg.execute(
-                    f"INSERT INTO {table} (id, {column}) VALUES (%s, %s)",
-                    (ids[table], f"copied {table}"),
-                )
             pg.execute(
-                "INSERT INTO model_hub_cell (id, value, deleted) VALUES (%s, 'x', true)",
-                (gone,),
+                "INSERT INTO model_hub_row (id, dataset_id) VALUES (%s, %s)",
+                (row_id, ids["model_hub_dataset"]),
+            )
+            for table, column in columns.items():
+                if table == "model_hub_cell":
+                    pg.execute(
+                        "INSERT INTO model_hub_cell "
+                        "(id, dataset_id, column_id, row_id, value) "
+                        "VALUES (%s, %s, %s, %s, %s)",
+                        (
+                            ids[table],
+                            ids["model_hub_dataset"],
+                            ids["model_hub_column"],
+                            row_id,
+                            f"copied {table}",
+                        ),
+                    )
+                elif table == "model_hub_column":
+                    pg.execute(
+                        "INSERT INTO model_hub_column (id, dataset_id, data_type) "
+                        "VALUES (%s, %s, %s)",
+                        (ids[table], ids["model_hub_dataset"], f"copied {table}"),
+                    )
+                else:
+                    pg.execute(
+                        f"INSERT INTO {table} (id, {column}) VALUES (%s, %s)",
+                        (ids[table], f"copied {table}"),
+                    )
+            pg.execute(
+                "INSERT INTO model_hub_cell "
+                "(id, dataset_id, column_id, row_id, value, deleted) "
+                "VALUES (%s, %s, %s, %s, 'x', true)",
+                (gone, ids["model_hub_dataset"], ids["model_hub_column"], row_id),
             )
             with _mirror(folder, dsn, store.url, f"127.0.0.1:{_free_port()}"):
 

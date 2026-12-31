@@ -23,7 +23,12 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
-from tracer.services.trajectdb.writers.adapter import ROOT_MARK, TAGS_MARK
+from tracer.services.trajectdb.writers.adapter import (
+    PAYLOAD_INDEXED,
+    ROOT_MARK,
+    SEARCH_INDEX_TABLE,
+    TAGS_MARK,
+)
 
 from .base import _column_id, _filter_config, _operator, datetime_to_ns, read_column
 from .env_release_sql import environment_read_sql, release_read_sql
@@ -54,6 +59,8 @@ _TAG_COLUMNS = frozenset({"saved_tags", "tags", "trace_tags"})
 # A span's root flag and tags as every writer repeats them among its attributes.
 ROOT_MARK_SQL = f"attributes['{ROOT_MARK}']"
 TAGS_MARK_SQL = f"attributes['{TAGS_MARK}']"
+# Whether the texts of a span are whole in ``span_search_index``.
+PAYLOAD_SQL = "attributes['payload_encoding']"
 # Filter times are whole microseconds; ``start_ns`` can be finer.
 _MICROSECOND_NS = 1_000
 
@@ -128,7 +135,7 @@ def _like_pattern(op: str, value: Any) -> str:
     return f"{before}{text}{'%' if op in {'contains', 'starts_with'} else ''}"
 
 
-def _unmarked_sql(mark: str, scope: str) -> str:
+def unmarked_sql(mark: str, scope: str) -> str:
     """The spans without ``mark``, for an arm whose spans all meet ``scope``.
 
     Whether there are any is asked first: the server then leaves the arm out.
@@ -145,7 +152,29 @@ def root_arms(scope: str) -> list[str]:
     arms take 20 ms when all have the mark."""
     return [
         f"{ROOT_MARK_SQL} = '1'",
-        f"{_unmarked_sql(ROOT_MARK_SQL, scope)} AND parent_span_id IS NULL",
+        f"{unmarked_sql(ROOT_MARK_SQL, scope)} AND parent_span_id IS NULL",
+    ]
+
+
+def indexed_arms(scope: str, found: Iterable[str], tests: Iterable[str]) -> list[str]:
+    """The spans of ``scope`` whose texts pass, as arms for ``union_sql``.
+
+    ``found`` are the tests over ``span_search_index`` and ``tests`` the same ones
+    over ``spans``. A span that says it is indexed has its texts whole there, of
+    the version that is stored, so the first arm asks the index alone: 5 ms for a
+    rare text among 250,000 spans. Every other span is tested itself, as all were
+    before: 11 s for those 250,000. ``scope`` may name ``project_id``,
+    ``is_deleted`` and ``start_ns``, which both tables have."""
+    hits = f"FROM {SEARCH_INDEX_TABLE} WHERE {' AND '.join([scope, *found])}"
+    # Both ids: a span id can be of two traces. One list of pairs would compare
+    # every span with every pair.
+    listed = f"span_id IN (SELECT span_id {hits}) AND trace_id IN (SELECT trace_id {hits})"
+    apart = f"({PAYLOAD_SQL} IS NULL OR {PAYLOAD_SQL} != '{PAYLOAD_INDEXED}')"
+    some = f"SELECT span_id FROM spans WHERE {scope} AND {apart} LIMIT 1"  # noqa: S608
+    return [
+        f"{PAYLOAD_SQL} = '{PAYLOAD_INDEXED}' AND {listed}",
+        f"(SELECT count() FROM ({some}) AS unindexed) > 0 AND {apart} "  # noqa: S608
+        f"AND {' AND '.join(f'({test})' for test in tests)}",
     ]
 
 
@@ -159,7 +188,7 @@ def union_sql(columns: str, arms: Iterable[str], tail: str = "") -> str:
     return " UNION ALL ".join(reads)
 
 
-def _tag_patterns(tag: str) -> list[str]:
+def tag_patterns(tag: str) -> list[str]:
     """``LIKE`` patterns of a ``TAGS_MARK`` text that lists ``tag``: first, or
     after another. A quote inside a tag has a backslash before it, so neither
     matches within one. Go writes U+2028 and U+2029 as escapes, Python does not."""
@@ -356,6 +385,8 @@ class TrajectDbFilterCompiler:
             return self._compare(read_column("eval_status", self.prefix), op, value, "eval_status")
         if column in {"user", "user_id", "end_user_id"}:
             return self._compile_user(op, value)
+        if column in {"user_id_type", "user_id_hash"}:
+            return self._compile_user_detail(column, op, value)
         if column == "trace_name":
             return self._compile_trace_name(op, value)
         # Common frontend system-metric aliases arrive with a source suffix.
@@ -415,6 +446,23 @@ class TrajectDbFilterCompiler:
         if negated:
             return f"NOT ({nobody}) AND NOT ({column} IN {asked})"
         return f"{column} IN {asked}"
+
+    def _compile_user_detail(self, detail: str, op: str, value: Any) -> str:
+        """The type or the hash of a span's user, kept in ``curated_end_users``.
+        As in the trace list: a user always has a type, not always a hash, and a
+        negation is of a user the span has."""
+        column = f"{self.prefix}user_id"
+        somebody = f"NOT ({is_no_id_sql(column)})"
+        if op in {"is_null", "null", "is_not_null", "not_null"}:
+            wanted = op in {"is_not_null", "not_null"}
+            if detail == "user_id_type":
+                return somebody if wanted else is_no_id_sql(column)
+            present = f"length(ifNull({detail}, '')) > 0"
+            has_one = f"{column} IN {ids_of_users_sql(None, present)}"
+            return has_one if wanted else f"{somebody} AND NOT ({has_one})"
+        positive = _NEGATED_OPS.get(op, op)
+        named = f"{column} IN {ids_of_users_sql(None, self._compare(detail, positive, value, detail))}"
+        return named if positive == op else f"{somebody} AND NOT ({named})"
 
     def _compile_time(self, column: str, op: str, value: Any) -> str:
         """A predicate on the start of a span. Ranges are half-open, as the
@@ -477,7 +525,7 @@ class TrajectDbFilterCompiler:
         negated = op in {"not_equals", "not_in", "not_contains"}
         if self.marked_tags:
             mark, word = f"{self.prefix}{TAGS_MARK_SQL}", "NOT LIKE" if negated else "LIKE"
-            patterns = [pattern for tag in values for pattern in _tag_patterns(tag)]
+            patterns = [pattern for tag in values for pattern in tag_patterns(tag)]
             return _joined([f"{mark} {word} {self._param(one, 'tag')}" for one in patterns], "AND" if negated else "OR")
         placeholder = self._param(values, "tags", array=True)
         # ``has`` on an Array(String) parameter is case-insensitive in this
@@ -589,7 +637,7 @@ def span_filter_arms(filters: Iterable[dict[str, Any]] | None, params: dict[str,
     if tagged:
         compiler.marked_tags = True
         marked = compiler.compile(filters)[0]
-        arms = [f"{TAGS_MARK_SQL} IS NOT NULL AND {marked}", f"{_unmarked_sql(TAGS_MARK_SQL, scope)} AND {arms[0]}"]
+        arms = [f"{TAGS_MARK_SQL} IS NOT NULL AND {marked}", f"{unmarked_sql(TAGS_MARK_SQL, scope)} AND {arms[0]}"]
     params.update(compiler.params)
     return arms
 
@@ -608,4 +656,4 @@ TrajectDbFilterBuilder = TrajectDbFilterCompiler
 ClickHouseFilterBuilderV2 = TrajectDbFilterCompiler
 
 
-__all__ = ["ROOT_MARK_SQL", "TAGS_MARK_SQL", "ClickHouseFilterBuilderV2", "FilterCompiler", "FilterTranslationError", "TrajectDbFilterBuilder", "TrajectDbFilterCompiler", "UnknownFilterColumnError", "compile_filters", "native_column", "normalize_filter_op", "root_arms", "span_filter_arms", "span_filter_leaves", "span_filters", "union_sql"]
+__all__ = ["ROOT_MARK_SQL", "TAGS_MARK_SQL", "ClickHouseFilterBuilderV2", "FilterCompiler", "FilterTranslationError", "TrajectDbFilterBuilder", "TrajectDbFilterCompiler", "UnknownFilterColumnError", "compile_filters", "indexed_arms", "native_column", "normalize_filter_op", "root_arms", "span_filter_arms", "span_filter_leaves", "span_filters", "tag_patterns", "union_sql", "unmarked_sql"]

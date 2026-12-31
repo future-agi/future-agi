@@ -34,8 +34,8 @@ def bad_spans():
     return {
         "UTF-8": span(101, input=f"{SECRET_TEXT} {NOT_UTF8}"),
         "attributes_extra is not JSON": span(102, attributes_extra=SECRET_TEXT),
-        "tags is not a list": span(103, tags=json.dumps({"a": SECRET_TEXT})),
-        "a number was found": span(104, span_events='[{"name": "e", "timestamp": 1796000000.5}]'),
+        "tags is not a list": span(103, tags=json.dumps(SECRET_TEXT)),
+        "out of range": span(104, span_events='[{"name": "e", "timestamp": 42}]'),
         "1970-01-01": span(105, start_time="1970-01-01 00:00:00.000000", end_time=None),
         "which TrajectDB replaces": span(106, id="0" * 16),
         "are gone": span(107, **gone),
@@ -96,7 +96,7 @@ def test_old_rows_that_cannot_be_copied_are_set_aside_by_name(stores, run, tmp_p
     assert levels(result)["V1"]["details"]["quarantined_not_copied"] == result_counts(wrong)
 
     # A copied span gets a newer state that is bad: the old one may not pass for it.
-    stores.insert("spans", span(7, tags='{"a": 1}', _version=NEWER))
+    stores.insert("spans", span(7, tags="123", _version=NEWER))
     # And one is put right at the source.
     stores.insert("spans", span(103, tags='["fine"]', _version=NEWER))
     code, _, err = run("freeze")
@@ -128,7 +128,8 @@ def test_verify_makes_no_excuse_of_its_own(stores, run):  # noqa: F811
     assert levels(result)["V1"]["status"] == levels(result)["V3"]["status"] == levels(result)["V4"]["status"] == "DRIFT"
     found = {example["span_id"]: example for example in levels(result)["V4"]["examples"]}
     assert set(found) == {row["id"] for row in bad_spans().values()}
-    assert found[sid(101)]["cannot_be_read"] == "its text is not UTF-8" and found[sid(103)]["missing_in"] == "target"
+    assert found[sid(101)]["cannot_be_read"] == "its text is not UTF-8" and found[sid(103)]["cannot_be_read"] == "tags is not a list"
+    assert found[sid(105)]["missing_in"] == "target" and found["0" * 16]["missing_in"] == "target"
     assert SECRET_TEXT not in json.dumps(result)
 
 

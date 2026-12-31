@@ -138,7 +138,7 @@ def test_viewer_gets_the_session_graph(organization, workspace, observe_project)
     client = _viewer_client(organization, workspace)
 
     with mock.patch(
-        "tracer.views.trace_session.fetch_session_graph_ch",
+        "tracer.views.trace_session._session_system_graph",
         return_value=_graph("session_count"),
     ) as graph_read:
         response = client.post(

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,6 +35,14 @@ _SHOWN = 20
 # ids through its index; for more of them at once the time per span grows.
 _PAGE = 500
 _ERRORS = ("ERROR", "FAILED", "FAIL")
+_CANONICAL_STATUS = {"ok": "OK", "error": "ERROR", "unset": "UNSET", "failed": "ERROR", "fail": "ERROR"}
+
+
+def _canonical_status(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return "UNSET"
+    return _CANONICAL_STATUS.get(text.lower(), text)
 
 
 @dataclass
@@ -61,8 +70,9 @@ class Level:
 
     def differ(self, **example: Any) -> None:
         self.mismatches += 1
-        if len(self.examples) < _SHOWN:
-            self.examples.append(example)
+        self.examples.append(example)
+        self.examples.sort(key=lambda found: json.dumps(found, sort_keys=True, default=str, ensure_ascii=False))
+        del self.examples[_SHOWN:]
 
     def as_dict(self) -> dict[str, Any]:
         out = {"level": self.level, "what": self.what, "status": self.status, "checked": self.checked, "mismatches": self.mismatches}
@@ -80,6 +90,7 @@ class Verification:
     rows: int
     tables: dict[str, int]
     drifted_units: list[str]
+    drifted_tables: list[str] = field(default_factory=list)
 
     @property
     def exit_code(self) -> int:
@@ -137,7 +148,101 @@ def _json(value: Any) -> Any:
 def _array(value: Any) -> list[Any]:
     if isinstance(value, str):
         value = json.loads(value) if value.strip() else []
-    return list(value or [])
+    if value is None:
+        return []
+    if isinstance(value, Mapping):
+        values = value.get("values")
+        return list(values) if isinstance(values, list) else []
+    if not isinstance(value, list):
+        raise ValueError("tags is not a list")
+    return list(value)
+
+
+def _event_array(value: Any) -> list[Mapping[str, Any]]:
+    if isinstance(value, str):
+        value = json.loads(value) if value.strip() else []
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(event, Mapping) for event in value):
+        raise ValueError("span_events is not a list of objects")
+    return value
+
+
+def _event_time_ns(event: Mapping[str, Any]) -> int:
+    for key in ("timestamp_ns", "time_unix_nano", "timeUnixNano"):
+        if key in event and event[key] not in (None, ""):
+            raw = event[key]
+            if isinstance(raw, bool):
+                raise ValueError(f"{key} cannot be a boolean")
+            if isinstance(raw, float) and not math.isfinite(raw):
+                raise ValueError(f"{key} is not finite")
+            ns = int(raw)
+            if ns == 0:
+                continue
+            if not 0 < ns < (1 << 63):
+                raise ValueError(f"{key} is out of range")
+            return ns
+    for key in ("timestamp", "time"):
+        if key in event and isinstance(event[key], bool):
+            raise ValueError("event timestamp cannot be a boolean")
+    value = event["timestamp"] if "timestamp" in event and event["timestamp"] not in (None, "", 0) else event.get("time")
+    if value in (None, ""):
+        return 0
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0
+        if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text):
+            value = int(text) if "." not in text else float(text)
+        else:
+            return epoch_ns(text)
+    if isinstance(value, (int, float)):
+        if not math.isfinite(value):
+            raise ValueError("event timestamp is not finite")
+        if value == 0:
+            return 0
+        for scale in (10**9, 10**6, 10**3, 1):
+            scaled = value * scale
+            if math.isfinite(scaled) and 10**17 < scaled < (1 << 63):
+                ns = int(scaled)
+                if 10**17 < ns < (1 << 63):
+                    return ns
+        raise ValueError("event timestamp is out of range")
+    raise ValueError("event timestamp must be a time or epoch number")
+
+
+_ANY_VALUE_KEYS = frozenset({
+    "string_value", "stringValue",
+    "int_value", "intValue",
+    "double_value", "doubleValue",
+    "bool_value", "boolValue",
+})
+
+
+def _tag_names(tags: Iterable[Any]) -> list[str]:
+    names: list[str] = []
+    for tag in tags:
+        item = tag
+        if isinstance(tag, Mapping):
+            if isinstance(tag.get("name"), str):
+                item = tag["name"]
+            elif len(tag) == 1:
+                key, val = next(iter(tag.items()))
+                if key in _ANY_VALUE_KEYS:
+                    if val is None:
+                        item = None
+                    elif key in ("string_value", "stringValue") and isinstance(val, str):
+                        item = val
+                    elif key in ("int_value", "intValue") and isinstance(val, (int, str)) and not isinstance(val, bool):
+                        item = val
+                    elif key in ("double_value", "doubleValue") and isinstance(val, (int, float, str)) and not isinstance(val, bool):
+                        item = None if isinstance(val, float) and not math.isfinite(val) else val
+                    elif key in ("bool_value", "boolValue") and isinstance(val, bool):
+                        item = val
+        if item in ("", None):
+            continue
+        names.append(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
+    return names
 
 
 def _digest(value: Any) -> str:
@@ -164,7 +269,7 @@ def _metadata(column: Any, attribute: Any) -> tuple[Any, Any]:
         except ValueError:
             pass
     if attribute is None or not column:
-        return column or (sent if attribute is not None else {}), None
+        return column or (sent if sent not in (None, "") else {}), None
     if not isinstance(sent, dict):
         return column, attribute
     return {**sent, **column}, attribute if {**column, **sent} != {**sent, **column} else None
@@ -181,8 +286,8 @@ def _microseconds(ns: Any) -> int:
 def _span(common: dict[str, Any], tags: list[Any], events: list[Any], attributes: dict[str, Any], optional: dict[str, Any]) -> dict[str, Any]:
     return {
         **common,
-        "tags": _digest([t.get("name", t) if isinstance(t, dict) else t for t in tags if t not in ("", None)]),
-        "events": _digest([str(e.get("name") or "") for e in events]),
+        "tags": _digest(_tag_names(tags)),
+        "events": _digest([(str(e.get("name") or ""), _microseconds(_event_time_ns(e))) for e in events]),
         "attributes": _digest(_plain(attributes)),
         **optional,
     }
@@ -195,7 +300,24 @@ def source_span(row: Mapping[str, Any]) -> dict[str, Any]:
     attributes = {**(row.get("attrs_string") or {}), **numbers, **(row.get("attrs_bool") or {})}
     stored_extra = _object(row.get("attributes_extra"))
     both = bool(_object(row.get("metadata")))
-    sent = attributes.get("metadata", stored_extra.pop("metadata", None) if both else None)
+    if both:
+        if "metadata" in attributes:
+            sent = attributes["metadata"]
+        elif "metadata" in resource:
+            sent = resource.pop("metadata")
+        elif "metadata" in stored_extra:
+            sent = stored_extra.pop("metadata")
+        else:
+            sent = None
+    else:
+        if "metadata" in attributes:
+            sent = attributes["metadata"]
+        elif "metadata" in resource:
+            sent = resource["metadata"]
+        elif "metadata" in stored_extra:
+            sent = stored_extra["metadata"]
+        else:
+            sent = None
     metadata, apart = _metadata(row.get("metadata"), sent)
     if apart is not None:
         stored_extra["metadata"] = apart
@@ -209,8 +331,8 @@ def source_span(row: Mapping[str, Any]) -> dict[str, Any]:
     return _span(
         {
             **{name: str(row.get(name) or "") for name in _TEXT},
-            # As the application stores a span without one.
-            "status": str(row.get("status") or "UNSET"),
+            # As the application and TrajectDB canonicalize OTel statuses.
+            "status": _canonical_status(row.get("status")),
             # All zeros is OpenTelemetry's way to say that there is none.
             "parent_span_id": str(row.get("parent_span_id") or "") if str(row.get("parent_span_id") or "").strip("0") else "",
             "observation_type": str(row.get("observation_type") or "unknown").lower(),
@@ -228,7 +350,7 @@ def source_span(row: Mapping[str, Any]) -> dict[str, Any]:
             "extra": _digest(_plain(extra)),
             "version": int(row.get("_version") or 0),
         },
-        _array(row.get("tags")), _array(row.get("span_events")), own,
+        _array(row.get("tags")), _event_array(row.get("span_events")), own,
         {name: str(row.get(name) or "") for name in _OPTIONAL if name in row},
     )
 
@@ -258,7 +380,7 @@ def target_span(row: Mapping[str, Any], optional: Iterable[str], *, has_end: boo
             "extra": _digest(_plain(extra)),
             "version": int(row.get("_version") or 0),
         },
-        _array(row.get("tags")), _array(row.get("events")), attributes,
+        _array(row.get("tags")), _event_array(row.get("events")), attributes,
         {name: str(row.get(name) or "") for name in optional},
     )
 
@@ -344,8 +466,9 @@ class Verifier:
         skip_postgres: str = "",
         quarantine: Quarantine | None = None,
         workers: int = 1,
+        processes: int = 1,
     ):
-        self.quarantine, self.workers = quarantine, workers
+        self.quarantine, self.workers, self.processes = quarantine, workers, processes
         self.aside: list[dict[str, Any]] = []  # The spans the copy set aside.
         self.source, self.target, self.plan = source, target, plan
         self.sources, self.targets = source_inventory, target_inventory
@@ -362,6 +485,7 @@ class Verifier:
         }
         self.compared: dict[str, int] = {}
         self.drifted: list[str] = []
+        self.drifted_tables: list[str] = []
 
     def run(self, levels: Iterable[str]) -> Verification:
         wanted = list(dict.fromkeys(levels))
@@ -371,7 +495,7 @@ class Verifier:
         for spec in self.plan.copied:
             if spec.source == SPANS:
                 if rows or "V5" in wanted:
-                    self._spans(self.sources[SPANS])
+                    self._spans_parallel(self.sources[SPANS]) if self.processes > 1 else self._spans(self.sources[SPANS])
             elif rows or (spec.source in VECTORS and "V7" in wanted):
                 self._table(spec)
         self._left_over()
@@ -381,14 +505,17 @@ class Verifier:
             self._mirror()
         if "V7" in wanted:
             self._vectors()
-        return Verification([self.levels[name] for name in wanted], sum(self.compared.values()), dict(self.compared), self.drifted)
+        return Verification([self.levels[name] for name in wanted], sum(self.compared.values()), dict(self.compared), self.drifted, sorted(set(self.drifted_tables)))
 
     # -- spans ---------------------------------------------------------------
 
-    def _spans(self, table: Table) -> None:
+    def _spans(
+        self, table: Table, *, units: Mapping[Unit, Mapping[str, int]] | None = None,
+        superseded: Superseded | None = None, include_total: bool = True,
+    ) -> None:
         v1, v2, v3, v4 = (self.levels[name] for name in ("V1", "V2", "V3", "V4"))
-        superseded = self.superseded = Superseded(self.source)
-        units = span_units(self.source, superseded)
+        superseded = self.superseded = superseded or Superseded(self.source)
+        units = units if units is not None else span_units(self.source, superseded)
         optional = [name for name in _OPTIONAL if name in table.columns]
         total = sum(mark["n"] for mark in units.values())
         every = max(total // self.sample, 1) if self.sample else 0
@@ -455,11 +582,54 @@ class Verifier:
             self.compared[SPANS] += hashes[0].rows
             if v1.mismatches + v2.mismatches + v3.mismatches + v4.mismatches != before:
                 self.drifted.append(unit.name)
-        v1.checked += 1
+        if include_total:
+            v1.checked += 1
+            stored = int(self.target.one("SELECT count() AS n FROM spans")["n"])
+            if stored != total - len(self.aside):  # Also finds spans of a project or day the source lacks.
+                v1.differ(table=SPANS, unit="all", source=total - len(self.aside), target=stored)
+            self._note_aside(SPANS, len(self.aside))
+
+    def _spans_parallel(self, table: Table) -> None:
+        """Compare span units in spawned processes, then merge their levels."""
+        from .parallel import Work, in_processes, verify_part
+
+        superseded = self.superseded = Superseded(self.source)
+        units = span_units(self.source, superseded)
+        if not units:
+            return self._spans(table, units=units, superseded=superseded)
+        known = tuple(self.quarantine.known(SPANS)) if self.quarantine else ()
+        ordered = list(units.items())
+        groups = [[] for _ in range(min(self.processes, len(ordered)))]
+        for at, item in enumerate(ordered):
+            groups[at % len(groups)].append(item)
+        work = Work(
+            self.source, table, superseded, self.target, verify_plan=Plan(), verify_sources=self.sources, verify_targets=self.targets,
+            verify_sample=self.sample, verify_page=self.page, verify_workers=self.workers, verify_known_spans=known,
+        )
+        self.levels["V1"].details["superseded_spans_not_copied"] = superseded.count
+        self.compared[SPANS] = 0
+        for _, done in in_processes(verify_part, groups, work, self.processes):
+            for name, found in done.verify_levels.items():
+                current = self.levels[name]
+                current.checked += found.checked
+                current.mismatches += found.mismatches
+                current.examples.extend(found.examples)
+                current.examples.sort(key=lambda value: json.dumps(value, sort_keys=True, default=str, ensure_ascii=False))
+                del current.examples[_SHOWN:]
+                current.details.update(found.details)
+                if found.error:
+                    current.error = found.error
+            for name, count in done.verify_compared.items():
+                self.compared[name] = self.compared.get(name, 0) + count
+            self.drifted.extend(done.verify_drifted)
+            self.aside.extend(done.verify_aside)
+        self.levels["V1"].checked += 1
+        total = sum(mark["n"] for mark in units.values())
         stored = int(self.target.one("SELECT count() AS n FROM spans")["n"])
-        if stored != total - len(self.aside):  # Also finds spans of a project or day the source lacks.
-            v1.differ(table=SPANS, unit="all", source=total - len(self.aside), target=stored)
+        if stored != total - len(self.aside):
+            self.levels["V1"].differ(table=SPANS, unit="all", source=total - len(self.aside), target=stored)
         self._note_aside(SPANS, len(self.aside))
+        self.drifted = sorted(set(self.drifted))
 
     def _note_aside(self, table: str, count: int) -> None:
         if count:
@@ -498,6 +668,7 @@ class Verifier:
 
     def _table(self, spec: Any) -> None:
         v1, v3, v4, v7 = (self.levels[name] for name in ("V1", "V3", "V4", "V7"))
+        before = v1.mismatches + v3.mismatches + v4.mismatches + v7.mismatches
         known = self.quarantine.known(spec.source) if self.quarantine else set()
         aside = unreadable = 0
 
@@ -558,6 +729,8 @@ class Verifier:
         v4.checked += read
         if wrong or unreadable:
             v3.differ(table=spec.source, rows=wrong + unreadable)
+        if v1.mismatches + v3.mismatches + v4.mismatches + v7.mismatches != before:
+            self.drifted_tables.append(spec.source)
         self.compared[spec.source] = read
 
     def _left_over(self) -> None:
@@ -596,13 +769,17 @@ class Verifier:
             ("traces by project", "project_id", f"SELECT toString(project_id) AS k, count() AS n, uniqExact(trace_id) AS a FROM {live} GROUP BY k ORDER BY k",
              "SELECT project_id AS k, count() AS n, uniqExact(trace_id) AS a FROM spans GROUP BY project_id ORDER BY project_id"),
         ):
-            answers = [
-                {str(row["k"] or ""): tuple(int(row.get(c) or 0) for c in ("n", "a", "b")) for row in found}
-                for found in (self.source.query(legacy, tolerant=True), self.target.query(new))
-            ]
+            answers: list[dict[str, tuple[int, int, int]]] = [{}, {}]
+            for side, found in enumerate((self.source.query(legacy, tolerant=True), self.target.query(new))):
+                for row in found:
+                    raw_key = str(row["k"] or "")
+                    group = _canonical_status(raw_key) if side == 0 and column == "status" else raw_key
+                    prev = answers[side].get(group, (0, 0, 0))
+                    add = tuple(int(row.get(c) or 0) for c in ("n", "a", "b"))
+                    answers[side][group] = (prev[0] + add[0], prev[1] + add[1], prev[2] + add[2])
             # The trace of a superseded copy stays, with the newest one.
             for row in (*self.superseded.rows, *self.aside):
-                group = row.get(column) or ("UNSET" if column == "status" else "")
+                group = _canonical_status(row.get(column)) if column == "status" else (row.get(column) or "")
                 n, a, b = answers[0][group]
                 tokens = (int(row["prompt_tokens"]), int(row["completion_tokens"])) if column == "model" else (0, 0)
                 answers[0][group] = (n - 1, a - tokens[0], b - tokens[1])

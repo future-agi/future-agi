@@ -19,19 +19,20 @@ from typing import Any
 from . import saved_metrics
 from .adapters import AdapterError, ClickHouseSource, TrajectDBTarget, batches, encoded, sql_name, sql_text
 from .commands import BASELINE_VERSION, bulk_convert_command, version_key
-from .content import item_reader
 from .engine import (
-    REBUILT_WHY, Copier, MigrationError, Plan, Superseded, Table, TableReader, converted_spans, keys_listed, make_plan, read_spans,
-    source_tables, span_id_digest, span_ids, span_units, target_tables,
+    REBUILT_WHY, Copier, MigrationError, Plan, Superseded, Table, TableReader, Unit, keys_listed, make_plan, source_tables, span_id_digest,
+    span_units, target_tables,
 )
 from .journal import StateJournal
 from .live_verify import PASS, SKIPPED, Verification, Verifier
+from .parallel import Done, Part, Work, in_processes, load_search_index_file, parts_of, require_zstd, stage_part, stage_rows
 from .postgres import MAX_WAL_LAG_BYTES, Mirror, PostgresError
-from .quarantine import DEFAULT_LIMIT, Quarantine, reason_of, row_identity, span_identity
+from .quarantine import DEFAULT_LIMIT, Quarantine, row_identity, span_identity
+from .restore import BadExport, ClickHouseRestore, Rejected, Restorer, Totals, check_tables, convert_all, open_export
 from .rollback import export_reverse_delta
-from .routing import CURATED_TARGETS, ROUTING_MAP
-from .rows import SPAN_COLUMNS
+from .routing import CURATED_TARGETS, REBUILT_METRIC_TABLES, ROUTING_MAP
 from .schema import apply_schema, schema_files, split_sql
+from .rows import SEARCH_INDEX_TABLE
 from .tables import SPANS, TableSpec, spec_for
 
 Report = Callable[[dict[str, Any]], None]
@@ -69,6 +70,8 @@ class Context:
     now: Callable[[], float] = time.time
     skip_rebuildable: bool = False
     workers: int = 1
+    # Processes that convert spans for `backfill`, `catchup` and `bulk`.
+    processes: int = 1
     max_quarantine_rows: int = DEFAULT_LIMIT
     _plan: tuple[Plan, dict, dict] | None = field(default=None, repr=False)
 
@@ -230,8 +233,10 @@ def copy(ctx: Context, phase: str) -> dict[str, Any]:
         name for name in rollback_tables(targets)
         if int(target.one(f"SELECT count() AS n FROM {sql_name(name)}{targets[name].final}")["n"])
     ]
+    has_search_index = SEARCH_INDEX_TABLE in targets
     copier = Copier(
         source, target, ctx.journal, batch_rows=ctx.batch_rows, report=ctx.report, occupied=occupied, workers=ctx.workers, quarantine=ctx.quarantine,
+        processes=ctx.processes, has_search_index=has_search_index,
     )
     if copier.occupied:
         ctx.report({"warning": "the target had rows before the first copy; what the source lacks stays there, and verify will call it a difference", "tables": sorted(copier.occupied)})
@@ -242,10 +247,24 @@ def copy(ctx: Context, phase: str) -> dict[str, Any]:
     try:
         # Spans last: a reader never finds a span before its trace, user or session.
         others = [spec for spec in plan.copied if spec.source != SPANS]
-        for name, totals in copier.each(lambda spec: (spec.source, copier.copy_table(spec, sources[spec.source], targets[spec.target])), others):
+        large = [
+            spec for spec in others
+            if sources[spec.source].rows >= copier.table_chunk_threshold and (copier.processes > 1 or copier.workers > 1)
+        ]
+        small = [spec for spec in others if spec not in large]
+        for name, totals in copier.each(lambda spec: (spec.source, copier.copy_table(spec, sources[spec.source], targets[spec.target])), small):
             tables[name] = totals
+        for spec in large:
+            tables[spec.source] = copier.copy_table(spec, sources[spec.source], targets[spec.target])
         if len(others) < len(plan.copied):
             tables[SPANS] = copier.copy_spans(sources[SPANS])
+        pending = ctx.receipt("bulk")
+        if pending.get("search_index_pending"):
+            if not has_search_index:
+                raise Refused("bulk staged a search index, but the target has no span_search_index table")
+            loaded = _load_search_index(ctx, pending.get("search_index_files", ()))
+            updated = {**pending, "search_index_pending": False, "search_index_loaded": loaded}
+            ctx.journal.receipt("bulk", updated)
     finally:
         ctx.quarantine.write_receipt()
     aside = ctx.quarantine.summary()
@@ -258,66 +277,265 @@ def copy(ctx: Context, phase: str) -> dict[str, Any]:
     })
 
 
+# Options of ``bulk-convert`` that this tool sets itself, or that would let a
+# broken shard through.
+_BULK_OWN = frozenset({
+    "--spans", "--spans-file", "--input-dir", "--companion", "--shards", "--num-shards", "--cutoff-ts", "--out-dir", "--object-store", "--gcs-out",
+    "--report-out", "--publish-only", "--no-verify", "--broadcast-tables",
+})
+
+
+def _words(options: Iterable[str]) -> list[str]:
+    """``--name=value`` as the two words the converter takes."""
+    return [word for option in options for word in option.split("=", 1)]
+
+
+def _object_store(url: str) -> None:
+    """``bulk-convert`` would find out only after the export, which takes hours."""
+    scheme, separator, rest = url.partition("://")
+    if not separator or scheme not in ("gs", "s3", "file") or not rest.strip("/"):
+        raise Refused(f"--object-store takes gs://bucket/prefix, s3://bucket/prefix or file:///directory, not {url!r}")
+    if any(mark in rest for mark in "?#@"):
+        raise Refused("--object-store takes no credentials and no query: the converter finds its own, as the workload's service account")
+
+
+def _groups(parts: Iterable[Part], sizes: Mapping[Unit, int], rows: int) -> list[tuple[int, list[Part]]]:
+    """Parts together until they have about ``rows`` rows: one file for each
+    small project day would be more files than a command line can name."""
+    groups: list[list[Part]] = []
+    room = 0.0
+    for part in parts:
+        size = sizes[Unit(part.project, part.day)] / part.of
+        if not groups or size > room:
+            groups.append([])
+            room = rows
+        groups[-1].append(part)
+        room -= size
+    return list(enumerate(groups))
+
+
+def _clear_bulk_watermarks(journal: StateJournal) -> None:
+    journal.write("DELETE FROM watermarks WHERE name = 'bulk:plan' OR name LIKE 'bulk:task:%'")
+
+
+def _clean_tmp_files(stage: pathlib.Path) -> None:
+    if not stage.exists():
+        return
+    for path in stage.rglob("*.tmp"):
+        if path.is_file():
+            path.unlink(missing_ok=True)
+
+
+def _stage(
+    ctx: Context, work: Work, tasks: list[tuple[int, list[Part]]], *, resume: bool = False
+) -> tuple[Done, int]:
+    """Stage all span tasks for ``bulk-convert`` with per-task journal checkpoints."""
+    found: dict[int, Done] = {}
+    pending: list[tuple[int, list[Part]]] = []
+    resumed_tasks = 0
+    for number, parts in tasks:
+        saved = ctx.journal.get_watermark(f"bulk:task:{number}", None) if resume else None
+        if (
+            isinstance(saved, Mapping)
+            and all(pathlib.Path(p).is_file() for p in saved.get("files", ()))
+            and all(pathlib.Path(p).is_file() for p in saved.get("search_index_files", ()))
+            and (not work.has_search_index or saved.get("search_index_rows", 0) == saved.get("rows", 0))
+        ):
+            for identity, ids, reason, scope in saved.get("aside", ()):
+                ctx.quarantine.add(SPANS, identity, ids, reason, scope=scope)
+            found[number] = Done(
+                rows=int(saved.get("rows", 0)),
+                files=list(saved.get("files", ())),
+                search_index_files=list(saved.get("search_index_files", ())),
+                search_index_rows=int(saved.get("search_index_rows", 0)),
+                finished=True,
+            )
+            resumed_tasks += 1
+        else:
+            pending.append((number, parts))
+
+    def record_task(number: int, done: Done, aside: list[tuple[str, dict[str, Any], str, str]]) -> None:
+        ctx.journal.set_watermark(
+            f"bulk:task:{number}",
+            {
+                "rows": done.rows,
+                "files": done.files,
+                "search_index_files": done.search_index_files,
+                "search_index_rows": done.search_index_rows,
+                "aside": aside,
+            },
+        )
+        found[number] = done
+        ctx.report({"table": SPANS, "staged": done.rows, "tasks": f"{len(found)}/{len(tasks)}"})
+
+    if ctx.processes < 2:
+        for number, parts in pending:
+            task_journal = StateJournal(":memory:")
+            try:
+                task_quarantine = Quarantine(task_journal, limit=ctx.max_quarantine_rows)
+                done = Done()
+                stage_rows(work, task_quarantine, done, number, parts)
+                done.finished = True
+                aside = [
+                    (ident, json.loads(row), reason, scope)
+                    for ident, row, reason, scope in task_journal.read(
+                        "SELECT identity, row, reason, scope FROM quarantine WHERE source = ?", (SPANS,)
+                    )
+                ]
+            finally:
+                task_journal.close()
+            for identity, ids, reason, scope in aside:
+                ctx.quarantine.add(SPANS, identity, ids, reason, scope=scope)
+            record_task(number, done, aside)
+    elif pending:
+        for at, done in in_processes(stage_part, pending, work, ctx.processes):
+            number = pending[at][0]
+            for identity, ids, reason, scope in done.aside:
+                ctx.quarantine.add(SPANS, identity, ids, reason, scope=scope)
+            if done.finished:
+                record_task(number, done, list(done.aside))
+
+    ordered = [found[number] for number, _ in tasks if number in found]
+    return Done(
+        rows=sum(done.rows for done in ordered),
+        files=[name for done in ordered for name in done.files],
+        search_index_files=[name for done in ordered for name in done.search_index_files],
+        search_index_rows=sum(done.search_index_rows for done in ordered),
+    ), resumed_tasks
+
+
+def _load_search_index(ctx: Context, files: Iterable[str]) -> dict[str, int]:
+    """Load staged index files and advance a durable watermark per file."""
+    if ctx.target is None:
+        raise Refused("--target-url missing: staged search-index rows need a target")
+    paths = [str(pathlib.Path(path)) for path in files]
+    tasks = []
+    for path in paths:
+        if not pathlib.Path(path).is_file():
+            raise MigrationError(f"staged search-index file is missing: {path}")
+        offset = int(ctx.journal.get_watermark(f"search-index:{path}", 0) or 0)
+        tasks.append((path, offset))
+    work = Work(
+        source=None, table=Table("spans", "", 0, 0, (), {}), superseded=Superseded.__new__(Superseded), target=ctx.target,
+        batch_rows=ctx.batch_rows,
+    )
+    found: dict[str, int] = {}
+    if tasks:
+        for _, done in in_processes(load_search_index_file, tasks, work, max(1, ctx.processes)):
+            if not done.finished:
+                continue
+            ctx.journal.set_watermark(f"search-index:{done.search_index_file}", done.search_index_offset)
+            found[done.search_index_file] = done.search_index_rows
+    return {"files": len(paths), "rows": sum(found.values())}
+
+
 def bulk(
     ctx: Context, *, out_dir: pathlib.Path, shards: int, cutoff_ts: str, broadcast_tables: str | None,
-    binary: str, object_store: str = "", file_rows: int = 500_000,
+    binary: str, object_store: str = "", file_rows: int = 500_000, extra: Iterable[str] = (), with_search_index: bool = True,
+    compress: str = "none", resume: bool = False,
 ) -> dict[str, Any]:
     """Convert the spans into the storage files of new shards, for a store too
     large to insert. The other tables follow over HTTP once the shards serve.
 
-    ``bulk-convert`` reads JSONEachRow files, so the rows are the same ones
-    ``backfill`` inserts. With ``--broadcast-tables`` (from TrajectDB 1.14.10)
-    the tables every shard needs are converted with them.
+    ``bulk-convert`` reads JSONEachRow files (plain or zstd-compressed), so the
+    rows are the same ones ``backfill`` inserts, the marks of roots and tags
+    included. With ``--broadcast-tables`` (from TrajectDB 1.14.10) the tables
+    every shard needs are converted with them. Interrupted staging resumes
+    automatically on a matching in-progress journal plan or with ``--resume``.
     """
     if ctx.source is None:
         raise Refused("--source-url missing: this phase works on the live source")
+    ctx.before_cutover("bulk")
+    if compress not in ("none", "zstd"):
+        raise Refused(f"--bulk-compress takes none or zstd, not {compress!r}")
+    if compress == "zstd":
+        try:
+            require_zstd()
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+    bulk_meta = {
+        "out_dir": str(out_dir.resolve()),
+        "shards": int(shards),
+        "cutoff_ts": cutoff_ts,
+        "broadcast_tables": broadcast_tables or "",
+        "compress": compress,
+        "with_search_index": bool(with_search_index),
+        "file_rows": int(file_rows),
+    }
+    saved_plan = ctx.journal.get_watermark("bulk:plan", None)
+    matching_plan = isinstance(saved_plan, Mapping) and saved_plan.get("meta") == bulk_meta
+    resuming = False
     if out_dir.exists() and any(out_dir.iterdir()):
-        raise Refused(f"{out_dir} is not empty")
-    # Before the export, which takes hours: an option the version does not have.
+        if matching_plan:
+            resuming = True
+        elif resume:
+            raise Refused(f"cannot --resume bulk in {out_dir}: no matching in-progress bulk plan in this --state-dir")
+        else:
+            raise Refused(f"{out_dir} is not empty")
+    elif resume:
+        if matching_plan:
+            resuming = True
+        else:
+            raise Refused(f"cannot --resume bulk in {out_dir}: no matching in-progress bulk plan in this --state-dir")
+    # Before the export, which takes hours: an option the version does not have,
+    # a place that is none, a program that is not there.
+    if object_store:
+        _object_store(object_store)
+    extra = list(extra)
+    if secret := [option for option in extra if option.startswith("--gcs-access-token")]:
+        raise Refused(f"{secret[0].partition('=')[0]} on a command line can be read by every user of this host")
+    if taken := sorted({option.partition("=")[0] for option in extra} & _BULK_OWN):
+        raise Refused(f"--bulk-arg may not change {', '.join(taken)}")
+    if shutil.which(binary) is None:
+        raise Refused(f"no program {binary}: name the target version's with --trajectdb-binary")
     bulk_convert_command(out_dir="", shards=shards, cutoff_ts=cutoff_ts, broadcast_tables=broadcast_tables, version=ctx.target_version)
     source, sources = ctx.source, source_tables(ctx.source)
     if SPANS not in sources:
         raise Refused("the source has no spans table")
     stage = out_dir / "staged"
-    stage.mkdir(parents=True)
-    superseded, fetch, files, rows, handle = Superseded(source), item_reader(source), [], 0, None
-    dropped = superseded.reader()
+    stage.mkdir(parents=True, exist_ok=True)
+    _clean_tmp_files(stage)
+    superseded = Superseded(source)
+    if resuming:
+        tasks = [
+            (int(number), [Part(p[0], p[1], int(p[2]), int(p[3])) for p in plist])
+            for number, plist in saved_plan["tasks"]
+        ]
+    else:
+        _clear_bulk_watermarks(ctx.journal)
+        units = span_units(source, superseded)
+        sizes = {unit: mark["n"] for unit, mark in units.items()}
+        tasks = _groups([part for unit, n in sizes.items() for part in parts_of(unit, n)], sizes, file_rows)
+        ctx.journal.set_watermark(
+            "bulk:plan",
+            {
+                "meta": bulk_meta,
+                "tasks": [[number, [[p.project, p.day, p.at, p.of] for p in parts]] for number, parts in tasks],
+            },
+        )
     ctx.quarantine.clear(SPANS)
+    work = Work(
+        source, sources[SPANS], superseded, max_quarantine_rows=ctx.max_quarantine_rows, stage=str(stage), file_rows=file_rows,
+        has_search_index=with_search_index, compress=compress,
+    )
     try:
-        for unit in span_units(source, superseded):
-            def set_aside(raw: Mapping[str, Any], error: Exception, scope: str = unit.name) -> None:
-                ctx.quarantine.add(SPANS, span_identity(raw), span_ids(raw), reason_of(error, SPAN_COLUMNS), scope=scope)
-
-            kept = (row for row in read_spans(source, sources[SPANS], unit) if not dropped(row))
-            for batch in batches(kept, 500):
-                for raw, row in converted_spans(batch, fetch, set_aside):
-                    try:
-                        line = encoded(row)
-                    except ValueError as exc:
-                        set_aside(raw, exc)
-                        continue
-                    if handle is None or rows % file_rows == 0:
-                        if handle:
-                            handle.close()
-                        files.append(stage / f"spans-{len(files):05d}.jsonl")
-                        handle = files[-1].open("wb")
-                    handle.write(line)
-                    rows += 1
+        staged, resumed_tasks = _stage(ctx, work, tasks, resume=resuming)
     finally:
-        if handle:
-            handle.close()
         ctx.quarantine.write_receipt()
+    rows, files = staged.rows, staged.files
     if not rows:
         raise Refused("the source has no spans to convert")
     companions = _companions(ctx, source, sources, stage) if broadcast_tables else {}
+    shards_dir = out_dir / "shards"
+    if resuming and shards_dir.exists():
+        shutil.rmtree(shards_dir)
     command = bulk_convert_command(
-        out_dir=str(out_dir / "shards"), shards=shards, cutoff_ts=cutoff_ts, spans=map(str, files), companions=companions,
+        out_dir=str(shards_dir), shards=shards, cutoff_ts=cutoff_ts, spans=files, companions=companions,
         broadcast_tables=broadcast_tables, version=ctx.target_version, binary=binary,
     )
     report = out_dir / "report.json"
-    command += ["--report-out", str(report)]
-    if object_store:
-        command += ["--object-store", object_store]
+    publishing = [option for option in extra if option.startswith(("--gcs-", "--object-store-prefix"))]
+    command += ["--report-out", str(report), *_words(option for option in extra if option not in publishing)]
     done = subprocess.run(command, capture_output=True, text=True)
     if done.returncode:
         raise MigrationError(f"bulk-convert failed with code {done.returncode}: {done.stderr.strip()[-300:]}")
@@ -327,9 +545,32 @@ def bulk(
             f"bulk-convert kept {counts['spans_converted']} of {rows} spans"
             f" ({counts['spans_dropped_after_cutoff']} after the cutoff): nothing here may be served"
         )
+    published: dict[str, Any] = {}
+    if object_store:
+        # Only now that the numbers are right: a reader of the store would take
+        # what is there for complete.
+        publish = [
+            binary, "bulk-convert", "--publish-only", "--shards", str(shards), "--cutoff-ts", cutoff_ts, "--out-dir", str(shards_dir),
+            "--object-store", object_store, "--report-out", str(out_dir / "published.json"), *_words(publishing),
+        ]
+        sent = subprocess.run(publish, capture_output=True, text=True)
+        if sent.returncode:
+            raise MigrationError(
+                f"the shards in {shards_dir} are complete, and were not published to {object_store} (code {sent.returncode}: {sent.stderr.strip()[-300:]})."
+                f" Nothing has to be converted again: {' '.join(publish)}"
+            )
+        told = json.loads((out_dir / "published.json").read_text())
+        if told.get("num_shards") != shards or not told.get("total_objects_uploaded"):
+            raise MigrationError(f"bulk-convert published {told.get('num_shards')} of {shards} shards to {object_store}")
+        published = {"object_store": object_store, "objects": told["total_objects_uploaded"], "shards": [shard["object_store_prefix"] for shard in told["shards"]]}
+    _clear_bulk_watermarks(ctx.journal)
     return ctx.done("bulk", {
-        "spans": rows, "per_shard": counts["per_shard_counts"], "shards": str(out_dir / "shards"),
+        "spans": rows, "per_shard": counts["per_shard_counts"], "shards": str(shards_dir), "published": published, "processes": ctx.processes,
+        "compress": compress, "resumed_tasks": resumed_tasks,
         "superseded_spans_not_copied": superseded.count, "broadcast_tables": sorted(companions), "quarantined": ctx.quarantine.summary(),
+        "search_index_pending": bool(with_search_index),
+        "search_index_files": [str(pathlib.Path(path).resolve()) for path in staged.search_index_files] if with_search_index else [],
+        "search_index_rows": staged.search_index_rows if with_search_index else 0,
         "next": "serve these shards, then run `backfill` against them: it compares every span and copies the other tables",
     })
 
@@ -363,7 +604,7 @@ def _source_state(source: ClickHouseSource, plan: Plan, sources: Mapping[str, An
     state = {}
     for spec in plan.copied:
         table = sources[spec.source]
-        changed = next((name for name in ("_version", "version", "updated_at", "last_updated", "created_at") if name in table.columns), "")
+        changed = next((name for name in ("_version", "version", "last_seen", "updated_at", "last_updated", "created_at") if name in table.columns), "")
         mark = f"max({changed})" if changed else "0"
         gone = f"sum({table.deleted})" if table.deleted else "0"
         row = source.one(f"SELECT count() AS n, {gone} AS gone, toString({mark}) AS changed FROM {sql_name(spec.source)}{table.final}")
@@ -400,9 +641,16 @@ def freeze(ctx: Context, *, quiet_seconds: float, sleep: Callable[[float], None]
     return ctx.done("freeze", {"quiet_seconds": quiet_seconds, "source_state": after})
 
 
+def _refuse_pending_search_index(ctx: Context) -> None:
+    pending = ctx.receipt("bulk")
+    if pending.get("search_index_pending"):
+        raise Refused("bulk search-index files are still pending; run backfill to load span_search_index before verify or cutover")
+
+
 def verify(ctx: Context, levels: Iterable[str], *, sample: int, read_only: bool = False) -> Verification:
     """Compare the stores. The one thing it may do to the target is to compact
     the mirrored tables before V6, which changes no row; not when ``read_only``."""
+    _refuse_pending_search_index(ctx)
     source, target = ctx.stores()
     plan, sources, targets = ctx.plan()
     ctx.forget("verify")
@@ -411,10 +659,11 @@ def verify(ctx: Context, levels: Iterable[str], *, sample: int, read_only: bool 
     mirror = ctx.mirror
     found = Verifier(
         source, target, plan, sources, targets, sample=sample, skip_postgres=ctx.skip_postgres, quarantine=ctx.quarantine, workers=ctx.workers,
-        mirror_parity=(lambda: mirror.parity(target, compact=not read_only)) if mirror else None,
+        processes=ctx.processes, mirror_parity=(lambda: mirror.parity(target, compact=not read_only)) if mirror else None,
     ).run(levels)
     # The next catch-up copies these again.
     ctx.journal.set_watermark("spans:drifted", found.drifted_units)
+    ctx.journal.set_watermark("tables:drifted", found.drifted_tables)
     if found.status == PASS:
         state = _source_state(source, plan, sources)
         ctx.done("verify", {**found.as_dict(), "source_state": state, "quarantined": ctx.quarantine.summary(), **plan.left_out()})
@@ -471,6 +720,7 @@ def cutover(ctx: Context) -> dict[str, Any]:
     store: it proves that the last verification still holds, and fixes the time
     from which a rollback has to carry rows back."""
     ctx.before_cutover("cutover")
+    _refuse_pending_search_index(ctx)
     source, target = ctx.stores()
     plan, sources, targets = ctx.plan()
     frozen, caught, checked, filled = (ctx.receipt(name) for name in ("freeze", "catchup", "verify", "populate"))
@@ -491,7 +741,7 @@ def cutover(ctx: Context) -> dict[str, Any]:
     aside = ctx.quarantine.count(SPANS)
     if here - aside != there:
         raise Refused(f"the source shows {here} spans, {aside} of them set aside, and the target {there}. Run catchup and verify again")
-    result = {"schema": _schema_present(ctx, target), "smoke": smoke(ctx), "spans": there, "t_cut_ns": time.time_ns(),
+    result = {"schema": _schema_present(ctx, target), "smoke": smoke(ctx), "spans": there, "t_cut_ns": time.time_ns(), "source_state": state,
               "rollback_tables": sorted(rollback_tables(targets)), "quarantined": ctx.quarantine.summary(), **plan.left_out(),
               "next": "stop ClickHouse, then start the new release, which writes to TrajectDB only; keep the legacy volumes until the rollback period ends"}
     return ctx.done("cutover", result)
@@ -516,7 +766,7 @@ def rollback_tables(targets: Mapping[str, Table]) -> dict[str, list[str]]:
     found: dict[str, list[str]] = {}
     for name in ROUTING_MAP:
         spec = spec_for(name)
-        if spec and spec.target in targets and targets[spec.target].engine not in ("View", "NativeRollup", "Dictionary"):
+        if spec and spec.target != SEARCH_INDEX_TABLE and spec.target in targets and targets[spec.target].engine not in ("View", "NativeRollup", "Dictionary"):
             found.setdefault(spec.target, []).append(name)
     return found
 
@@ -552,10 +802,52 @@ class DeltaReader:
         """Of a table that does not say when a row was written, every row: too
         many can be told apart later, and one left out cannot."""
         column, cut = self._written(table or ""), int(t_cut_ns)
-        where = f" WHERE `{column}` >= {cut}" if column else ""
         if table == SPANS:  # A late span has the version of its own time.
-            where = f" WHERE ingested_at_ns >= {cut} OR _version >= {cut}"
+            if cut <= 0:
+                return self.target.query("SELECT *, status_message, operation_name FROM spans")
+            return self._span_rows_after(cut)
+        where = f" WHERE `{column}` >= {cut}" if column else ""
         return self.target.query(f"SELECT * FROM {sql_name(table)}{self.tables[table].final}{where}")
+
+    def _span_rows_after(self, cut: int) -> Iterator[Mapping[str, Any]]:
+        """Read post-cutover spans via two indexed attribute scans, then fetch
+        full rows by key. Avoids full-table span deserialization on ``OR``."""
+        shown = "*, status_message, operation_name"
+        ids: dict[tuple[str, str, str], None] = {}
+        for attr in ("ingested_at_ns", "_version"):
+            for row in self.target.query(
+                f"SELECT project_id, trace_id, span_id FROM spans WHERE attributes['{attr}'] >= {cut}"
+            ):
+                ids[(row["project_id"], row["trace_id"], row["span_id"])] = None
+            if list(self.target.query(f"SELECT span_id FROM spans WHERE attributes['{attr}'] IS NULL LIMIT 1")):
+                for row in self.target.query(
+                    f"SELECT project_id, trace_id, span_id FROM spans WHERE attributes['{attr}'] IS NULL AND `{attr}` >= {cut}"
+                ):
+                    ids[(row["project_id"], row["trace_id"], row["span_id"])] = None
+        if not ids:
+            return
+
+        def fetch(part: list[tuple[str, str, str]]) -> list[dict[str, Any]]:
+            wanted = set(part)
+            where = keys_listed(("project_id", "trace_id", "span_id"), part, joined=False)
+            try:
+                return [
+                    row for row in self.target.query(f"SELECT {shown} FROM spans WHERE {where}")
+                    if (row["project_id"], row["trace_id"], row["span_id"]) in wanted
+                ]
+            except AdapterError as exc:
+                if not exc.too_heavy or len(part) == 1:
+                    raise
+                half = len(part) // 2
+                return fetch(part[:half]) + fetch(part[half:])
+
+        emitted: set[tuple[str, str, str]] = set()
+        for part in batches(list(ids), 200):
+            for row in fetch(part):
+                key = (row["project_id"], row["trace_id"], row["span_id"])
+                if key not in emitted:
+                    emitted.add(key)
+                    yield row
 
 
 def deleted_since(ctx: Context, spec: TableSpec) -> Iterator[dict[str, Any]]:
@@ -571,10 +863,14 @@ def deleted_since(ctx: Context, spec: TableSpec) -> Iterator[dict[str, Any]]:
     aside = ctx.quarantine.known(spec.source)
     if spec.source != SPANS:
         reader = TableReader(source, spec, sources[spec.source], targets[spec.target], bad=lambda raw, error: None)
-        live = (row for raw, row in reader.live_rows() if not aside or row_identity(raw) not in aside)
+        live = ((raw, row) for raw, row in reader.live_rows() if not aside or row_identity(raw) not in aside)
         for batch in batches(live, 500):
-            stored = reader.lookup(target, batch)
-            yield from ({name: row.get(name) for name in reader.target.key} for row in batch if reader.key(row) not in stored)
+            stored = reader.lookup(target, [row for _, row in batch])
+            # With the state that was deleted: a later one is not this deletion's.
+            yield from (
+                {**{name: row.get(name) for name in reader.target.key}, "_identity": row_identity(raw)}
+                for raw, row in batch if reader.key(row) not in stored
+            )
         return
     for unit in span_units(source, Superseded(source)):
         there = {span_id_digest(row["trace_id"], row["span_id"]) for row in target.query(f"SELECT trace_id, span_id FROM spans WHERE {unit.target_where()}")}
@@ -593,9 +889,7 @@ def deleted_since(ctx: Context, spec: TableSpec) -> Iterator[dict[str, Any]]:
                     f" AND {keys_listed(('trace_id', 'span_id'), [(row['trace_id'], row['id']) for row in batch])}"
                 )
             }
-            yield from (
-                {name: value for name, value in row.items() if name != "_version"} for row in batch if (row["trace_id"], row["id"]) not in moved
-            )
+            yield from (dict(row) for row in batch if (row["trace_id"], row["id"]) not in moved)
 
 
 def rollback(ctx: Context, *, t_cut_ns: int, tables: Iterable[str] | None, output_dir: pathlib.Path) -> dict[str, Any]:
@@ -614,7 +908,12 @@ def rollback(ctx: Context, *, t_cut_ns: int, tables: Iterable[str] | None, outpu
     # Here --accept-loss may also name a table that the source never had.
     if problems := [problem for problem in plan.problems if not problem.startswith("--accept-loss")]:
         raise Refused("; ".join(problems))
-    copied ={spec.target: spec for spec in plan.copied}
+    if before := cut.get("source_state"):
+        # A row the old release wrote since would look like one deleted in TrajectDB.
+        after = _source_state(ctx.source, plan, ctx.plan()[1])
+        if moved := sorted(name for name, (n, gone, changed) in after.items() if name in before and (n > before[name][0] or [gone, changed] != before[name][1:])):
+            raise Refused(f"the legacy store was written to since the cutover: {', '.join(moved)}. An export now would take its new rows for deleted ones")
+    copied = {spec.target: spec for spec in plan.copied}
 
     def deleted(table: str) -> Iterable[Mapping[str, Any]]:
         return deleted_since(ctx, copied[table]) if table in copied else ()
@@ -629,10 +928,101 @@ def rollback(ctx: Context, *, t_cut_ns: int, tables: Iterable[str] | None, outpu
     ]
     if lost:
         raise Refused(f"--tables leaves out what changed since the cutover: {', '.join(lost)}. Leave --tables out for all, or accept each loss with --accept-loss TABLE")
-    receipt = export_reverse_delta(reader, t_cut_ns=since, tables=chosen, output_dir=output_dir, deleted=deleted)
+    described = {name: {"engine": reader.tables[name].engine, "key": list(reader.tables[name].key), "columns": dict(reader.tables[name].columns)} for name in chosen}
+    receipt = export_reverse_delta(reader, t_cut_ns=since, tables=chosen, output_dir=output_dir, deleted=deleted, described=described)
     if not receipt.verified:
         raise MigrationError(f"a file in {output_dir} does not hold what was written to it")
     return ctx.done("rollback", {
         **receipt.as_dict(), "status": "EXPORTED_NOT_RESTORED", "output": str(output_dir), "accepted_loss": sorted(accepted),
-        "next": "nothing was written to the legacy store: the previous release starts on the state of the cutover, and these files are the only copy of what came after",
+        "next": "nothing was written to the legacy store, and these files are the only copy of what came after the cutover:"
+                " run `rollback-apply` before you start the previous release",
     })
+
+
+def rollback_apply(ctx: Context, *, directory: pathlib.Path, confirm: bool, dry_run: bool, max_unrestorable: int = 0) -> dict[str, Any]:
+    """Write an export of ``rollback`` into the legacy store, which has to be at
+    rest. ``dry_run`` checks and converts all of it, compares, and writes nothing."""
+    if not (confirm or dry_run):
+        raise Refused("rollback-apply writes to the legacy ClickHouse: --confirm-restore says that you want that, --dry-run shows what it would write")
+    if max_unrestorable < 0:
+        raise Refused("--max-unrestorable-rows must be 0 or more")
+    if ctx.source is None:
+        raise Refused("--source-url missing: rollback-apply writes to the legacy ClickHouse")
+    try:
+        export = open_export(directory)
+        exported = ctx.receipt("rollback")
+        if exported and (exported.get("sha256"), exported.get("t_cut_ns")) != (export.manifest["sha256"], export.manifest["t_cut_ns"]):
+            raise BadExport(f"{directory} is not the export that the journal in this --state-dir knows: its hashes are others")
+        store = ClickHouseRestore.of(ctx.source)
+        legacy = _source_answers(store)
+        tables, left_out = _legacy_tables(ctx, export.manifest, source_tables(store))
+        export.leave_out(left_out)
+        if problems := check_tables(export, tables):
+            raise Refused("; ".join(problems) + ". --accept-loss TABLE leaves one out")
+        before = ctx.receipt("rollback-apply")
+        again = before.get("manifest_sha256") == export.sha256
+        rejected = Rejected(max_unrestorable)
+        restorer = Restorer(
+            store, export, write=not dry_run, rejected=rejected, batch_rows=ctx.batch_rows, finished_before=again, retries=ctx.source.retries, report=ctx.report,
+        )
+        convert_all(restorer, tables)
+    except BadExport as exc:
+        raise Refused(str(exc)) from None
+    if rejected.count > max_unrestorable:
+        raise Refused(
+            f"{rejected.count} rows of the export have no place in the legacy tables and --max-unrestorable-rows is {max_unrestorable}; nothing was written."
+            f" The first ones: {json.dumps(rejected.examples[:5])}"
+        )
+    done: dict[str, Totals] = {}
+    for name in export.tables:
+        target, spec, table = tables[name]
+        done[name] = found = restorer.spans(table) if name == SPANS else restorer.table(target, spec, table)
+        rows, gone = export.manifest["rows"][name], export.manifest["deleted"][name]
+        seen = found.inserted + found.already_there + found.kept_newer + found.rejected
+        if (found.exported, seen, found.exported_deletions, found.deleted + found.already_gone) != (rows, rows, gone, gone):
+            raise MigrationError(f"{name}: the manifest has {rows} rows and {gone} deletions, and {seen} and {found.deleted + found.already_gone} were accounted for")
+    result = {
+        "status": "WOULD_RESTORE" if dry_run else "RESTORED", "legacy_store_written": not dry_run, "manifest_sha256": export.sha256, "input": str(directory),
+        "known_to_the_journal": bool(exported), "clickhouse": legacy, "tables": {name: vars(found) for name, found in done.items()},
+        "rows": sum(found.exported for found in done.values()), "inserted": sum(found.inserted for found in done.values()),
+        "deleted": sum(found.deleted for found in done.values()), "accepted_loss": left_out, "unrestorable": {"rows": rejected.count, "examples": rejected.examples},
+    }
+    if dry_run:
+        return {"phase": "rollback-apply", "dry_run": True, "executed": False, **result}
+    return ctx.done("rollback-apply", {
+        **result, "first_restored_at_ns": before.get("first_restored_at_ns", time.time_ns()) if again else time.time_ns(),
+        "next": "start the previous release. For another migration later, use a new --state-dir and an empty TrajectDB",
+    })
+
+
+def _legacy_tables(
+    ctx: Context, manifest: Mapping[str, Any], sources: Mapping[str, Table]
+) -> tuple[dict[str, tuple[Table, TableSpec, Table | None]], dict[str, int]]:
+    """For each exported table its description, spec and legacy table, and the
+    rows of those that were left out on purpose."""
+    try:
+        targets = {name: Table(name, about["engine"], 0, 0, tuple(about["key"]), dict(about["columns"])) for name, about in manifest["tables"].items()}
+    except (KeyError, TypeError, ValueError):
+        raise BadExport("the manifest does not describe its tables") from None
+    names, waived = rollback_tables(targets), set(ctx.accept_loss)
+    if unknown := sorted(set(manifest["rows"]) - set(names)):
+        raise BadExport(f"not a table of the migration: {', '.join(unknown)}")
+    export_aliases = {alias for name, aliases in names.items() for alias in (name, *aliases)}
+    prior_accepted = set((ctx.receipt("cutover") or ctx.receipt("backfill") or {}).get("accepted_loss", ()))
+    if unknown := sorted(waived - export_aliases - set(sources) - prior_accepted):
+        raise Refused(f"--accept-loss names no table of the export or source: {', '.join(unknown)}")
+    if SPANS in waived:
+        raise Refused("--accept-loss cannot name spans")
+    found: dict[str, tuple[Table, TableSpec, Table | None]] = {}
+    left_out = {}
+    for name in manifest["rows"]:
+        if waived & {name, *names[name]} or (ctx.skip_rebuildable and name in REBUILT_METRIC_TABLES):
+            left_out[name] = manifest["rows"][name] + manifest["deleted"][name]
+            continue
+        there = [alias for alias in names[name] if alias in sources]
+        filled = [alias for alias in there if sources[alias].rows]
+        if len(filled) > 1 and manifest["rows"][name] + manifest["deleted"][name]:
+            raise Refused(f"{name} may belong to {' or '.join(filled)}, which both have rows")
+        alias = (filled or there or names[name])[0]
+        found[name] = targets[name], spec_for(alias), sources.get(alias)
+    return found, left_out

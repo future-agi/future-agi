@@ -645,8 +645,10 @@ def tenants(db):
         db.insert_rows("pg_simulate_test_execution", [mirrored(run_test_id=f"{org}-test") | {"id": f"{org}-run"}])
     cells = {"org-a": ["1", "0", "pass"], "org-b": ["1"] * 5}
     calls = {"org-a": ["completed", "completed", "failed", "cancelled"], "org-b": ["completed"] * 7}
+    db.insert_rows("pg_model_hub_column", [mirrored(name="c") | {"id": "c"}])
+    db.insert_rows("pg_model_hub_row", [mirrored() | {"id": f"r{n}"} for n in range(max(map(len, cells.values())))])
     db.insert_rows("pg_model_hub_cell", [mirrored(dataset_id=f"{org}-data", row_id=f"r{n}", column_id="c", value=v) for org, values in cells.items() for n, v in enumerate(values)])
-    db.insert_rows("pg_model_hub_cell", [mirrored(dataset_id="org-a-data", value="1", deleted=True)])
+    db.insert_rows("pg_model_hub_cell", [mirrored(dataset_id="org-a-data", row_id="r0", column_id="c", value="1", deleted=True)])
     db.insert_rows("pg_simulate_call_execution", [mirrored(test_execution_id=f"{org}-run", status=s, duration_seconds=10 * (n + 1)) for org, states in calls.items() for n, s in enumerate(states)])
 
 

@@ -20,11 +20,11 @@ KEY_INVALID = (
 
 @pytest.fixture
 def observation_span(db, project, trace):
-    """The span the eval reads, from Postgres (the default read source) only:
-    nothing here needs it in ClickHouse."""
+    """The span the eval reads."""
     from tracer.models.observation_span import ObservationSpan
+    from tracer.tests._tdb_seed import seed_span
 
-    return ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         id="span_jev_errors",
         project=project,
         trace=trace,
@@ -34,6 +34,8 @@ def observation_span(db, project, trace):
         output={"choices": [{"message": {"content": "Hi there"}}]},
         status="OK",
     )
+    seed_span(span)
+    return span
 
 
 @pytest.fixture

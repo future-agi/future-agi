@@ -16,6 +16,7 @@ from accounts.models.workspace import Workspace
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import WhyExplanation
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
 from tracer.services.why import (
     change_points,
     events,
@@ -628,10 +629,10 @@ def test_a_topic_cause_reads_how_the_agent_behaves_across_every_topics_runs(
     )
     monkeypatch.setattr(explanations, "_behaviour", lambda: module)
 
-    def no_cluster(*_):
-        raise events.NotConnected
+    def store_down(*_):
+        raise TrajectDbConnectionError("down")
 
-    monkeypatch.setattr(events, "connected_rows", no_cluster)
+    monkeypatch.setattr(events, "connected_rows", store_down)
     explanations.summarise_behaviour(str(explanation.id))
     explanation.refresh_from_db()
     part = explanation.result["behaviour"]
@@ -651,7 +652,7 @@ def test_a_topic_cause_reads_how_the_agent_behaves_across_every_topics_runs(
     assert flips["worse"] + flips["better"] + flips["same"] == 70
     assert flips["worse"] > flips["better"]
     assert flips["matched_on"] == "same day, topic and model"
-    # With no cluster to read the transcripts, there is no example.
+    # With no store to read the transcripts from, there is no example.
     assert summary["example_pair"] is None
 
 

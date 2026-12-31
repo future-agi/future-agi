@@ -11,6 +11,7 @@ from django.utils import timezone
 from tracer.models.eval_task import EvalTask, RunType
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
 from tracer.models.trace import Trace
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
 
 pytestmark = pytest.mark.django_db
 
@@ -285,7 +286,7 @@ def test_anonymous_preview_denied(api_client, project, custom_eval_config):
     "failure,status,text",
     [
         # A refused/reset connection is a genuine outage: retryable 503.
-        (ConnectionResetError, 503, "Narrow the window"),
+        (TrajectDbConnectionError, 503, "Narrow the window"),
         # A generic runtime failure is a defect, not an outage: sanitized 500.
         (RuntimeError, 500, "failed unexpectedly"),
     ],

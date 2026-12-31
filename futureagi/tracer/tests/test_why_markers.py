@@ -885,7 +885,7 @@ def test_every_why_write_answers_404_while_the_explainer_is_off(
         assert asked and all(entry == ("raised", None) for entry in asked)
 
     # The reads that write nothing stay open.
-    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
+    monkeypatch.setattr(events, "connected_rows", lambda *_: [])
     start = (timezone.now() - timedelta(days=1)).replace(microsecond=0)
     window = {
         "project_id": str(observe_project.id),

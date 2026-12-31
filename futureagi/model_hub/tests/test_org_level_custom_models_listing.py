@@ -69,10 +69,9 @@ def _metric_url(model_id) -> str:
 
 
 @pytest.fixture(autouse=True)
-def _stub_clickhouse_volume_and_clear_context():
+def _clear_context():
     clear_workspace_context()
-    with patch("model_hub.views.custom_model.get_model_volume", return_value=(0, 0)):
-        yield
+    yield
     clear_workspace_context()
 
 

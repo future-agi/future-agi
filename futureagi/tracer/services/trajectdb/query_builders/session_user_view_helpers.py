@@ -534,7 +534,9 @@ def _usage_columns() -> str:
 
 def _usage_sum(name: str, alias: str = "x") -> str:
     whole, repeated = f"ifNull({alias}.all_{name}, 0)", f"ifNull({alias}.summary_{name}, 0)"
-    return f"sum({whole} - if({alias}.paid_calls > 0, {repeated}, 0))"
+    total = f"sum({whole} - if({alias}.paid_calls > 0, {repeated}, 0))"
+    # As ``base.COST_SUM``: the order of the spans must not show in a total.
+    return f"round({total}, 12)" if name == "cost" else total
 
 
 _NO_TRACES = "SELECT '' AS project_id, '' AS trace_id WHERE 0 = 1"
@@ -878,7 +880,12 @@ class _Page:
 
     def _other_leaf(self, bound, index, item, join, conditions) -> None:
         """A native span column this module does not treat itself (tags,
-        environment, latency, ...), compiled by the shared compiler."""
+        environment, latency, ...), compiled by the shared compiler, or a value
+        of a voice call, read as the call list shows it."""
+        if (call := self._call_predicate(bound, item)) is not None:
+            alias = join(self._spans_with(bound, call), f"leaf{index}")
+            conditions.append(f"{alias}.k IS NOT NULL")
+            return
         compiler = TrajectDbFilterCompiler(alias="")
         predicate, params = compiler.compile([dict(item)], strict=True)
         # Its parameter names start again for every compiler.
@@ -887,6 +894,26 @@ class _Page:
         bound.params.update({f"leaf{index}_{k}": v for k, v in params.items()})
         alias = join(self._spans_with(bound, predicate), f"leaf{index}")
         conditions.append(f"{alias}.k IS NOT NULL")
+
+    @staticmethod
+    def _call_predicate(bound: _Bound, item: Mapping[str, Any]) -> str | None:
+        """The root of a voice call whose ``call_status``, ``ended_reason``, ...
+        meets the filter; None when the filter is not of a call's value."""
+        from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+            VOICE_NUMBER_METRICS,
+            VOICE_TEXT_METRICS,
+        )
+
+        column, config = filter_column(item), filter_config(item)
+        kind = "text" if column in VOICE_TEXT_METRICS else "number"
+        value = VOICE_TEXT_METRICS.get(column) or VOICE_NUMBER_METRICS.get(column)
+        if value is None:
+            return None
+        test = computed_condition(bound, f"({value})", config, kind=kind)
+        return (
+            "attributes['observation_type'] = 'conversation' "
+            f"AND parent_span_id IS NULL AND ({test})"
+        )
 
     # -- evals and annotations ----------------------------------------------------------
 

@@ -1,0 +1,128 @@
+# Opt-in durable TrajectDB object-store tier. The default Compose files do not
+# read any of these settings. Layer this file after Distributed, and after the
+# production TLS overlay when applicable:
+#
+#   docker compose -f docker-compose.distributed.yml \
+#     -f deploy/docker-compose.production.yml \
+#     -f deploy/docker-compose.cold-storage.yml up -d
+#
+# TRAJECTDB_OBJECT_STORE_URI is intentionally required here. Keeping this in a
+# separate overlay leaves local development zero-config and preserves its
+# existing local /data behaviour.
+
+services:
+  trajectdb:
+    entrypoint: ["sh", "-ec"]
+    command:
+      - |
+        set -- serve --data /data --bind 0.0.0.0:4318 --health-bind 0.0.0.0:8081 \
+          --max-query-memory-mb "$${TRAJECTDB_MAX_QUERY_MEMORY_MB:-512}" \
+          --object-store "$${TRAJECTDB_OBJECT_STORE_URI:?set TRAJECTDB_OBJECT_STORE_URI to gs://, s3:// or file:///...}" \
+          --object-store-publish-interval-ms "$${TRAJECTDB_OBJECT_STORE_PUBLISH_INTERVAL_MS:-1000}" \
+          --nvme-cache-dir /var/cache/trajectdb \
+          --nvme-cache-gb "$${TRAJECTDB_NVME_CACHE_GB:-20}" \
+          --block-cache-mb "$${TRAJECTDB_BLOCK_CACHE_MB:-1024}" \
+          --auto-tenant-compaction
+        case "$${TRAJECTDB_OBJECT_STORE_PRIMARY:-true}" in
+          1|true|TRUE|yes|YES|on|ON) set -- "$${@}" --object-store-primary ;;
+          0|false|FALSE|no|NO|off|OFF) ;;
+          *) echo "TRAJECTDB_OBJECT_STORE_PRIMARY must be boolean" >&2; exit 64 ;;
+        esac
+        if [ -n "$${TRAJECTDB_GCS_ENDPOINT:-}" ]; then
+          set -- "$${@}" --gcs-endpoint "$${TRAJECTDB_GCS_ENDPOINT}"
+        fi
+        if [ -n "$${TRAJECTDB_GCS_CA_CERT:-}" ]; then
+          set -- "$${@}" --gcs-ca-cert "$${TRAJECTDB_GCS_CA_CERT}"
+        fi
+        if [ -n "$${TRAJECTDB_S3_ENDPOINT:-}" ]; then
+          set -- "$${@}" --s3-endpoint "$${TRAJECTDB_S3_ENDPOINT}"
+        fi
+        if [ -n "$${TRAJECTDB_S3_REGION:-}" ]; then
+          set -- "$${@}" --s3-region "$${TRAJECTDB_S3_REGION}"
+        fi
+        if [ -n "$${TRAJECTDB_S3_CA_CERT:-}" ]; then
+          set -- "$${@}" --s3-ca-cert "$${TRAJECTDB_S3_CA_CERT}"
+        fi
+        if [ -n "$${TRAJECTDB_TLS_DIR:-}" ]; then
+          set -- "$${@}" --tls-cert /run/trajectdb/tls.crt --tls-key /run/trajectdb/tls.key
+        else
+          set -- "$${@}" --allow-insecure-bind
+        fi
+        exec trajectdb "$${@}"
+    environment:
+      TRAJECTDB_OBJECT_STORE_URI: ${TRAJECTDB_OBJECT_STORE_URI:?set TRAJECTDB_OBJECT_STORE_URI for the cold-storage overlay}
+      TRAJECTDB_OBJECT_STORE_PRIMARY: ${TRAJECTDB_OBJECT_STORE_PRIMARY:-true}
+      TRAJECTDB_OBJECT_STORE_PUBLISH_INTERVAL_MS: ${TRAJECTDB_OBJECT_STORE_PUBLISH_INTERVAL_MS:-1000}
+      TRAJECTDB_NVME_CACHE_GB: ${TRAJECTDB_NVME_CACHE_GB:-20}
+      TRAJECTDB_BLOCK_CACHE_MB: ${TRAJECTDB_BLOCK_CACHE_MB:-1024}
+      TRAJECTDB_TLS_DIR: ${TRAJECTDB_TLS_DIR:-}
+      TRAJECTDB_GCS_ENDPOINT: ${TRAJECTDB_GCS_ENDPOINT:-}
+      TRAJECTDB_GCS_CA_CERT: ${TRAJECTDB_GCS_CA_CERT:-}
+      TRAJECTDB_S3_ENDPOINT: ${TRAJECTDB_S3_ENDPOINT:-}
+      TRAJECTDB_S3_REGION: ${TRAJECTDB_S3_REGION:-}
+      TRAJECTDB_S3_CA_CERT: ${TRAJECTDB_S3_CA_CERT:-}
+      GCS_HMAC_ACCESS_KEY_ID: ${GCS_HMAC_ACCESS_KEY_ID:-}
+      GCS_HMAC_SECRET_ACCESS_KEY: ${GCS_HMAC_SECRET_ACCESS_KEY:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      TRAJECTDB_TIER_WARM_DAYS: ${TRAJECTDB_TIER_WARM_DAYS:-7}
+      TRAJECTDB_TIER_COLD_DAYS: ${TRAJECTDB_TIER_COLD_DAYS:-30}
+      TRAJECTDB_TIER_TAPE_DAYS: ${TRAJECTDB_TIER_TAPE_DAYS:-90}
+      TRAJECTDB_TIER_EXPIRE_DAYS: ${TRAJECTDB_TIER_EXPIRE_DAYS:-365}
+      TRAJECTDB_KEEP_EVAL_SCORES_FOREVER: ${TRAJECTDB_KEEP_EVAL_SCORES_FOREVER:-true}
+    volumes:
+      - trajectdb-cold-cache:/var/cache/trajectdb
+    healthcheck:
+      # With --object-store-primary, reconcile_lww_full() intentionally retains
+      # /data/lww_unreconciled on disk while read-time LWW dedup stays active
+      # (fail-closed). Gate on /readyz alone in primary mode; keep the marker
+      # gate when TRAJECTDB_OBJECT_STORE_PRIMARY=false.
+      test:
+        - CMD-SHELL
+        - |
+          case "$${TRAJECTDB_OBJECT_STORE_PRIMARY:-true}" in
+            1|true|TRUE|yes|YES|on|ON) ;;
+            *) test ! -e /data/lww_unreconciled ;;
+          esac && trajectdb healthcheck --url http://127.0.0.1:8081/readyz
+
+  trajectdb-reconcile:
+    environment:
+      TRAJECTDB_OBJECT_STORE_PRIMARY: ${TRAJECTDB_OBJECT_STORE_PRIMARY:-true}
+      TRAJECTDB_TLS_DIR: ${TRAJECTDB_TLS_DIR:-}
+    command:
+      - |
+        set -eu
+        case "$${TRAJECTDB_OBJECT_STORE_PRIMARY:-true}" in
+          1|true|TRUE|yes|YES|on|ON)
+            # With --object-store-primary, TrajectDB intentionally retains
+            # /data/lww_unreconciled on disk and serves fail-closed read-time
+            # LWW dedup; skip the local-only reconcile loop so it does not spin
+            # running no-op OPTIMIZE TABLE spans FINAL every 10 seconds.
+            echo "trajectdb-reconcile: skipped when TRAJECTDB_OBJECT_STORE_PRIMARY=true"
+            trap 'exit 0' TERM INT
+            while true; do
+              sleep 60 &
+              wait $$!
+            done
+            ;;
+          0|false|FALSE|no|NO|off|OFF) ;;
+          *) echo "TRAJECTDB_OBJECT_STORE_PRIMARY must be boolean" >&2; exit 64 ;;
+        esac
+        while true; do
+          if [ -e /data/lww_unreconciled ]; then
+            until trajectdb healthcheck --url http://trajectdb:8081/healthz; do
+              sleep 2
+            done
+            if [ -z "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
+              echo "TrajectDB has lww_unreconciled but no administrator API key" >&2
+            elif [ -n "$${TRAJECTDB_TLS_DIR:-}" ]; then
+              TRAJECTDB_API_KEY="$$TRAJECTDB_RECONCILE_API_KEY" trajectdb query --timeout-secs 1800 --url https://trajectdb:4318 --ca-cert /run/trajectdb/ca.crt --format tsv "OPTIMIZE TABLE spans FINAL" || true
+            else
+              TRAJECTDB_API_KEY="$$TRAJECTDB_RECONCILE_API_KEY" trajectdb query --timeout-secs 1800 --url http://trajectdb:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+            fi
+          fi
+          sleep 10
+        done
+
+volumes:
+  trajectdb-cold-cache:

@@ -981,16 +981,16 @@ class TestEvalTemplateDetailHasUnsavedChanges:
 @pytest.mark.django_db
 class TestEvalUsageStatsWorkingCopy:
     def test_usage_logs_label_working_copy_runs_distinct_from_versions_and_untracked(
-        self, auth_client, monkeypatch, settings, organization, workspace, user
+        self, organization, workspace, user
     ):
         from model_hub.models.choices import SourceChoices
+        from model_hub.tests._eval_usage import mirror_usage_runs, usage_as_the_worker
         from model_hub.views import separate_evals as separate_evals_module
 
         api_call_log_model = separate_evals_module.APICallLog
         if api_call_log_model is None:
             pytest.skip("APICallLog unavailable without usage app")
 
-        monkeypatch.setattr(settings, "EVAL_USAGE_CLICKHOUSE_ENABLED", False)
         template = _create_llm_template(
             organization, workspace, name="usage-working-copy-eval"
         )
@@ -1044,12 +1044,14 @@ class TestEvalUsageStatsWorkingCopy:
             ),
         )
 
-        response = auth_client.get(
-            f"/model-hub/eval-templates/{template.id}/usage/",
+        mirror_usage_runs(template)
+        usage = usage_as_the_worker(
+            template,
+            organization,
+            workspace,
             {"period": "30d", "page": 0, "page_size": 25},
         )
-        assert response.status_code == status.HTTP_200_OK
-        rows_by_id = {row["row_id"]: row for row in response.data["result"]["table"]}
+        rows_by_id = {row["row_id"]: row for row in usage["table"]}
 
         wc_row = rows_by_id[str(working_log.log_id)]
         assert wc_row["version"]["cell_value"] == "Working copy"

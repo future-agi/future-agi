@@ -178,10 +178,6 @@ def workspace_layout(db):
 
 def _patch_detail_reads(monkeypatch, detail, processed_log):
     monkeypatch.setattr(
-        "tracer.views.trace.V2AnalyticsQueryService",
-        lambda: object(),
-    )
-    monkeypatch.setattr(
         "tracer.views.trace.read_trace_detail",
         lambda **_kwargs: detail,
     )

@@ -1,7 +1,7 @@
 """Session ordering root-span lookups stay scoped to the session's project.
 
-Verifies against real PostgreSQL ``Trace``, ``ObservationSpan``,
-``CustomEvalConfig``, and ``EvalLogger`` rows that another project's root span
+Verifies against traces and spans stored in TrajectDB, and real PostgreSQL
+``CustomEvalConfig`` and ``EvalLogger`` rows, that another project's root span
 carrying a colliding ``trace_id`` with an earlier ``start_time`` does not alter
 session trace order across ``_resolve_session_path``, ``_process_session_mapping``,
 and end-to-end ``evaluate_trace_session_observe`` execution.
@@ -24,6 +24,8 @@ from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
+from tracer.services.trajectdb.span_reader import TrajectDbSpanReader
+from tracer.tests._tdb_seed import seed_span, seed_traces
 from tracer.utils.eval import (
     _process_session_mapping,
     _resolve_session_path,
@@ -37,26 +39,26 @@ SECOND_MARKER = "session-turn-second-marker"
 OTHER_MARKER = "other-project-colliding-root-marker"
 
 
-class _SessionTraceReader:
-    """ClickHouse reader stand-in returning a session's trace IDs."""
+def _session_holds(monkeypatch, *traces):
+    """Name the session's traces, in this order. Their own fields and spans are
+    stored in TrajectDB and read from there."""
+    for trace in traces:
+        trace.refresh_from_db()
+    seed_traces(traces)
+    monkeypatch.setattr(
+        TrajectDbSpanReader,
+        "session_trace_ids",
+        lambda _self, _project_id, _session_id: [str(trace.id) for trace in traces],
+    )
 
-    def __init__(self, trace_ids):
-        self.trace_ids = [str(tid) for tid in trace_ids]
-        self.session_calls = []
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *_args):
-        return False
-
-    def session_trace_ids(self, project_id, session_id):
-        self.session_calls.append((project_id, session_id))
-        return list(self.trace_ids)
+def _stored(span):
+    seed_span(span)
+    return span
 
 
 def _create_root_span(project, trace, *, name: str, marker: str, start_time):
-    return ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         id=f"span_{uuid4().hex[:16]}",
         project=project,
         trace=trace,
@@ -68,10 +70,11 @@ def _create_root_span(project, trace, *, name: str, marker: str, start_time):
         start_time=start_time,
         end_time=start_time + timedelta(seconds=1),
     )
+    return _stored(span)
 
 
 def _create_child_span(project, trace, *, name: str, marker: str, start_time):
-    return ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         id=f"span_{uuid4().hex[:16]}",
         project=project,
         trace=trace,
@@ -83,6 +86,7 @@ def _create_child_span(project, trace, *, name: str, marker: str, start_time):
         start_time=start_time,
         end_time=start_time + timedelta(seconds=1),
     )
+    return _stored(span)
 
 
 @pytest.fixture
@@ -112,9 +116,8 @@ def eval_template(organization):
 
 
 def test_other_project_earlier_root_span_does_not_reorder_session_traces(
-    observe_project, other_project, eval_template, settings, monkeypatch
+    observe_project, other_project, eval_template, monkeypatch
 ):
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
     shared_ts = timezone.now()
 
     trace_first = Trace.objects.create(
@@ -157,8 +160,7 @@ def test_other_project_earlier_root_span_does_not_reorder_session_traces(
         start_time=shared_ts - timedelta(seconds=60),
     )
 
-    reader = _SessionTraceReader([trace_second.id, trace_first.id])
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
+    _session_holds(monkeypatch, trace_second, trace_first)
 
     session = TraceSession(
         id=uuid4(),
@@ -195,9 +197,8 @@ def test_other_project_earlier_root_span_does_not_reorder_session_traces(
 
 
 def test_other_project_earlier_root_span_does_not_override_created_at_fallback(
-    observe_project, other_project, settings, monkeypatch
+    observe_project, other_project, monkeypatch
 ):
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
     base_ts = timezone.now()
 
     trace_first = Trace.objects.create(
@@ -242,8 +243,7 @@ def test_other_project_earlier_root_span_does_not_override_created_at_fallback(
         start_time=base_ts - timedelta(seconds=60),
     )
 
-    reader = _SessionTraceReader([trace_second.id, trace_first.id])
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
+    _session_holds(monkeypatch, trace_second, trace_first)
 
     session = TraceSession(
         id=uuid4(),
@@ -259,9 +259,8 @@ def test_other_project_earlier_root_span_does_not_override_created_at_fallback(
 
 
 def test_same_project_earlier_root_span_still_controls_session_order(
-    observe_project, settings, monkeypatch
+    observe_project, monkeypatch
 ):
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
     shared_ts = timezone.now()
 
     trace_a = Trace.objects.create(
@@ -287,8 +286,7 @@ def test_same_project_earlier_root_span_still_controls_session_order(
         start_time=shared_ts + timedelta(seconds=5),
     )
 
-    reader = _SessionTraceReader([trace_a.id, trace_b.id])
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
+    _session_holds(monkeypatch, trace_a, trace_b)
 
     session = TraceSession(
         id=uuid4(),
@@ -303,9 +301,8 @@ def test_same_project_earlier_root_span_still_controls_session_order(
 
 
 def test_evaluate_trace_session_observe_uses_project_scoped_order_and_persists_logger(
-    observe_project, other_project, eval_template, settings, monkeypatch
+    observe_project, other_project, eval_template, monkeypatch
 ):
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
     shared_ts = timezone.now()
     session_id = str(uuid4())
 
@@ -360,8 +357,7 @@ def test_evaluate_trace_session_observe_uses_project_scoped_order_and_persists_l
         config={},
     )
 
-    reader = _SessionTraceReader([trace_second.id, trace_first.id])
-    monkeypatch.setattr("tracer.services.trajectdb.span_reader.get_reader", lambda: reader)
+    _session_holds(monkeypatch, trace_second, trace_first)
     monkeypatch.setattr(
         "tracer.services.trajectdb.trace_session_dict_reader."
         "resolve_session_fields",

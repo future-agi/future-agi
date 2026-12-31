@@ -7,7 +7,7 @@ database calls and their runtime is not a performance benchmark.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -34,25 +34,16 @@ from tracer.serializers.trace import (
 )
 from tracer.serializers.trace_session import TraceSessionListQuerySerializer
 from tracer.services.trajectdb.query_builders.base import BaseQueryBuilder
-from tracer.services.trajectdb.query_builders.session_list import (
-    SessionListQueryBuilder,
-)
-from tracer.services.trajectdb.query_builders.span_list import SpanListQueryBuilder
-from tracer.services.trajectdb.query_builders.trace_list import TraceListQueryBuilder
-from tracer.services.trajectdb.query_builders.voice_call_list import (
-    VoiceCallListQueryBuilder,
+from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+    SpanViewListBuilder,
+    TraceViewListBuilder,
+    VoiceViewListBuilder,
 )
 
-LOWER = datetime(2026, 1, 1, 0, 0, 0, 123456)
-VALUE = datetime(2026, 2, 2, 3, 4, 5, 654321)
-UPPER = datetime(2026, 3, 3, 6, 7, 8, 987654)
+LOWER = datetime(2026, 1, 1, 0, 0, 0, 123456, tzinfo=UTC)
+VALUE = datetime(2026, 2, 2, 3, 4, 5, 654321, tzinfo=UTC)
+UPPER = datetime(2026, 3, 3, 6, 7, 8, 987654, tzinfo=UTC)
 ONE_MICROSECOND = timedelta(microseconds=1)
-EPOCH = datetime(1970, 1, 1)
-
-
-def _micros(value: datetime) -> int:
-    delta = value - EPOCH
-    return delta.days * 86_400_000_000 + delta.seconds * 1_000_000 + delta.microseconds
 
 
 def _datetime_filter(
@@ -73,7 +64,7 @@ def _datetime_filter(
 
 
 def _iso(value: datetime) -> str:
-    return f"{value.isoformat()}Z"
+    return f"{value.replace(tzinfo=None).isoformat()}Z"
 
 
 @pytest.mark.parametrize(
@@ -192,15 +183,14 @@ def test_zero_width_not_between_is_a_no_op_inside_base_window():
     ]
 
     assert BaseQueryBuilder.parse_time_range(filters, strict=True) == (LOWER, UPPER)
-    assert BaseQueryBuilder.bounded_datetime_exclusion_sql(filters) == ("", {})
 
 
 def test_strict_lower_only_filter_uses_request_time_now_as_upper_bound():
-    before = datetime.utcnow()
+    before = datetime.now(UTC)
     start, end = BaseQueryBuilder.parse_time_range(
         [_datetime_filter("greater_than", _iso(VALUE))], strict=True
     )
-    after = datetime.utcnow()
+    after = datetime.now(UTC)
 
     assert start == VALUE + ONE_MICROSECOND
     assert before <= end <= after
@@ -581,21 +571,24 @@ class _NoQueryAnalytics:
     def __init__(self):
         self.calls = 0
 
+        self.client = self
+
     def execute(self, *args, **kwargs):
         self.calls += 1
-        raise AssertionError("exact-empty datetime filters must not query ClickHouse")
+        raise AssertionError("exact-empty datetime filters must not query the store")
+
+    query = execute
 
 
 @pytest.mark.parametrize(
     ("builder_class", "key_field"),
     [
-        (TraceListQueryBuilder, "trace_id"),
-        (SpanListQueryBuilder, "id"),
-        (SessionListQueryBuilder, "session_id"),
-        (VoiceCallListQueryBuilder, "trace_id"),
+        (TraceViewListBuilder, "trace_id"),
+        (SpanViewListBuilder, "id"),
+        (VoiceViewListBuilder, "trace_id"),
     ],
 )
-def test_bounded_list_is_null_returns_exact_empty_without_clickhouse(
+def test_bounded_list_is_null_returns_exact_empty_without_a_read(
     builder_class,
     key_field,
 ):

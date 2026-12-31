@@ -299,7 +299,7 @@ def licensed(monkeypatch):
 def test_the_events_api_answers_a_new_request_with_its_topic(
     auth_client, observe_project, licensed, monkeypatch
 ):
-    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
+    monkeypatch.setattr(events, "connected_rows", lambda *_: [])
     end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     start = end - timedelta(days=14)
     live(observe_project, enabled_at=start - timedelta(days=30))

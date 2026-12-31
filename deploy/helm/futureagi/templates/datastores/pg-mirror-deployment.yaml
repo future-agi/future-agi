@@ -2,6 +2,7 @@
 {{- $v := .Values.trajectdb.pgMirror -}}
 {{- $ctx := dict "root" . "component" "pg-mirror" -}}
 {{- $name := include "futureagi.component" $ctx -}}
+{{- $postInstallBootstrap := eq (include "futureagi.bootstrap.installHook" .) "post-install" -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -84,20 +85,24 @@ spec:
             - --auto-create-publication
             {{- end }}
           env:
-            - name: TRAJECTDB_PG_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "futureagi.secretName" . }}
-                  key: PG_PASSWORD
+            {{- include "futureagi.postgres.passwordEnv" (dict "root" . "name" "TRAJECTDB_PG_PASSWORD") | nindent 12 }}
+            {{- if and (not .Values.trajectdb.existingSecret) .Values.trajectdb.adminApiKey }}
+            {{- include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" . "name" "TRAJECTDB_API_KEY") | nindent 12 }}
+            {{- else }}
             {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_API_KEY") | nindent 12 }}
+            {{- end }}
             {{- $platformEnv := include "futureagi.env.platform" (dict "root" . "kind" "pg-mirror") | fromYaml | default dict }}
             {{- include "futureagi.envMap" $platformEnv | nindent 12 }}
             {{- include "futureagi.env.platformSecrets" (dict "root" . "kind" "pg-mirror") | trim | nindent 12 }}
           ports:
             - name: metrics
               containerPort: 8082
+          # With a post-install bootstrap (bundled datastores), pg-mirror starts
+          # before bootstrap creates the 17 PostgreSQL tables, so /readyz stays
+          # 503 until bootstrap completes. Probe /healthz there so
+          # `helm install --wait` does not deadlock before post-install hooks run.
           readinessProbe:
-            httpGet: {path: /readyz, port: metrics}
+            httpGet: {path: {{ ternary "/healthz" "/readyz" $postInstallBootstrap }}, port: metrics}
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:

@@ -217,7 +217,6 @@ def test_trace_reads_without_a_workspace_follow_the_callers_organization_role(
         trace_type="observe",
     )
     member = _organization_member(organization)
-    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", Mock)
     _requests_without_workspace(monkeypatch, organization)
     owner_client = _client_for(user)
     member_client = _client_for(member)
@@ -260,7 +259,7 @@ def test_a_graph_read_without_a_workspace_schedules_no_exact_refresh(
         }
 
     monkeypatch.setattr(trace_view, "fetch_system_metric_graph_ch", graph_reader)
-    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", Mock)
+    monkeypatch.setattr(trace_view, "TraceViewQueryService", Mock)
     monkeypatch.setattr(trace_view, "graph_execution_filters", lambda filters: filters)
     monkeypatch.setattr(trace_view, "graph_query_evidence", lambda **_kwargs: {})
     body = _graph_body(observe_project)

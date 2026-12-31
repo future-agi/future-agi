@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime, timedelta
-from inspect import unwrap
 from types import SimpleNamespace
 
 import pytest
@@ -22,7 +21,7 @@ from model_hub.selectors.eval_usage import (
     EvalUsageRead,
     EvalUsageReadCompleteness,
 )
-from model_hub.serializers.contracts import EvalUsageQuerySerializer
+from model_hub.tests._eval_usage import mirror_usage_runs, usage_as_the_worker
 from model_hub.views import separate_evals
 from tracer.services import exact_aggregation_cache
 from tracer.services.exact_aggregation_cache import publish_exact_snapshot
@@ -68,29 +67,17 @@ def _run_at(template, organization, workspace, created_at):
 
 
 @pytest.mark.django_db
-def test_one_day_custom_range_counts_exactly_that_day(
-    auth_client, organization, workspace, settings
-):
-    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = False
+def test_one_day_custom_range_counts_exactly_that_day(organization, workspace):
     template = _template(organization, workspace)
     first = _run_at(template, organization, workspace, DAY)
     midday = _run_at(template, organization, workspace, DAY + timedelta(hours=12))
     _run_at(template, organization, workspace, NEXT_DAY)
     _run_at(template, organization, workspace, DAY - timedelta(seconds=1))
 
-    response = auth_client.get(
-        f"/model-hub/eval-templates/{template.id}/usage/",
-        {
-            "page": 0,
-            "page_size": 25,
-            "period": "1d",
-            "start_date": DAY.isoformat(),
-            "end_date": NEXT_DAY.isoformat(),
-        },
-    )
+    mirror_usage_runs(template)
 
-    assert response.status_code == 200, response.content
-    result = response.json()["result"]
+    result = usage_as_the_worker(template, organization, workspace, ONE_DAY_QUERY)
+
     assert result["stats"]["total_runs"] == 4
     assert result["stats"]["runs_period"] == 2
     assert result["logs"]["total"] == 2
@@ -104,18 +91,17 @@ def test_one_day_custom_range_counts_exactly_that_day(
     ]
     assert timestamps == [DAY + timedelta(hours=6 * index) for index in range(4)]
     assert sum(point["calls"] for point in result["chart"]) == 2
-    # The range marker is for cached snapshots; the response contract has none.
-    assert "range_end" not in result
+    # The payload the worker caches names its range rule. The public response
+    # leaves it out (test_a_chart_cached_with_an_inclusive_end_is_not_served).
+    assert result["range_end"] == "exclusive"
 
 
 @pytest.mark.django_db
-def test_clickhouse_one_day_custom_range_has_no_next_midnight_bucket(
-    organization, workspace, settings, monkeypatch
+def test_one_day_custom_range_reads_up_to_the_next_midnight(
+    organization, workspace, monkeypatch
 ):
-    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
     template = _template(organization, workspace)
     monkeypatch.setattr(separate_evals, "APICallLog", SimpleNamespace())
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
     received = {}
 
     def read(**kwargs):
@@ -140,46 +126,21 @@ def test_clickhouse_one_day_custom_range_has_no_next_midnight_bucket(
         )
 
     monkeypatch.setattr(separate_evals, "read_eval_usage", read)
-    query = EvalUsageQuerySerializer(
-        data={
-            "page": 0,
-            "page_size": 25,
-            "period": "1d",
-            "start_date": DAY.isoformat(),
-            "end_date": NEXT_DAY.isoformat(),
-        }
-    )
-    query.is_valid(raise_exception=True)
-    # The snapshot worker runs the read inline; a public request would only
-    # schedule it.
-    request = SimpleNamespace(
-        validated_query_data=query.validated_data,
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization),
-        _exact_aggregation_worker=True,
-    )
 
-    response = unwrap(separate_evals.EvalUsageStatsView.get)(
-        separate_evals.EvalUsageStatsView(), request, template.id
-    )
+    result = usage_as_the_worker(template, organization, workspace, ONE_DAY_QUERY)
 
-    assert response.status_code == 200, response.data
     assert received["end_date"] == NEXT_DAY
     timestamps = [
-        datetime.fromisoformat(point["timestamp"])
-        for point in response.data["result"]["chart"]
+        datetime.fromisoformat(point["timestamp"]) for point in result["chart"]
     ]
     assert timestamps == [DAY + timedelta(hours=6 * index) for index in range(4)]
-    assert sum(point["calls"] for point in response.data["result"]["chart"]) == 2
-    # The payload the worker caches names its range rule.
-    assert response.data["result"]["range_end"] == "exclusive"
+    assert sum(point["calls"] for point in result["chart"]) == 2
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("worker", ["older", "inclusive", "current"])
 def test_a_chart_cached_with_an_inclusive_end_is_not_served(
-    auth_client, organization, workspace, settings, monkeypatch, worker
+    auth_client, organization, workspace, monkeypatch, worker
 ):
     """During a rolling deploy an older worker can take this request's refresh
     job and cache its chart under the current identity. It read end_date as
@@ -187,8 +148,6 @@ def test_a_chart_cached_with_an_inclusive_end_is_not_served(
     Only a payload that names the exclusive end is served: one with no marker,
     or with a marker naming another rule, is not."""
 
-    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
     monkeypatch.setattr(
         separate_evals, "eval_usage_snapshot_is_stale", lambda **_kwargs: False
     )
@@ -245,11 +204,9 @@ def test_a_chart_cached_with_an_inclusive_end_is_not_served(
 
 
 @pytest.mark.django_db
-def test_an_empty_range_has_no_chart_point_on_either_read(
-    auth_client, organization, workspace, settings, monkeypatch
-):
+def test_an_empty_range_has_no_chart_point(organization, workspace):
     """[t, t) holds no instant. With t inside a 6-hour bucket, not on its
-    boundary, neither the ClickHouse read nor the fallback charts that bucket."""
+    boundary, the read does not chart that bucket."""
 
     instant = DAY + timedelta(hours=12, minutes=30)
     template = _template(organization, workspace)
@@ -260,41 +217,10 @@ def test_an_empty_range_has_no_chart_point_on_either_read(
         "end_date": instant.isoformat(),
     }
 
-    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = False
-    response = auth_client.get(f"/model-hub/eval-templates/{template.id}/usage/", query)
-    assert response.status_code == 200, response.content
-    fallback = response.json()["result"]
+    mirror_usage_runs(template)
 
-    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
-    monkeypatch.setattr(
-        separate_evals,
-        "read_eval_usage",
-        lambda **_kwargs: EvalUsageRead(
-            total_runs=1,
-            runs_period=0,
-            chart=[],
-            logs=[],
-            completeness=EvalUsageReadCompleteness.COMPLETE,
-            unavailable_fields=(),
-        ),
-    )
-    serializer = EvalUsageQuerySerializer(data=query)
-    serializer.is_valid(raise_exception=True)
-    request = SimpleNamespace(
-        validated_query_data=serializer.validated_data,
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization),
-        _exact_aggregation_worker=True,
-    )
-    response = unwrap(separate_evals.EvalUsageStatsView.get)(
-        separate_evals.EvalUsageStatsView(), request, template.id
-    )
-    assert response.status_code == 200, response.data
-    clickhouse = response.data["result"]
+    result = usage_as_the_worker(template, organization, workspace, query)
 
-    assert fallback["stats"]["runs_period"] == 0
-    assert clickhouse["stats"]["runs_period"] == 0
-    assert fallback["chart"] == []
-    assert clickhouse["chart"] == []
+    assert result["stats"]["total_runs"] == 1
+    assert result["stats"]["runs_period"] == 0
+    assert result["chart"] == []

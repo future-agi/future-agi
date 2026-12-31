@@ -64,8 +64,8 @@ def test_exact_observe_identity_freezes_the_default_window_once(monkeypatch):
         current = datetime(2026, 8, 9, 12, 30, 45, 123456)
 
         @classmethod
-        def utcnow(cls):
-            return cls.current
+        def now(cls, tz=None):
+            return cls.current.replace(tzinfo=tz)
 
     monkeypatch.setattr(base_query_module, "datetime", FrozenDateTime)
     raw_identity = {

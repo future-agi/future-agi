@@ -49,9 +49,142 @@ def test_a_customers_attribute_with_the_name_of_a_mark_is_kept():
 
 def test_a_span_the_target_would_change_or_drop_is_refused():
     assert legacy_span_row(SPAN)["status"] == "UNSET"
-    for bad in ({"id": "0" * 16}, {"brand_new_column": 1}, {"start_time": ""}, {"tags": '{"a": 1}'}, {"span_events": "[1]"}, {"metadata": "{"}):
+    for bad in ({"id": "0" * 16}, {"brand_new_column": 1}, {"start_time": ""}, {"tags": "123"}, {"tags": "{"}, {"span_events": "[1]"}, {"span_events": '{"a": 1}'}, {"metadata": "{"}):
         with pytest.raises(ValueError):
             legacy_span_row({**SPAN, **bad})
+
+
+def test_wrapped_and_dict_tags_and_numeric_event_timestamps_convert_and_verify():
+    wrapped = legacy_span_row({
+        **SPAN,
+        "tags": '{"values": ["env:prod", {"name": "tier:gold"}, "", null, 3, {"name": ""}]}',
+        "span_events": json.dumps([
+            {"name": "ns", "timestamp": 1_796_119_200_123_456_789},
+            {"name": "us", "timestamp": 1_796_119_200_123_456},
+            {"name": "ms", "timestamp": 1_796_119_200_123},
+            {"name": "sec", "timestamp": 1_796_119_200},
+            {"name": "fsec", "timestamp": 1_796_000_000.5},
+            {"name": "time_key", "time": 1_796_119_200_123_456_789},
+            {"name": "str_ns", "timestamp": "1796119200123456789"},
+            {"name": "zero", "timestamp": 0},
+        ]),
+    })
+    assert wrapped["tags"] == ["env:prod", "tier:gold", "3"]
+    assert wrapped["attrs_string"]["fi.tags"] == '["env:prod","tier:gold","3"]'
+    assert "fi.legacy" not in json.loads(wrapped["attributes_extra"])
+    assert [ev["timestamp_ns"] for ev in wrapped["events"]] == [
+        1_796_119_200_123_456_789,
+        1_796_119_200_123_456_000,
+        1_796_119_200_123_000_000,
+        1_796_119_200_000_000_000,
+        1_796_000_000_500_000_000,
+        1_796_119_200_123_456_789,
+        1_796_119_200_123_456_789,
+        0,
+    ]
+
+    odd = legacy_span_row({**SPAN, "tags": '{"a": 1}'})
+    assert odd["tags"] == [] and odd["attrs_string"]["fi.tags"] == "[]"
+    assert json.loads(odd["attributes_extra"])["fi.legacy"] == {"tags": {"a": 1}}
+
+    empty_obj = legacy_span_row({**SPAN, "tags": "{}"})
+    assert empty_obj["tags"] == [] and "fi.legacy" not in json.loads(empty_obj["attributes_extra"])
+
+    extra_keys = legacy_span_row({**SPAN, "tags": '{"values": ["a"], "extra": 1}'})
+    assert extra_keys["tags"] == ["a"]
+    assert json.loads(extra_keys["attributes_extra"])["fi.legacy"] == {"tags": {"values": ["a"], "extra": 1}}
+
+    # Verify source_span and target_span agree on wrapped tags, unexpected dicts and numeric events.
+    raw = {
+        **SPAN,
+        "tags": '{"values": ["env:prod", {"name": "tier:gold"}, "", 3]}',
+        "span_events": '[{"name": "ns", "timestamp": 1796119200123456789}]',
+    }
+    stored = {
+        "project_id": "p", "trace_id": "t", "span_id": "a1", "start_ns": "1796119200123456000", "end_ns": "0",
+        "observation_type": "unknown", "status": "UNSET", "cost_usd": 0.0, "attributes": {"project_id": "p"},
+        "attributes_extra": "{}", "metadata": "{}", "resource_attrs": "{}", "_version": "5",
+        "tags": ["env:prod", "tier:gold", "3"],
+        "events": [{"name": "ns", "timestamp_ns": 1_796_119_200_123_456_789, "attributes": {}}],
+    }
+    assert source_span(raw) == target_span(stored, (), has_end=False)
+    assert source_span({**raw, "tags": '{"a": 1}'}) == target_span({**stored, "tags": [], "attributes_extra": '{"fi.legacy":{"tags":{"a":1}}}'}, (), has_end=False)
+    assert source_span(raw) != target_span({**stored, "events": [{"name": "ns", "timestamp_ns": 0, "attributes": {}}]}, (), has_end=False)
+
+    for bad_ts in (True, False, float("nan"), float("inf"), float("-inf"), -1, 42, 10**20, 1 << 63):
+        with pytest.raises(ValueError):
+            event_list([{"name": "e", "timestamp": bad_ts}])
+    for bad_ns in (True, False, -1, 1 << 63, float("inf")):
+        with pytest.raises(ValueError):
+            event_list([{"name": "e", "timestamp_ns": bad_ns}])
+
+
+def test_resource_metadata_fallback_and_canonical_status_match_trajectdb():
+    # Empty metadata column + resource_attrs['metadata'] JSON text
+    raw = {**SPAN, "status": "ok", "metadata": {}, "resource_attrs": {"service": {"name": "svc"}, "metadata": '{"tier": "eu"}'}}
+    converted = legacy_span_row(raw)
+    assert converted["status"] == "OK"
+    assert "metadata" not in converted
+    assert json.loads(converted["resource_attrs"]) == {"service.name": "svc", "metadata": '{"tier": "eu"}'}
+    stored = {
+        "project_id": "p", "trace_id": "t", "span_id": "a1", "start_ns": "1796119200123456000", "end_ns": "0",
+        "observation_type": "unknown", "status": "OK", "cost_usd": 0.0, "attributes": {"project_id": "p"},
+        "attributes_extra": "{}", "metadata": '{"tier": "eu"}', "resource_attrs": '{"service.name": "svc", "metadata": "{\\"tier\\": \\"eu\\"}"}',
+        "_version": "5", "tags": [], "events": [],
+    }
+    assert source_span(raw) == target_span(stored, (), has_end=False)
+
+    # Non-empty metadata column + resource_attrs['metadata'] merge consistently
+    merged_raw = {**SPAN, "status": "error", "metadata": {"plan": "pro"}, "resource_attrs": {"service": {"name": "svc"}, "metadata": '{"seat": 4}'}}
+    merged_converted = legacy_span_row(merged_raw)
+    assert merged_converted["status"] == "ERROR"
+    assert json.loads(merged_converted["metadata"]) == {"seat": 4, "plan": "pro"}
+    assert json.loads(merged_converted["resource_attrs"]) == {"service.name": "svc"}
+    merged_stored = {
+        **stored, "status": "ERROR", "metadata": '{"seat": 4, "plan": "pro"}', "resource_attrs": '{"service.name": "svc"}',
+    }
+    assert source_span(merged_raw) == target_span(merged_stored, (), has_end=False)
+
+    # Status normalization covers ok/error/unset/failed/empty
+    assert legacy_span_row({**SPAN, "status": "unset"})["status"] == "UNSET"
+    assert legacy_span_row({**SPAN, "status": "failed"})["status"] == "ERROR"
+    assert source_span({**SPAN, "status": "ok"})["status"] == "OK"
+    assert source_span({**SPAN, "status": "error"})["status"] == "ERROR"
+    assert source_span({**SPAN, "status": "unset"})["status"] == "UNSET"
+
+
+def test_otel_anyvalue_tags_unwrap_consistently_in_rows_and_verify():
+    raw_tags = json.dumps({
+        "values": [
+            {"string_value": "prod"},
+            {"stringValue": "eu"},
+            {"int_value": 42},
+            {"intValue": "7"},
+            {"double_value": 1.5},
+            {"doubleValue": 2.25},
+            {"bool_value": True},
+            {"boolValue": False},
+            {"name": "vip"},
+            {"string_value": ""},
+            {"string_value": None},
+            {"string_value": "keep_multi", "extra": 1},
+        ]
+    })
+    expected = ["prod", "eu", "42", "7", "1.5", "2.25", "true", "false", "vip", '{"string_value": "keep_multi", "extra": 1}']
+    assert tag_list(raw_tags) == expected
+    converted = legacy_span_row({**SPAN, "tags": raw_tags})
+    assert converted["tags"] == expected
+    assert converted["attrs_string"]["fi.tags"] == json.dumps(expected, ensure_ascii=False, separators=(",", ":"))
+    assert "fi.legacy" not in json.loads(converted["attributes_extra"])
+
+    stored = {
+        "project_id": "p", "trace_id": "t", "span_id": "a1", "start_ns": "1796119200123456000", "end_ns": "0",
+        "observation_type": "unknown", "status": "UNSET", "cost_usd": 0.0, "attributes": {"project_id": "p"},
+        "attributes_extra": "{}", "metadata": "{}", "resource_attrs": "{}", "_version": "5",
+        "tags": expected, "events": [],
+    }
+    assert source_span({**SPAN, "tags": raw_tags}) == target_span(stored, (), has_end=False)
+    assert source_span({**SPAN, "tags": raw_tags}) != target_span({**stored, "tags": ["prod"]}, (), has_end=False)
 
 
 def test_what_the_two_stores_say_of_one_span_is_the_same_only_if_it_is():

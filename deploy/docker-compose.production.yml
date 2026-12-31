@@ -95,22 +95,17 @@ services:
       - |
         set -eu
         while true; do
-          if [ ! -e /data/lww_unreconciled ]; then
-            sleep 5
-            continue
+          if [ -e /data/lww_unreconciled ]; then
+            until trajectdb healthcheck --url http://trajectdb:8081/healthz; do
+              sleep 2
+            done
+            if [ -z "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
+              echo "TrajectDB has lww_unreconciled but no administrator API key" >&2
+            else
+              TRAJECTDB_API_KEY="$$TRAJECTDB_RECONCILE_API_KEY" trajectdb query --timeout-secs 1800 --url https://trajectdb:4318 --ca-cert /run/trajectdb/ca.crt --format tsv "OPTIMIZE TABLE spans FINAL" || true
+            fi
           fi
-          until trajectdb healthcheck --url http://trajectdb:8081/healthz; do
-            sleep 2
-          done
-          if [ -z "$${TRAJECTDB_RECONCILE_API_KEY:-}" ]; then
-            echo "TrajectDB has lww_unreconciled but no administrator API key" >&2
-            sleep 5
-            continue
-          fi
-          TRAJECTDB_CA_CERT=/run/trajectdb/ca.crt trajectdb query --timeout-secs 1800 --url https://trajectdb:4318 --api-key "$$TRAJECTDB_RECONCILE_API_KEY" --format tsv "OPTIMIZE TABLE spans FINAL" || true
-          while [ -e /data/lww_unreconciled ]; do
-            sleep 5
-          done
+          sleep 10
         done
     environment:
       TRAJECTDB_RECONCILE_API_KEY: ${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:?must be set for production}}

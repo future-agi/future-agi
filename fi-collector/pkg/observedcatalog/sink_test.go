@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,20 +27,29 @@ func newTestSink(t *testing.T, cfg TrajectDBConfig) *TrajectDBSink {
 }
 
 func TestSinkWritesKeysThenValuesWithItsKey(t *testing.T) {
-	var tables []string
+	var (
+		mu     sync.Mutex
+		tables []string
+	)
 	server := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer secret" || r.URL.Query().Get("database") != "catalog" {
 			t.Errorf("request without the sink's key or database: %s", r.URL)
 		}
+		mu.Lock()
 		tables = append(tables, tdbtest.Table(r))
+		mu.Unlock()
 	}))
 	defer server.Close()
 	sink := newTestSink(t, TrajectDBConfig{URL: server.URL, Database: "catalog", APIKey: "secret"})
 	if err := sink.Insert(context.Background(), testBatch(t)); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(tables, []string{"fi_observed_attribute_keys", "fi_observed_attribute_values"}) {
-		t.Fatalf("inserts = %v, want keys, then values", tables)
+	server.Close()
+	mu.Lock()
+	got := append([]string(nil), tables...)
+	mu.Unlock()
+	if !reflect.DeepEqual(got, []string{"fi_observed_attribute_keys", "fi_observed_attribute_values"}) {
+		t.Fatalf("inserts = %v, want keys, then values", got)
 	}
 }
 
@@ -84,13 +95,14 @@ func TestSinkFailureClassification(t *testing.T) {
 		}, true, "request failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			requests := 0
+			var requests atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests++
+				requests.Add(1)
 				tc.answer(w, r)
 			}))
 			defer server.Close()
 			err := newTestSink(t, TrajectDBConfig{URL: server.URL, Timeout: 250 * time.Millisecond}).Insert(context.Background(), testBatch(t))
+			server.Close()
 			var transient transientFailure
 			if err == nil || errors.As(err, &transient) != tc.wantRetry || !strings.Contains(err.Error(), tc.wantText) {
 				t.Fatalf("Insert: %v (retryable=%t), want retryable=%t and %q", err, errors.As(err, &transient), tc.wantRetry, tc.wantText)
@@ -98,8 +110,8 @@ func TestSinkFailureClassification(t *testing.T) {
 			if strings.Contains(err.Error(), private) || strings.Contains(err.Error(), "127.0.0.1") {
 				t.Fatalf("error exposes the server's text or endpoint: %v", err)
 			}
-			if requests != 1 {
-				t.Fatalf("%d requests, want values not written after keys failed", requests)
+			if got := requests.Load(); got != 1 {
+				t.Fatalf("%d requests, want values not written after keys failed", got)
 			}
 		})
 	}
@@ -107,15 +119,32 @@ func TestSinkFailureClassification(t *testing.T) {
 
 // A failure between the two tables replays the whole record, uncommitted.
 func TestConsumerReplaysWhenValuesFailAfterKeys(t *testing.T) {
-	failValues := true
-	inserts := map[string]int{}
+	var (
+		mu         sync.Mutex
+		failValues = true
+		inserts    = map[string]int{}
+	)
+	snapshotInserts := func() map[string]int {
+		mu.Lock()
+		defer mu.Unlock()
+		out := make(map[string]int, len(inserts))
+		for k, v := range inserts {
+			out[k] = v
+		}
+		return out
+	}
 	server := tdbtest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		table := tdbtest.Table(r)
-		if table == ValueTable && failValues {
+		mu.Lock()
+		shouldFail := table == ValueTable && failValues
+		if !shouldFail {
+			inserts[table]++
+		}
+		mu.Unlock()
+		if shouldFail {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		inserts[table]++
 	}))
 	defer server.Close()
 	raw, err := Encode(testBatch(t))
@@ -124,12 +153,14 @@ func TestConsumerReplaysWhenValuesFailAfterKeys(t *testing.T) {
 	}
 	source := &sourceStub{records: []*kgo.Record{{Topic: DefaultTopic, Partition: 0, Offset: 4, Value: raw}}}
 	consumer := Consumer{source: source, cfg: KafkaConfig{Topic: DefaultTopic, Timeout: time.Second}, sink: newTestSink(t, TrajectDBConfig{URL: server.URL})}
-	if err := consumer.processOnce(context.Background()); err == nil || source.commits != 0 || !reflect.DeepEqual(inserts, map[string]int{KeyTable: 1}) {
-		t.Fatal("a failed value insert skipped or committed the record", err, source.commits, inserts)
+	if err := consumer.processOnce(context.Background()); err == nil || source.commits != 0 || !reflect.DeepEqual(snapshotInserts(), map[string]int{KeyTable: 1}) {
+		t.Fatal("a failed value insert skipped or committed the record", err, source.commits, snapshotInserts())
 	}
+	mu.Lock()
 	failValues = false
-	if err := consumer.processOnce(context.Background()); err != nil || source.commits != 1 || !reflect.DeepEqual(inserts, map[string]int{KeyTable: 2, ValueTable: 1}) {
-		t.Fatal("partial write did not replay completely", err, source.commits, inserts)
+	mu.Unlock()
+	if err := consumer.processOnce(context.Background()); err != nil || source.commits != 1 || !reflect.DeepEqual(snapshotInserts(), map[string]int{KeyTable: 2, ValueTable: 1}) {
+		t.Fatal("partial write did not replay completely", err, source.commits, snapshotInserts())
 	}
 }
 

@@ -73,8 +73,9 @@ def test_bucket_statistics_are_complete_and_scope_separated():
     } <= names
     assert {"scope_key", "stratum_key"} <= set(storage.BUCKET_TOTALS.logical_key)
     schema = dict(storage.BUCKET_TOTAL_SCHEMA)
-    assert schema["uniq_state"] == "AggregateFunction(uniqCombined64, String)"
-    assert schema["quantile_state"] == "AggregateFunction(quantileTDigest, Float64)"
+    assert {schema[name] for name in storage.SKETCH_COLUMNS} == {"Sketch"}
+    # Kept with the other statistics of the part, never on their own.
+    assert set(storage.SKETCH_COLUMNS) <= set(storage.BUCKET_TOTALS.packed)
 
 
 def test_retired_parts_are_anonymous_complete_prefold_statistics():
@@ -105,9 +106,11 @@ def test_dependencies_preserve_old_and_canonical_membership():
         "raw_user_id",
         "canonical_user_id",
         "unit_start",
-        "is_deleted",
+        "row_deleted",
     } <= set(storage.SOURCE_DEPENDENCY_COLUMNS)
-    assert storage.SOURCE_DEPENDENCIES.partition_by == storage.PROJECT_PARTITION
+    # TrajectDB drops rows with a truthy ``is_deleted``: a tombstone would go.
+    for table in storage.TABLES.values():
+        assert "is_deleted" not in table.columns
     assert not {"unit_start", "raw_session_id", "canonical_session_id"} & set(
         storage.SOURCE_DEPENDENCIES.order_by
     )

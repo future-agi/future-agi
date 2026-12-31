@@ -1,7 +1,7 @@
 """Put Postgres test rows into TrajectDB, where the product reads them.
 
 Production fills TrajectDB from ingestion (spans, traces, sessions) and from
-``trajectdb pg-mirror`` (evals and scores). Neither runs in a test, so an endpoint
+``trajectdb pg-mirror`` (evals, scores and the usage ledger). Neither runs in a test, so an endpoint
 that reads TrajectDB finds nothing for a row created with the Django ORM. These
 helpers write the same row a second time, through the writers production uses::
 
@@ -211,6 +211,39 @@ def seed_eval_loggers(
         return 0
     client = client or get_trajectdb_client()
     return client.insert_rows("pg_tracer_eval_logger", rows)
+
+
+def seed_api_call_logs(
+    logs: Iterable[Any], *, client: TrajectDbClient | None = None
+) -> int:
+    """Store ``APICallLog`` rows (the usage ledger) as the mirror does."""
+    now = datetime.now(UTC)
+    rows = [
+        {
+            "id": log.id,
+            "_peerdb_version": time.time_ns(),
+            "_peerdb_is_deleted": 0,
+            "_peerdb_synced_at": datetime_text(now),
+            "created_at": datetime_text(log.created_at),
+            "updated_at": datetime_text(log.updated_at),
+            "deleted": bool(log.deleted),
+            "deleted_at": datetime_text(log.deleted_at) if log.deleted_at else None,
+            "log_id": str(log.log_id),
+            "organization_id": str(log.organization_id),
+            "workspace_id": _text_id(log.workspace_id),
+            "api_call_type_id": log.api_call_type_id,
+            "status": log.status,
+            "source": log.source,
+            "source_id": log.source_id,
+            # The text of the jsonb value: a string in it keeps its quotes.
+            "config": json.dumps(log.config),
+        }
+        for log in logs
+    ]
+    if not rows:
+        return 0
+    client = client or get_trajectdb_client()
+    return client.insert_rows("pg_usage_apicalllog", rows)
 
 
 def delete_spans(

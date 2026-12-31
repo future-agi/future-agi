@@ -1,7 +1,7 @@
 """Regression tests for monitor update row locking and GraphDataConsumer frame authz."""
 
 import inspect
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
@@ -93,36 +93,74 @@ async def test_socket_receive_json_uses_requested_eval_ids_and_single_authorize_
     consumer.send_metrics_data.assert_not_awaited()
 
 
-@pytest.mark.unit
-def test_pass_fail_empty_buckets_return_none_instead_of_zero():
+@pytest.mark.django_db
+def test_pass_fail_empty_buckets_return_none_instead_of_zero(
+    project, custom_eval_config
+):
     """OME-1565: empty PASS_FAIL buckets must return None/null (never 0), while
     real 0.0% pass rates remain 0.0."""
-    from tracer.services.trajectdb.query_builders.eval_metrics import (
-        PASS_FAIL,
-        EvalMetricsQueryBuilder,
-    )
+    from tracer.models.observation_span import EvalLogger
+    from tracer.services.trajectdb.graph_dispatch import fetch_eval_graph_ch
+    from tracer.services.trajectdb.query_service import TrajectDbQueryService
+    from tracer.tests._tdb_seed import seed_eval_loggers, seed_spans
 
+    template = custom_eval_config.eval_template
+    template.config = {**template.config, "output": "Pass/Fail"}
+    template.save(update_fields=["config"])
     start = datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC)
-    end = datetime(2026, 10, 20, 15, 59, 0, tzinfo=UTC)
-    builder = EvalMetricsQueryBuilder(
-        custom_eval_config_id=str(uuid4()),
-        project_id=str(uuid4()),
-        start_date=start,
-        end_date=end,
-        interval="hour",
-        eval_output_type=PASS_FAIL,
-        eval_name="Accuracy",
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [
+                start.isoformat(),
+                (start + timedelta(hours=3, minutes=59)).isoformat(),
+            ],
+        },
+    }
+
+    def values():
+        graph = fetch_eval_graph_ch(
+            analytics=TrajectDbQueryService(),
+            project_id=str(project.id),
+            filters=[window],
+            interval="hour",
+            req_data_config={
+                "id": str(custom_eval_config.id),
+                "type": "EVAL",
+                "output_type": "PASS_FAIL",
+            },
+        )
+        return [point["value"] for point in graph["data"]]
+
+    # 1) Nothing evaluated -> all buckets are None (not 0)
+    assert values() == [None, None, None, None]
+
+    # 2) 12:00 = three of four passed, 14:00 = 0.0 (real fail), the others empty
+    results = [(0, True), (0, True), (0, True), (0, False), (2, False)]
+    traces = [str(uuid4()) for _ in results]
+    seed_spans(
+        {
+            "project_id": str(project.id),
+            "trace_id": trace,
+            "id": f"{trace}-root",
+            "name": "root",
+            "observation_type": "llm",
+            "status": "OK",
+            "start_time": start + timedelta(hours=hour, minutes=5),
+            "end_time": start + timedelta(hours=hour, minutes=5),
+        }
+        for trace, (hour, _) in zip(traces, results, strict=True)
     )
-
-    # 1) Completely empty result set -> all buckets are None (not 0)
-    empty_res = builder.format_result([], [])
-    assert [p["value"] for p in empty_res["data"]] == [None, None, None, None]
-
-    # 2) Partial buckets: 12:00=75.0, 13:00=missing, 14:00=0.0 (real fail), 15:00=explicit None
-    rows = [
-        (datetime(2026, 10, 20, 12, 0, 0, tzinfo=UTC), 75.0),
-        (datetime(2026, 10, 20, 14, 0, 0, tzinfo=UTC), 0.0),
-        (datetime(2026, 10, 20, 15, 0, 0, tzinfo=UTC), None),
-    ]
-    partial_res = builder.format_result(rows, ["time_bucket", "value"])
-    assert [p["value"] for p in partial_res["data"]] == [75.0, None, 0.0, None]
+    seed_eval_loggers(
+        EvalLogger(
+            trace_id=trace,
+            observation_span_id=f"{trace}-root",
+            custom_eval_config_id=custom_eval_config.id,
+            output_bool=passed,
+            created_at=start + timedelta(hours=hour, minutes=6),
+        )
+        for trace, (hour, passed) in zip(traces, results, strict=True)
+    )
+    assert values() == [75.0, None, 0.0, None]

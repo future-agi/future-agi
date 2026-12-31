@@ -403,42 +403,34 @@ def test_sql_database_failure_cannot_roll_back_a_queued_erasure(
     assert sql_service.snapshot(job)["result"] == {}
 
 
-def test_finality_projection_cannot_drop_winner_keys():
-    from tracer.services.derived_metrics.bounded_reads import windowed_rows_select
+def test_a_projection_cannot_drop_the_keys_that_choose_the_winner():
+    from tracer.services.derived_metrics.publication import committed_rows_select
     from tracer.services.derived_metrics.storage import FIELD_VALUES
 
-    kwargs = {
-        "org_id": uuid4(),
-        "project_id": uuid4(),
-        "predicate": "status = 'open'",
-        "params": {},
-    }
-    with pytest.raises(ValueError, match="complete winner keys"):
-        windowed_rows_select(
-            FIELD_VALUES, None, columns=("bucket_start", "status"), **kwargs
-        )
-    sql, _ = windowed_rows_select(
-        FIELD_VALUES,
-        None,
-        columns=(
-            *FIELD_VALUES.logical_key,
-            "generation",
-            FIELD_VALUES.version_column,
-            "bucket_start",
-            "status",
-            "is_deleted",
-        ),
-        **kwargs,
+    project, attempt = uuid4(), uuid4()
+    manifest = SimpleNamespace(
+        project_id=project,
+        checkpoint_attempt_id=None,
+        allowed_attempts=lambda: [(1, attempt)],
     )
+    sql, _ = committed_rows_select(
+        FIELD_VALUES,
+        manifest,
+        org_id=uuid4(),
+        project_id=project,
+        columns=("bucket_start", "status"),
+    )
+    assert sql.startswith("SELECT bucket_start, status FROM (")
+    winner = ("generation", FIELD_VALUES.version_column, *FIELD_VALUES.logical_key)
+    inner = sql.split("FROM", 2)[2]
+    assert all(name in inner for name in winner)
     assert "inputs" not in sql and "user_id" not in sql
 
 
-def test_small_result_reads_do_not_jit_or_relax_work_budgets():
+def test_a_small_read_keeps_the_wall_clock_of_a_statement():
     client = Mock()
-    reads.MetricReadStore(client).execute("SELECT 1")
-    settings = client.execute.call_args.kwargs["settings"]
-    assert settings["compile_expressions"] == 0
-    assert settings["compile_aggregate_expressions"] == 0
-    assert settings["compile_sort_description"] == 0
-    assert settings["max_memory_usage"] == 512 * 1024 * 1024
-    assert settings["max_threads"] == 2 and settings["max_execution_time"] == 60
+    client.query.return_value = SimpleNamespace(rows=[(1,)])
+    store = reads.MetricReadStore(client)
+    assert store.execute("SELECT 1") == [(1,)]
+    sent = client.query.call_args.kwargs
+    assert 0 < sent["timeout_seconds"] <= store.statement_seconds

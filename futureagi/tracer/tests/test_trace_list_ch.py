@@ -30,13 +30,11 @@ class TestSearch:
         query, params = builder.build()
         assert "ILIKE" not in query
 
-    def test_search_count_does_not_use_legacy_scan(self, project_id):
-        builder = TraceListQueryBuilder(
-            project_id=project_id,
-            search="test",
-        )
-        with pytest.raises(ValueError, match="bounded_search_required"):
-            builder.build_count_query()
+    def test_search_is_in_the_page_and_in_its_count(self, project_id):
+        builder = TraceListQueryBuilder(project_id=project_id, search="test")
+        for query, params in (builder.build(), builder.build_count_query()):
+            assert "{search:String}" in query
+            assert params["search"] == "test"
 
 
 class TestConfigurableColumns:
@@ -64,13 +62,13 @@ class TestExistingBehaviorPreserved:
     """Ensure existing functionality isn't broken."""
 
 
-    def test_custom_sort_remains_unsupported(self, project_id):
+    def test_custom_sort_orders_the_page(self, project_id):
         builder = TraceListQueryBuilder(
             project_id=project_id,
             sort_params=[{"column_id": "latency", "direction": "desc"}],
         )
-        with pytest.raises(ValueError, match="unsupported_filter_modifiers"):
-            builder.build()
+        query, _ = builder.build()
+        assert "ORDER BY duration_ms DESC" in query
 
 
     def test_eval_query_empty_when_no_config_ids(self, project_id):
@@ -87,29 +85,17 @@ class TestExistingBehaviorPreserved:
         builder = TraceListQueryBuilder(project_id=project_id, eval_config_ids=["ec1"])
         query, params = builder.build_eval_query(["t1"])
         assert "tracer_eval_logger" in query
-        assert params["trace_ids"] == ("t1",)
-        assert params["eval_config_ids"] == ("ec1",)
+        assert list(params["trace_ids"]) == ["t1"]
+        assert list(params["eval_config_ids"]) == ["ec1"]
 
 
 class TestPerfQueryShapes:
-    """Pin the OOM fixes: bounded top-N pagination, page-scoped eval dedup,
-    and time-bounded trace-membership filter subqueries.
-
-    Each shape below was measured against a 10M-span / 2M-trace / 10M-eval
-    stress dataset; the pinned form is the one that stays within tens-to-
-    hundreds of MiB instead of OOM-crashing the ClickHouse server.
-    """
-
-
     @pytest.mark.parametrize("fractional", [False, True], ids=["whole", "subsecond"])
-    def test_membership_filter_subqueries_are_time_bounded(
+    def test_every_read_of_a_filtered_page_is_time_bounded(
         self, project_id, fractional
     ):
-        """Trace-membership wraps (`trace_id IN (SELECT … FROM spans …)`) for
-        system-metric/attr filters must carry the window's created_at lower
-        bound — without it every filtered request scanned the project's entire
-        span history. A whole-second bound keeps its historical text; a
-        sub-second bound renders exactly via epoch microseconds."""
+        """Without the window each filtered request would read the project's
+        entire span history. A sub-second bound is kept exactly."""
         from datetime import UTC, datetime, timedelta
 
         start = datetime(2026, 10, 20, 12, tzinfo=UTC)
@@ -139,21 +125,15 @@ class TestPerfQueryShapes:
             ],
         )
         query, params = builder.build()
-        sub = query.split("trace_id IN (")[1]
-        historical = "created_at >= %(start_date)s - INTERVAL 1 DAY"
-        exact = (
-            "created_at >= fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')"
-            " - INTERVAL 1 DAY"
-        )
-        if fractional:
-            assert exact in sub and historical not in sub
-            epoch = datetime(1970, 1, 1, tzinfo=UTC)
-            assert params["start_date_exact_us"] == (start - epoch) // timedelta(
-                microseconds=1
-            )
-        else:
-            assert historical in sub and exact not in sub
-            assert "start_date_exact_us" not in params
+        reads = query.split("FROM spans WHERE ")[1:]
+        assert reads
+        for read in reads:
+            assert "start_ns >= {window_start_ns:Int64}" in read
+            assert "start_ns < {window_end_ns:Int64}" in read
+        epoch = datetime(1970, 1, 1, tzinfo=UTC)
+        for name, moment in (("window_start_ns", start), ("window_end_ns", end)):
+            microseconds = (moment - epoch) // timedelta(microseconds=1)
+            assert params[name] == microseconds * 1000
 
 
 class TestUsageSortedSingleQuery:

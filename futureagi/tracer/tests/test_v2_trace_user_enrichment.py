@@ -1,4 +1,4 @@
-"""Dictionary-free, page-scoped V2 trace user enrichment contracts."""
+"""What a trace page does when one of its parallel reads fails or stalls."""
 
 from __future__ import annotations
 
@@ -7,75 +7,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from tracer.services.trajectdb.query_builders.trace_list import TraceListQueryBuilderV2
 from tracer.services.trajectdb.span_selectors import merge_content_rows
 from tracer.views.trace import _collect_trace_enrichment_futures
 
 PROJECT_A = "10000000-0000-0000-0000-000000000001"
 PROJECT_B = "20000000-0000-0000-0000-000000000002"
-
-
-@pytest.mark.unit
-def test_user_enrichment_phase_one_bounds_remap_to_page_user_ids() -> None:
-    builder = TraceListQueryBuilderV2(
-        project_id=PROJECT_A,
-        page_number=0,
-        page_size=3,
-    )
-
-    query, params = builder.build_user_id_query(
-        ["trace-a", "", "trace-a", "trace-b", "trace-c"]
-    )
-
-    assert params["user_trace_ids"] == ("trace-a", "trace-b", "trace-c")
-    assert query.count("FROM spans AS sp") == 1
-    assert query.count("end_user_id_remap") == 2
-    assert "AS page_trace_user_rows" in query
-    assert "page_end_user_group_ids AS" in query
-    assert "WHERE new_id IN (SELECT new_id FROM page_end_user_group_ids)" in query
-    assert "remap_lookup AS (" in query
-    assert "ARRAY JOIN all_physical_end_user_ids AS any_id" in query
-    assert "GROUP BY any_id" in query
-    assert "LEFT ANY JOIN remap_lookup AS remap" in query
-    assert (
-        query.count("groupArray(tuple(project_id, trace_id, selected_end_user_id))")
-        == 1
-    )
-    assert "arrayFirst(" not in query
-    assert "OVER (PARTITION BY new_id)" not in query
-    assert "end_users" not in query
-    assert "end_users_dict" not in query
-    assert "dictGet" not in query
-
-
-@pytest.mark.unit
-def test_user_enrichment_keeps_project_in_every_identity_join() -> None:
-    builder = TraceListQueryBuilderV2(
-        project_ids=[PROJECT_A, PROJECT_B],
-        page_number=0,
-        page_size=2,
-    )
-
-    identities = (
-        (PROJECT_A, "shared-trace"),
-        (PROJECT_B, "shared-trace"),
-    )
-    query, params = builder.build_user_id_query(
-        ["shared-trace", "shared-trace"], trace_identities=identities
-    )
-
-    assert params["project_ids"] == (PROJECT_A, PROJECT_B)
-    assert params["user_trace_identities"] == identities
-    assert "(sp.project_id, sp.trace_id) IN %(user_trace_identities)s" in query
-    assert "user_trace_ids" not in params
-
-
-@pytest.mark.unit
-def test_user_enrichment_rejects_more_targets_than_the_page_contract() -> None:
-    builder = TraceListQueryBuilderV2(project_id=PROJECT_A, page_size=2)
-
-    with pytest.raises(ValueError, match="bounded page size"):
-        builder.build_user_id_query(["trace-a", "trace-b", "trace-c"])
 
 
 @pytest.mark.unit

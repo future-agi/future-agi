@@ -41,10 +41,9 @@ FINAL_STATUS_FILTER = {
 @pytest.mark.unit
 def test_public_chart_routes_have_no_full_window_latest_spans_collapse():
     source = inspect.getsource(graph_dispatch.fetch_all_system_metrics_ch)
-    assert "WITH latest_spans AS" not in source
-    assert "ORDER BY _version DESC" not in source
-    assert "read_exact_all_system_metrics" in source
-    assert "_DeadlineBoundGraphAnalytics" in source
+    # One reader under one deadline, the one of the charts beside a list.
+    assert "_charts(analytics,project_id,filters,interval,timeout_ms)" in source
+    assert "ReadDeadline.start(timeout_ms)" in inspect.getsource(graph_dispatch._charts)
     assert "_read_or_refresh_exact_graph" not in source
     assert "read_graph_candidates" not in source
 

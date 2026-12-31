@@ -20,8 +20,11 @@ from tracer.services.trajectdb.client import get_trajectdb_client
 from tracer.services.trajectdb.errors import TrajectDbError, TrajectDbQueryError
 from tracer.services.trajectdb.writers import deletes
 from tracer.services.trajectdb.writers.adapter import (
+    SEARCH_INDEX_TABLE,
     SPAN_FIELDS,
     AdapterError,
+    mark_indexed,
+    search_index_row,
     span_row,
     trace_key,
 )
@@ -195,6 +198,42 @@ def insert_span_rows(
     return stored
 
 
+def index_span_rows(
+    rows: Sequence[dict[str, Any]],
+    *,
+    client: TrajectDbClient | None = None,
+    timeout_seconds: float | None = None,
+) -> int:
+    """Put the texts of ``adapter.span_row`` rows in ``span_search_index``, mark
+    the rows whose texts are whole there, and return how many are.
+
+    Call it before the rows are inserted: a span may say that it is indexed only
+    once it is. A failure is logged and marks nothing, and those spans are then
+    searched one by one, slowly but just as well.
+    """
+    if not rows:
+        return 0
+    indexed = [search_index_row(row) for row in rows]
+    try:
+        (client or get_trajectdb_client()).insert_rows(
+            SEARCH_INDEX_TABLE,
+            [row for row, _ in indexed],
+            timeout_seconds=timeout_seconds,
+        )
+    except TrajectDbError as error:
+        logger.warning(
+            "trajectdb_spans_not_indexed",
+            n_spans=len(rows),
+            error_type=type(error).__name__,
+            error_code=error.code,
+        )
+        return 0
+    whole = [row for row, (_, is_whole) in zip(rows, indexed, strict=True) if is_whole]
+    for row in whole:
+        mark_indexed(row)
+    return len(whole)
+
+
 def write_spans(
     spans: Iterable[Mapping[str, Any]],
     *,
@@ -245,6 +284,7 @@ def write_spans(
         logger.error("trajectdb_spans_not_convertible", n_spans=skipped)
     if named:
         client.insert_rows(PROVENANCE_TABLE, named, timeout_seconds=timeout_seconds)
+    index_span_rows(rows, client=client, timeout_seconds=timeout_seconds)
     stored = insert_span_rows(rows, client=client, timeout_seconds=timeout_seconds)
     deletes.delete_spans(gone, client=client)
     return stored
@@ -393,6 +433,7 @@ def resend_spans(span_ids: Iterable[Any], moved: Iterable[Sequence[str]] = ()) -
 
 __all__ = [
     "changed_spans",
+    "index_span_rows",
     "insert_span_rows",
     "removed_spans",
     "resend_spans",

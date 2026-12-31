@@ -188,9 +188,9 @@ def test_sampling_retires_requeued_memberships_atomically(
     if delete_path == "removed-evaluator":
         eval_task.evals.clear()
     monkeypatch.setattr(service, "sampling_clock", lambda: now)
-    # No discovery page: isolate the three sampling-owned removal paths, not
-    # the reconciler's existing retirement path for discovered candidates.
-    monkeypatch.setattr(service, "stream_query", lambda *_: iter(()))
+    # No discovery page, as no span is in TrajectDB: isolate the three
+    # sampling-owned removal paths, not the reconciler's existing retirement
+    # path for discovered candidates.
     monkeypatch.setattr(pending, "read_current_rows", lambda *_: {})
     untouched = list(
         EvalLogger.objects.filter(pk__in=[completed.pk, unrelated.pk])
@@ -272,7 +272,6 @@ def test_sampling_stale_retirement_uses_bounded_fenced_pages(
         status=EvalEntryStatus.PENDING
     )
     monkeypatch.setattr(service, "sampling_clock", lambda: now)
-    monkeypatch.setattr(service, "stream_query", lambda *_: iter(()))
     monkeypatch.setattr(pending, "read_current_rows", lambda *_: {})
     # A baseline without the page helper must fail on its bulk-delete behavior,
     # not on a missing test-control constant.

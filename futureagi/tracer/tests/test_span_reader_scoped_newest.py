@@ -5,284 +5,195 @@ several projects. ``TrajectDbSpanReader.get(project_ids=...)`` and
 ``newest_trace_project`` must stay inside the given projects, answer the most
 recently written copy, and never resurrect a copy whose newest write is a
 tombstone. ``first_span_by_type(project_id=...)`` must read only the given
-project's copy. Proven against a real ReplacingMergeTree copied from ``spans``.
+project's copy. Proven on the TrajectDB of the settings, with ids of its own.
 """
 
-import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from itertools import count
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
 from tracer.services.trajectdb.span_reader import (
     SpanScope,
-    TrajectDbSpanReader,
     UnscopedSpanReadError,
+    get_reader,
 )
+from tracer.services.trajectdb.writers.deletes import delete_spans
+from tracer.tests._tdb_seed import seed_span
 
-OLDER = "11111111-1111-4111-8111-111111111111"
-NEWER = "22222222-2222-4222-8222-222222222222"
-FOREIGN = "33333333-3333-4333-8333-333333333333"
-TRACE = "44444444-4444-4444-8444-444444444444"
+START = datetime(2026, 9, 22, 16, 27, 36, 543000, tzinfo=UTC)
 
-
-class _TableClient:
-    """Route the reader's ``spans`` reads to a scratch copy of the table."""
-
-    def __init__(self, client, table):
-        self._client = client
-        self._table = table
-
-    def query(self, sql, parameters=None, settings=None):
-        return self._client.query(
-            sql.replace("FROM spans ", f"FROM {self._table} "),
-            parameters=parameters,
-        )
+pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
 def copies():
-    from tracer.services.trajectdb.client import get_trajectdb_client
+    """Three projects in the order of their ids, and a trace all can hold."""
+    older, newer, foreign = sorted(str(uuid.uuid4()) for _ in range(3))
+    trace = str(uuid.uuid4())
 
-    ch = get_trajectdb_client("admin")
-    table = f"b01_scoped_newest_{uuid.uuid4().hex[:8]}"
-    ch.command(f"CREATE TABLE {table} AS spans")
+    def name(span):
+        return f"{trace}-{span}"
 
-    def insert(
-        project_id,
-        *,
-        version,
-        deleted=0,
-        span_id="root",
-        trace_id=TRACE,
-        observation_type="conversation",
-        start_time="2026-09-22 16:27:36.543",
-    ):
-        ch.insert_rows(
-            table,
-            [{
-                "project_id": project_id,
-                "observation_type": observation_type,
-                "service_name": "svc",
-                "start_time": start_time,
+    writes = count(1)
+
+    def insert(project, *, span="root", trace_id=trace, kind="conversation", at=START):
+        """Each write is newer than those before it."""
+        written = START + timedelta(minutes=next(writes))
+        seed_span(
+            {
+                "project_id": project,
                 "trace_id": trace_id,
-                "id": span_id,
-                "parent_span_id": "",
-                "name": f"copy-{project_id[:1]}",
-                "is_deleted": deleted,
-                "_version": version,
-            }],
-            check_columns=False,
+                "id": name(span),
+                "observation_type": kind,
+                "service_name": "svc",
+                "name": "copy",
+                "status": "OK",
+                "start_time": at,
+                "end_time": at + timedelta(seconds=1),
+                "created_at": written,
+                "updated_at": written,
+            }
         )
 
-    reader = TrajectDbSpanReader.__new__(TrajectDbSpanReader)
-    reader._client = _TableClient(ch, table)
-    try:
-        yield reader, insert
-    finally:
-        ch.command(f"DROP TABLE IF EXISTS {table}")
-        ch.close()
+    def delete(project, *, span="root", trace_id=trace):
+        delete_spans([(project, trace_id, name(span))])
+
+    with get_reader() as reader:
+        yield SimpleNamespace(
+            older=older,
+            newer=newer,
+            foreign=foreign,
+            scope=[older, newer],
+            trace=trace,
+            name=name,
+            insert=insert,
+            delete=delete,
+            reader=reader,
+        )
 
 
-@pytest.mark.django_db
 def test_scoped_reads_pick_the_newest_live_copy_in_scope(copies):
-    reader, insert = copies
-    insert(OLDER, version=10)
-    insert(NEWER, version=20)
-    insert(FOREIGN, version=30)
+    reader, root = copies.reader, copies.name("root")
+    for project in (copies.older, copies.newer, copies.foreign):
+        copies.insert(project)
 
-    in_scope = [OLDER, NEWER]
-    assert reader.get("root", project_ids=in_scope).project_id == NEWER
-    assert reader.get("root", project_ids=[OLDER]).project_id == OLDER
-    assert reader.get("root", project_ids=[]) is None
-    assert reader.newest_trace_project(TRACE, in_scope) == NEWER
-    assert reader.newest_trace_project(TRACE, [OLDER]) == OLDER
-    assert reader.newest_trace_project(TRACE, []) is None
+    assert reader.get(root, project_ids=copies.scope).project_id == copies.newer
+    assert reader.get(root, project_ids=[copies.older]).project_id == copies.older
+    assert reader.get(root, project_ids=[]) is None
+    assert reader.newest_trace_project(copies.trace, copies.scope) == copies.newer
+    assert reader.newest_trace_project(copies.trace, [copies.older]) == copies.older
+    assert reader.newest_trace_project(copies.trace, []) is None
 
-    # The newest write of NEWER's copy is a tombstone: it is not resurrected
-    # and the remaining live copy wins.
-    insert(NEWER, version=40, deleted=1)
-    assert reader.get("root", project_ids=in_scope).project_id == OLDER
-    assert reader.newest_trace_project(TRACE, in_scope) == OLDER
+    # A deleted copy is not resurrected: the remaining live copy wins.
+    copies.delete(copies.newer)
+    assert reader.get(root, project_ids=copies.scope).project_id == copies.older
+    assert reader.newest_trace_project(copies.trace, copies.scope) == copies.older
 
 
-@pytest.mark.django_db
-def test_one_project_reads_a_span_under_two_sort_keys_once(copies):
-    """A span stored under two sort keys is two live rows to the engine. Every
-    read returns it once, as its newest version, whichever key sorts first."""
-    reader, insert = copies
-    # "agent" sorts before "llm": "first" is newest under the key that sorts
-    # first, "last" under the one that sorts last.
-    for span_id, versions in {"first": (20, 10), "last": (10, 20)}.items():
-        for observation_type, version in zip(("agent", "llm"), versions, strict=True):
-            insert(
-                OLDER,
-                version=version,
-                span_id=span_id,
-                observation_type=observation_type,
-            )
-    insert(OLDER, version=5, span_id="single")
-    # The same id in another project is another span, not a copy of this one.
-    insert(NEWER, version=30, span_id="first")
+def test_a_span_written_again_is_one_span_of_its_newest_kind(copies):
+    """The same id in another project is another span, not a copy of this one."""
+    reader = copies.reader
+    for kind in ("agent", "llm"):
+        copies.insert(copies.older, span="again", kind=kind)
+    copies.insert(copies.older, span="once")
+    copies.insert(copies.newer, span="again")
 
-    assert reader.get("first", project_id=OLDER).observation_type == "agent"
-    assert reader.get("last", project_id=OLDER).observation_type == "llm"
-
+    again, once = copies.name("again"), copies.name("once")
+    assert reader.get(again, project_id=copies.older).observation_type == "llm"
     for include_heavy in (True, False):
         spans = reader.list_by_trace(
-            TRACE, project_id=OLDER, include_heavy=include_heavy
+            copies.trace, project_id=copies.older, include_heavy=include_heavy
         )
-        assert [(s.id, s.observation_type) for s in spans] == [
-            ("first", "agent"),
-            ("last", "llm"),
-            ("single", "conversation"),
+        assert sorted((s.id, s.observation_type) for s in spans) == [
+            (again, "llm"),
+            (once, "conversation"),
         ]
-    both = reader.list_by_trace(TRACE, project_ids=[OLDER, NEWER])
+    both = reader.list_by_trace(copies.trace, project_ids=copies.scope)
     assert sorted((s.project_id, s.id) for s in both) == [
-        (OLDER, "first"),
-        (OLDER, "last"),
-        (OLDER, "single"),
-        (NEWER, "first"),
+        (copies.older, again),
+        (copies.older, once),
+        (copies.newer, again),
     ]
-
-    assert reader.ids_by_project(OLDER) == ["first", "last", "single"]
-    # The cap counts spans, not stored copies.
-    assert reader.ids_by_project(OLDER, limit=3) == ["first", "last", "single"]
-
-
-@pytest.mark.django_db
-def test_a_trace_without_repeated_spans_is_read_once(copies):
-    reader, insert = copies
-    insert(OLDER, version=10, span_id="a")
-    insert(OLDER, version=10, span_id="b")
-
-    client = reader._client
-    with patch.object(client, "query", wraps=client.query) as query:
-        spans = reader.list_by_trace(TRACE, project_id=OLDER)
-
-    assert [s.id for s in spans] == ["a", "b"]
-    reads = [c for c in query.call_args_list if "FROM spans " in c.args[0]]
-    assert len(reads) == 1
+    assert sorted(reader.ids_by_project(copies.older)) == [again, once]
+    # The cap counts spans, not writes.
+    assert sorted(reader.ids_by_project(copies.older, limit=2)) == [again, once]
 
 
-@pytest.mark.django_db
+def test_a_trace_is_read_in_one_statement(copies):
+    copies.insert(copies.older, span="a")
+    copies.insert(copies.older, span="b")
+    reader = copies.reader
+    with patch.object(reader, "query", wraps=reader.query) as query:
+        spans = reader.list_by_trace(copies.trace, project_id=copies.older)
+    assert sorted(s.id for s in spans) == [copies.name("a"), copies.name("b")]
+    assert len([c for c in query.call_args_list if "FROM spans" in c.args[0]]) == 1
+
+
 def test_scope_by_ids_reads_only_the_given_projects(copies):
-    reader, insert = copies
-    insert(OLDER, version=10)
-    insert(FOREIGN, version=30)
+    reader, root = copies.reader, copies.name("root")
+    copies.insert(copies.older)
+    copies.insert(copies.foreign)
 
-    assert reader.scope_by_ids(["root"], project_ids=[OLDER])["root"].project_id == (
-        OLDER
-    )
-    assert reader.scope_by_ids(["root"], project_ids=[NEWER]) == {}
-    assert reader.scope_by_ids(["root"], project_ids=[]) == {}
-    assert reader.scope_by_ids(["root"])["root"].project_id in {OLDER, FOREIGN}
-
-
-@pytest.mark.django_db
-def test_pinned_span_scope_prunes_unrelated_granules(copies):
-    reader, insert = copies
-    now = datetime.now(UTC)
-    insert(OLDER, version=1, start_time=now)
-    insert(FOREIGN, version=3, start_time=now)
-    # Other days of the same project's history cannot be ruled out by project alone.
-    for days in (1, 2, 3):
-        insert(
-            OLDER,
-            version=1,
-            span_id=f"other-{days}",
-            start_time=now - timedelta(days=days),
-        )
-
-    client = reader._client
-    with patch.object(client, "query", wraps=client.query) as query:
-        scopes = reader.scope_by_ids(["root"], project_ids=[OLDER])
-    assert scopes == {"root": SpanScope(project_id=OLDER, trace_id=TRACE)}
-    query.assert_called_once()
-    (sql,), kwargs = query.call_args
-    # Replay the reader's query against a profile with skip indexes off under FINAL.
-    rows = client.query(
-        "EXPLAIN indexes = 1 " + sql,
-        parameters=kwargs["parameters"],
-    ).rows
-    plan = "\n".join(line for (line,) in rows)
-    bloom = re.search(r"Name: idx_id\b.*?Granules: (\d+)/(\d+)", plan, re.S)
-    assert bloom, plan
-    selected, total = map(int, bloom.groups())
-    assert 0 < selected < total, plan
-
-    insert(OLDER, version=2, deleted=1, start_time=now)
-    assert reader.scope_by_ids(["root"], project_ids=[OLDER]) == {}
+    expected = {root: SpanScope(project_id=copies.older, trace_id=copies.trace)}
+    assert reader.scope_by_ids([root], project_ids=[copies.older]) == expected
+    assert reader.scope_by_ids([root], project_ids=[copies.newer]) == {}
+    assert reader.scope_by_ids([root], project_ids=[]) == {}
+    copies.delete(copies.older)
+    assert reader.scope_by_ids([root], project_ids=[copies.older]) == {}
 
 
-@pytest.mark.django_db
 def test_batched_newest_projects_answer_the_single_reads(copies):
     """``newest_trace_projects`` / ``newest_span_projects`` resolve many ids in
     one read with the rule ``newest_trace_project`` / ``get(project_ids=...)``
-    apply to one: newest live write in scope, ties broken by project id, a
-    tombstoned copy never resurrected."""
-    reader, insert = copies
-    lone_trace = "55555555-5555-4555-8555-555555555555"
-    insert(OLDER, version=10)
-    insert(NEWER, version=20)
-    insert(FOREIGN, version=30)
-    insert(OLDER, version=50, span_id="lone", trace_id=lone_trace)
-    insert(FOREIGN, version=60, span_id="lone", trace_id=lone_trace)
-    insert(OLDER, version=70, span_id="tie", trace_id=lone_trace)
-    insert(NEWER, version=70, span_id="tie", trace_id=lone_trace)
+    apply to one: newest live write in scope, a deleted copy never resurrected."""
+    reader, scope = copies.reader, copies.scope
+    lone_trace = str(uuid.uuid4())
+    for project in (copies.older, copies.newer, copies.foreign):
+        copies.insert(project)
+    copies.insert(copies.newer, span="lone", trace_id=lone_trace)
+    copies.insert(copies.older, span="lone", trace_id=lone_trace)
+    copies.insert(copies.foreign, span="lone", trace_id=lone_trace)
 
-    in_scope = [OLDER, NEWER]
-    assert reader.newest_trace_projects([TRACE, lone_trace], in_scope) == {
-        TRACE: NEWER,
-        lone_trace: NEWER,
+    root, lone = copies.name("root"), copies.name("lone")
+    assert reader.newest_trace_projects([copies.trace, lone_trace], scope) == {
+        copies.trace: copies.newer,
+        lone_trace: copies.older,
     }
-    assert reader.newest_span_projects(["root", "lone", "tie", "gone"], in_scope) == {
-        "root": NEWER,
-        "lone": OLDER,
-        "tie": NEWER,
+    found = reader.newest_span_projects([root, lone, "gone"], scope)
+    assert found == {root: copies.newer, lone: copies.older}
+    for span_id, project in found.items():
+        assert reader.get(span_id, project_ids=scope).project_id == project
+    assert reader.newest_span_projects([lone], [copies.foreign]) == {
+        lone: copies.foreign
     }
-    for span_id in ("root", "lone", "tie"):
-        assert (
-            reader.newest_span_projects([span_id], in_scope)[span_id]
-            == reader.get(span_id, project_ids=in_scope).project_id
-        )
-    assert reader.newest_span_projects(["lone"], [FOREIGN]) == {"lone": FOREIGN}
-    assert reader.newest_trace_projects([TRACE], []) == {}
-    assert reader.newest_span_projects(["root"], []) == {}
-    assert reader.newest_trace_projects([], in_scope) == {}
+    assert reader.newest_trace_projects([copies.trace], []) == {}
+    assert reader.newest_span_projects([root], []) == {}
+    assert reader.newest_trace_projects([], scope) == {}
 
-    insert(NEWER, version=40, deleted=1)
-    assert reader.newest_trace_projects([TRACE], in_scope) == {TRACE: OLDER}
-    assert reader.newest_span_projects(["root"], in_scope) == {"root": OLDER}
+    copies.delete(copies.newer)
+    assert reader.newest_trace_projects([copies.trace], scope) == {
+        copies.trace: copies.older
+    }
+    assert reader.newest_span_projects([root], scope) == {root: copies.older}
 
 
-@pytest.mark.django_db
 def test_first_span_by_type_reads_only_the_given_project(copies):
     """The feed sidebar reads the model from the cluster project's first LLM
-    span. Unscoped, the read keeps whichever copy's LLM span starts first."""
-    reader, insert = copies
-    for project_id, start_time in (
-        (FOREIGN, "2026-09-22 16:27:10.000"),
-        (OLDER, "2026-09-22 16:27:20.000"),
-    ):
-        insert(
-            project_id,
-            version=10,
-            span_id="llm",
-            observation_type="llm",
-            start_time=start_time,
-        )
+    span. A read without a project would keep whichever copy starts first."""
+    reader, trace = copies.reader, copies.trace
+    copies.insert(copies.foreign, span="llm", kind="llm", at=START)
+    copies.insert(
+        copies.older, span="llm", kind="llm", at=START + timedelta(seconds=10)
+    )
 
-    # Unscoped, the read would keep whichever copy's LLM span starts first
-    # (FOREIGN's); it now refuses to run.
     with pytest.raises(UnscopedSpanReadError):
-        reader.first_span_by_type(TRACE, "llm")
-    assert (
-        reader.first_span_by_type(TRACE, "llm", project_ids=[OLDER, NEWER]).project_id
-        == OLDER
-    )
-    assert reader.first_span_by_type(TRACE, "llm", project_id=OLDER).project_id == (
-        OLDER
-    )
-    assert reader.first_span_by_type(TRACE, "llm", project_id=NEWER) is None
+        reader.first_span_by_type(trace, "llm")
+    found = reader.first_span_by_type(trace, "llm", project_ids=copies.scope)
+    assert found.project_id == copies.older
+    found = reader.first_span_by_type(trace, "llm", project_id=copies.older)
+    assert found.project_id == copies.older
+    assert reader.first_span_by_type(trace, "llm", project_id=copies.newer) is None

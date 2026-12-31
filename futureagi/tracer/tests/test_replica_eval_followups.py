@@ -465,22 +465,18 @@ def runner_inline(monkeypatch):
     )
 
 
-@pytest.mark.parametrize("read_source", ["postgres", "clickhouse"])
 def test_c61_runner_scores_experiment_span_ingested_after_freeze(
     lagging_replica,  # noqa: F811
-    settings,
-    ch_seed,
+    store_spans,
     project,
     eval_template,
     runner_inline,
     stub_run_eval,
     stub_cost_log,
-    read_source,
 ):
     from tracer.utils.otel import get_or_create_project_version
     from tracer.utils.span import run_evals_on_spans
 
-    settings.EVAL_SPAN_READ_SOURCE = read_source
     lagging_replica.freeze()
     # A new experiment run: ingestion creates its eval config and version,
     # then its trace and span, all after the replica's snapshot.
@@ -519,8 +515,7 @@ def test_c61_runner_scores_experiment_span_ingested_after_freeze(
         input={"question": "What is the capital of France?"},
         output={"answer": "Paris"},
     )
-    if read_source == "clickhouse":
-        ch_seed(span)
+    store_spans(span)
     # The replica has none of it yet.
     assert not CustomEvalConfig.objects.filter(pk=config.pk).exists()
     assert not ObservationSpan.objects.filter(pk=span.pk).exists()
@@ -537,11 +532,6 @@ def test_c61_runner_scores_experiment_span_ingested_after_freeze(
     )
     assert result.eval_explanation == "stubbed pass"
     assert len(stub_run_eval.requests) == 1
-    if read_source == "postgres":
-        # A span read from ClickHouse does not write its status back to
-        # Postgres (see eval_loader), so only this mode records it.
-        stored = ObservationSpan.objects.using("default").get(pk=span.pk)
-        assert stored.eval_status == StatusType.COMPLETED.value
 
 
 def test_c61_runner_raises_the_load_error_for_a_missing_span():

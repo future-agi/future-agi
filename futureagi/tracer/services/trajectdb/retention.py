@@ -49,6 +49,7 @@ DEFAULT_CLEANUP_TABLES = (
     "trace_input_embeddings",
     "error_embeddings",
     "agentcc_semantic_cache",
+    "span_search_index",
 )
 
 
@@ -59,6 +60,96 @@ class SpansStillLive(RuntimeError):
 def _count(client: TrajectDBHTTP, table: str, where: str) -> int:
     reply = client.execute(f"SELECT count() FROM {table} WHERE {where} FORMAT TSV")
     return int(reply.strip() or 0)
+
+
+def _table_exists(client: TrajectDBHTTP, table: str) -> bool:
+    reply = client.execute(
+        f"SELECT count() FROM system.tables WHERE database = 'default' AND name = {_sql_literal(table)} FORMAT TSV"
+    )
+    return int(reply.strip() or 0) > 0
+
+
+_INDEX_PAGE = 5_000
+_INDEX_INSERT_BATCH = 2_000
+_MAX_UINT64 = (1 << 64) - 1
+
+
+def _trace_forms(trace_id: str) -> tuple[str, ...]:
+    """The trace id and, for a UUID, both its dashed and 32-digit forms.
+
+    Built-in ``spans`` matches either form automatically; custom tables such as
+    ``span_search_index`` compare ``trace_id`` as exact text.
+    """
+    canonical = trace_key(trace_id)
+    forms: dict[str, None] = {trace_id: None, canonical: None}
+    if len(canonical) == 36 and canonical.count("-") == 4:
+        forms[canonical.replace("-", "")] = None
+    return tuple(forms)
+
+
+def _tombstone_search_index(client: TrajectDBHTTP, where: str) -> None:
+    """Tombstone matching ``span_search_index`` rows via ReplacingMergeTree.
+
+    Inserting ``is_deleted = 1`` rows with empty texts and a newer ``_version``
+    hides them immediately across plain ``SELECT``, ``FINAL``, and text-index
+    (``ILIKE``) reads without acquiring the table-wide ``DELETE`` rewrite lock.
+    """
+    after: tuple[str, str, str] | None = None
+    while True:
+        cursor = ""
+        if after is not None:
+            ap, at, aspan = map(_sql_literal, after)
+            cursor = (
+                f" AND (project_id > {ap}"
+                f" OR (project_id = {ap} AND trace_id > {at})"
+                f" OR (project_id = {ap} AND trace_id = {at} AND span_id > {aspan}))"
+            )
+        body = client.execute(
+            "SELECT project_id, trace_id, span_id, _version"
+            " FROM span_search_index"
+            f" WHERE ({where}) AND is_deleted = 0{cursor}"
+            " ORDER BY project_id, trace_id, span_id"
+            f" LIMIT {_INDEX_PAGE}"
+            " FORMAT JSONEachRow"
+        )
+        rows = [json.loads(line) for line in body.splitlines() if line.strip()]
+        if not rows:
+            return
+        now = time.time_ns()
+        versions: dict[tuple[str, str, str], int] = {}
+        for row in rows:
+            key = (str(row["project_id"]), str(row["trace_id"]), str(row["span_id"]))
+            candidate = min(max(int(row.get("_version") or 0) + 1, now), _MAX_UINT64)
+            if candidate > versions.get(key, 0):
+                versions[key] = candidate
+        tombstones = [
+            json.dumps(
+                {
+                    "project_id": project_id,
+                    "trace_id": trace_id,
+                    "span_id": span_id,
+                    "start_ns": 0,
+                    "parent_span_id": "",
+                    "is_root": 0,
+                    "tags_text": "",
+                    "input_text": "",
+                    "output_text": "",
+                    "_version": version,
+                    "is_deleted": 1,
+                },
+                ensure_ascii=False,
+            )
+            for (project_id, trace_id, span_id), version in versions.items()
+        ]
+        for start in range(0, len(tombstones), _INDEX_INSERT_BATCH):
+            payload = "\n".join(tombstones[start : start + _INDEX_INSERT_BATCH])
+            client.execute(
+                f"INSERT INTO span_search_index FORMAT JSONEachRow\n{payload}"
+            )
+        if len(rows) < _INDEX_PAGE:
+            return
+        last = rows[-1]
+        after = (str(last["project_id"]), str(last["trace_id"]), str(last["span_id"]))
 
 
 def _held_elsewhere(client: TrajectDBHTTP, project_id: str, trace_id: str) -> bool:
@@ -83,6 +174,12 @@ def _erase_trace(client: TrajectDBHTTP, project_id: str, trace_id: str) -> None:
         client.execute(f"PURGE TRACE {_sql_literal(trace_id)}")
     if _count(client, "spans", own):
         raise SpansStillLive("spans of an erased trace are still live")
+    if _table_exists(client, "span_search_index"):
+        forms = ", ".join(_sql_literal(form) for form in _trace_forms(trace_id))
+        own_index = f"project_id = {_sql_literal(project_id)} AND trace_id IN ({forms})"
+        _tombstone_search_index(client, own_index)
+        if _count(client, "span_search_index", own_index):
+            raise SpansStillLive("span_search_index rows of an erased trace are still live")
 
 
 def _checked(item: RetentionItem) -> RetentionItem:

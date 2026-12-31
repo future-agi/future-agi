@@ -121,8 +121,8 @@ class TestBuildEvalQuery:
             span_ids=["s1", "s2"]
         )
         assert set(params.keys()) == {"span_ids", "eval_config_ids"}
-        assert params["span_ids"] == ("s1", "s2")
-        assert params["eval_config_ids"] == (EVAL_CONFIG_ID,)
+        assert list(params["span_ids"]) == ["s1", "s2"]
+        assert list(params["eval_config_ids"]) == [EVAL_CONFIG_ID]
 
 
 # --------------------------------------------------------------------------- #

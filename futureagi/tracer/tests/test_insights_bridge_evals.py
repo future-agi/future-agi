@@ -2,7 +2,7 @@
 the run's own sessions inside the window it read, answered per session, per
 day and over all. Behind the Topics explore switch and the Insights licence.
 
-ClickHouse is stubbed at the one function that runs a statement; the
+TrajectDB is stubbed at the one function that runs a statement; the
 statements themselves are the builder's own.
 """
 
@@ -27,6 +27,7 @@ from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.services.trajectdb.query_builders import run_session_evals
 from tracer.services.trajectdb.query_builders.eval_metrics import PASS_FAIL, SCORE
+from tracer.services.trajectdb.span_reader import to_ns
 from tracer.tests.eval_task_factories import make_config, make_template
 from tracer.tests.test_insights_api import insight_enabled as insight_enabled
 from tracer.tests.test_insights_bridge_slice import WINDOW, make_run
@@ -106,35 +107,34 @@ def test_an_eval_written_after_the_window_of_a_session_in_it_is_read():
     sql, params = run_session_evals.run_session_evals_query(
         uuid.uuid4(), uuid.uuid4(), PASS_FAIL, SESSIONS, START, END
     )
-    eval_rows = sql.split("PREWHERE custom_eval_config_id", 1)[1]
-    created_at = eval_rows.split("WHERE (target_type", 1)[0]
+    spans, eval_rows = sql.split("scored AS (", 1)
     # The eval rows' upper bound is the late-eval bound, not the window's end.
-    assert "created_at < %(evals_end)s" in created_at
-    assert "%(end)s" not in created_at
+    assert "< {evals_end_ns:Int64}" in eval_rows
+    assert "{end_ns:Int64}" not in eval_rows
     # The window's end bounds the spans only.
-    assert sql.count("%(end)s") == 1
-    assert "AND start_time >= %(start)s AND start_time < %(end)s" in sql
+    assert "start_ns >= {start_ns:Int64} AND start_ns < {end_ns:Int64}" in spans
     # An eval written a day after the window ends is inside the read...
-    late = datetime(2026, 10, 9)
-    assert late >= params["end"]
-    assert params["start"] <= late < params["evals_end"]
+    late = to_ns(datetime(2026, 10, 9, tzinfo=UTC))
+    assert late >= params["end_ns"]
+    assert params["start_ns"] <= late < params["evals_end_ns"]
     # ...up to EVAL_LATE_DAYS past the end.
     assert run_session_evals.EVAL_LATE_DAYS == 30
-    assert params["evals_end"] == datetime(2026, 11, 7)
+    assert params["evals_end_ns"] == to_ns(datetime(2026, 11, 7, tzinfo=UTC))
 
 
 def test_the_value_expressions_are_the_dashboard_eval_graphs():
-    """The dashboard eval graph's expressions."""
+    """The dashboard eval graph's expressions: the share that passed of the
+    finished runs, and the mean of the scores that are numbers, in percent."""
     assert run_session_evals.EVAL_VALUES == {
-        PASS_FAIL: "avgIf(if(output_bool = 1, 100.0, 0.0),"
+        PASS_FAIL: "avgIf(if(output_bool, 100.0, 0.0),"
         " output_bool IS NOT NULL AND row_completed)",
-        SCORE: "avg(output_float) * 100",
+        SCORE: "avgIf(output_float, isFinite(ifNull(output_float, 0))) * 100",
     }
     for output, expression in run_session_evals.EVAL_VALUES.items():
         sql, _ = run_session_evals.run_session_evals_query(
             uuid.uuid4(), uuid.uuid4(), output, SESSIONS, START, END
         )
-        assert f"ifNotFinite({expression}, NULL) AS value, count() AS units" in sql
+        assert f"{expression} AS value, count() AS units" in sql
     with pytest.raises(ValueError):
         run_session_evals.run_session_evals_query(
             uuid.uuid4(), uuid.uuid4(), "CHOICES", SESSIONS, START, END
@@ -217,8 +217,8 @@ def test_only_the_runs_kept_sessions_inside_its_window_are_read(
     assert sorted(params["session_ids"]) == sorted(kept)
     assert params["project_id"] == str(observe_project.id)
     # The run's week.
-    assert params["start"] == datetime.fromisoformat(WINDOW[0]).replace(tzinfo=None)
-    assert params["end"] == datetime.fromisoformat(WINDOW[1]).replace(tzinfo=None)
+    assert params["start_ns"] == to_ns(datetime.fromisoformat(WINDOW[0]))
+    assert params["end_ns"] == to_ns(datetime.fromisoformat(WINDOW[1]))
 
 
 @pytest.mark.django_db
@@ -233,8 +233,8 @@ def test_a_run_of_rows_handed_over_reads_the_days_its_units_fall_on(
     assert response.status_code == status.HTTP_200_OK, response.json()
     [(_, params)] = reads.statements
     # make_run's units fall on Oct 2 to Oct 7, at noon.
-    assert params["start"] == datetime(2026, 10, 2)
-    assert params["end"] == datetime(2026, 10, 8)
+    assert params["start_ns"] == to_ns(datetime(2026, 10, 2, tzinfo=UTC))
+    assert params["end_ns"] == to_ns(datetime(2026, 10, 8, tzinfo=UTC))
 
 
 # ─── Refusals ────────────────────────────────────────────────────────────────

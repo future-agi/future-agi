@@ -149,10 +149,6 @@ class CustomModelsAPITestCase(APITestCase):
         self.client = WorkspaceAwareAPIClient()
         self.client.force_authenticate(user=self.user)
         self.client.set_workspace(self.workspace)
-        self._model_volume_patcher = patch(
-            "model_hub.views.custom_model.get_model_volume", return_value=(0, 0)
-        )
-        self._model_volume_patcher.start()
         # Set workspace context for API requests (used by signals)
         set_workspace_context(
             workspace=self.workspace, organization=self.organization, user=self.user
@@ -161,7 +157,6 @@ class CustomModelsAPITestCase(APITestCase):
     def tearDown(self):
         """Clean up workspace context after each test."""
         self.client.stop_workspace_injection()
-        self._model_volume_patcher.stop()
         clear_workspace_context()
 
     def create_custom_model(
@@ -224,11 +219,10 @@ class CustomModelsAPITestCase(APITestCase):
 # =============================================================================
 
 
-@patch("model_hub.views.custom_model.get_model_volume", return_value=(0, 0))
 class TestCustomModelsListView(CustomModelsAPITestCase):
     """Tests for GET custom-models/ endpoint."""
 
-    def test_list_custom_models_empty(self, mock_volume):
+    def test_list_custom_models_empty(self):
         """Test listing models when none exist."""
         response = self.client.get(f"{BASE_URL}/custom-models/")
 
@@ -236,7 +230,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["count"], 0)
         self.assertEqual(response.data["results"], [])
 
-    def test_list_custom_models_returns_user_org_models_only(self, mock_volume):
+    def test_list_custom_models_returns_user_org_models_only(self):
         """Test that only models from user's organization are returned."""
         # Create model for user's org
         model1 = self.create_custom_model(user_model_id="my-model")
@@ -254,7 +248,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["count"], 1)
         self.assertEqual(response.data["results"][0]["id"], str(model1.id))
 
-    def test_list_custom_models_excludes_same_org_other_workspace(self, mock_volume):
+    def test_list_custom_models_excludes_same_org_other_workspace(self):
         """Test that same-organization models in another workspace are hidden."""
         visible_model = self.create_custom_model(user_model_id="visible-model")
         hidden_model = self.create_custom_model(
@@ -269,12 +263,9 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertIn(str(visible_model.id), result_ids)
         self.assertNotIn(str(hidden_model.id), result_ids)
 
-    def test_list_custom_models_defaults_volume_when_clickhouse_unavailable(
-        self, mock_volume
-    ):
-        """Test model listing still succeeds if volume lookup is unavailable."""
+    def test_list_custom_models_reports_no_volume(self):
+        """The logged events a volume counted are retired; the fields stay, at 0."""
         self.create_custom_model(user_model_id="my-model")
-        mock_volume.side_effect = RuntimeError("clickhouse unavailable")
 
         response = self.client.get(f"{BASE_URL}/custom-models/")
 
@@ -283,7 +274,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["results"][0]["volume"], 0)
         self.assertEqual(response.data["results"][0]["total_count"], 0)
 
-    def test_list_custom_models_excludes_deleted(self, mock_volume):
+    def test_list_custom_models_excludes_deleted(self):
         """Test that deleted models are not returned."""
         self.create_custom_model(user_model_id="active-model")
         self.create_custom_model(user_model_id="deleted-model", deleted=True)
@@ -294,7 +285,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["count"], 1)
         self.assertEqual(response.data["results"][0]["user_model_id"], "active-model")
 
-    def test_list_custom_models_sorted_by_created_at_desc(self, mock_volume):
+    def test_list_custom_models_sorted_by_created_at_desc(self):
         """Test default sorting is by created_at descending."""
         model1 = self.create_custom_model(user_model_id="model-a")
         model2 = self.create_custom_model(user_model_id="model-b")
@@ -306,7 +297,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["results"][0]["id"], str(model2.id))
         self.assertEqual(response.data["results"][1]["id"], str(model1.id))
 
-    def test_list_custom_models_sort_order_asc(self, mock_volume):
+    def test_list_custom_models_sort_order_asc(self):
         """Test sorting by user_model_id ascending."""
         self.create_custom_model(user_model_id="zebra-model")
         self.create_custom_model(user_model_id="alpha-model")
@@ -317,7 +308,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["results"][0]["user_model_id"], "alpha-model")
         self.assertEqual(response.data["results"][1]["user_model_id"], "zebra-model")
 
-    def test_list_custom_models_sort_order_desc(self, mock_volume):
+    def test_list_custom_models_sort_order_desc(self):
         """Test sorting by user_model_id descending."""
         self.create_custom_model(user_model_id="alpha-model")
         self.create_custom_model(user_model_id="zebra-model")
@@ -328,7 +319,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.data["results"][0]["user_model_id"], "zebra-model")
         self.assertEqual(response.data["results"][1]["user_model_id"], "alpha-model")
 
-    def test_list_custom_models_search_query(self, mock_volume):
+    def test_list_custom_models_search_query(self):
         """Test filtering by search query."""
         self.create_custom_model(user_model_id="gpt-4-turbo")
         self.create_custom_model(user_model_id="claude-3-opus")
@@ -342,7 +333,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertIn("gpt-4-turbo", model_ids)
         self.assertIn("gpt-3.5-turbo", model_ids)
 
-    def test_list_custom_models_search_case_insensitive(self, mock_volume):
+    def test_list_custom_models_search_case_insensitive(self):
         """Test search is case-insensitive."""
         self.create_custom_model(user_model_id="GPT-4-Turbo")
 
@@ -351,7 +342,7 @@ class TestCustomModelsListView(CustomModelsAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 1)
 
-    def test_list_custom_models_unauthenticated(self, mock_volume):
+    def test_list_custom_models_unauthenticated(self):
         """Test unauthenticated request is rejected."""
         self.client.force_authenticate(user=None)
 

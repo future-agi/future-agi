@@ -18,20 +18,10 @@ UNAVAILABLE_MESSAGE = "RAG prompt optimization is not available."
 
 
 @pytest.fixture
-def optimization_calls(monkeypatch):
-    criteria = Mock(return_value=["Score the output."])
-    template_job = Mock()
-    rag_job = Mock()
-    monkeypatch.setattr(
-        optimize_dataset, "check_valid_metrics", lambda *args: (True, "")
-    )
-    # Keep the old criteria generator offline when checking earlier versions.
-    monkeypatch.setattr(
-        optimize_dataset, "create_criteria_text_prompt", criteria, raising=False
-    )
-    monkeypatch.setattr(optimize_dataset.get_topk_prompts, "apply_async", template_job)
-    monkeypatch.setattr(optimize_dataset.rag_prompt_optimzer, "apply_async", rag_job)
-    return criteria, template_job, rag_job
+def rag_job(monkeypatch):
+    job = Mock()
+    monkeypatch.setattr(optimize_dataset.rag_prompt_optimzer, "apply_async", job)
+    return job
 
 
 def optimization_payload(model, metric, optimize_type):
@@ -52,7 +42,7 @@ def optimization_payload(model, metric, optimize_type):
 @pytest.mark.django_db
 @pytest.mark.parametrize("optimize_type", ["RagPromptTemplate", "RAG_PROMPT_TEMPLATE"])
 def test_rag_optimization_returns_unavailable(
-    auth_client, organization, workspace, optimization_calls, optimize_type
+    auth_client, organization, workspace, rag_job, optimize_type
 ):
     model = create_ai_model(organization, workspace)
     metric = create_metric(model)
@@ -68,13 +58,12 @@ def test_rag_optimization_returns_unavailable(
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
     assert response.json()["message"] == UNAVAILABLE_MESSAGE
     assert not OptimizeDataset.no_workspace_objects.filter(model=model).exists()
-    for call in optimization_calls:
-        call.assert_not_called()
+    rag_job.assert_not_called()
 
 
 @pytest.mark.django_db
 def test_knowledge_base_optimization_returns_unavailable_without_scheduling(
-    auth_client, optimization_calls
+    auth_client, rag_job
 ):
     payload = {
         "name": "Unavailable knowledge base optimization",
@@ -94,8 +83,7 @@ def test_knowledge_base_optimization_returns_unavailable_without_scheduling(
     assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
     assert response.json()["message"] == UNAVAILABLE_MESSAGE
     assert OptimizeDataset.no_workspace_objects.count() == previous_count
-    for call in optimization_calls:
-        call.assert_not_called()
+    rag_job.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -124,8 +112,8 @@ def test_queued_rag_optimization_records_unavailable_without_raising(
 
 
 @pytest.mark.django_db
-def test_template_optimization_still_creates_and_schedules(
-    auth_client, organization, workspace, optimization_calls
+def test_template_optimization_is_refused_for_its_own_reason(
+    auth_client, organization, workspace, rag_job
 ):
     model = create_ai_model(organization, workspace)
     metric = create_metric(model)
@@ -135,26 +123,8 @@ def test_template_optimization_still_creates_and_schedules(
         f"/model-hub/optimize-dataset/{model.id}/", payload, format="json"
     )
 
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    created = OptimizeDataset.no_workspace_objects.get(id=response.json()["data"]["id"])
-    assert created.model == model
-    assert created.organization == organization
-    assert created.workspace == workspace
-    assert created.status == OptimizeDataset.StatusType.RUNNING
-    assert created.prompt == payload["prompt"]
-    assert created.variables == payload["variables"]
-    assert list(created.metrics.values_list("id", flat=True)) == [metric.id]
-    criteria, template_job, rag_job = optimization_calls
-    criteria.assert_not_called()
+    # It optimized a model's logged events, a store that is retired.
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+    assert response.json()["message"] == optimize_dataset.EVENT_OPTIMIZATION_UNAVAILABLE
+    assert not OptimizeDataset.no_workspace_objects.filter(model=model).exists()
     rag_job.assert_not_called()
-    template_job.assert_called_once_with(
-        args=(
-            str(model.id),
-            OptimizeDataset.EnvTypes.TRAINING,
-            "v1",
-            [metric.id],
-            created.id,
-            "2026-01-01",
-            "2026-01-02",
-        )
-    )

@@ -14,10 +14,16 @@ from uuid import uuid4
 import pytest
 from django.db import close_old_connections, connection
 
-from tracer.models.derived_metric import MetricProjectRefresh, MetricRefreshAttempt
+from tracer.models.derived_metric import (
+    MetricProjectRefresh,
+    MetricReadManifest,
+    MetricRefreshAttempt,
+)
 from tracer.models.project import Project
 from tracer.services.derived_metrics import admission
 from tracer.services.derived_metrics.lease import ProjectLease
+from tracer.services.derived_metrics.storage import UNIT_STATE
+from tracer.tests._metric_store import RecordingStore, unit_state
 
 NOW = datetime(2026, 11, 5, 12, tzinfo=UTC)
 pytestmark = pytest.mark.django_db(transaction=True)
@@ -301,10 +307,7 @@ def test_failed_expiry_on_a_headless_project_keeps_its_interval(
 def test_head_rows_count_every_receipt_the_head_reads(
     enabled, workspace, observe_project
 ):
-    from tracer.models.derived_metric import (
-        MetricAttemptBatch,
-        MetricCompactionRange,
-    )
+    from tracer.models.derived_metric import MetricAttemptBatch
     from tracer.services.derived_metrics import size_cap
 
     assert size_cap.head_rows(None) == 0
@@ -326,31 +329,20 @@ def test_head_rows_count_every_receipt_the_head_reads(
             )
         )
     checkpoint, delta, unread = created
-    MetricCompactionRange.objects.bulk_create(
-        MetricCompactionRange(
-            attempt=checkpoint,
-            table_kind="field_values",
-            bucket=bucket,
-            ordinal=0,
-            source_sha256="0" * 64,
-            schema_sha256="0" * 64,
-            algorithm="rowbinary-sha256-merkle-v1",
-            shard_identity=["s", "db"],
-            row_count=rows,
-            sequence_first=first,
-            sequence_last=first + rows - 1,
-        )
-        for bucket, rows, first in ((0, 700, 1), (1, 250, 701))
-    )
-    for attempt, rows in ((delta, 40), (unread, 9_999)):
+    for attempt, batch_no, rows in (
+        (checkpoint, 0, 700),
+        (checkpoint, 1, 250),
+        (delta, 0, 40),
+        (unread, 0, 9_999),
+    ):
         MetricAttemptBatch.objects.create(
             attempt=attempt,
             table_name="field_values",
-            batch_no=0,
+            batch_no=batch_no,
             row_count=rows,
             payload_sha256="0" * 64,
         )
-    # Only the head's allowlist counts: ranges (checkpoint) plus batches (delta).
+    # Only the head's allowlist counts: the checkpoint's batches and the delta's.
     assert size_cap.head_rows(head) == 990
 
 
@@ -684,12 +676,31 @@ def test_incremental_merges_due_units_and_advances_only_its_clock(
     empty = changes.ChangeBatch((), (), (), (), (), {})
     monkeypatch.setattr(backfill, "working_definitions", lambda project: [])
     monkeypatch.setattr(backfill, "incremental_changes", lambda *a, **kw: empty)
-    writer = Mock(lease=lease)
-    writer.store.execute.side_effect = [[("conversation", "overdue")], [(None,)]]
+    store = RecordingStore()
+    attempt = uuid4()
+    store.insert_logical(
+        UNIT_STATE,
+        [
+            {
+                **unit_state(name, due_at=NOW + timedelta(days=days)),
+                "org_id": state.project.organization_id,
+                "project_id": state.project_id,
+                "generation": 1,
+                "attempt_id": attempt,
+                "_version": version,
+            }
+            for version, (name, days) in enumerate({"overdue": -10, "later": 1}.items())
+        ],
+    )
+    state.head_manifest = MetricReadManifest(project_id=state.project_id)
+    monkeypatch.setattr(
+        MetricReadManifest, "allowed_attempts", lambda self: [(1, attempt)]
+    )
+    writer = Mock(lease=lease, store=store)
     writer.refresh.return_value = None
     admission.run_incremental(
         writer,
-        object(),
+        store,
         Scope(
             state.project.organization_id, state.project.workspace_id, state.project_id
         ),

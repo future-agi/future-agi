@@ -2,6 +2,7 @@
 
 import csv
 import io
+import json
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -22,41 +23,24 @@ from tracer.services.simulation_recordings import (
     RecordingLookupUnavailable,
     TraceEvidenceUnavailable,
 )
-from tracer.services.trajectdb.errors import TrajectDbError
+from tracer.services.trajectdb.errors import (
+    TrajectDbConnectionError,
+    TrajectDbError,
+    TrajectDbRateLimitError,
+    TrajectDbTimeoutError,
+)
+from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+    PageContentIncomplete,
+)
 from tracer.services.trajectdb.skill_replay_errors import (
     SKILL_LIST_TOO_LARGE_MESSAGE,
     SKILL_REPLAY_OVERFLOW_MESSAGE,
     SkillReplayBudgetExceeded,
 )
 
-try:
-    from tracer.tests.test_bounded_trace_filter_reads import (
-        _FakeBuilder,
-        _FakeExecutor,
-        _time_filter,
-    )
-except ModuleNotFoundError:
-    class _FakeBuilder:
-        def __init__(self, rows):
-            self.rows = rows
-
-    class _FakeExecutor:
-        def __init__(self, _builder, fail=None):
-            self.fail = fail
-
-        def execute(self, *_args, **_kwargs):
-            if self.fail:
-                raise self.fail
-            return SimpleNamespace(data=[])
-
-    def _time_filter():
-        return {"column_id": "created_at", "filter_config": {"filter_op": "between"}}
 from tracer.views import observation_span as spans
 
 pytestmark = pytest.mark.unit
-
-ServerException = TrajectDbError
-ConnectDatabaseError = TrajectDbError
 
 PROJECT = "11111111-1111-4111-8111-111111111111"
 VERSION = "22222222-2222-4222-8222-222222222222"
@@ -77,6 +61,20 @@ def list_request(route, *, strict=False):
     )
     if strict:
         query["allow_sampled"] = "false"
+        # A whole time range is counted exactly; a filtered list is not.
+        query["filters"] = json.dumps(
+            [
+                {
+                    "column_id": "model",
+                    "filter_config": {
+                        "col_type": "SYSTEM_METRIC",
+                        "filter_type": "text",
+                        "filter_op": "equals",
+                        "filter_value": "gpt-4",
+                    },
+                }
+            ]
+        )
     return SimpleNamespace(
         method="GET",
         data={},
@@ -110,7 +108,7 @@ def page_read(monkeypatch):
 @pytest.fixture
 def analytics(monkeypatch):
     service = MagicMock()
-    service.execute_ch_query.return_value = SimpleNamespace(data=[])
+    service.run.return_value = SimpleNamespace(data=[])
     monkeypatch.setattr(spans, "TraceViewQueryService", lambda: service)
     return service
 
@@ -232,7 +230,9 @@ def test_expiry_after_page(monkeypatch, request_list, page_read, phase):
 
 
 @pytest.mark.parametrize("route", ["observe", "prototype"])
-def test_strict_total(request_list, route):
+def test_strict_total(request_list, page_read, route):
+    # A page with more behind it only knows how many it has seen.
+    page_read.return_value = replace(page_read.return_value, has_more=True)
     with bound_contextvars(workspace_id="ambient-workspace", request_id="ambient-id"):
         outcome = request_list(route, strict=True)
         assert get_contextvars()["workspace_id"] == "ambient-workspace"
@@ -263,15 +263,18 @@ def test_strict_total(request_list, route):
 @pytest.mark.parametrize(
     ("route", "error", "reason", "code"),
     [
-        ("observe", ServerException(PRIVATE, code=241), "clickhouse_unavailable", 241),
         (
-            "prototype",
-            ConnectDatabaseError(f"Code: 241. {PRIVATE}"),
-            "clickhouse_unavailable",
-            241,
-        ),
-        ("observe", EOFError(PRIVATE), "clickhouse_unavailable", None),
-        ("observe", ServerException(PRIVATE, code=386), "clickhouse_shape", 386),
+            route,
+            kind(PRIVATE, code=code),
+            "trajectdb_unavailable",
+            code,
+        )
+        for route in ("observe", "prototype")
+        for kind, code in (
+            (TrajectDbRateLimitError, 241),
+            (TrajectDbTimeoutError, 159),
+            (TrajectDbConnectionError, None),
+        )
     ],
 )
 def test_query_failure(request_list, page_read, route, error, reason, code):
@@ -298,7 +301,7 @@ def test_observe_recording_verdict_not_reached(request_list, page_read, error):
 
 
 def test_prototype_shape_error_keeps_existing_status(request_list, page_read):
-    page_read.side_effect = ServerException(PRIVATE, code=386)
+    page_read.side_effect = TrajectDbError(PRIVATE, code=386)
     response, logs = request_list("prototype")
     assert response.status_code == 400
     assert not any(e["event"] == "span_list_unavailable" for e in logs)
@@ -306,18 +309,9 @@ def test_prototype_shape_error_keeps_existing_status(request_list, page_read):
 
 
 @pytest.mark.parametrize("route", ["observe", "prototype"])
-@pytest.mark.parametrize(
-    ("error", "store_code"),
-    [
-        (ServerException(SKILL_REPLAY_OVERFLOW_MESSAGE, code=395), 395),
-        (SkillReplayBudgetExceeded(SKILL_REPLAY_OVERFLOW_MESSAGE), None),
-    ],
-    ids=["throw-if", "paged"],
-)
-def test_skill_replay_overflow_asks_to_narrow(
-    request_list, page_read, route, error, store_code
-):
+def test_skill_replay_overflow_asks_to_narrow(request_list, page_read, route):
     # A fixed size refusal: the answer names the way out, not a retry.
+    error = SkillReplayBudgetExceeded(SKILL_REPLAY_OVERFLOW_MESSAGE)
     page_read.side_effect = error
     assert_unavailable(
         request_list(route),
@@ -325,7 +319,6 @@ def test_skill_replay_overflow_asks_to_narrow(
         "skill_replay_too_large",
         "page",
         type(error).__name__,
-        store_code,
         message=SKILL_LIST_TOO_LARGE_MESSAGE,
         code="runtime_read_too_large",
     )
@@ -335,33 +328,22 @@ def test_skill_replay_overflow_asks_to_narrow(
 def test_unrelated_throw_if_keeps_existing_status(
     request_list, page_read, route, expected
 ):
-    page_read.side_effect = ServerException(PRIVATE, code=395)
+    page_read.side_effect = TrajectDbError(PRIVATE, code=395)
     response, logs = request_list(route)
     assert response.status_code == expected
     assert not any(e["event"] == "span_list_unavailable" for e in logs)
     assert PRIVATE not in repr(response.data)
 
 
-def test_wrapped_server_deadline_keeps_code(request_list, page_read):
-    def capped_read(**_kwargs):
-        raise ReadDeadlineExceeded(PRIVATE) from ServerException(PRIVATE, code=159)
-
-    page_read.side_effect = capped_read
-    outcome = request_list("observe")
-    assert_unavailable(
-        outcome, "observe", "clickhouse_unavailable", "page", "ServerException", 159
-    )
-
-
 @pytest.mark.parametrize("route", ["observe", "prototype"])
 @pytest.mark.parametrize(
     ("attempt_code", "reason"),
-    [(241, "clickhouse_unavailable"), (None, "bounded_statement_failed")],
+    [(241, "trajectdb_unavailable"), (None, "bounded_statement_failed")],
 )
 def test_failed_filtered_statement(
     request_list, page_read, route, attempt_code, reason
 ):
-    exc_class = "ServerException" if attempt_code else "TimeoutError"
+    exc_class = "TrajectDbRateLimitError" if attempt_code else "TimeoutError"
     attempt = FilterReadAttempt(
         kind="classify",
         slice_start=START,
@@ -395,8 +377,8 @@ def budget_failure(kind, code):
         result_payload_bytes=0,
         error_code="read_budget_exceeded",
         store_code=code,
-        exc_class="ServerException",
-        failure_reason="clickhouse_unavailable",
+        exc_class="TrajectDbTimeoutError",
+        failure_reason="trajectdb_unavailable",
     )
 
 
@@ -417,27 +399,24 @@ def test_reports_the_statement_that_ended_the_page(request_list, page_read, rout
     assert_unavailable(
         request_list(route),
         route,
-        "clickhouse_unavailable",
+        "trajectdb_unavailable",
         "page",
-        "ServerException",
+        "TrajectDbTimeoutError",
         159,
         FILTERED,
     )
-
-
-def admission_timeout():
-    # How the query service reports a read that failed admission: a code-less
-    # built-in timeout, wrapped with its cause.
-    error = ReadDeadlineExceeded(PRIVATE)
-    error.__cause__ = TimeoutError(PRIVATE)
-    return error
 
 
 @pytest.mark.parametrize("route", ["observe", "prototype"])
 @pytest.mark.parametrize(
     ("error", "reason", "exc_class"),
     [
-        (admission_timeout, "clickhouse_unavailable", "TimeoutError"),
+        # The server's own limit, without a code.
+        (
+            lambda: TrajectDbTimeoutError(PRIVATE),
+            "trajectdb_unavailable",
+            "TrajectDbTimeoutError",
+        ),
         (
             lambda: ReadDeadlineExceeded(PRIVATE),
             "deadline_before_page",
@@ -454,18 +433,20 @@ def test_a_timeout_has_one_reason_on_both_query_paths(
     assert_unavailable(request_list(route), route, reason, "page", exc_class)
 
     # Bounded read: the selector records the same failure on an attempt.
-    builder = _FakeBuilder([])
+    def fails(*_args, **_kwargs):
+        raise error()
+
     bounded = REAL_READ_BOUNDED_FILTER_PAGE(
-        builder=builder,
-        analytics=_FakeExecutor(builder, fail=error()),
-        filters=[_time_filter()],
+        builder=spans.SpanViewListBuilder(project_id=PROJECT, filters=[]),
+        analytics=SimpleNamespace(client=None, run=fails, execute=fails),
+        filters=[],
         key_field="id",
         page_number=0,
         page_size=25,
         deadline_ms=5_000,
     )
     assert bounded.complete is False
-    assert bounded.terminal_failure is bounded.attempts[0]
+    assert bounded.terminal_failure is bounded.attempts[-1]
     assert bounded.terminal_failure.store_code is None
     assert PRIVATE not in repr(bounded)
     page_read.side_effect = None
@@ -481,34 +462,15 @@ def test_incomplete_filtered_page(request_list, page_read, route, error_code):
     page_read.return_value = replace(
         page_read.return_value, complete=False, error_code=error_code
     )
-    # Only the Observe numbered page names the deterministic scan limit; a
-    # deadline may clear on retry, and the prototype list is unchanged.
-    message = (
-        spans.SCAN_BUDGET_EXCEEDED_MESSAGE
-        if route == "observe" and error_code == "scan_budget_exceeded"
-        else FILTERED
-    )
     assert_unavailable(
-        request_list(route), route, "bounded_read_incomplete", "page", message=message
+        request_list(route), route, "bounded_read_incomplete", "page", message=FILTERED
     )
 
 
 @pytest.mark.parametrize("route", ["observe", "prototype"])
-def test_filter_unsupported(monkeypatch, request_list, route):
-    builder = spans.SpanViewListBuilder
-    monkeypatch.setattr(builder, "supports_bounded_filter_scan", lambda _: False)
-    monkeypatch.setattr(
-        builder,
-        "bounded_filter_degraded_error_code",
-        lambda _: "unsupported_filter_modifiers",
-    )
-    assert_unavailable(
-        request_list(route), route, "filter_unsupported", "page", message=FILTERED
-    )
-
-
-@pytest.mark.parametrize("route", ["observe", "prototype"])
-def test_content_replay_and_enrichment_error(request_list, page_read, analytics, route):
+def test_content_replay_and_enrichment_error(
+    monkeypatch, request_list, page_read, route
+):
     page_read.return_value = replace(
         page_read.return_value,
         rows=[
@@ -522,20 +484,19 @@ def test_content_replay_and_enrichment_error(request_list, page_read, analytics,
             }
         ],
     )
-    message = (
-        UNAVAILABLE
-        if route == "observe"
-        else "Span data changed during hydration. Please retry."
-    )
-    outcome = request_list(route)
-    assert_unavailable(
-        outcome, route, "content_replay_incomplete", "enrichment", message=message
-    )
-    analytics.execute_ch_query.side_effect = ServerException(PRIVATE, code=241)
-    outcome = request_list(route)
-    assert_unavailable(
-        outcome, route, "clickhouse_unavailable", "enrichment", "ServerException", 241
-    )
+    for error, reason, exc_class, code in (
+        # A listed span was deleted since the page was read.
+        (PageContentIncomplete(PRIVATE), "content_replay_incomplete", None, None),
+        (
+            TrajectDbRateLimitError(PRIVATE, code=241),
+            "trajectdb_unavailable",
+            "TrajectDbRateLimitError",
+            241,
+        ),
+    ):
+        monkeypatch.setattr(spans, "read_page_content", MagicMock(side_effect=error))
+        outcome = request_list(route)
+        assert_unavailable(outcome, route, reason, "enrichment", exc_class, code)
 
 
 @pytest.mark.parametrize("route", ["observe", "prototype"])
@@ -550,7 +511,7 @@ def test_scope_cleanup_replaces_pending_failure(
     monkeypatch.setattr(
         list_request_deadline, "bounded_list_postgres_reads", failed_cleanup
     )
-    page_read.side_effect = ServerException(PRIVATE, code=241)
+    page_read.side_effect = TrajectDbRateLimitError(PRIVATE, code=241)
     outcome = request_list(route)
     assert_unavailable(
         outcome, route, "postgres_read_unavailable", "scope", "DatabaseError"

@@ -34,7 +34,7 @@ def starter(monkeypatch):
 
 
 @pytest.fixture
-def seeded(project, ch_seed):
+def seeded(project, store_spans):
     """Agent spans carry content in input/output; llm spans carry it only in
     ``raw.*`` attributes. Both kinds live in the same project."""
     trace = Trace.objects.create(project=project, name="t")
@@ -71,7 +71,7 @@ def seeded(project, ch_seed):
                 status="OK",
             )
         )
-    ch_seed(spans)
+    store_spans(spans)
     return project
 
 
@@ -183,13 +183,13 @@ def test_an_all_empty_custom_mapping_is_refused(auth_client, seeded, workspace):
     assert "custom-raw-config" in response.content.decode()
 
 
-def test_no_spans_to_sample_means_no_opinion(auth_client, project, workspace, ch_seed):
+def test_no_spans_to_sample_means_no_opinion(auth_client, project, workspace, store_spans):
     cfg = _config(project, workspace, "empty-config", {"input": "anything.at.all"})
     response = _post(auth_client, project, cfg, filters={"observation_type": ["agent"]})
     assert response.status_code == 200, response.content
 
 
-def _seed_five_agent_then_five_llm(project, ch_seed):
+def _seed_five_agent_then_five_llm(project, store_spans):
     """Five newest spans are agent (no raw.input); five older are llm (with raw.input)."""
     trace = Trace.objects.create(project=project, name="t-multi-type")
     now = timezone.now()
@@ -226,14 +226,14 @@ def _seed_five_agent_then_five_llm(project, ch_seed):
                 status="OK",
             )
         )
-    ch_seed(spans)
+    store_spans(spans)
     return project
 
 
 def test_unscoped_task_is_allowed_when_older_span_type_carries_mapping(
-    auth_client, project, workspace, ch_seed
+    auth_client, project, workspace, store_spans
 ):
-    _seed_five_agent_then_five_llm(project, ch_seed)
+    _seed_five_agent_then_five_llm(project, store_spans)
     cfg = _config(
         project,
         workspace,
@@ -246,9 +246,9 @@ def test_unscoped_task_is_allowed_when_older_span_type_carries_mapping(
 
 
 def test_multi_observation_type_task_is_allowed_when_older_type_carries_mapping(
-    auth_client, project, workspace, ch_seed
+    auth_client, project, workspace, store_spans
 ):
-    _seed_five_agent_then_five_llm(project, ch_seed)
+    _seed_five_agent_then_five_llm(project, store_spans)
     cfg = _config(
         project,
         workspace,

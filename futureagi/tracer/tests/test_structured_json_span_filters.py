@@ -1,4 +1,4 @@
-"""Bounded latest-state coverage for structured span-attribute filters."""
+"""Structured span-attribute filters: what is accepted, and what they keep."""
 
 from __future__ import annotations
 
@@ -8,9 +8,12 @@ import pytest
 from rest_framework import serializers
 
 from tracer.serializers.filters import FilterListField
-from tracer.services.trajectdb.query_builders.span_list import SpanListQueryBuilderV2
+from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+    SpanViewListBuilder,
+)
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.tests._tdb_seed import seed_spans
 
-PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 START = datetime(2026, 1, 1)
 END = datetime(2026, 2, 1)
 
@@ -222,120 +225,61 @@ def test_serializer_fails_closed_for_unproven_array_shapes(
         )
 
 
-def test_v2_span_query_mixes_array_and_all_typed_maps_under_latest_identity() -> None:
-    filters = [
-        _time_filter(),
-        _attribute_filter(
-            "customer.tags",
-            filter_type="array",
-            filter_op="contains",
-            filter_value=["vip"],
-        ),
-        _attribute_filter(
-            "final_status",
-            filter_type="text",
-            filter_op="equals",
-            filter_value="Rejected",
-        ),
-        _attribute_filter(
-            "score",
-            filter_type="number",
-            filter_op="greater_than",
-            filter_value=0.75,
-        ),
-        _attribute_filter(
-            "reviewed",
-            filter_type="boolean",
-            filter_op="equals",
-            filter_value=True,
-        ),
-    ]
-    builder = SpanListQueryBuilderV2(project_id=PROJECT_ID, filters=filters)
-
-    assert builder.supports_bounded_filter_scan() is True
-    sql, params = builder.build_filter_match_query(["span-a"])
-
-    assert "attributes_extra" in sql
-    assert "span_attributes_raw" not in sql
-    assert "attrs_string" in sql
-    assert "attrs_number" in sql
-    assert "attrs_bool" in sql
-    assert "argMax(" in sql
-    assert "_version" in sql
-    assert "argMax(is_deleted, _version)" in sql
-    assert "candidate_span_ids" in sql
-    for literal in ("customer.tags", "vip", "final_status", "Rejected"):
-        assert literal not in sql
-    assert params["candidate_span_ids"] == ("span-a",)
-    assert params["latest_filter_key_0"] == "customer.tags"
-    assert params["latest_filter_json_0_string"] == ("vip",)
-    assert params["latest_filter_key_1"] == "final_status"
-    assert params["latest_filter_param_1"] == "rejected"
+# Each item narrows the list alone, and all of them hold for one span together.
+_ITEMS = {
+    "tags": ("customer.tags", "array", "contains", ["vip"]),
+    "context": ("customer.context", "map", "contains", {"tier": "vip", "attempt": 2}),
+    "status": ("final_status", "text", "equals", "Rejected"),
+    "score": ("score", "number", "greater_than", 0.75),
+    "reviewed": ("reviewed", "boolean", "equals", True),
+}
+_MATCH = {
+    "customer.tags": ["vip", "beta"],
+    "customer.context": {"tier": "vip", "attempt": 2, "region": "eu"},
+    "final_status": "Rejected",
+    "score": 0.9,
+    "reviewed": True,
+}
+# For each item a span that meets all the others.
+_NEAR = {
+    "tags": {"customer.tags": ["vip-2"]},
+    "context": {"customer.context": {"tier": "vip", "attempt": 3}},
+    "status": {"final_status": "Accepted"},
+    "score": {"score": 0.75},
+    "reviewed": {"reviewed": False},
+}
 
 
-def test_v2_span_query_composes_map_array_typed_map_and_date_filters() -> None:
-    filters = [
-        _time_filter(),
-        _attribute_filter(
-            "customer.context",
-            filter_type="map",
-            filter_op="contains",
-            filter_value={"tier": "vip", "attempt": 2},
-        ),
-        _attribute_filter(
-            "customer.tags",
-            filter_type="array",
-            filter_op="contains",
-            filter_value=["priority"],
-        ),
-        _attribute_filter(
-            "final_status",
-            filter_type="text",
-            filter_op="equals",
-            filter_value="Rejected",
-        ),
-    ]
-    builder = SpanListQueryBuilderV2(project_id=PROJECT_ID, filters=filters)
-
-    assert builder.supports_bounded_filter_scan() is True
-    seed_sql, seed_params = builder.build_filter_seed_page(
-        slice_start=START,
-        slice_end=END,
-        limit=50,
-    )
-    match_sql, params = builder.build_filter_match_query(["span-a"])
-
-    assert "attributes_extra" not in seed_sql
-    assert "JSON" not in seed_sql
-    assert not any(key.startswith("latest_filter_map") for key in seed_params)
-    assert "JSONExtractRaw(attributes_extra" in match_sql
-    assert "JSONExtractArrayRaw(attributes_extra" in match_sql
-    assert "attrs_string" in match_sql
-    assert match_sql.count(" AND ") >= 5
-    assert params["candidate_span_ids"] == ("span-a",)
-
-
-def test_v2_span_seed_never_parses_unindexed_json_overflow() -> None:
-    filters = [
-        _time_filter(),
-        _attribute_filter(
-            "customer.tags",
-            filter_type="array",
-            filter_op="contains",
-            filter_value=["vip"],
-        ),
-    ]
-    builder = SpanListQueryBuilderV2(project_id=PROJECT_ID, filters=filters)
-
-    sql, params = builder.build_filter_seed_page(
-        slice_start=START,
-        slice_end=END,
-        limit=50,
+@pytest.mark.django_db
+def test_the_span_list_mixes_array_map_and_scalar_filters(observe_project) -> None:
+    project = str(observe_project.id)
+    spans = {"match": _MATCH, **{name: {**_MATCH, **_NEAR[name]} for name in _NEAR}}
+    seed_spans(
+        {
+            "project_id": project,
+            "trace_id": f"{project}-trace",
+            "id": name,
+            "name": "step",
+            "observation_type": "chain",
+            "status": "OK",
+            "start_time": START,
+            "end_time": START,
+            "span_attributes": attributes,
+        }
+        for name, attributes in spans.items()
     )
 
-    assert "attributes_extra" not in sql
-    assert "JSONType" not in sql
-    assert "JSONExtract" not in sql
-    assert "latest_filter_key_0" not in params
+    def listed(*names):
+        items = [
+            _attribute_filter(key, filter_type=kind, filter_op=op, filter_value=value)
+            for key, kind, op, value in (_ITEMS[name] for name in names)
+        ]
+        builder = SpanViewListBuilder(project_id=project, filters=[_time_filter(), *items])
+        rows = TrajectDbQueryService().execute(*builder.build()).as_dicts()
+        return {row["span_id"] for row in rows}
+
+    for name in _ITEMS:
+        assert listed(name) == set(spans) - {name}
+    assert listed(*_ITEMS) == {"match"}
 
 

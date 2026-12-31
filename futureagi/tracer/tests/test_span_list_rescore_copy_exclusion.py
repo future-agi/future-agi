@@ -51,7 +51,7 @@ def _date_window_filter() -> str:
 
 @pytest.mark.django_db
 def test_list_spans_observe_excludes_rescore_copies_in_project_and_org_scope(
-    auth_client, organization, workspace, ch_seed
+    auth_client, organization, workspace, store_spans
 ):
     project = _make_project(organization, workspace, "SpanRescore")
     template = EvalTemplate.objects.create(

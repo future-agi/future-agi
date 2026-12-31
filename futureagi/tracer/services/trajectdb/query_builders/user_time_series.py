@@ -16,7 +16,16 @@ from .merged_ids import (
     survivor_map_sql,
 )
 from .time_series import graph_cost_coverage_series
-from .user_usage import one_user_sql, user_usage_ctes
+from .user_usage import (
+    _ADDS,
+    _BILLABLE,
+    _NO_PRICE,
+    _WRAPPER,
+    PRICED_SQL,
+    one_user_sql,
+    repeating_ctes,
+    user_usage_ctes,
+)
 
 
 # A chart -> its column, and whether a bucket without users has no value.
@@ -53,42 +62,154 @@ class UserTimeSeriesQueryBuilder(BaseQueryBuilder):
     def build(self) -> tuple[str, dict[str, Any]]:
         params = dict(self.params)
         project = self.project_predicate()
-        filters, only = self.filters, ""
+        filters = self.filters
+        normal_only, special_only, deduct_only = "", "", ""
         if self.users is not None:
-            sql, values = self.users
+            user_sql, values = self.users
             params.update(values)
-            only = f" AND k IN ({sql})"
+            normal_only = f" AND user_id IN ({user_sql})"
+            special_only = f" WHERE k IN ({user_sql})"
+            deduct_only = f" AND ifNull(au.survivor, again.user_id) IN ({user_sql})"
             filters = [item for item in self.filters if self.is_datetime_filter(item)]
-        ctes = user_usage_ctes(self.span_scope(params), has_id_sql("user_id"), span_filters(filters, params), "toStartOfDay(start_ns)")
+        scope = self.span_scope(params)
+        matching = span_filters(filters, params)
+        where = f"{scope} AND {has_id_sql('user_id')} AND ({matching})"
         merged = survivor_map_sql(USER_REMAP, project)
-        sql = f"""WITH {ctes}, by_trace AS (
-            SELECT ifNull(users.survivor, used.owner) AS k, used.trace_id AS trace_id,
-                min(used.first_ns) AS began, sum(used.latency_ms) AS latency, sum(used.spans_count) AS n,
-                sum(used.input_tokens) AS prompt, sum(used.output_tokens) AS completion,
-                sum(used.cost) AS cost, sum(used.priced) AS priced, sum(used.unpriced) AS unpriced,
-                sum(used.errors) AS errors
-            FROM used LEFT JOIN {merged} AS users ON users.any_id = used.owner GROUP BY k, trace_id
-        ), known AS (
-            SELECT ifNull(users.survivor, live_users.end_user_id) AS known_user
-            FROM (SELECT end_user_id FROM curated_end_users WHERE {project} AND is_deleted = 0) AS live_users
-            LEFT JOIN {merged} AS users ON users.any_id = live_users.end_user_id GROUP BY known_user
-        ), by_user AS (
-            SELECT {bucket_sql(self.interval, "began")} AS user_bucket, k, count() AS traces,
-                sum(latency) AS user_latency, sum(n) AS user_spans, sum(prompt) AS user_prompt,
-                sum(completion) AS user_completion, sum(cost) AS user_cost, sum(priced) AS user_priced,
+        bucket_span = bucket_sql(self.interval, "start_ns")
+        bucket_min = bucket_sql(self.interval, "min(start_ns)")
+        bucket_max = bucket_sql(self.interval, "max(start_ns)")
+        bucket_began = bucket_sql(self.interval, "began")
+        bucket_tb = bucket_sql(self.interval, "tb.began")
+        # Users whose traces all stay inside one bucket and who have no merged ids
+        # aggregate directly on ``spans`` in one columnar pass. Users with a trace
+        # crossing a bucket boundary or a merged id are aggregated by trace first.
+        # Repeating wrapper usage only changes linear per-bucket sums, so it is
+        # deducted at the bucket level (<= hundreds of rows) instead of re-grouping
+        # every trace.
+        sql = f"""WITH {repeating_ctes(scope)},
+        umap AS (
+            SELECT any_id, survivor FROM {merged} AS u
+        ), live_users AS (
+            SELECT end_user_id AS id FROM curated_end_users WHERE {project} AND is_deleted = 0
+        ), cross_users AS (
+            SELECT user_id AS id FROM (
+                SELECT user_id, trace_id FROM spans WHERE {where}
+                GROUP BY user_id, trace_id
+                HAVING {bucket_min} != {bucket_max}
+            ) AS crossed GROUP BY user_id
+        ), special_users AS (
+            SELECT id FROM cross_users
+            UNION ALL
+            SELECT any_id AS id FROM umap WHERE any_id != ''
+        ), normal_by_user AS (
+            SELECT {bucket_span} AS user_bucket, user_id AS k,
+                uniqExact(trace_id) AS traces,
+                sum(duration_ms) AS user_latency, count() AS user_spans,
+                sumIf(input_tokens, {_ADDS}) AS user_prompt,
+                sumIf(output_tokens, {_ADDS}) AS user_completion,
+                sumIf(cost_usd, {_ADDS}) AS user_cost,
+                countIf({PRICED_SQL}) AS user_priced,
+                countIf({_ADDS} AND {_NO_PRICE} AND {_BILLABLE}) AS user_unpriced,
+                countIf(status = 'ERROR') AS user_errors
+            FROM spans
+            WHERE {where}
+              AND user_id IN (SELECT id FROM live_users)
+              AND user_id NOT IN (SELECT id FROM special_users UNION ALL SELECT '' AS id){normal_only}
+            GROUP BY user_bucket, k
+        ), special_by_user AS (
+            SELECT {bucket_began} AS user_bucket, k, count() AS traces,
+                sum(latency) AS user_latency, sum(n) AS user_spans,
+                sum(prompt) AS user_prompt, sum(completion) AS user_completion,
+                sum(cost) AS user_cost, sum(priced) AS user_priced,
                 sum(unpriced) AS user_unpriced, max(errors) AS user_errors
-            FROM by_trace WHERE k IN (SELECT known_user FROM known){only} GROUP BY user_bucket, k
+            FROM (
+                SELECT ifNull(u.survivor, m.owner) AS k, m.trace AS trace,
+                    min(m.first_ns) AS began, sum(m.latency_ms) AS latency, sum(m.spans_count) AS n,
+                    sum(m.input_tokens) AS prompt, sum(m.output_tokens) AS completion,
+                    sum(m.cost) AS cost, sum(m.priced) AS priced, sum(m.unpriced) AS unpriced,
+                    sum(m.errors) AS errors
+                FROM (
+                    SELECT user_id AS owner, trace_id AS trace,
+                        count() AS spans_count, min(start_ns) AS first_ns,
+                        sumIf(cost_usd, {_ADDS}) AS cost,
+                        sumIf(input_tokens, {_ADDS}) AS input_tokens,
+                        sumIf(output_tokens, {_ADDS}) AS output_tokens,
+                        countIf({PRICED_SQL}) AS priced,
+                        countIf({_ADDS} AND {_NO_PRICE} AND {_BILLABLE}) AS unpriced,
+                        sum(duration_ms) AS latency_ms,
+                        countIf(status = 'ERROR') AS errors
+                    FROM spans
+                    WHERE (SELECT count() FROM special_users) > 0 AND {where}
+                      AND user_id IN (SELECT id FROM special_users)
+                    GROUP BY owner, trace
+                ) AS m LEFT JOIN umap AS u ON u.any_id = m.owner
+                WHERE ifNull(u.survivor, m.owner) IN (
+                    SELECT ifNull(u2.survivor, lu.id)
+                    FROM live_users AS lu LEFT JOIN umap AS u2 ON u2.any_id = lu.id
+                )
+                GROUP BY k, trace
+            ) AS special_bt{special_only} GROUP BY user_bucket, k
+        ), base_buckets AS (
+            SELECT user_bucket AS time_bucket, count() AS active_users,
+                sum(user_latency) / greatest(sum(user_spans), 1) AS avg_latency,
+                sum(user_prompt) AS prompt_tokens, sum(user_completion) AS completion_tokens,
+                sum(user_cost) AS raw_cost, avg(traces) AS avg_traces_per_user,
+                countIf(user_errors > 0) * 100.0 / greatest(count(), 1) AS error_rate,
+                sum(user_priced) AS known_cost_fact_count, sum(user_unpriced) AS unknown_cost_fact_count
+            FROM (SELECT * FROM normal_by_user UNION ALL SELECT * FROM special_by_user) AS all_u
+            GROUP BY time_bucket
+        ), unpriced_rep AS (
+            SELECT trace_id AS t, span_id AS s FROM spans
+            WHERE (SELECT count() FROM repeating) > 0 AND {where} AND {_WRAPPER} AND {_NO_PRICE}
+              AND trace_id IN (SELECT repeat_trace FROM repeating)
+        ), deduct_buckets AS (
+            SELECT {bucket_tb} AS time_bucket,
+                sum(again.cost_usd) AS cost, sum(again.input_tokens) AS input_tokens,
+                sum(again.output_tokens) AS output_tokens,
+                sum(if(ur.s IS NOT NULL, 0, 1)) AS priced,
+                sum(if(ur.s IS NOT NULL AND again.input_tokens + again.output_tokens > 0, 1, 0)) AS unpriced
+            FROM (
+                SELECT user_id, trace_id AS trace, span_id AS span, cost_usd, input_tokens, output_tokens
+                FROM spans WHERE (SELECT count() FROM repeating) > 0 AND {where} AND {_WRAPPER}
+                  AND trace_id IN (SELECT repeat_trace FROM repeating)
+            ) AS again
+            INNER JOIN (
+                SELECT repeat_trace, repeat_span FROM repeating GROUP BY repeat_trace, repeat_span
+            ) AS proven ON proven.repeat_trace = again.trace AND proven.repeat_span = again.span
+            LEFT JOIN unpriced_rep AS ur ON ur.t = again.trace AND ur.s = again.span
+            LEFT JOIN umap AS au ON au.any_id = again.user_id
+            INNER JOIN (
+                SELECT ifNull(u.survivor, r.owner) AS k, r.trace AS trace, min(r.began) AS began
+                FROM (
+                    SELECT user_id AS owner, trace_id AS trace, min(start_ns) AS began
+                    FROM spans WHERE (SELECT count() FROM repeating) > 0 AND {where}
+                      AND trace_id IN (SELECT repeat_trace FROM repeating)
+                    GROUP BY owner, trace
+                ) AS r LEFT JOIN umap AS u ON u.any_id = r.owner
+                GROUP BY k, trace
+            ) AS tb ON tb.trace = again.trace AND tb.k = ifNull(au.survivor, again.user_id)
+            WHERE (again.user_id IN (SELECT id FROM live_users)
+                OR ((SELECT count() FROM umap) > 0 AND ifNull(au.survivor, again.user_id) IN (
+                    SELECT ifNull(u2.survivor, lu.id)
+                    FROM live_users AS lu LEFT JOIN umap AS u2 ON u2.any_id = lu.id))){deduct_only}
+            GROUP BY time_bucket
         )
-        SELECT user_bucket AS time_bucket, count() AS active_users, count() AS traffic_count,
-            sum(user_latency) / greatest(sum(user_spans), 1) AS avg_latency,
-            sum(user_prompt) AS prompt_tokens, sum(user_completion) AS completion_tokens,
-            sum(user_prompt) + sum(user_completion) AS total_tokens,
-            round(sum(user_cost), 12) AS total_cost, round(avg(user_cost), 12) AS avg_cost,
-            avg(traces) AS avg_traces_per_user,
-            countIf(user_errors > 0) * 100.0 / greatest(count(), 1) AS error_rate,
-            round(sum(user_cost), 12) AS cost_known_subtotal,
-            sum(user_priced) AS known_cost_fact_count, sum(user_unpriced) AS unknown_cost_fact_count
-        FROM by_user GROUP BY time_bucket ORDER BY time_bucket"""
+        SELECT b.time_bucket AS time_bucket, b.active_users AS active_users,
+            b.active_users AS traffic_count, b.avg_latency AS avg_latency,
+            b.prompt_tokens - ifNull(d.input_tokens, 0) AS prompt_tokens,
+            b.completion_tokens - ifNull(d.output_tokens, 0) AS completion_tokens,
+            (b.prompt_tokens - ifNull(d.input_tokens, 0))
+                + (b.completion_tokens - ifNull(d.output_tokens, 0)) AS total_tokens,
+            round(b.raw_cost - ifNull(d.cost, 0), 12) AS total_cost,
+            round((b.raw_cost - ifNull(d.cost, 0)) / greatest(b.active_users, 1), 12) AS avg_cost,
+            b.avg_traces_per_user AS avg_traces_per_user,
+            b.error_rate AS error_rate,
+            round(b.raw_cost - ifNull(d.cost, 0), 12) AS cost_known_subtotal,
+            b.known_cost_fact_count - ifNull(d.priced, 0) AS known_cost_fact_count,
+            b.unknown_cost_fact_count - ifNull(d.unpriced, 0) AS unknown_cost_fact_count
+        FROM base_buckets AS b
+        LEFT JOIN deduct_buckets AS d ON d.time_bucket = b.time_bucket
+        ORDER BY time_bucket"""  # noqa: S608 - fragments built in code; values are bound
         return sql, params
 
     def format_result(self, rows: list[Any], columns: list[str]) -> dict[str, list[dict[str, Any]]]:
@@ -127,7 +248,7 @@ class UserDetailTimeSeriesQueryBuilder(BaseQueryBuilder):
         sql = f"""WITH {ctes}
         SELECT used.bucket AS time_bucket,
             uniqExactIf(ifNull(sessions.survivor, used.session), used.session != '' AND used.session != '{NIL_ID}') AS session_count,
-            uniqExact(used.trace_id) AS trace_count,
+            uniqExact(used.trace) AS trace_count,
             round(sum(used.cost), 12) AS cost, round(sum(used.cost), 12) AS cost_known_subtotal,
             sum(used.priced) AS known_cost_fact_count,
             sum(used.unpriced) AS unknown_cost_fact_count,

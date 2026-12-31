@@ -17,7 +17,10 @@ from tracer.serializers.filters import (
     SessionBoundedFilterListQueryParamField,
     validate_persisted_filter_list,
 )
-from tracer.services.trajectdb.query_builders.filters import ClickHouseFilterBuilderV2
+from tracer.services.trajectdb.query_builders.filters import (
+    TrajectDbFilterCompiler,
+    UnknownFilterColumnError,
+)
 from tracer.services.derived_metrics import list_filter_capabilities
 from tracer.services.derived_metrics.predicates import (
     METRIC_FIELD_STATUSES,
@@ -28,6 +31,7 @@ from tracer.services.derived_metrics.predicates import (
     MetricFilterCandidates,
     MetricFilterError,
     MetricReadScope,
+    build_metric_membership,
     decode_metric_field_id,
     metric_field_id,
     resolve_metric_field,
@@ -366,19 +370,22 @@ def translate(
     op="equals",
     value=True,
     context="sessions",
-    outer_column="session_id",
-    builder_class=ClickHouseFilterBuilderV2,
-    candidates=None,
 ):
-    builder = builder_class(
-        project_id=meta.project_id,
-        metric_filter_context=context,
-        metric_read_scopes={meta.identity: scope},
-        metric_candidates=candidates
-        or MetricFilterCandidates(ids_param="metric_candidates"),
-        metric_outer_column=outer_column,
+    params = {}
+
+    def bind(bound):
+        name = f"metric_{len(params)}"
+        params[name] = bound
+        return f"%({name})s"
+
+    sql = build_metric_membership(
+        chip(meta, value_type or meta.value_type, op, value),
+        scope=scope,
+        candidates=MetricFilterCandidates(ids_param="metric_candidates"),
+        context=context,
+        bind=bind,
     )
-    return builder.translate([chip(meta, value_type or meta.value_type, op, value)])
+    return sql, params
 
 
 def test_finite_retention_is_null_requires_canonical_candidate_starts(metadata):
@@ -438,41 +445,38 @@ def test_users_membership_waits_for_the_shared_per_user_planner(
             context="users",
             value_type=value_type,
             value=value,
-            outer_column="end_user_id",
         )
     assert error.value.code == "metric_filter_planner_unavailable"
 
 
-@pytest.mark.parametrize("same_manifest", [True, False])
-def test_one_request_reads_one_committed_manifest(metadata, same_manifest):
-    first_meta = replace(metadata, value_type="number")
-    second_meta = replace(
-        metadata, metric_id=str(uuid4()), version_id=str(uuid4()), value_type="number"
+def test_a_membership_reads_its_manifest_inside_its_own_scope(metadata):
+    checkpoint, delta = uuid4(), uuid4()
+    meta = replace(metadata, value_type="number")
+    sql, params = translate(
+        meta, scope_for(meta, checkpoint=checkpoint, deltas=[(2, delta)]), value=1
     )
-    first = scope_for(first_meta, deltas=[(1, uuid4())])
-    second = scope_for(
-        second_meta,
-        manifest=first.pin.manifest if same_manifest else None,
-        deltas=None if same_manifest else [(2, uuid4())],
-    )
-    builder = ClickHouseFilterBuilderV2(
-        project_id=metadata.project_id,
-        metric_filter_context="sessions",
-        metric_read_scopes={first_meta.identity: first, second_meta.identity: second},
-        metric_candidates=MetricFilterCandidates(ids_param="metric_candidates"),
-        metric_outer_column="session_id",
-    )
-    rows = [
-        chip(first_meta, "number", "equals", 1),
-        chip(second_meta, "number", "equals", 2),
-    ]
-    if same_manifest:
-        sql, _ = builder.translate(rows)
-        assert sql.count("toString(session_id) IN (") == 2
-    else:
-        with pytest.raises(MetricFilterError) as error:
-            builder.translate(rows)
-        assert error.value.code == "metric_filter_pin_mismatch"
+    assert "FROM metric_field_values_checkpoint WHERE" in sql
+    assert "FROM metric_field_values WHERE" in sql
+    # Each source is scoped, and held to the candidates and to its attempts.
+    bound = [str(value) for value in params.values()]
+    for own in (
+        meta.organization_id,
+        meta.workspace_id,
+        meta.project_id,
+        meta.metric_id,
+        str(checkpoint),
+        str((str(delta),)),
+    ):
+        assert own in bound and own not in sql
+    assert sql.count("unit_id IN %(metric_candidates)s") == 2
+
+
+def test_the_list_compiler_refuses_a_metric_filter_it_has_no_planner_for(metadata):
+    """Never left out: that would show every row as if it matched."""
+    with pytest.raises(UnknownFilterColumnError):
+        TrajectDbFilterCompiler(project_id=metadata.project_id).translate(
+            [chip(metadata)]
+        )
 
 
 @pytest.mark.parametrize(
@@ -490,19 +494,6 @@ def test_other_wrong_grains_and_trace_gate(metadata, level, context, code):
     with pytest.raises(MetricFilterError) as error:
         validate_metric_filter(chip(meta), meta, context=context)
     assert error.value.code == code
-
-
-def test_multi_project_planners_must_not_use_unqualified_id_membership(metadata):
-    scope = scope_for(metadata, deltas=[(1, uuid4())])
-    builder = ClickHouseFilterBuilderV2(
-        project_ids=[metadata.project_id, str(uuid4())],
-        metric_filter_context="sessions",
-        metric_read_scopes={metadata.identity: scope},
-        metric_candidates=MetricFilterCandidates(ids_param="candidate_ids"),
-        metric_outer_column="session_id",
-    )
-    with pytest.raises(MetricFilterError, match="single-project"):
-        builder.translate([chip(metadata)])
 
 
 def insert_field(

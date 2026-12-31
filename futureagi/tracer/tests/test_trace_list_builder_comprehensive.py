@@ -19,6 +19,7 @@ import uuid
 
 import pytest
 
+from tracer.services.trajectdb.query_builders.filters import UnknownFilterColumnError
 from tracer.services.trajectdb.query_builders.trace_list import (
     TraceListQueryBuilder,
 )
@@ -129,18 +130,18 @@ class TestBuildAnnotationQuery:
     def test_params_only_trace_and_label(self, project_id, trace_ids):
         builder = TraceListQueryBuilder(project_id=project_id)
         query, params = builder.build_annotation_query(trace_ids, ["l1", "l2"])
-        assert set(params.keys()) == {"trace_ids", "label_ids"}
-        assert params["trace_ids"] == tuple(trace_ids)
-        assert params["label_ids"] == ("l1", "l2")
-        # scoping is via trace_id membership only, no project_id
-        assert "project_id" not in query
+        assert set(params.keys()) == {"project_id", "trace_ids", "label_ids"}
+        assert list(params["trace_ids"]) == list(trace_ids)
+        assert list(params["label_ids"]) == ["l1", "l2"]
+        # A trace id is unique within its project only.
+        assert "tracer_project_id = {project_id:String}" in query
 
 
     def test_no_window_standalone(self, project_id, trace_ids):
         builder = TraceListQueryBuilder(project_id=project_id)
         query, params = builder.build_annotation_query(trace_ids, ["l1"])
-        assert "start_time" not in query
-        assert set(params.keys()) == {"trace_ids", "label_ids"}
+        assert "start_time" not in query and "start_ns" not in query
+        assert set(params.keys()) == {"project_id", "trace_ids", "label_ids"}
 
 
 # ---------------------------------------------------------------------------
@@ -163,17 +164,6 @@ class TestBuildCountQuery:
         query, params = builder.build_count_query()
         assert "project_version_id" not in query
 
-    def test_search_count_requires_bounded_selector(self, project_id):
-        builder = TraceListQueryBuilder(project_id=project_id, search="boom")
-        assert builder.supports_bounded_filter_scan() is True
-        with pytest.raises(ValueError, match="bounded_search_required"):
-            builder.build_count_query()
-
-
-# ---------------------------------------------------------------------------
-# Outer window bounds on start_time (Card A / T0 + T1)
-# ---------------------------------------------------------------------------
-
 
 def _has_eval_filter(value=True):
     return {
@@ -187,27 +177,28 @@ def _has_eval_filter(value=True):
 
 
 @pytest.mark.unit
-class TestIdQueryProjectEvalConfigScope:
-    def test_id_query_binds_eval_membership_to_project_configs(
-        self, project_id, settings
-    ):
-        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+class TestEvalFilterProjectScope:
+    """The eval table has no project: the configs of the project scope it."""
+
+    def test_the_filter_is_bound_to_the_project_configs(self, project_id):
         config_id = str(uuid.uuid4())
         builder = TraceListQueryBuilder(
-            project_id=project_id, filters=[_has_eval_filter(True)]
+            project_id=project_id,
+            filters=[_has_eval_filter(True)],
+            eval_config_ids=[config_id],
         )
-        query, params = builder.build_id_query(project_eval_config_ids=(config_id,))
-        assert "eval_scan.custom_eval_config_id IN %(project_eval_cfg_1)s" in query
-        assert params["project_eval_cfg_1"] == (config_id,)
+        query, params = builder.build_id_query()
+        assert "custom_eval_config_id IN" in query
+        assert [config_id] in [
+            list(value) for value in params.values() if isinstance(value, (list, tuple))
+        ]
 
-    def test_id_query_empty_project_configs_match_no_eval(self, project_id, settings):
-        settings.CH25_EVAL_LOGGER_TABLE = "tracer_eval_logger"
+    def test_the_filter_is_refused_without_them(self, project_id):
         builder = TraceListQueryBuilder(
             project_id=project_id, filters=[_has_eval_filter(True)]
         )
-        query, params = builder.build_id_query(project_eval_config_ids=())
-        assert "00000000-0000-0000-0000-000000000000" in query
-        assert not any(key.startswith("project_eval_cfg") for key in params)
+        with pytest.raises(UnknownFilterColumnError):
+            builder.build_id_query()
 
 
 # ---------------------------------------------------------------------------
@@ -220,16 +211,15 @@ class TestEvalQueryDeletionPredicate:
 
     def test_eval_replay_does_not_drop_late_evals_for_old_traces(self, project_id):
         builder = TraceListQueryBuilder(project_id=project_id, eval_config_ids=["ec1"])
-        query_no_build, _ = builder.build_eval_query(["t1"])
-        assert "created_at >= %(start_date)s" not in query_no_build
+        before = builder.build_eval_query(["t1"])
 
         # Even after build() captures the trace window, eval identity is the
         # finite trace/config pair. Evals may be run days or months later.
         builder.build()
-        query_after, params = builder.build_eval_query(["t1"])
-        assert "created_at >= %(start_date)s" not in query_after
-        assert "start_date" not in params
-        assert params["trace_ids"] == ("t1",)
-        assert params["eval_config_ids"] == ("ec1",)
+        query, params = builder.build_eval_query(["t1"])
+        assert (query, params) == before
+        assert "window_start_ns" not in query and "window_start_ns" not in params
+        assert list(params["trace_ids"]) == ["t1"]
+        assert list(params["eval_config_ids"]) == ["ec1"]
 
 

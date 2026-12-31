@@ -1,6 +1,6 @@
 """The org-scoped trace list (no ``project_id``) answers an exact empty page
 when the workspace has no observe/experiment project, without reaching
-ClickHouse."""
+TrajectDB."""
 
 from unittest.mock import MagicMock
 
@@ -53,12 +53,10 @@ def test_org_scope_without_projects_returns_empty_page_without_clickhouse(
     other_org, other_workspace = org_with_workspace("Other Observe Org")
     _observe_project(other_org, other_workspace, "Other Org Observe")
     user = _member(org, workspace)
-    analytics_cls = MagicMock(side_effect=AssertionError("must not build CH service"))
-    clickhouse_list = MagicMock(side_effect=AssertionError("must not query CH"))
-    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", analytics_cls)
-    monkeypatch.setattr(
-        TraceView, "_list_traces_of_session_clickhouse", clickhouse_list
-    )
+    service_cls = MagicMock(side_effect=AssertionError("must not build a service"))
+    trace_list = MagicMock(side_effect=AssertionError("must not query TrajectDB"))
+    monkeypatch.setattr(trace_view, "TraceViewQueryService", service_cls)
+    monkeypatch.setattr(TraceView, "_list_traces_of_session", trace_list)
 
     response = signed_in(user, org, workspace).get(LIST_TRACES_URL)
     clear_workspace_context()
@@ -68,26 +66,24 @@ def test_org_scope_without_projects_returns_empty_page_without_clickhouse(
     assert result["metadata"]["total_rows"] == 0
     assert result["table"] == []
     assert result["config"]
-    analytics_cls.assert_not_called()
-    clickhouse_list.assert_not_called()
+    service_cls.assert_not_called()
+    trace_list.assert_not_called()
 
 
-def test_org_scope_with_one_project_reaches_clickhouse_with_its_id(monkeypatch):
+def test_org_scope_with_one_project_reaches_the_list_with_its_id(monkeypatch):
     org, workspace = org_with_workspace("One Observe Org")
     project = _observe_project(org, workspace, "Only Observe")
     user = _member(org, workspace)
     captured: list = []
 
-    def fake_clickhouse_list(view_self, request, *args, **kwargs):
+    def fake_list(view_self, request, *args, **kwargs):
         captured.append(kwargs.get("org_project_ids"))
         return view_self._gm.success_response(
             {"metadata": {"total_rows": 0}, "table": [], "config": []}
         )
 
-    monkeypatch.setattr(
-        TraceView, "_list_traces_of_session_clickhouse", fake_clickhouse_list
-    )
-    monkeypatch.setattr(trace_view, "V2AnalyticsQueryService", MagicMock)
+    monkeypatch.setattr(TraceView, "_list_traces_of_session", fake_list)
+    monkeypatch.setattr(trace_view, "TraceViewQueryService", MagicMock)
 
     response = signed_in(user, org, workspace).get(LIST_TRACES_URL)
     clear_workspace_context()

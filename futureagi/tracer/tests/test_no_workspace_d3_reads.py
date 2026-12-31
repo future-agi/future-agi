@@ -295,7 +295,7 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
             (layout.admin_b_member_a, layout.org_a),
             (layout.admin_a, None),
         ):
-            with patch("tracer.views.trace.V2AnalyticsQueryService") as analytics_cls:
+            with patch("tracer.views.trace.TraceViewQueryService") as analytics_cls:
                 resp = dispatch_get(
                     view,
                     "/tracer/trace/list_voice_calls/",
@@ -308,14 +308,14 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
             analytics_cls.assert_not_called()
 
         with (
-            patch("tracer.views.trace.V2AnalyticsQueryService") as analytics_cls,
+            patch("tracer.views.trace.TraceViewQueryService") as analytics_cls,
             patch.object(
                 trace_views.TraceView,
-                "_list_voice_calls_clickhouse",
+                "_list_voice_calls",
                 return_value=trace_views.TraceView()._gm.success_response(
                     {"calls": []}
                 ),
-            ) as clickhouse_list,
+            ) as call_list,
         ):
             ok_resp = dispatch_get(
                 view,
@@ -327,9 +327,9 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
             )
             assert ok_resp.status_code == status.HTTP_200_OK
             analytics_cls.assert_called_once()
-            clickhouse_list.assert_called_once()
+            call_list.assert_called_once()
 
-        with patch("tracer.views.trace.V2AnalyticsQueryService") as analytics_cls:
+        with patch("tracer.views.trace.TraceViewQueryService") as analytics_cls:
             foreign_resp = dispatch_get(
                 view,
                 "/tracer/trace/list_voice_calls/",

@@ -1789,7 +1789,7 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `trajectdb.bundled.persistence` | `{"size": "50Gi", "storageClass": ""}` | Persistent data volume mounted at /data. |
 | `trajectdb.bundled.maxQueryMemoryMb` | `512` | TrajectDB query memory ceiling in MiB. |
 | `trajectdb.bundled.tls.enabled` | `false` | Enable TLS on the bundled server. |
-| `trajectdb.bundled.tls.existingSecret` | `""` | Existing Secret containing the server certificate, key and CA. |
+| `trajectdb.bundled.tls.existingSecret` | `""` | Existing Secret containing the server certificate, key and CA. Include SANs for the in-cluster Service DNS names plus DNS:localhost and IP:127.0.0.1 (for the co-located trajectdb-reconcile loopback sidecar). |
 | `trajectdb.bundled.tls.certKey` | `"tls.crt"` | Key in tls.existingSecret containing the server certificate. |
 | `trajectdb.bundled.tls.keyKey` | `"tls.key"` | Key in tls.existingSecret containing the server private key. |
 | `trajectdb.bundled.tls.clientAuth.enabled` | `false` | Require a client certificate when the bundled server uses TLS. |
@@ -1805,6 +1805,37 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `trajectdb.bundled.affinity` | `{}` | Affinity of the bundled TrajectDB. |
 | `trajectdb.bundled.podSecurityContext` | `{}` | Pod securityContext of the bundled TrajectDB. |
 | `trajectdb.bundled.containerSecurityContext` | `{}` | Container securityContext of the bundled TrajectDB. |
+| `trajectdb.bundled.objectStore.enabled` | `false` | Enable TrajectDB's durable GCS, S3 or file object-store tier. |
+| `trajectdb.bundled.objectStore.uri` | `""` | Object-store URI. Required when objectStore.enabled=true. |
+| `trajectdb.bundled.objectStore.primary` | `true` | Make the bundled writer primary and publish immutable manifests. |
+| `trajectdb.bundled.objectStore.publishIntervalMs` | `1000` | Publish interval for object-store manifests, in milliseconds. |
+| `trajectdb.bundled.objectStore.nvmeCacheGb` | `20` | Local NVMe block-cache capacity for remote reads, in GiB. |
+| `trajectdb.bundled.objectStore.blockCacheMb` | `1024` | In-memory LRU block-cache capacity for remote reads, in MiB. |
+| `trajectdb.bundled.objectStore.autoTenantCompaction` | `true` | Enable online tenant-partitioned SCOL compaction. |
+| `trajectdb.bundled.objectStore.gcsEndpoint` | `""` | Optional GCS API endpoint override. |
+| `trajectdb.bundled.objectStore.gcsCaCert` | `""` | Optional root CA PEM file path for GCS HTTPS (--gcs-ca-cert). When empty and `caBundle` (or `global.caBundle`) is configured, defaults to the mounted CA bundle path. |
+| `trajectdb.bundled.objectStore.s3Endpoint` | `""` | Optional S3 API endpoint override (--s3-endpoint). |
+| `trajectdb.bundled.objectStore.s3Region` | `""` | Optional S3 region override (--s3-region). |
+| `trajectdb.bundled.objectStore.s3CaCert` | `""` | Optional root CA PEM file path for S3 HTTPS (--s3-ca-cert). When empty and `caBundle` (or `global.caBundle`) is configured, defaults to the mounted CA bundle path. |
+| `trajectdb.bundled.objectStore.caBundle.configMap` | `""` | ConfigMap holding the root CA PEM bundle for object-store HTTPS. Use `configMap` or `secret`, not both. |
+| `trajectdb.bundled.objectStore.caBundle.secret` | `""` | Secret holding the root CA PEM bundle for object-store HTTPS. |
+| `trajectdb.bundled.objectStore.caBundle.key` | `"ca.crt"` | Key of the CA PEM bundle in `caBundle.configMap` or `caBundle.secret`. |
+| `trajectdb.bundled.objectStore.hmacExistingSecret` | `""` | Existing Secret containing optional GCS HMAC credentials. |
+| `trajectdb.bundled.objectStore.hmacAccessKeyKey` | `"GCS_HMAC_ACCESS_KEY_ID"` | Key in hmacExistingSecret containing the GCS HMAC access key. |
+| `trajectdb.bundled.objectStore.hmacSecretKeyKey` | `"GCS_HMAC_SECRET_ACCESS_KEY"` | Key in hmacExistingSecret containing the GCS HMAC secret key. |
+| `trajectdb.bundled.objectStore.serviceAccountAnnotations` | `{}` | Annotations for a GKE Workload Identity ServiceAccount. |
+| `trajectdb.bundled.tiering.enabled` | `false` | Enable the documented Hot to Warm to Cold to Tape to Expire policy. |
+| `trajectdb.bundled.tiering.warmAfterDays` | `7` | Move hot data to warm after this many days. |
+| `trajectdb.bundled.tiering.coldAfterDays` | `30` | Move warm data to cold after this many days. |
+| `trajectdb.bundled.tiering.tapeAfterDays` | `90` | Move cold data to tape after this many days. |
+| `trajectdb.bundled.tiering.expireAfterDays` | `365` | Expire data after this many days. |
+| `trajectdb.bundled.tiering.keepEvalScoresForever` | `true` | Preserve evaluation scores when traces expire. |
+| `trajectdb.bundled.readers.enabled` | `false` | Run read-only horizontal TrajectDB object-store replicas. |
+| `trajectdb.bundled.readers.replicaCount` | `2` | Number of read-only replicas. |
+| `trajectdb.bundled.readers.nvmeCacheGb` | `20` | Local NVMe block-cache capacity per reader, in GiB. |
+| `trajectdb.bundled.readers.blockCacheMb` | `1024` | In-memory LRU block-cache capacity per reader, in MiB. |
+| `trajectdb.bundled.readers.auditLogPath` | `""` | Optional audit ledger file path (--audit-log-path) for read-only replicas. Empty: readers store their scratch and audit ledger under the pod-local `--data /var/lib/trajectdb-reader` emptyDir volume. |
+| `trajectdb.bundled.readers.resources` | see values.yaml | Resources of each read-only TrajectDB reader. |
 | `trajectdb.coordinator` | see values.yaml | Dimension tables copied to every coordinator shard before initial load. |
 | `trajectdb.pgMirror.enabled` | `true` | Run the single-replica PostgreSQL logical replication mirror. |
 | `trajectdb.pgMirror.slot` | `"futureagi_pg_mirror"` | PostgreSQL logical replication slot. |

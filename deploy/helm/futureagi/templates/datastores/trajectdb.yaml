@@ -2,8 +2,51 @@
 {{- $v := .Values.trajectdb -}}
 {{- $ctx := dict "root" . "component" "trajectdb" -}}
 {{- $name := include "futureagi.component" $ctx -}}
+{{- $objectStore := $v.bundled.objectStore | default dict -}}
+{{- $objectStoreEnabled := $objectStore.enabled | default false -}}
+{{- $objectStorePrimary := and $objectStoreEnabled ($objectStore.primary | default false) -}}
+{{- $objectStoreUri := trim (toString ($objectStore.uri | default "")) -}}
+{{- $objectStoreCaSource := include "futureagi.trajectdb.objectStore.caSource" . | fromJson -}}
+{{- $objectStoreCaPath := include "futureagi.trajectdb.objectStore.caPath" . -}}
+{{- $objectStoreUsesGlobalCa := and $objectStoreEnabled (not $objectStoreCaSource.name) (eq (include "futureagi.caBundle.enabled" .) "true") -}}
+{{- $gcsCaCert := $objectStore.gcsCaCert | default "" -}}
+{{- if and $objectStoreEnabled (not $gcsCaCert) $objectStoreCaPath (hasPrefix "gs://" $objectStoreUri) -}}
+{{- $gcsCaCert = $objectStoreCaPath -}}
+{{- end -}}
+{{- $s3CaCert := $objectStore.s3CaCert | default "" -}}
+{{- if and $objectStoreEnabled (not $s3CaCert) $objectStoreCaPath (hasPrefix "s3://" $objectStoreUri) -}}
+{{- $s3CaCert = $objectStoreCaPath -}}
+{{- end -}}
+{{- $reconcileCaPath := "" -}}
+{{- $reconcileCaSource := dict -}}
+{{- if $v.bundled.tls.enabled -}}
+{{- if $v.bundled.tls.caKey -}}
+{{- $reconcileCaPath = "/run/trajectdb/tls/ca.crt" -}}
+{{- else -}}
+{{- $reconcileCaPath = include "futureagi.trajectdb.caPath" . -}}
+{{- $reconcileCaSource = include "futureagi.trajectdb.caSource" . | fromJson -}}
+{{- end -}}
+{{- end -}}
+{{- $reconcileUsesTrajectdbCa := and (not $objectStorePrimary) $v.bundled.tls.enabled (not $v.bundled.tls.caKey) (not (empty $reconcileCaSource.name)) -}}
+{{- $reconcileUsesGlobalCa := and (not $objectStorePrimary) $v.bundled.tls.enabled (not $v.bundled.tls.caKey) (empty $reconcileCaSource.name) (eq (include "futureagi.caBundle.enabled" .) "true") -}}
+{{- $mountGlobalCa := or $objectStoreUsesGlobalCa $reconcileUsesGlobalCa -}}
+{{- $workloadIdentity := and $objectStoreEnabled (gt (len ($objectStore.serviceAccountAnnotations | default dict)) 0) -}}
 {{- /* bundled.auth brings a file of keys of its own. */ -}}
 {{- $serverKeys := and (not $v.bundled.auth.enabled) (or $v.existingSecret $v.apiKey) -}}
+{{- if $workloadIdentity }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+    {{- toYaml $objectStore.serviceAccountAnnotations | nindent 4 }}
+automountServiceAccountToken: true
+---
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -45,9 +88,12 @@ spec:
       labels:
         {{- include "futureagi.datastorePodLabels" $ctx | nindent 8 }}
       annotations:
-        checksum/secrets: {{ toJson (list (pick $v "apiKey" "readerApiKey" "adminApiKey" "oidcHs256Secret" "existingSecret" "existingSecretApiKeyKey" "existingSecretReaderApiKeyKey" "existingSecretAdminApiKeyKey" "existingSecretOidcHs256SecretKey") (pick $v.bundled "tls" "auth")) | sha256sum }}
+        checksum/secrets: {{ toJson (list (pick $v "apiKey" "readerApiKey" "adminApiKey" "oidcHs256Secret" "existingSecret" "existingSecretApiKeyKey" "existingSecretReaderApiKeyKey" "existingSecretAdminApiKeyKey" "existingSecretOidcHs256SecretKey") (pick $v.bundled "tls" "auth" "objectStore")) | sha256sum }}
     spec:
-      automountServiceAccountToken: false
+      automountServiceAccountToken: {{ ternary "true" "false" $workloadIdentity }}
+      {{- if $workloadIdentity }}
+      serviceAccountName: {{ $name }}
+      {{- end }}
       enableServiceLinks: false
       {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
       securityContext:
@@ -77,17 +123,18 @@ spec:
             - |
               set -eu
               {{- if $serverKeys }}
-              : "${TRAJECTDB_API_KEY:?the Secret holds no application API key}"
-              admin="${TRAJECTDB_ADMIN_API_KEY:-$TRAJECTDB_API_KEY}"
-              reader="${TRAJECTDB_READER_API_KEY:-}"
+              : "${TRAJECTDB_SERVER_APP_API_KEY:?the Secret holds no application API key}"
+              admin="${TRAJECTDB_SERVER_ADMIN_API_KEY:-$TRAJECTDB_SERVER_APP_API_KEY}"
+              reader="${TRAJECTDB_SERVER_READER_API_KEY:-}"
               keys="admin:$admin"
-              if [ "$TRAJECTDB_API_KEY" != "$admin" ]; then
-                keys="$keys,app:$TRAJECTDB_API_KEY"
+              if [ "$TRAJECTDB_SERVER_APP_API_KEY" != "$admin" ]; then
+                keys="$keys,app:$TRAJECTDB_SERVER_APP_API_KEY"
               fi
-              if [ -n "$reader" ] && [ "$reader" != "$admin" ] && [ "$reader" != "$TRAJECTDB_API_KEY" ]; then
+              if [ -n "$reader" ] && [ "$reader" != "$admin" ] && [ "$reader" != "$TRAJECTDB_SERVER_APP_API_KEY" ]; then
                 keys="$keys,reader:$reader"
               fi
               export TRAJECTDB_API_KEYS="$keys"
+              unset TRAJECTDB_SERVER_APP_API_KEY TRAJECTDB_SERVER_ADMIN_API_KEY TRAJECTDB_SERVER_READER_API_KEY
               {{- end }}
               if [ -n "${TRAJECTDB_OIDC_HS256_SECRET:-}" ]; then
                 export TRAJECTDB_OIDC_ISSUER=futureagi
@@ -111,6 +158,44 @@ spec:
             - 0.0.0.0:8081
             - --max-query-memory-mb
             - {{ $v.bundled.maxQueryMemoryMb | default 512 | quote }}
+            {{- if $objectStoreEnabled }}
+            - --object-store
+            - {{ required "trajectdb.bundled.objectStore.uri is required when objectStore.enabled=true" $objectStore.uri | quote }}
+            {{- if $objectStore.primary }}
+            - --object-store-primary
+            {{- end }}
+            - --object-store-publish-interval-ms
+            - {{ $objectStore.publishIntervalMs | quote }}
+            - --nvme-cache-dir
+            - /var/cache/trajectdb
+            - --nvme-cache-gb
+            - {{ $objectStore.nvmeCacheGb | quote }}
+            - --block-cache-mb
+            - {{ $objectStore.blockCacheMb | quote }}
+            {{- if $objectStore.autoTenantCompaction }}
+            - --auto-tenant-compaction
+            {{- end }}
+            {{- if $objectStore.gcsEndpoint }}
+            - --gcs-endpoint
+            - {{ $objectStore.gcsEndpoint | quote }}
+            {{- end }}
+            {{- if $gcsCaCert }}
+            - --gcs-ca-cert
+            - {{ $gcsCaCert | quote }}
+            {{- end }}
+            {{- if $objectStore.s3Endpoint }}
+            - --s3-endpoint
+            - {{ $objectStore.s3Endpoint | quote }}
+            {{- end }}
+            {{- if $objectStore.s3Region }}
+            - --s3-region
+            - {{ $objectStore.s3Region | quote }}
+            {{- end }}
+            {{- if $s3CaCert }}
+            - --s3-ca-cert
+            - {{ $s3CaCert | quote }}
+            {{- end }}
+            {{- end }}
             {{- if not $v.bundled.tls.enabled }}
             - --allow-insecure-bind
             {{- else }}
@@ -134,16 +219,31 @@ spec:
             - name: TRAJECTDB_ALLOWED_HOSTS
               value: {{ printf "%[1]s,%[1]s.%[2]s.svc,%[1]s.%[2]s.svc.cluster.local,localhost,127.0.0.1,[::1]" $name .Release.Namespace | quote }}
             {{- if $serverKeys }}
-            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_API_KEY") | nindent 12 }}
-            {{- with include "futureagi.trajectdb.readerApiKeyEnv" (dict "root" . "name" "TRAJECTDB_READER_API_KEY") }}
+            # Use server-internal env names rather than TRAJECTDB_API_KEY so
+            # `kubectl exec ... trajectdb query` without `--api-key` never
+            # silently inherits a client key from the container environment.
+            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_SERVER_APP_API_KEY") | nindent 12 }}
+            {{- with include "futureagi.trajectdb.readerApiKeyEnv" (dict "root" . "name" "TRAJECTDB_SERVER_READER_API_KEY") }}
             {{- . | nindent 12 }}
             {{- end }}
-            {{- with include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" . "name" "TRAJECTDB_ADMIN_API_KEY") }}
+            {{- with include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" . "name" "TRAJECTDB_SERVER_ADMIN_API_KEY") }}
             {{- . | nindent 12 }}
             {{- end }}
             {{- end }}
             {{- if or $serverKeys $v.bundled.auth.enabled }}
             {{- include "futureagi.trajectdb.oidcSecretEnv" (dict "root" . "name" "TRAJECTDB_OIDC_HS256_SECRET") | nindent 12 }}
+            {{- end }}
+            {{- if and $objectStoreEnabled $objectStore.hmacExistingSecret }}
+            - name: GCS_HMAC_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $objectStore.hmacExistingSecret }}
+                  key: {{ $objectStore.hmacAccessKeyKey }}
+            - name: GCS_HMAC_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $objectStore.hmacExistingSecret }}
+                  key: {{ $objectStore.hmacSecretKeyKey }}
             {{- end }}
           ports:
             - name: http
@@ -151,8 +251,16 @@ spec:
             - name: health
               containerPort: 8081
           readinessProbe:
+            {{- if $objectStorePrimary }}
+            # With --object-store-primary, reconcile_lww_full() intentionally
+            # retains /data/lww_unreconciled on disk while read-time LWW dedup
+            # stays active (fail-closed). Gate readiness on /readyz alone.
+            exec:
+              command: ["sh", "-c", "trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
+            {{- else }}
             exec:
               command: ["sh", "-c", "test ! -e /data/lww_unreconciled && trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
+            {{- end }}
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
@@ -171,6 +279,14 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if $objectStoreEnabled }}
+            - name: nvme-cache
+              mountPath: /var/cache/trajectdb
+            {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.objectStore.caVolumeMount" .) "indent" 12) }}
+            {{- if $objectStoreUsesGlobalCa }}
+            {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" .) "indent" 12) }}
+            {{- end }}
+            {{- end }}
             {{- if $v.bundled.tls.enabled }}
             - name: tls
               mountPath: /run/trajectdb/tls
@@ -186,9 +302,13 @@ spec:
               mountPath: /run/trajectdb/auth
               readOnly: true
             {{- end }}
+        {{- if not $objectStorePrimary }}
         # A crash leaves lww_unreconciled until the spans table has been
         # compacted. Keep the pod unready while this helper waits for the
-        # local server and performs the repair with the administrator key.
+        # local server and performs the repair over pod loopback (bypassing
+        # Service endpoints, which drop the pod while unready). Skipped when
+        # --object-store-primary is active, where TrajectDB intentionally keeps
+        # /data/lww_unreconciled on disk and serves fail-closed read-time dedup.
         - name: trajectdb-reconcile
           image: {{ include "futureagi.image" (dict "root" . "image" $v.bundled.image) }}
           imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $v.bundled.image) }}
@@ -197,36 +317,37 @@ spec:
             - |
               set -eu
               while true; do
-                if [ ! -e /data/lww_unreconciled ]; then
-                  sleep 5
-                  continue
-                fi
-                until trajectdb healthcheck --url http://127.0.0.1:8081/healthz; do
-                  sleep 2
-                done
-                key="${TRAJECTDB_ADMIN_API_KEY:-${TRAJECTDB_API_KEY:-}}"
-                if [ -z "$key" ] && [ -r /run/trajectdb/auth/api-keys ]; then
-                  key="$(sed -n 's/^admin:\([^,[:space:]]*\).*$/\1/p' /run/trajectdb/auth/api-keys | head -n 1)"
-                fi
-                if [ "{{ $v.bundled.tls.enabled }}" = "true" ]; then
-                  if [ -n "$key" ]; then
-                    TRAJECTDB_CA_CERT=/run/trajectdb/tls/ca.crt trajectdb query --timeout-secs 1800 --url https://{{ $name }}:4318 --api-key "$key" --format tsv "OPTIMIZE TABLE spans FINAL" || true
-                  else
-                    TRAJECTDB_CA_CERT=/run/trajectdb/tls/ca.crt trajectdb query --timeout-secs 1800 --url https://{{ $name }}:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
-                  fi
-                elif [ -n "$key" ]; then
-                  trajectdb query --timeout-secs 1800 --url http://127.0.0.1:4318 --api-key "$key" --format tsv "OPTIMIZE TABLE spans FINAL" || true
-                else
+                if [ -e /data/lww_unreconciled ]; then
+                  until trajectdb healthcheck --url http://127.0.0.1:8081/healthz; do
+                    sleep 2
+                  done
+                  {{- if $v.bundled.auth.enabled }}
+                  {{- if $v.bundled.tls.enabled }}
+                  trajectdb query --timeout-secs 1800 --url https://localhost:4318 --ca-cert {{ $reconcileCaPath }} --api-key-file /run/trajectdb/auth/api-keys --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  {{- else }}
+                  trajectdb query --timeout-secs 1800 --url http://127.0.0.1:4318 --api-key-file /run/trajectdb/auth/api-keys --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  {{- end }}
+                  {{- else if $serverKeys }}
+                  key="${TRAJECTDB_RECONCILE_ADMIN_API_KEY:-${TRAJECTDB_RECONCILE_API_KEY:-}}"
+                  {{- if $v.bundled.tls.enabled }}
+                  TRAJECTDB_API_KEY="$key" trajectdb query --timeout-secs 1800 --url https://localhost:4318 --ca-cert {{ $reconcileCaPath }} --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  {{- else }}
+                  TRAJECTDB_API_KEY="$key" trajectdb query --timeout-secs 1800 --url http://127.0.0.1:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  {{- end }}
+                  {{- else }}
+                  {{- if $v.bundled.tls.enabled }}
+                  trajectdb query --timeout-secs 1800 --url https://localhost:4318 --ca-cert {{ $reconcileCaPath }} --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  {{- else }}
                   trajectdb query --timeout-secs 1800 --url http://127.0.0.1:4318 --format tsv "OPTIMIZE TABLE spans FINAL" || true
+                  {{- end }}
+                  {{- end }}
                 fi
-                while [ -e /data/lww_unreconciled ]; do
-                  sleep 5
-                done
+                sleep 10
               done
           {{- if $serverKeys }}
           env:
-            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_API_KEY") | nindent 12 }}
-            {{- with include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" . "name" "TRAJECTDB_ADMIN_API_KEY") }}
+            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_RECONCILE_API_KEY") | nindent 12 }}
+            {{- with include "futureagi.trajectdb.adminApiKeyEnv" (dict "root" . "name" "TRAJECTDB_RECONCILE_ADMIN_API_KEY") }}
             {{- . | nindent 12 }}
             {{- end }}
           {{- end }}
@@ -247,6 +368,11 @@ spec:
             - name: tls
               mountPath: /run/trajectdb/tls
               readOnly: true
+            {{- if $reconcileUsesTrajectdbCa }}
+            {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.caVolumeMount" .) "indent" 12) }}
+            {{- else if $reconcileUsesGlobalCa }}
+            {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" .) "indent" 12) }}
+            {{- end }}
             {{- end }}
             {{- if $v.bundled.auth.enabled }}
             - name: auth
@@ -258,8 +384,20 @@ spec:
               mountPath: /run/trajectdb/tls-client-ca
               readOnly: true
             {{- end }}
-      {{- if or $v.bundled.tls.enabled $v.bundled.auth.enabled $v.bundled.tls.clientAuth.enabled }}
+        {{- end }}
+      {{- if or $objectStoreEnabled $v.bundled.tls.enabled $v.bundled.auth.enabled $v.bundled.tls.clientAuth.enabled }}
       volumes:
+        {{- if $objectStoreEnabled }}
+        - name: nvme-cache
+          emptyDir: {}
+        {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.objectStore.caVolume" .) "indent" 8) }}
+        {{- end }}
+        {{- if $reconcileUsesTrajectdbCa }}
+        {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.caVolume" .) "indent" 8) }}
+        {{- end }}
+        {{- if $mountGlobalCa }}
+        {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" .) "indent" 8) }}
+        {{- end }}
         {{- if $v.bundled.tls.enabled }}
         - name: tls
           secret:
@@ -269,8 +407,10 @@ spec:
                 path: tls.crt
               - key: {{ $v.bundled.tls.keyKey }}
                 path: tls.key
+              {{- if $v.bundled.tls.caKey }}
               - key: {{ $v.bundled.tls.caKey }}
                 path: ca.crt
+              {{- end }}
         {{- end }}
         {{- if $v.bundled.auth.enabled }}
         - name: auth

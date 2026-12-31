@@ -1,0 +1,240 @@
+{{- if and (eq .Values.trajectdb.mode "bundled") .Values.trajectdb.bundled.readers.enabled -}}
+{{- $v := .Values.trajectdb -}}
+{{- $objectStore := $v.bundled.objectStore | default dict -}}
+{{- $objectStoreUri := trim (toString ($objectStore.uri | default "")) -}}
+{{- $objectStoreCaSource := include "futureagi.trajectdb.objectStore.caSource" . | fromJson -}}
+{{- $objectStoreCaPath := include "futureagi.trajectdb.objectStore.caPath" . -}}
+{{- $objectStoreUsesGlobalCa := and (not $objectStoreCaSource.name) (eq (include "futureagi.caBundle.enabled" .) "true") -}}
+{{- $gcsCaCert := $objectStore.gcsCaCert | default "" -}}
+{{- if and (not $gcsCaCert) $objectStoreCaPath (hasPrefix "gs://" $objectStoreUri) -}}
+{{- $gcsCaCert = $objectStoreCaPath -}}
+{{- end -}}
+{{- $s3CaCert := $objectStore.s3CaCert | default "" -}}
+{{- if and (not $s3CaCert) $objectStoreCaPath (hasPrefix "s3://" $objectStoreUri) -}}
+{{- $s3CaCert = $objectStoreCaPath -}}
+{{- end -}}
+{{- $ctx := dict "root" . "component" "trajectdb-readers" -}}
+{{- $name := include "futureagi.component" $ctx -}}
+{{- $serverName := include "futureagi.component" (dict "root" . "component" "trajectdb") -}}
+{{- $serverKeys := and (not $v.bundled.auth.enabled) (or $v.existingSecret $v.apiKey) -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "futureagi.selectorLabels" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: 4318
+      targetPort: http
+    - name: health
+      port: 8081
+      targetPort: health
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+spec:
+  replicas: {{ $v.bundled.readers.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "futureagi.datastorePodLabels" $ctx | nindent 8 }}
+      annotations:
+        checksum/secrets: {{ toJson (list (pick $v "apiKey" "readerApiKey" "existingSecret" "existingSecretApiKeyKey" "existingSecretReaderApiKeyKey") (pick $v.bundled "auth" "objectStore")) | sha256sum }}
+    spec:
+      automountServiceAccountToken: {{ ternary "true" "false" (gt (len ($objectStore.serviceAccountAnnotations | default dict)) 0) }}
+      {{- if gt (len ($objectStore.serviceAccountAnnotations | default dict)) 0 }}
+      serviceAccountName: {{ $serverName }}
+      {{- end }}
+      enableServiceLinks: false
+      {{- include "futureagi.block" (dict "text" (include "futureagi.imagePullSecrets" .) "indent" 6) }}
+      securityContext:
+        {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $v.bundled.podSecurityContext) | nindent 8 }}
+      {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" . "values" $v.bundled)) "indent" 6) }}
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: trajectdb-reader
+          image: {{ include "futureagi.image" (dict "root" . "image" $v.bundled.image) }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" . "image" $v.bundled.image) }}
+          {{- if $serverKeys }}
+          # Join reader and app keys at startup as in trajectdb.yaml: an
+          # existingSecret may omit TRAJECTDB_READER_API_KEY (Kubernetes leaves
+          # $(NAME) literal for missing optional keys), and one key may carry
+          # only one role. Unset internal env vars before exec.
+          command:
+            - sh
+            - -c
+            - |
+              set -eu
+              : "${TRAJECTDB_SERVER_APP_API_KEY:?the Secret holds no application API key}"
+              reader="${TRAJECTDB_SERVER_READER_API_KEY:-}"
+              if [ -n "$reader" ] && [ "$reader" != "$TRAJECTDB_SERVER_APP_API_KEY" ]; then
+                keys="reader:$reader,app:$TRAJECTDB_SERVER_APP_API_KEY"
+              else
+                keys="reader:${reader:-$TRAJECTDB_SERVER_APP_API_KEY}"
+              fi
+              export TRAJECTDB_API_KEYS="$keys"
+              unset TRAJECTDB_SERVER_APP_API_KEY TRAJECTDB_SERVER_READER_API_KEY
+              exec trajectdb reader "$@"
+            - trajectdb
+          {{- else }}
+          command: ["trajectdb", "reader"]
+          {{- end }}
+          args:
+            - --data
+            - /var/lib/trajectdb-reader
+            {{- if $v.bundled.readers.auditLogPath }}
+            - --audit-log-path
+            - {{ $v.bundled.readers.auditLogPath | quote }}
+            {{- end }}
+            - --bind
+            - 0.0.0.0:4318
+            - --health-bind
+            - 0.0.0.0:8081
+            - --allow-insecure-bind
+            - --object-store
+            - {{ required "trajectdb.bundled.objectStore.uri is required when readers.enabled=true" $objectStore.uri | quote }}
+            - --nvme-cache-dir
+            - /var/cache/trajectdb
+            - --nvme-cache-gb
+            - {{ $v.bundled.readers.nvmeCacheGb | quote }}
+            - --block-cache-mb
+            - {{ $v.bundled.readers.blockCacheMb | quote }}
+            {{- if $objectStore.gcsEndpoint }}
+            - --gcs-endpoint
+            - {{ $objectStore.gcsEndpoint | quote }}
+            {{- end }}
+            {{- if $gcsCaCert }}
+            - --gcs-ca-cert
+            - {{ $gcsCaCert | quote }}
+            {{- end }}
+            {{- if $objectStore.s3Endpoint }}
+            - --s3-endpoint
+            - {{ $objectStore.s3Endpoint | quote }}
+            {{- end }}
+            {{- if $objectStore.s3Region }}
+            - --s3-region
+            - {{ $objectStore.s3Region | quote }}
+            {{- end }}
+            {{- if $s3CaCert }}
+            - --s3-ca-cert
+            - {{ $s3CaCert | quote }}
+            {{- end }}
+            {{- if $v.bundled.auth.enabled }}
+            - --api-keys-file
+            - /run/trajectdb/auth/api-keys
+            {{- end }}
+          env:
+            - name: TRAJECTDB_ALLOWED_HOSTS
+              value: {{ printf "%[1]s,%[1]s.%[2]s.svc,%[1]s.%[2]s.svc.cluster.local,localhost,127.0.0.1,[::1]" $name .Release.Namespace | quote }}
+            {{- if $serverKeys }}
+            # Use server-internal env names rather than TRAJECTDB_API_KEY so
+            # `kubectl exec ... trajectdb query` without `--api-key` never
+            # silently inherits a client key from the container environment.
+            {{- include "futureagi.trajectdb.apiKeyEnv" (dict "root" . "name" "TRAJECTDB_SERVER_APP_API_KEY") | nindent 12 }}
+            {{- with include "futureagi.trajectdb.readerApiKeyEnv" (dict "root" . "name" "TRAJECTDB_SERVER_READER_API_KEY") }}
+            {{- . | nindent 12 }}
+            {{- end }}
+            {{- end }}
+            {{- if and $objectStore.enabled $objectStore.hmacExistingSecret }}
+            - name: GCS_HMAC_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $objectStore.hmacExistingSecret }}
+                  key: {{ $objectStore.hmacAccessKeyKey }}
+            - name: GCS_HMAC_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $objectStore.hmacExistingSecret }}
+                  key: {{ $objectStore.hmacSecretKeyKey }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 4318
+            - name: health
+              containerPort: 8081
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "trajectdb healthcheck --url http://127.0.0.1:8081/readyz"]
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: health}
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml $v.bundled.readers.resources | nindent 12 }}
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "readOnly" false "overrides" $v.bundled.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            - name: reader-data
+              mountPath: /var/lib/trajectdb-reader
+            - name: nvme-cache
+              mountPath: /var/cache/trajectdb
+            {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.objectStore.caVolumeMount" .) "indent" 12) }}
+            {{- if $objectStoreUsesGlobalCa }}
+            {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volumeMount" .) "indent" 12) }}
+            {{- end }}
+            {{- if $v.bundled.auth.enabled }}
+            - name: auth
+              mountPath: /run/trajectdb/auth
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: reader-data
+          emptyDir: {}
+        - name: nvme-cache
+          emptyDir: {}
+        {{- include "futureagi.block" (dict "text" (include "futureagi.trajectdb.objectStore.caVolume" .) "indent" 8) }}
+        {{- if $objectStoreUsesGlobalCa }}
+        {{- include "futureagi.block" (dict "text" (include "futureagi.caBundle.volume" .) "indent" 8) }}
+        {{- end }}
+        {{- if $v.bundled.auth.enabled }}
+        - name: auth
+          secret:
+            secretName: {{ required "trajectdb.bundled.auth.existingSecret is required when auth is enabled" $v.bundled.auth.existingSecret }}
+            items:
+              - key: {{ $v.bundled.auth.apiKeysKey }}
+                path: api-keys
+        {{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-network" $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "futureagi.componentLabels" $ctx | nindent 4 }}
+  annotations:
+    {{- include "futureagi.datastoreSyncWave" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "futureagi.selectorLabels" $ctx | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports:
+        - port: 4318
+        - port: 8081
+{{- end }}
+{{- end }}

@@ -8249,6 +8249,10 @@ def _playground_trace_and_spans_bounded(
     only if it is one of the caller's projects. Otherwise a trace id that
     several of the projects hold means the copy written last.
 
+    A trace's Postgres row in these projects comes first: TrajectDB may hold
+    only the spans of an older one, and then not its own name, metadata, tags,
+    input or output.
+
     ``bounded`` reads the spans through ``list_by_trace_bounded`` (the read
     behind the span input/output digest); ``read_note`` then says when the
     cap was reached. Otherwise every span is read, heavy columns included.
@@ -8256,6 +8260,7 @@ def _playground_trace_and_spans_bounded(
     Returns ``(None, [], None)`` when the trace is not found.
     """
     from tracer.models.project import Project
+    from tracer.models.trace import Trace
     from tracer.services.trajectdb.eval_loader import trace_from_row
     from tracer.services.trajectdb.span_reader import get_reader
     from tracer.utils.eval import (
@@ -8276,16 +8281,22 @@ def _playground_trace_and_spans_bounded(
     if not scoped_project_ids:
         return not_found
     read_note = None
+    trace = Trace.objects.filter(
+        id=trace_id, project_id__in=scoped_project_ids
+    ).first()
     with get_reader() as reader:
-        owner = (
-            scoped_project_ids[0]
-            if project_id
-            else reader.newest_trace_project(str(trace_id), scoped_project_ids)
-        )
-        row = owner and reader.get_trace_row(str(trace_id), project_id=owner)
-        if not row:
-            return not_found
-        trace = trace_from_row(row)
+        if trace is not None:
+            owner = str(trace.project_id)
+        else:
+            owner = (
+                scoped_project_ids[0]
+                if project_id
+                else reader.newest_trace_project(str(trace_id), scoped_project_ids)
+            )
+            row = owner and reader.get_trace_row(str(trace_id), project_id=owner)
+            if not row:
+                return not_found
+            trace = trace_from_row(row)
         if bounded:
             page = reader.list_by_trace_bounded(
                 str(trace_id),

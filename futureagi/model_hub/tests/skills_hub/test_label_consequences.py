@@ -849,7 +849,7 @@ def batched_reads(monkeypatch):
     monkeypatch.setattr(runtime_api, "RuntimeFacts", Facts)
     monkeypatch.setattr(runtime_api, "move_cohorts", cohorts)
     monkeypatch.setattr(runtime_api, "RuntimeReadSession", lambda *a, **k: None)
-    monkeypatch.setattr(runtime_api, "V2AnalyticsQueryService", lambda: None)
+    monkeypatch.setattr(runtime_api, "TrajectDbQueryService", lambda: None)
     return state
 
 

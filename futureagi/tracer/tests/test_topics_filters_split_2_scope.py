@@ -73,94 +73,29 @@ def fresh_cache():
 
 @pytest.fixture
 def reads(monkeypatch):
-    """The Observe builders, faked: what was asked, and the ids to answer."""
+    """The Observe view, faked: what was asked, and the ids to answer."""
     state = {"frozen": [], "picks": [], "ids": ["row-1"]}
 
     def frozen(filters, row_type):
         state["frozen"].append((filters, row_type))
         return [*filters, {"pinned": True}], START, END
 
-    def pick(project_id, unit, filters, *, n, after, **kwargs):
+    class View:
+        def id_batches(self, *, deadline):
+            yield list(state["ids"])
+
+    def view(project_id, row_type, filters):
         state["picks"].append(
-            {
-                "project_id": project_id,
-                "unit": unit,
-                "filters": filters,
-                "n": n,
-                "after": after,
-            }
+            {"project_id": project_id, "row_type": row_type, "filters": filters}
         )
-        return [(row_id, index) for index, row_id in enumerate(state["ids"])]
-
-    class TotalsBuilder:
-        """A Sessions grid builder whose filters need the sessions' totals,
-        so every match is read through pick_rows."""
-
-        def has_having_filters(self):
-            return True
+        return View()
 
     monkeypatch.setattr(rows_service, "_frozen_filters", frozen)
-    monkeypatch.setattr(rows_service, "pick_rows", pick)
-    monkeypatch.setattr(
-        rows_service, "_builder", lambda *args, **kwargs: (TotalsBuilder(), "id")
-    )
+    monkeypatch.setattr(rows_service, "view_rows", view)
     return state
 
 
 # ─── matching_unit_ids ──────────────────────────────────────────────────────
-
-
-# Answers over CACHE_MAX_IDS were read again on every request (a filter
-# keeping 68,000 sessions took 12 s on each warm read); now they are kept
-# compressed.
-
-
-# The filtered population was a fixed sample of 50,000 ids, so a filter
-# keeping 68,000 sessions counted 49,994.
-
-
-class CountBuilder:
-    """A Sessions grid builder with the grid's count statement."""
-
-    def __init__(self, sql, having=False):
-        self.sql, self.having, self.built = sql, having, False
-
-    def has_having_filters(self):
-        return self.having
-
-    def build(self):
-        self.built = True
-
-    def build_count_query(self):
-        assert self.built, "the page binds the window the count reads"
-        return self.sql, {"project_id": "p1"}
-
-
-COUNT_SQL = (
-    "\n  SELECT count(DISTINCT trace_session_id) AS total\n"
-    "  FROM roots WHERE x = 1\n  SETTINGS max_threads = 4"
-)
-
-
-def bounded(ids, matched=None):
-    """The bounded ids statement's one row (``scope._bounded_ids_sql``)."""
-    return [
-        {"scope_matched": len(ids) if matched is None else matched, "scope_ids": ids}
-    ]
-
-
-# A filter keeping more than MAX_MATCHED sessions was refused only after its
-# million ids were received and read (4.5 s), and the refusal was kept 30 s,
-# so each page asking again read it all again.
-
-
-# The list's id statement, which reads what the count statement can't, sorts
-# every match: never read after a refusal for memory, whatever ended the
-# second try.
-
-
-# A Prompt version filter names a column the count statement's roots don't
-# carry; ClickHouse refused it and the whole read failed.
 
 
 def test_filters_the_server_cannot_read_are_unavailable(monkeypatch):

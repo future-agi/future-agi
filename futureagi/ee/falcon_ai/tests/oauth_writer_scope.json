@@ -2469,7 +2469,6 @@
     "futureagi/tracer/services/derived_metrics/typed_fields.py",
     "futureagi/tracer/services/derived_metrics/uncertainty.py",
     "futureagi/tracer/services/derived_metrics/unit_reads.py",
-    "futureagi/tracer/services/derived_metrics/user_list_current_clickhouse.py",
     "futureagi/tracer/services/derived_metrics/user_rules.py",
     "futureagi/tracer/services/eval_tasks/__init__.py",
     "futureagi/tracer/services/eval_tasks/backfill.py",

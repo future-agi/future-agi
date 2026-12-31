@@ -23,7 +23,7 @@ URL = "/tracer/dataset/add_to_existing_dataset/"
 
 
 @pytest.fixture
-def session_of_three(organization, workspace, user, observe_project, ch_seed):
+def session_of_three(organization, workspace, user, observe_project, store_spans):
     """A dataset, and one session of three traces in ClickHouse."""
     dataset = Dataset.no_workspace_objects.create(
         id=uuid.uuid4(),
@@ -51,7 +51,7 @@ def session_of_three(organization, workspace, user, observe_project, ch_seed):
         row = ch_only_span_row(observe_project, trace_id, span_id)
         row["trace_session_id"] = session
         rows.append(row)
-    ch_seed(rows)
+    store_spans(rows)
     return dataset, session, traces, spans
 
 

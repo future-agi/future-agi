@@ -94,7 +94,7 @@ HELM_HOOK_PHASES = {
     "post-install": "PostSync",
     "post-upgrade": "PostSync",
 }
-DATASTORES = ("postgres", "trajectdb", "redis", "temporal", "minio")
+DATASTORES = ("postgres", "trajectdb", "trajectdb-readers", "redis", "temporal", "minio")
 
 
 def pod_spec(doc: dict) -> dict:
@@ -228,10 +228,24 @@ def check_bundled_gateway_bootstrap_readiness(name: str, docs: list[dict]) -> li
     deployments = {
         component(d): d
         for d in docs
-        if d["kind"] == "Deployment" and component(d) in ("backend", "agentcc-gateway")
+        if d["kind"] == "Deployment"
+        and component(d) in ("backend", "agentcc-gateway", "pg-mirror")
     }
     backend = deployments.get("backend")
     gateway = deployments.get("agentcc-gateway")
+    pg_mirror = deployments.get("pg-mirror")
+    if pg_mirror:
+        pg_mirror_c = containers(pg_mirror)[0]
+        pg_mirror_probe = (
+            (pg_mirror_c.get("readinessProbe") or {}).get("httpGet", {}).get("path")
+        )
+        if pg_mirror_probe != "/healthz":
+            failed.append(
+                f"{name}: Deployment {pg_mirror['metadata']['name']} readinessProbe "
+                f"must probe /healthz (got {pg_mirror_probe!r}) when bootstrap is a "
+                "post-install hook so helm install --wait does not deadlock before "
+                "migrations create the mirrored PostgreSQL tables"
+            )
     if not backend or not gateway:
         return failed
 
@@ -1270,37 +1284,251 @@ def check_compose_defaults(name: str, docs: list[dict], compose: Path) -> list[s
 
 
 def check_trajectdb_reconciliation_gate(name: str, docs: list[dict]) -> list[str]:
-    """Bundled TrajectDB must repair an unclean shutdown before readiness."""
+    """Bundled TrajectDB must repair an unclean shutdown before readiness.
+
+    When --object-store-primary is enabled, TrajectDB intentionally keeps
+    /data/lww_unreconciled on disk while read-time LWW dedup stays active
+    (fail-closed), so readiness gates on /readyz alone and the local-only
+    trajectdb-reconcile sidecar is omitted.
+    """
     failed = []
     for doc in (d for d in docs if d["kind"] == "StatefulSet" and component(d) == "trajectdb"):
         server = next((c for c in containers(doc) if c["name"] == "trajectdb"), None)
         helper = next((c for c in containers(doc) if c["name"] == "trajectdb-reconcile"), None)
-        if server is None or helper is None:
-            failed.append(f"{name}: TrajectDB reconciliation helper is missing")
+        if server is None:
+            failed.append(f"{name}: TrajectDB server container is missing")
             continue
+        server_args = server.get("args", [])
+        object_store_primary = "--object-store-primary" in server_args
         readiness = server.get("readinessProbe", {})
         command = readiness.get("exec", {}).get("command", [])
         rendered = " ".join(str(value) for value in command)
+        if "TRAJECTDB_API_KEY" in env_values(server):
+            failed.append(
+                f"{name}: TrajectDB server container must not set TRAJECTDB_API_KEY "
+                "(kubectl exec trajectdb query would silently inherit it)"
+            )
+        if "--max-query-memory-mb" not in server_args:
+            failed.append(f"{name}: TrajectDB query memory limit is missing")
+        tls_client_ca = "--tls-client-ca" in server_args
+        if name == "bundled-mtls" and not tls_client_ca:
+            failed.append(f"{name}: TrajectDB mTLS client CA is missing")
+        if name != "bundled-mtls" and tls_client_ca:
+            failed.append(f"{name}: TrajectDB asks for client certificates without the mTLS render")
+        if tls_client_ca and "/run/trajectdb/tls-client-ca/ca.crt" not in server_args:
+            failed.append(f"{name}: TrajectDB mTLS CA path is wrong")
+        if object_store_primary:
+            if "readyz" not in rendered:
+                failed.append(f"{name}: object-store-primary TrajectDB readiness must probe /readyz")
+            if "lww_unreconciled" in rendered:
+                failed.append(
+                    f"{name}: object-store-primary TrajectDB readiness must not fail on "
+                    "/data/lww_unreconciled (kept intentionally for read-time LWW dedup)"
+                )
+            if helper is not None:
+                failed.append(
+                    f"{name}: object-store-primary TrajectDB must omit trajectdb-reconcile sidecar"
+                )
+            continue
+        if helper is None:
+            failed.append(f"{name}: TrajectDB reconciliation helper is missing")
+            continue
         if "lww_unreconciled" not in rendered or "readyz" not in rendered:
             failed.append(f"{name}: TrajectDB readiness does not gate lww_unreconciled")
         args = [str(value) for value in helper.get("args", [])]
         helper_text = " ".join(args)
         if "OPTIMIZE TABLE spans FINAL" not in helper_text or "lww_unreconciled" not in helper_text:
             failed.append(f"{name}: TrajectDB helper does not reconcile lww_unreconciled")
-        if "--max-query-memory-mb" not in server.get("args", []):
-            failed.append(f"{name}: TrajectDB query memory limit is missing")
-        tls_client_ca = "--tls-client-ca" in server.get("args", [])
-        if name == "bundled-mtls" and not tls_client_ca:
-            failed.append(f"{name}: TrajectDB mTLS client CA is missing")
-        if name != "bundled-mtls" and tls_client_ca:
-            failed.append(f"{name}: TrajectDB asks for client certificates without the mTLS render")
-        if tls_client_ca and "/run/trajectdb/tls-client-ca/ca.crt" not in server.get("args", []):
-            failed.append(f"{name}: TrajectDB mTLS CA path is wrong")
+        if "while [ -e /data/lww_unreconciled ]" in helper_text:
+            failed.append(
+                f"{name}: TrajectDB reconcile sidecar must not trap inside "
+                "`while [ -e /data/lww_unreconciled ]` after a 0-exit query"
+            )
+        if "if [ -e /data/lww_unreconciled ]" not in helper_text:
+            failed.append(
+                f"{name}: TrajectDB reconcile sidecar must re-check "
+                "`if [ -e /data/lww_unreconciled ]` on each synchronous iteration"
+            )
+        if "TRAJECTDB_API_KEY" in env_values(helper):
+            failed.append(
+                f"{name}: TrajectDB reconcile sidecar must not set TRAJECTDB_API_KEY"
+            )
+        if re.search(r"--api-key(?:\s|=)", helper_text):
+            failed.append(
+                f"{name}: TrajectDB reconcile sidecar must not pass --api-key in process argv "
+                "(use --api-key-file or per-command TRAJECTDB_API_KEY child env)"
+            )
+        auth_file_enabled = "--api-keys-file" in server_args
+        if auth_file_enabled and "--api-key-file /run/trajectdb/auth/api-keys" not in helper_text:
+            failed.append(
+                f"{name}: TrajectDB reconcile sidecar with auth.enabled must pass "
+                "--api-key-file /run/trajectdb/auth/api-keys"
+            )
+        if "TRAJECTDB_RECONCILE_API_KEY" in env_values(helper) and (
+            'TRAJECTDB_API_KEY="$key" trajectdb query' not in helper_text
+        ):
+            failed.append(
+                f"{name}: TrajectDB reconcile sidecar must pass TRAJECTDB_API_KEY only in "
+                "the child `trajectdb query` environment"
+            )
+        tls_enabled = "--tls-cert" in server_args
+        if tls_enabled:
+            if "--url https://localhost:4318" not in helper_text:
+                failed.append(
+                    f"{name}: TrajectDB TLS reconcile sidecar must connect over pod loopback "
+                    "(`https://localhost:4318`) rather than Service DNS (unready pods are removed "
+                    "from Service endpoints)"
+                )
+            service_url = f"--url https://{doc['metadata']['name']}:4318"
+            if service_url in helper_text:
+                failed.append(
+                    f"{name}: TrajectDB TLS reconcile sidecar must not target Service DNS "
+                    f"({service_url})"
+                )
+            if "--ca-cert " not in helper_text:
+                failed.append(
+                    f"{name}: TrajectDB TLS reconcile sidecar must pass --ca-cert explicitly "
+                    "to `trajectdb query` (TRAJECTDB_CA_CERT env var is ignored)"
+                )
+            if "TRAJECTDB_CA_CERT=" in helper_text:
+                failed.append(
+                    f"{name}: TrajectDB TLS reconcile sidecar must not rely on TRAJECTDB_CA_CERT="
+                )
         mounts = {m["name"]: m for m in helper.get("volumeMounts", [])}
         if mounts.get("data", {}).get("mountPath") != "/data":
             failed.append(f"{name}: TrajectDB helper does not mount data")
         if name == "bundled-mtls" and mounts.get("tls-client-ca", {}).get("mountPath") != "/run/trajectdb/tls-client-ca":
             failed.append(f"{name}: TrajectDB helper does not mount the mTLS CA")
+    return failed
+
+
+def check_trajectdb_cold_storage(name: str, docs: list[dict]) -> list[str]:
+    """Check the opt-in writer, Workload Identity and reader replica render."""
+    if name != "trajectdb-cold-storage":
+        return []
+    failed = []
+    writer = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "StatefulSet" and component(d) == "trajectdb"
+        ),
+        None,
+    )
+    if not writer:
+        return [f"{name}: bundled TrajectDB StatefulSet is missing"]
+    server = next((c for c in containers(writer) if c["name"] == "trajectdb"), None)
+    args = [str(value) for value in (server or {}).get("args", [])]
+    expected = {
+        "--object-store": "gs://futureagi-ci-trajectdb/cold",
+        "--object-store-publish-interval-ms": "250",
+        "--nvme-cache-dir": "/var/cache/trajectdb",
+        "--nvme-cache-gb": "4",
+        "--block-cache-mb": "256",
+        "--gcs-ca-cert": "/run/trajectdb/object-store-ca/ca.crt",
+    }
+    for flag, value in expected.items():
+        if flag not in args or args[args.index(flag) + 1] != value:
+            failed.append(f"{name}: writer {flag} is not {value}")
+    if "--object-store-primary" not in args or "--auto-tenant-compaction" not in args:
+        failed.append(f"{name}: writer is missing primary or tenant-compaction flag")
+    mounts = {m["name"]: m for m in (server or {}).get("volumeMounts", [])}
+    if mounts.get("nvme-cache", {}).get("mountPath") != "/var/cache/trajectdb":
+        failed.append(f"{name}: writer has no NVMe cache mount")
+    if (
+        mounts.get("object-store-ca", {}).get("mountPath") != "/run/trajectdb/object-store-ca"
+        or not mounts.get("object-store-ca", {}).get("readOnly")
+    ):
+        failed.append(f"{name}: writer has no read-only object-store-ca mount")
+    writer_volumes = {v["name"]: v for v in pod_spec(writer).get("volumes", [])}
+    if (
+        writer_volumes.get("object-store-ca", {}).get("configMap", {}).get("name")
+        != "trajectdb-object-store-ca"
+    ):
+        failed.append(f"{name}: writer object-store-ca volume does not reference trajectdb-object-store-ca")
+    secret_refs = {
+        e.get("valueFrom", {}).get("secretKeyRef", {}).get("name")
+        for e in (server or {}).get("env", [])
+        if e.get("valueFrom")
+    }
+    if "trajectdb-gcs-hmac" not in secret_refs:
+        failed.append(f"{name}: writer has no HMAC Secret reference")
+    service_account = next(
+        (d for d in docs if d["kind"] == "ServiceAccount" and component(d) == "trajectdb"),
+        None,
+    )
+    if (
+        not service_account
+        or service_account.get("metadata", {}).get("annotations", {}).get(
+            "iam.gke.io/gcp-service-account"
+        )
+        != "trajectdb-ci@futureagi-ci.iam.gserviceaccount.com"
+    ):
+        failed.append(f"{name}: Workload Identity ServiceAccount annotation is missing")
+    reader = next(
+        (
+            d
+            for d in docs
+            if d["kind"] == "Deployment" and component(d) == "trajectdb-readers"
+        ),
+        None,
+    )
+    if not reader or reader["spec"].get("replicas") != 2:
+        failed.append(f"{name}: reader Deployment replicaCount is not 2")
+    if reader:
+        reader_container = containers(reader)[0]
+        reader_args = [str(value) for value in reader_container.get("args", [])]
+        reader_cmd = reader_container.get("command") or []
+        reader_cmd_text = " ".join(str(value) for value in reader_cmd)
+        if reader_cmd != ["trajectdb", "reader"] and (
+            "exec trajectdb reader" not in reader_cmd_text
+        ):
+            failed.append(f"{name}: reader does not use `trajectdb reader`")
+        for flag, value in (
+            ("--data", "/var/lib/trajectdb-reader"),
+            ("--object-store", "gs://futureagi-ci-trajectdb/cold"),
+            ("--nvme-cache-dir", "/var/cache/trajectdb"),
+            ("--nvme-cache-gb", "4"),
+            ("--block-cache-mb", "256"),
+            ("--gcs-ca-cert", "/run/trajectdb/object-store-ca/ca.crt"),
+        ):
+            if flag not in reader_args or reader_args[reader_args.index(flag) + 1] != value:
+                failed.append(f"{name}: reader {flag} is not {value}")
+        reader_mounts = {m["name"]: m for m in reader_container.get("volumeMounts", [])}
+        if (
+            reader_mounts.get("reader-data", {}).get("mountPath")
+            != "/var/lib/trajectdb-reader"
+            or reader_mounts.get("reader-data", {}).get("readOnly")
+        ):
+            failed.append(f"{name}: reader has no writable reader-data mount")
+        if (
+            reader_mounts.get("object-store-ca", {}).get("mountPath")
+            != "/run/trajectdb/object-store-ca"
+            or not reader_mounts.get("object-store-ca", {}).get("readOnly")
+        ):
+            failed.append(f"{name}: reader has no read-only object-store-ca mount")
+        reader_volumes = {v["name"]: v for v in pod_spec(reader).get("volumes", [])}
+        if "emptyDir" not in reader_volumes.get("reader-data", {}):
+            failed.append(f"{name}: reader reader-data volume is not an emptyDir")
+        if (
+            reader_volumes.get("object-store-ca", {}).get("configMap", {}).get("name")
+            != "trajectdb-object-store-ca"
+        ):
+            failed.append(
+                f"{name}: reader object-store-ca volume does not reference trajectdb-object-store-ca"
+            )
+        reader_env = env_values(reader_container)
+        if "TRAJECTDB_API_KEY" in reader_env:
+            failed.append(f"{name}: reader must not expose TRAJECTDB_API_KEY in container env")
+        if (
+            "export TRAJECTDB_API_KEYS=" not in reader_cmd_text
+            or "TRAJECTDB_SERVER_READER_API_KEY" not in reader_cmd_text
+            or "unset TRAJECTDB_SERVER_APP_API_KEY TRAJECTDB_SERVER_READER_API_KEY"
+            not in reader_cmd_text
+        ):
+            failed.append(
+                f"{name}: reader must resolve TRAJECTDB_API_KEYS from server-internal env vars and unset them before exec"
+            )
     return failed
 
 
@@ -2082,15 +2310,23 @@ def check_token_mounts(name: str, docs: list[dict], mounted: bool) -> list[str]:
         and "helm.sh/hook" not in d["metadata"].get("annotations", {})
     }
     for account in accounts.values():
-        if account.get("automountServiceAccountToken") is not mounted:
+        account_mounted = (
+            account["metadata"]["name"] == "futureagi-trajectdb"
+            if name == "trajectdb-cold-storage"
+            else mounted
+        )
+        if account.get("automountServiceAccountToken") is not account_mounted:
             failed.append(
-                f"{name}: ServiceAccount {account['metadata']['name']} automount is not {mounted}"
+                f"{name}: ServiceAccount {account['metadata']['name']} automount is not {account_mounted}"
             )
     for doc in (d for d in docs if d["kind"] in WORKLOADS):
         spec = pod_spec(doc)
         want = (
-            mounted
-            and spec.get("serviceAccountName") in accounts
+            (
+                spec.get("serviceAccountName") == "futureagi-trajectdb"
+                if name == "trajectdb-cold-storage"
+                else mounted and spec.get("serviceAccountName") in accounts
+            )
             and component(doc) != "code-executor"
         )
         if spec.get("automountServiceAccountToken") is not want:
@@ -2359,7 +2595,9 @@ def main() -> int:
         failed += check_bundled_gateway_bootstrap_readiness(name, docs)
         failed += check_alb_health_checks(name, docs)
         # ci/all-components.yaml turns serviceAccount.automountServiceAccountToken on.
-        failed += check_token_mounts(name, docs, mounted=name == "all-components")
+        failed += check_token_mounts(
+            name, docs, mounted=name in ("all-components", "trajectdb-cold-storage")
+        )
     # examples/cloud/gke.yaml: the UI, API and collector; ci/gateway-api.yaml
     # adds the LLM gateway.
     for render, wanted in (("cloud-gke", 3), ("gateway-api", 4)):
@@ -2472,6 +2710,7 @@ def main() -> int:
             failed += check_compose_defaults(name, renders[name], compose)
     for name, rendered in renders.items():
         failed += check_trajectdb_reconciliation_gate(name, rendered)
+        failed += check_trajectdb_cold_storage(name, rendered)
     if failed:
         print("rendered manifests break the chart's invariants:", file=sys.stderr)
         for line in failed:

@@ -610,10 +610,12 @@ def test_a_unit_whose_full_content_cannot_be_read_gives_no_ask(
     [kept] = seed(p, 1, want=refund, short=said_done, days_ago=2)
 
     def load_sessions(project_id, session_ids, **kwargs):
-        # As the Insights loader marks a deduplicated root whose items are
-        # lost: no text at all, never its preview.
+        # A root whose content could not be read: no text at all, never its
+        # preview.
+        lost = UnitText(unit_id=gone.unit_id)
+        lost.content_unavailable = True
         return {
-            gone.unit_id: UnitText(unit_id=gone.unit_id, content_unavailable=True),
+            gone.unit_id: lost,
             kept.unit_id: UnitText(unit_id=kept.unit_id, excerpt="Refund please"),
         }
 

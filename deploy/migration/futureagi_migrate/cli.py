@@ -24,8 +24,9 @@ from .journal import (
 )
 from .live_verify import LEVELS
 from .oss import cutover_steps, topology_plan
+from .parallel import process_count
 from .phases import (
-    Context, Refused, apply, bulk, copy, cutover, freeze, populate, preflight, rollback, smoke, verify,
+    Context, Refused, apply, bulk, copy, cutover, freeze, populate, preflight, rollback, rollback_apply, smoke, verify,
 )
 from .postgres import MAX_WAL_LAG_BYTES, Mirror, PostgresError
 from .quarantine import DEFAULT_LIMIT, Quarantine
@@ -34,8 +35,8 @@ from .routing import ROUTING_MAP, plan_rows
 from .schema import DEFAULT_SCHEMA_DIR
 
 COMMANDS = (
-    "preflight", "plan", "schema", "backfill", "catchup", "freeze", "verify", "populate", "cutover", "smoke",
-    "rollback", "decommission", "status", "report",
+    "preflight", "plan", "schema", "bulk", "backfill", "catchup", "freeze", "verify", "populate", "cutover", "smoke",
+    "rollback", "rollback-apply", "decommission", "status", "report",
 )
 # What the offline comparison of two exported files can say.
 FIXTURE_LEVELS = ("V1", "V2", "V3", "V4", "V7")
@@ -63,16 +64,24 @@ def _parser() -> argparse.ArgumentParser:
     copying = p.add_argument_group("copying")
     copying.add_argument("--batch-rows", type=int, default=2000)
     copying.add_argument("--workers", type=int, default=4, help="project days, and other tables, that are copied at the same time; `verify` reads the target with as many (default: %(default)s)")
+    copying.add_argument("--processes", default=env("FUTUREAGI_MIGRATE_PROCESSES", "1"), metavar="N", help="processes for span conversion and verify, each with connections of its own; auto: one for each CPU, at most 16. Above 1, --workers is for the other tables only (default: %(default)s)")
     copying.add_argument("--max-quarantine-rows", type=int, default=DEFAULT_LIMIT, help="rows that cannot be copied are set aside, and named in quarantine.jsonl in the state directory; one more than this stops the run, 0 stops at the first (default: %(default)s)")
     copying.add_argument("--skip-rebuildable-derived-metrics", action="store_true", help="leave out the 12 metric tables that the metrics worker computes from spans again; pass it to every phase from `preflight` to `rollback`")
     copying.add_argument("--retries", type=int, default=5)
     copying.add_argument("--accept-loss", action="append", default=[], metavar="TABLE", help="do not copy this table although it has rows; with `rollback`, do not export it (repeatable; recorded in the receipts)")
-    copying.add_argument("--mode", choices=("http", "bulk"), default="http", help="bulk: `backfill` converts the spans to shard files instead of inserting them")
+    copying.add_argument("--mode", choices=("http", "bulk"), default="http", help="`backfill --mode bulk` is the command `bulk`: it converts the spans to shard files instead of inserting them")
     copying.add_argument("--bulk-out-dir", type=pathlib.Path)
     copying.add_argument("--shards", type=int, default=1)
     copying.add_argument("--cutoff-ts", help="bulk: end of the export, UTC ISO 8601")
-    copying.add_argument("--object-store", default="", help="bulk: also publish the shards to s3://, gs:// or file://")
+    copying.add_argument("--object-store", default="", help="bulk: also publish the shards to gs://, s3:// or file://, once their rows are counted")
+    copying.add_argument("--bulk-arg", action="append", default=[], metavar="OPTION", help="bulk: one more option of `trajectdb bulk-convert`, as --bulk-arg=--segment-rows=65536 or --bulk-arg=--gcs-use-gcloud-auth")
     copying.add_argument("--broadcast-tables", help="bulk: convert the tables every shard needs as well (TrajectDB 1.14.10)")
+    copying.add_argument("--bulk-compress", choices=("none", "zstd"), default="none", help="bulk: compress staged span and search-index files as .jsonl.zst (default: %(default)s)")
+    copying.add_argument("--resume", action="store_true", help="bulk: resume an interrupted staging run in --bulk-out-dir using the journal checkpoints")
+    search_index = copying.add_mutually_exclusive_group()
+    search_index.set_defaults(with_search_index=True)
+    search_index.add_argument("--with-search-index", dest="with_search_index", action="store_true", help="bulk: stage and load span_search_index rows (default)")
+    search_index.add_argument("--no-search-index", dest="with_search_index", action="store_false", help="bulk: omit the derived span_search_index rows")
     pg = p.add_argument_group("PostgreSQL (connection from TRAJECTDB_PG_DSN)")
     pg.add_argument("--skip-postgres", default="", metavar="REASON", help="PostgreSQL is migrated apart; recorded in the receipts")
     pg.add_argument("--mirror-status-url", default=env("TRAJECTDB_PG_MIRROR_STATUS_URL", ""), help="a pg-mirror service that already runs")
@@ -91,6 +100,10 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--topology", choices=("standalone-compose", "distributed-compose", "self-hosted-helm"), default="standalone-compose")
     p.add_argument("--t-cut-ns", type=int, default=0, help="default: the time in the cutover receipt")
     p.add_argument("--tables", nargs="+", help="rollback: only these tables of TrajectDB; refused while another one changed since the cutover (default: all)")
+    back = p.add_argument_group("rollback-apply")
+    back.add_argument("--rollback-dir", type=pathlib.Path, help="the export of `rollback` to write to the legacy ClickHouse (default: --output, else `rollback` in the state directory)")
+    back.add_argument("--confirm-restore", action="store_true", help="needed to write; --dry-run checks, converts and compares everything and writes nothing")
+    back.add_argument("--max-unrestorable-rows", type=int, default=0, help="exported rows that the legacy tables cannot hold and that may be left out; one more and nothing is written (default: %(default)s)")
     p.add_argument("command", choices=COMMANDS)
     return p
 
@@ -119,7 +132,7 @@ def _context(args: argparse.Namespace, journal: StateJournal) -> Context:
         journal=journal, schema_dir=args.schema_dir or DEFAULT_SCHEMA_DIR, mirror=mirror, skip_postgres=args.skip_postgres,
         accept_loss=tuple(args.accept_loss), batch_rows=args.batch_rows, target_version=args.target_version,
         target_data_dir=args.target_data_dir, report=lambda event: print(json.dumps(event, default=str), file=sys.stderr),
-        workers=args.workers, max_quarantine_rows=args.max_quarantine_rows, skip_rebuildable=args.skip_rebuildable_derived_metrics,
+        workers=args.workers, processes=process_count(args.processes), max_quarantine_rows=args.max_quarantine_rows, skip_rebuildable=args.skip_rebuildable_derived_metrics,
     )
 
 
@@ -206,6 +219,12 @@ def _run(args: argparse.Namespace, journal: StateJournal) -> int:
     if command == "verify" and (args.fixtures or (args.output and (args.output / "source.jsonl").exists())):
         return _verify_fixtures(args)
     ctx = _context(args, journal)
+    if command == "rollback-apply":  # Its dry run does all the checks as well.
+        _show(rollback_apply(
+            ctx, directory=args.rollback_dir or args.output or args.state_dir / "rollback", confirm=args.confirm_restore, dry_run=args.dry_run,
+            max_unrestorable=args.max_unrestorable_rows,
+        ))
+        return EXIT_PASS
     if args.dry_run and command not in ("preflight", "verify", "smoke"):  # Those only read.
         _show(apply(ctx, dry_run=True) if command == "schema" else _dry_run(ctx, args))
         return EXIT_PASS
@@ -223,10 +242,14 @@ def _run(args: argparse.Namespace, journal: StateJournal) -> int:
     if command == "rollback":
         _show(rollback(ctx, t_cut_ns=args.t_cut_ns, tables=args.tables, output_dir=args.output or args.state_dir / "rollback"))
         return EXIT_PASS
-    if command == "backfill" and args.mode == "bulk":
+    if command == "bulk" or (command == "backfill" and args.mode == "bulk"):
         if not args.bulk_out_dir or not args.cutoff_ts:
-            raise Refused("--mode bulk needs --bulk-out-dir and --cutoff-ts")
-        result = bulk(ctx, out_dir=args.bulk_out_dir, shards=args.shards, cutoff_ts=args.cutoff_ts, broadcast_tables=args.broadcast_tables, binary=args.trajectdb_binary, object_store=args.object_store)
+            raise Refused("bulk needs --bulk-out-dir and --cutoff-ts")
+        result = bulk(
+            ctx, out_dir=args.bulk_out_dir, shards=args.shards, cutoff_ts=args.cutoff_ts, broadcast_tables=args.broadcast_tables,
+            binary=args.trajectdb_binary, object_store=args.object_store, extra=args.bulk_arg, with_search_index=args.with_search_index,
+            compress=args.bulk_compress, resume=args.resume,
+        )
     else:
         result = {
             "schema": lambda: apply(ctx, dry_run=False),

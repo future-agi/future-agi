@@ -11,18 +11,16 @@ on the spans its project holds on the cluster's traces:
     read and count;
   - a session cluster's session-level rows still show, even when the span id
     read fails;
-  - one batched, project-scoped TrajectDB read serves every tool of a run;
-  - when home holds no span of the cluster's traces, or TrajectDB fails, no
-    trace-level row is read and one warning is logged.
+  - the rows are scoped in Postgres: no tool reads a span to decide it, so an
+    outage of TrajectDB neither hides home's rows nor shows the other's.
 
 The agent is built as a run builds it, with the gateway client and the schema
-preload stubbed. ``_SpansTable`` stands in for TrajectDB at the client the span
-reads share and at the span reader's session read. The set-up follows the shared
+preload stubbed. ``_SpansTable`` stands in for TrajectDB where the span reads
+open their reader and at the span reader's session read. The set-up follows the shared
 trace of test_selectors.py (two organizations, one trace id, a span and an
 evaluation row of each), written out here so that this file stands alone.
 """
 
-import re
 import uuid
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -48,32 +46,21 @@ from tracer.models.trace_error_analysis import (
 )
 
 _AGENT = "ee.agenthub.cluster_rca.agent"
-_ANALYTICS = "tracer.services.trajectdb.cluster_rca_spans._analytics"
-
-# The parts of a read of span ids by trace that the stand-in looks for.
-_SPAN_ID_COLUMN = re.compile(r"SELECT\s+(?:DISTINCT\s+)?toString\(id\)\s+AS\s+(\w+)")
-_FROM_SPANS = re.compile(r"\bFROM\s+spans\b")
-_TRACE_IDS = re.compile(r"trace_id\)?\s+IN\s+%\((\w+)\)s")
-_PROJECT = re.compile(r"project_id\s*=\s*%\((\w+)\)s")
+_OPEN_SPANS = "tracer.services.trajectdb.cluster_rca_spans._open"
 
 
 class _SpansTable:
     """TrajectDB stand-in holding the ``spans`` rows of the cases below.
 
-    ``execute_ch_query`` answers a read of the span ids of some traces the way
-    TrajectDB would: the rows of the trace ids the query names and, when the
-    query names a project, only that project's rows. It refuses any other query,
-    and with ``fail`` set it raises, as a read does while TrajectDB is down.
-    Each read is kept in ``reads`` as (project id or None, trace ids).
-
     ``session_trace_ids`` is the span reader's session read: the traces of one
-    session's spans in one project.
+    session's spans in one project. Any other span read goes through
+    ``cluster_rca_spans._open``: ``open_spans`` keeps the project it names in
+    ``reads`` and raises, as a read does while TrajectDB is down.
     """
 
     def __init__(self):
         self.rows = []
         self.reads = []
-        self.fail = False
 
     def add(self, project, trace_id, span_id, session_id=None):
         self.rows.append(
@@ -85,30 +72,9 @@ class _SpansTable:
             )
         )
 
-    def drop(self, project):
-        self.rows = [row for row in self.rows if row.project_id != str(project.id)]
-
-    def execute_ch_query(self, query, params=None, **_options):
-        params = params or {}
-        column = _SPAN_ID_COLUMN.search(query)
-        traces = _TRACE_IDS.search(query)
-        if not (column and traces and _FROM_SPANS.search(query)):
-            raise AssertionError(f"not a read of span ids by trace: {query}")
-        scope = _PROJECT.search(query)
-        project_id = str(params[scope.group(1)]) if scope else None
-        trace_ids = {str(trace_id) for trace_id in params[traces.group(1)]}
-        self.reads.append((project_id, trace_ids))
-        if self.fail:
-            raise ConnectionError("TrajectDB is unavailable")
-        span_ids = sorted(
-            {
-                row.span_id
-                for row in self.rows
-                if row.trace_id in trace_ids and project_id in (None, row.project_id)
-            }
-        )
-        name = column.group(1)
-        return SimpleNamespace(columns=[name], data=[{name: s} for s in span_ids])
+    def open_spans(self, project_id):
+        self.reads.append(str(project_id))
+        raise ConnectionError("TrajectDB is unavailable")
 
     def __enter__(self):
         return self
@@ -264,7 +230,7 @@ def _agent(seeded, cluster=None):
         patch(f"{_AGENT}.get_gateway_client", return_value=object()),
         patch(f"{_AGENT}.build_project_schema_context", return_value=""),
         patch(f"{_AGENT}.get_reader", return_value=seeded.table),
-        patch(_ANALYTICS, seeded.table),
+        patch(_OPEN_SPANS, seeded.table.open_spans),
     ):
         yield ClusterAnalysisAgent(
             cluster_id=str(cluster.id), project_id=str(seeded.home.id)
@@ -379,13 +345,7 @@ class TestSessionClusterRowsStillShow:
         assert read.get("eval_explanation") == "session explanation"
 
     def test_session_level_rows_list_read_and_count(self, shared, session_cluster):
-        self._assert_the_session_row_shows(shared, session_cluster)
-
-    def test_session_level_rows_show_when_the_span_id_read_fails(
-        self, shared, session_cluster
-    ):
-        shared.table.fail = True
-
+        """Also with the span reads down: ``open_spans`` always raises."""
         self._assert_the_session_row_shows(shared, session_cluster)
 
 
@@ -423,9 +383,14 @@ class TestProjectScopedEvalOwnership:
         assert _not_found(read)
 
     def test_trajectdb_outage_does_not_leak_foreign_eval_rows(self, shared):
-        shared.table.fail = True
-        with _agent(shared) as agent:
-            out, ids = _listed(agent)
+        with (
+            _agent(shared) as agent,
+            patch(
+                f"{_AGENT}.get_reader",
+                side_effect=ConnectionError("TrajectDB is unavailable"),
+            ),
+        ):
+            _, ids = _listed(agent)
             counts, total = _counted(agent)
             foreign_read = _read(agent, str(shared.foreign_eval.id))
 

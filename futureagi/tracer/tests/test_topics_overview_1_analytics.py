@@ -695,7 +695,7 @@ def test_a_topic_move_three_weeks_back_on_past_30_days_has_a_see_why(
     does not reach back to it, as before."""
     from tracer.services.why import events, lookup
 
-    monkeypatch.setattr(events, "clickhouse_rows", lambda *_: [])
+    monkeypatch.setattr(events, "connected_rows", lambda *_: [])
     live(observe_project)
     refunds = topic(observe_project, "Refunds")
     low, high = [4, 5, 3, 5, 4, 5, 4], [9, 8, 9, 9, 8, 9, 8, 9, 9]

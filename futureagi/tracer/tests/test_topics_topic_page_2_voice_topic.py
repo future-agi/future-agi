@@ -103,7 +103,7 @@ def _call_list(project):
 
     captured = {}
 
-    def list_clickhouse(view, request, project_id, validated_data, *args, **kwargs):
+    def list_calls(view, request, project_id, validated_data, *args, **kwargs):
         captured["filters"] = list(validated_data.get("filters") or [])
         captured["data"] = dict(validated_data)
         return Response(
@@ -117,10 +117,8 @@ def _call_list(project):
         mock.patch.object(
             trace_view, "request_project_queryset", lambda _r, **_k: projects
         ),
-        mock.patch.object(trace_view, "V2AnalyticsQueryService", mock.MagicMock),
-        mock.patch.object(
-            trace_view.TraceView, "_list_voice_calls_clickhouse", list_clickhouse
-        ),
+        mock.patch.object(trace_view, "TraceViewQueryService", mock.MagicMock),
+        mock.patch.object(trace_view.TraceView, "_list_voice_calls", list_calls),
         mock.patch("tracer.services.topics.gate.topics_enabled", return_value=True),
         mock.patch("tracer.views.topics._common.scoped_project", return_value=project),
     ):

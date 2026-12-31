@@ -359,7 +359,7 @@ def test_the_release_and_eval_stories_read_as_written(
 
     settings.WHY_EXPLAINER = True
     # The span lanes read nothing here, as for a project with no spans.
-    monkeypatch.setattr(events, "clickhouse_rows", lambda *args, **kwargs: [])
+    monkeypatch.setattr(events, "connected_rows", lambda *args, **kwargs: [])
     end = _end()
     _run(organization, workspace, end)
     by_key = {story.key: story for story in scenarios.STORIES}

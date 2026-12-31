@@ -618,35 +618,8 @@ def test_r4_1_config_opened_right_after_create_is_found(
     assert body.get("result", body)["id"] == config_id
 
 
-class _Spans:
-    """The ClickHouse span reader, returning the spans it is given."""
-
-    def __init__(self, spans):
-        self.spans = spans
-        self.asked = []
-
-    def __call__(self):
-        return self
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def list_by_project(self, project_id, **filters):
-        self.asked.append((project_id, filters))
-        return self.spans
-
-    def ids_by_project(self, project_id, **filters):
-        # The id-only read run_evaluation makes: same filters, ids only.
-        self.asked.append((project_id, filters))
-        return [str(span.id) for span in self.spans]
-
-
 def test_r4_1_rerun_right_after_create_saves_the_result(
     lagging_replica,  # noqa: F811
-    settings,
     auth_client,
     project,
     eval_template,
@@ -656,12 +629,12 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
 ):
     """Re-running a config created a moment ago: the request finds it, the
     evaluation it dispatches finds it, and the result is saved. Only the
-    model call, the cost log and the ClickHouse span listing are stubbed."""
-    import tracer.services.trajectdb.span_reader as span_reader
+    model call and the cost log are stubbed."""
     import tracer.utils.eval as eval_module
     import tracer.views.custom_eval_config as custom_eval_config_view
+    from tracer.services.trajectdb.span_reader import TrajectDbSpanReader
+    from tracer.tests._tdb_seed import seed_span
 
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
     version = ProjectVersion.objects.create(project=project, name="A", version="A")
     trace = Trace.objects.create(project=project, project_version=version)
     span = ObservationSpan.objects.create(
@@ -673,6 +646,7 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
         input={"question": "What is the capital of France?"},
         output={"answer": "Paris"},
     )
+    seed_span(span)
     lagging_replica.freeze()
     created = auth_client.post(
         CONFIG_URL,
@@ -691,8 +665,14 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
     version.save(update_fields=["eval_tags"])
     assert not CustomEvalConfig.objects.filter(pk=config_id).exists()
 
-    reader = _Spans([SimpleNamespace(id=span.id)])
-    monkeypatch.setattr(span_reader, "get_reader", reader)
+    asked = []
+    ids_by_project = TrajectDbSpanReader.ids_by_project
+
+    def listing(reader, project_id, **filters):
+        asked.append((project_id, filters))
+        return ids_by_project(reader, project_id, **filters)
+
+    monkeypatch.setattr(TrajectDbSpanReader, "ids_by_project", listing)
     # The worker runs the dispatched evaluation in place. run_evaluation
     # dispatches through ``apply_async`` (it sets a start deadline).
     run_in_place = eval_module.evaluate_observation_span._original_func
@@ -708,7 +688,7 @@ def test_r4_1_rerun_right_after_create_saves_the_result(
         format="json",
     )
     assert response.status_code == 200, response.data
-    assert reader.asked == [
+    assert asked == [
         (
             str(project.pk),
             {

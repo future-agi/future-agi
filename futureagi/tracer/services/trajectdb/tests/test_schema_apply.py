@@ -111,7 +111,16 @@ def test_retention_purge_tombstone_and_cleanup(live_client):
     trace_id = "11111111111111111111111111111111"
     result = run_retention(live_client, [RetentionItem("project-live", trace_id)], dry_run=False)
     assert result.purged == result.tombstones == 1
-    assert set(result.optimized) == {"saved_tags", "feedbacks", "ground_truths", "dataset_embeddings", "trace_input_embeddings", "error_embeddings", "agentcc_semantic_cache"}
+    assert set(result.optimized) == {
+        "saved_tags",
+        "feedbacks",
+        "ground_truths",
+        "dataset_embeddings",
+        "trace_input_embeddings",
+        "error_embeddings",
+        "agentcc_semantic_cache",
+        "span_search_index",
+    }
     # Recorded with dashes, whatever spelling it was asked with: the collector looks
     # a late span up by that text.
     body = live_client.execute("SELECT project_id, trace_id FROM deleted_traces WHERE project_id = 'project-live' FORMAT TSV")
@@ -152,6 +161,77 @@ def test_purge_trace_records_the_trace_and_then_erases_it(live_client):
     purge_trace(live_client, "mine", trace_id)
     assert _spans(live_client, trace_id) == []
     assert _tombstones(live_client, trace_id) == ["mine"]
+
+
+def test_retention_erases_span_search_index_without_touching_other_project(live_client, monkeypatch):
+    from tracer.services.trajectdb import retention as retention_mod
+
+    trace_id = str(uuid.uuid4())
+    undashed = trace_id.replace("-", "")
+    secret = f"secret_ret_{uuid.uuid4().hex}"
+    future_version = time.time_ns() + 10**15
+    _store(live_client, "mine", trace_id, "a1", "a2", "a3")
+    _store(live_client, "theirs", trace_id, "b1")
+    rows = "\n".join(
+        json.dumps(row)
+        for row in (
+            {"project_id": "mine", "trace_id": trace_id, "span_id": "a1", "input_text": f"{secret} dashed", "output_text": "out1", "_version": 1, "is_deleted": 0},
+            {"project_id": "mine", "trace_id": undashed, "span_id": "a2", "input_text": f"{secret} undashed", "output_text": "out2", "_version": 1, "is_deleted": 0},
+            {"project_id": "mine", "trace_id": trace_id, "span_id": "a3", "input_text": f"{secret} skewed", "output_text": "out3", "_version": future_version, "is_deleted": 0},
+            {"project_id": "theirs", "trace_id": trace_id, "span_id": "b1", "input_text": "keep theirs", "output_text": "out4", "_version": 1, "is_deleted": 0},
+        )
+    )
+    live_client.execute(f"INSERT INTO span_search_index FORMAT JSONEachRow\n{rows}")
+
+    executed: list[str] = []
+
+    class Recording:
+        def execute(self, sql: str) -> str:
+            executed.append(sql)
+            return live_client.execute(sql)
+
+    monkeypatch.setattr(retention_mod, "_INDEX_PAGE", 2)
+    purge_trace(Recording(), "mine", trace_id)
+    assert not any(
+        "DELETE FROM span_search_index" in sql.upper() for sql in executed
+    ), "retention must tombstone span_search_index instead of running DELETE"
+
+    remaining = live_client.execute(
+        f"SELECT project_id, span_id FROM span_search_index WHERE trace_id IN ('{trace_id}', '{undashed}') ORDER BY project_id, span_id FORMAT TSV"
+    ).splitlines()
+    assert remaining == ["theirs\tb1"]
+    remaining_final = live_client.execute(
+        f"SELECT project_id, span_id FROM span_search_index FINAL WHERE trace_id IN ('{trace_id}', '{undashed}') ORDER BY project_id, span_id FORMAT TSV"
+    ).splitlines()
+    assert remaining_final == ["theirs\tb1"]
+    ilike_hits = live_client.execute(
+        f"SELECT span_id FROM span_search_index WHERE input_text ILIKE '%{secret}%' FORMAT TSV"
+    ).splitlines()
+    assert ilike_hits == []
+
+    # Re-inserting an erased key with a strictly newer _version restores visibility.
+    reborn_text = f"reborn_{uuid.uuid4().hex}"
+    reborn_version = future_version + 10
+    reborn = json.dumps(
+        {
+            "project_id": "mine",
+            "trace_id": trace_id,
+            "span_id": "a3",
+            "start_ns": 1_796_083_200_000_000_000,
+            "parent_span_id": "",
+            "is_root": 1,
+            "tags_text": "[]",
+            "input_text": reborn_text,
+            "output_text": "ok",
+            "_version": reborn_version,
+            "is_deleted": 0,
+        }
+    )
+    live_client.execute(f"INSERT INTO span_search_index FORMAT JSONEachRow\n{reborn}")
+    reborn_hits = live_client.execute(
+        f"SELECT span_id FROM span_search_index WHERE project_id = 'mine' AND input_text ILIKE '%{reborn_text}%' FORMAT TSV"
+    ).splitlines()
+    assert reborn_hits == ["a3"]
 
 
 def test_a_trace_is_recorded_before_it_is_erased(live_client):

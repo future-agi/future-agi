@@ -3,82 +3,36 @@
 Covers:
 1. Property catalog (`source_adapters._SYSTEM_PROPERTY_SPECS`) and dashboard
    metrics catalog (`dashboard_metrics_catalog.build_metrics_catalog`).
-2. `filter_value_reads` (legacy + cursor pagination + URL source spec) via
-   `ENVIRONMENT_READ_SQL` / `RELEASE_READ_SQL`, strict parameter binding,
-   and fail-closed empty project scope.
-3. `ClickHouseFilterBuilderV2` default `NORMAL` promotion vs explicit
-   `SPAN_ATTRIBUTE`, and intentional v1 `SYSTEM_METRIC_MAP` scoping.
-4. `DashboardQueryBuilder` and `DashboardQueryBuilderV2` filters, breakdowns,
-   metrics, `is_set`/`is_not_set`, expression qualification, and exact replay.
-5. 300-trace embedded ClickHouse (`chdb`) execution across two tenant projects
-   verifying 039 columns, pre-039 `attrs_string` + `resource_attrs` fallbacks,
-   soft-delete exclusion, and strict cross-tenant isolation.
+2. The filter's picker (whole and page by page), the trace list and a dashboard
+   over the same spans of two projects: the values resolved from the span's
+   attributes or its resource, without deleted spans and without the other
+   project's.
 """
 
 from __future__ import annotations
 
-import json
-import re
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
-from tracer.services.trajectdb.filter_value_reads import (
-    read_span_system_filter_value_cursor_page,
-    read_span_system_filter_values,
-)
+from tracer.models.project import Project
+from tracer.services.dashboard_metrics_catalog import build_metrics_catalog
 from tracer.services.property_catalog.models import PropertyRole
 from tracer.services.property_catalog.source_adapters import (
     canonical_system_definitions,
     system_property_value_adapter,
 )
-from tracer.services.trajectdb.query_builders.dashboard import DashboardQueryBuilderV2
-from tracer.services.trajectdb.query_builders.filters import ClickHouseFilterBuilderV2
-from tracer.services.dashboard_metrics_catalog import build_metrics_catalog
+from tracer.services.topics import scope
+from tracer.services.trajectdb.filter_value_reads import (
+    read_span_system_filter_value_cursor_page,
+    read_span_system_filter_values,
+)
+from tracer.services.trajectdb.writers.deletes import delete_spans
+from tracer.tests._tdb_seed import seed_spans
 
-TENANT_A_PROJECT = str(UUID(int=101))
-TENANT_B_PROJECT = str(UUID(int=202))
 BASE_TIME = datetime(2026, 12, 17, 0, 0, 0, tzinfo=UTC)
-
-_PARAM_RE = re.compile(r"%\((?P<name>[A-Za-z0-9_]+)\)s")
-
-
-def _ch_literal(value: object) -> str:
-    if value is None:
-        return "NULL"
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, (int, float)):
-        return str(value)
-    if isinstance(value, datetime):
-        utc_dt = value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
-        return f"'{utc_dt.strftime('%Y-%m-%d %H:%M:%S.%f')}'"
-    if isinstance(value, (list, tuple)):
-        inner = ", ".join(_ch_literal(item) for item in value)
-        return f"[{inner}]"
-    escaped = str(value).replace("\\", "\\\\").replace("'", "\\'")
-    return f"'{escaped}'"
-
-
-def _render_chdb_sql(sql: str, params: dict[str, object]) -> str:
-    def _replace(match: re.Match[str]) -> str:
-        key = match.group("name")
-        return _ch_literal(params[key])
-
-    return _PARAM_RE.sub(_replace, sql)
-
-
-def _chdb_query_rows(
-    session: object, sql: str, params: dict[str, object]
-) -> list[dict[str, object]]:
-    rendered = _render_chdb_sql(sql, params)
-    # Strip SETTINGS clauses unsupported by embedded chdb if needed? Keep real SQL first.
-    raw = session.query(rendered, "JSONEachRow").bytes().decode("utf-8").strip()  # type: ignore[attr-defined]
-    if not raw:
-        return []
-    return [json.loads(line) for line in raw.splitlines() if line.strip()]
 
 
 @pytest.mark.unit
@@ -114,332 +68,188 @@ def test_property_catalog_and_dashboard_metrics_catalog_include_environment_and_
     assert by_name["release"]["property_id"] == "system_attribute:traces:release"
 
 
-@pytest.mark.unit
-def test_300_trace_chdb_end_to_end_environment_and_release_queries():
-    chdb = pytest.importorskip("chdb")
-    session = chdb.session.Session()
-    session.query(
-        """
-        CREATE TABLE spans (
-            project_id UUID,
-            org_id UUID DEFAULT toUUID('00000000-0000-0000-0000-000000000000'),
-            project_version_id Nullable(UUID) DEFAULT NULL,
-            trace_id String,
-            id String,
-            parent_span_id Nullable(String),
-            trace_session_id Nullable(UUID),
-            end_user_id Nullable(UUID),
-            prompt_version_id Nullable(UUID),
-            prompt_label_id Nullable(UUID),
-            custom_eval_config_id Nullable(UUID) DEFAULT NULL,
-            name String DEFAULT '',
-            observation_type LowCardinality(String),
-            service_name LowCardinality(String),
-            status LowCardinality(String) DEFAULT 'OK',
-            status_message String DEFAULT '',
-            model LowCardinality(String) DEFAULT '',
-            provider LowCardinality(String) DEFAULT '',
-            gen_ai_system LowCardinality(String) DEFAULT '',
-            gen_ai_operation LowCardinality(String) DEFAULT '',
-            operation_name LowCardinality(String) DEFAULT '',
-            start_time DateTime64(6, 'UTC'),
-            end_time DateTime64(6, 'UTC'),
-            latency_ms Float64 DEFAULT 10.0,
-            cost Float64 DEFAULT 0.01,
-            prompt_tokens UInt32 DEFAULT 0,
-            completion_tokens UInt32 DEFAULT 0,
-            total_tokens UInt32 DEFAULT 0,
-            input String DEFAULT '',
-            output String DEFAULT '',
-            input_gcs_url String DEFAULT '',
-            output_gcs_url String DEFAULT '',
-            tags String DEFAULT '[]',
-            eval_status LowCardinality(String) DEFAULT '',
-            semconv_source LowCardinality(String) DEFAULT '',
-            attrs_string Map(String, String),
-            attrs_number Map(String, Float64),
-            attrs_bool Map(String, UInt8),
-            attributes_extra String DEFAULT '{}',
-            span_events String DEFAULT '[]',
-            resource_attrs JSON,
-            metadata String DEFAULT '{}',
-            created_at DateTime64(6, 'UTC') DEFAULT now64(6),
-            updated_at DateTime64(6, 'UTC') DEFAULT now64(6),
-            environment LowCardinality(String) DEFAULT 'default',
-            release LowCardinality(String) DEFAULT '',
-            is_deleted UInt8 DEFAULT 0,
-            _version UInt64 DEFAULT 1
-        ) ENGINE = ReplacingMergeTree(_version)
-        ORDER BY (project_id, observation_type, service_name, toStartOfHour(start_time), trace_id, id)
-        """
+ENTERPRISE = {"customer.tier": "enterprise"}
+# How many traces, their span attributes and their resource.
+_GROUPS = {
+    "prod": (8, {**ENTERPRISE, "environment": "prod", "release": "v2.1.0"}, {}),
+    "staging": (
+        6,
+        {
+            **ENTERPRISE,
+            "deployment.environment.name": "staging",
+            "service.version": "v2.2.0",
+        },
+        {},
+    ),
+    "canary": (
+        5,
+        {},
+        {"deployment.environment": "canary", "langfuse.release": "r-2026.12"},
+    ),
+    "default": (3, {}, {}),
+    "deleted-env": (2, {"environment": "deleted-env", "release": "deleted-rel"}, {}),
+}
+
+
+@pytest.fixture
+def traces(observe_project):
+    """The trace ids by environment, beside a project with values of its own."""
+    other = Project.objects.create(
+        name="Other Observe Project",
+        organization=observe_project.organization,
+        workspace=observe_project.workspace,
+        model_type=observe_project.model_type,
+        trace_type="observe",
     )
+    ids: dict[str, set[str]] = {}
+    rows = []
 
-    # Seed 300 traces: 240 in TENANT_A_PROJECT + 60 in TENANT_B_PROJECT.
-    # Breakdown of TENANT_A_PROJECT (240 traces):
-    # - 80 live traces with 039 populated columns: environment='prod', release='v2.1.0'
-    # - 60 live traces (pre-039 columns 'default'/'') with attrs_string fallback:
-    #     deployment.environment.name='staging', service.version='v2.2.0'
-    # - 50 live traces (pre-039 columns 'default'/'') with resource_attrs JSON fallback:
-    #     deployment.environment='canary', langfuse.release='r-2026.12'
-    # - 30 live traces with unset environment ('default') and unset release ('')
-    # - 20 traces written then tombstoned at _version=2 (environment='deleted-env', release='deleted-rel')
-    # Breakdown of TENANT_B_PROJECT (60 traces):
-    # - 60 live traces with environment='tenant-b-secret-env', release='tenant-b-secret-rel'
-    rows_sql: list[str] = []
+    def add(project, name, count, attributes, resource):
+        for _ in range(count):
+            trace = str(uuid4())
+            ids.setdefault(name, set()).add(trace)
+            at = BASE_TIME + timedelta(seconds=len(rows))
+            rows.append(
+                {
+                    "project_id": str(project.id),
+                    "trace_id": trace,
+                    "id": f"{trace}-root",
+                    "name": "root",
+                    "observation_type": "llm",
+                    "status": "OK",
+                    "start_time": at,
+                    "end_time": at,
+                    "span_attributes": attributes,
+                    "resource_attributes": resource,
+                }
+            )
 
-    def add_row(
-        *,
-        project_id: str,
-        trace_idx: int,
-        env_col: str = "default",
-        rel_col: str = "",
-        attrs_str: dict[str, str] | None = None,
-        resource_json: dict[str, str] | None = None,
-        is_deleted: int = 0,
-        version: int = 1,
-    ) -> None:
-        ts = (BASE_TIME + timedelta(seconds=trace_idx)).strftime(
-            "%Y-%m-%d %H:%M:%S.000000"
-        )
-        map_items = ", ".join(
-            f"{_ch_literal(k)}: {_ch_literal(v)}" for k, v in (attrs_str or {}).items()
-        )
-        res_lit = _ch_literal(json.dumps(resource_json or {}))
-        rows_sql.append(
-            f"('{project_id}', 'trace-{trace_idx}', 'span-{trace_idx}', NULL, NULL, NULL, NULL, NULL, "
-            f"'root', 'llm', 'api', 'OK', '', 'gpt-4o', 'openai', '{ts}', '{ts}', 10.0, 0.01, "
-            f"10, 5, 15, '', '', '[]', {{{map_items}}}, {{}}, {{}}, '{{}}', '[]', {res_lit}, '{{}}', "
-            f"{_ch_literal(env_col)}, {_ch_literal(rel_col)}, {is_deleted}, {version})"
-        )
-
-    for i in range(80):
-        add_row(
-            project_id=TENANT_A_PROJECT,
-            trace_idx=i,
-            env_col="prod",
-            rel_col="v2.1.0",
-            attrs_str={"customer.tier": "enterprise"},
-        )
-    for i in range(80, 140):
-        add_row(
-            project_id=TENANT_A_PROJECT,
-            trace_idx=i,
-            attrs_str={
-                "deployment.environment.name": "staging",
-                "service.version": "v2.2.0",
-                "customer.tier": "enterprise",
-            },
-        )
-    for i in range(140, 190):
-        add_row(
-            project_id=TENANT_A_PROJECT,
-            trace_idx=i,
-            resource_json={
-                "deployment.environment": "canary",
-                "langfuse.release": "r-2026.12",
-            },
-        )
-    for i in range(190, 220):
-        add_row(project_id=TENANT_A_PROJECT, trace_idx=i)
-    for i in range(220, 240):
-        add_row(
-            project_id=TENANT_A_PROJECT,
-            trace_idx=i,
-            env_col="deleted-env",
-            rel_col="deleted-rel",
-            is_deleted=0,
-            version=1,
-        )
-        add_row(
-            project_id=TENANT_A_PROJECT,
-            trace_idx=i,
-            env_col="deleted-env",
-            rel_col="deleted-rel",
-            is_deleted=1,
-            version=2,
-        )
-    for i in range(240, 300):
-        add_row(
-            project_id=TENANT_B_PROJECT,
-            trace_idx=i,
-            env_col="tenant-b-secret-env",
-            rel_col="tenant-b-secret-rel",
-            attrs_str={"customer.tier": "enterprise"},
-        )
-
-    insert_prefix = (
-        "INSERT INTO spans (project_id, trace_id, id, parent_span_id, "
-        "trace_session_id, end_user_id, prompt_version_id, prompt_label_id, "
-        "name, observation_type, service_name, status, status_message, model, "
-        "provider, start_time, end_time, latency_ms, cost, prompt_tokens, "
-        "completion_tokens, total_tokens, input, output, tags, attrs_string, "
-        "attrs_number, attrs_bool, attributes_extra, span_events, resource_attrs, "
-        "metadata, environment, release, is_deleted, _version) VALUES "
+    for name, (count, attributes, resource) in _GROUPS.items():
+        add(observe_project, name, count, attributes, resource)
+    foreign = {"environment": "other-env", "release": "other-rel", **ENTERPRISE}
+    add(other, "other-env", 4, foreign, {})
+    seed_spans(rows)
+    delete_spans(
+        [
+            (str(observe_project.id), trace, f"{trace}-root")
+            for trace in ids["deleted-env"]
+        ]
     )
-    session.query("".join((insert_prefix, ", ".join(rows_sql))))
+    return ids
 
-    def execute_ch(
-        sql: str, params: dict[str, object], **_kwargs: object
-    ) -> SimpleNamespace:
-        return SimpleNamespace(data=_chdb_query_rows(session, sql, params))
 
-    analytics = SimpleNamespace(execute_ch_query=execute_ch)
+@pytest.mark.django_db
+def test_the_picker_offers_the_values_of_the_live_spans(observe_project, traces):
+    def whole(name):
+        return read_span_system_filter_values(
+            None,
+            project_ids=[str(observe_project.id)],
+            metric_name=name,
+            now=BASE_TIME + timedelta(hours=1),
+        ).values
 
-    # 1. filter_value_reads (legacy + cursor) — exact values & tenant/delete exclusion.
-    env_legacy = read_span_system_filter_values(
-        analytics,
-        project_ids=[TENANT_A_PROJECT],
-        metric_name="environment",
-        now=BASE_TIME + timedelta(hours=1),
-    )
-    assert env_legacy.values == ("canary", "default", "prod", "staging")
-    assert "tenant-b-secret-env" not in env_legacy.values
-    assert "deleted-env" not in env_legacy.values
-
-    rel_legacy = read_span_system_filter_values(
-        analytics,
-        project_ids=[TENANT_A_PROJECT],
-        metric_name="release",
-        now=BASE_TIME + timedelta(hours=1),
-    )
-    assert rel_legacy.values == ("r-2026.12", "v2.1.0", "v2.2.0")
-    assert "tenant-b-secret-rel" not in rel_legacy.values
-    assert "deleted-rel" not in rel_legacy.values
-
-    def drain_cursor(metric_name: str, *, search: str = "") -> tuple[str, ...]:
-        collected: list[str] = []
-        seg_end = None
-        seg_start = None
-        val_after = None
-        seen_digests: tuple[str, ...] = ()
-        for _ in range(10):
+    def by_page(name, search=""):
+        found: list[str] = []
+        position: dict = {}
+        for _ in range(20):
             page = read_span_system_filter_value_cursor_page(
-                analytics,
-                project_ids=[TENANT_A_PROJECT],
-                metric_name=metric_name,
+                None,
+                project_ids=[str(observe_project.id)],
+                metric_name=name,
                 search=search,
                 window_start=BASE_TIME,
-                window_end=BASE_TIME + timedelta(seconds=305),
-                page_size=50,
-                segment_end=seg_end,
-                segment_start=seg_start,
-                value_after=val_after,
-                seen_value_digests=seen_digests,
+                window_end=BASE_TIME + timedelta(minutes=5),
+                page_size=2,
+                **position,
             )
-            collected.extend(page.values)
+            found.extend(page.values)
             if page.browse_status == "exhausted":
-                return tuple(sorted(collected))
-            seg_end = page.next_segment_end
-            seg_start = page.next_segment_start
-            val_after = page.next_value_after
-            seen_digests = page.seen_value_digests
-        raise AssertionError("cursor pagination did not exhaust within 10 pages")
-
-    assert drain_cursor("environment", search="stag") == ("staging",)
-    assert drain_cursor("release") == ("r-2026.12", "v2.1.0", "v2.2.0")
-
-    # 2. ClickHouseFilterBuilderV2 span/trace filtering on real CH SQL.
-    for target_env, expected_count in (
-        ("prod", 80),
-        ("staging", 60),
-        ("canary", 50),
-        ("default", 30),
-        ("tenant-b-secret-env", 0),
-        ("deleted-env", 0),
-    ):
-        fb = ClickHouseFilterBuilderV2(query_mode="span")
-        where_sql, fb_params = fb.translate(
-            [
-                {
-                    "column_id": "environment",
-                    "filter_config": {
-                        "col_type": "SYSTEM_METRIC",
-                        "filter_type": "text",
-                        "filter_op": "equals",
-                        "filter_value": target_env,
-                    },
-                }
-            ]
-        )
-        count_query = " ".join(
-            (
-                "SELECT count() AS cnt FROM spans FINAL",
-                "WHERE project_id = %(pid)s AND is_deleted = 0 AND",
-                where_sql,
-            )
-        )
-        rows = _chdb_query_rows(
-            session,
-            count_query,
-            {"pid": TENANT_A_PROJECT, **fb_params},
-        )
-        assert int(str(rows[0]["cnt"])) == expected_count
-
-    # 3. DashboardQueryBuilderV2 breakdown by environment & release + combined exact replay.
-    dashboard_base = {
-        "project_ids": [TENANT_A_PROJECT],
-        "start_date": (BASE_TIME - timedelta(hours=1)).isoformat(),
-        "end_date": (BASE_TIME + timedelta(hours=1)).isoformat(),
-        "granularity": "hour",
-        "metrics": [
-            {
-                "name": "trace_count",
-                "type": "system_metric",
-                "aggregation": "count_distinct",
+                return tuple(sorted(found))
+            position = {
+                "segment_end": page.next_segment_end,
+                "segment_start": page.next_segment_start,
+                "value_after": page.next_value_after,
+                "seen_value_digests": page.seen_value_digests,
             }
-        ],
-    }
-    bd_builder = DashboardQueryBuilderV2(
-        {
-            **dashboard_base,
-            "breakdowns": [{"type": "system_metric", "name": "environment"}],
-        }
-    )
-    bd_sql, bd_params = bd_builder._build_metric_query_for_snapshot_mode(
-        bd_builder.metrics[0], latest_state=True
-    )
-    bd_rows = _chdb_query_rows(session, bd_sql, bd_params)
-    env_counts = {str(r["breakdown_value"]): int(str(r["value"])) for r in bd_rows}
-    assert env_counts == {"prod": 80, "staging": 60, "canary": 50, "default": 30}
-    assert "tenant-b-secret-env" not in env_counts
-    assert "deleted-env" not in env_counts
+        raise AssertionError("the pages did not end")
 
-    # Combined custom_attribute + environment filter hits exact replay path!
-    replay_builder = DashboardQueryBuilderV2(
+    environments = ("canary", "default", "prod", "staging")
+    releases = ("r-2026.12", "v2.1.0", "v2.2.0")
+    assert whole("environment") == by_page("environment") == environments
+    assert whole("release") == by_page("release") == releases
+    assert by_page("environment", search="stag") == ("staging",)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("environment", [*_GROUPS, "other-env"])
+def test_the_list_filter_keeps_the_traces_of_the_environment(
+    observe_project, traces, environment
+):
+    item = {
+        "column_id": "environment",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "equals",
+            "filter_value": environment,
+        },
+    }
+    window = (BASE_TIME - timedelta(hours=1), BASE_TIME + timedelta(hours=1))
+    kept = scope.matching_unit_ids(str(observe_project.id), "traces", [item], window)
+    gone = environment in {"deleted-env", "other-env"}
+    assert kept == (set() if gone else traces[environment])
+
+
+def _breakdown(client, project, name, *filters):
+    """The number of traces by the value of ``name``."""
+    response = client.post(
+        "/tracer/dashboard/query/",
         {
-            **dashboard_base,
-            "filters": [
+            "project_ids": [str(project.id)],
+            "granularity": "day",
+            "time_range": {
+                "custom_start": (BASE_TIME - timedelta(hours=1)).isoformat(),
+                "custom_end": (BASE_TIME + timedelta(hours=1)).isoformat(),
+            },
+            "metrics": [
                 {
-                    "metric_type": "custom_attribute",
-                    "metric_name": "customer.tier",
-                    "operator": "equal_to",
-                    "value": "enterprise",
-                    "canonical_filter": {
-                        "column_id": "customer.tier",
-                        "filter_config": {
-                            "col_type": "SPAN_ATTRIBUTE",
-                            "filter_type": "text",
-                            "filter_op": "equals",
-                            "filter_value": "enterprise",
-                        },
-                    },
-                },
-                {
-                    "metric_type": "system_metric",
-                    "metric_name": "environment",
-                    "operator": "equal_to",
-                    "value": "staging",
-                },
+                    "id": "trace_count",
+                    "name": "trace_count",
+                    "type": "system_metric",
+                    "aggregation": "count_distinct",
+                }
             ],
-            "breakdowns": [{"type": "system_metric", "name": "release"}],
-        }
+            "breakdowns": [{"type": "system_metric", "name": name}],
+            "filters": list(filters),
+        },
+        format="json",
     )
-    replay_sql, replay_params = replay_builder._build_metric_query_for_snapshot_mode(
-        replay_builder.metrics[0], latest_state=True
-    )
-    replay_rows = _chdb_query_rows(session, replay_sql, replay_params)
-    assert {str(r["breakdown_value"]): int(str(r["value"])) for r in replay_rows} == {
-        "v2.2.0": 60
+    assert response.status_code == 200, response.content
+    (metric,) = response.json()["result"]["metrics"]
+    return {
+        series["name"]: sum(point["value"] or 0 for point in series["data"])
+        for series in metric["series"]
     }
 
 
+@pytest.mark.django_db
+def test_a_dashboard_counts_by_environment_and_release(
+    auth_client, observe_project, traces
+):
+    counts = _breakdown(auth_client, observe_project, "environment")
+    assert counts == {"prod": 8, "staging": 6, "canary": 5, "default": 3}
+
+    enterprise = {
+        "metric_type": "custom_attribute",
+        "metric_name": "customer.tier",
+        "operator": "equal_to",
+        "value": "enterprise",
+    }
+    staging = {
+        "metric_type": "system_metric",
+        "metric_name": "environment",
+        "operator": "equal_to",
+        "value": "staging",
+    }
+    counts = _breakdown(auth_client, observe_project, "release", enterprise, staging)
+    assert counts == {"v2.2.0": 6}

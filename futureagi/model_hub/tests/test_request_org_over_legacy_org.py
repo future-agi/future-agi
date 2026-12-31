@@ -2,7 +2,7 @@
 for the request, never the one the legacy ``User.organization`` FK names.
 
 U's FK names A; U works in B. Before this change the performance views read
-ClickHouse with A's id, a voice created on a request with no organization was
+the events with A's id, a voice created on a request with no organization was
 saved in A, and annotation assignment accepted or refused a user by the FK
 rather than by their membership.
 """
@@ -54,32 +54,26 @@ def _voice_payload(name):
 @pytest.mark.integration
 @pytest.mark.django_db
 class TestModelHubFollowsTheRequestOrganization:
-    def test_performance_details_are_read_in_the_working_organization(
-        self, orgs, monkeypatch
-    ):
+    def test_performance_details_are_read_in_the_working_organization(self, orgs):
         org_a, ws_a, org_b, ws_b = orgs
-        model = _create_model(org_b, ws_b, "request-org-model")
-        metric = _create_metric(model)
-        read_with = []
-
-        def details(organization_id, *args, **kwargs):
-            read_with.append(str(organization_id))
-            return []
-
-        monkeypatch.setattr(
-            "model_hub.views.performance.calculate_performance_details", details
-        )
         u = member_of_b_with_fk_a(org_a, ws_a, org_b, ws_b)
 
-        response = signed_in(u, org_b, ws_b).post(
-            f"/model-hub/performance/detail/{model.id}/",
-            _performance_detail_payload(metric.id),
-            format="json",
-        )
-        clear_workspace_context()
+        def details(org, ws, name):
+            model = _create_model(org, ws, name)
+            metric = _create_metric(model)
+            response = signed_in(u, org_b, ws_b).post(
+                f"/model-hub/performance/detail/{model.id}/",
+                _performance_detail_payload(metric.id),
+                format="json",
+            )
+            clear_workspace_context()
+            return response
 
-        assert response.status_code == status.HTTP_200_OK, response.content
-        assert read_with == [str(org_b.id)]
+        working = details(org_b, ws_b, "request-org-model")
+        assert working.status_code == status.HTTP_200_OK, working.content
+        # A model of the organization only the FK names is not found.
+        legacy = details(org_a, ws_a, "legacy-org-model")
+        assert legacy.status_code == status.HTTP_404_NOT_FOUND, legacy.content
 
     def test_without_a_request_organization_no_voice_is_saved(self, orgs):
         org_a, ws_a, org_b, ws_b = orgs

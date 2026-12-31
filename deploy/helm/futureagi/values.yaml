@@ -415,11 +415,16 @@ trajectdb:
     # -- TrajectDB query memory ceiling in MiB.
     maxQueryMemoryMb: 512
     # TLS of the bundled server. The certificate Secret is also the default
-    # source for the CA that clients use to verify the Service.
+    # source for the CA that clients use to verify the Service. Include both
+    # the in-cluster Service DNS names (<release>-trajectdb,
+    # <release>-trajectdb.<namespace>.svc,
+    # <release>-trajectdb.<namespace>.svc.cluster.local) for other pods and
+    # loopback SANs (DNS:localhost, IP:127.0.0.1) for the co-located
+    # trajectdb-reconcile sidecar.
     tls:
       # -- Enable TLS on the bundled server.
       enabled: false
-      # -- Existing Secret containing the server certificate, key and CA.
+      # -- Existing Secret containing the server certificate, key and CA. Include SANs for the in-cluster Service DNS names plus DNS:localhost and IP:127.0.0.1 (for the co-located trajectdb-reconcile loopback sidecar).
       existingSecret: ""
       # -- Key in tls.existingSecret containing the server certificate.
       certKey: tls.crt
@@ -457,6 +462,75 @@ trajectdb:
     podSecurityContext: {}
     # -- Container securityContext of the bundled TrajectDB.
     containerSecurityContext: {}
+    objectStore:
+      # -- Enable TrajectDB's durable GCS, S3 or file object-store tier.
+      enabled: false
+      # -- Object-store URI. Required when objectStore.enabled=true.
+      uri: ""
+      # -- Make the bundled writer primary and publish immutable manifests.
+      primary: true
+      # -- Publish interval for object-store manifests, in milliseconds.
+      publishIntervalMs: 1000
+      # -- Local NVMe block-cache capacity for remote reads, in GiB.
+      nvmeCacheGb: 20
+      # -- In-memory LRU block-cache capacity for remote reads, in MiB.
+      blockCacheMb: 1024
+      # -- Enable online tenant-partitioned SCOL compaction.
+      autoTenantCompaction: true
+      # -- Optional GCS API endpoint override.
+      gcsEndpoint: ""
+      # -- Optional root CA PEM file path for GCS HTTPS (--gcs-ca-cert). When empty and `caBundle` (or `global.caBundle`) is configured, defaults to the mounted CA bundle path.
+      gcsCaCert: ""
+      # -- Optional S3 API endpoint override (--s3-endpoint).
+      s3Endpoint: ""
+      # -- Optional S3 region override (--s3-region).
+      s3Region: ""
+      # -- Optional root CA PEM file path for S3 HTTPS (--s3-ca-cert). When empty and `caBundle` (or `global.caBundle`) is configured, defaults to the mounted CA bundle path.
+      s3CaCert: ""
+      # Root CA PEM bundle mounted read-only at /run/trajectdb/object-store-ca/ca.crt in the writer and read-only readers. Required for gs:// or HTTPS s3:// stores on minimal TrajectDB container images that omit /etc/ssl/certs/ca-certificates.crt.
+      caBundle:
+        # -- ConfigMap holding the root CA PEM bundle for object-store HTTPS. Use `configMap` or `secret`, not both.
+        configMap: ""
+        # -- Secret holding the root CA PEM bundle for object-store HTTPS.
+        secret: ""
+        # -- Key of the CA PEM bundle in `caBundle.configMap` or `caBundle.secret`.
+        key: ca.crt
+      # -- Existing Secret containing optional GCS HMAC credentials.
+      hmacExistingSecret: ""
+      # -- Key in hmacExistingSecret containing the GCS HMAC access key.
+      hmacAccessKeyKey: GCS_HMAC_ACCESS_KEY_ID
+      # -- Key in hmacExistingSecret containing the GCS HMAC secret key.
+      hmacSecretKeyKey: GCS_HMAC_SECRET_ACCESS_KEY
+      # -- Annotations for a GKE Workload Identity ServiceAccount.
+      serviceAccountAnnotations: {}
+    tiering:
+      # -- Enable the documented Hot to Warm to Cold to Tape to Expire policy.
+      enabled: false
+      # -- Move hot data to warm after this many days.
+      warmAfterDays: 7
+      # -- Move warm data to cold after this many days.
+      coldAfterDays: 30
+      # -- Move cold data to tape after this many days.
+      tapeAfterDays: 90
+      # -- Expire data after this many days.
+      expireAfterDays: 365
+      # -- Preserve evaluation scores when traces expire.
+      keepEvalScoresForever: true
+    readers:
+      # -- Run read-only horizontal TrajectDB object-store replicas.
+      enabled: false
+      # -- Number of read-only replicas.
+      replicaCount: 2
+      # -- Local NVMe block-cache capacity per reader, in GiB.
+      nvmeCacheGb: 20
+      # -- In-memory LRU block-cache capacity per reader, in MiB.
+      blockCacheMb: 1024
+      # -- Optional audit ledger file path (--audit-log-path) for read-only replicas. Empty: readers store their scratch and audit ledger under the pod-local `--data /var/lib/trajectdb-reader` emptyDir volume.
+      auditLogPath: ""
+      # -- Resources of each read-only TrajectDB reader.
+      resources:
+        requests: { cpu: 250m, memory: 512Mi }
+        limits: { cpu: "1", memory: 2Gi }
   # -- Dimension tables copied to every coordinator shard before initial load.
   coordinator:
     broadcastDimensionTables:

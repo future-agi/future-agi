@@ -13,6 +13,7 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.trace import Trace
 from tracer.models.trace_session import TraceSession
 from tracer.selectors.eval_tasks.row_resolver import (
+    EvalTaskSelectionRejected,
     iter_desired_rows,
     resolve_desired_rows,
 )
@@ -216,7 +217,7 @@ class TestScopingAndFilters:
         # Defensive: a row_type outside the enum fails fast, not silently.
         task = _make_task(project)
         task.row_type = "galaxies"
-        with pytest.raises(ValueError):
+        with pytest.raises(EvalTaskSelectionRejected):
             list(iter_desired_rows(task))
 
     def test_empty_observation_type_is_no_constraint(self, project):
@@ -292,11 +293,11 @@ class TestCommaJoinedIdListFilters:
 
 
 def _builder_ids(builder):
-    """Run a UI builder's build_id_query and return its id set."""
+    """Read a UI builder's page and return its span ids."""
     from tracer.services.trajectdb.query_service import TrajectDbQueryService
 
-    rows = TrajectDbQueryService().execute(*builder.build_id_query()).rows
-    return {str(r[0]) for r in rows}
+    rows = TrajectDbQueryService().execute(*builder.build()).as_dicts()
+    return {str(row["span_id"]) for row in rows}
 
 
 @pytest.mark.integration
@@ -306,8 +307,8 @@ class TestApiFilterParity:
     the same filters (the 'same as API' guarantee)."""
 
     def test_span_set_equals_list_builder_with_date_filter(self, project):
-        from tracer.services.trajectdb.query_builders.span_list import (
-            SpanListQueryBuilder,
+        from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+            SpanViewListBuilder,
         )
 
         spans = _make_spans(project, 8)
@@ -330,7 +331,7 @@ class TestApiFilterParity:
             }
         ]
         ui_ids = _builder_ids(
-            SpanListQueryBuilder(project_id=str(project.id), filters=ui_filters)
+            SpanViewListBuilder(project_id=str(project.id), filters=ui_filters)
         )
 
         assert resolver_ids == ui_ids

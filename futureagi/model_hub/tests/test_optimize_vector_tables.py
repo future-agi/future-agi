@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 
 import pytest
 
@@ -81,7 +82,8 @@ def test_live_optimize_and_siphash_sample():
                 "chunk_text": f"chunk {i}",
                 "embedding": [1.0] + [0.0] * 383,
                 "metadata_json": json.dumps({"chunk_text": f"chunk {i}"}),
-                "_version": i + 1,
+                # Newer than the delete that an earlier run of this test left.
+                "_version": time.time_ns(),
                 "is_deleted": 0,
             }
         )

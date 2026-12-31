@@ -279,6 +279,108 @@ def test_a_trace_id_has_one_form():
     assert adapter.trace_key("call-17") == "call-17"
 
 
+@pytest.mark.parametrize(
+    ("raw_tags", "expected"),
+    [
+        (["prod", "canary"], ["prod", "canary"]),
+        ('["prod","canary"]', ["prod", "canary"]),
+        ({"values": ["prod", "canary"]}, ["prod", "canary"]),
+        ({"values": ("prod", "canary")}, ["prod", "canary"]),
+        ('{"values":["prod","canary"]}', ["prod", "canary"]),
+        (
+            {
+                "values": [
+                    "prod",
+                    "",
+                    None,
+                    {"name": "red", "color": "#EF4444"},
+                    {"name": ""},
+                    42,
+                    True,
+                    "50%_<x>&",
+                ]
+            },
+            ["prod", "red", "42", "true", "50%_<x>&"],
+        ),
+        (
+            '{"values":["prod","",null,{"name":"red","color":"#EF4444"},{"name":""},42,true,"50%_<x>&"]}',
+            ["prod", "red", "42", "true", "50%_<x>&"],
+        ),
+        (
+            {
+                "values": [
+                    {"string_value": "prod"},
+                    {"stringValue": "canary"},
+                    {"string_value": ""},
+                    {"stringValue": None},
+                    {"int_value": 42},
+                    {"intValue": "7"},
+                    {"int_value": 0},
+                    {"double_value": 3.5},
+                    {"doubleValue": 0.25},
+                    {"bool_value": True},
+                    {"boolValue": False},
+                    {"name": "red", "color": "#EF4444"},
+                ]
+            },
+            ["prod", "canary", "42", "7", "0", "3.5", "0.25", "true", "false", "red"],
+        ),
+        (
+            '{"values":[{"string_value":"prod"},{"stringValue":"canary"},{"string_value":""},{"stringValue":null},{"int_value":42},{"intValue":"7"},{"double_value":3.5},{"doubleValue":0.25},{"bool_value":true},{"boolValue":false},{"name":"red","color":"#EF4444"}]}',
+            ["prod", "canary", "42", "7", "3.5", "0.25", "true", "false", "red"],
+        ),
+        (
+            {"values": [{"string_value": "prod", "extra": 1}]},
+            ['{"string_value": "prod", "extra": 1}'],
+        ),
+        ({"values": []}, []),
+        ('{"values":[]}', []),
+        ({"values": ["", None]}, []),
+        ({"values": None}, []),
+        ({"values": "not-a-list"}, []),
+        ({"values": 123}, []),
+        ({"k": "v"}, []),
+        ('{"k":"v"}', []),
+        ({"VALUES": ["prod"]}, []),
+        ('{"values":["unterminated', []),
+    ],
+)
+def test_tag_names_unwraps_wrapped_values_shape(raw_tags, expected):
+    assert adapter.tag_names(raw_tags) == expected
+
+
+def test_wrapped_values_tags_match_plain_list_in_span_index_and_trace_rows():
+    plain = ["prod", "red", 'a,"b"', "50%_<x>&"]
+    trace_id = new_trace()
+    base = adapter.span_row(span(trace_id, tags=plain), ingested_at_ns=1)
+    expected_mark = '["prod","red","a,\\"b\\"","50%_<x>&"]'
+    assert base["tags"] == plain
+    assert base["attrs_string"][adapter.TAGS_MARK] == expected_mark
+    assert adapter.search_index_row(base)[0]["tags_text"] == expected_mark
+
+    for wrapped in (
+        {"values": ["prod", "", None, {"name": "red", "color": "#EF4444"}, 'a,"b"', "50%_<x>&"]},
+        '{"values":["prod","",null,{"name":"red","color":"#EF4444"},"a,\\"b\\"","50%_<x>&"]}',
+        {
+            "values": [
+                {"string_value": "prod"},
+                {"stringValue": ""},
+                {"string_value": None},
+                {"name": "red", "color": "#EF4444"},
+                {"stringValue": 'a,"b"'},
+                {"string_value": "50%_<x>&"},
+            ]
+        },
+        '{"values":[{"string_value":"prod"},{"stringValue":""},{"string_value":null},{"name":"red","color":"#EF4444"},{"stringValue":"a,\\"b\\""},{"string_value":"50%_<x>&"}]}',
+    ):
+        row = adapter.span_row(span(trace_id, tags=wrapped), ingested_at_ns=1)
+        assert row["tags"] == plain
+        assert row["attrs_string"][adapter.TAGS_MARK] == expected_mark
+        assert adapter.search_index_row(row)[0]["tags_text"] == expected_mark
+        trace = adapter.trace_row(_trace(trace_id, tags=wrapped), version_ns=1)
+        assert json.loads(trace["tags"]) == plain
+
+
 # -- spans -------------------------------------------------------------------------
 
 
@@ -394,6 +496,89 @@ def test_a_span_is_stored_with_every_field(tdb):
     assert attributes["flag"] is True
     assert attributes["prompt_label_id"] == ORG
     assert attributes["gen_ai.usage.total_tokens"] == 9.0
+
+
+def test_wrapped_values_tags_round_trip_through_live_trajectdb(tdb):
+    trace_id = new_trace()
+    expected_tags = ["prod", "red", "50%_<x>&"]
+    expected_mark = '["prod","red","50%_<x>&"]'
+    cases = [
+        ("00000000000000b1", ["prod", {"name": "red", "color": "#EF4444"}, "50%_<x>&"], expected_tags, expected_mark),
+        (
+            "00000000000000b2",
+            {"values": ["prod", "", None, {"name": "red", "color": "#EF4444"}, {"name": ""}, "50%_<x>&"]},
+            expected_tags,
+            expected_mark,
+        ),
+        (
+            "00000000000000b3",
+            '{"values":["prod","",null,{"name":"red","color":"#EF4444"},{"name":""},"50%_<x>&"]}',
+            expected_tags,
+            expected_mark,
+        ),
+        (
+            "00000000000000b6",
+            {"values": [{"string_value": "prod"}, {"stringValue": ""}, {"string_value": None}, {"name": "red", "color": "#EF4444"}, {"stringValue": "50%_<x>&"}]},
+            expected_tags,
+            expected_mark,
+        ),
+        (
+            "00000000000000b7",
+            '{"values":[{"string_value":"prod"},{"stringValue":""},{"string_value":null},{"name":"red","color":"#EF4444"},{"stringValue":"50%_<x>&"}]}',
+            expected_tags,
+            expected_mark,
+        ),
+        ("00000000000000b4", {"k": "v"}, [], "[]"),
+        ("00000000000000b5", '{"values":null}', [], "[]"),
+    ]
+    assert (
+        spans.write_spans(
+            [span(trace_id, span_id, tags=raw_tags) for span_id, raw_tags, _, _ in cases],
+            client=tdb,
+        )
+        == len(cases)
+    )
+    stored = {
+        row["span_id"]: row
+        for row in read(tdb, trace_id, "span_id", "tags", "attributes")
+    }
+    indexed = {
+        row["span_id"]: row["tags_text"]
+        for row in tdb.query(
+            f"SELECT span_id, tags_text FROM {adapter.SEARCH_INDEX_TABLE}"
+            " WHERE trace_id = {t:String}",
+            {"t": trace_id},
+        ).as_dicts()
+    }
+    for span_id, _, want_tags, want_mark in cases:
+        assert stored[span_id]["tags"] == want_tags
+        assert stored[span_id]["attributes"][adapter.TAGS_MARK] == want_mark
+        assert indexed[span_id] == want_mark
+
+    wrapped_trace_map, wrapped_trace_json = new_trace(), new_trace()
+    traces.insert_trace_rows(
+        [
+            adapter.trace_row(
+                _trace(wrapped_trace_map, tags={"values": ["prod", "", None, "red"]}),
+                version_ns=100,
+            ),
+            adapter.trace_row(
+                _trace(wrapped_trace_json, tags='{"values":["prod",null,"red"]}'),
+                version_ns=100,
+            ),
+        ],
+        client=tdb,
+    )
+    live_traces = {
+        row["trace_id"]: json.loads(row["tags"])
+        for row in traces.live_trace_rows(
+            [PROJECT], [wrapped_trace_map, wrapped_trace_json], client=tdb
+        )
+    }
+    assert live_traces == {
+        wrapped_trace_map: ["prod", "red"],
+        wrapped_trace_json: ["prod", "red"],
+    }
 
 
 def test_an_as_of_read_can_select_on_ingested_at_ns(tdb):
@@ -961,6 +1146,215 @@ def test_expiry_takes_old_spans_of_one_project_only(tdb):
     rows = traces.live_trace_rows([project], [old, new], client=tdb)
     assert [row["trace_id"] for row in rows] == [new]
     assert collector_sees_deleted(tdb, project, old) == set()
+
+
+def test_search_index_erasure_uses_tombstones_across_all_delete_paths(tdb, monkeypatch):
+    """Every delete path hides ``span_search_index`` rows via ReplacingMergeTree
+    tombstones (never ``DELETE FROM span_search_index``), handles both dashed
+    and 32-digit trace ids, future-skewed versions, paged expiry, and allows a
+    later re-insert with a newer ``_version``."""
+    project = str(uuid.uuid4())
+    other = str(uuid.uuid4())
+    commands: list[str] = []
+
+    class NoIndexDeleteClient:
+        def __getattr__(self, name: str) -> Any:
+            return getattr(tdb, name)
+
+        def command(self, sql: str, *args: Any, **kwargs: Any) -> Any:
+            commands.append(sql)
+            assert "DELETE FROM SPAN_SEARCH_INDEX" not in sql.upper(), sql
+            return tdb.command(sql, *args, **kwargs)
+
+    checked = NoIndexDeleteClient()
+
+    def indexed_ids(proj: str, trace_forms: list[str]) -> tuple[set[str], set[str]]:
+        plain = {
+            row["span_id"]
+            for row in tdb.query(
+                f"SELECT span_id FROM {adapter.SEARCH_INDEX_TABLE}"
+                " WHERE project_id = {p:String} AND trace_id IN {t:Array(String)}",
+                {"p": proj, "t": trace_forms},
+            ).as_dicts()
+        }
+        final = {
+            row["span_id"]
+            for row in tdb.query(
+                f"SELECT span_id FROM {adapter.SEARCH_INDEX_TABLE} FINAL"
+                " WHERE project_id = {p:String} AND trace_id IN {t:Array(String)}",
+                {"p": proj, "t": trace_forms},
+            ).as_dicts()
+        }
+        return plain, final
+
+    def ilike_hits(needle: str) -> list[str]:
+        return [
+            row["span_id"]
+            for row in tdb.query(
+                f"SELECT span_id FROM {adapter.SEARCH_INDEX_TABLE}"
+                " WHERE input_text ILIKE {q:String}",
+                {"q": f"%{needle}%"},
+            ).as_dicts()
+        ]
+
+    # 1. delete_spans: dashed + 32-digit trace_id + future-skewed _version + re-insert
+    trace_span = new_trace()
+    undashed = trace_span.replace("-", "")
+    secret_span = f"delspan_{uuid.uuid4().hex}"
+    future_ver = time.time_ns() + 10**15
+    spans.write_spans(
+        [
+            span(trace_span, "0000000000000101", project_id=project, input=f"{secret_span} dashed"),
+            span(trace_span, "0000000000000103", project_id=project, input="keep sibling"),
+            span(trace_span, "0000000000000101", project_id=other, input="keep other project"),
+        ],
+        client=tdb,
+    )
+    tdb.insert_rows(
+        adapter.SEARCH_INDEX_TABLE,
+        [
+            {
+                "project_id": project,
+                "trace_id": undashed,
+                "span_id": "0000000000000102",
+                "start_ns": adapter.epoch_ns(START),
+                "parent_span_id": "",
+                "is_root": 1,
+                "tags_text": "[]",
+                "input_text": f"{secret_span} undashed",
+                "output_text": "out",
+                "_version": future_ver,
+                "is_deleted": 0,
+            }
+        ],
+    )
+    deletes.delete_spans(
+        [
+            (project, trace_span, "0000000000000101"),
+            (project, undashed, "0000000000000102"),
+        ],
+        client=checked,
+    )
+    assert indexed_ids(project, [trace_span, undashed]) == ({"0000000000000103"}, {"0000000000000103"})
+    assert indexed_ids(other, [trace_span]) == ({"0000000000000101"}, {"0000000000000101"})
+    assert ilike_hits(secret_span) == []
+
+    # Re-insert deleted span with a strictly newer _version -> visible again
+    reborn_span_needle = f"reborn_span_{uuid.uuid4().hex}"
+    newer_ts = datetime.now(UTC) + timedelta(seconds=10)
+    spans.write_spans(
+        [
+            span(
+                trace_span,
+                "0000000000000101",
+                project_id=project,
+                input=reborn_span_needle,
+                updated_at=newer_ts,
+            )
+        ],
+        client=tdb,
+    )
+    assert indexed_ids(project, [trace_span]) == (
+        {"0000000000000101", "0000000000000103"},
+        {"0000000000000101", "0000000000000103"},
+    )
+    assert ilike_hits(reborn_span_needle) == ["0000000000000101"]
+
+    # 2. delete_traces: erases both dashed and 32-digit forms, preserves other project
+    trace_del = new_trace()
+    trace_del_undashed = trace_del.replace("-", "")
+    secret_del = f"deltrace_{uuid.uuid4().hex}"
+    spans.write_spans(
+        [
+            span(trace_del, "0000000000000201", project_id=project, input=f"{secret_del} a"),
+            span(trace_del, "0000000000000201", project_id=other, input="keep other"),
+        ],
+        client=tdb,
+    )
+    tdb.insert_rows(
+        adapter.SEARCH_INDEX_TABLE,
+        [
+            {
+                "project_id": project,
+                "trace_id": trace_del_undashed,
+                "span_id": "0000000000000202",
+                "start_ns": adapter.epoch_ns(START),
+                "parent_span_id": "",
+                "is_root": 1,
+                "tags_text": "[]",
+                "input_text": f"{secret_del} b",
+                "output_text": "out",
+                "_version": 1,
+                "is_deleted": 0,
+            }
+        ],
+    )
+    deletes.delete_traces(project, [trace_del], client=checked)
+    assert indexed_ids(project, [trace_del, trace_del_undashed]) == (set(), set())
+    assert indexed_ids(other, [trace_del]) == ({"0000000000000201"}, {"0000000000000201"})
+    assert ilike_hits(secret_del) == []
+
+    # 3. clear_traces + re-insert with newer _version
+    trace_clear = new_trace()
+    secret_clear = f"cleartrace_{uuid.uuid4().hex}"
+    spans.write_spans(
+        [span(trace_clear, "0000000000000301", project_id=project, input=secret_clear)],
+        client=tdb,
+    )
+    assert deletes.clear_traces(project, [trace_clear], client=checked) == 1
+    assert indexed_ids(project, [trace_clear]) == (set(), set())
+    assert ilike_hits(secret_clear) == []
+    reborn_clear = f"reborn_clear_{uuid.uuid4().hex}"
+    spans.write_spans(
+        [
+            span(
+                trace_clear,
+                "0000000000000301",
+                project_id=project,
+                input=reborn_clear,
+                updated_at=datetime.now(UTC) + timedelta(seconds=10),
+            )
+        ],
+        client=tdb,
+    )
+    assert indexed_ids(project, [trace_clear]) == ({"0000000000000301"}, {"0000000000000301"})
+    assert ilike_hits(reborn_clear) == ["0000000000000301"]
+
+    # 4. expire_project: multi-page keyset tombstoning over span_search_index
+    exp_project = str(uuid.uuid4())
+    cutoff = START + timedelta(days=1)
+    secret_exp = f"expire_{uuid.uuid4().hex}"
+    old_traces = [new_trace() for _ in range(5)]
+    new_trace_id = new_trace()
+    spans.write_spans(
+        [
+            span(tid, f"000000000000040{i}", project_id=exp_project, input=f"{secret_exp} {i}")
+            for i, tid in enumerate(old_traces)
+        ]
+        + [
+            span(
+                new_trace_id,
+                "0000000000000499",
+                project_id=exp_project,
+                input="keep fresh",
+                start_time=cutoff,
+                end_time=None,
+                created_at=cutoff,
+            )
+        ],
+        client=tdb,
+    )
+    monkeypatch.setattr(deletes, "_KEYS_PAGE", 2)
+    assert deletes.expire_project(exp_project, cutoff, timeout_seconds=30, client=checked) == 5
+    assert deletes.expire_project(exp_project, cutoff, timeout_seconds=30, client=checked) == 0
+    assert indexed_ids(exp_project, [*old_traces, new_trace_id]) == (
+        {"0000000000000499"},
+        {"0000000000000499"},
+    )
+    assert ilike_hits(secret_exp) == []
+    tdb.command(f"OPTIMIZE TABLE {adapter.SEARCH_INDEX_TABLE} FINAL")
+    assert ilike_hits(secret_exp) == []
+    assert commands, "expected underlying spans deletes to run through the wrapper"
 
 
 # -- the shipped schema ----------------------------------------------------------------

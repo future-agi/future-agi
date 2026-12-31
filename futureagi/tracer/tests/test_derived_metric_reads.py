@@ -51,10 +51,12 @@ def test_invalid_or_sub_bucket_windows_fail(start, end):
         reads.effective_window(start, end)
 
 
-def test_scalar_bucket_projection_never_reads_sketches_and_binds_scope():
+def test_a_bucket_read_binds_its_scope_and_drops_tombstones_last():
     metric = SimpleNamespace(
         id=uuid4(), organization_id=uuid4(), workspace_id=uuid4(), project_id=uuid4()
     )
+    client = Mock()
+    client.query.return_value = SimpleNamespace(rows=[])
     checkpoint, delta = uuid4(), uuid4()
     manifest = SimpleNamespace(
         project_id=metric.project_id,
@@ -65,35 +67,16 @@ def test_scalar_bucket_projection_never_reads_sketches_and_binds_scope():
     window = reads.effective_window(
         datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
     )
-    sql, params = reads.bucket_select(metric, definition, manifest, window)
-    assert "uniq_state" not in sql and "quantile_state" not in sql
-    assert "metric_bucket_totals_checkpoint" in sql and "metric_bucket_totals" in sql
-    assert str(metric.id) not in sql
-    assert params["read_bucket_kin_0"] == (metric.id,)
-    assert params["read_workspace"] == str(metric.workspace_id)
-    assert sql.index("LIMIT 1 BY") < sql.index("WHERE is_deleted = 0")
-
-
-@pytest.mark.parametrize("packed", [False, True])
-def test_rows_preserve_every_server_computed_uncertainty_field(packed):
-    ci = (10.5, 36.0, 84.0, 24.0, 11, "stratified_wor_fpc", "ok", "", "wald_t")
-    expected = {
-        "group_key": "",
-        "value": 60.0,
-        **dict(zip(reads.UNCERTAINTY_COLUMNS, ci, strict=True)),
-    }
-    columns = [("group_key", "String"), ("value", "Float64")]
-    if packed:
-        columns.append(("ci", "Tuple"))
-        values = ("", 60.0, ci)
-    else:
-        columns.extend((name, "unused") for name in reads.UNCERTAINTY_COLUMNS)
-        values = ("", 60.0, *ci)
-    client = Mock()
-    client.execute.return_value = ([values], columns)
-    assert reads._rows(reads.MetricReadStore(client), "query", {}) == [expected]
-    assert client.execute.call_args.kwargs["settings"]["use_query_cache"] == 0
-    assert client.execute.call_args.kwargs["settings"]["compile_expressions"] == 0
+    store = reads.MetricReadStore(client)
+    assert list(reads.bucket_pages(store, metric, definition, manifest, window)) == []
+    [(sql, params)] = [call.args for call in client.query.call_args_list]
+    assert "FROM metric_bucket_totals_checkpoint " in sql
+    assert "FROM metric_bucket_totals " in sql
+    own = (metric.id, metric.organization_id, metric.project_id, metric.workspace_id)
+    bound = str(params)
+    assert all(str(one) in bound and str(one) not in sql for one in own)
+    # The newest row wins its key before a tombstone is left out.
+    assert sql.index("LIMIT 1 BY") < sql.index("WHERE row_deleted = 0")
 
 
 @pytest.mark.django_db

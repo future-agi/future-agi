@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 import structlog
-from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.db import DatabaseError, transaction
 from django.utils import timezone
 
@@ -2826,17 +2826,31 @@ def _span_trace_belongs_to_span_org(observation_span: Any) -> bool:
     if not span_project_id or not trace_id:
         return False
 
+    # ``observation_span.trace`` cannot answer this: a span read from TrajectDB
+    # comes with a trace built from its own project (``eval_loader``). The row
+    # an ``EvalLogger`` would link to is the one in Postgres.
     try:
-        trace = observation_span.trace
-    except Trace.DoesNotExist:
+        stored = (
+            Trace._base_manager.using("default")
+            .filter(id=trace_id)
+            .values_list("project_id", "deleted")
+            .first()
+        )
+    except (TypeError, ValueError, ValidationError):
+        stored = None  # Not a UUID: no row in Postgres can have it.
+    if stored is None:
+        # No row there, as for a trace that only the collector wrote: it is the
+        # trace of the project the span was read from.
+        try:
+            trace = observation_span.trace
+        except Trace.DoesNotExist:
+            return False
+        stored = (trace.project_id, trace.deleted)
+    trace_project_id: Any
+    trace_project_id, trace_deleted = stored
+    if trace_deleted or not trace_project_id:
         return False
-    if trace.deleted:
-        return False
-
-    trace_project_id: Any = trace.project_id
-    if not trace_project_id:
-        return False
-    if trace_project_id == span_project_id:
+    if str(trace_project_id) == str(span_project_id):
         return True
 
     from tracer.models.project import Project

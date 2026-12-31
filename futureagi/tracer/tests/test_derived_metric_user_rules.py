@@ -366,11 +366,11 @@ def test_application_adapter_off_default_and_shared_authority_binding(monkeypatc
     store = SimpleNamespace(client=FakeClient([]))
     calls = []
 
-    def branches(table, pin, **kwargs):
+    def pages(_store, table, pin, **kwargs):
         calls.append((table, pin, kwargs))
-        return [], {}
+        return iter(())
 
-    monkeypatch.setattr(bounded_reads, "committed_branches", branches)
+    monkeypatch.setattr(bounded_reads, "committed_pages", pages)
     monkeypatch.setattr(feature_flag, "settings", SimpleNamespace())
     with pytest.raises(ur.UserRulesUnavailable, match="metrics_disabled"):
         ur.source_for_manifest(
@@ -392,7 +392,10 @@ def test_application_adapter_off_default_and_shared_authority_binding(monkeypatc
         field_version=1,
         guard=lambda: None,
     )
-    table, pin, params = calls[0]
+    # Nothing is read before the rows are.
+    assert calls == []
+    assert list(actual.rows(lambda: None)) == []
+    [(table, pin, params)] = calls
     assert table is ur.FIELD_VALUES and pin is manifest
     assert params["org_id"] == scope.organization
     assert params["project_id"] == scope.project

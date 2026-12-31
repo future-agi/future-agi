@@ -44,9 +44,9 @@ _NOT_THE_ROWS = (*_OVER_MEMORY, "Code: 60.", "Code: 81.", "Code: 16.")
 class AdapterError(RuntimeError):
     """A request that failed for good. Never holds a credential or a row."""
 
-    def __init__(self, message: str, *, status: int = 0, detail: str = ""):
+    def __init__(self, message: str, *, status: int = 0, detail: str = "", transient: bool = False):
         super().__init__(message)
-        self.status, self.detail = status, detail
+        self.status, self.detail, self.transient = status, detail, transient
 
     @property
     def too_heavy(self) -> bool:
@@ -136,6 +136,16 @@ class _Http:
         self._headers = dict(headers)
         self._timeout, self._retries, self._sleep = timeout, retries, sleep
         self._tls = ssl.create_default_context(cafile=ca_cert or None)
+        # What a worker process needs to make its own: a TLS context and a lock
+        # do not go from one process to another.
+        self._made: dict[str, Any] = {"url": url, "timeout": timeout, "retries": retries, "ca_cert": ca_cert}
+
+    @property
+    def retries(self) -> int:
+        return self._retries
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return _made_again, (type(self), self._made)
 
     def open(
         self, path: str, body: bytes | None = None, headers: Mapping[str, str] | None = None, *, once_within: float = 0
@@ -169,45 +179,63 @@ class _Http:
         raise AssertionError("unreachable")
 
     def rows(self, sql: str, path: str, *, tolerant: bool = False) -> Iterator[dict[str, Any]]:
-        with self.open(path, f"{sql} FORMAT JSONEachRow".encode()) as response:
-            try:
-                for line in response:
-                    if not line.strip():
-                        continue
-                    try:
+        for attempt in range(self._retries + 1):
+            yielded = 0
+            with self.open(path, f"{sql} FORMAT JSONEachRow".encode()) as response:
+                try:
+                    for line in response:
+                        if not line.strip():
+                            continue
                         try:
-                            row = json.loads(line)
-                        except UnicodeDecodeError:
-                            # A whole row all the same, or else a ValueError again.
-                            row = json.loads(line.decode("utf-8", "replace"))
-                            if not tolerant:
-                                raise AdapterError(f"{self.what} gave a row that is not UTF-8") from None
-                            row = Undecodable(row)
-                    except ValueError:
-                        # ClickHouse reports a failure after the first bytes of
-                        # a 200 answer inside its body.
-                        text = line.decode("utf-8", "replace").strip()
-                        known = text[:300] if "Exception" in text else "a line that is not JSON"
-                        raise AdapterError(f"{self.what} broke off its answer: {known}") from None
-                    if not isinstance(row, dict) or set(row) == {"exception"}:
-                        raise AdapterError(f"{self.what} broke off its answer")
-                    yield row
-            except (OSError, http.client.HTTPException) as exc:
-                raise AdapterError(
-                    f"{self.what} broke off its answer: {type(exc).__name__}"
-                ) from None
+                            try:
+                                row = json.loads(line)
+                            except UnicodeDecodeError:
+                                # A whole row all the same, or else a ValueError again.
+                                row = json.loads(line.decode("utf-8", "replace"))
+                                if not tolerant:
+                                    raise AdapterError(f"{self.what} gave a row that is not UTF-8") from None
+                                row = Undecodable(row)
+                        except ValueError:
+                            # ClickHouse reports a failure after the first bytes of
+                            # a 200 answer inside its body.
+                            text = line.decode("utf-8", "replace").strip()
+                            known = text[:300] if "Exception" in text else "a line that is not JSON"
+                            raise AdapterError(f"{self.what} broke off its answer: {known}", detail=known) from None
+                        if not isinstance(row, dict) or set(row) == {"exception"}:
+                            raise AdapterError(f"{self.what} broke off its answer")
+                        yielded += 1
+                        yield row
+                    if getattr(response, "length", None) and response.length > 0:
+                        raise http.client.IncompleteRead(b"", response.length)
+                    return
+                except (OSError, http.client.HTTPException) as exc:
+                    if yielded == 0 and attempt < self._retries:
+                        self._sleep(min(0.25 * 2**attempt, 10.0))
+                        continue
+                    raise AdapterError(
+                        f"{self.what} broke off its answer: {type(exc).__name__}",
+                        transient=True,
+                    ) from None
+
+
+def _made_again(kind: Callable[..., Any], arguments: Mapping[str, Any]) -> Any:
+    return kind(**arguments)
 
 
 class ClickHouseSource(_Http):
     """The legacy store. Every request is sent with ``readonly=2``."""
 
     # 64-bit integers as numbers: the JSON type would otherwise turn an integer
-    # inside a sender's metadata into text.
+    # inside a sender's metadata into text. Generous stream timeouts and an
+    # external-sort spill ceiling prevent 30 s send_timeout drops and sort OOMs.
     SETTINGS = {
         "readonly": "2",
         "output_format_json_quote_64bit_integers": "0",
         "output_format_json_quote_denormals": "0",
         "date_time_output_format": "simple",
+        "send_timeout": "300",
+        "receive_timeout": "300",
+        "max_bytes_before_external_sort": "536870912",
     }
 
     def __init__(
@@ -227,6 +255,7 @@ class ClickHouseSource(_Http):
         kwargs.setdefault("ca_cert", os.environ.get("CLICKHOUSE_CA_CERT", ""))
         super().__init__(url, "source ClickHouse", headers, timeout=timeout, retries=retries, **kwargs)
         self.database = database
+        self._made |= {"credentials": credentials, "database": database}
 
     def query(self, sql: str, *, tolerant: bool = False, **settings: str) -> Iterator[dict[str, Any]]:
         """``tolerant`` gives a row that is not UTF-8 as ``Undecodable``. Only
@@ -235,7 +264,14 @@ class ClickHouseSource(_Http):
         return self.rows(sql, f"/?{options}", tolerant=tolerant)
 
     def one(self, sql: str) -> dict[str, Any]:
-        found = list(self.query(sql))
+        for attempt in range(self._retries + 1):
+            try:
+                found = list(self.query(sql))
+                break
+            except AdapterError as exc:
+                if not exc.transient or attempt == self._retries:
+                    raise
+                self._sleep(min(0.25 * 2**attempt, 10.0))
         if len(found) != 1:
             raise AdapterError(f"source ClickHouse gave {len(found)} rows where one was expected")
         return found[0]
@@ -256,6 +292,7 @@ class TrajectDBTarget(_Http):
             headers["Authorization"] = f"Bearer {credentials.target_api_key}"
         kwargs.setdefault("ca_cert", os.environ.get("TRAJECTDB_CA_CERT", ""))
         super().__init__(url, "target TrajectDB", headers, timeout=timeout, retries=retries, **kwargs)
+        self._made |= {"credentials": credentials}
         # One run may have to write a body again that an earlier one wrote, for
         # instance after the row was lost: the server would answer the same
         # Idempotency-Key from memory and store nothing.
@@ -266,7 +303,14 @@ class TrajectDBTarget(_Http):
         return self.rows(sql, "/")
 
     def one(self, sql: str) -> dict[str, Any]:
-        found = list(self.query(sql))
+        for attempt in range(self._retries + 1):
+            try:
+                found = list(self.query(sql))
+                break
+            except AdapterError as exc:
+                if not exc.transient or attempt == self._retries:
+                    raise
+                self._sleep(min(0.25 * 2**attempt, 10.0))
         if len(found) != 1:
             raise AdapterError(f"target TrajectDB gave {len(found)} rows where one was expected")
         return found[0]

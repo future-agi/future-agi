@@ -1,22 +1,22 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime, timedelta, timezone
-from decimal import Decimal
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import UUID
 
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
 
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.writers.dimensions import CuratedEndUser, end_user_row
 from tracer.services.trajectdb.exact_graph_reads import (
-    ExactGraphReadError,
-    output_bucket_partitions,
-    read_exact_all_system_metrics,
     read_exact_session_system_graph,
     read_exact_system_graph,
     read_exact_user_system_graph,
 )
+from tracer.tests._tdb_seed import seed_spans
 from tracer.services.exact_aggregation_cache import (
     EXACT_AGGREGATION_ACTIVITY_TIMEOUT_SECONDS,
     EXACT_AGGREGATION_SCHEDULE_TO_START_TIMEOUT_SECONDS,
@@ -89,74 +89,6 @@ def _combined_session_filters(start: datetime, end: datetime) -> list[dict]:
             },
         },
     ]
-
-
-@pytest.mark.unit
-def test_output_partitions_only_cut_on_bucket_boundaries():
-    start = datetime(2026, 8, 1, 0, 17)
-    end = datetime(2026, 8, 1, 8, 42)
-
-    partitions = output_bucket_partitions(start, end, "hour", max_buckets=3)
-
-    assert partitions == (
-        (start, datetime(2026, 8, 1, 3, 0)),
-        (datetime(2026, 8, 1, 3, 0), datetime(2026, 8, 1, 6, 0)),
-        (datetime(2026, 8, 1, 6, 0), end),
-    )
-
-
-@pytest.mark.unit
-def test_output_partitions_preserve_utc_cut_instants_for_offset_window():
-    plus_0530 = timezone(timedelta(hours=5, minutes=30))
-    start = datetime(2026, 8, 1, 5, 30, tzinfo=plus_0530)
-    end = start + timedelta(hours=3)
-
-    partitions = output_bucket_partitions(start, end, "hour", max_buckets=1)
-
-    first_cut = datetime(2026, 8, 1, 1, tzinfo=UTC)
-    second_cut = datetime(2026, 8, 1, 2, tzinfo=UTC)
-    assert partitions == (
-        (start, first_cut),
-        (first_cut, second_cut),
-        (second_cut, end),
-    )
-
-
-@pytest.mark.unit
-def test_exact_span_scan_aligns_partial_window_to_storage_identity_hour():
-    start = datetime(2026, 8, 1, 0, 2)
-    end = datetime(2026, 8, 1, 0, 14)
-
-    class Analytics:
-        def __init__(self):
-            self.calls = []
-
-        def execute(self, query, params, **_kwargs):
-            self.calls.append((query, dict(params)))
-            return SimpleNamespace(data=[], columns=["time_bucket"])
-
-    analytics = Analytics()
-    result = read_exact_system_graph(
-        analytics=analytics,
-        project_id="11111111-1111-4111-8111-111111111111",
-        filters=_exact_multi_filters(start, end),
-        interval="minute",
-        metric_id="traffic",
-        observe_type="span",
-    )
-
-    assert len(analytics.calls) == 1
-    query, params = analytics.calls[0]
-    assert params["graph_partition_start"] == datetime(2026, 8, 1, 0, 0)
-    assert params["graph_partition_end"] == datetime(2026, 8, 1, 1, 0)
-    assert params["graph_contribution_start"] == start
-    assert params["graph_contribution_end"] == end
-    prewhere = query.split("PREWHERE", 1)[1].split("GROUP BY", 1)[0]
-    assert "graph_partition_start" in prewhere
-    assert "graph_partition_end" in prewhere
-    assert "graph_contribution_start" not in prewhere
-    assert "graph_contribution_end" not in prewhere
-    assert result["query_count"] == 1
 
 
 @pytest.mark.unit
@@ -549,65 +481,6 @@ def test_repeated_observe_refresh_poll_keeps_worker_identity_until_publish():
         second_task_kwargs["refresh_token"],
         succeeded=True,
     )
-
-
-@pytest.mark.unit
-def test_exact_system_graph_formats_nonempty_clickhouse_rows_without_loss():
-    bucket = datetime.fromisoformat("2026-07-31T00:00:00+00:00")
-
-    class Analytics:
-        @staticmethod
-        def execute(_query, _params, *, timeout_ms, settings):
-            assert timeout_ms > 0
-            assert settings["max_result_rows"] > 0
-            return SimpleNamespace(
-                data=[
-                    {
-                        "time_bucket": bucket,
-                        "avg_latency": 1085.25,
-                        "total_tokens": 42,
-                        "avg_cost": 0.02,
-                        "traffic_count": 14,
-                        "prompt_tokens": 24,
-                        "completion_tokens": 18,
-                        "error_rate": 0,
-                    }
-                ],
-                columns=[
-                    "time_bucket",
-                    "avg_latency",
-                    "total_tokens",
-                    "avg_cost",
-                    "traffic_count",
-                    "prompt_tokens",
-                    "completion_tokens",
-                    "error_rate",
-                ],
-            )
-
-    payload = read_exact_system_graph(
-        analytics=Analytics(),
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=[
-            _time_filter(
-                datetime.fromisoformat("2026-07-30T00:00:00+00:00"),
-                datetime.fromisoformat("2026-08-01T00:00:00+00:00"),
-            )
-        ],
-        interval="day",
-        metric_id="latency",
-        observe_type="trace",
-    )
-
-    observed = next(point for point in payload["data"] if point["value"])
-    assert observed == {
-        "timestamp": bucket.isoformat(),
-        "value": 1085.25,
-        "primary_traffic": 14,
-    }
-    assert payload["query_rows_returned"] == 1
-    assert payload["query_complete"] is True
-    assert payload["query_sampled"] is False
 
 
 @pytest.mark.unit
@@ -2950,228 +2823,6 @@ class _ConcurrentArrivalAnalytics:
         return SimpleNamespace(data=[], columns=["time_bucket"])
 
 
-class _BudgetSplittingAnalytics:
-    def __init__(self, *, error_code: int = 159):
-        self.error_code = error_code
-        self.partition_calls = []
-
-
-def _exact_multi_filters(start: datetime, end: datetime) -> list[dict]:
-    return [
-        _time_filter(start, end),
-        {
-            "column_id": "final_status",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "text",
-                "filter_op": "in",
-                "filter_value": ["Rechazado"],
-            },
-        },
-        {
-            "column_id": "confidence",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "number",
-                "filter_op": "greater_than_or_equal",
-                "filter_value": 0.8,
-            },
-        },
-    ]
-
-
-def _exact_reported_sparse_filters(start: datetime, end: datetime) -> list[dict]:
-    return [
-        _time_filter(start, end),
-        {
-            "column_id": "annotator",
-            "filter_config": {
-                "filter_type": "annotator",
-                "filter_op": "is_null",
-                "filter_value": None,
-            },
-        },
-        {
-            "column_id": "total_tokens",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "number",
-                "filter_op": "greater_than",
-                "filter_value": 1,
-            },
-        },
-        {
-            "column_id": "ai_interruption_count",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "number",
-                "filter_op": "greater_than",
-                "filter_value": 3,
-            },
-        },
-    ]
-
-
-@pytest.mark.unit
-def test_exact_span_partition_boundary_does_not_revive_a_winning_tombstone():
-    start = datetime(2026, 8, 1)
-    end = start + timedelta(minutes=12)
-    physical_rows = [
-        # ``start_time`` comes from the producer and the stateless collector can
-        # receive a corrected value on a newer re-poll. These two rows share the
-        # table's actual RMT identity because its time component is the hour.
-        # A five-minute PREWHERE split would revive v1; an hour-aligned scan
-        # resolves the tombstone before applying the requested output bounds.
-        {
-            "id": "moved-across-five-minute-cut",
-            "trace_id": "trace-deleted",
-            "start_time": start + timedelta(minutes=4, seconds=59),
-            "version": 1,
-            "is_deleted": 0,
-            "final_status": "Rechazado",
-        },
-        {
-            "id": "moved-across-five-minute-cut",
-            "trace_id": "trace-deleted",
-            "start_time": start + timedelta(minutes=5, seconds=1),
-            "version": 2,
-            "is_deleted": 1,
-            "final_status": "Rechazado",
-        },
-        # A mutable predicate changes from non-match to match; only v2 counts.
-        {
-            "id": "latest-match",
-            "trace_id": "trace-match",
-            "start_time": start + timedelta(minutes=1),
-            "version": 1,
-            "is_deleted": 0,
-            "final_status": "Pendiente",
-        },
-        {
-            "id": "latest-match",
-            "trace_id": "trace-match",
-            "start_time": start + timedelta(minutes=1),
-            "version": 2,
-            "is_deleted": 0,
-            "final_status": "Rechazado",
-        },
-        {
-            "id": "tail-match",
-            "trace_id": "trace-tail",
-            "start_time": start + timedelta(minutes=11),
-            "version": 1,
-            "is_deleted": 0,
-            "final_status": "Rechazado",
-        },
-        # The request end is exclusive.
-        {
-            "id": "outside-end",
-            "trace_id": "trace-outside",
-            "start_time": end,
-            "version": 1,
-            "is_deleted": 0,
-            "final_status": "Rechazado",
-        },
-    ]
-    columns = [
-        "time_bucket",
-        "latency_sum",
-        "total_tokens",
-        "cost_sum",
-        "traffic_count",
-        "prompt_tokens",
-        "completion_tokens",
-        "error_count",
-    ]
-
-    class Analytics:
-        def __init__(self):
-            self.physical_ids_by_partition = []
-
-        def execute(self, query, params, **_kwargs):
-            assert "argMax(" in query
-            assert "tupleElement(graph_latest_row, 8) = 0" in query
-            partition_rows = [
-                row
-                for row in physical_rows
-                if params["graph_partition_start"]
-                <= row["start_time"]
-                < params["graph_partition_end"]
-            ]
-            self.physical_ids_by_partition.append([row["id"] for row in partition_rows])
-            latest = {}
-            for row in partition_rows:
-                identity = (
-                    row["trace_id"],
-                    row["id"],
-                    row["start_time"].replace(minute=0, second=0, microsecond=0),
-                )
-                if (
-                    identity not in latest
-                    or row["version"] > latest[identity]["version"]
-                ):
-                    latest[identity] = row
-            matches = [
-                row
-                for row in latest.values()
-                if not row["is_deleted"]
-                and row["final_status"] == "Rechazado"
-                and params["graph_contribution_start"]
-                <= row["start_time"]
-                < params["graph_contribution_end"]
-            ]
-            data = [
-                {
-                    "time_bucket": row["start_time"].replace(second=0, microsecond=0),
-                    "latency_sum": 10,
-                    "total_tokens": 1,
-                    "cost_sum": Decimal("0.01"),
-                    "traffic_count": 1,
-                    "prompt_tokens": 1,
-                    "completion_tokens": 0,
-                    "error_count": 0,
-                }
-                for row in matches
-            ]
-            return SimpleNamespace(data=data, columns=columns)
-
-    filters = [
-        _time_filter(start, end),
-        {
-            "column_id": "final_status",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "text",
-                "filter_op": "in",
-                "filter_value": ["Rechazado"],
-            },
-        },
-    ]
-    analytics = Analytics()
-    result = read_exact_system_graph(
-        analytics=analytics,
-        project_id="11111111-1111-4111-8111-111111111111",
-        filters=filters,
-        interval="minute",
-        metric_id="traffic",
-        observe_type="span",
-    )
-
-    assert analytics.physical_ids_by_partition == [
-        [
-            "moved-across-five-minute-cut",
-            "moved-across-five-minute-cut",
-            "latest-match",
-            "latest-match",
-            "tail-match",
-            "outside-end",
-        ]
-    ]
-    assert sum(point["value"] for point in result["data"]) == 2
-    assert result["query_count"] == 1
-    assert result["query_sampled"] is False
-
-
 def _exact_structured_filters(start: datetime, end: datetime) -> list[dict]:
     return [
         _time_filter(start, end),
@@ -3202,333 +2853,7 @@ def _exact_structured_filters(start: datetime, end: datetime) -> list[dict]:
                 "filter_value": {"tier": "gold", "enabled": True},
             },
         },
-        {
-            "column_id": "legacy_payload",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "json",
-                "filter_op": "contains",
-                "filter_value": {"kind": "customer"},
-            },
-        },
     ]
-
-
-def _combined_relation_filters(start: datetime, end: datetime) -> list[dict]:
-    return [
-        _time_filter(start, end),
-        {
-            "column_id": "has_eval",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "boolean",
-                "filter_op": "equals",
-                "filter_value": True,
-            },
-        },
-        {
-            "column_id": "has_annotation",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "boolean",
-                "filter_op": "equals",
-                "filter_value": True,
-            },
-        },
-        {
-            "column_id": "user_id",
-            "filter_config": {
-                "col_type": "TRACE_END_USER",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "customer-42",
-            },
-        },
-    ]
-
-
-def _stub_annotation_label_ids(monkeypatch, exact_module) -> None:
-    """Keep SQL-shape tests independent of the PostgreSQL label catalog."""
-
-    monkeypatch.setattr(
-        exact_module,
-        "_annotation_label_ids_for_filters",
-        lambda _project_id, _filters: ("55555555-5555-4555-8555-555555555555",),
-    )
-
-
-class _RelationSnapshotAnalytics:
-    def __init__(self, *, fail_table: str | None = None):
-        self.fail_table = fail_table
-        self.capture_calls: list[str] = []
-        self.main_calls = []
-
-    def execute(self, query, params, *, timeout_ms, settings):
-        if "toUnixTimestamp64Nano(now64" in query:
-            self.capture_calls.append("spans")
-            return SimpleNamespace(
-                data=[{"version_ceiling": 900}],
-                columns=["version_ceiling"],
-            )
-        if "max(_peerdb_version)" in query and "FROM tracer_eval_logger" in query:
-            self.capture_calls.append("tracer_eval_logger")
-            if self.fail_table == "tracer_eval_logger":
-                raise RuntimeError("eval ceiling unavailable")
-            return SimpleNamespace(
-                data=[{"version_ceiling": 701}],
-                columns=["version_ceiling"],
-            )
-        if "max(_peerdb_version)" in query and "FROM model_hub_score" in query:
-            self.capture_calls.append("model_hub_score")
-            if self.fail_table == "model_hub_score":
-                raise RuntimeError("score ceiling unavailable")
-            return SimpleNamespace(
-                data=[{"version_ceiling": 801}],
-                columns=["version_ceiling"],
-            )
-        if "max(toUnixTimestamp64Micro(version))" in query:
-            table = next(
-                (
-                    name
-                    for name in (
-                        "end_user_id_remap",
-                        "trace_session_id_remap",
-                        "end_users",
-                    )
-                    if f"FROM {name}" in query
-                ),
-                "unknown_datetime_relation",
-            )
-            self.capture_calls.append(table)
-            if self.fail_table == table:
-                raise RuntimeError(f"{table} ceiling unavailable")
-            return SimpleNamespace(
-                data=[{"version_ceiling": 901}],
-                columns=["version_ceiling"],
-            )
-        self.main_calls.append((query, dict(params), dict(settings)))
-        if params.get("candidate_trace_ids"):
-            return SimpleNamespace(
-                data=[
-                    {"trace_id": trace_id} for trace_id in params["candidate_trace_ids"]
-                ],
-                columns=["trace_id"],
-            )
-        if params.get("candidate_span_ids"):
-            return SimpleNamespace(
-                data=[
-                    {"id": span_id, "identity_count": 1, "matched": 1}
-                    for span_id in params["candidate_span_ids"]
-                ],
-                columns=["id", "identity_count", "matched"],
-            )
-        return SimpleNamespace(data=[], columns=["time_bucket"])
-
-
-@pytest.mark.unit
-def test_user_id_relation_filter_uses_one_statement_and_curated_remap():
-    analytics = _RelationSnapshotAnalytics()
-    start = datetime(2026, 1, 1)
-    end = start + timedelta(minutes=5)
-    user_filter = _combined_relation_filters(start, end)[-1]
-
-    result = read_exact_system_graph(
-        analytics=analytics,
-        project_id="11111111-1111-4111-8111-111111111111",
-        filters=[_time_filter(start, end), user_filter],
-        interval="day",
-        metric_id="traffic",
-        observe_type="span",
-    )
-
-    assert analytics.capture_calls == []
-    assert len(analytics.main_calls) == 1
-    query, _params, _settings = analytics.main_calls[0]
-    assert query.count("FROM spans") == 2
-    assert "AND (project_id, trace_id) IN (" in query
-    assert "SELECT project_id, trace_id" in query
-    assert "AS graph_monetary_spans" in query
-    assert "FROM spans FINAL" not in query
-    assert "argMax(" in query
-    assert query.count("FROM end_users AS eu FINAL") == 1
-    assert query.count("FROM end_user_id_remap FINAL") == 1
-    assert "graph_relation_end_user_id" in query
-    assert result["query_complete"] is True
-
-
-@pytest.mark.unit
-@pytest.mark.parametrize("observe_type", ["span"])
-def test_exact_system_graph_combines_scalar_array_map_and_legacy_json(observe_type):
-    analytics = _ConcurrentArrivalAnalytics()
-    start = datetime(2026, 8, 1)
-    end = start + timedelta(minutes=12)
-
-    result = read_exact_system_graph(
-        analytics=analytics,
-        project_id="11111111-1111-4111-8111-111111111111",
-        filters=_exact_structured_filters(start, end),
-        interval="day",
-        metric_id="traffic",
-        observe_type=observe_type,
-    )
-
-    assert len(analytics.partition_calls) == 1
-    query, params, settings = analytics.partition_calls[0]
-    assert "attrs_string" in query
-    assert "JSONExtractArrayRaw(attributes_extra" in query
-    assert "JSONExtractRaw(attributes_extra" in query
-    assert "toString(JSONType(attributes_extra" in query
-    assert params["start_date"] == start
-    assert params["end_date"] == end
-    assert params["graph_partition_start"] == start
-    assert params["graph_partition_end"] == start + timedelta(hours=1)
-    assert params["graph_contribution_start"] == start
-    assert params["graph_contribution_end"] == end
-    assert params["graph_filter_2_latest_filter_key_2"] == "tags"
-    assert params["graph_filter_3_latest_filter_key_3"] == "profile"
-    assert params["graph_filter_4_latest_filter_key_4"] == "legacy_payload"
-    assert "additional_table_filters" not in settings
-    assert query.count("FROM spans") == 2
-    assert "SELECT project_id, trace_id" in query
-    assert (
-        "GROUP BY project_id, observation_type, service_name, "
-        "toStartOfHour(start_time), trace_id, id"
-    ) in " ".join(query.split())
-    assert query.count("PREWHERE project_id = %(project_id)s") == 2
-    assert query.index("AS graph_monetary_spans") < query.rindex("WHERE ")
-    assert "FROM spans FINAL" not in query
-    assert "argMax(" in query
-    assert "toUInt8(is_deleted)" in query
-    assert "tupleElement(graph_latest_row, 8) = 0" in query
-    assert "PREWHERE project_id = %(project_id)s" in query
-    prewhere = query.split("PREWHERE", 1)[1].split("AND (project_id, trace_id)", 1)[0]
-    assert "project_id" in prewhere
-    assert "start_time" in prewhere
-    assert "attrs_" not in prewhere
-    assert "is_deleted" not in prewhere
-    assert "snapshot_version_ceiling" not in params
-    assert "AS latest_spans" not in query
-    assert "SELECT DISTINCT trace_id" not in query
-    assert "OVER (PARTITION BY trace_id) AS graph_match_" not in query
-    assert "graph_bucket_match_" not in query
-    assert "AS latency_sum" in query
-    assert "AS cost_sum" in query
-    assert "AS error_count" in query
-    assert result["query_count"] == 1
-    assert result["query_complete"] is True
-    assert result["query_sampled"] is False
-
-
-@pytest.mark.unit
-def test_exact_span_graph_merges_additive_partitions_only_after_all_succeed():
-    from tracer.services.trajectdb import exact_graph_reads as exact_module
-
-    start = datetime(2026, 8, 1)
-    end = start + timedelta(minutes=12)
-    bucket = start
-    columns = [
-        "time_bucket",
-        "latency_sum",
-        "total_tokens",
-        "cost_sum",
-        "traffic_count",
-        "prompt_tokens",
-        "completion_tokens",
-        "error_count",
-    ]
-
-    class Analytics:
-        def __init__(self):
-            self.calls = []
-
-        def execute(self, query, params, *, timeout_ms, settings):
-            self.calls.append((query, dict(params), timeout_ms, dict(settings)))
-            return SimpleNamespace(
-                data=[
-                    {
-                        "time_bucket": bucket,
-                        "latency_sum": 30,
-                        "total_tokens": 9,
-                        "cost_sum": Decimal("0.30"),
-                        "traffic_count": 2,
-                        "prompt_tokens": 5,
-                        "completion_tokens": 4,
-                        "error_count": 1,
-                    }
-                ],
-                columns=columns,
-            )
-
-    analytics = Analytics()
-    result = read_exact_system_graph(
-        analytics=analytics,
-        project_id="11111111-1111-4111-8111-111111111111",
-        filters=_exact_structured_filters(start, end),
-        interval="minute",
-        metric_id="latency",
-        observe_type="span",
-    )
-
-    assert len(analytics.calls) == 1
-    assert [
-        (
-            call[1]["graph_partition_start"],
-            call[1]["graph_partition_end"],
-        )
-        for call in analytics.calls
-    ] == [
-        (start, start + timedelta(hours=1)),
-    ]
-    assert all(
-        0 < call[2] <= exact_module.EXACT_GRAPH_SPAN_PARTITION_QUERY_TIMEOUT_MS
-        for call in analytics.calls
-    )
-    assert all(call[3]["max_threads"] == 1 for call in analytics.calls)
-    assert all("max_rows_to_read" not in call[3] for call in analytics.calls)
-    assert all(
-        call[3]["max_bytes_to_read"] == exact_module.EXACT_GRAPH_MAX_BYTES_TO_READ
-        for call in analytics.calls
-    )
-    nonzero = [point for point in result["data"] if point["value"]]
-    assert nonzero == [
-        {
-            "timestamp": "2026-08-01T00:00:00+00:00",
-            "value": 15.0,
-            "primary_traffic": 2,
-        }
-    ]
-    assert result["query_count"] == 1
-    assert result["query_complete"] is True
-    assert result["query_sampled"] is False
-
-
-@pytest.mark.unit
-def test_exact_all_system_metrics_uses_one_readonly_statement():
-    analytics = _ConcurrentArrivalAnalytics()
-    start = datetime(2026, 8, 1)
-    end = datetime(2026, 8, 5)
-
-    result = read_exact_all_system_metrics(
-        analytics=analytics,
-        project_id="11111111-1111-4111-8111-111111111111",
-        filters=_exact_multi_filters(start, end),
-        interval="day",
-    )
-
-    query, params, settings = analytics.partition_calls[0]
-    assert query.count("FROM spans") == 1
-    assert "FROM spans FINAL" not in query
-    assert "argMax(" in query
-    assert "AS latest_spans" not in query
-    assert "OVER (PARTITION BY trace_id)" not in query
-    assert "attrs_string" in query and "attrs_number" in query
-    assert "snapshot_version_ceiling" not in params
-    assert "additional_table_filters" not in settings
-    assert len(analytics.partition_calls) == 1
-    assert result["query_count"] == 1
-    assert "query_snapshot_version_ceiling" not in result
-    assert result["query_complete"] is True
-    assert result["query_sampled"] is False
 
 
 @pytest.mark.unit
@@ -3562,459 +2887,45 @@ def test_exact_system_graph_empty_datetime_domain_issues_no_clickhouse_query(
     assert result["query_sampled"] is False
 
 
-class _ExactEntityAnalytics:
-    def __init__(self):
-        self.main_calls = []
-
-    def execute(self, query, params, *, timeout_ms, settings):
-        if "toUnixTimestamp64Nano(now64" in query:
-            return SimpleNamespace(
-                data=[{"version_ceiling": 900}],
-                columns=["version_ceiling"],
-            )
-        if "max(toUnixTimestamp64Micro(version))" in query:
-            return SimpleNamespace(
-                data=[{"version_ceiling": 901}],
-                columns=["version_ceiling"],
-            )
-        self.main_calls.append((query, dict(params), dict(settings)))
-        return SimpleNamespace(
-            data=[],
-            columns=["time_bucket", "value", "primary_traffic"],
-        )
-
-
-class _EntityBudgetSplittingAnalytics:
-    def __init__(self, *, always_fail=False):
-        self.always_fail = always_fail
-        self.main_calls = []
-
-
-def _assert_entity_output_partitions(calls, start, end):
-    """Assert one current-state statement covers the complete entity window."""
-
-    assert len(calls) == 1
-    _query, params, settings = calls[0]
-    assert params["start_date"] == start
-    assert params["end_date"] == end
-    assert params["snapshot_start_date"] == start
-    assert params["snapshot_end_date"] == end
-    assert "additional_table_filters" not in settings
-
-
-@pytest.mark.unit
-def test_direct_exact_graph_readers_share_deadline_and_fence_final_publication(
-    monkeypatch,
-):
-    import inspect
-
-    from tracer.services.trajectdb import exact_graph_reads as exact_module
-
-    direct_readers = (
-        exact_module.read_exact_system_graph,
-        exact_module.read_exact_agent_graph,
-        exact_module.read_exact_all_system_metrics,
-        exact_module.read_exact_eval_graph,
-        exact_module.read_exact_annotation_graph,
-        exact_module.read_exact_user_system_graph,
-        exact_module.read_exact_session_system_graph,
-    )
-    for reader in direct_readers:
-        assert "_finalize_exact_graph_payload" in inspect.getsource(reader)
-
-    clock = {"value": 0.0}
-    observed_timeouts: list[int] = []
-
-    class SlowPoints:
-        def __iter__(self):
-            clock["value"] = exact_module.EXACT_GRAPH_QUERY_TIMEOUT_MS / 1000 + 0.001
-            return iter(())
-
-    class Builder:
-        def __init__(self, **_kwargs):
-            pass
-
-        @staticmethod
-        def build():
-            clock["value"] = 5.0
-            return "SELECT 1", {}
-
-        @staticmethod
-        def format_result(_rows, _columns):
-            return {"latency": SlowPoints(), "traffic": []}
-
-    class Analytics:
-        @staticmethod
-        def execute(_query, _params, *, timeout_ms, settings):
-            del settings
-            observed_timeouts.append(timeout_ms)
-            return SimpleNamespace(data=[], columns=[])
-
-    start = datetime(2026, 1, 1)
-    end = datetime(2026, 1, 2)
-    monkeypatch.setattr(exact_module, "TimeSeriesQueryBuilder", Builder)
-    monkeypatch.setattr(exact_module, "monotonic", lambda: clock["value"])
-
-    with pytest.raises(ExactGraphReadError, match="deadline exceeded"):
-        read_exact_system_graph(
-            analytics=Analytics(),
-            project_id="22222222-2222-4222-8222-222222222222",
-            filters=[_time_filter(start, end)],
-            interval="day",
-            metric_id="latency",
-            observe_type="span",
-        )
-
-    assert observed_timeouts == [exact_module.EXACT_GRAPH_WALL_DEADLINE_MS - 5_000]
-
-
-@pytest.mark.unit
-def test_exact_session_graph_combines_native_session_and_aggregate_filters():
-    analytics = _ExactEntityAnalytics()
-    start = datetime(2026, 1, 1)
-    end = datetime(2026, 3, 15)
-    session_id = "11111111-1111-4111-8111-111111111111"
-    filters = [
-        _time_filter(start, end),
-        {
-            "column_id": "status",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "ERROR",
-            },
-        },
-        {
-            "column_id": "session_id",
-            "filter_config": {
-                "filter_type": "text",
-                "filter_op": "in",
-                "filter_value": [session_id],
-            },
-        },
-        {
-            "column_id": "duration",
-            "filter_config": {
-                "filter_type": "number",
-                "filter_op": "greater_than_or_equal",
-                "filter_value": 5,
-            },
-        },
-        {
-            "column_id": "total_cost",
-            "filter_config": {
-                "filter_type": "number",
-                "filter_op": "less_than",
-                "filter_value": 10,
-            },
-        },
-        {
-            "column_id": "first_message",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "contains",
-                "filter_value": "hello",
-            },
-        },
-        {
-            "column_id": "last_message",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "is_not_null",
-                "filter_value": None,
-            },
-        },
-    ]
-
-    result = read_exact_session_system_graph(
-        analytics=analytics,
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=filters,
-        interval="day",
-        metric_id="session_count",
-    )
-
-    # The full exact range is evaluated by one current-state statement.
-    _assert_entity_output_partitions(analytics.main_calls, start, end)
-    query, params, _settings = analytics.main_calls[0]
-    assert params["start_date"] == start
-    assert params["end_date"] == end
-    assert params["exact_session_id_1"] == (session_id,)
-    assert params["session_having_1"] == 5
-    assert params["session_having_2"] == 10
-    assert params["session_having_3"] == "hello"
-    assert "session_duration >= %(session_having_1)s" in query
-    assert "session_start >= fromUnixTimestamp64Micro(%(start_date_us)s)" in query
-    assert "candidate_physical_session_ids AS" in query
-    assert "candidate_session_remap_target_new_ids AS" in query
-    assert "candidate_sessions AS" in query
-    assert "OVER (PARTITION BY new_id)" not in query
-    assert "session_total_cost < %(session_having_2)s" in query
-    assert "argMin(rs.input, rs.start_time) AS first_message" in query
-    assert "argMax(rs.input, rs.start_time) AS last_message" in query
-    assert (
-        "positionUTF8(lowerUTF8(toString(first_message)), "
-        "lowerUTF8(toString(%(session_having_3)s))) > 0" in query
-    )
-    assert "(last_message IS NOT NULL AND last_message != '')" in query
-    assert "span_attr_str['first_message']" not in query
-    assert "span_attr_str['last_message']" not in query
-    assert "rs.trace_session_id, ts_remap.survivor_id) IN" in query
-    assert result["query_complete"] is True
-    assert result["query_sampled"] is False
-
-
-@pytest.mark.unit
-def test_exact_session_scalar_filters_intersect_after_session_membership():
-    analytics = _ExactEntityAnalytics()
-    start = datetime(2026, 1, 1, 0, 2)
-    end = datetime(2026, 3, 15, 3, 4)
-    filters = [
-        _time_filter(start, end),
-        {
-            "column_id": "status",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "ERROR",
-            },
-        },
-        {
-            "column_id": "customer_tier",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "gold",
-            },
-        },
-        {
-            "column_id": "region",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "text",
-                "filter_op": "equals",
-                "filter_value": "west",
-            },
-        },
-    ]
-
-    read_exact_session_system_graph(
-        analytics=analytics,
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=filters,
-        interval="day",
-        metric_id="total_tokens",
-    )
-
-    query, params, _settings = analytics.main_calls[0]
-    candidate_sql = query.split("candidate_sessions AS (", 1)[1].split(
-        "),\n    latest_session_filter_spans AS (", 1
-    )[0]
-    matching_sql = query.split("latest_session_filter_spans AS (", 1)[1].split(
-        "),\n    selected_sessions AS (", 1
-    )[0]
-    hydration_sql = query.split("selected_sessions AS (", 1)[1].split(
-        "\n    SELECT\n", 1
-    )[1]
-    hydration_sql = hydration_sql.split(") AS exact_sessions", 1)[0]
-
-    # Candidate discovery is entity-safe but filter-free. Each leaf is tested
-    # independently over all traces in the candidate session, so three
-    # different sibling traces can establish the three-way intersection.
-    assert "session_scalar_" not in candidate_sql
-    assert matching_sql.count("countIf(") == 3
-    assert "GROUP BY session_id" in matching_sql
-    assert "HAVING countIf(" in matching_sql
-    assert "SELECT session_id FROM selected_sessions" in hydration_sql
-
-    # Hydration is deliberately free of the selection predicates: the metric
-    # sums every live root in the selected session, including non-matching
-    # sibling traces. Per-leaf namespacing also prevents equal compiler-local
-    # parameter names from overwriting each other.
-    assert "session_scalar_" not in hydration_sql
-    assert params["session_scalar_latest_filter_param_0"] == "error"
-    assert params["session_scalar_latest_filter_param_1"] == "gold"
-    assert params["session_scalar_latest_filter_param_2"] == "west"
-    assert params["snapshot_scan_start_date"] == datetime(2026, 1, 1)
-    assert params["snapshot_scan_end_date"] == datetime(2026, 3, 15, 4)
-    assert "start_time >= %(snapshot_scan_start_date)s" in matching_sql
-    assert "start_time < %(snapshot_scan_end_date)s" in matching_sql
-    assert (
-        "latest_start_time >= fromUnixTimestamp64Micro(%(snapshot_start_date_us)s)"
-        in matching_sql
-    )
-    assert (
-        "latest_start_time < fromUnixTimestamp64Micro(%(snapshot_end_date_us)s)"
-        in matching_sql
-    )
-    assert "%(start_date)s" not in matching_sql
-    assert "%(end_date)s" not in matching_sql
-
-
-@pytest.mark.unit
-def test_exact_session_system_graph_supports_array_map_and_legacy_json_filters():
-    analytics = _ExactEntityAnalytics()
-    start = datetime(2026, 1, 1)
-    end = datetime(2026, 3, 15)
-
-    result = read_exact_session_system_graph(
-        analytics=analytics,
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=_exact_structured_filters(start, end),
-        interval="day",
-        metric_id="session_count",
-    )
-
-    _assert_entity_output_partitions(analytics.main_calls, start, end)
-    query, params, settings = analytics.main_calls[0]
-    assert "latest_session_filter_spans AS" in query
-    assert query.count("countIf(") >= 4
-    assert "argMax(start_time, _version) AS latest_start_time" in query
-    assert "argMax(is_deleted, _version) AS latest_is_deleted" in query
-    assert "WHERE latest_is_deleted = 0" in query
-    assert (
-        "GROUP BY\n            project_id,\n            observation_type,\n"
-        "            service_name,\n            toStartOfHour(start_time),\n"
-        "            trace_id,\n            id" in query
-    )
-    assert "JSONExtractArrayRaw(attributes_extra" in query
-    assert "JSONExtractRaw(attributes_extra" in query
-    assert params["snapshot_start_date"] == start
-    assert params["snapshot_end_date"] == end
-    assert "additional_table_filters" not in settings
-    assert result["query_complete"] is True
-    assert result["query_sampled"] is False
-
-
 @pytest.mark.unit
 @pytest.mark.parametrize(
-    ("column_id", "filter_op", "filter_value", "expected_sql", "expected_param"),
+    "reader_name, fetch_name, extra",
     [
-        (
-            "first_message",
-            "equals",
-            "hello",
-            "first_message = %(session_having_1)s",
-            "hello",
-        ),
-        (
-            "first_message",
-            "not_equals",
-            "hello",
-            "first_message != %(session_having_1)s",
-            "hello",
-        ),
-        (
-            "first_message",
-            "contains",
-            "hello",
-            "positionUTF8(lowerUTF8(toString(first_message)), "
-            "lowerUTF8(toString(%(session_having_1)s))) > 0",
-            "hello",
-        ),
-        (
-            "last_message",
-            "not_contains",
-            "bye",
-            "positionUTF8(lowerUTF8(toString(last_message)), "
-            "lowerUTF8(toString(%(session_having_1)s))) = 0",
-            "bye",
-        ),
-        (
-            "first_message",
-            "starts_with",
-            "hello",
-            "startsWith(lowerUTF8(toString(first_message)), "
-            "lowerUTF8(toString(%(session_having_1)s)))",
-            "hello",
-        ),
-        (
-            "last_message",
-            "ends_with",
-            "bye",
-            "endsWith(lowerUTF8(toString(last_message)), "
-            "lowerUTF8(toString(%(session_having_1)s)))",
-            "bye",
-        ),
-        (
-            "first_message",
-            "is_null",
-            None,
-            "(first_message IS NULL OR first_message = '')",
-            None,
-        ),
-        (
-            "last_message",
-            "is_not_null",
-            None,
-            "(last_message IS NOT NULL AND last_message != '')",
-            None,
-        ),
-        # The filter panel sends string "equals"/"not equals" as in/not_in.
-        (
-            "first_message",
-            "in",
-            ["hello", "bye"],
-            "first_message IN %(session_having_1)s",
-            ("hello", "bye"),
-        ),
-        (
-            "last_message",
-            "not_in",
-            ["zzz"],
-            "last_message NOT IN %(session_having_1)s",
-            ("zzz",),
-        ),
-        ("first_message", "in", [], "0 = 1", None),
-        ("last_message", "not_in", [], "1 = 1", None),
-        # Unsupported operators stay fail-closed, as in SessionListQueryBuilderV2.
-        ("first_message", "greater_than", "x", "0 = 1", None),
+        ("system_graph", "fetch_system_metric_graph_ch", {"metric_id": "latency"}),
+        ("agent_graph", "fetch_agent_graph_ch", {}),
+        ("eval_graph", "fetch_eval_graph_ch", {"req_data_config": {}}),
+        ("annotation_graph", "fetch_annotation_graph_ch", {"req_data_config": {}}),
     ],
 )
-def test_exact_session_message_filters_match_session_list_having_semantics(
-    column_id,
-    filter_op,
-    filter_value,
-    expected_sql,
-    expected_param,
+def test_direct_exact_graph_readers_share_the_callers_deadline(
+    monkeypatch, reader_name, fetch_name, extra
 ):
-    analytics = _ExactEntityAnalytics()
-    filters = [
-        _time_filter(datetime(2026, 1, 1), datetime(2026, 1, 2)),
-        {
-            "column_id": column_id,
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": filter_op,
-                "filter_value": filter_value,
-            },
-        },
-    ]
+    from tracer.services.read_deadlines import ReadDeadline, ReadDeadlineExceeded
+    from tracer.services.trajectdb import exact_graph_reads as exact_module
 
-    read_exact_session_system_graph(
-        analytics=analytics,
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=filters,
-        interval="hour",
-        metric_id="session_count",
+    given = []
+    monkeypatch.setattr(
+        exact_module, fetch_name, lambda **kwargs: given.append(kwargs["timeout_ms"])
     )
+    reader = getattr(exact_module, f"read_exact_{reader_name}")
+    call = {"analytics": None, "project_id": "p", "filters": [], **extra}
+    call["observe_type"] = "span"
+    if reader_name != "agent_graph":
+        call["interval"] = "day"
 
-    query, params, _settings = analytics.main_calls[0]
-    assert expected_sql in query
-    assert "argMin(rs.input, rs.start_time) AS first_message" in query
-    assert "argMax(rs.input, rs.start_time) AS last_message" in query
-    assert "span_attr_str['first_message']" not in query
-    assert "span_attr_str['last_message']" not in query
-    if expected_param is None:
-        assert "session_having_1" not in params
-    else:
-        assert params["session_having_1"] == expected_param
+    reader(**call, deadline=ReadDeadline.start(60_000), timeout_ms=5_000)
+    reader(**call, deadline=ReadDeadline.start(1_000), timeout_ms=5_000)
+    reader(**call, timeout_ms=240_000)
+    assert given[0] == 5_000 and 0 < given[1] <= 1_000 and given[2] == 240_000
+    spent = ReadDeadline.start(60_000)
+    monkeypatch.setattr(
+        type(spent),
+        "remaining_ms",
+        lambda *_: (_ for _ in ()).throw(ReadDeadlineExceeded("spent")),
+    )
+    with pytest.raises(ReadDeadlineExceeded):
+        reader(**call, deadline=spent)
+    assert len(given) == 3
 
 
 def _message_filter(column_id: str, filter_op: str, filter_value) -> dict:
@@ -4027,125 +2938,6 @@ def _message_filter(column_id: str, filter_op: str, filter_value) -> dict:
             "filter_value": filter_value,
         },
     }
-
-
-@pytest.mark.unit
-def test_exact_session_graph_uses_weekly_buckets_beyond_three_months():
-    analytics = _ExactEntityAnalytics()
-    start = datetime(2026, 1, 1)
-    end = datetime(2026, 5, 1)
-
-    read_exact_session_system_graph(
-        analytics=analytics,
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=[_time_filter(start, end)],
-        interval="day",
-        metric_id="session_count",
-    )
-
-    query, _params, _settings = analytics.main_calls[0]
-    assert "toMonday(session_start) AS time_bucket" in query
-
-
-class _SessionContextAnalytics(_ExactEntityAnalytics):
-    def execute(self, query, params, *, timeout_ms, settings):
-        if "toUnixTimestamp64Nano(now64" in query:
-            return SimpleNamespace(
-                data=[{"version_ceiling": 900}],
-                columns=["version_ceiling"],
-            )
-        if "max(toUnixTimestamp64Micro(version))" in query:
-            return SimpleNamespace(
-                data=[{"version_ceiling": 901}],
-                columns=["version_ceiling"],
-            )
-        self.main_calls.append((query, dict(params), dict(settings)))
-        if "SELECT DISTINCT trace_id" in query and params.get("candidate_trace_ids"):
-            return SimpleNamespace(
-                data=[
-                    {"trace_id": trace_id} for trace_id in params["candidate_trace_ids"]
-                ],
-                columns=["trace_id"],
-            )
-        return SimpleNamespace(
-            data=[],
-            columns=["time_bucket", "value", "primary_traffic"],
-        )
-
-
-def _assert_session_membership_sql(query, params, start, end):
-    assert "SELECT DISTINCT toString(candidate_member.trace_id) AS trace_id" in query
-    assert "AS snapshot_members" in query
-    assert "start_time >= %(snapshot_scan_start_date)s" in query
-    assert "start_time < %(snapshot_scan_end_date)s" in query
-    assert (
-        "snapshot_members.start_time >= fromUnixTimestamp64Micro(%(snapshot_start_date_us)s)"
-        in query
-    )
-    assert (
-        "snapshot_members.start_time < fromUnixTimestamp64Micro(%(snapshot_end_date_us)s)"
-        in query
-    )
-    assert "FROM (" in query and "AS selected_sessions" in query
-    assert "argMin(rs.input, rs.start_time) AS first_message" in query
-    assert "session_duration >= %(session_having_1)s" in query
-    assert (
-        "positionUTF8(lowerUTF8(toString(first_message)), "
-        "lowerUTF8(toString(%(session_having_2)s))) > 0" in query
-    )
-    assert "rs.trace_session_id, ts_remap.survivor_id) IN" in query
-    assert "span_attr_str['first_message']" not in query
-    assert params["snapshot_start_date"] == start
-    assert params["snapshot_end_date"] == end
-    assert params["snapshot_scan_start_date"] == start
-    assert params["snapshot_scan_end_date"] == end
-    assert params["session_having_1"] == 5
-    assert params["session_having_2"] == "hello"
-
-
-class _ScoreRows:
-    def __init__(self, rows):
-        self.rows = rows
-
-    def order_by(self, *_args):
-        return self
-
-    def values(self, *_args):
-        return self
-
-    def iterator(self, *, chunk_size):
-        assert chunk_size > 0
-        return iter(self.rows)
-
-
-class _ScoreManager:
-    def __init__(self, row):
-        self.row = row
-
-    def filter(self, **kwargs):
-        created_at = self.row["created_at"]
-        rows = (
-            [self.row]
-            if kwargs["created_at__gte"] <= created_at < kwargs["created_at__lt"]
-            else []
-        )
-        return _ScoreRows(rows)
-
-
-class _ScoreListManager:
-    def __init__(self, rows):
-        self.rows = list(rows)
-
-    def filter(self, **kwargs):
-        return _ScoreRows(
-            [
-                row
-                for row in self.rows
-                if kwargs["created_at__gte"]
-                <= row["created_at"]
-                < kwargs["created_at__lt"]
-            ]
-        )
 
 
 @pytest.mark.unit
@@ -4200,124 +2992,111 @@ def test_exact_worker_forwards_session_context_to_eval_annotation_reader(
     assert captured["aggregation_context"] == "session"
 
 
-@pytest.mark.unit
-def test_exact_user_graph_uses_one_full_window_current_state_statement():
-    from tracer.services.trajectdb import exact_graph_reads as exact_module
-
-    analytics = _ExactEntityAnalytics()
-    start = datetime(2026, 1, 1)
-    end = datetime(2026, 3, 15)
-
-    result = read_exact_user_system_graph(
-        analytics=analytics,
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=[_time_filter(start, end)],
-        interval="day",
-        metric_id="active_users",
-    )
-
-    _assert_entity_output_partitions(analytics.main_calls, start, end)
-    query, params, settings = analytics.main_calls[0]
-    assert params["start_date"] == start
-    assert params["end_date"] == end
-    # Output and snapshot bounds are equal: every live snapshot trace already
-    # belongs to this output. Replace recursive min-trace partition selection
-    # with a full-hour ordered replay, then apply precise timestamps to the
-    # winners — one scan of the window, and no FINAL merge over its parts.
-    assert "candidate_trace_ids AS" not in query
-    assert "HAVING min(start_time)" not in query
-    assert "FROM spans FINAL" not in query
-    assert query.count("FROM spans") == 1
-    assert query.count("FROM latest_spans") == 1
-    assert params["user_snapshot_scan_start"] == start
-    assert params["user_snapshot_scan_end"] == end
-    assert "fromUnixTimestamp64Micro(%(user_snapshot_start_us)s, 'UTC')" in query
-    assert "fromUnixTimestamp64Micro(%(user_snapshot_end_us)s, 'UTC')" in query
-    assert "HAVING latest_state.2 = 0" in query
-    assert "GROUP BY end_user_id, trace_id" in query
-    assert "FROM end_users AS dimension_user FINAL" in query
-    assert "FROM user_rows" not in query
-    assert "candidate_user_session_remap_target_new_ids AS" not in query
-    assert "additional_table_filters" not in settings
-    # The replay is in sort-key order, so this reader gets a thread budget
-    # instead of the filter selector's single thread.
-    assert (
-        settings["max_threads"]
-        == exact_module.settings.DASHBOARD_TRACE_READ_MAX_THREADS
-    )
-    assert settings["max_threads"] > exact_module.settings.FILTER_SELECTOR_MAX_THREADS
-    assert settings["optimize_move_to_prewhere_if_final"] == 0
-    assert settings["max_bytes_to_read"] == exact_module.EXACT_GRAPH_MAX_BYTES_TO_READ
-    assert result["query_complete"] is True
-    assert result["query_sampled"] is False
-
-
-@pytest.mark.unit
-def test_exact_user_graph_applies_entity_filters_after_full_window_aggregation():
-    analytics = _ExactEntityAnalytics()
-    start = datetime(2026, 1, 1)
-    end = datetime(2026, 3, 15)
-    filters = [
-        _time_filter(start, end),
-        {
-            "column_id": "num_traces",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "number",
-                "filter_op": "greater_than_or_equal",
-                "filter_value": 10,
-            },
-        },
-        {
-            "column_id": "num_sessions",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "number",
-                "filter_op": "between",
-                "filter_value": [2, 20],
-            },
-        },
-        {
-            "column_id": "user_id",
-            "filter_config": {
-                "col_type": "SYSTEM_METRIC",
-                "filter_type": "text",
-                "filter_op": "contains",
-                "filter_value": "customer",
-            },
-        },
-        {
-            "column_id": "payload",
-            "filter_config": {
-                "col_type": "SPAN_ATTRIBUTE",
-                "filter_type": "map",
-                "filter_op": "contains",
-                "filter_value": {"kind": "vip"},
-            },
-        },
+@pytest.fixture
+def stored_sessions(observe_project):
+    """Six users on 1 August, a session each. The n-th has n traces, says
+    ``hello n`` first, and its attributes are the filters' for the last three."""
+    pid = str(observe_project.id)
+    start = datetime(2026, 8, 1, 9, tzinfo=UTC)
+    spans = []
+    for n in range(1, 7):
+        chosen = n > 3
+        for trace in range(n):
+            at = start + timedelta(minutes=trace)
+            spans.append(
+                {
+                    "project_id": pid,
+                    "trace_id": f"{pid}-{n}-{trace}",
+                    "id": f"{pid}-{n}-{trace}",
+                    "observation_type": "agent",
+                    "name": "turn",
+                    "status": "ERROR" if chosen else "OK",
+                    "input": f"hello {n}" if trace == 0 else "more",
+                    "trace_session_id": str(UUID(int=n)),
+                    "end_user_id": str(UUID(int=100 + n)),
+                    "start_time": at,
+                    "end_time": at + timedelta(seconds=1),
+                    "span_attributes": {
+                        "final_status": "Rechazado" if chosen else "Pendiente",
+                        "tags": ["vip", 7, True] if chosen else ["vip"],
+                        "profile": {"tier": "gold", "enabled": chosen},
+                    },
+                }
+            )
+    seed_spans(spans)
+    users = [
+        CuratedEndUser(
+            project_id=pid,
+            end_user_id=str(UUID(int=100 + n)),
+            organization_id=str(observe_project.organization_id),
+            user_id=f"user {n}",
+            user_id_type="custom",
+        )
+        for n in range(1, 7)
     ]
-
-    result = read_exact_user_system_graph(
-        analytics=analytics,
-        project_id="22222222-2222-4222-8222-222222222222",
-        filters=filters,
-        interval="day",
-        metric_id="active_users",
+    get_trajectdb_client().insert_rows(
+        "curated_end_users",
+        [end_user_row(user, version_ns=1, first_seen=start) for user in users],
     )
+    return pid
 
-    _assert_entity_output_partitions(analytics.main_calls, start, end)
-    query, params, _settings = analytics.main_calls[0]
-    assert "WHERE num_traces >= %(user_filter_1)s" in query
-    assert "num_sessions BETWEEN %(user_filter_2_start)s" in query
-    assert "positionCaseInsensitive(toString(user_id)" in query
-    assert "JSONExtractRaw(attributes_extra" in query
-    assert "span_attr_num['num_traces']" not in query
-    assert "span_attr_num['num_sessions']" not in query
-    assert "groupUniqArray(trace_id) AS user_trace_ids" not in query
-    assert params["user_filter_1"] == 10
-    assert params["user_filter_2_start"] == 2
-    assert params["user_filter_2_end"] == 20
-    assert result["query_complete"] is True
-    assert result["query_sampled"] is False
+
+STORED_WINDOW = _time_filter(
+    datetime(2026, 8, 1, tzinfo=UTC), datetime(2026, 8, 3, tzinfo=UTC)
+)
+STRUCTURED = _exact_structured_filters(None, None)[1:]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "filters, sessions",
+    [
+        ([], range(1, 7)),
+        (STRUCTURED, (4, 5, 6)),
+        ([_message_filter("first_message", "contains", "hello")], range(1, 7)),
+        ([_message_filter("first_message", "equals", "hello 2")], (2,)),
+        ([_message_filter("last_message", "in", ["hello 1", "x"])], (1,)),
+        # Both kinds of filter, and one of the session's own numbers.
+        (
+            [
+                *STRUCTURED,
+                _message_filter("first_message", "ends_with", "5"),
+                {
+                    "column_id": "traces_count",
+                    "filter_config": {
+                        "filter_type": "number",
+                        "filter_op": "greater_than",
+                        "filter_value": 4,
+                    },
+                },
+            ],
+            (5,),
+        ),
+    ],
+)
+def test_the_exact_graphs_count_what_the_filters_keep(
+    stored_sessions, filters, sessions
+):
+    def total(reader, metric_id, **kwargs):
+        graph = reader(
+            analytics=None,
+            project_id=stored_sessions,
+            filters=[STORED_WINDOW, *filters],
+            interval="day",
+            metric_id=metric_id,
+            **kwargs,
+        )
+        assert graph["query_complete"] is True and graph["query_sampled"] is False
+        return sum(point["value"] or 0 for point in graph["data"])
+
+    session_graph = read_exact_session_system_graph
+    assert total(session_graph, "session_count") == len(sessions)
+    assert total(session_graph, "total_traces_count") == sum(sessions)
+    if all(one["filter_config"].get("col_type") == "SPAN_ATTRIBUTE" for one in filters):
+        assert total(read_exact_user_system_graph, "active_users") == len(sessions)
+        for grain in ("trace", "span"):
+            assert total(
+                read_exact_system_graph, "traffic", observe_type=grain
+            ) == sum(sessions)
 
 

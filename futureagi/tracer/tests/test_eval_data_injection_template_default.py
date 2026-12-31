@@ -21,10 +21,11 @@ RUBRIC = "Pass only if {{span.name}} is checkout"
 
 @pytest.fixture
 def checkout_span(db, project, trace):
-    """A span named ``checkout``, read from Postgres only."""
+    """A span named ``checkout``."""
     from tracer.models.observation_span import ObservationSpan
+    from tracer.tests._tdb_seed import seed_span
 
-    return ObservationSpan.objects.create(
+    span = ObservationSpan.objects.create(
         id="span_checkout_data_injection",
         project=project,
         trace=trace,
@@ -34,6 +35,8 @@ def checkout_span(db, project, trace):
         output={"choices": [{"message": {"content": "Hi there"}}]},
         status="OK",
     )
+    seed_span(span)
+    return span
 
 
 def _span_context_template(eval_template):

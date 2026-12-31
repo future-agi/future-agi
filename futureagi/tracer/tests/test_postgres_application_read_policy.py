@@ -284,7 +284,7 @@ def test_pg_callers_share_policy_and_restore_previous_setting():
         dashboard_action_deadline.bounded_dashboard_postgres_reads,
         dashboard_metrics_catalog._run_metrics_catalog_pg_read,
         dashboard_metrics_catalog._run_metrics_catalog_pg_snapshot,
-        trace_session_dict_reader.resolve_session_fields,
+        trace_session_dict_reader._postgres_read,
     ]
     for caller in callers:
         source = inspect.getsource(caller)

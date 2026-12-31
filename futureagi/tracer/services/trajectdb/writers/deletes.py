@@ -14,7 +14,8 @@ statement that names the project. TrajectDB 1.14.2 cannot delete ``scores`` of
 one project only, so those of a shared id stay.
 
 The tags people saved on a deleted trace and on its spans (``saved_tags``) go
-with it.
+with it. So does the copy of its texts in ``span_search_index``, with every way
+to erase a span here.
 
 What the spans of a trace named of a simulation call
 (``simulation_recording_provenance``) goes with the whole trace only
@@ -33,8 +34,13 @@ from typing import TYPE_CHECKING, Any
 import structlog
 
 from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.services.trajectdb.errors import TrajectDbError
 from tracer.services.trajectdb.params import datetime_text
-from tracer.services.trajectdb.writers.adapter import epoch_ns, trace_key
+from tracer.services.trajectdb.writers.adapter import (
+    SEARCH_INDEX_TABLE,
+    epoch_ns,
+    trace_key,
+)
 
 if TYPE_CHECKING:
     from tracer.services.trajectdb.client import TrajectDbClient
@@ -48,7 +54,11 @@ _SESSION_PREFIX = "session:"
 READ_TIMEOUT_MS = 10_000
 # Traces per statement; the ids travel in it.
 _TRACE_CHUNK = 500
+# Traces per statement where each is named with its spans.
+_INDEX_TRACES = 50
+_UNKNOWN_TABLE = 60
 _KEYS_PAGE = 5_000
+_MAX_UINT64 = (1 << 64) - 1
 # Traces per queued job, so its arguments stay a small payload.
 _TASK_TRACES = 5_000
 _QUEUE_TIMEOUT_SECONDS = 5
@@ -383,6 +393,97 @@ def every_span_deleted(counts: Iterable[tuple[int, int]]) -> bool:
 # -- deletes -----------------------------------------------------------------
 
 
+def _search_index_tombstone(
+    project_id: str, trace_id: str, span_id: str, version: int
+) -> dict[str, Any]:
+    return {
+        "project_id": project_id,
+        "trace_id": trace_id,
+        "span_id": span_id,
+        "start_ns": 0,
+        "parent_span_id": "",
+        "is_root": 0,
+        "tags_text": "",
+        "input_text": "",
+        "output_text": "",
+        "_version": version,
+        "is_deleted": 1,
+    }
+
+
+def _delete_indexed(
+    client: TrajectDbClient,
+    where: str,
+    params: dict[str, Any],
+    *,
+    timeout_seconds: float | None = None,
+) -> None:
+    """Tombstone the rows of ``span_search_index`` that meet ``where``.
+
+    ``span_search_index`` is ``ReplacingMergeTree(_version, is_deleted)``:
+    inserting ``is_deleted = 1`` rows with empty texts and a newer ``_version``
+    hides them immediately across plain ``SELECT``, ``FINAL``, and text-index
+    (``ILIKE``) reads without acquiring the table-wide ``DELETE`` rewrite lock.
+    It runs on every call, also when no span was found, so a repeated call
+    finishes this too. An older server without the table holds no copy.
+    """
+    read_timeout = (
+        timeout_seconds if timeout_seconds is not None else READ_TIMEOUT_MS / 1000
+    )
+    after: tuple[str, str, str] | None = None
+    while True:
+        cursor = ""
+        query_params: dict[str, Any] = {**params, "_tomb_page": _KEYS_PAGE}
+        if after is not None:
+            cursor = (
+                " AND (project_id > {_tomb_after_project:String}"
+                " OR (project_id = {_tomb_after_project:String}"
+                " AND trace_id > {_tomb_after_trace:String})"
+                " OR (project_id = {_tomb_after_project:String}"
+                " AND trace_id = {_tomb_after_trace:String}"
+                " AND span_id > {_tomb_after_span:String}))"
+            )
+            query_params |= {
+                "_tomb_after_project": after[0],
+                "_tomb_after_trace": after[1],
+                "_tomb_after_span": after[2],
+            }
+        try:
+            rows = client.query(
+                f"SELECT project_id, trace_id, span_id, _version"
+                f" FROM {SEARCH_INDEX_TABLE}"
+                f" WHERE ({where}) AND is_deleted = 0{cursor}"
+                f" ORDER BY project_id, trace_id, span_id"
+                f" LIMIT {{_tomb_page:UInt32}}",
+                query_params,
+                timeout_seconds=read_timeout,
+            ).rows
+        except TrajectDbError as error:
+            if error.code == _UNKNOWN_TABLE:
+                return
+            raise
+        if not rows:
+            return
+        now = time.time_ns()
+        versions: dict[tuple[str, str, str], int] = {}
+        for project_id, trace_id, span_id, version in rows:
+            key = (str(project_id), str(trace_id), str(span_id))
+            candidate = min(max(int(version or 0) + 1, now), _MAX_UINT64)
+            if candidate > versions.get(key, 0):
+                versions[key] = candidate
+        tombstones = [
+            _search_index_tombstone(project_id, trace_id, span_id, version)
+            for (project_id, trace_id, span_id), version in versions.items()
+        ]
+        client.insert_rows(
+            SEARCH_INDEX_TABLE, tombstones, timeout_seconds=timeout_seconds
+        )
+        if len(rows) < _KEYS_PAGE:
+            return
+        last = rows[-1]
+        after = (str(last[0]), str(last[1]), str(last[2]))
+
+
 def _held_elsewhere(
     client: TrajectDbClient, project_id: str, trace_ids: Sequence[str]
 ) -> set[str]:
@@ -535,6 +636,11 @@ def delete_traces(
         _delete_trace_spans(client, project, sorted(held & live))
         if live_span_counts(project, sorted(live), client=client):
             raise SpansStillLive("spans of deleted traces are still live")
+        _delete_indexed(
+            client,
+            "project_id = {project_id:String} AND trace_id IN {trace_ids:Array(String)}",
+            {"project_id": project, "trace_ids": _trace_forms(chunk)},
+        )
         # Last, so a recording is never served from a span still there. Every
         # trace asked for, so a repeated call finishes this too.
         client.command(
@@ -570,6 +676,11 @@ def clear_traces(
     for chunk in _chunks(_trace_ids(trace_ids), _TRACE_CHUNK):
         removed += sum(live_span_counts(project_id, chunk, client=client).values())
         _delete_trace_spans(client, str(project_id), chunk)
+        _delete_indexed(
+            client,
+            "project_id = {project_id:String} AND trace_id IN {trace_ids:Array(String)}",
+            {"project_id": str(project_id), "trace_ids": _trace_forms(chunk)},
+        )
     return removed
 
 
@@ -597,6 +708,28 @@ def delete_spans(
                     "span_ids": list(chunk),
                 },
             )
+    # Several traces per lookup, covering both dashed and 32-digit trace ids.
+    # A span is named with its trace, for its id can be of two traces.
+    named = [
+        (project_id, trace_id, list(chunk))
+        for (project_id, trace_id), span_ids in by_trace.items()
+        for chunk in _chunks(_ids(span_ids), _TRACE_CHUNK)
+    ]
+    for start in range(0, len(named), _INDEX_TRACES):
+        tests, params = [], {}
+        for n, (project_id, trace_id, span_ids) in enumerate(
+            named[start : start + _INDEX_TRACES]
+        ):
+            params |= {
+                f"p{n}": project_id,
+                f"t{n}": _trace_forms([trace_id]),
+                f"s{n}": span_ids,
+            }
+            tests.append(
+                f"(project_id = {{p{n}:String}} AND trace_id IN {{t{n}:Array(String)}}"
+                f" AND span_id IN {{s{n}:Array(String)}})"
+            )
+        _delete_indexed(client, " OR ".join(tests), params)
 
 
 def retire_trace_rows(
@@ -672,6 +805,12 @@ def expire_project(
         client.command(
             f"DELETE FROM spans {where}", due, timeout_seconds=timeout_seconds
         )
+    _delete_indexed(
+        client,
+        "project_id = {project_id:String} AND start_ns < {before:Int64}",
+        due,
+        timeout_seconds=timeout_seconds,
+    )
     while True:
         rows = client.query(
             """

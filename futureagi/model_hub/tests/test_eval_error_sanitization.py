@@ -13,6 +13,7 @@ from rest_framework import status
 
 from model_hub.models.choices import CellStatus, OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.selectors import eval_usage
 from model_hub.selectors.eval_usage import (
     EvalUsageChartBucket,
     EvalUsageRead,
@@ -23,13 +24,6 @@ from model_hub.selectors.eval_usage import (
 )
 from model_hub.serializers.contracts import EvalUsageQuerySerializer
 from model_hub.views import separate_evals
-
-
-@pytest.fixture(autouse=True)
-def _enable_clickhouse_eval_usage(settings):
-    """This module exercises the ClickHouse usage reader explicitly."""
-
-    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
 
 
 def _usage_template(organization, workspace):
@@ -70,16 +64,18 @@ def _usage_worker_response(template, organization, workspace):
     )
 
 
-def test_finite_usage_metric_rejects_clickhouse_empty_average_sentinels():
-    assert separate_evals._finite_usage_metric(float("nan")) is None
-    assert separate_evals._finite_usage_metric(float("inf")) is None
-    assert separate_evals._finite_usage_metric("not-a-number") is None
-    assert separate_evals._finite_usage_metric(0.25) == 0.25
+def test_a_usage_average_is_finite_or_absent():
+    """The one place a bucket's averages are made: no NaN or infinity leaves it."""
+    assert eval_usage._average(float("nan"), 1) is None
+    assert eval_usage._average(float("inf"), 1) is None
+    assert eval_usage._average(None, 1) is None
+    assert eval_usage._average(0, 0) is None
+    assert eval_usage._average(0.5, 2) == 0.25
 
 
 @pytest.mark.django_db
 def test_eval_logs_table_internal_error_is_sanitized(auth_client, monkeypatch):
-    """ClickHouse/database internals never cross the eval-settings API boundary."""
+    """TrajectDB/database internals never cross the eval-settings API boundary."""
 
     private_error = "Code: 159. DB::Exception: private query and stack"
 
@@ -128,7 +124,6 @@ def test_eval_usage_typed_failure_propagates_from_exact_worker(
 ):
     template = _usage_template(organization, workspace)
     monkeypatch.setattr(separate_evals, "APICallLog", SimpleNamespace())
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
 
     def fail_bounded_read(**_kwargs):
         raise EvalUsageReadError(
@@ -153,7 +148,6 @@ def test_eval_usage_public_poll_never_runs_clickhouse_inline(
 ):
     template = _usage_template(organization, workspace)
     monkeypatch.setattr(separate_evals, "APICallLog", SimpleNamespace())
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
     monkeypatch.setattr(
         separate_evals,
         "read_eval_usage",
@@ -186,7 +180,6 @@ def test_eval_usage_clickhouse_response_preserves_required_total_runs(
 ):
     template = _usage_template(organization, workspace)
     monkeypatch.setattr(separate_evals, "APICallLog", SimpleNamespace())
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
     monkeypatch.setattr(
         separate_evals,
         "read_eval_usage",
@@ -210,14 +203,13 @@ def test_eval_usage_clickhouse_response_preserves_required_total_runs(
 
 
 @pytest.mark.django_db
-def test_eval_usage_non_finite_chart_averages_do_not_crash_api(
+def test_eval_usage_absent_chart_averages_do_not_crash_api(
     organization,
     workspace,
     monkeypatch,
 ):
     template = _usage_template(organization, workspace)
     monkeypatch.setattr(separate_evals, "APICallLog", SimpleNamespace())
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
     monkeypatch.setattr(
         separate_evals,
         "read_eval_usage",
@@ -230,8 +222,8 @@ def test_eval_usage_non_finite_chart_averages_do_not_crash_api(
                         kwargs["start_date"], kwargs["bucket_minutes"]
                     ),
                     calls=1,
-                    avg_duration=float("nan"),
-                    avg_score=float("inf"),
+                    avg_duration=None,
+                    avg_score=None,
                     pass_count=1,
                     fail_count=0,
                 )
@@ -259,7 +251,6 @@ def test_eval_usage_programming_defect_re_raises_through_exact_worker(
 ):
     template = _usage_template(organization, workspace)
     monkeypatch.setattr(separate_evals, "APICallLog", SimpleNamespace())
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
 
     def fail_with_bug(**_kwargs):
         raise KeyError("eval usage application bug")
@@ -298,7 +289,6 @@ def _public_poll_refresh_flag(auth_client, template, monkeypatch, completed_at):
     """The ``refresh`` flag a public poll hands the snapshot scheduler."""
 
     cache.clear()
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
     monkeypatch.setattr(
         separate_evals,
         "read_exact_snapshot",
@@ -377,8 +367,8 @@ def test_eval_usage_refreshes_for_a_run_that_landed_just_before_the_snapshot(
 ):
     """A run that landed while the read ran, or inside the CDC lag, is re-read.
 
-    The snapshot's time is its publish time, not the time ClickHouse was read,
-    and ClickHouse reads a CDC copy that lags Postgres by seconds.
+    The snapshot's time is its publish time, not the time TrajectDB was read,
+    and TrajectDB reads a CDC copy that lags Postgres by seconds.
     """
 
     template = _usage_template(organization, workspace)
@@ -503,7 +493,6 @@ def _poll_usage(auth_client, template, **extra):
 @pytest.fixture
 def _exact_usage_scheduler(settings, monkeypatch):
     settings.EXACT_AGGREGATION_TASK_QUEUE = "exact_aggregation"
-    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
     cache.clear()
     with patch(
         "tracer.tasks.exact_aggregation.refresh_exact_aggregation_snapshot.apply_async"

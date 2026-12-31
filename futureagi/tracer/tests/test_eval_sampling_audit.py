@@ -343,8 +343,8 @@ def test_live_audit_endpoint_reads_persisted_decisions_only(
             )
     EvalSamplingMember.objects.bulk_create(members, batch_size=1000)
     with patch(
-        "tracer.services.eval_tasks.sampling.query.stream_query",
-        side_effect=AssertionError("live audits never read ClickHouse"),
+        "tracer.services.eval_tasks.sampling.query.SamplingQuery._rows",
+        side_effect=AssertionError("live audits never read TrajectDB"),
     ):
         response = auth_client.get(AUDIT, {"eval_task_id": str(task.id)})
     assert response.status_code == 200, response.content
@@ -402,7 +402,7 @@ def test_audit_endpoint_statuses(auth_client, project, custom_eval_config, user)
         task=closed, policy_version=version, policy=policy, frozen_at=now
     )
     with patch(
-        "tracer.services.eval_tasks.sampling.query.stream_query",
+        "tracer.services.eval_tasks.sampling.query.SamplingQuery._rows",
         side_effect=AssertionError("an uncertified cohort is never audited"),
     ):
         response = auth_client.get(AUDIT, {"eval_task_id": str(closed.id)})

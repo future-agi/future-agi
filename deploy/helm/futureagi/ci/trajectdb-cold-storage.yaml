@@ -1,0 +1,40 @@
+# CI-only cold-storage render. The invariants verify the durable writer flags,
+# Workload Identity annotations, object-store CA bundle wiring, cache mount and
+# read-only replicas.
+#
+# For live kind/Kubernetes verification on minimal TrajectDB images that omit
+# /etc/ssl/certs/ca-certificates.crt, create the CA ConfigMap and HMAC Secret first:
+#   kubectl -n <ns> create configmap trajectdb-object-store-ca \
+#     --from-file=ca.crt=/etc/ssl/certs/ca-certificates.crt
+#   kubectl -n <ns> create secret generic trajectdb-gcs-hmac \
+#     --from-literal=GCS_HMAC_ACCESS_KEY_ID=... \
+#     --from-literal=GCS_HMAC_SECRET_ACCESS_KEY=...
+trajectdb:
+  mode: bundled
+  apiKey: ci-trajectdb-cold-api-key
+  bundled:
+    objectStore:
+      enabled: true
+      uri: gs://futureagi-ci-trajectdb/cold
+      primary: true
+      publishIntervalMs: 250
+      nvmeCacheGb: 4
+      blockCacheMb: 256
+      autoTenantCompaction: true
+      caBundle:
+        configMap: trajectdb-object-store-ca
+      serviceAccountAnnotations:
+        iam.gke.io/gcp-service-account: trajectdb-ci@futureagi-ci.iam.gserviceaccount.com
+      hmacExistingSecret: trajectdb-gcs-hmac
+    tiering:
+      enabled: true
+      warmAfterDays: 7
+      coldAfterDays: 30
+      tapeAfterDays: 90
+      expireAfterDays: 365
+      keepEvalScoresForever: true
+    readers:
+      enabled: true
+      replicaCount: 2
+      nvmeCacheGb: 4
+      blockCacheMb: 256

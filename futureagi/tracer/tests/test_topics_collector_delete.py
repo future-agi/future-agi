@@ -821,7 +821,7 @@ def test_a_traces_sessions_are_found_before_and_after_its_delete(observe_project
         return collector_tombstones.session_ids_of_traces(observe_project.id, trace_ids)
 
     assert sessions() == [session_id]
-    collector_tombstones.tombstone_spans(observe_project.id, trace_ids, limit=10)
+    collector_tombstones.delete_traces(observe_project.id, trace_ids)
     assert sessions() == [session_id]
     assert collector_tombstones.session_ids_of_traces(uuid.uuid4(), trace_ids) == []
     assert collector_tombstones.session_ids_of_traces(observe_project.id, []) == []

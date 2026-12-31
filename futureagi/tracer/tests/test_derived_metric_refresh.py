@@ -1,4 +1,4 @@
-"""Postgres/fake recorder proofs. Live races are in the ClickHouse suites."""
+"""What one refresh prepares, writes to the store and publishes."""
 
 import hashlib
 from datetime import timedelta
@@ -23,36 +23,7 @@ from tracer.services.derived_metrics.publication import (
 from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.services.derived_metrics.retention import retention_cutoff
 from tracer.services.derived_metrics.storage import FIELD_VALUES, UNIT_STATE
-
-
-class Recorder:
-    def __init__(self):
-        self.writes = []
-        self.fail_after = None
-        self.payload = FrozenRows((b"private payload".hex(),))
-
-    def identity(self):
-        return ["test-shard", "test_database"]
-
-    def assert_checkpoint_schema(self):
-        pass
-
-    def checkpoint_group(self, project_id):
-        return 0
-
-    def freeze_select(self, *args, **kwargs):
-        return self.payload
-
-    def insert(self, table, payload):
-        if self.fail_after == len(self.writes):
-            raise RuntimeError("injected write failure")
-        self.writes.append((table.name, payload.digest))
-
-    def verify(self, table, attempt, batch):
-        return {"count": batch.row_count, "sha256": batch.payload_sha256}
-
-    def assert_visible(self, manifest):
-        assert manifest.visibility_receipts["shard"] == self.identity()
+from tracer.tests._metric_store import RecordingStore, field_value, unit_state
 
 
 @pytest.fixture
@@ -60,7 +31,7 @@ def writer(observe_project, workspace):
     with project_lease(observe_project.id, holder="b07-test") as lease:
         yield RefreshWriter(
             lease,
-            Recorder(),
+            RecordingStore(),
             org_id=workspace.organization_id,
             workspace_id=workspace.id,
         )
@@ -100,8 +71,8 @@ def test_freeze_all_preimages_before_first_write_and_atomic_cursors(writer):
             "membership_preimage": [{"source": "old-membership"}],
         }
     )
-    writer.freeze(attempt, FIELD_VALUES, "SELECT private_payload")
-    writer.freeze(attempt, UNIT_STATE, "SELECT private_payload")
+    writer.freeze(attempt, FIELD_VALUES, [field_value()])
+    writer.freeze(attempt, UNIT_STATE, [unit_state()])
     assert not writer.store.writes
     assert not MetricAttemptBatch.objects.filter(attempt=attempt).exists()
     with pytest.raises(MetricStateConflict):
@@ -157,8 +128,9 @@ def test_large_frozen_page_cannot_bypass_normal_attempt_batch_cap(writer):
 @pytest.mark.django_db
 def test_crash_resumes_frozen_payload_not_new_sources(writer):
     attempt = writer.begin(ledger={"dirty_before": [{"bucket": "month-before"}]})
-    writer.freeze(attempt, FIELD_VALUES, "SELECT old_source")
-    writer.freeze(attempt, UNIT_STATE, "SELECT old_source")
+    # The rows are read once: their source has changed by the retry.
+    writer.freeze(attempt, FIELD_VALUES, iter([field_value()]))
+    writer.freeze(attempt, UNIT_STATE, iter([unit_state()]))
     writer.seal(attempt, cursors={"watermark_ns": 99})
     writer.store.fail_after = 1
     with pytest.raises(RuntimeError):
@@ -171,11 +143,16 @@ def test_crash_resumes_frozen_payload_not_new_sources(writer):
         ).count()
         == 1
     )
-    writer.store.payload = FrozenRows((b"changed source".hex(),))
     writer.store.fail_after = None
     manifest = writer.stage_and_publish(attempt)
-    assert len(writer.store.writes) == 2  # verified batch was not resubmitted
-    assert writer.store.writes[0][1] == writer.store.writes[1][1]
+    # The verified batch was not resubmitted.
+    assert [table for table, _ in writer.store.writes] == [
+        FIELD_VALUES.name,
+        UNIT_STATE.name,
+    ]
+    assert {digest for _, digest in writer.store.writes} == {
+        plan["sha256"] for plan in writer.plans(attempt)
+    }
     # A publish-before-ack retry returns the SAME committed manifest.
     assert writer.stage_and_publish(attempt).id == manifest.id
     assert MetricReadManifest.objects.count() == 1
@@ -189,7 +166,7 @@ def test_expired_old_writer_cannot_publish_and_takeover_keeps_dirty_set(writer):
             "membership_preimage": [{"unit_start": "old-anchor"}],
         }
     )
-    writer.freeze(attempt, FIELD_VALUES, "SELECT private_payload")
+    writer.freeze(attempt, FIELD_VALUES, [field_value()])
     writer.seal(attempt)
     future = timezone.now() + timedelta(minutes=6)
     grant = MetricProjectRefresh.take_lease(
@@ -235,8 +212,8 @@ def test_manifest_sql_filters_attempts_before_collapse_and_time():
         FIELD_VALUES, manifest, org_id=org, project_id=project
     )
     assert "FINAL" not in sql and "generation <=" not in sql
-    assert sql.index("attempt_id) IN") < sql.index("LIMIT 1 BY")
-    assert params["pub_deltas"] == ((7, allowed),)
+    assert sql.index("attempt_id IN %(pub_deltas)s") < sql.index("LIMIT 1 BY")
+    assert params["pub_deltas"] == (str(allowed),)
     assert str(aborted) not in str(params)
 
 
@@ -247,10 +224,12 @@ def test_unlimited_retention(days):
 
 
 
-def test_binary_payload_errors_do_not_echo_private_data():
-    with pytest.raises(ValueError, match="invalid frozen metric payload"):
-        FrozenRows(("private-not-hex",))
-    assert "private" not in repr(FrozenRows((b"private".hex(),)))
+def test_payload_errors_do_not_echo_private_data():
+    for bad in ((b"private",), ("private", "")):
+        with pytest.raises(ValueError) as refused:
+            FrozenRows(bad)
+        assert str(refused.value) == "invalid frozen metric payload"
+    assert "private" not in repr(FrozenRows(('{"value_text":"private"}',)))
 
 
 def legacy_definition():
@@ -386,7 +365,7 @@ def test_logical_expiry_manifest_revocation_and_cleanup_intent_are_one_transacti
     from tracer.services.derived_metrics.deletion_protocol import capture_pin
 
     initial = writer.begin()
-    writer.freeze(initial, FIELD_VALUES, "SELECT original")
+    writer.freeze(initial, FIELD_VALUES, [field_value("original")])
     writer.seal(initial, cursors={"watermark_ns": 1})
     original = writer.stage_and_publish(initial)
     pin = capture_pin(
@@ -394,7 +373,7 @@ def test_logical_expiry_manifest_revocation_and_cleanup_intent_are_one_transacti
     )
     stale = writer.begin()
     checkpoint = writer.begin(purpose="compaction", ceilings={"logical_expiry": True})
-    writer.freeze(checkpoint, FIELD_VALUES, "SELECT safe")
+    writer.freeze(checkpoint, FIELD_VALUES, [field_value("safe")])
     writer.seal(checkpoint, cursors={"watermark_ns": 2})
     commit = deletion_protocol.commit_logical_expiry
 
@@ -430,10 +409,10 @@ def test_expiry_fences_later_allocated_namespaces_and_keeps_idle_cleanup_schedul
     from tracer.models.derived_metric import MetricErasureRequest
 
     checkpoint = writer.begin(purpose="compaction", ceilings={"logical_expiry": True})
-    writer.freeze(checkpoint, FIELD_VALUES, "SELECT safe")
+    writer.freeze(checkpoint, FIELD_VALUES, [field_value("safe")])
     writer.seal(checkpoint)
     later = writer.begin()
-    writer.freeze(later, FIELD_VALUES, "SELECT obsolete_private")
+    writer.freeze(later, FIELD_VALUES, [field_value("obsolete")])
     writer.seal(later)
     writer.stage_and_publish(checkpoint)
     later.refresh_from_db()
@@ -450,62 +429,55 @@ def test_expiry_fences_later_allocated_namespaces_and_keeps_idle_cleanup_schedul
 
 
 @pytest.mark.django_db
-def test_published_checkpoint_schedules_gc_when_layout_maintenance_fails(
-    writer, monkeypatch
+def test_a_published_checkpoint_holds_every_row_and_schedules_gc(
+    writer, monkeypatch, observe_project, workspace
 ):
     from django.db import transaction
 
-    from tracer.services.derived_metrics.publication import MetricVisibilityError
+    from tracer.services.derived_metrics.bounded_reads import committed_pages
+    from tracer.tests.test_derived_metric_backfill import make_version
 
-    initial = writer.begin()
-    writer.freeze(initial, FIELD_VALUES, "SELECT original")
-    writer.seal(initial)
-    writer.stage_and_publish(initial)
+    # Only the values of a definition Postgres has are kept.
+    metric = make_version(observe_project, workspace, active=True).metric_id
 
-    # Isolate post-publication maintenance from this test's source reader.
-    monkeypatch.setattr(writer, "freeze_current", lambda *_args, **_kwargs: None)
+    def publish(*units):
+        attempt = writer.begin()
+        rows = [field_value(unit, field_id=metric) for unit in units]
+        writer.freeze(attempt, FIELD_VALUES, [*rows, field_value("nobodys")])
+        writer.seal(attempt)
+        return writer.stage_and_publish(attempt)
+
+    def units(manifest):
+        pages = committed_pages(
+            writer.store,
+            FIELD_VALUES,
+            manifest,
+            org_id=writer.org_id,
+            project_id=writer.lease.project_id,
+        )
+        return sorted(row["unit_id"] for page in pages for row in page)
+
     callbacks = []
     monkeypatch.setattr(transaction, "on_commit", callbacks.append)
-
-    def reject_shared_partition(_project, *, deadline=None):
-        raise MetricVisibilityError("checkpoint partition consolidation cap exceeded")
-
-    monkeypatch.setattr(
-        writer.store, "consolidate_checkpoint", reject_shared_partition, raising=False
-    )
-    with pytest.raises(MetricVisibilityError, match="committed_layout_pending"):
-        writer.compact()
-    published = MetricProjectRefresh.for_project(writer.lease.project_id).head_manifest
+    publish("a", "b")
+    published = writer.compact()
     assert published.published_by.purpose == "compaction"
+    assert units(published) == ["a", "b"]
     assert len(callbacks) == 1
     assert callbacks[0].__self__ is writer
     assert callbacks[0].__func__ is writer.collect_garbage.__func__
-    from tracer.models.derived_metric import MetricErasureRequest, MetricRefreshAttempt
 
-    pending = MetricErasureRequest.objects.get(
-        deletion_key=f"checkpoint-layout:{published.published_by_id}"
-    )
-    assert pending.status == "queued"
-    # An incremental head must retain the checkpoint's maintenance obligation.
-    incremental = writer.begin()
-    writer.seal(incremental)
-    descendant = writer.stage_and_publish(incremental)
+    # An incremental head keeps its checkpoint, and the next one holds both.
+    descendant = publish("c")
     assert descendant.checkpoint_attempt_id == published.checkpoint_attempt_id
-    attempts = MetricRefreshAttempt.objects.count()
-    monkeypatch.setattr(
-        writer.store, "consolidate_checkpoint", lambda *_args, **_kwargs: None
-    )
     compacted = writer.compact()
-    assert compacted.id != descendant.id
     assert compacted.published_by.parent_manifest_id == descendant.id
     assert (
         MetricProjectRefresh.for_project(writer.lease.project_id).head_manifest_id
         == compacted.id
     )
-    assert MetricRefreshAttempt.objects.count() == attempts + 1
-    pending.refresh_from_db()
-    assert pending.status == "done"
-    assert len(callbacks) == 3
+    assert units(compacted) == ["a", "b", "c"]
+    assert len(callbacks) == 2
 
 
 @pytest.mark.django_db
@@ -516,9 +488,9 @@ def test_batch_number_seed_is_once_per_table_and_resume_uses_durable_max(writer)
     attempt = writer.begin()
     with CaptureQueriesContext(connection) as queries:
         for _ in range(6):
-            writer.freeze(attempt, FIELD_VALUES, "SELECT frozen")
+            writer.freeze(attempt, FIELD_VALUES, [field_value()])
         for _ in range(3):
-            writer.freeze(attempt, UNIT_STATE, "SELECT frozen")
+            writer.freeze(attempt, UNIT_STATE, [unit_state()])
     seeds = [
         q["sql"] for q in queries if "MAX(" in q["sql"] and '"payload"' in q["sql"]
     ]
@@ -534,13 +506,13 @@ def test_batch_number_seed_is_once_per_table_and_resume_uses_durable_max(writer)
     prior = next(writer.plans(attempt, kind="field_values"))
     writer.append(attempt, "cleanup_intent", [{**prior, "batch_no": 20}])
     resumed = RefreshWriter(writer.lease, writer.store, org_id=writer.org_id)
-    resumed.freeze(attempt, FIELD_VALUES, "SELECT frozen")
+    resumed.freeze(attempt, FIELD_VALUES, [field_value()])
     assert [p["batch_no"] for p in resumed.plans(attempt, kind="field_values")] == [
         *range(6),
         20,
         21,
     ]
-    resumed.freeze(attempt, UNIT_STATE, "SELECT frozen")
+    resumed.freeze(attempt, UNIT_STATE, [unit_state()])
     assert [p["batch_no"] for p in resumed.plans(attempt, kind="unit_state")] == list(
         range(4)
     )
@@ -560,8 +532,8 @@ def test_batch_number_lost_append_acknowledgement_reseeds_same_writer(
     with monkeypatch.context() as patch:
         patch.setattr(writer, "append", lose_ack)
         with pytest.raises(RuntimeError, match="lost append"):
-            writer.freeze(attempt, FIELD_VALUES, "SELECT frozen")
-    writer.freeze(attempt, FIELD_VALUES, "SELECT frozen")
+            writer.freeze(attempt, FIELD_VALUES, [field_value()])
+    writer.freeze(attempt, FIELD_VALUES, [field_value()])
     assert [p["batch_no"] for p in writer.plans(attempt)] == [0, 1]
     writer.seal(attempt)
     writer.stage_and_publish(attempt)
@@ -577,11 +549,11 @@ def test_batch_counter_does_not_survive_rolled_back_preparation(writer):
     from django.db import transaction
 
     attempt = writer.begin()
-    writer.freeze(attempt, FIELD_VALUES, "SELECT frozen")
+    writer.freeze(attempt, FIELD_VALUES, [field_value()])
     with pytest.raises(RuntimeError, match="rollback"):
         with transaction.atomic():
-            writer.freeze(attempt, FIELD_VALUES, "SELECT frozen")
-            writer.freeze(attempt, FIELD_VALUES, "SELECT frozen")
+            writer.freeze(attempt, FIELD_VALUES, [field_value()])
+            writer.freeze(attempt, FIELD_VALUES, [field_value()])
             raise RuntimeError("rollback")
-    writer.freeze(attempt, FIELD_VALUES, "SELECT frozen")
+    writer.freeze(attempt, FIELD_VALUES, [field_value()])
     assert [p["batch_no"] for p in writer.plans(attempt)] == [0, 1]

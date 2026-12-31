@@ -210,8 +210,8 @@ def test_the_list_row_contract_declares_source_and_kind():
 
 def _list(auth_client):
     with patch(
-        "tracer.views.project.V2AnalyticsQueryService",
-        side_effect=RuntimeError("skip ch"),
+        "tracer.views.project.TrajectDbQueryService",
+        side_effect=RuntimeError("skip TrajectDB"),
     ):
         response = auth_client.get(
             LIST, {"project_type": "observe", "page_number": 0, "page_size": 20}

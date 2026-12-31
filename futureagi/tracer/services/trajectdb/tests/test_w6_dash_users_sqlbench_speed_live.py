@@ -650,24 +650,28 @@ def test_the_cells_of_one_dataset_are_found_by_their_ids(client):
         {**made, "id": f"d{n}", "_peerdb_version": 8, "name": f"set {n}", "workspace_id": "w"} for n in range(20)
     ])  # fmt: skip
     client.insert_rows("pg_model_hub_column", [
-        {**made, "id": "k", "_peerdb_version": 8, "name": "col k"},
+        {**made, "id": f"k{n}", "dataset_id": f"d{n}", "_peerdb_version": 8, "name": "col k"}
+        for n in range(20)
     ])
     for start in range(0, 100_000, 10_000):
         client.insert_rows(
             "pg_model_hub_row",
-            [{**made, "id": f"r{n}", "_peerdb_version": 8} for n in range(start, start + 10_000)],
+            [
+                {**made, "id": f"r{n}", "dataset_id": f"d{n % 20}", "_peerdb_version": 8}
+                for n in range(start, start + 10_000)
+            ],
         )
 
     def cell(n: int, version: int, **fields: Any) -> dict[str, Any]:
         return {**made, "id": f"c{n:06}", "_peerdb_version": version, "dataset_id": f"d{n % 20}",
-                "column_id": "k", "row_id": f"r{n}", "value": "x" * 60, "status": "pass", **fields}  # fmt: skip
+                "column_id": f"k{n % 20}", "row_id": f"r{n}", "value": "x" * 60, "status": "pass", **fields}  # fmt: skip
 
     for start in range(0, 100_000, 10_000):
         client.insert_rows(
             "pg_model_hub_cell", [cell(n, 8) for n in range(start, start + 10_000)]
         )
     client.insert_rows("pg_model_hub_cell", [
-        cell(3, 16, value="changed"), cell(23, 16, dataset_id="d4"), cell(43, 16, deleted=True),
+        cell(3, 16, value="changed"), cell(23, 16, dataset_id="d4", column_id="k4", row_id="r4"), cell(43, 16, deleted=True),
         {"id": "c000063", "_peerdb_version": 16, "_peerdb_is_deleted": 1},
     ])  # fmt: skip
 
@@ -704,24 +708,35 @@ def test_what_was_deleted_in_postgres_is_in_no_widget_and_not_in_the_view(client
     row = {"_peerdb_version": 8, "_peerdb_is_deleted": 0, "deleted": False,
            "created_at": "2026-12-02 10:00:00+00"}  # fmt: skip
     gone = {"_peerdb_version": 16, "_peerdb_is_deleted": 1}
-    for table, more in (
-        ("dataset", {"name": "set", "workspace_id": "tomb"}),
-        ("column", {"name": "col"}),
-        ("row", {}),
-    ):
-        client.insert_rows(
-            f"pg_model_hub_{table}",
-            [{**row, **more, "id": f"t-{own}"} for own in ("kept", "gone", "back")],
-        )
+    client.insert_rows(
+        "pg_model_hub_dataset",
+        [{**row, "name": "set", "workspace_id": "tomb", "id": f"t-{own}"} for own in ("kept", "gone", "back")],
+    )
+    client.insert_rows(
+        "pg_model_hub_column",
+        [
+            {**row, "name": "col", "id": f"t-{own}", "dataset_id": f"t-{own}"}
+            for own in ("kept", "gone", "back")
+        ]
+        + [{**row, "name": "col", "id": "t-col-gone", "dataset_id": "t-kept"}],
+    )
+    client.insert_rows(
+        "pg_model_hub_row",
+        [
+            {**row, "id": f"t-{own}", "dataset_id": f"t-{own}"}
+            for own in ("kept", "gone", "back")
+        ]
+        + [{**row, "id": "t-row-gone", "dataset_id": "t-kept"}],
+    )
     kept = {"dataset_id": "t-kept", "column_id": "t-kept", "row_id": "t-kept"}
     cells = {
         "shown": kept,
         "tombstone": kept,
         "tombstone-null": kept,
         "tombstone-id": kept,
-        "of-dataset": {**kept, "dataset_id": "t-gone"},
-        "of-column": {**kept, "column_id": "t-gone"},
-        "of-row": {**kept, "row_id": "t-gone"},
+        "of-dataset": {"dataset_id": "t-gone", "column_id": "t-gone", "row_id": "t-gone"},
+        "of-column": {**kept, "column_id": "t-col-gone"},
+        "of-row": {**kept, "row_id": "t-row-gone"},
         "of-back": dict.fromkeys(kept, "t-back"),
         "ahead": {**kept, "row_id": "t-not-copied-yet"},
     }
@@ -759,16 +774,22 @@ def test_what_was_deleted_in_postgres_is_in_no_widget_and_not_in_the_view(client
             {"id": "t-tombstone-id", **gone},
         ],
     )
-    for table in ("dataset", "column", "row"):
+    client.insert_rows(
+        "pg_model_hub_dataset",
+        [{**row, **gone, "id": "t-gone"}, {**gone, "id": "t-back"}],
+    )
+    client.insert_rows(
+        "pg_model_hub_dataset",
+        [{**row, "id": "t-back", "workspace_id": "tomb", "_peerdb_version": 24}],
+    )
+    for table, dead_id in (("column", "t-col-gone"), ("row", "t-row-gone")):
         client.insert_rows(
             f"pg_model_hub_{table}",
-            [{**row, **gone, "id": "t-gone"}, {**gone, "id": "t-back"}],
+            [{**row, **gone, "id": dead_id}, {**gone, "id": "t-back"}],
         )
         client.insert_rows(
             f"pg_model_hub_{table}",
-            [{**row, "id": "t-back", "workspace_id": "tomb", "_peerdb_version": 24}]
-            if table == "dataset"
-            else [{**row, "id": "t-back", "_peerdb_version": 24}],
+            [{**row, "id": "t-back", "dataset_id": "t-back", "_peerdb_version": 24}],
         )
     # An older version that comes late does not bring a cell back.
     client.insert_rows("pg_model_hub_cell", [cell("tombstone")])

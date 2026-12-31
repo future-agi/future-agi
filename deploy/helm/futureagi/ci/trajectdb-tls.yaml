@@ -1,5 +1,10 @@
 # CI only, over examples/bundled.yaml: the bundled TrajectDB serves HTTPS with a
 # certificate of a private CA, as cert-manager writes it into one Secret.
+# Server certificates must include SANs for both the in-cluster Service DNS
+# names (<release>-trajectdb, <release>-trajectdb.<ns>.svc,
+# <release>-trajectdb.<ns>.svc.cluster.local) and pod loopback
+# (DNS:localhost, IP:127.0.0.1) so the co-located trajectdb-reconcile sidecar
+# can connect over https://localhost:4318 even while the pod is unready.
 # hack/rendered_checks.py asserts that every client gets that CA.
 trajectdb:
   apiKey: ci-trajectdb-tls-api-key

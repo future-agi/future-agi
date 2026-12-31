@@ -29,6 +29,25 @@ Renders nothing when the values are consistent.
 {{- if and (eq $v.trajectdb.mode "bundled") (not $v.trajectdb.bundled.auth.enabled) (not $v.trajectdb.existingSecret) (not $v.trajectdb.apiKey) (or $v.trajectdb.readerApiKey $v.trajectdb.adminApiKey) }}
 {{- $errors = append $errors "trajectdb.apiKey is required with trajectdb.readerApiKey or trajectdb.adminApiKey: with any key the bundled TrajectDB refuses the pods that send none" -}}
 {{- end }}
+{{- $objectStore := $v.trajectdb.bundled.objectStore | default dict -}}
+{{- $tiering := $v.trajectdb.bundled.tiering | default dict -}}
+{{- $readers := $v.trajectdb.bundled.readers | default dict -}}
+{{- if and $objectStore.enabled (not (regexMatch "^(gs://|s3://|file:///)[^[:space:]]+$" (trim (toString ($objectStore.uri | default ""))))) }}
+{{- $errors = append $errors "trajectdb.bundled.objectStore.uri must be a non-empty gs://, s3:// or file:/// URI when objectStore.enabled=true" -}}
+{{- end }}
+{{- $objectStoreCa := $objectStore.caBundle | default dict -}}
+{{- if and $objectStoreCa.configMap $objectStoreCa.secret }}
+{{- $errors = append $errors "set trajectdb.bundled.objectStore.caBundle.configMap or trajectdb.bundled.objectStore.caBundle.secret, not both" -}}
+{{- end }}
+{{- if and $readers.enabled (not $objectStore.enabled) }}
+{{- $errors = append $errors "trajectdb.bundled.readers.enabled requires trajectdb.bundled.objectStore.enabled=true" -}}
+{{- end }}
+{{- if and $readers.enabled (not $objectStore.primary) }}
+{{- $errors = append $errors "trajectdb.bundled.readers.enabled requires trajectdb.bundled.objectStore.primary=true" -}}
+{{- end }}
+{{- if and $tiering.enabled (or (gt (int $tiering.warmAfterDays) (int $tiering.coldAfterDays)) (gt (int $tiering.coldAfterDays) (int $tiering.tapeAfterDays)) (gt (int $tiering.tapeAfterDays) (int $tiering.expireAfterDays))) }}
+{{- $errors = append $errors "trajectdb.bundled.tiering thresholds must satisfy warmAfterDays <= coldAfterDays <= tapeAfterDays <= expireAfterDays" -}}
+{{- end }}
 {{- $trajectdbCa := $v.trajectdb.caCert | default dict -}}
 {{- if and $trajectdbCa.configMap $trajectdbCa.secret }}
 {{- $errors = append $errors "set trajectdb.caCert.configMap or trajectdb.caCert.secret, not both" -}}
@@ -374,6 +393,28 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors (printf "agentccGateway.poolStore.persistence.accessMode must be ReadWriteOnce or ReadWriteMany (got %q)" $poolMode) -}}
 {{- else if and (eq $poolMode "ReadWriteOnce") (or $gw.autoscaling.enabled (gt (int $gw.replicas) 1)) -}}
 {{- $errors = append $errors "agentccGateway.poolStore.persistence with accessMode ReadWriteOnce allows one gateway replica: set agentccGateway.replicas=1 and agentccGateway.autoscaling.enabled=false, or use ReadWriteMany" -}}
+{{- end -}}
+{{- end -}}
+{{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
+{{- if and $gwCloudVal (ne (include "futureagi.gateway.redis" .) "true") (not (hasKey ($gw.extraEnv | default dict) "AGENTCC_REDIS_ADDRESS")) (not (dig "redis" "address" "" ($gw.config | default dict))) (not $poolMounted) -}}
+{{- $errors = append $errors "hosted/cloud gateway requires a durable Connected Accounts store: enable agentccGateway.redis, set AGENTCC_REDIS_ADDRESS, or enable agentccGateway.poolStore.persistence" -}}
+{{- end -}}
+{{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
+{{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY (required when CLOUD_DEPLOYMENT=%s); add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret $gwCloudVal) -}}
+{{- end -}}
+{{- end -}}
+{{- $gwCfg := $v.agentccGateway.config | default dict -}}
+{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "control_plane" "key" "token") (dict "section" "control_plane" "key" "admin_token") (dict "section" "control_plane" "key" "webhook_secret") -}}
+{{- $sec := get $gwCfg $spec.section -}}
+{{- if kindIs "map" $sec -}}
+{{- if hasKey $sec $spec.key -}}
+{{- $val := get $sec $spec.key -}}
+{{- if and (not (kindIs "invalid" $val)) (ne (trim (toString $val)) "") -}}
+{{- $errors = append $errors (printf "agentccGateway.config.%s.%s must not be set in the ConfigMap; supply gateway tokens from a Secret instead" $spec.section $spec.key) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- $errors = concat $errors (include "futureagi.omega.errors" . | fromJsonArray) -}}

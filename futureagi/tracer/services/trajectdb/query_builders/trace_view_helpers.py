@@ -59,6 +59,7 @@ from tracer.services.trajectdb.query_builders.filters import (
     FilterTranslationError as UnsupportedFilterShapeError,
 )
 from tracer.services.trajectdb.query_builders.filters import (
+    indexed_arms,
     is_large_number,
     large_number_sql,
     normalize_filter_op,
@@ -581,6 +582,8 @@ class _Leaf:
     exact: str = ""
     # The trace matches when none of its spans does.
     absent: bool = False
+    # The same test as ``where``, over ``span_search_index``.
+    indexed: str = ""
 
 
 class _TraceSet(str):
@@ -707,6 +710,20 @@ def _pattern(op: str, value: str) -> str:
     before = "%" if op in {"contains", "not_contains", "ends_with"} else ""
     after = "%" if op in {"contains", "not_contains", "starts_with"} else ""
     return f"{before}{value}{after}"
+
+
+def _indexed_text_sql(column: str, needle: str, word: str, bind: _Bind) -> str:
+    """Whether a column of ``span_search_index`` contains ``needle``, by ``LIKE``
+    or ``ILIKE``: the same answer as ``positionUTF8`` over the text itself.
+
+    A pattern with an escaped wildcard does not use the text index, 700 ms instead
+    of 13 for 250,000 spans. So the longest part without one is asked first: a
+    text with the whole needle has it too."""
+    whole = f"{column} {word} {bind(_pattern('contains', needle))}"
+    part = max(re.split(r"[\\%_]", needle), key=len)
+    if not part or part == needle:
+        return whole
+    return f"({column} {word} {bind(_pattern('contains', part))} AND {whole})"
 
 
 def _folded_sql(
@@ -1302,6 +1319,8 @@ def _score_parts_sql(op: str, raw: Any, bind: _Bind) -> str:
     return f"({' AND '.join(tests)})" if tests else "1 = 1"
 
 
+# What names one span: its id alone can be in two traces.
+_SPAN_IDENTITY = "project_id, trace_id, span_id"
 # A start no span has: a read from here on reads nothing.
 _NEVER_NS = 9_000_000_000_000_000_000
 # More projects than this and an unstamped score is not looked up.
@@ -1483,7 +1502,15 @@ class ViewFilterCompiler:
                 _compare(_content_sql(side), "contains", needle, "text", self.bind)
                 for side in ("input", "output")
             ]
-            return _Leaf(f"({' OR '.join(tests)})", self._scope(root=False))
+            listed = [
+                _indexed_text_sql(f"{side}_text", needle, "ILIKE", self.bind)
+                for side in ("input", "output")
+            ]
+            return _Leaf(
+                f"({' OR '.join(tests)})",
+                self._scope(root=False),
+                indexed=f"({' OR '.join(listed)})",
+            )
         if system and column in {"input", "output"}:
             blank = f"ifNull({column}, '') IN ('', '\"\"')"
             if op in {"is_null", "is_not_null"}:
@@ -1492,7 +1519,10 @@ class ViewFilterCompiler:
                 test = _compare(
                     _content_sql(column), op, raw, "text", self.bind, fold=False
                 )
-            return _Leaf(test, self._scope(root=False))
+            indexed = ""
+            if op == "contains" and (needle := _operands(op, raw, "text")[0]):
+                indexed = _indexed_text_sql(f"{column}_text", needle, "LIKE", self.bind)
+            return _Leaf(test, self._scope(root=False), indexed=indexed)
         if column in {"environment", "release"} and system:
             # The writers resolve both, so the stored value is the one shown.
             stored = f"ifNull({_attr(column)}, '')"
@@ -1935,8 +1965,8 @@ class ViewFilterCompiler:
         )
         if not self.trace_grain:
             return (
-                "SELECT project_id, entity AS span_id, label_id "  # noqa: S608
-                f"FROM ({by_span}) AS unstamped WHERE {own}"
+                "SELECT project_id, arrayJoin(traces) AS trace_id, "  # noqa: S608
+                f"entity AS span_id, label_id FROM ({by_span}) AS unstamped WHERE {own}"
             )
         by_trace = owned("trace_id", "trace_id", "ifNull(trace_id, '') != ''")
         return " UNION ALL ".join(
@@ -1953,11 +1983,30 @@ class ViewFilterCompiler:
             projects = f"tracer_project_id = {self.bind(project)}"
         live = f"{projects} AND NOT ifNull(deleted, false) AND {where}"
         if not self.trace_grain:
-            return (
-                "SELECT tracer_project_id AS project_id, "  # noqa: S608
-                "observation_span_id AS span_id, label_id "
+            # Two traces can hold the same span id. A score that names its trace
+            # is of that one; one that does not is of every holder.
+            of_span = (
                 f"FROM {ANNOTATION_TABLE} WHERE {live} "
-                "AND ifNull(observation_span_id, '') != ''"
+                "AND ifNull(observation_span_id, '') != '' "
+                "AND ifNull(trace_id, '')"
+            )
+            bare = f"{of_span} IN ('', '{NIL_UUID}')"
+            ids = f"SELECT observation_span_id {bare}"  # noqa: S608
+            # Without a score that names no trace no span is read.
+            some = f"(SELECT if(count() = 0, {_NEVER_NS}, 0) FROM ({ids}) AS asked)"
+            return (
+                "SELECT tracer_project_id AS project_id, trace_id AS trace_id, "  # noqa: S608
+                "observation_span_id AS span_id, label_id "
+                f"{of_span} NOT IN ('', '{NIL_UUID}') "
+                "UNION ALL SELECT held.project_id AS project_id, "
+                "held.trace_id AS trace_id, held.span_id AS span_id, "
+                "scored.label_id AS label_id FROM (SELECT tracer_project_id, "
+                f"observation_span_id, label_id {bare}) AS scored "
+                "INNER JOIN (SELECT project_id, trace_id, span_id FROM spans "
+                f"WHERE {self.builder.project_where()} AND start_ns >= {some} "
+                f"AND span_id IN ({ids})) AS held "
+                "ON held.span_id = scored.observation_span_id "
+                "AND held.project_id = scored.tracer_project_id"
             )
         return (
             "SELECT tracer_project_id AS project_id, trace_id AS trace_id, label_id "  # noqa: S608
@@ -1981,8 +2030,8 @@ class ViewFilterCompiler:
                 negate=negate,
             )
         return (
-            f"(project_id, span_id) {word} "
-            f"(SELECT project_id, span_id FROM ({source}) AS scores)"  # noqa: S608
+            f"({_SPAN_IDENTITY}) {word} "
+            f"(SELECT {_SPAN_IDENTITY} FROM ({source}) AS scores)"  # noqa: S608
         )
 
     def _add_annotation(self, column: str, filter_type: str, op: str, raw: Any) -> None:
@@ -2042,7 +2091,7 @@ class ViewFilterCompiler:
             source = self._scored(
                 f"label_id IN {self.bind.many(labels)}", project=str(project)
             )
-            entity = self._trace_columns if self.trace_grain else "project_id, span_id"
+            entity = self._trace_columns if self.trace_grain else _SPAN_IDENTITY
             complete.append(
                 f"SELECT {entity} FROM ({source}) AS scores GROUP BY {entity} "  # noqa: S608
                 f"HAVING uniqExact(label_id) >= {len(labels)}"
@@ -2050,14 +2099,14 @@ class ViewFilterCompiler:
         if not complete:
             self.members.append("0 = 1" if wanted else "1 = 1")
             return
-        entity = self._trace_columns if self.trace_grain else "project_id, span_id"
+        entity = self._trace_columns if self.trace_grain else _SPAN_IDENTITY
         union = " UNION ALL ".join(complete)
         relation = f"SELECT {entity} FROM ({union}) AS annotated"  # noqa: S608
         if self.trace_grain:
             self.members.append(self._in_traces(relation, negate=not wanted))
         else:
             word = "IN" if wanted else "NOT IN"
-            self.members.append(f"(project_id, span_id) {word} ({relation})")
+            self.members.append(f"({_SPAN_IDENTITY}) {word} ({relation})")
 
     # -- skills ------------------------------------------------------------------------
 
@@ -2148,6 +2197,8 @@ class _Parts:
     loose: list[str]
     # The members with that test, over the spans that meet one more predicate.
     near: Callable[[str], list[str]]
+    # What finds the texts of the listed span (``_text_arms``).
+    arms: list[str]
 
 
 def _all(parts: Iterable[str]) -> str:
@@ -2278,7 +2329,13 @@ class _ViewListBuilder(BaseQueryBuilder):
         compiler.add_skills(filters)
         if self.search:
             compiler.leaves.append(self._search(compiler.bind))
-        where = [leaf.where for leaf in compiler.leaves if leaf.scope != "any"]
+        # A text of the listed span itself. On a trace list one is of any span.
+        texts = [leaf for leaf in compiler.leaves if leaf.indexed and leaf.scope != "any"]
+        where = [
+            leaf.where
+            for leaf in compiler.leaves
+            if leaf.scope != "any" and leaf not in texts
+        ]
         again = [leaf for leaf in compiler.leaves if leaf.exact and leaf.scope != "any"]
         any_span = [leaf for leaf in compiler.leaves if leaf.scope == "any"]
         if self.project_version_id:
@@ -2309,10 +2366,32 @@ class _ViewListBuilder(BaseQueryBuilder):
                 for leaf in any_span
                 if leaf.exact and not leaf.absent
             ],
+            arms=self._text_arms(texts),
         )
         every = [*self._parts.of_row, *self._parts.members]
-        self._compiled = (" AND ".join(f"({part})" for part in every), again)
+        self._compiled = (
+            _all([*every, *(leaf.where for leaf in texts)]),
+            again,
+        )
         return self._compiled
+
+    def _text_arms(self, texts: Sequence[_Leaf]) -> list[str]:
+        """What finds the spans that meet every one of ``texts``: predicates no
+        two of which one span meets, and ``""`` when there is none to meet."""
+        if not texts:
+            return [""]
+        return indexed_arms(
+            self.nearby_scope(),
+            [leaf.indexed for leaf in texts],
+            [leaf.where for leaf in texts],
+        )
+
+    def row_arms(self) -> list[str]:
+        """``compiled()[0]`` in as many predicates as its texts need, for a
+        ``UNION ALL``: tested together they read every span whole."""
+        self.compiled()
+        every = [*self._parts.of_row, *self._parts.members]
+        return [_all([*every, arm] if arm else every) for arm in self._parts.arms]
 
     def excluded_ranges(self) -> list[tuple[int, int]]:
         found = self.analyze_bounded_datetime_filters(self.filters, strict=True)
@@ -2326,6 +2405,10 @@ class _ViewListBuilder(BaseQueryBuilder):
         columns = compiler._trace_columns
         where = f"{leaf.where} AND {near}" if near else leaf.where
         relation = compiler._spans(where)
+        if leaf.indexed:
+            scope = self.nearby_scope()
+            arms = [f"{scope} AND {arm}" for arm in self._text_arms([leaf])]
+            relation = union_sql(columns, arms)
         if leaf.exact:
             inner = (
                 f"SELECT {columns}, {leaf.value} AS {leaf.alias} FROM spans "  # noqa: S608
@@ -2354,7 +2437,9 @@ class _ViewListBuilder(BaseQueryBuilder):
         ``union_sql`` does, ``cut`` is made in each of its reads."""
         tests = [part for part in (*where, self._row_predicate()) if part]
         if self.GRAIN != "trace":
-            return union_sql(columns, [" AND ".join(tests)], cut)
+            self.compiled()
+            arms = [" AND ".join([*tests, arm] if arm else tests) for arm in self._parts.arms]
+            return union_sql(columns, arms, cut)
         window = "start_ns >= {low_ns:Int64} AND start_ns < {high_ns:Int64}"
         arms = root_arms(f"{self.project_where()} AND {window}")
         return union_sql(columns, [" AND ".join([*tests, arm]) for arm in arms], cut)
@@ -2486,12 +2571,12 @@ class _ViewListBuilder(BaseQueryBuilder):
         """``columns`` of every matching row, in no order, and ``computed``, each
         a name and its expression over ``spans``. With ``cut``, an order and a
         limit, each read of ``spans`` that needs no further test is cut by it."""
-        predicate, again = self.compiled()
+        _, again = self.compiled()
         members = self._parts.members if self.GRAIN == "trace" else []
-        if members:
-            # Tested on the roots found: next to ``parent_span_id`` the server
-            # walks the whole set of traces again for every span.
-            predicate = _all(self._parts.of_row)
+        # The members of a trace list are tested on the roots found: next to
+        # ``parent_span_id`` the server walks the whole set of traces again for
+        # every span. The texts of a span list are in the arms of ``rows_sql``.
+        predicate = _all([*self._parts.of_row, *([] if members else self._parts.members)])
         params = {**self.params, "low_ns": low_ns, "high_ns": high_ns}
         where = [
             self.project_where(),
@@ -2515,7 +2600,7 @@ class _ViewListBuilder(BaseQueryBuilder):
             sql = _kept_rows(sql, listed, [*(leaf.exact for leaf in again), *members])
         else:
             sql = self.rows_sql(", ".join(read), where, cut)
-            if self.GRAIN == "trace":
+            if self.GRAIN == "trace" or len(self._parts.arms) > 1:
                 sql = f"SELECT {listed} FROM ({sql}) AS every_row"  # noqa: S608
         return sql, params
 

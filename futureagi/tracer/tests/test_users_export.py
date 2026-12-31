@@ -348,7 +348,7 @@ class TestUsersExportStreaming:
         )
 
 
-    def test_export_marks_bounded_inexact_and_approximate_page(self):
+    def test_export_marks_bounded_page(self):
         manager = self._manager()
         page_rows = [
             {"user_id": f"u{i}", "end_user_id": uuid.uuid4()}
@@ -357,10 +357,6 @@ class TestUsersExportStreaming:
         cursor_read = self._cursor_read(
             rows=page_rows,
             has_more=True,
-            count_is_lower_bound=True,
-            query_exact=False,
-            ordering_exact=False,
-            approximate_fields=["num_sessions"],
         )
         body = "".join(manager.iter_export_csv(cursor_read=cursor_read))
 
@@ -369,9 +365,7 @@ class TestUsersExportStreaming:
         marker = data_rows[-1]
         assert marker == [
             f"# export truncated after {USER_EXPORT_PAGE_SIZE} rows; "
-            "refine filters to export a complete bounded page; "
-            "candidate membership or ordering is inexact; "
-            "approximate fields: num_sessions"
+            "refine filters to export a complete bounded page"
         ]
         assert len(data_rows[:-1]) == USER_EXPORT_PAGE_SIZE
 

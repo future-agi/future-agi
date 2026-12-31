@@ -1,6 +1,7 @@
-"""Regression coverage for dashboard ClickHouse error boundaries."""
+"""Regression coverage for the dashboard's analytics error boundaries."""
 
 import json
+import re
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -192,8 +193,11 @@ def _canonical_numeric_operator_query(project_id):
 @pytest.mark.parametrize(
     "operator, predicate",
     [
-        ("in", " AND (ifNull(status, '')) IN {v_4:Array(String)}"),
-        ("not_in", " AND NOT ((ifNull(status, '')) IN {v_4:Array(String)})"),
+        ("in", r"(WHERE|AND) \(ifNull\((s\.r\d+|status), ''\)\) IN \{v_4:Array"),
+        (
+            "not_in",
+            r"(WHERE|AND) NOT \(\(ifNull\((s\.r\d+|status), ''\)\) IN \{v_4:Array",
+        ),
     ],
 )
 def test_global_scalar_membership_matches_singleton_list(operator, predicate):
@@ -223,7 +227,7 @@ def test_global_scalar_membership_matches_singleton_list(operator, predicate):
     assert len(builder.metrics) == 2
     for metric in builder.metrics:
         sql, params = builder.build_metric_query(metric)
-        assert predicate in sql
+        assert re.search(predicate, sql)
         assert params["v_4"] == ["OK"]
 
 

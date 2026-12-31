@@ -513,7 +513,7 @@ def trace_chart(auth_client, observe_project):
             }
             if over == "sessions":
                 path = "trace-session/get_session_graph_data"
-                read = "trace_session.fetch_session_graph_ch"
+                read = "trace_session._session_system_graph"
                 del body["observe_type"]
         reader = (
             mock.patch(f"tracer.views.{read}", return_value=graph)
@@ -529,9 +529,11 @@ def trace_chart(auth_client, observe_project):
             response = auth_client.post(f"/tracer/{path}/", body, format="json")
         if not read.called:
             return response, None
+        # The session graph takes (service, project_id, filters).
+        args, kwargs = read.call_args
         return response, [
             item["filter_config"]["filter_value"]
-            for item in read.call_args.kwargs["filters"]
+            for item in (args[2] if args else kwargs["filters"])
             if item["column_id"] == "insights_topic"
         ]
 

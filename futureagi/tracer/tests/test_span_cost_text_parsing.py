@@ -71,14 +71,18 @@ def test_reported_span_cost_parses_unicode_spaces_hex_and_separators():
     )
 
 
-def test_run_traces_v3_cost_sql_handles_unicode_spaces_hex_and_separators():
-    from simulate.services.run_traces_v3 import _cost_values_sql, _reported_cost_sql
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("\u00a00.42\u2003", 0.42),
+        ("0x1p-2", 0.25),
+        ("0X1.8p+1", 3.0),
+        ("1.5e-3\t", 0.0015),
+        ("not-a-number", None),
+        (True, None),
+    ],
+)
+def test_the_runs_of_a_simulation_read_a_cost_text_alike(raw, expected):
+    from simulate.services.run_traces_v3 import _cost_number
 
-    values_sql = _cost_values_sql()
-    reported_sql = _reported_cost_sql()
-    assert "replaceRegexpAll(value," in values_sql
-    assert r"\x{00A0}" in values_sql
-    assert "0[xX]" in values_sql
-    assert "replaceAll(" in values_sql
-    assert "toFloat64OrNull(" in values_sql
-    assert values_sql in reported_sql
+    assert _cost_number(raw) == expected == _finite_float(raw)

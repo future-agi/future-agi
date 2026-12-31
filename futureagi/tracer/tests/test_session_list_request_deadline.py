@@ -100,15 +100,15 @@ def test_unwrapped_session_list_original_acquires_fallback_deadline(monkeypatch)
         ),
         mock.patch.object(
             trace_session_view,
-            "V2AnalyticsQueryService",
+            "TrajectDbQueryService",
             return_value=mock.MagicMock(),
         ),
         mock.patch.object(view, "_build_bookmark_filter", return_value=None),
         mock.patch.object(
             view,
-            "_list_sessions_clickhouse",
+            "_list_sessions_page",
             return_value=expected,
-        ) as list_clickhouse,
+        ) as list_page,
     ):
         response = unwrap(trace_session_view.TraceSessionView.list_sessions)(
             view,
@@ -119,7 +119,7 @@ def test_unwrapped_session_list_original_acquires_fallback_deadline(monkeypatch)
     start_deadline.assert_called_once_with(
         trace_session_view.SESSION_LIST_WALL_DEADLINE_MS
     )
-    assert list_clickhouse.call_args.kwargs["read_deadline"] is deadline
+    assert list_page.call_args.kwargs["read_deadline"] is deadline
 
 
 @pytest.mark.unit
@@ -212,7 +212,7 @@ def test_session_list_deadline_precedes_scope_and_reaches_all_read_phases():
         ),
         mock.patch.object(
             trace_session_view,
-            "V2AnalyticsQueryService",
+            "TrajectDbQueryService",
             return_value=mock.MagicMock(),
         ),
         mock.patch.object(
@@ -222,9 +222,9 @@ def test_session_list_deadline_precedes_scope_and_reaches_all_read_phases():
         ) as bookmark_filter,
         mock.patch.object(
             view,
-            "_list_sessions_clickhouse",
+            "_list_sessions_page",
             return_value=expected,
-        ) as list_clickhouse,
+        ) as list_page,
     ):
         response = trace_session_view.TraceSessionView.list_sessions(view, request)
 
@@ -233,5 +233,5 @@ def test_session_list_deadline_precedes_scope_and_reaches_all_read_phases():
         trace_session_view.SESSION_LIST_WALL_DEADLINE_MS
     )
     assert bookmark_filter.call_args.kwargs["deadline"] is deadline
-    assert list_clickhouse.call_args.kwargs["read_deadline"] is deadline
+    assert list_page.call_args.kwargs["read_deadline"] is deadline
     assert scope_active is False

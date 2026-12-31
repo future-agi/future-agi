@@ -51,6 +51,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/tdbwriter"
 )
@@ -63,6 +64,23 @@ const (
 	// TableProvenance is append-only and written before the spans
 	// (WriteProvenance), unlike the three above.
 	TableProvenance = "simulation_recording_provenance"
+	// TableSearchIndex holds the texts of the spans (IndexSpans).
+	TableSearchIndex = "span_search_index"
+)
+
+// The payload_encoding of a span row: PayloadIndexed when its input and output
+// are whole in span_search_index. The words, the limit and what is left out must
+// match writers/adapter.py of the backend.
+const (
+	PayloadInline   = "inline"
+	PayloadIndexed  = "indexed"
+	maxIndexedBytes = 64 << 10
+	// One slow insert must not hold up the spans.
+	indexTimeout = 5 * time.Second
+	// The converter's marks (trajectdbexporter.RootMark and TagsMark), which
+	// cannot be imported from here.
+	rootMark = "fi.is_root"
+	tagsMark = "fi.tags"
 )
 
 // COLUMN CONTRACT. JSONEachRow maps by NAME, so the row maps built in
@@ -85,6 +103,10 @@ const (
 //	                        project_id  trace_id  span_id  call_links
 //	                        provider_call_id  simulation_origin  run_ids
 //	                        run_test_ids
+//	span_search_index (008_rollups_and_search_index.sql):
+//	                        project_id  trace_id  span_id  start_ns
+//	                        parent_span_id  is_root  tags_text  input_text
+//	                        output_text  _version  is_deleted
 
 // Provenance is what one received state of a span named of a simulation call.
 // The backend withholds a recording by these names, and TrajectDB keeps only
@@ -434,6 +456,97 @@ func provenanceRow(p Provenance) map[string]any {
 	}
 }
 
+// IndexSpans puts the input and output of span rows (the converter's) into
+// span_search_index and marks each row whose texts are whole there, as
+// payload_encoding = PayloadIndexed. The readers search a marked span in the
+// index alone, so call it BEFORE the spans are inserted: a span may say that it
+// is indexed only once it is.
+//
+// BEST-EFFORT: on an error the rows that were not confirmed stay unmarked and
+// are searched one by one, slowly but just as well. Nothing is dead-lettered,
+// since the spans are not lost, and the whole call takes at most indexTimeout.
+//
+// It mirrors index_span_rows in the backend's trajectdb/writers/spans.py.
+func (cw *Writer) IndexSpans(ctx context.Context, spans []map[string]any) error {
+	var rows, inline []map[string]any
+	var whole []bool
+	for _, span := range spans {
+		// A row that keeps its texts in another way has none to index here.
+		if span["payload_encoding"] != PayloadInline {
+			continue
+		}
+		row, ok := searchRow(span)
+		rows, inline, whole = append(rows, row), append(inline, span), append(whole, ok)
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, indexTimeout)
+	defer cancel()
+	confirmed, err := cw.w.InsertTable(ctx, TableSearchIndex, rows)
+	for i, ok := range confirmed {
+		if ok && whole[i] {
+			inline[i]["payload_encoding"] = PayloadIndexed
+		}
+	}
+	return err
+}
+
+// searchRow is the span_search_index row of a span row, and whether its texts
+// are whole. One that is not has neither text.
+func searchRow(span map[string]any) (map[string]any, bool) {
+	text := func(name string) string { s, _ := span[name].(string); return s }
+	marks, _ := span["attrs_string"].(map[string]string)
+	input, inputWhole := indexedText(text("input"))
+	output, outputWhole := indexedText(text("output"))
+	whole := inputWhole && outputWhole
+	if !whole {
+		input, output = "", ""
+	}
+	isRoot, parent := uint8(0), text("parent_span_id")
+	if marks[rootMark] == "1" {
+		isRoot, parent = 1, ""
+	}
+	startNanos := int64(0)
+	if started, err := time.Parse(timeLayout, text("start_time")); err == nil {
+		startNanos = started.UnixNano()
+	}
+	return map[string]any{
+		"project_id":     text("project_id"),
+		"trace_id":       text("trace_id"),
+		"span_id":        text("id"),
+		"start_ns":       startNanos,
+		"parent_span_id": parent,
+		"is_root":        isRoot,
+		"tags_text":      marks[tagsMark],
+		"input_text":     input,
+		"output_text":    output,
+		"_version":       span["_version"],
+		"is_deleted":     uint8(0),
+	}, whole
+}
+
+// indexedText is a text as the lists show and search it, a JSON string without
+// its quotes. It is false for one that is too long, or that TrajectDB could
+// read in another way.
+func indexedText(text string) (string, bool) {
+	if strings.HasPrefix(text, `"`) && strings.HasSuffix(text, `"`) {
+		var shown string
+		if err := json.Unmarshal([]byte(text), &shown); err != nil {
+			return "", false
+		}
+		// What cannot be decoded becomes this sign without an error.
+		if strings.ContainsRune(shown, utf8.RuneError) {
+			return "", false
+		}
+		text = shown
+	}
+	if len(text) > maxIndexedBytes || strings.ContainsRune(text, 0) || !utf8.ValidString(text) {
+		return "", false
+	}
+	return text, true
+}
+
 // Write writes the batch's distinct curated identities. BEST-EFFORT: it returns
 // every insert error, joined, for the caller's awareness, but the CALLER MUST
 // NOT let that error drop the span batch — the span insert is a separate,
@@ -481,7 +594,9 @@ func (cw *Writer) Write(ctx context.Context, b *Batch, now time.Time) error {
 		lookupErr = errors.Join(lookupErr, err)
 		errs = errors.Join(errs, err)
 	}
-	if lookupErr == nil {
+	// Once the caller's time is over nothing is sent any more, so no first_seen
+	// can move: the rows go to the dead-letter file and are not lost.
+	if lookupErr == nil || ctx.Err() != nil {
 		if eus := b.EndUsers(); len(eus) > 0 {
 			rows := make([]map[string]any, 0, len(eus))
 			for _, eu := range eus {

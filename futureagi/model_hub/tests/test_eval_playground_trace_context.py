@@ -94,7 +94,7 @@ def _seed_span(project, trace_id, start, name, tokens):
     return span_id
 
 
-@pytest.mark.parametrize("source", ["clickhouse", "postgres"])
+@pytest.mark.parametrize("source", ["trajectdb", "postgres"])
 def test_preview_injects_project_scoped_trace_context(preview, projects, source):
     own, other = projects
     start = datetime.now(UTC).replace(microsecond=0)
@@ -110,7 +110,7 @@ def test_preview_injects_project_scoped_trace_context(preview, projects, source)
         created_at=start,
     )
     if source == "postgres":
-        # No curated CH trace row: the original PG metadata must still be used.
+        # TrajectDB has its spans only: the Postgres metadata must still be used.
         trace.save()
     else:
         seed_trace(trace)
@@ -126,7 +126,7 @@ def test_preview_injects_project_scoped_trace_context(preview, projects, source)
     span_io = context.pop("span_io")
     assert [e["span_id"] for e in span_io["entries"]] == [span_id]
     assert span_io["spans_omitted"] == 0
-    # Both stores must retain the PG payload contract, including decoded JSON.
+    # The payload keeps the contract of the model, decoded JSON included.
     assert (
         datetime.fromisoformat(context["created_at"]).replace(tzinfo=UTC)
         == trace.created_at

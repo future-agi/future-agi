@@ -144,9 +144,17 @@ def test_query_hydration_cannot_cross_project_or_omit_trace_bound():
         project_ids=[project_id], start=START, end=START + timedelta(hours=1)
     )
     sql, params = query.build_trace_loads(trace_ids=["trace'", "second"])
-    assert "trace'" not in sql and params["trace_ids"] == ("trace'", "second")
-    assert "LIMIT 10001" in sql and "trace_id IN %(trace_ids)s" in sql
-    assert sql.count("project_id IN %(project_ids)s") >= 2
+    assert "trace'" not in sql and list(params["trace_ids"]) == ["trace'", "second"]
+    assert "LIMIT 10001" in sql
+    # Every read of spans is of the project and of the asked traces.
+    reads = sql.split("FROM spans")[1:]
+    assert reads
+    for read in reads:
+        assert "project_id" in read and "trace_id IN {trace_ids:Array(String)}" in read
+    assert [project_id] in [
+        list(value) if isinstance(value, (list, tuple)) else [value]
+        for value in params.values()
+    ]
     with pytest.raises(ValueError):
         query.build_trace_loads(trace_ids=[])
     with pytest.raises(ValueError):

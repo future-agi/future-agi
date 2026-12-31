@@ -1018,7 +1018,7 @@ class TestDatasetNoWorkspace:
         builder = DatasetQueryBuilder(system_metric_config)
         sql, params = builder.build_metric_query(system_metric_config["metrics"][0])
         assert "workspace_id" not in sql
-        assert "dataset_id IN {dataset_ids:Array(String)}" in sql
+        assert "IN {dataset_ids:Array(String)}" in sql
         assert params["dataset_ids"] == system_metric_config["dataset_ids"]
 
 

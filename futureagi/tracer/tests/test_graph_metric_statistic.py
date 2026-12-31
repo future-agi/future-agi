@@ -62,11 +62,7 @@ def _pending(metric_id="latency"):
 
 
 class _Analytics:
-    supports_per_query_read_settings = True
-
-
-class _NoReadPolicyAnalytics:
-    supports_per_query_read_settings = False
+    """None given: a graph reads the store of the settings."""
 
 
 # ---------------------------------------------------------------------------
@@ -87,18 +83,21 @@ class TestStatisticMaps:
         ):
             assert set(statistics.values()) <= set(METRIC_STATISTIC_CHOICES)
 
+    @pytest.mark.django_db
     def test_trace_map_covers_exactly_the_published_series(self):
-        from tracer.services.trajectdb.query_builders.time_series import (
-            TimeSeriesQueryBuilder,
+        from tracer.services.trajectdb.query_service import TrajectDbQueryService
+
+        charts = graph_dispatch.fetch_all_system_metrics_ch(
+            analytics=TrajectDbQueryService(),
+            project_id=PROJECT,
+            filters=[],
+            interval="day",
         )
-
-        builder = TimeSeriesQueryBuilder(project_id=PROJECT, filters=[], interval="day")
-        builder.start_date = datetime(2026, 7, 1, tzinfo=UTC)
-        builder.end_date = datetime(2026, 7, 2, tzinfo=UTC)
-        published = set(builder.format_result([], []))
+        published = {name for name, value in charts.items() if isinstance(value, list)}
+        # Read by a statement of their own (``fetch_system_metric_graph_ch``).
+        published |= {"time_to_first_token", "agent_talk_percentage"}
+        # A metric without a series of its own would be drawn as latency.
         assert set(TRACE_METRIC_STATISTICS) == published
-        assert set(graph_dispatch._SYSTEM_METRIC_FIELDS) == published
-
 
     def test_users_map_covers_exactly_the_published_series(self):
         from tracer.services.trajectdb.query_builders.user_time_series import (
@@ -195,11 +194,10 @@ def _trace_graph(metric_id="latency", *, filters=(), analytics=None, **kwargs):
 
 
 class TestTraceGraphEnvelopes:
-
-
-    def test_unfiltered_degraded_without_read_policy(self):
-        response = _trace_graph("tokens", analytics=_NoReadPolicyAnalytics())
-        assert response["query_status"] == "degraded"
+    @pytest.mark.django_db
+    def test_a_graph_of_no_spans_names_its_statistic(self):
+        response = _trace_graph("tokens")
+        assert response["query_status"] == "complete"
         assert response["metric_statistic"] == "sum"
 
 
@@ -222,16 +220,11 @@ def _session_graph(config, *, filters=(), analytics=None):
 
 
 class TestSessionGraphEnvelopes:
-
-
-    def test_rollup_degraded_without_read_policy(self):
-        response = _session_graph(
-            {"type": "SYSTEM_METRIC", "id": "session_count"},
-            analytics=_NoReadPolicyAnalytics(),
-        )
-        assert response["query_status"] == "degraded"
+    @pytest.mark.django_db
+    def test_a_graph_of_no_sessions_names_its_statistic(self):
+        response = _session_graph({"type": "SYSTEM_METRIC", "id": "session_count"})
+        assert response["query_status"] == "complete"
         assert response["metric_statistic"] == "count"
-
 
     def test_eval_series_carry_no_statistic(self, monkeypatch):
         monkeypatch.setattr(

@@ -948,7 +948,7 @@
                 },
                 "existingSecret": {
                   "type": "string",
-                  "description": "Existing Secret containing the server certificate, key and CA."
+                  "description": "Existing Secret containing the server certificate, key and CA. Include SANs for the in-cluster Service DNS names plus DNS:localhost and IP:127.0.0.1 (for the co-located trajectdb-reconcile loopback sidecar)."
                 },
                 "certKey": {
                   "type": "string",
@@ -1026,6 +1026,157 @@
             "containerSecurityContext": {
               "type": "object",
               "description": "Container securityContext of the bundled TrajectDB."
+            },
+            "objectStore": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Enable TrajectDB's durable GCS, S3 or file object-store tier."
+                },
+                "uri": {
+                  "type": "string",
+                  "description": "Object-store URI. Required when objectStore.enabled=true."
+                },
+                "primary": {
+                  "type": "boolean",
+                  "description": "Make the bundled writer primary and publish immutable manifests."
+                },
+                "publishIntervalMs": {
+                  "type": "integer",
+                  "description": "Publish interval for object-store manifests, in milliseconds."
+                },
+                "nvmeCacheGb": {
+                  "type": "integer",
+                  "description": "Local NVMe block-cache capacity for remote reads, in GiB."
+                },
+                "blockCacheMb": {
+                  "type": "integer",
+                  "description": "In-memory LRU block-cache capacity for remote reads, in MiB."
+                },
+                "autoTenantCompaction": {
+                  "type": "boolean",
+                  "description": "Enable online tenant-partitioned SCOL compaction."
+                },
+                "gcsEndpoint": {
+                  "type": "string",
+                  "description": "Optional GCS API endpoint override."
+                },
+                "gcsCaCert": {
+                  "type": "string",
+                  "description": "Optional root CA PEM file path for GCS HTTPS (--gcs-ca-cert). When empty and `caBundle` (or `global.caBundle`) is configured, defaults to the mounted CA bundle path."
+                },
+                "s3Endpoint": {
+                  "type": "string",
+                  "description": "Optional S3 API endpoint override (--s3-endpoint)."
+                },
+                "s3Region": {
+                  "type": "string",
+                  "description": "Optional S3 region override (--s3-region)."
+                },
+                "s3CaCert": {
+                  "type": "string",
+                  "description": "Optional root CA PEM file path for S3 HTTPS (--s3-ca-cert). When empty and `caBundle` (or `global.caBundle`) is configured, defaults to the mounted CA bundle path."
+                },
+                "caBundle": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "configMap": {
+                      "type": "string",
+                      "description": "ConfigMap holding the root CA PEM bundle for object-store HTTPS. Use `configMap` or `secret`, not both."
+                    },
+                    "secret": {
+                      "type": "string",
+                      "description": "Secret holding the root CA PEM bundle for object-store HTTPS."
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "Key of the CA PEM bundle in `caBundle.configMap` or `caBundle.secret`."
+                    }
+                  }
+                },
+                "hmacExistingSecret": {
+                  "type": "string",
+                  "description": "Existing Secret containing optional GCS HMAC credentials."
+                },
+                "hmacAccessKeyKey": {
+                  "type": "string",
+                  "description": "Key in hmacExistingSecret containing the GCS HMAC access key."
+                },
+                "hmacSecretKeyKey": {
+                  "type": "string",
+                  "description": "Key in hmacExistingSecret containing the GCS HMAC secret key."
+                },
+                "serviceAccountAnnotations": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "description": "Annotations for a GKE Workload Identity ServiceAccount."
+                }
+              }
+            },
+            "tiering": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Enable the documented Hot to Warm to Cold to Tape to Expire policy."
+                },
+                "warmAfterDays": {
+                  "type": "integer",
+                  "description": "Move hot data to warm after this many days."
+                },
+                "coldAfterDays": {
+                  "type": "integer",
+                  "description": "Move warm data to cold after this many days."
+                },
+                "tapeAfterDays": {
+                  "type": "integer",
+                  "description": "Move cold data to tape after this many days."
+                },
+                "expireAfterDays": {
+                  "type": "integer",
+                  "description": "Expire data after this many days."
+                },
+                "keepEvalScoresForever": {
+                  "type": "boolean",
+                  "description": "Preserve evaluation scores when traces expire."
+                }
+              }
+            },
+            "readers": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Run read-only horizontal TrajectDB object-store replicas."
+                },
+                "replicaCount": {
+                  "type": "integer",
+                  "description": "Number of read-only replicas."
+                },
+                "nvmeCacheGb": {
+                  "type": "integer",
+                  "description": "Local NVMe block-cache capacity per reader, in GiB."
+                },
+                "blockCacheMb": {
+                  "type": "integer",
+                  "description": "In-memory LRU block-cache capacity per reader, in MiB."
+                },
+                "auditLogPath": {
+                  "type": "string",
+                  "description": "Optional audit ledger file path (--audit-log-path) for read-only replicas. Empty: readers store their scratch and audit ledger under the pod-local `--data /var/lib/trajectdb-reader` emptyDir volume."
+                },
+                "resources": {
+                  "type": "object",
+                  "description": "Resources of each read-only TrajectDB reader."
+                }
+              }
             }
           }
         },

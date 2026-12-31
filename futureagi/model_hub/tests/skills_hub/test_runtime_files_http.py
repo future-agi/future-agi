@@ -1,6 +1,6 @@
 """Runtime API file breakdown and file picker: names come only from stored versions.
 
-ClickHouse is replaced by a recorder so each test pins the statements sent and
+TrajectDB is replaced by a recorder so each test pins the statements sent and
 the rows mapped. Live SQL behaviour is covered in tracer's
 test_skill_file_filters.
 """
@@ -124,12 +124,14 @@ def ch(monkeypatch):
 
     def read(session, statement, *, max_rows=None):
         sql = " ".join(statement[0].split())
+        # Every load statement reads the same inner relation; what it returns
+        # is in its own column list.
         if "AS skill_version_ids" in sql:
             kind = "spans"
             rows = [root_span(load) for load in state.loads]
-        elif "AS error_type" in sql:
+        elif "error_type" in returned(sql):
             kind, rows = "failed", []
-        elif "NOT IN (SELECT identity.1" in sql:
+        elif "identity_key NOT IN {verified:Array(String)}" in sql:
             kind, rows = "mismatch", []
         else:
             kind, rows = "loads", state.loads
@@ -137,17 +139,22 @@ def ch(monkeypatch):
         return [dict(row) for row in rows]
 
     class Unused:
-        def execute_ch_query(self, *args, **kwargs):
+        def execute(self, *args, **kwargs):
             pytest.fail("runtime reads go through read_runtime_statement")
 
     monkeypatch.setattr(runtime_api, "read_runtime_statement", read)
-    monkeypatch.setattr(runtime_api, "V2AnalyticsQueryService", Unused)
+    monkeypatch.setattr(runtime_api, "TrajectDbQueryService", Unused)
     monkeypatch.setattr(
         runtime_api.runtime_cohorts,
         "cohort_filter",
         lambda project, trace_ids, latency_window=None: {"cohort": len(trace_ids)},
     )
     return state
+
+
+def returned(sql):
+    """The columns a statement returns, without the relation it reads."""
+    return sql.split(" FROM ", 1)[0]
 
 
 def statements(ch, kind):
@@ -178,7 +185,7 @@ def test_other_groupings_do_not_project_file_evidence(
     ch.loads = [load_row(project, version, ordinals=[0])]
     response = get(user, organization, workspace, usage_query(hub_skill))
     assert response.status_code == 200, response.data
-    assert all("AS files_read_dropped" not in sql for _, sql in ch.statements)
+    assert all("files_read" not in returned(sql) for _, sql in ch.statements)
     assert "files_read" not in response.data["result"]["summary"]
     assert all("file" not in row for row in response.data["result"]["rows"])
 
@@ -227,9 +234,10 @@ def test_rows_name_published_files_and_count_the_rest(
     }
     # Only the loads statement reads per-file evidence.
     [loads] = statements(ch, "loads")
-    assert "AS files_read_dropped" in loads
+    assert "files_read_dropped" in returned(loads)
     for kind in ("failed", "mismatch", "spans"):
-        assert all("AS files_read_dropped" not in sql for sql in statements(ch, kind))
+        assert statements(ch, kind)
+        assert all("files_read" not in returned(sql) for sql in statements(ch, kind))
 
 
 def test_unmanaged_only_trace_has_no_load_or_file_row(
@@ -361,12 +369,11 @@ def picker_service(monkeypatch, rows):
     sent = []
 
     class Service:
-        def execute_ch_query(self, sql, params, **kwargs):
+        def execute(self, sql, params, **kwargs):
             sent.append((sql, params))
-            data = rows(params) if callable(rows) else rows
-            return SimpleNamespace(row_count=len(data), data=data)
+            return SimpleNamespace(as_dicts=lambda: [dict(row) for row in rows])
 
-    monkeypatch.setattr(runtime_reads, "V2AnalyticsQueryService", Service)
+    monkeypatch.setattr(runtime_reads, "TrajectDbQueryService", Service)
     return sent
 
 
@@ -379,8 +386,8 @@ def test_file_picker_needs_a_skill_and_loaded_results(
 ):
     monkeypatch.setattr(
         runtime_reads,
-        "V2AnalyticsQueryService",
-        lambda: pytest.fail("invalid read reached CH"),
+        "TrajectDbQueryService",
+        lambda: pytest.fail("invalid read reached TrajectDB"),
     )
     query = {**picker_query, **changes}
     query = {key: value for key, value in query.items() if value is not None}
@@ -394,8 +401,8 @@ def test_file_picker_denies_a_foreign_skill(
 ):
     monkeypatch.setattr(
         runtime_reads,
-        "V2AnalyticsQueryService",
-        lambda: pytest.fail("foreign read reached CH"),
+        "TrajectDbQueryService",
+        lambda: pytest.fail("foreign read reached TrajectDB"),
     )
     query = {**picker_query, "skill_id": str(uuid4())}
     response = get(user, organization, workspace, query, route="filter-values")
@@ -432,8 +439,8 @@ def test_file_picker_lists_published_names_without_sending_paths(
     for path in [*EXTRA, "SKILL.md"]:
         assert path not in wire
     assert "arrayJoin(files_read_ordinals)" in sql
-    assert params["verified_identities"] == [
-        (str(hub_skill.pk), str(version.pk), version.digest)
+    assert params["verified"] == [
+        "\n".join([str(hub_skill.pk), str(version.pk), version.digest])
     ]
 
 
@@ -464,8 +471,9 @@ def test_file_picker_searches_paths_and_pages(
     searched = get(user, organization, workspace, query, route="filter-values")
     searched = searched.data["result"]
     assert [value["label"] for value in searched["values"]] == ["references/api.md"]
-    # The search text never reaches ClickHouse.
+    # The search text never reaches TrajectDB.
     assert all("search" not in params for _, params in sent)
+    assert not any("API" in str(value) for _, params in sent for value in params.values())
 
 
 def test_file_picker_rejects_a_foreign_version_from_telemetry(

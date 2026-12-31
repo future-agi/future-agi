@@ -45,7 +45,7 @@ def test_every_picker_site_reads_the_registered_message_with_the_typed_code():
     calls = list(_unavailable_calls())
 
     assert MESSAGE not in source
-    assert len(calls) == 22
+    assert len(calls) == 20
     for call in calls:
         assert ast.unparse(call.args[0]) == "status.HTTP_503_SERVICE_UNAVAILABLE"
         codes = [kw.value for kw in call.keywords if kw.arg == "code"]
@@ -56,7 +56,8 @@ def test_every_picker_site_reads_the_registered_message_with_the_typed_code():
 
 def test_picker_deadline_answers_the_registered_message(monkeypatch):
     project_id = "00000000-0000-4000-8000-000000000001"
-    request_deadline = Mock()
+    request_deadline = Mock(total_ms=1_000)
+    request_deadline.elapsed_ms.return_value = 1_001
     request_deadline.remaining_ms.side_effect = ReadDeadlineExceeded("deadline")
     monkeypatch.setattr(
         dashboard_view,
@@ -76,7 +77,17 @@ def test_picker_deadline_answers_the_registered_message(monkeypatch):
         "cursor_scope_for_request",
         lambda *_args, **_kwargs: {"principal": "unit"},
     )
-    monkeypatch.setattr(dashboard_view, "TrajectDbQueryService", lambda: object())
+
+    def execute(_sql, _params=None, *, deadline, **_options):
+        # As the service does: no statement starts past the deadline.
+        deadline.remaining_ms()
+        raise AssertionError("a statement was sent past the deadline")
+
+    monkeypatch.setattr(
+        dashboard_view,
+        "TrajectDbQueryService",
+        lambda: SimpleNamespace(execute=execute),
+    )
     request = SimpleNamespace(
         validated_query_data={
             "metric_name": "ended_reason",

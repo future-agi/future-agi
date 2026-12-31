@@ -79,6 +79,26 @@ python3 -I deploy/update/production_compose.py docker compose --env-file deploy/
 
 Set `BASE_URL` to the API's public HTTPS address, for example `BASE_URL=https://api.example.com`. The backend uses it to build sign-in callbacks. An HTTP callback points the browser away from the HTTPS API, and the browser won't send Secure cookies over HTTP. On an existing installation, add `BASE_URL` to `deploy/.env.production` before upgrading; keep the rest of the file. If a required value is unset or empty, the `config --quiet` command above names it and exits before any service starts.
 
+### Optional TrajectDB cold storage
+
+For durable GCS, S3 or file-backed object storage, layer the cold-storage
+overlay after Distributed and the production overlay. It adds the explicit
+`--object-store-primary` writer mode, publish interval and local block caches
+without changing the zero-configuration default stack.
+
+```bash
+docker compose --env-file deploy/.env.production \
+  -f docker-compose.distributed.yml \
+  -f deploy/docker-compose.production.yml \
+  -f deploy/docker-compose.cold-storage.yml up -d --wait
+```
+
+Set `TRAJECTDB_OBJECT_STORE_URI` and the optional cache, HMAC/S3 credential and
+tiering variables described in [`docs/COLD_STORAGE_TRAJECTDB.md`](../docs/COLD_STORAGE_TRAJECTDB.md).
+Apply or preview the Hot to Warm to Cold to Tape to Expire policy with
+`python manage.py apply_trajectdb_retention_policy --dry-run` before a live
+administrator call.
+
 ## Prerequisites
 
 - Docker Engine 24.0+ and Docker Compose v2.24+, except v2.24.1 (it rejects the

@@ -144,7 +144,7 @@ def probe_options(analytics):
 @pytest.mark.unit
 def test_candidate_cap_overflow_is_not_a_partial_success(monkeypatch):
     monkeypatch.setattr(changes, "MAX_KEYS", 1)
-    with pytest.raises(arrivals.ContinuousCandidateOverflow):
+    with pytest.raises(changes.MetricChangeOverflow):
         changes._limit((SourceKey("a", "s"), SourceKey("b", "s")))
 
 

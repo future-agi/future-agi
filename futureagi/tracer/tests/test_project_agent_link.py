@@ -20,8 +20,13 @@ from tracer.models.observability_provider import ObservabilityProvider, Provider
 from tracer.models.project import Project
 from tracer.serializers.project import ProjectDetailResponseSerializer
 from tracer.services.project_deletion import soft_delete_projects
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.tests._tdb_seed import delete_spans, seed_span
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
+
+# The real read, for a test that watches it.
+_execute = TrajectDbQueryService.execute
 
 
 def _make_project(
@@ -115,38 +120,21 @@ def _make_provider(
     return provider
 
 
-def _mock_ch_service(return_values):
-    """Build a mocked V2AnalyticsQueryService returning successive QueryResult-like objects."""
-    service = SimpleNamespace(
-        supports_per_query_read_settings=True,
-        calls=[],
+def _store_span(project: Project) -> SimpleNamespace:
+    """One live span of the project in TrajectDB."""
+    span = SimpleNamespace(
+        project_id=project.id, trace_id=str(uuid.uuid4()), id=uuid.uuid4().hex[:16]
     )
-    iterator = iter(return_values)
-
-    def execute_ch_query(query, params=None, **kwargs):
-        service.calls.append((query, params, kwargs))
-        nxt = next(iterator)
-        if isinstance(nxt, Exception):
-            raise nxt
-        return SimpleNamespace(data=nxt)
-
-    service.execute_ch_query = execute_ch_query
-    return service
+    seed_span({**vars(span), "name": "root", "start_time": timezone.now()})
+    return span
 
 
-def _live_spans(*, live):
-    """The answers to ``project_has_live_span``'s two statements: one row that
-    looks live, and how many of its spans still are."""
-    sample = {
-        "sampled": 1,
-        "identities": 1,
-        "first_us": 1,
-        "last_us": 1,
-        "kinds": ["llm"],
-        "services": [""],
-        "traces": ["trace"],
-    }
-    return [[sample], [{"live": live, "identities": 1}]]
+def _has_traces(auth_client, project: Project) -> bool | None:
+    response = auth_client.get(
+        f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
+    )
+    assert response.status_code == status.HTTP_200_OK
+    return response.json()["result"]["has_traces"]
 
 
 def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
@@ -164,8 +152,8 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
 
     # Warm up auth/middleware caches before counting steady-state SQL queries.
     with patch(
-        "tracer.views.project.V2AnalyticsQueryService",
-        side_effect=RuntimeError("skip ch"),
+        "tracer.views.project.TrajectDbQueryService",
+        side_effect=RuntimeError("skip TrajectDB"),
     ):
         assert (
             auth_client.get(
@@ -177,8 +165,8 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
 
     with (
         patch(
-            "tracer.views.project.V2AnalyticsQueryService",
-            side_effect=RuntimeError("skip ch"),
+            "tracer.views.project.TrajectDbQueryService",
+            side_effect=RuntimeError("skip TrajectDB"),
         ),
         CaptureQueriesContext(connection) as queries_one,
     ):
@@ -222,8 +210,8 @@ def test_list_projects_returns_linked_agent_with_zero_n_plus_one(
 
     with (
         patch(
-            "tracer.views.project.V2AnalyticsQueryService",
-            side_effect=RuntimeError("skip ch"),
+            "tracer.views.project.TrajectDbQueryService",
+            side_effect=RuntimeError("skip TrajectDB"),
         ),
         CaptureQueriesContext(connection) as queries_five,
     ):
@@ -285,8 +273,8 @@ def test_code_agent_observability_provider_project_is_not_reported_as_linked(
     }
 
     with patch(
-        "tracer.views.project.V2AnalyticsQueryService",
-        side_effect=RuntimeError("skip ch"),
+        "tracer.views.project.TrajectDbQueryService",
+        side_effect=RuntimeError("skip TrajectDB"),
     ):
         resp_list = auth_client.get(
             "/tracer/project/list_projects/",
@@ -301,16 +289,16 @@ def test_code_agent_observability_provider_project_is_not_reported_as_linked(
     }
 
 
-def test_retrieve_skips_clickhouse_by_default_and_for_experiments(
+def test_retrieve_skips_trajectdb_by_default_and_for_experiments(
     auth_client, organization, workspace
 ):
-    """Default retrieve and experiment projects must make zero ClickHouse calls."""
+    """Default retrieve and experiment projects must make zero TrajectDB calls."""
     observe_proj = _make_project(organization, workspace, "Observe Default")
     exp_proj = _make_project(
         organization, workspace, "Experiment Proj", trace_type="experiment"
     )
 
-    with patch("tracer.views.project.V2AnalyticsQueryService") as ch_cls:
+    with patch("tracer.views.project.TrajectDbQueryService") as ch_cls:
         resp_default = auth_client.get(f"/tracer/project/{observe_proj.id}/")
         resp_exp = auth_client.get(
             f"/tracer/project/{exp_proj.id}/", {"include_has_traces": "true"}
@@ -334,9 +322,11 @@ def test_retrieve_returns_linked_agent_and_has_traces_from_rollup(
         production_project=project,
         agent_kind="source",
     )
-    ch = _mock_ch_service([[{"present": 1}], *_live_spans(live=1)])
+    _store_span(project)
 
-    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
+    with patch.object(
+        TrajectDbQueryService, "execute", autospec=True, side_effect=_execute
+    ) as read:
         response = auth_client.get(
             f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
         )
@@ -350,96 +340,48 @@ def test_retrieve_returns_linked_agent_and_has_traces_from_rollup(
         "name": "Billing Agent",
     }
     assert result["has_traces"] is True
-    # The rollup keeps deleted traces, so a hit there is confirmed from spans.
-    assert len(ch.calls) == 3
-    query, params, kwargs = ch.calls[0]
-    assert "FROM trace_count_rollup" in query
-    assert "PREWHERE project_id = %(pid)s" in query
-    assert "LIMIT 1" in query
-    assert params == {"pid": str(project.id)}
-    for _query, _params, kwargs in ch.calls:
-        assert kwargs["server_execution_cap_ms"] <= 2_000
-        assert kwargs["settings"]["max_bytes_to_read"] > 0
+    # Every read is of this project, reads one row, and ends within two seconds.
+    probe, *_ = read.call_args_list
+    assert "WHERE project_id = {project_id:String}" in probe.args[1]
+    assert "LIMIT 1" in probe.args[1]
+    assert probe.args[2] == {"project_id": str(project.id)}
+    for call in read.call_args_list:
+        deadline = call.kwargs.get("deadline")
+        left_ms = deadline.total_ms if deadline else call.kwargs["timeout_ms"]
+        assert left_ms <= 2_000
 
 
 def test_retrieve_has_traces_false_once_every_trace_is_deleted(
     auth_client, organization, workspace
 ):
     project = _make_project(organization, workspace, "Emptied Prod")
-    ch = _mock_ch_service([[{"present": 1}], *_live_spans(live=0)])
+    span = _store_span(project)
+    assert _has_traces(auth_client, project) is True
 
-    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        response = auth_client.get(
-            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
-        )
+    delete_spans([span])
 
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json()["result"]["has_traces"] is False
-
-
-def test_retrieve_has_traces_falls_back_to_spans_for_older_traces(
-    auth_client, organization, workspace
-):
-    project = _make_project(organization, workspace, "Archive Prod")
-    ch = _mock_ch_service([[], *_live_spans(live=1)])
-
-    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        response = auth_client.get(
-            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
-        )
-
-    assert response.status_code == status.HTTP_200_OK
-    result = response.json()["result"]
-    assert result["linked_agent"] is None
-    assert result["has_traces"] is True
-    assert len(ch.calls) == 3
-    sample_query, params, kwargs = ch.calls[1]
-    assert "FROM spans" in sample_query
-    assert "PREWHERE project_id = %(pid)s" in sample_query
-    assert "WHERE is_deleted = 0" in sample_query
-    assert "LIMIT %(sample_rows)s" in sample_query
-    assert params == {"pid": str(project.id), "sample_rows": 1_000}
-    assert kwargs["server_execution_cap_ms"] <= 2_000
+    assert _has_traces(auth_client, project) is False
 
 
 def test_retrieve_has_traces_false_when_empty(auth_client, organization, workspace):
     project = _make_project(organization, workspace, "Fresh Empty")
-    ch = _mock_ch_service([[], [{"sampled": 0}]])
+    # The traces of another project say nothing about this one.
+    _store_span(_make_project(organization, workspace, "Busy"))
 
-    with patch("tracer.views.project.V2AnalyticsQueryService", return_value=ch):
-        response = auth_client.get(
-            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
-        )
-
-    assert response.status_code == status.HTTP_200_OK
-    assert response.json()["result"]["has_traces"] is False
-    assert len(ch.calls) == 2
+    assert _has_traces(auth_client, project) is False
 
 
-def test_retrieve_has_traces_fails_open_to_none_on_ch_error_or_locked_profile(
+def test_retrieve_has_traces_fails_open_to_none_on_a_read_error(
     auth_client, organization, workspace
 ):
-    project = _make_project(organization, workspace, "Flaky CH")
+    project = _make_project(organization, workspace, "Flaky store")
+    _store_span(project)
 
     with patch(
-        "tracer.views.project.V2AnalyticsQueryService",
-        side_effect=RuntimeError("CH timeout"),
+        "tracer.views.project.TrajectDbQueryService",
+        side_effect=RuntimeError("TrajectDB timeout"),
     ):
-        resp_error = auth_client.get(
-            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
-        )
-    assert resp_error.status_code == status.HTTP_200_OK
-    assert resp_error.json()["result"]["has_traces"] is None
-
-    locked_service = SimpleNamespace(supports_per_query_read_settings=False)
-    with patch(
-        "tracer.views.project.V2AnalyticsQueryService", return_value=locked_service
-    ):
-        resp_locked = auth_client.get(
-            f"/tracer/project/{project.id}/", {"include_has_traces": "true"}
-        )
-    assert resp_locked.status_code == status.HTTP_200_OK
-    assert resp_locked.json()["result"]["has_traces"] is None
+        assert _has_traces(auth_client, project) is None
 
 
 def test_linked_agent_deterministic_tiebreak_and_tenant_scoping(

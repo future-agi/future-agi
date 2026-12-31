@@ -1283,6 +1283,15 @@ func (s *Server) drainNow(ctx context.Context) {
 		}
 		return
 	}
+	// Before the spans too: it marks the rows it could index. What it could not
+	// is only slower to search, so an error never holds the spans back.
+	if err := s.curated.IndexSpans(ctx, batch); err != nil {
+		reason, args := writeErrorReason(err)
+		if s.writeLog.Allow(curatedwriter.TableSearchIndex+"/"+reason, time.Now()) {
+			s.log.Warn("spans not in the search index; they are stored, and slow to search",
+				append([]any{"event", "spans_not_indexed", "rows", len(batch), "reason", reason}, args...)...)
+		}
+	}
 	confirmed, err := s.writer.InsertConfirmed(ctx, batch)
 	// The writer dead-letters what it does not store, unless the dead-letter
 	// write fails too (rows lost); either way the rows were acknowledged, so

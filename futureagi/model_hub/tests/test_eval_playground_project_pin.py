@@ -115,6 +115,11 @@ def test_playground_trace_resolution_uses_pinned_project_over_newest_other_proje
             "tracer.models.project.Project.objects.filter",
             return_value=_FakeProjectQS([project_a, project_b]),
         ),
+        # No Postgres row of it.
+        patch(
+            "tracer.models.trace.Trace.objects.filter",
+            return_value=SimpleNamespace(first=lambda: None),
+        ),
         patch("tracer.services.trajectdb.span_reader.get_reader", return_value=reader),
     ):
         trace, _spans, _note = playground._playground_trace_and_spans_bounded(

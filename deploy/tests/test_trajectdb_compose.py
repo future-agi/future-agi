@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 IMAGE = "ghcr.io/future-agi/trajectdb"
 DEV = "docker-compose.distributed.dev.yml"
 PRODUCTION = "deploy/docker-compose.production.yml"
+COLD_STORAGE = "deploy/docker-compose.cold-storage.yml"
 TLS_DIR = "/compose-contract/trajectdb-tls"
 CA = "/run/trajectdb/ca.crt"
 COMPOSE_FILES = (
@@ -271,6 +272,68 @@ def test_bundled_helm_postgres_has_logical_wal():
     assert values["postgres"]["bundled"]["parameters"]["wal_level"] == "logical"
 
 
+def test_cold_storage_is_opt_in_and_wires_the_durable_writer_flags():
+    base = compose()["services"]["trajectdb"]
+    assert "--object-store" not in str(base["command"])
+    assert "TRAJECTDB_OBJECT_STORE_URI" not in environment(base)
+
+    services = compose(
+        COLD_STORAGE,
+        TRAJECTDB_OBJECT_STORE_URI="gs://contract-bucket/trajectdb",
+        TRAJECTDB_OBJECT_STORE_PRIMARY="true",
+        TRAJECTDB_OBJECT_STORE_PUBLISH_INTERVAL_MS="200",
+        TRAJECTDB_NVME_CACHE_GB="3",
+        TRAJECTDB_BLOCK_CACHE_MB="128",
+        TRAJECTDB_GCS_CA_CERT="/run/trajectdb/gcs-ca.crt",
+        TRAJECTDB_S3_ENDPOINT="https://s3.example.internal:9000",
+        TRAJECTDB_S3_REGION="us-east-1",
+        TRAJECTDB_S3_CA_CERT="/run/trajectdb/s3-ca.crt",
+        GCS_HMAC_ACCESS_KEY_ID="contract-access",
+        GCS_HMAC_SECRET_ACCESS_KEY="contract-secret",
+    )["services"]
+    server = services["trajectdb"]
+    command = server["command"][0]
+    for flag in (
+        "--object-store",
+        "--object-store-publish-interval-ms",
+        "--nvme-cache-dir",
+        "--nvme-cache-gb",
+        "--block-cache-mb",
+        "--auto-tenant-compaction",
+        "--object-store-primary",
+        "--gcs-ca-cert",
+        "--s3-endpoint",
+        "--s3-region",
+        "--s3-ca-cert",
+    ):
+        assert flag in command
+    values = environment(server)
+    assert values["TRAJECTDB_OBJECT_STORE_URI"] == "gs://contract-bucket/trajectdb"
+    assert values["GCS_HMAC_ACCESS_KEY_ID"] == "contract-access"
+    assert values["GCS_HMAC_SECRET_ACCESS_KEY"] == "contract-secret"
+    assert values["TRAJECTDB_GCS_CA_CERT"] == "/run/trajectdb/gcs-ca.crt"
+    assert values["TRAJECTDB_S3_ENDPOINT"] == "https://s3.example.internal:9000"
+    assert values["TRAJECTDB_S3_REGION"] == "us-east-1"
+    assert values["TRAJECTDB_S3_CA_CERT"] == "/run/trajectdb/s3-ca.crt"
+    assert any(volume.get("target") == "/var/cache/trajectdb" for volume in server["volumes"])
+
+    # In --object-store-primary mode, TrajectDB intentionally keeps
+    # /data/lww_unreconciled on disk while read-time LWW dedup stays active.
+    # The cold-storage overlay must gate readiness on /readyz alone in primary
+    # mode and skip the reconcile loop without exposing --api-key in argv.
+    hc = " ".join(server["healthcheck"]["test"])
+    assert "TRAJECTDB_OBJECT_STORE_PRIMARY" in hc
+    assert "http://127.0.0.1:8081/readyz" in hc
+    reconcile = services["trajectdb-reconcile"]
+    assert environment(reconcile)["TRAJECTDB_OBJECT_STORE_PRIMARY"] == "true"
+    assert "TRAJECTDB_API_KEY" not in environment(reconcile)
+    [reconcile_cmd] = reconcile["command"]
+    assert "skipped when TRAJECTDB_OBJECT_STORE_PRIMARY=true" in reconcile_cmd
+    assert not re.search(r"--api-key(?:\s|=)", reconcile_cmd)
+    assert 'TRAJECTDB_API_KEY="$$TRAJECTDB_RECONCILE_API_KEY" trajectdb query' in reconcile_cmd
+    assert "while [ -e /data/lww_unreconciled ]" not in reconcile_cmd
+
+
 # --------------------------------------------------------------------------
 # API keys
 # --------------------------------------------------------------------------
@@ -383,6 +446,41 @@ def test_production_speaks_tls_to_every_client():
         "backend", "worker", "trajectdb-bootstrap", "metrics-schema-bootstrap",
         "trajectdb-pg-mirror", "fi-collector", "fi-property-catalog-consumer",
     } <= seen
+
+    # TrajectDB server and reconcile sidecar stay auto-restarted in production,
+    # never leak TRAJECTDB_API_KEY into exec shells, and pass --ca-cert on the
+    # CLI (trajectdb query ignores TRAJECTDB_CA_CERT).
+    assert server["restart"] == "always"
+    assert "TRAJECTDB_API_KEY" not in environment(server)
+    reconcile = services["trajectdb-reconcile"]
+    assert reconcile["restart"] == "always"
+    assert "TRAJECTDB_API_KEY" not in environment(reconcile)
+    reconcile_mounts = {mount["target"]: mount for mount in reconcile["volumes"]}
+    assert reconcile_mounts[CA]["source"] == f"{TLS_DIR}/ca.crt"
+    assert reconcile_mounts[CA]["read_only"] is True
+    [reconcile_cmd] = reconcile["command"]
+    assert f"--ca-cert {CA}" in reconcile_cmd
+    assert "TRAJECTDB_CA_CERT=" not in reconcile_cmd
+    assert not re.search(r"--api-key(?:\s|=)", reconcile_cmd)
+    # `docker compose config` re-escapes runtime `$` as `$$`, proving the
+    # secret is never interpolated into the command text or passed in argv.
+    assert 'TRAJECTDB_API_KEY="$$TRAJECTDB_RECONCILE_API_KEY" trajectdb query' in reconcile_cmd
+    assert 'OPTIMIZE TABLE spans FINAL" || true' in reconcile_cmd
+    assert "if [ -e /data/lww_unreconciled ]" in reconcile_cmd
+    assert "while [ -e /data/lww_unreconciled ]" not in reconcile_cmd
+    assert "sleep 10" in reconcile_cmd
+
+    # Base distributed compose reconcile sidecar must also use the non-wedging
+    # synchronous loop without exposing the admin key in process argv.
+    dist_reconcile = compose(DEV)["services"]["trajectdb-reconcile"]
+    assert "TRAJECTDB_API_KEY" not in environment(dist_reconcile)
+    [dist_reconcile_cmd] = dist_reconcile["command"]
+    assert not re.search(r"--api-key(?:\s|=)", dist_reconcile_cmd)
+    assert 'TRAJECTDB_API_KEY="$$TRAJECTDB_RECONCILE_API_KEY" trajectdb query' in dist_reconcile_cmd
+    assert 'OPTIMIZE TABLE spans FINAL" || true' in dist_reconcile_cmd
+    assert "if [ -e /data/lww_unreconciled ]" in dist_reconcile_cmd
+    assert "while [ -e /data/lww_unreconciled ]" not in dist_reconcile_cmd
+    assert "sleep 10" in dist_reconcile_cmd
 
 
 # --------------------------------------------------------------------------

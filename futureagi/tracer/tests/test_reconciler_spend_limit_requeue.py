@@ -209,7 +209,6 @@ def policy_capped(monkeypatch, settings, observation_span, custom_eval_config):
     )
     _set_limit(task, Decimal("1.00"))
     monkeypatch.setattr(service, "sampling_clock", lambda: now)
-    monkeypatch.setattr(service, "stream_query", lambda *_: iter(()))
     proof = {"out": set(), "calls": []}
 
     def read_current_rows(_task, _policy, _version, ids, _now):

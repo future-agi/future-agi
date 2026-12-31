@@ -1867,23 +1867,23 @@ def test_cancel_stops_a_run_and_its_unread_rows_are_not_read(
     assert done["sample"]["can_extend"] is False
 
 
-def test_hash_sample_sql_orders_by_hash_and_continues_after_the_cursor(monkeypatch):
-    seen = {}
+def test_a_hash_sample_goes_on_after_the_cursor(monkeypatch):
+    ids = [str(uuid.UUID(int=i + 1)) for i in range(40)]
 
-    class Builder:
-        def build_id_query(self):
-            return "SELECT session_id FROM spans WHERE x = %(x)s", {"x": 1}
+    class View:
+        def id_batches(self, *, deadline):
+            for at in range(0, len(ids), 7):
+                yield [*ids[at : at + 7], ""]
 
-    monkeypatch.setattr(rows_service, "_builder", lambda *a: (Builder(), "session_id"))
-    monkeypatch.setattr(
-        rows_service,
-        "_ch",
-        lambda sql, params: seen.update(sql=sql, params=params) or [],
-    )
-    rows_service.pick_rows("p", "sessions", [], n=1000, after=42)
-    assert "cityHash64(toString(session_id))" in seen["sql"]
-    assert "WHERE h > %(ie_after)s ORDER BY h, rid LIMIT %(ie_n)s" in seen["sql"]
-    assert seen["params"] == {"x": 1, "ie_n": 1000, "ie_after": 42}
+    monkeypatch.setattr(rows_service, "view_rows", lambda *args: View())
+    ordered = sorted(rows_service.row_hashes(ids).items(), key=lambda row: row[1])
+
+    pages, after = [], None
+    while page := rows_service.pick_rows("p", "sessions", [], n=9, after=after):
+        pages.append(page)
+        after = page[-1][1]
+    assert [len(page) for page in pages] == [9, 9, 9, 9, 4]
+    assert [row for page in pages for row in page] == ordered
 
 
 def test_excerpts_find_the_user_message_in_cut_off_chat_json():

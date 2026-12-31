@@ -1,17 +1,18 @@
 """
-Stress tests for the session list ClickHouse queries.
+Stress tests for the session list.
 
 These tests verify that:
-1. The query builder produces exact aggregate queries with finite page bounds
+1. The query builder is fast with many filters
 2. The count-skip logic correctly eliminates unnecessary count queries
-3. The span attributes query is scoped to selected sessions and root spans
-4. Large result sets are processed within acceptable time bounds
-5. The real attribute aggregator retains every key and typed value
+3. Large result sets are processed within acceptable time bounds
+4. The real attribute aggregator retains every key and typed value
+
+Which roots give their attributes is tested on a real store, in
+``test_session_complete_attribute_hydration.py``.
 
 Run with: bin/test -k "test_session_list_performance" --no-services unit
 """
 
-import json
 import time
 import uuid
 
@@ -85,19 +86,6 @@ class TestSessionListQueryPerformance:
         assert elapsed < 1.0, f"build() too slow: {elapsed:.2f}s for 100 iterations"
 
 
-    def test_span_attributes_query_has_bounds(self):
-        """Selected sessions bound hydration, not a silent physical-row cutoff."""
-        builder = self._make_builder()
-        builder.build()
-
-        session_ids = [str(uuid.uuid4()) for _ in range(30)]
-        query, params = builder.build_page_hydration_query(session_ids)
-
-        assert "LIMIT 500" not in query
-        assert params["candidate_session_ids"] == tuple(session_ids)
-        assert "(parent_span_id IS NULL OR parent_span_id = '')" in query
-
-
 @pytest.mark.unit
 class TestSessionListCountSkipStress:
     """Stress test the count-skip optimization logic with various edge cases."""
@@ -151,12 +139,10 @@ class TestSpanAttributesProcessingStress:
         rows = [
             {
                 "session_id": f"session-{session}",
-                "span_attributes_raw": json.dumps(
-                    {
-                        f"key_{key}": f"value_{session}_{root}_{key}"
-                        for key in range(keys_per_attr)
-                    }
-                ),
+                "span_attributes_raw": {
+                    f"key_{key}": f"value_{session}_{root}_{key}"
+                    for key in range(keys_per_attr)
+                },
             }
             for session in range(num_sessions)
             for root in range(attrs_per_session)
@@ -181,34 +167,3 @@ class TestSpanAttributesProcessingStress:
     def test_stress_many_sessions_many_attributes(self):
         elapsed, _ = self._simulate_attribute_processing(30, 17, 260)
         assert elapsed < 2.0, f"Took {elapsed:.3f}s"
-
-
-@pytest.mark.unit
-class TestQueryTimeoutBudget:
-    """Verify that the timeout budget allocation is correct."""
-
-
-    def test_timeout_budget_span_attributes_bounded(self):
-        """Hydrate all roots of the finite session page without truncation."""
-        from tracer.services.trajectdb.query_builders import SessionListQueryBuilder
-
-        builder = SessionListQueryBuilder(
-            project_id=str(uuid.uuid4()),
-            filters=[],
-            page_number=0,
-            page_size=30,
-        )
-        builder.build()
-        session_ids = [str(uuid.uuid4()) for _ in range(30)]
-        query, params = builder.build_page_hydration_query(session_ids)
-        assert "LIMIT 500" not in query
-        assert params["candidate_session_ids"] == tuple(session_ids)
-        assert "parent_span_id IS NULL OR parent_span_id = ''" in query
-        # The committed PREWHERE micro-opt became a WHERE when the query gained
-        # the P3b id-remap LEFT JOIN: ClickHouse PREWHERE cannot reference a
-        # joined column, and the session-id filter now matches the resolved
-        # `ts_remap.survivor_id` (see session_list.build_page_hydration_query).
-        # The query is scoped to the selected sessions and root-span filter;
-        # assert the resolved session filter is applied in the WHERE.
-        assert "WHERE" in query
-        assert "IN %(candidate_session_ids)s" in query

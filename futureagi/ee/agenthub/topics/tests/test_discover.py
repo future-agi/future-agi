@@ -259,17 +259,20 @@ class World:
         self.loaded.append(list(session_ids))
         self.load_options.append(kwargs)
         # Handed back out of order: the sample's order is what counts.
-        return {
-            sid: UnitText(unit_id=sid, content_unavailable=True)
-            if int(sid[1:]) in self.unavailable
-            else UnitText(
+        loaded = {}
+        for sid in reversed(list(session_ids)):
+            if int(sid[1:]) in self.unavailable:
+                # A loader's mark on a unit whose full content could not be read.
+                loaded[sid] = unit = UnitText(unit_id=sid)
+                unit.content_unavailable = True
+                continue
+            loaded[sid] = UnitText(
                 unit_id=sid,
                 session_id=sid,
                 content=_content(int(sid[1:])),
                 source_created_at=self.arrival(int(sid[1:])),
             )
-            for sid in reversed(list(session_ids))
-        }
+        return loaded
 
     def summarise_reply(self, system, user, **kwargs):
         i = int(re.search(r"\(case (\d+)\)", user).group(1))

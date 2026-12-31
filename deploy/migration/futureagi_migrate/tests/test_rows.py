@@ -70,3 +70,9 @@ def test_migrated_spans_stamp_root_and_tag_marks_and_rename_spoofed_ones():
     child = protect_span_row({**SPAN, "parent_span_id": "parent123", "tags": []})
     assert child["attrs_string"]["fi.is_root"] == "0"
     assert child["attrs_string"]["fi.tags"] == "[]"
+
+    wrapped = protect_span_row({**SPAN, "parent_span_id": "", "tags": '{"values": ["prod", {"name": "vip"}, ""]}'})
+    assert wrapped["attrs_string"]["fi.tags"] == '["prod","vip"]'
+
+    unexpected = protect_span_row({**SPAN, "parent_span_id": "", "tags": '{"other": 1}'})
+    assert unexpected["attrs_string"]["fi.tags"] == "[]"

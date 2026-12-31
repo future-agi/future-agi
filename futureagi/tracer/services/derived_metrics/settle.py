@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from itertools import chain, islice
 from typing import Any
 
 from tracer.services.derived_metrics.bounded_reads import committed_pages, read_keys
@@ -166,7 +167,8 @@ def due_states(
         key_after={"level": after.level, "unit_id": after.unit_id} if after else None,
         page_rows=limit,
     )
-    return [_state(row) for row in next(pages, [])]
+    # A page holds one level: a short one says nothing about the next level.
+    return [_state(row) for row in islice(chain.from_iterable(pages), limit)]
 
 
 def settle_due_page(

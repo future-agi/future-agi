@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 from pathlib import Path
 
 import pytest
@@ -11,15 +10,6 @@ FUTUREAGI_DIR = Path(__file__).resolve().parents[2]
 SANDBOX_PATH = FUTUREAGI_DIR / "agentic_eval" / "core_evals" / "fi_utils" / "sandbox.py"
 RUN_ENTRY_PATH = FUTUREAGI_DIR / "tracer" / "services" / "eval_tasks" / "run_entry.py"
 EVAL_UTILS_PATH = FUTUREAGI_DIR / "tracer" / "utils" / "eval.py"
-TRACE_DETAIL_PATH = (
-    FUTUREAGI_DIR
-    / "tracer"
-    / "services"
-    / "clickhouse"
-    / "v2"
-    / "query_builders"
-    / "trace_detail.py"
-)
 
 from agentic_eval.core_evals.fi_utils import code_sandbox_cause as csc  # noqa: E402
 from agentic_eval.core_evals.fi_utils import sandbox  # noqa: E402
@@ -30,19 +20,22 @@ from agentic_eval.core_evals.fi_utils.exceptions import (  # noqa: E402
 )
 
 
-def _load_eval_error_fields():
-    """Extract and bind _eval_error_fields from trace_detail.py without full Django/CH boot."""
-    source = TRACE_DETAIL_PATH.read_text(encoding="utf-8")
-    tree = ast.parse(source)
-    fn_node = next(
-        node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_eval_error_fields"
+def _trace_detail_error_fields(row, explanation, *, is_errored):
+    """The error fields of one eval as the trace detail serves them."""
+    from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+        _eval_score_entry,
     )
-    fn_source = ast.get_source_segment(source, fn_node)
-    ns = {"code_sandbox_error_code": csc.code_sandbox_error_code}
-    exec(compile(fn_source, str(TRACE_DETAIL_PATH), "exec"), ns)
-    return ns["_eval_error_fields"]
+
+    entry = _eval_score_entry(
+        {
+            **row,
+            "eval_config_id": "config",
+            "eval_explanation": explanation,
+            "error": is_errored,
+        },
+        {"name": "Code eval", "output_type": "Pass/Fail", "template_type": "single"},
+    )
+    return {name: entry[name] for name in ("error_code", "error_message")}
 
 
 @pytest.mark.parametrize(
@@ -86,7 +79,7 @@ def test_code_sandbox_cause_unwraps_chained_exception_and_ignores_non_sandbox_er
 
 
 def test_trace_detail_eval_error_fields_extracts_sandbox_error_code():
-    eval_error_fields = _load_eval_error_fields()
+    eval_error_fields = _trace_detail_error_fields
 
     assert eval_error_fields(
         {"error_message": sandbox.EXECUTOR_UNAVAILABLE_MESSAGE},
@@ -119,7 +112,7 @@ def test_trace_detail_eval_error_fields_extracts_sandbox_error_code():
     ) == {"error_code": None, "error_message": "ordinary eval failure"}
 
 
-def test_code_sandbox_cause_is_wired_in_run_entry_eval_utils_and_trace_detail():
+def test_code_sandbox_cause_is_wired_in_run_entry_and_eval_utils():
     run_entry_src = RUN_ENTRY_PATH.read_text(encoding="utf-8")
     assert (
         "from agentic_eval.core_evals.fi_utils.code_sandbox_cause import code_sandbox_cause"
@@ -135,11 +128,3 @@ def test_code_sandbox_cause_is_wired_in_run_entry_eval_utils_and_trace_detail():
     )
     assert eval_utils_src.count("sandbox_cause = code_sandbox_cause(e)") == 3
     assert eval_utils_src.count('"error_code": sandbox_cause["code"]') == 3
-
-    trace_detail_src = TRACE_DETAIL_PATH.read_text(encoding="utf-8")
-    assert "code_sandbox_error_code" in trace_detail_src
-    assert (
-        "**_eval_error_fields(\n"
-        "                        display_row, explanation, is_errored=is_errored\n"
-        "                    ),"
-    ) in trace_detail_src

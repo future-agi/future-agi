@@ -60,7 +60,7 @@ def test_sampling_environment_overrides_reach_effective_runtime(monkeypatch, set
     from tracer.services.eval_tasks.sampling.preview_guard import _limit
     from tracer.services.eval_tasks.sampling.query import (
         live_proof_max_lookback,
-        live_proof_settings,
+        live_proof_max_rows,
     )
     from tracer.services.eval_tasks.sampling.service import (
         closed_settle_margin,
@@ -76,7 +76,7 @@ def test_sampling_environment_overrides_reach_effective_runtime(monkeypatch, set
     assert closed_settle_margin() == timedelta(seconds=60)
     assert reconcile_lease_duration() == timedelta(seconds=120)
     assert live_proof_max_lookback() == timedelta(days=30)
-    assert live_proof_settings() == {"max_rows_to_read": 1000}
+    assert live_proof_max_rows() == 1000
     assert _limit("EVAL_SAMPLING_PREVIEW_CONCURRENCY", 1, low=1, high=10) == 2
     assert _limit("EVAL_SAMPLING_PREVIEW_PER_MINUTE", 12, low=1, high=600) == 20
 

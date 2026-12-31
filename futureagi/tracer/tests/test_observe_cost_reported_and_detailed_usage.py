@@ -311,7 +311,7 @@ def test_detailed_usage_keys_match_collector_converter():
         Path(__file__).resolve().parents[3]
         / "fi-collector"
         / "exporter"
-        / "clickhouse25exporter"
+        / "trajectdbexporter"
         / "converter.go"
     )
     converter_src = converter_path.read_text(encoding="utf-8")

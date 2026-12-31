@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import EllipsisType
 from typing import Any
+from uuid import UUID
 
 from tracer.models.eval_task import RowType
 from tracer.selectors.trace_filter_reads import read_bounded_filter_page
@@ -22,7 +23,11 @@ from tracer.services.trajectdb.query_builders.base import (
     _column_id,
     _filter_config,
 )
-from tracer.services.trajectdb.query_builders.filters import root_arms, union_sql
+from tracer.services.trajectdb.query_builders.filters import (
+    normalize_filter_op,
+    root_arms,
+    union_sql,
+)
 from tracer.services.trajectdb.query_builders.session_user_view_helpers import (
     RequestWindow,
     SessionPage,
@@ -40,6 +45,8 @@ from tracer.services.trajectdb.query_builders.trace_view_helpers import (
     UnstampedScores,
     ViewFilterCompiler,
     VoiceViewListBuilder,
+    is_native_session_id_filter,
+    parse_session_id_uuid,
     unstamped_score_scope,
     verified_skill_identities,
 )
@@ -206,6 +213,10 @@ _LISTS = {
 }
 
 
+# Names of annotation filters that are not the id of a label.
+_ANNOTATION_FLAGS = frozenset({"has_annotation", "my_annotations", "annotator"})
+
+
 def _names_root_types(item: Mapping[str, Any]) -> bool:
     """A trace task's observation types, which are of the root span. The list
     itself knows only the filter "any span has this type"."""
@@ -217,10 +228,31 @@ def _names_root_types(item: Mapping[str, Any]) -> bool:
 def _reads_scores(item: Mapping[str, Any]) -> bool:
     config = _filter_config(dict(item))
     kind = str(config.get("col_type") or config.get("colType") or "").upper()
-    names = {"has_annotation", "my_annotations", "annotator"}
     return kind == "ANNOTATION" or (
-        kind != "SPAN_ATTRIBUTE" and _column_id(dict(item)) in names
+        kind != "SPAN_ATTRIBUTE" and _column_id(dict(item)) in _ANNOTATION_FLAGS
     )
+
+
+def _refuse_malformed_ids(item: Mapping[str, Any]) -> None:
+    """Refuse a session or an annotation label that is not named by a UUID.
+
+    TrajectDB stores ids as text, so such a filter would be read without an
+    error and select no row: the task would evaluate nothing and not say why.
+    """
+    config = _filter_config(dict(item))
+    if is_native_session_id_filter(item):
+        op = normalize_filter_op(config.get("filter_op") or config.get("filterOp"))
+        if op in {"is_null", "is_not_null"}:
+            return
+        raw = config.get("filter_value", config.get("filterValue"))
+        for value in raw if isinstance(raw, (list, tuple)) else [raw]:
+            parse_session_id_uuid(value)
+        return
+    kind = str(config.get("col_type") or config.get("colType") or "").upper()
+    column = _column_id(dict(item)) or ""
+    if kind == "ANNOTATION" and column not in _ANNOTATION_FLAGS:
+        # "<label id>" or "<label id>**<option>".
+        UUID(column.partition("**")[0])
 
 
 def _batches(values: Iterable[Any]) -> Iterator[list[str]]:
@@ -322,6 +354,8 @@ class EligibleRows:
             self._refuse_unsupported()
 
     def _refuse_unsupported(self) -> None:
+        for item in self.filters:
+            _refuse_malformed_ids(item)
         if self.row_type == RowType.SESSIONS:
             self._session_page().count()
         else:

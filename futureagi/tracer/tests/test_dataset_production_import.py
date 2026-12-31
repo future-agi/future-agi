@@ -36,7 +36,7 @@ class TestProductionTraceDatasetImport:
         organization,
         user,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         trace_id = str(uuid.uuid4())
         session = TraceSession.no_workspace_objects.create(
@@ -46,7 +46,7 @@ class TestProductionTraceDatasetImport:
         root_id = f"ch_root_{uuid.uuid4().hex[:12]}"
         row = ch_only_span_row(observe_project, trace_id, root_id)
         row["trace_session_id"] = str(session.id)
-        ch_seed([row])
+        store_spans([row])
 
         response = auth_client.post(
             "/tracer/dataset/preview_sources/",
@@ -107,7 +107,7 @@ class TestProductionTraceDatasetImport:
         mock_check_allowed,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DatasetLimitCheck(DatasetLimitOutcome.ALLOWED)
         trace_id_with_session = str(uuid.uuid4())
@@ -127,7 +127,7 @@ class TestProductionTraceDatasetImport:
         row2["trace_session_id"] = None
         row2["input"] = {"messages": [{"role": "user", "content": "hi"}]}
         row2["output"] = "raw text reply"
-        ch_seed([row1, row2])
+        store_spans([row1, row2])
 
         response = auth_client.post(
             "/tracer/dataset/add_to_new_dataset/",
@@ -258,7 +258,7 @@ class TestProductionTraceDatasetImport:
         workspace,
         user,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         dataset = Dataset.no_workspace_objects.create(
             id=uuid.uuid4(),
@@ -296,7 +296,7 @@ class TestProductionTraceDatasetImport:
         row2["trace_session_id"] = session_id
         row3 = ch_only_span_row(observe_project, str(uuid.uuid4()), span_3)
         row3["trace_session_id"] = session_id
-        ch_seed([row1, row2, row3])
+        store_spans([row1, row2, row3])
 
         payload = {
             "dataset_id": str(dataset.id),
@@ -381,7 +381,7 @@ class TestProductionTraceDatasetImport:
         mock_check_allowed,
         auth_client,
         observe_project,
-        ch_seed,
+        store_spans,
     ):
         mock_check_allowed.return_value = DatasetLimitCheck(DatasetLimitOutcome.ALLOWED)
         session = TraceSession.no_workspace_objects.create(
@@ -397,7 +397,7 @@ class TestProductionTraceDatasetImport:
             observe_project, trace_id, child_span, parent_span_id=root_span
         )
         child_row["trace_session_id"] = str(session.id)
-        ch_seed([root_row, child_row])
+        store_spans([root_row, child_row])
 
         response = auth_client.post(
             "/tracer/dataset/add_to_new_dataset/",

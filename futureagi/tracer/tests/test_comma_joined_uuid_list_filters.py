@@ -65,7 +65,8 @@ def test_list_and_task_bind_the_same_ids():
     request = FilterItemField().run_validation(_leaf([PASTED_IDS]))
     _, list_params = TrajectDbFilterCompiler(project_id=IDS[0]).translate([request])
 
-    assert any(list(value) == IDS for value in list_params.values() if value != IDS[0])
+    # The attribute's name, and each id as a value of its own.
+    assert sorted(list_params.values()) == sorted(["whatfix.ent_id", *IDS])
     assert _stored_task_values(_leaf([PASTED_IDS])) == IDS
 
 

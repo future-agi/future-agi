@@ -277,22 +277,16 @@ def api_on(_keep_service_state, settings, monkeypatch):
 
 @pytest.fixture
 def observe_finds_nothing(monkeypatch):
-    """The Observe builders read each filter for real and find no row (the
-    ClickHouse read stood in)."""
+    """The Observe view reads each filter for real, over a store that holds
+    no span of the project, and finds no row."""
     read = []
+    view_rows = rows_service.view_rows
 
-    def pick(project_id, unit, filters, *, n, after, **kwargs):
+    def view(project_id, row_type, filters):
         read.append(filters)
-        return []
+        return view_rows(project_id, row_type, filters)
 
-    def lean(sql, params):
-        # The Sessions ids read with the grid's count statement, where the
-        # filters allow it (scope._session_ids_sql).
-        read.append(sql)
-        return []
-
-    monkeypatch.setattr(rows_service, "pick_rows", pick)
-    monkeypatch.setattr(rows_service, "_ch", lean)
+    monkeypatch.setattr(rows_service, "view_rows", view)
     return read
 
 

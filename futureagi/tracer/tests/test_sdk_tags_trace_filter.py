@@ -2,19 +2,15 @@
 
 Verifies that:
 1. SDK ``tag.tags`` collected on spans propagate onto Trace.tags during Django
-   ingestion (without clobbering existing trace tags) and serialize cleanly into
-   ClickHouse ``traces.tags`` via ``trace_writer._trace_to_row``.
-2. The ClickHouse v2 Observe trace-list Tag filter (``ClickHouseFilterBuilderV2``)
-   uses the indexed/project-scoped ``traces`` dimension (100M+ scale-safe, no
-   unindexed full-table span JSON scans) and returns traces tagged via SDK
-   ``tag.tags`` when executed against ClickHouse (chdb).
+   ingestion, without clobbering existing trace tags.
+2. The Tag filter of the Observe trace list returns the traces tagged so.
 """
 
 from __future__ import annotations
 
-import json
 import uuid
 from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -22,7 +18,9 @@ import pytest
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.trajectdb.query_builders.filters import ClickHouseFilterBuilderV2
+from tracer.services import instant_eval_rows as rows_service
+from tracer.services.topics.scope import _window_item
+from tracer.tests._tdb_seed import seed_spans, seed_traces
 from tracer.utils.trace_ingestion import (
     _bulk_update_traces,
     _merge_trace_tags,
@@ -107,112 +105,48 @@ def test_bulk_update_traces_merges_sdk_tags_only_into_live_batch_project_traces(
     assert stored.get(id=deleted_row.id).tags == ["old-tag"]
 
 
-def test_observe_trace_list_tag_filter_matches_sdk_tagged_traces_in_clickhouse():
-    chdb = pytest.importorskip("chdb")
-
-    project_id = str(uuid.uuid4())
-    tagged_trace_id = str(uuid.uuid4())
-    untagged_trace_id = str(uuid.uuid4())
-    other_tag_trace_id = str(uuid.uuid4())
-
-    session = chdb.session.Session()
-    try:
-        session.query("CREATE DATABASE IF NOT EXISTS test_ome1541")
-        session.query(
-            """
-            CREATE TABLE test_ome1541.traces (
-                id UUID,
-                project_id UUID,
-                tags String DEFAULT '[]',
-                is_deleted UInt8 DEFAULT 0,
-                _version UInt64
-            ) ENGINE = ReplacingMergeTree(_version, is_deleted)
-            ORDER BY (project_id, id)
-            """
-        )
-        session.query(
-            """
-            CREATE TABLE test_ome1541.spans (
-                id String,
-                trace_id String,
-                project_id UUID,
-                tags String DEFAULT '[]'
-            ) ENGINE = MergeTree
-            ORDER BY (project_id, trace_id, id)
-            """
-        )
-        session.query(
-            f"""
-            INSERT INTO test_ome1541.traces (id, project_id, tags, is_deleted, _version) VALUES
-                ('{tagged_trace_id}', '{project_id}', '["prod","canary"]', 0, 100),
-                ('{untagged_trace_id}', '{project_id}', '[]', 0, 100),
-                ('{other_tag_trace_id}', '{project_id}', '["staging"]', 0, 100)
-            """
-        )
-        session.query(
-            f"""
-            INSERT INTO test_ome1541.spans (id, trace_id, project_id, tags) VALUES
-                ('s1', '{tagged_trace_id}', '{project_id}', '["prod","canary"]'),
-                ('s2', '{untagged_trace_id}', '{project_id}', '[]'),
-                ('s3', '{other_tag_trace_id}', '{project_id}', '["staging"]')
-            """
-        )
-
-        builder = ClickHouseFilterBuilderV2(
-            project_id=project_id, candidate_ids_param="candidate_trace_ids"
-        )
-        where_sql, params = builder.translate(
-            [
-                {
-                    "column_id": "tags",
-                    "filter_config": {
-                        "col_type": "SYSTEM_METRIC",
-                        "filter_type": "array",
-                        "filter_op": "contains",
-                        "filter_value": ["prod"],
-                    },
-                }
-            ]
-        )
-
-        # Scale gate (#4178): filter must query the indexed `traces` dimension
-        # scoped by project_id + candidate_trace_ids, never full-table span JSON scans.
-        assert "FROM traces" in where_sql
-        assert "%(project_id)s" in where_sql
-        assert "%(candidate_trace_ids)s" in where_sql
-        assert "span_attributes_raw" not in where_sql
-        assert " FINAL" not in where_sql
-
-        def _sql_literal(v):
-            if isinstance(v, (list, tuple)):
-                return "(" + ", ".join(_sql_literal(x) for x in v) + ")"
-            if isinstance(v, str):
-                return "'" + v.replace("'", "''") + "'"
-            return str(v)
-
-        all_params = {
-            **params,
-            "project_id": project_id,
-            "candidate_trace_ids": [
-                tagged_trace_id,
-                untagged_trace_id,
-                other_tag_trace_id,
-            ],
+@pytest.mark.django_db
+def test_the_tag_filter_of_the_trace_list_finds_sdk_tagged_traces(observe_project):
+    pid = str(observe_project.id)
+    start = datetime(2026, 12, 1, 9, tzinfo=UTC)
+    tags = {"tagged": ["prod", "canary"], "untagged": [], "other": ["staging"]}
+    traces = {
+        name: Trace.objects.create(project=observe_project, name=name, tags=values)
+        for name, values in tags.items()
+    }
+    seed_traces(traces.values())
+    names = {str(trace.id): name for name, trace in traces.items()}
+    seed_spans(
+        {
+            "project_id": pid,
+            "trace_id": str(traces[name].id),
+            "id": f"{pid}-{name}",
+            "observation_type": "llm",
+            "name": "call",
+            "status": "OK",
+            "tags": values,
+            "start_time": start,
+            "end_time": start + timedelta(seconds=1),
         }
-        rendered_where = where_sql.replace("FROM traces", "FROM test_ome1541.traces")
-        for key, val in all_params.items():
-            rendered_where = rendered_where.replace(f"%({key})s", _sql_literal(val))
+        for name, values in tags.items()
+    )
 
-        result = session.query(
-            f"""
-            SELECT trace_id
-            FROM test_ome1541.spans
-            WHERE project_id = toUUID('{project_id}')
-              AND ({rendered_where})
-            """,
-            "JSONCompact",
-        )
-        matched_ids = [row[0] for row in json.loads(result.bytes())["data"]]
-        assert matched_ids == [tagged_trace_id]
-    finally:
-        session.cleanup()
+    def found(op, value):
+        item = {
+            "column_id": "tags",
+            "filter_config": {
+                "col_type": "SYSTEM_METRIC",
+                "filter_type": "array",
+                "filter_op": op,
+                "filter_value": value,
+            },
+        }
+        window = _window_item(start - timedelta(hours=1), start + timedelta(hours=1))
+        view = rows_service.view_rows(pid, "traces", [item, window])
+        batches = view.id_batches(deadline=rows_service.view_deadline())
+        return {names[one] for ids in batches for one in ids}
+
+    assert found("contains", ["prod"]) == {"tagged"}
+    assert found("contains", ["staging", "canary"]) == {"tagged", "other"}
+    # A part of a tag's name is another tag.
+    assert found("contains", ["pro"]) == set()

@@ -49,9 +49,11 @@ def _resolve_projects_via_trajectdb(span_items, trace_items, session_items):
     if not url or not (span_items or trace_items or session_items):
         return {}
     from tracer.services.trajectdb.apply_schema import TrajectDBHTTP
+    from tracer.services.trajectdb.params import text_literal
 
     ids = list(span_items) + list(trace_items) + list(session_items)
-    literals = ", ".join("'" + str(v).replace("'", "''") + "'" for v in ids)
+    # Senders choose these ids, and the server reads backslashes in a literal.
+    literals = ", ".join(text_literal(str(v)) for v in ids)
     body = TrajectDBHTTP(url, api_key=os.getenv("TRAJECTDB_API_KEY", "")).execute(
         "SELECT project_id, trace_id, span_id, session_id FROM spans "
         f"WHERE trace_id IN ({literals}) OR span_id IN ({literals}) OR session_id IN ({literals})"

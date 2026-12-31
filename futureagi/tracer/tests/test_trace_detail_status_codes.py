@@ -9,9 +9,6 @@ from structlog.testing import capture_logs
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.trace import Trace
-from tracer.services.trajectdb.query_builders.trace_detail import (
-    TraceDetailHandlerV2,
-)
 from tracer.services.trajectdb.trace_detail_reads import (
     TraceDetailNotFound,
     TraceDetailReadUnavailable,
@@ -35,11 +32,9 @@ def test_trace_detail_missing_trace_returns_404_with_expected_message(
         f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
     )
     monkeypatch.setattr(
-        TraceDetailHandlerV2,
-        "fetch",
+        "tracer.views.trace.retrieve_trace_detail",
         _raise(Trace.DoesNotExist("scope_searched")),
     )
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
 
     with capture_logs() as events:
         response = auth_client.get(f"/tracer/trace/{trace_id}/")
@@ -71,11 +66,9 @@ def test_trace_detail_unexpected_error_returns_500_without_leaking_detail(
 ):
     trace_id = str(uuid.uuid4())
     monkeypatch.setattr(
-        TraceDetailHandlerV2,
-        "fetch",
+        "tracer.views.trace.retrieve_trace_detail",
         _raise(RuntimeError("private trajectdb failure")),
     )
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
 
     with capture_logs() as events:
         response = auth_client.get(f"/tracer/trace/{trace_id}/")
@@ -109,10 +102,8 @@ def test_trace_detail_keeps_400_for_invalid_query_and_scope_limit_and_503_for_re
     )
     assert invalid_query.status_code == status.HTTP_400_BAD_REQUEST
 
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
     monkeypatch.setattr(
-        TraceDetailHandlerV2,
-        "fetch",
+        "tracer.views.trace.retrieve_trace_detail",
         _raise(TraceDetailReadUnavailable("project_scope_too_large")),
     )
     scope_limited = auth_client.get(f"/tracer/trace/{trace_id}/")
@@ -120,8 +111,7 @@ def test_trace_detail_keeps_400_for_invalid_query_and_scope_limit_and_503_for_re
     assert scope_limited.json()["code"] == "project_scope_too_large"
 
     monkeypatch.setattr(
-        TraceDetailHandlerV2,
-        "fetch",
+        "tracer.views.trace.retrieve_trace_detail",
         _raise(TraceDetailReadUnavailable("read_budget_exceeded")),
     )
     unavailable = auth_client.get(f"/tracer/trace/{trace_id}/")
@@ -140,10 +130,8 @@ def test_trace_detail_span_limit_keeps_503_and_says_retry_cannot_help(
     # The 1,000-span cap is fixed: status and code are kept for clients keyed
     # on them, but the message names the limit instead of asking for a retry.
     trace_id = str(uuid.uuid4())
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
     monkeypatch.setattr(
-        TraceDetailHandlerV2,
-        "fetch",
+        "tracer.views.trace.retrieve_trace_detail",
         _raise(TraceDetailReadUnavailable("span_limit_exceeded")),
     )
 
@@ -162,10 +150,9 @@ def test_span_detail_missing_span_returns_404(auth_client, monkeypatch):
     expected_message = get_error_message("OBSERVATION_SPAN_NOT_FOUND")
     monkeypatch.setattr(
         ObservationSpanView,
-        "_retrieve_trajectdb",
+        "_retrieve_span",
         _raise(TraceDetailNotFound()),
     )
-    monkeypatch.setattr("tracer.views.observation_span.V2AnalyticsQueryService", object)
 
     response = auth_client.get(f"/tracer/observation-span/{span_id}/")
 
@@ -183,10 +170,9 @@ def test_span_detail_unexpected_error_returns_500_without_leaking_detail(
     span_id = str(uuid.uuid4())
     monkeypatch.setattr(
         ObservationSpanView,
-        "_retrieve_trajectdb",
+        "_retrieve_span",
         _raise(RuntimeError("private trajectdb failure")),
     )
-    monkeypatch.setattr("tracer.views.observation_span.V2AnalyticsQueryService", object)
 
     with capture_logs() as events:
         response = auth_client.get(f"/tracer/observation-span/{span_id}/")

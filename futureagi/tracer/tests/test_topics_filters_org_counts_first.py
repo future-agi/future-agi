@@ -229,14 +229,14 @@ def held(reads, monkeypatch):
         "waits": [],
         "fail": None,
     }
-    fake_pick = rows_service.pick_rows
+    fake_view = rows_service.view_rows
 
-    def pick(*args, **kwargs):
+    def view(*args, **kwargs):
         state["started"].set()
         assert state["release"].wait(5)
         if state["fail"] is not None:
             raise state["fail"]
-        return fake_pick(*args, **kwargs)
+        return fake_view(*args, **kwargs)
 
     real_wait = scope._wait_for
 
@@ -244,7 +244,7 @@ def held(reads, monkeypatch):
         state["waits"].append(key)
         return real_wait(key, *until)
 
-    monkeypatch.setattr(rows_service, "pick_rows", pick)
+    monkeypatch.setattr(rows_service, "view_rows", view)
     monkeypatch.setattr(scope, "_wait_for", wait_for)
     monkeypatch.setattr(scope, "READ_POLL_S", 0.01)
     return state
@@ -333,14 +333,14 @@ def test_a_filter_whose_reader_was_killed_is_read_once_by_those_waiting(
             scope.matching_unit_ids("p1", "traces", [MODEL], WINDOW)
     assert cache.get(f"{_key()}:running") is not None
     assert reads["picks"] == []
-    fake_pick = rows_service.pick_rows
+    fake_view = rows_service.view_rows
 
     def slow(*args, **kwargs):
         # Past the life of a mark that is not renewed.
         time.sleep(3)
-        return fake_pick(*args, **kwargs)
+        return fake_view(*args, **kwargs)
 
-    monkeypatch.setattr(rows_service, "pick_rows", slow)
+    monkeypatch.setattr(rows_service, "view_rows", slow)
     answers: dict = {}
     began = time.monotonic()
     threads = [_in_thread(answers, name) for name in ("a", "b", "c", "d")]

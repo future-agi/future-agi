@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Event
 from time import monotonic
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 from django.db import close_old_connections, connection, transaction
@@ -19,12 +19,12 @@ from tracer.services.derived_metrics.deletion_protocol import (
 )
 from tracer.services.derived_metrics.lease import MetricPassDeadline, ProjectLease
 from tracer.services.derived_metrics.refresh import RefreshWriter
+from tracer.tests._metric_store import RecordingStore
 from tracer.tests.test_derived_metric_admission import (  # noqa: F401
     NOW,
     enabled,
     state_factory,
 )
-from tracer.tests.test_derived_metric_refresh import Recorder
 from tracer.tests.test_derived_metric_snapshots import (  # noqa: F401
     running_capture,
     snapshot_metric,
@@ -61,16 +61,25 @@ def test_snapshot_probe_insert_recovery_and_drain_release_lifecycle(
     from tracer.models.derived_metric import MetricStateConflict
 
     run = running_capture(snapshot_metric, user)
-    store = Mock()
-    clock = ["server", 1000, 500]
+    second = 1_000_000_000
+    clock, deleting = [1000 * second], []
     observations = []
 
-    def native_observation(sql, params=None):
-        assert_lifecycle_available(snapshot_metric.project_id)
-        observations.append(sql)
-        return [tuple(clock)] if "serverUUID" in sql else [(0,)]
+    def observed(answer):
+        def ask(*args, **kwargs):
+            assert_lifecycle_available(snapshot_metric.project_id)
+            observations.append(args)
+            return answer()
 
-    def ambiguous_insert(*args, **kwargs):
+        return Mock(side_effect=ask)
+
+    store = MagicMock(
+        execute=observed(lambda: [(clock[0],)]),
+        identity=observed(lambda: ["trajectdb", "db", "created"]),
+        catalog=observed(lambda: [(query,) for query in deleting]),
+    )
+
+    def ambiguous_insert():
         assert_lifecycle_available(snapshot_metric.project_id)
         # The dispatching marker is committed on another connection BEFORE send.
         assert on_other_connection(
@@ -82,25 +91,32 @@ def test_snapshot_probe_insert_recovery_and_drain_release_lifecycle(
         )
         raise ConnectionError("unknown native outcome")
 
-    store.execute.side_effect = native_observation
-    store.client.execute.side_effect = ambiguous_insert
     with pytest.raises(ConnectionError):
-        snapshots._write(store, run, "INSERT INTO unused VALUES (1)", {})
+        snapshots._write(store, run, ambiguous_insert)
     job = MetricErasureRequest.objects.get(
         store_payload__protocol=snapshots.SUBMISSION_PROTOCOL
     )
-    snapshots.arm_submission_recovery(job.id, store=store)
-    with pytest.raises(MetricStateConflict, match="drainage"):
+
+    def drain():
         snapshots.drain_submissions(
             store, organization_id=snapshot_metric.organization_id
         )
+
+    # Neither at once, nor at the end of the quiet time, nor while a DELETE of
+    # these tables is still running.
+    quiet = snapshots.SUBMISSION_QUIET_SECONDS
+    running = f"DELETE FROM {next(iter(snapshots.SNAPSHOT_TABLES))} WHERE 1"
+    for seconds, queries in ((0, []), (quiet, []), (quiet + 1, [running])):
+        clock[0], deleting[:] = (1000 + seconds) * second, queries
+        with pytest.raises(MetricStateConflict, match="drainage"):
+            drain()
+        job.refresh_from_db()
+        assert job.status != "done" and job.receipts == {}
+    deleting.clear()
+    drain()
     job.refresh_from_db()
-    assert job.status != "done" and job.receipts == {}
-    clock[:] = ["server", 1200, 10]
-    snapshots.drain_submissions(store, organization_id=snapshot_metric.organization_id)
-    job.refresh_from_db()
-    assert job.receipts == {"server_restart": {"drained": 1}}
-    assert len(observations) == 8
+    assert job.status == "done" and list(job.receipts) == ["quiet_period"]
+    assert observations
 
 
 @pytest.mark.parametrize("budget", ["activity", "lease"])
@@ -117,6 +133,8 @@ def test_refresh_lock_contention_yields_and_releases_fleet_slot(
     (reservation,) = admission.reserve_projects(clock=lambda: NOW)
     assert reservation.grant.project_id == state.project_id
     entered, finish = Event(), Event()
+    # Its first use installs columns, which the times below must not include.
+    store = RecordingStore()
 
     def blocker():
         close_old_connections()
@@ -134,7 +152,7 @@ def test_refresh_lock_contention_yields_and_releases_fleet_slot(
     futures = []
 
     def run(lease, purpose):
-        writer = RefreshWriter(lease, Recorder(), org_id=state.project.organization_id)
+        writer = RefreshWriter(lease, store, org_id=state.project.organization_id)
         attempt = writer.begin()
         futures.append(pool.submit(blocker))
         assert entered.wait(5)
@@ -269,9 +287,9 @@ def test_snapshot_read_revalidates_after_unlocked_native_io(
                 )
 
 
-@pytest.mark.parametrize("expired", [False, True])
-def test_initial_empty_policy_proof_still_checks_private_preimages(
-    state_factory, expired
+@pytest.mark.parametrize("shortened", [False, True])
+def test_a_plan_without_rows_is_still_held_to_the_current_policy(
+    state_factory, shortened
 ):
     from tracer.services.derived_metrics.refresh import MetricRetentionChanged
 
@@ -280,24 +298,27 @@ def test_initial_empty_policy_proof_still_checks_private_preimages(
         state.project_id, holder="empty-proof", ttl=timedelta(minutes=5), now=NOW
     )
     lease = ProjectLease(grant, clock=lambda: NOW)
-    # Recorder deliberately has no execute(): no native scan is justified for a
-    # parentless sealed proposal without any frozen rows. Private recovery still
-    # needs the same final current-policy check as a nonempty proposal.
-    store = Recorder()
+    # Its private preimage needs the same final check as frozen rows do.
+    store, days = RecordingStore(), [90]
     writer = RefreshWriter(
-        lease, store, org_id=state.project.organization_id, retention_days=lambda: 90
+        lease,
+        store,
+        org_id=state.project.organization_id,
+        retention_days=lambda: days[0],
     )
     attempt = writer.begin(
         versions=[{"level": "span"}],
         ledger={
             "membership_preimage": [
-                {"unit_start": (NOW - timedelta(days=91 if expired else 1)).isoformat()}
+                {"unit_start": (NOW - timedelta(days=60)).isoformat()}
             ]
         },
     )
     writer.seal(attempt)
+    if shortened:
+        days[0] = 30
     try:
-        if expired:
+        if shortened:
             with pytest.raises(MetricRetentionChanged):
                 writer.stage_and_publish(attempt)
             state.refresh_from_db()
@@ -419,9 +440,9 @@ def test_redaction_replaces_old_sender_before_unlocked_drain(
         assert attempt_id != old_run.attempt_id
         stale_sender = Mock()
         with pytest.raises(MetricStateConflict, match="expired capture"):
-            snapshots._write(stale_sender, old_run, "INSERT INTO unused VALUES (1)", {})
+            snapshots._write(stale_sender, old_run, stale_sender.insert)
         stale_sender.execute.assert_not_called()
-        stale_sender.client.execute.assert_not_called()
+        stale_sender.insert.assert_not_called()
         observed.append(attempt_id)
         raise DrainPaused()
 

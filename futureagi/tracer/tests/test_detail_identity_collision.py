@@ -11,8 +11,8 @@ Opened from a specific project, the caller passes ``project_id`` and gets that
 project's copy even when another in-scope project holds a newer one; a
 ``project_id`` outside the caller's scope answers exactly like a missing id.
 
-The ClickHouse row layer is faked; Postgres scope, the views and the bounded
-readers run for real.
+The copies are stored in TrajectDB; Postgres scope, the views and the readers
+run for real.
 """
 
 import json
@@ -27,8 +27,10 @@ from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
+from tracer.tests._stored_copies import StoredCopies
 
 STARTED = datetime(2026, 9, 22, 16, 27, 36, 543000, tzinfo=UTC)
+SERVICE = "svc"
 
 
 def _project(organization, workspace, name):
@@ -44,7 +46,7 @@ def _project(organization, workspace, name):
 
 
 def _copy(project, trace_id, span_id, *, version, parent="", kind="conversation"):
-    """One project's latest-state physical row of one span."""
+    """One project's stored row of one span."""
 
     return {
         "project_id": str(project.id),
@@ -57,87 +59,12 @@ def _copy(project, trace_id, span_id, *, version, parent="", kind="conversation"
         "end_time": STARTED + timedelta(seconds=1),
         "input": json.dumps({"copy": project.name}),
         "output": "",
-        "model": "",
         "latency_ms": 1000,
-        "prompt_tokens": 0,
-        "completion_tokens": 0,
-        "total_tokens": 0,
-        "cost": 0.0,
         "status": "OK",
-        "status_message": "",
-        "tags": "[]",
-        "span_events": "[]",
         "provider": "vapi",
-        "span_attributes": "{}",
-        "project_version_id": None,
-        "custom_eval_config_id": None,
-        "trace_session_id": None,
-        "metadata_json": "{}",
-        "attrs_string": {},
-        "attrs_number": {},
-        "attrs_bool": {},
+        "resource_attributes": {"service.name": SERVICE},
         "_version": version,
     }
-
-
-class _PhysicalCopies:
-    """Answer the bounded detail reads from per-project physical copies.
-
-    Every query honours the project scope the reader binds, as the real
-    ``PREWHERE project_id IN ...`` does, and identity candidates come back
-    newest write first.
-    """
-
-    def __init__(self, rows):
-        self.rows = rows
-        self.calls = []
-
-    def execute_ch_query(self, query, params, *, timeout_ms, settings):
-        self.calls.append((query, params))
-        scoped = [
-            row
-            for row in self.rows
-            if row["project_id"] in params.get("detail_project_ids", ())
-        ]
-        if "latest_physical_spans" in query:
-            wanted = {
-                (project_id, trace_id, span_id)
-                for project_id, trace_id, span_id, _start_us in params[
-                    "detail_span_identities"
-                ]
-            }
-            return SimpleNamespace(
-                data=[
-                    row
-                    for row in scoped
-                    if (row["project_id"], row["trace_id"], row["id"]) in wanted
-                ]
-            )
-        if "%(detail_span_id)s" in query:
-            candidates = [
-                row for row in scoped if row["id"] == params["detail_span_id"]
-            ]
-        elif "%(detail_trace_id)s" in query:
-            candidates = [
-                row for row in scoped if row["trace_id"] == params["detail_trace_id"]
-            ]
-        else:
-            return SimpleNamespace(data=[])  # evals / annotations
-        return SimpleNamespace(
-            data=[
-                {
-                    "project_id": row["project_id"],
-                    "trace_id": row["trace_id"],
-                    "span_id": row["id"],
-                    "start_time": row["start_time"],
-                    "latest_is_deleted": 0,
-                    "latest_version": row["_version"],
-                }
-                for row in sorted(
-                    candidates, key=lambda row: row["_version"], reverse=True
-                )
-            ]
-        )
 
 
 @pytest.fixture
@@ -170,11 +97,7 @@ def replayed_trace(user, workspace, monkeypatch):
                 kind="llm",
             )
         )
-    analytics = _PhysicalCopies(rows)
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: analytics)
-    monkeypatch.setattr(
-        "tracer.views.observation_span.V2AnalyticsQueryService", lambda: analytics
-    )
+    analytics = StoredCopies(monkeypatch, rows)
     monkeypatch.setattr(
         "tracer.views.trace.ObservabilityService.process_raw_logs",
         lambda *_args, **_kwargs: {},
@@ -190,14 +113,9 @@ def replayed_trace(user, workspace, monkeypatch):
 
 
 def _read_projects(analytics):
-    """Projects bound by every span read after identity resolution."""
-
-    return {
-        project_id
-        for query, params in analytics.calls
-        if "latest_physical_spans" in query
-        for project_id in params["detail_project_ids"]
-    }
+    """Projects named by every read of a span's content: all but the reads that
+    find which project holds the newest copy."""
+    return analytics.projects("input")
 
 
 @pytest.mark.django_db
@@ -283,11 +201,7 @@ def test_pinned_project_serves_its_copy_over_a_newer_one(
 
     assert response.status_code == status.HTTP_200_OK, response.data
     assert _ENDPOINTS[endpoint][1](response.data["result"]) == older
-    assert all(
-        params["detail_project_ids"] == (older,)
-        for _query, params in replayed_trace.analytics.calls
-        if "detail_project_ids" in params
-    )
+    assert replayed_trace.analytics.projects() == {older}
 
 
 @pytest.mark.django_db
@@ -354,10 +268,5 @@ def test_pin_outside_scope_or_without_the_id_answers_like_a_missing_id(
         missing.status_code,
         missing.data,
     )
-    # A project outside the caller's scope never reaches ClickHouse.
-    bound = {
-        project
-        for _query, params in replayed_trace.analytics.calls
-        for project in params.get("detail_project_ids", ())
-    }
-    assert bound <= {str(replayed_trace.empty.id)}
+    # A project outside the caller's scope never reaches TrajectDB.
+    assert replayed_trace.analytics.projects() <= {str(replayed_trace.empty.id)}

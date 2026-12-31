@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from inspect import unwrap
-from types import SimpleNamespace
 
 import pytest
 from django.db import connection
@@ -22,8 +20,7 @@ from django.utils import timezone
 from ee.usage.models.usage import APICallLog, APICallStatusChoices
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.evals_metric import EvalTemplate
-from model_hub.serializers.contracts import EvalUsageQuerySerializer
-from model_hub.views import separate_evals
+from model_hub.tests._eval_usage import mirror_usage_runs, usage_as_the_worker
 
 USAGE_QUERY = {"page": 0, "page_size": 25, "period": "30d"}
 
@@ -129,15 +126,13 @@ def seeded_runs(organization, workspace):
 
 
 @pytest.mark.django_db
-def test_usage_counts_and_lists_only_successful_runs(auth_client, seeded_runs):
+def test_usage_counts_and_lists_only_successful_runs(
+    organization, workspace, seeded_runs
+):
     template, success, _failures, _in_flight = seeded_runs
 
-    response = auth_client.get(
-        f"/model-hub/eval-templates/{template.id}/usage/", USAGE_QUERY
-    )
+    result = _usage_stats(template, organization, workspace)
 
-    assert response.status_code == 200, response.content
-    result = response.json()["result"]
     assert result["stats"] == {
         "total_runs": 1,
         "runs_period": 1,
@@ -218,12 +213,9 @@ def test_evaluations_usage_page_counts_only_successful_runs(
 # read no longer asks the database for them.
 
 
-def _usage_stats(auth_client, template):
-    response = auth_client.get(
-        f"/model-hub/eval-templates/{template.id}/usage/", USAGE_QUERY
-    )
-    assert response.status_code == 200, response.content
-    return response.json()["result"]
+def _usage_stats(template, organization, workspace):
+    mirror_usage_runs(template)
+    return usage_as_the_worker(template, organization, workspace, USAGE_QUERY)
 
 
 def _backdate(row, days):
@@ -234,7 +226,7 @@ def _backdate(row, days):
 
 @pytest.mark.django_db
 def test_usage_stats_publish_success_only_constants(
-    auth_client, organization, workspace, seeded_runs
+    organization, workspace, seeded_runs
 ):
     template, *_ = seeded_runs
     for output in ("Failed", 0.5):
@@ -256,7 +248,7 @@ def test_usage_stats_publish_success_only_constants(
     )
     _backdate(older, days=40)
 
-    result = _usage_stats(auth_client, template)
+    result = _usage_stats(template, organization, workspace)
 
     assert result["stats"] == {
         "total_runs": 4,
@@ -272,7 +264,7 @@ def test_usage_stats_publish_success_only_constants(
 
 
 @pytest.mark.django_db
-def test_usage_stats_for_an_empty_period(auth_client, organization, workspace):
+def test_usage_stats_for_an_empty_period(organization, workspace):
     template = _template(organization, workspace)
     older = _ledger_row(
         template,
@@ -284,7 +276,7 @@ def test_usage_stats_for_an_empty_period(auth_client, organization, workspace):
     )
     _backdate(older, days=40)
 
-    result = _usage_stats(auth_client, template)
+    result = _usage_stats(template, organization, workspace)
 
     assert result["stats"] == {
         "total_runs": 1,
@@ -298,45 +290,19 @@ def test_usage_stats_for_an_empty_period(auth_client, organization, workspace):
 
 
 @pytest.mark.django_db
-def test_usage_fallback_does_not_count_constant_status_fields(auth_client, seeded_runs):
-    """The Postgres fallback counts total runs, period runs and the log total.
-
-    It ran two more COUNTs, success rows and error rows over the success-only
-    period queryset, which always returned ``runs_period`` and 0.
-    """
+def test_usage_counts_nothing_in_postgres(organization, workspace, seeded_runs):
+    """The stats come from TrajectDB: no COUNT runs over the Postgres ledger."""
 
     template, *_ = seeded_runs
+    mirror_usage_runs(template)
     usage_table = f'"{APICallLog._meta.db_table}"'
 
     with CaptureQueriesContext(connection) as queries:
-        _usage_stats(auth_client, template)
+        result = usage_as_the_worker(template, organization, workspace, USAGE_QUERY)
 
-    usage_counts = [
+    assert result["stats"]["runs_period"] == 1
+    assert not [
         query["sql"]
         for query in queries.captured_queries
         if "COUNT(" in query["sql"] and usage_table in query["sql"]
     ]
-    assert len(usage_counts) == 3, usage_counts
-
-
-def _clickhouse_usage_result(template, organization, workspace):
-    """The payload the exact-aggregation worker publishes for a 30D read."""
-
-    query = EvalUsageQuerySerializer(
-        data={**USAGE_QUERY, "refresh": True},
-    )
-    query.is_valid(raise_exception=True)
-    request = SimpleNamespace(
-        validated_query_data=query.validated_data,
-        organization=organization,
-        workspace=workspace,
-        user=SimpleNamespace(organization=organization),
-        _exact_aggregation_worker=True,
-    )
-    response = unwrap(separate_evals.EvalUsageStatsView.get)(
-        separate_evals.EvalUsageStatsView(), request, template.id
-    )
-    assert response.status_code == 200, response.data
-    return response.data["result"]
-
-

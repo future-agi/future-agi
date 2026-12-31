@@ -18,6 +18,7 @@ from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.external_eval_config import ExternalEvalConfig, StatusChoices
 from tracer.models.observation_span import EvalLogger, ObservationSpan
+from tracer.tests._tdb_seed import seed_span
 from tracer.utils.external_eval import _emit_external_eval_usage
 from tracer.utils.trace_scanner import _emit_scanner_billing
 
@@ -38,11 +39,8 @@ def events(monkeypatch):
 
 
 @pytest.fixture
-def observation_span(project, trace, settings):
-    """A span kept in Postgres alone: where it is read from has no part in the
-    ids, so these tests need no ClickHouse."""
-    settings.EVAL_SPAN_READ_SOURCE = "postgres"
-    return ObservationSpan.objects.create(
+def observation_span(project, trace):
+    span = ObservationSpan.objects.create(
         id="span-of-the-usage-ids",
         project=project,
         trace=trace,
@@ -51,6 +49,8 @@ def observation_span(project, trace, settings):
         input={"prompt": "hello"},
         output={"answer": "world"},
     )
+    seed_span(span)
+    return span
 
 
 @pytest.fixture

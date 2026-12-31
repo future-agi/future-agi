@@ -1,52 +1,75 @@
 """Opaque runtime drilldown sets never widen on expiry or project changes."""
 
 import json
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from django.core.cache import cache
 
 from tracer.serializers.filters import FilterListField
-from tracer.services.read_deadlines.runtime_cohorts import cohort_filter
+from tracer.services.read_deadlines.runtime_cohorts import LATENCY_DESC, cohort_filter
 from tracer.services.trajectdb.query_builders.filters import (
-    ClickHouseFilterBuilderV2,
     FilterTranslationError as UnsupportedFilterShapeError,
 )
+from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+    TraceViewListBuilder,
+)
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.tests._tdb_seed import seed_spans
+
+START, END = (datetime(2026, 11, day, tzinfo=UTC) for day in (1, 2))
+WINDOW = tuple(int(moment.timestamp()) * 1_000_000 for moment in (START, END))
 
 
-def test_bounded_handle_roundtrip_and_project_scope():
+def _list(project, item):
+    """The trace list with this filter."""
+    date = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [START.isoformat(), END.isoformat()],
+        },
+    }
+    return TraceViewListBuilder(project_id=project, filters=[date, item])
+
+
+@pytest.fixture
+def no_skills(monkeypatch):
+    """A project whose loads need no lookup of their identities."""
+    monkeypatch.setattr(
+        "tracer.services.trajectdb.query_builders.trace_view_helpers"
+        ".verified_skill_identities",
+        lambda project: [],
+    )
+
+
+def test_bounded_handle_roundtrip_and_project_scope(no_skills):
     project = str(uuid4())
     ids = [str(uuid4()) for _ in range(1000)]
     item = cohort_filter(project, ids)
     assert len(json.dumps(item)) < 300
     assert FilterListField().run_validation([item]) == [item]
-    sql, params = ClickHouseFilterBuilderV2(
-        project_id=project, query_mode="trace"
-    ).translate([item])
-    assert "IN %(runtime_cohort" in sql
-    assert set(next(iter(params.values()))) == {(project, value) for value in ids}
+    _, params = _list(project, item).build()
+    held = [value for value in params.values() if isinstance(value, (list, tuple))]
+    assert set(ids) in [set(value) for value in held]
     assert cohort_filter(project, reversed(ids)) == item
     with pytest.raises(
         UnsupportedFilterShapeError, match="outside the selected project"
     ):
-        ClickHouseFilterBuilderV2(
-            project_id=str(uuid4()), query_mode="trace"
-        ).translate([item])
+        _list(str(uuid4()), item).build()
     cache.delete(f"runtime-cohort:{item['filter_config']['filter_value']}")
     with pytest.raises(UnsupportedFilterShapeError, match="expired"):
-        ClickHouseFilterBuilderV2(project_id=project, query_mode="trace").translate(
-            [item]
-        )
+        _list(project, item).build()
 
 
-def test_load_via_denylist_change_retires_the_handle(settings):
+def test_load_via_denylist_change_retires_the_handle(settings, no_skills):
     project = str(uuid4())
     ids = [str(uuid4())]
 
     def translate(item):
-        return ClickHouseFilterBuilderV2(
-            project_id=project, query_mode="trace"
-        ).translate([item])
+        return _list(project, item).build()
 
     settings.SKILLS_LOAD_VIA_DENYLIST = {}
     before = cohort_filter(project, ids)
@@ -66,52 +89,44 @@ def test_load_via_denylist_change_retires_the_handle(settings):
     translate(before)
 
 
-def test_empty_cohort_is_always_false():
-    project = str(uuid4())
-    sql, params = ClickHouseFilterBuilderV2(
-        project_id=project, query_mode="trace"
-    ).translate([cohort_filter(project, [])])
-    assert "0 = 1" in sql
-    assert not params
+@pytest.mark.django_db
+def test_a_cohort_lists_its_traces_only_and_an_empty_one_none(observe_project):
+    project = str(observe_project.id)
+    chosen, other = str(uuid4()), str(uuid4())
+    seed_spans(
+        {
+            "project_id": project,
+            "trace_id": trace,
+            "id": f"{trace}-root",
+            "name": "root",
+            "observation_type": "chain",
+            "status": "OK",
+            "start_time": START + timedelta(hours=1),
+            "end_time": START + timedelta(hours=1),
+        }
+        for trace in (chosen, other)
+    )
+
+    def listed(ids):
+        statement = _list(project, cohort_filter(project, ids)).build()
+        rows = TrajectDbQueryService().execute(*statement).as_dicts()
+        return {row["trace_id"] for row in rows}
+
+    assert listed([chosen, str(uuid4())]) == {chosen}
+    assert listed([]) == set()
 
 
 def test_cohort_bound_is_not_a_truncation():
-    with pytest.raises(ValueError, match="too large"):
+    with pytest.raises(ValueError):
         cohort_filter(str(uuid4()), [str(index) for index in range(20001)])
 
 
-def test_latency_sort_requires_the_measured_window_and_rejects_oversized_literals():
-    from datetime import UTC, datetime
-
-    from tracer.services.read_deadlines.runtime_cohorts import LATENCY_DESC
-    from tracer.services.trajectdb.query_builders.observe_runtime import (
-        RuntimeLatencyQueryBuilderV2,
-    )
-
+def test_latency_sort_requires_the_measured_window(no_skills):
     project = str(uuid4())
-    dates = [datetime(2026, 11, day, tzinfo=UTC) for day in (1, 2)]
-    window = tuple(int(d.timestamp()) * 1_000_000 for d in dates)
-    date = {
-        "column_id": "created_at",
-        "filter_config": {
-            "filter_type": "datetime",
-            "filter_op": "between",
-            "filter_value": [d.isoformat() for d in dates],
-        },
-    }
 
-    def build(cohort):
-        return RuntimeLatencyQueryBuilderV2(
-            project_id=project, filters=[date, cohort]
-        ).build_runtime_latency_page(LATENCY_DESC)
+    def page(cohort):
+        return _list(project, cohort).sorted_query(LATENCY_DESC)
 
     with pytest.raises(UnsupportedFilterShapeError, match="window changed"):
-        build(cohort_filter(project, [str(uuid4())]))  # not a latency measurement
-    with pytest.raises(UnsupportedFilterShapeError, match="statement budget"):
-        build(
-            cohort_filter(
-                project, [str(uuid4()) for _ in range(5000)], latency_window=window
-            )
-        )
-    sql, _ = build(cohort_filter(project, [], latency_window=window))
-    assert "FROM spans" not in sql
+        page(cohort_filter(project, [str(uuid4())]))  # not a latency measurement
+    page(cohort_filter(project, [str(uuid4())], latency_window=WINDOW))

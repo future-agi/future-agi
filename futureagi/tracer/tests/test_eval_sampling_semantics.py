@@ -154,10 +154,6 @@ def test_editor_preview_and_named_save_share_population(
                 "tracer.services.eval_tasks.sampling.service.sampling_clock",
                 return_value=now,
             ),
-            patch(
-                "tracer.services.eval_tasks.sampling.service.stream_query",
-                return_value=[],
-            ),
         ):
             return auth_client.post(ROOT + "sampling_preview/", payload, format="json")
 
@@ -434,7 +430,11 @@ def test_compat_boundary_checks_persisted_bytes_before_delete_or_named_audit(
     before = snapshot()
     with (
         patch("tracer.views.eval_sampling.preview_slot"),
-        patch("tracer.services.eval_tasks.sampling.query.stream_query") as read,
+        patch(
+            "tracer.services.eval_tasks.sampling.query.SamplingQuery.preview",
+            autospec=True,
+            return_value=[],
+        ) as read,
     ):
         resp = auth_client.get(
             ROOT + "sampling_audit/",
@@ -446,7 +446,7 @@ def test_compat_boundary_checks_persisted_bytes_before_delete_or_named_audit(
         else:
             assert resp.status_code == 200, resp.data
             read.assert_called_once()
-            compiled = read.call_args.args[1].policy
+            compiled = read.call_args.args[0].policy
             assert compiled.get(ATTRIBUTE_SEMANTICS) == (
                 None if task_carries_marker else marker
             )
@@ -489,9 +489,6 @@ def test_dark_image_preserves_existing_marked_pin_but_cannot_adopt_or_downgrade(
         patch(
             "tracer.services.eval_tasks.sampling.service.sampling_clock",
             return_value=now,
-        ),
-        patch(
-            "tracer.services.eval_tasks.sampling.service.stream_query", return_value=[]
         ),
     ):
         resp = auth_client.post(

@@ -29,7 +29,7 @@ from model_hub.tests.test_eval_playground_call_recording_gate import (
     evidence_execute_for,
 )
 from tracer.services import simulation_recordings
-from tracer.services import read_deadlines as read_budget
+from tracer.services.read_deadlines import read_deadline as read_budget
 from tracer.services.trajectdb import trace_detail_reads
 from tracer.tests.test_recording_trace_detail_parity import (
     NO_RECORDINGS,
@@ -88,7 +88,6 @@ def voice_detail(
     handed (``deadline_ms``) in ``handed``. Each probe or evidence statement
     is recorded in ``sent`` as ``(sql, params, settings, timeout_ms)`` and
     takes ``statement_s``."""
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: object())
     monkeypatch.setattr(
         "tracer.views.trace.ObservabilityService.process_raw_logs",
         lambda *_args, **_kwargs: {
@@ -179,11 +178,12 @@ def test_a_detail_read_past_six_seconds_leaves_the_evidence_read_time(
 
     assert response.status_code == status.HTTP_200_OK, response.content
     # One wall for both reads: the detail read was handed it, and the size
-    # probe and then the evidence statement were each sent with what was
-    # left of it (9.5 s less 6.5 s, then less 0.5 s more).
+    # probe and then each evidence statement was sent with what was left of it
+    # (9.5 s less 6.5 s, then less 0.5 s more each time).
     assert handed == [WALL_MS]
     timeouts = [entry[3] for entry in sent]
-    assert timeouts == [WALL_MS - 6_500, WALL_MS - 7_000]
+    assert len(timeouts) >= 2
+    assert timeouts == [WALL_MS - 6_500 - 500 * n for n in range(len(timeouts))]
     assert all(timeout > 0 for timeout in timeouts)
     # The evidence verdict decides the recordings: an earlier row naming a
     # run that keeps none withholds every URL, one naming a run that keeps

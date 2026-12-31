@@ -1,166 +1,142 @@
-"""Trace-scoped identity contracts for span-grid eval/annotation filters."""
+"""A span is named by its trace and its id.
+
+Two traces can hold the same span id. An eval or an annotation of one of the
+two spans must not make a filter of the span list keep the other.
+"""
 
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tracer.services.trajectdb.query_builders.filters import TrajectDbFilterCompiler
+from model_hub.models.score import Score
+from tracer.models.observation_span import EvalLogger
+from tracer.services.trajectdb.query_builders.trace_view_helpers import (
+    SpanViewListBuilder,
+)
+from tracer.services.trajectdb.query_service import TrajectDbQueryService
+from tracer.tests._tdb_seed import seed_eval_loggers, seed_scores, seed_spans
+
+pytestmark = pytest.mark.django_db
+
+START = datetime(2026, 12, 1, 9, tzinfo=UTC)
+SPAN = "same-span-id"
 
 
-class _FilterBuilder(TrajectDbFilterCompiler):
-    """Compatibility-shaped constructor for the native filter compiler."""
-
-    QUERY_MODE_SPAN = "span"
-    EVAL_METRIC = "EVAL_METRIC"
-
-
-TrajectDbFilterBuilder = _FilterBuilder
-
-
-class _Values:
-    def __init__(self, values):
-        self._values = values
-
-    def __iter__(self):
-        return iter(self._values)
-
-    def first(self):
-        return self._values[0] if self._values else None
-
-
-class _Configs:
-    def __init__(self, config_id: str, template_id: str):
-        self.config_id = config_id
-        self.template_id = template_id
-
-    def filter(self, **_kwargs):
-        return self
-
-    def exists(self):
-        return True
-
-    def values_list(self, field, flat=False):
-        del flat
-        if field == "id":
-            return _Values([self.config_id])
-        if field == "eval_template_id":
-            return _Values([self.template_id])
-        return _Values([])
-
-
-class _Template:
-    def filter(self, **_kwargs):
-        return self
-
-    def values(self, *_fields):
-        return self
-
-    def first(self):
-        return {"config": {"output": "SCORE"}}
-
-
-def _span_builder() -> TrajectDbFilterBuilder:
-    return TrajectDbFilterBuilder(
-        table="spans",
-        query_mode=TrajectDbFilterBuilder.QUERY_MODE_SPAN,
-        project_id="00000000-0000-4000-8000-000000000001",
-        candidate_ids_param="candidate_span_ids",
-        candidate_entities_param="candidate_span_entities",
+@pytest.fixture
+def traces(project):
+    """The traces ``judged`` and ``plain``, each with a span of the same id."""
+    judged, plain = str(uuid.uuid4()), str(uuid.uuid4())
+    seed_spans(
+        {
+            "project_id": str(project.id),
+            "trace_id": trace,
+            "id": SPAN,
+            "name": "answer",
+            "observation_type": "llm",
+            "status": "OK",
+            "start_time": START,
+            "end_time": START + timedelta(seconds=1),
+        }
+        for trace in (judged, plain)
     )
+    return judged, plain
 
 
-@pytest.mark.unit
-def test_span_eval_filter_matches_trace_and_span_pair(monkeypatch):
-    from model_hub.models.evals_metric import EvalTemplate
-    from tracer.models.custom_eval_config import CustomEvalConfig
-
-    eval_id = str(uuid.uuid4())
-    config_id = str(uuid.uuid4())
-    template_id = str(uuid.uuid4())
-    monkeypatch.setattr(
-        CustomEvalConfig,
-        "objects",
-        _Configs(config_id, template_id),
+def _listed(project, *filters, **options):
+    """The spans the list shows, as (trace, span)."""
+    window = {
+        "column_id": "created_at",
+        "filter_config": {
+            "filter_type": "datetime",
+            "filter_op": "between",
+            "filter_value": [
+                (START - timedelta(hours=1)).isoformat(),
+                (START + timedelta(hours=1)).isoformat(),
+            ],
+        },
+    }
+    builder = SpanViewListBuilder(
+        project_id=str(project.id), filters=[window, *filters], **options
     )
-    monkeypatch.setattr(EvalTemplate, "no_workspace_objects", _Template())
+    rows = TrajectDbQueryService().execute(*builder.build()).as_dicts()
+    return {(row["trace_id"], row["span_id"]) for row in rows}
 
-    where, _ = _span_builder().translate(
+
+def _item(column, op, value, kind, source):
+    return {
+        "column_id": column,
+        "filter_config": {
+            "col_type": source,
+            "filter_type": kind,
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+def test_an_eval_filter_keeps_the_pair_that_was_evaluated(
+    project, traces, custom_eval_config
+):
+    judged, plain = traces
+    seed_eval_loggers(
         [
-            {
-                "column_id": eval_id,
-                "filter_config": {
-                    "col_type": TrajectDbFilterBuilder.EVAL_METRIC,
-                    "filter_op": "greater_than",
-                    "filter_value": 50,
-                },
-            }
+            EvalLogger(
+                trace_id=judged,
+                observation_span_id=SPAN,
+                custom_eval_config_id=custom_eval_config.id,
+                output_float=0.9,
+            )
         ]
     )
+    config = str(custom_eval_config.id)
+    options = {"eval_config_ids": [config]}
 
-    assert "tuple(trace_id, id) IN (" in where
-    assert (
-        "tuple(toString(latest_eval.trace_id), "
-        "toString(latest_eval.observation_span_id))" in where
-    )
-    assert "AND NOT isNull(eval_scan.trace_id)" in where
-    assert (
-        "(toString(eval_scan.trace_id), "
-        "toString(eval_scan.observation_span_id)) "
-        "IN %(candidate_span_entities)s" in where
-    )
-    assert "id IN (SELECT observation_span_id" not in where
+    above = _item(config, "greater_than", 50, "number", "EVAL_METRIC")
+    assert _listed(project, above, **options) == {(judged, SPAN)}
+
+    for wanted, trace in ((True, judged), (False, plain)):
+        has_eval = _item("has_eval", "equals", wanted, "boolean", "SYSTEM_METRIC")
+        assert _listed(project, has_eval, **options) == {(trace, SPAN)}
 
 
-@pytest.mark.unit
-def test_span_has_eval_filter_joins_and_returns_exact_pair():
-    where, _ = _span_builder().translate(
-        [
-            {
-                "column_id": "has_eval",
-                "filter_config": {
-                    "filter_type": "boolean",
-                    "filter_op": "equals",
-                    "filter_value": True,
-                },
-            }
-        ]
+def _score(project, trace_id, label_id):
+    return Score(
+        source_type="observation_span",
+        trace_id=trace_id,
+        observation_span_id=SPAN,
+        label_id=label_id,
+        value={"rating": 4},
+        organization_id=project.organization_id,
+        tracer_project_id=project.id,
     )
 
-    assert "tuple(trace_id, id) IN (" in where
-    assert (
-        "toString(latest_eval.trace_id), "
-        "toString(latest_eval.observation_span_id)" in where
-    )
-    assert "ON sp.trace_id = toString(latest_eval.trace_id)" in where
-    assert "AND sp.id = toString(latest_eval.observation_span_id)" in where
-    assert "WHERE NOT isNull(eval_scan.trace_id)" in where
-    assert "IN %(candidate_span_entities)s" in where
-    assert "LIMIT 1 BY eval_scan.id" in where
+
+def test_an_annotation_filter_keeps_the_pair_that_was_annotated(project, traces):
+    judged, plain = traces
+    label = str(uuid.uuid4())
+    seed_scores([_score(project, judged, label)])
+
+    for wanted, trace in ((True, judged), (False, plain)):
+        item = _item("has_annotation", "equals", wanted, "boolean", "ANNOTATION")
+        listed = _listed(project, item, annotation_label_ids=[label])
+        assert listed == {(trace, SPAN)}
+    for op, trace in (("is_not_null", judged), ("is_null", plain)):
+        assert _listed(project, _item(label, op, None, "number", "ANNOTATION")) == {
+            (trace, SPAN)
+        }
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize("present", [True, False])
-def test_span_annotation_filter_resolves_span_backed_scores_to_exact_pair(present):
-    where, _ = _span_builder().translate(
-        [
-            {
-                "column_id": "has_annotation",
-                "filter_config": {
-                    "filter_type": "boolean",
-                    "filter_op": "equals",
-                    "filter_value": present,
-                },
-            }
-        ]
-    )
+def test_an_annotation_that_names_no_trace_is_of_every_holder(project, traces):
+    judged, _ = traces
+    first, second = str(uuid.uuid4()), str(uuid.uuid4())
+    seed_scores([_score(project, None, first), _score(project, judged, second)])
 
-    expected_op = "IN" if present else "NOT IN"
-    assert f"tuple(trace_id, id) {expected_op} (" in where
-    assert "scored_sp.id = s.observation_span_id" in where
-    assert "scored_sp.trace_id" in where
-    assert "ifNull(s.observation_span_id, '') != ''" in where
-    # Score.trace_id may legitimately be NULL for inline/span annotations.
-    assert "AND NOT isNull(s.trace_id)" not in where
-    assert "IN %(candidate_span_entities)s" in where
+    item = _item(first, "is_not_null", None, "number", "ANNOTATION")
+    assert _listed(project, item) == {(trace, SPAN) for trace in traces}
+    # Both labels together are only on the span the second one names.
+    item = _item("has_annotation", "equals", True, "boolean", "ANNOTATION")
+    listed = _listed(project, item, annotation_label_ids=[first, second])
+    assert listed == {(judged, SPAN)}

@@ -21,6 +21,7 @@ from rest_framework import status
 
 from tfc.temporal.why import client as why_client
 from tracer.models.why import UNKNOWN, WhyExplanation
+from tracer.services.trajectdb.span_reader import to_ns
 from tracer.services.why import change_points, events, explanations, lanes, series
 from tracer.tests.test_why_markers import (
     _marker,
@@ -529,13 +530,11 @@ def test_a_release_between_hours_reads_only_whole_hours_inside_each_side(
 
     def run(_sql, params):
         reads.append(params)
-        hours = int((params["end"] - params["start"]) / timedelta(hours=1))
         rows = []
-        for index in range(hours):
-            t = params["start"] + timedelta(hours=index)
-            aware = t.replace(tzinfo=UTC)
+        hours = range(params["start_ns"], params["end_ns"], 3600 * 10**9)
+        for index, t in enumerate(hours):
             # The hour the release landed in reads far off either side.
-            value = 1000.0 if aware == hour else 10.0 if aware < at else 30.0
+            value = 1000.0 if t == to_ns(hour) else 10.0 if t < to_ns(at) else 30.0
             wiggle = 0.5 if index % 2 else -0.5
             rows.append({"t": t, "value": value + wiggle, "units": 100})
         return rows
@@ -549,8 +548,8 @@ def test_a_release_between_hours_reads_only_whole_hours_inside_each_side(
     first = hour - timedelta(days=3) + timedelta(hours=1)
     last = hour + timedelta(days=3)
     assert len(reads) == 1
-    assert reads[0]["start"] == first.replace(tzinfo=None)
-    assert reads[0]["end"] == last.replace(tzinfo=None)
+    assert reads[0]["start_ns"] == to_ns(first)
+    assert reads[0]["end_ns"] == to_ns(last)
     points = _kept_points(explanation)
     assert hour not in {p["t"] for p in points}
     assert all(p["value"] < 100.0 for p in points)

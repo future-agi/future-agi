@@ -2,15 +2,10 @@
 
 ``filter_values`` with ``source=datasets`` suggests dataset names and column
 names / sources for the dataset widget filters. Column names used to be read
-as ``DISTINCT dictGet('column_dict', 'name', c.column_id)`` over the
-``model_hub_cell`` ClickHouse mirror. PeerDB creates it ``ORDER BY id``, so
-every call read the whole table (dev, 2026-09-25: 14.4M rows / 675 MiB,
-0.64-1.4 s per call), and the mirror is incomplete: for dev workspace
-f7f5533e it answered 384 names while PostgreSQL holds 561 live ones, 518 live
-columns (186 names) having no mirrored column or cell at all; its dataset
-name picker saw 51 of the workspace's 109 live datasets. ``lagging_mirror``
-stands in for that mirror: it is enabled and has not received any of these
-rows.
+over the analytics store's mirror of ``model_hub_cell``, which is behind and
+incomplete: for dev workspace f7f5533e it answered 384 names while PostgreSQL
+holds 561 live ones. ``lagging_mirror`` stands in for that mirror: it has not
+received any of these rows, and is never asked.
 """
 
 import uuid
@@ -26,12 +21,10 @@ URL = "/tracer/dashboard/filter_values/"
 @pytest.fixture
 def lagging_mirror():
     empty = MagicMock()
-    empty.return_value.execute_ch_query.return_value = MagicMock(data=[])
-    with (
-        patch("tracer.views.dashboard.is_clickhouse_enabled", return_value=True),
-        patch("tracer.views.dashboard.AnalyticsQueryService", empty),
-    ):
+    empty.return_value.execute.return_value = MagicMock(rows=[])
+    with patch("tracer.views.dashboard.TrajectDbQueryService", empty):
         yield
+    empty.return_value.execute.assert_not_called()
 
 
 @pytest.fixture

@@ -841,9 +841,11 @@ def test_load_turns_keeps_a_unit_whose_full_content_cannot_be_read(monkeypatch):
     gone, empty, readable = SID, SID[:-1] + "2", SID[:-1] + "3"
 
     def load_sessions(project_id, session_ids, **kwargs):
+        # A root whose content could not be read: no text at all.
+        lost = UnitText(unit_id=gone)
+        lost.content_unavailable = True
         return {
-            # A deduplicated root whose items are lost: no text at all.
-            gone: UnitText(unit_id=gone, content_unavailable=True),
+            gone: lost,
             empty: UnitText(unit_id=empty, content="  "),
             readable: UnitText(
                 unit_id=readable,

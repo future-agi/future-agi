@@ -1,6 +1,7 @@
 package trajectdbexporter
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -2532,10 +2533,13 @@ func TestSimulatorCallExecutionIDSkipsIdentity(t *testing.T) {
 // TrajectDB drops tags sent as text.
 func sentTags(t *testing.T, row map[string]any) string {
 	t.Helper()
-	b, err := json.Marshal(row["tags"])
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(row["tags"]); err != nil {
 		t.Fatal(err)
 	}
+	b := bytes.TrimRight(buf.Bytes(), "\n")
 	var tags []string
 	if err := json.Unmarshal(b, &tags); err != nil || tags == nil {
 		t.Fatalf("tags = %s, want a JSON array of strings", b)
@@ -2600,6 +2604,207 @@ func TestConvertTagTagsToTagsColumn(t *testing.T) {
 		}
 	})
 
+	t.Run("wrapped json object values array", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `{"values":["prod","canary","team:core"]}`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["prod","canary","team:core"]`
+		if got := sentTags(t, rows[0]); got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+		if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != want {
+			t.Fatalf("fi.tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("wrapped json object with mixed items nulls empties and objects", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `{"values":["env", 42, true, null, "", {"name":"red","color":"#EF4444"}, {"name":""}, "50%_<x>&"]}`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["env","42","true","red","50%_<x>&"]`
+		if got := sentTags(t, rows[0]); got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+		if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != want {
+			t.Fatalf("fi.tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("native OTLP map with values slice", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		wrapped := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutEmptyMap("tag.tags")
+		slice := wrapped.PutEmptySlice("values")
+		slice.AppendEmpty().SetStr("env")
+		slice.AppendEmpty().SetInt(42)
+		slice.AppendEmpty().SetBool(true)
+		slice.AppendEmpty() // ValueTypeEmpty (null)
+		slice.AppendEmpty().SetStr("")
+		named := slice.AppendEmpty().SetEmptyMap()
+		named.PutStr("name", "red")
+		named.PutStr("color", "#EF4444")
+		blankNamed := slice.AppendEmpty().SetEmptyMap()
+		blankNamed.PutStr("name", "")
+		slice.AppendEmpty().SetStr("50%_<x>&")
+
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["env","42","true","red","50%_<x>&"]`
+		if got := sentTags(t, rows[0]); got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+		if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != want {
+			t.Fatalf("fi.tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("wrapped json object with OTel AnyValue elements", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags",
+			`{"values":[{"string_value":"prod"},{"stringValue":"canary"},{"string_value":""},{"stringValue":null},{"int_value":42},{"intValue":"7"},{"int_value":0},{"double_value":3.5},{"doubleValue":0.25},{"bool_value":true},{"boolValue":false},{"name":"red","color":"#EF4444"},{"string_value":"50%_<x>&"}]}`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["prod","canary","42","7","0","3.5","0.25","true","false","red","50%_<x>&"]`
+		if got := sentTags(t, rows[0]); got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+		if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != want {
+			t.Fatalf("fi.tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("native OTLP map with OTel AnyValue elements", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		slice := traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().
+			PutEmptyMap("tag.tags").PutEmptySlice("values")
+		slice.AppendEmpty().SetEmptyMap().PutStr("string_value", "prod")
+		slice.AppendEmpty().SetEmptyMap().PutStr("stringValue", "canary")
+		slice.AppendEmpty().SetEmptyMap().PutStr("string_value", "")
+		slice.AppendEmpty().SetEmptyMap().PutEmpty("stringValue")
+		slice.AppendEmpty().SetEmptyMap().PutInt("int_value", 42)
+		slice.AppendEmpty().SetEmptyMap().PutStr("intValue", "7")
+		slice.AppendEmpty().SetEmptyMap().PutInt("int_value", 0)
+		slice.AppendEmpty().SetEmptyMap().PutDouble("double_value", 3.5)
+		slice.AppendEmpty().SetEmptyMap().PutDouble("doubleValue", 0.25)
+		slice.AppendEmpty().SetEmptyMap().PutBool("bool_value", true)
+		slice.AppendEmpty().SetEmptyMap().PutBool("boolValue", false)
+		named := slice.AppendEmpty().SetEmptyMap()
+		named.PutStr("name", "red")
+		named.PutStr("color", "#EF4444")
+		slice.AppendEmpty().SetEmptyMap().PutStr("string_value", "50%_<x>&")
+
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["prod","canary","42","7","0","3.5","0.25","true","false","red","50%_<x>&"]`
+		if got := sentTags(t, rows[0]); got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+		if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != want {
+			t.Fatalf("fi.tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("multi-key object with AnyValue key is not unwrapped", func(t *testing.T) {
+		traces := buildOTLPSpan()
+		traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes().PutStr(
+			"tag.tags", `{"values":[{"string_value":"prod","extra":1}]}`,
+		)
+		rows, err := Convert(traces)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = `["{\"extra\":1,\"string_value\":\"prod\"}"]`
+		if got := sentTags(t, rows[0]); got != want {
+			t.Fatalf("tags = %#v, want %q", got, want)
+		}
+		if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != want {
+			t.Fatalf("fi.tags = %#v, want %q", got, want)
+		}
+	})
+
+	t.Run("wrapped and unwrapped encodings match identically", func(t *testing.T) {
+		const want = `["prod","50%_<x>&","a,\"b\""]`
+		variants := []struct {
+			name string
+			set  func(pcommon.Map)
+		}{
+			{
+				name: "json array",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", want) },
+			},
+			{
+				name: "native slice",
+				set: func(m pcommon.Map) {
+					s := m.PutEmptySlice("tag.tags")
+					s.AppendEmpty().SetStr("prod")
+					s.AppendEmpty().SetStr("50%_<x>&")
+					s.AppendEmpty().SetStr(`a,"b"`)
+				},
+			},
+			{
+				name: "json wrapped values",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"values":`+want+`}`) },
+			},
+			{
+				name: "native map wrapped values",
+				set: func(m pcommon.Map) {
+					s := m.PutEmptyMap("tag.tags").PutEmptySlice("values")
+					s.AppendEmpty().SetStr("prod")
+					s.AppendEmpty().SetStr("50%_<x>&")
+					s.AppendEmpty().SetStr(`a,"b"`)
+				},
+			},
+			{
+				name: "json wrapped AnyValue elements",
+				set: func(m pcommon.Map) {
+					m.PutStr("tag.tags", `{"values":[{"string_value":"prod"},{"stringValue":"50%_<x>&"},{"string_value":"a,\"b\""}]}`)
+				},
+			},
+			{
+				name: "native map wrapped AnyValue elements",
+				set: func(m pcommon.Map) {
+					s := m.PutEmptyMap("tag.tags").PutEmptySlice("values")
+					s.AppendEmpty().SetEmptyMap().PutStr("string_value", "prod")
+					s.AppendEmpty().SetEmptyMap().PutStr("stringValue", "50%_<x>&")
+					s.AppendEmpty().SetEmptyMap().PutStr("string_value", `a,"b"`)
+				},
+			},
+		}
+		for _, v := range variants {
+			t.Run(v.name, func(t *testing.T) {
+				traces := buildOTLPSpan()
+				v.set(traces.ResourceSpans().At(0).ScopeSpans().At(0).Spans().At(0).Attributes())
+				rows, err := Convert(traces)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := sentTags(t, rows[0]); got != want {
+					t.Fatalf("tags = %#v, want %q", got, want)
+				}
+				if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != want {
+					t.Fatalf("fi.tags = %#v, want %q", got, want)
+				}
+			})
+		}
+	})
+
 	t.Run("empty and malformed encodings stay empty array", func(t *testing.T) {
 		for _, tc := range []struct {
 			name string
@@ -2631,6 +2836,60 @@ func TestConvertTagTagsToTagsColumn(t *testing.T) {
 				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"k":"v"}`) },
 				want: "[]",
 			},
+			{
+				name: "wrapped empty json values",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"values":[]}`) },
+				want: "[]",
+			},
+			{
+				name: "wrapped json values all blank or null",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"values":["",null]}`) },
+				want: "[]",
+			},
+			{
+				name: "wrapped json values null",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"values":null}`) },
+				want: "[]",
+			},
+			{
+				name: "wrapped json values string",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"values":"not-a-list"}`) },
+				want: "[]",
+			},
+			{
+				name: "wrapped json values uppercase key ignored",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"VALUES":["prod"]}`) },
+				want: "[]",
+			},
+			{
+				name: "malformed wrapped json object",
+				set:  func(m pcommon.Map) { m.PutStr("tag.tags", `{"values":["unterminated`) },
+				want: "[]",
+			},
+			{
+				name: "native map empty values slice",
+				set:  func(m pcommon.Map) { m.PutEmptyMap("tag.tags").PutEmptySlice("values") },
+				want: "[]",
+			},
+			{
+				name: "native map values all blank or empty",
+				set: func(m pcommon.Map) {
+					s := m.PutEmptyMap("tag.tags").PutEmptySlice("values")
+					s.AppendEmpty().SetStr("")
+					s.AppendEmpty()
+				},
+				want: "[]",
+			},
+			{
+				name: "native map without values key",
+				set:  func(m pcommon.Map) { m.PutEmptyMap("tag.tags").PutStr("k", "v") },
+				want: "[]",
+			},
+			{
+				name: "native map with non-slice values",
+				set:  func(m pcommon.Map) { m.PutEmptyMap("tag.tags").PutStr("values", "not-a-list") },
+				want: "[]",
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				traces := buildOTLPSpan()
@@ -2642,9 +2901,58 @@ func TestConvertTagTagsToTagsColumn(t *testing.T) {
 				if got := sentTags(t, rows[0]); got != tc.want {
 					t.Fatalf("tags = %#v, want %q", got, tc.want)
 				}
+				if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != tc.want {
+					t.Fatalf("fi.tags = %#v, want %q", got, tc.want)
+				}
 			})
 		}
 	})
+}
+
+func TestConvertWrappedTagTagsPropagatesToCuratedTrace(t *testing.T) {
+	projectID := "11111111-1111-4111-8111-111111111111"
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	rs.Resource().Attributes().PutStr("fi.project_id", projectID)
+	ss := rs.ScopeSpans().At(0)
+	root := ss.Spans().At(0)
+	rootSlice := root.Attributes().PutEmptyMap("tag.tags").PutEmptySlice("values")
+	rootSlice.AppendEmpty().SetStr("prod")
+	rootSlice.AppendEmpty().SetStr("")
+	rootSlice.AppendEmpty().SetStr("canary")
+
+	child := ss.Spans().AppendEmpty()
+	child.SetTraceID(root.TraceID())
+	child.SetSpanID([8]byte{0, 0, 0, 0, 0, 0, 0, 2})
+	child.SetParentSpanID(root.SpanID())
+	child.SetName("child-span")
+	child.SetStartTimestamp(root.StartTimestamp())
+	child.SetEndTimestamp(root.EndTimestamp())
+	child.Attributes().PutStr("tag.tags", `{"values":["canary",null,"team:core"]}`)
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := sentTags(t, rows[0]); got != `["prod","canary"]` {
+		t.Fatalf("root spans.tags = %#v, want %q", got, `["prod","canary"]`)
+	}
+	if got := rows[0]["attrs_string"].(map[string]string)[TagsMark]; got != `["prod","canary"]` {
+		t.Fatalf("root fi.tags = %#v, want %q", got, `["prod","canary"]`)
+	}
+	if got := sentTags(t, rows[1]); got != `["canary","team:core"]` {
+		t.Fatalf("child spans.tags = %#v, want %q", got, `["canary","team:core"]`)
+	}
+	if got := rows[1]["attrs_string"].(map[string]string)[TagsMark]; got != `["canary","team:core"]` {
+		t.Fatalf("child fi.tags = %#v, want %q", got, `["canary","team:core"]`)
+	}
+	if len(ids.Traces()) != 1 {
+		t.Fatalf("expected 1 curated trace, got %d", len(ids.Traces()))
+	}
+	const wantTraceTags = `["prod","canary","team:core"]`
+	if got := ids.Traces()[0].Tags; got != wantTraceTags {
+		t.Fatalf("curated trace tags = %#v, want %q", got, wantTraceTags)
+	}
 }
 
 func TestConvertTagTagsPropagatesToCuratedTrace(t *testing.T) {

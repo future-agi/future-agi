@@ -379,7 +379,9 @@ def test_public_list_and_graph_views_attach_evidence_at_the_response_boundary():
     assert '"project_id": str(row.get("project_id") or project_id)' in trace_source
     assert 'observe_type="span"' in span_source
     assert 'observe_type="session"' in session_source
-    assert 'entry["project_id"] = entry_project_id' in session_source
+    assert (
+        'entry["project_id"] = project_id_by_session[session_id]' in session_source
+    )
 
 
 @pytest.mark.parametrize(

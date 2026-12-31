@@ -31,6 +31,7 @@ from tracer.models.why import (
     WhyExplanation,
     WhyRescore,
 )
+from tracer.services.trajectdb.span_reader import to_ns
 from tracer.services.why import explanations, rescore, rescore_results
 
 ONSET = datetime(2026, 11, 25, tzinfo=UTC)
@@ -46,7 +47,7 @@ def row_ids(n, prefix="b"):
 
 
 def reads(before=(), after=(), seen=None, targets=("trace",)):
-    """A ClickHouse stand-in: the read of the before side answers ``before``
+    """A TrajectDB stand-in: the read of the before side answers ``before``
     and the read of the after side ``after``; every statement is recorded."""
     seen = [] if seen is None else seen
 
@@ -54,7 +55,7 @@ def reads(before=(), after=(), seen=None, targets=("trace",)):
         seen.append((query, params))
         if "SELECT DISTINCT target_type" in query:
             return [{"target_type": target} for target in targets]
-        rows = before if params["start"] < ONSET.replace(tzinfo=None) else after
+        rows = before if params["start_ns"] < to_ns(ONSET) else after
         offset = rows.index(params["after_row"]) + 1 if "after_row" in params else 0
         return [{"row_id": key} for key in rows[offset : offset + params["limit"]]]
 

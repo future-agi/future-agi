@@ -1,7 +1,7 @@
 import uuid
-from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import patch
+from urllib.parse import urlencode
 
 import pytest
 from rest_framework import status
@@ -13,6 +13,8 @@ from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.models.project_version import ProjectVersion
 from tracer.models.trace import Trace
+from tracer.services.trajectdb.client import TrajectDbClient
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
 from tracer.views.project import ProjectView
 
 pytestmark = [pytest.mark.integration, pytest.mark.api]
@@ -96,126 +98,51 @@ class TestProjectWorkspaceScope:
         ):
             assert view.get_queryset().filter(id=project.id).exists()
 
-    @patch("tracer.views.project.UserDetailTimeSeriesQueryBuilderV2")
-    @patch("tracer.views.project.V2AnalyticsQueryService")
-    def test_user_detail_graph_uses_30_second_read_without_row_cap(
-        self,
-        analytics_service,
-        builder_cls,
-        auth_client,
-        observe_project,
-    ):
-        analytics = Mock()
-        analytics.supports_per_query_read_settings = True
-        analytics.execute_ch_query.return_value = SimpleNamespace(data=[], columns=[])
-        analytics_service.return_value = analytics
-
-        builder = Mock()
-        builder.build.return_value = ("SELECT 1", {"project_id": observe_project.id})
-        builder.start_date = datetime(2026, 1, 1, tzinfo=UTC)
-        builder.end_date = datetime(2026, 1, 2, tzinfo=UTC)
-        builder.format_time_series.return_value = []
-        builder_cls.return_value = builder
-
-        response = auth_client.post(
-            (
-                "/tracer/project/get_user_graph_data/"
-                f"?project_id={observe_project.id}&end_user_id={uuid.uuid4()}"
-            ),
+    @staticmethod
+    def _user_detail(auth_client, project, view):
+        """The metrics or the graph of one user's page."""
+        user = {"project_id": str(project.id), "end_user_id": str(uuid.uuid4())}
+        if view == "metrics":
+            return auth_client.post(
+                "/tracer/project/get_user_metrics/",
+                {**user, "filters": []},
+                format="json",
+            )
+        return auth_client.post(
+            f"/tracer/project/get_user_graph_data/?{urlencode(user)}",
             {"interval": "day", "filters": []},
             format="json",
         )
 
-        assert response.status_code == status.HTTP_200_OK
-        call = analytics.execute_ch_query.call_args
-        assert 0 < call.kwargs["timeout_ms"] <= 30_000
-        settings = call.kwargs["settings"]
-        assert "max_rows_to_read" not in settings
-        assert settings["max_bytes_to_read"] == 36 * 1024 * 1024 * 1024
-        assert settings["max_memory_usage"] == 36 * 1024 * 1024 * 1024
-        assert settings["max_result_rows"] == 10_000
-        assert settings["max_result_bytes"] == 32 * 1024 * 1024
-        assert settings["max_threads"] == 1
-
-    @patch("tracer.views.project.UserListQueryBuilderV2")
-    @patch("tracer.views.project.V2AnalyticsQueryService")
-    def test_user_metrics_uses_30_second_read_without_row_cap(
-        self,
-        analytics_service,
-        builder_cls,
-        auth_client,
-        observe_project,
+    @pytest.mark.parametrize("view", ["metrics", "graph"])
+    def test_user_detail_reads_end_within_30_seconds(
+        self, view, auth_client, observe_project
     ):
-        analytics = Mock()
-        analytics.supports_per_query_read_settings = True
-        analytics.execute_ch_query.return_value = SimpleNamespace(data=[], columns=[])
-        analytics_service.return_value = analytics
+        read = TrajectDbClient.query
+        with patch.object(
+            TrajectDbClient, "query", autospec=True, side_effect=read
+        ) as query:
+            response = self._user_detail(auth_client, observe_project, view)
 
-        builder = Mock()
-        builder.build.return_value = ("SELECT 1", {"project_id": observe_project.id})
-        builder.format_rows.return_value = {"table": []}
-        builder_cls.return_value = builder
+        assert response.status_code == status.HTTP_200_OK, response.data
+        query.assert_called()
+        for call in query.call_args_list:
+            deadline = call.kwargs.get("deadline")
+            left = call.kwargs.get("timeout_seconds")
+            if left is None:
+                left = deadline.remaining_ms() / 1000
+            assert 0 < left <= 30
 
-        response = auth_client.post(
-            "/tracer/project/get_user_metrics/",
-            {
-                "project_id": str(observe_project.id),
-                "end_user_id": str(uuid.uuid4()),
-                "filters": [],
-            },
-            format="json",
-        )
-
-        assert response.status_code == status.HTTP_200_OK
-        call = analytics.execute_ch_query.call_args
-        assert 0 < call.kwargs["timeout_ms"] <= 30_000
-        settings = call.kwargs["settings"]
-        assert "max_rows_to_read" not in settings
-        assert settings["max_bytes_to_read"] == 36 * 1024 * 1024 * 1024
-        assert settings["max_memory_usage"] == 36 * 1024 * 1024 * 1024
-        assert settings["max_result_rows"] == 10_000
-        assert settings["max_result_bytes"] == 32 * 1024 * 1024
-        assert settings["max_threads"] == 1
-
-    @pytest.mark.parametrize(
-        ("path", "payload"),
-        (
-            (
-                "/tracer/project/get_user_metrics/",
-                {"filters": []},
-            ),
-            (
-                "/tracer/project/get_user_graph_data/",
-                {"interval": "day", "filters": []},
-            ),
-        ),
-    )
-    @patch("tracer.views.project.V2AnalyticsQueryService")
-    def test_user_detail_reads_fail_closed_when_query_limits_are_locked(
-        self,
-        analytics_service,
-        path,
-        payload,
-        auth_client,
-        observe_project,
+    @pytest.mark.parametrize("view", ["metrics", "graph"])
+    def test_user_detail_reads_answer_503_when_trajectdb_is_down(
+        self, view, auth_client, observe_project
     ):
-        end_user_id = str(uuid.uuid4())
-        analytics = Mock()
-        analytics.supports_per_query_read_settings = False
-        analytics_service.return_value = analytics
-        if path.endswith("get_user_metrics/"):
-            payload = {
-                **payload,
-                "project_id": str(observe_project.id),
-                "end_user_id": end_user_id,
-            }
-        else:
-            path = f"{path}?project_id={observe_project.id}&end_user_id={end_user_id}"
-
-        response = auth_client.post(path, payload, format="json")
+        with patch.object(
+            TrajectDbClient, "query", side_effect=TrajectDbConnectionError("down")
+        ):
+            response = self._user_detail(auth_client, observe_project, view)
 
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
-        analytics.execute_ch_query.assert_not_called()
 
     @patch("tracer.views.project.fetch_eval_graph_ch")
     def test_user_eval_graph_rejects_config_from_another_project_before_ch(

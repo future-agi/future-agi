@@ -1,69 +1,82 @@
 """Page-scoped attribute hydration cannot silently discard physical roots."""
 
-from datetime import timedelta
-from uuid import UUID
+import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from tracer.tests import test_session_positive_witness_page as session_fixture
-from tracer.tests.test_session_positive_witness_page import (
-    PROJECT,
-    START,
-    builder,
-)
+from tracer.services.trajectdb.writers.deletes import delete_spans
+from tracer.tests._tdb_seed import seed_spans
 
-pytestmark = pytest.mark.unit
-engine = session_fixture.engine
+pytestmark = pytest.mark.django_db
+START = datetime(2026, 12, 1, 9, tzinfo=UTC)
 
 
 @pytest.mark.parametrize("days", [7, 30, 365])
-def test_all_session_root_attributes_beyond_old_500_row_cutoff(engine, days):
-    session_id = str(UUID(int=100))
-    engine.execute(
-        """INSERT INTO spans (project_id, observation_type, service_name, start_time,
-            trace_id, id, trace_session_id, attrs_string, attrs_number, attrs_bool, _version)
-        SELECT toUUID(%(project)s), 'SPAN', '',
-            fromUnixTimestamp64Micro(%(start_us)s, 'UTC'),
-            concat('trace-', toString(number)), concat('root-', toString(number)),
-            toUUID(%(session)s), map(concat('key_', toString(number)), 'value'),
-            map('amount', toFloat64(number)), map('flag', toUInt8(modulo(number, 2))), 1
-        FROM numbers(502)""",
+def test_all_session_root_attributes_beyond_old_500_row_cutoff(
+    auth_client, observe_project, days
+):
+    project = str(observe_project.id)
+    session, other = str(uuid.uuid4()), str(uuid.uuid4())
+
+    def root(name, of=session, at=START, **attributes):
+        return {
+            "project_id": project,
+            "trace_id": f"{session}-trace-{name}",
+            "id": f"{session}-root-{name}",
+            "trace_session_id": of,
+            "name": "root",
+            "observation_type": "chain",
+            "status": "OK",
+            "start_time": at,
+            "end_time": at,
+            "span_attributes": attributes,
+        }
+
+    seed_spans(
+        [
+            *(
+                root(n, **{f"key_{n}": "value", "amount": n, "flag": n % 2 == 1})
+                for n in range(502)
+            ),
+            root("other", of=other, other_session="excluded"),
+            root("late", at=START + timedelta(days=days), outside_window="excluded"),
+        ]
+    )
+    # A deleted root gives nothing; the other 501 all contribute their keys.
+    delete_spans([(project, f"{session}-trace-0", f"{session}-root-0")])
+
+    response = auth_client.post(
+        "/tracer/trace-session/list_sessions/",
         {
-            "project": PROJECT,
-            "session": session_id,
-            "start_us": int(START.timestamp() * 1_000_000),
+            "project_id": project,
+            "filters": [
+                {
+                    "column_id": "created_at",
+                    "filter_config": {
+                        "col_type": "SYSTEM_METRIC",
+                        "filter_type": "datetime",
+                        "filter_op": "between",
+                        "filter_value": [
+                            START.isoformat(),
+                            (START + timedelta(days=days)).isoformat(),
+                        ],
+                    },
+                }
+            ],
+            "page_number": 0,
+            "page_size": 25,
         },
+        format="json",
     )
-    # A newer tombstone removes one root; neither it nor unrelated sessions
-    # may be hydrated. Remaining 501 roots must all contribute their keys.
-    engine.insert(
-        100,
-        trace_id="trace-0",
-        id="root-0",
-        start_time=START,
-        _version=2,
-        is_deleted=1,
-        attrs_string={"deleted": "gone"},
-    )
-    engine.insert(
-        200,
-        trace_id="other-trace",
-        id="other-root",
-        attrs_string={"other_session": "excluded"},
-    )
-    engine.insert(
-        100,
-        id="outside",
-        start_time=START + timedelta(days=days),
-        attrs_string={"outside_window": "excluded"},
-    )
-    subject = builder(days=days)
-    hydrated = engine.execute(*subject.build_page_hydration_query([session_id]))
-    rows = type(subject).expand_page_attribute_rows(hydrated)
-    assert len(rows) == 501
-    assert {row["session_id"] for row in rows} == {session_id}
-    assert {key for row in rows for key in row["attrs_string"]} == {
-        f"key_{i}" for i in range(1, 502)
+    assert response.status_code == 200, response.content
+    rows = {row["session_id"]: row for row in response.json()["result"]["table"]}
+
+    assert set(rows) == {session, other}
+    row = rows[session]
+    assert {key for key in row if key.startswith("key_")} == {
+        f"key_{n}" for n in range(1, 502)
     }
-    assert {row["attrs_number"]["amount"] for row in rows} == set(range(1, 502))
-    assert {row["attrs_bool"]["flag"] for row in rows} == {0, 1}
+    assert set(row["amount"]) == set(range(1, 502))
+    assert "other_session" not in row and "outside_window" not in row
+    assert rows[other]["other_session"] == "excluded"

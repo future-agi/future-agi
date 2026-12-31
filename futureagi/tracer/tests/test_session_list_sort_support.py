@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import json
 import uuid
-from types import SimpleNamespace
-from unittest import mock
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tracer.models.observation_span import EvalLogger
 from tracer.serializers.trace import TraceObserveColumnConfigSerializer
 from tracer.serializers.trace_session import (
     TraceSessionExportQuerySerializer,
     TraceSessionListQuerySerializer,
 )
+from tracer.tests._tdb_seed import seed_eval_loggers, seed_spans
 from tracer.utils.helper import (
     ensure_project_session_property_identities,
     get_default_project_session_config,
@@ -128,62 +129,63 @@ def test_session_column_config_flag_is_not_persisted_on_the_input():
     assert "sortable" not in saved[0]
 
 
-def _view_and_request():
-    from tracer.views.trace_session import TraceSessionView
-
-    view = TraceSessionView.__new__(TraceSessionView)
-    view._gm = SimpleNamespace(
-        success_response=lambda payload: ("ok", payload),
-        custom_error_response=lambda status, message, code: (
-            "error",
-            status,
-            message,
-            code,
-        ),
-        bad_request=lambda message: ("bad_request", message),
+@pytest.mark.django_db
+@pytest.mark.parametrize("direction", ["asc", "desc"])
+def test_a_sort_and_an_eval_filter_hold_together(
+    auth_client, project, custom_eval_config, direction
+):
+    start = datetime(2026, 12, 1, 9, tzinfo=UTC)
+    sessions = [str(uuid.uuid4()) for _ in range(3)]
+    traces = [str(uuid.uuid4()) for _ in range(3)]
+    # In the order of their durations: 2, 1 and 0 minutes and one second.
+    seed_spans(
+        {
+            "project_id": str(project.id),
+            "trace_id": traces[n],
+            "id": f"{traces[n]}-root",
+            "trace_session_id": sessions[n],
+            "name": "root",
+            "observation_type": "chain",
+            "status": "OK",
+            "start_time": start,
+            "end_time": start + timedelta(minutes=2 - n, seconds=1),
+        }
+        for n in range(3)
     )
-    organization = SimpleNamespace(id=uuid.uuid4())
-    request = SimpleNamespace(
-        query_params={},
-        organization=organization,
-        user=SimpleNamespace(organization=organization),
+    seed_eval_loggers(
+        EvalLogger(
+            trace_id=trace,
+            observation_span_id=f"{trace}-root",
+            custom_eval_config_id=custom_eval_config.id,
+            output_bool=True,
+        )
+        for trace in traces[:2]
     )
-    return view, request
 
+    def item(column, kind, op, value):
+        config = {"filter_type": kind, "filter_op": op, "filter_value": value}
+        return {"column_id": column, "filter_config": config}
 
-@pytest.mark.unit
-def test_supported_sort_with_unservable_filter_is_a_400_not_a_retry_503():
-    from tracer.views.trace_session import TraceSessionView
-
-    view, request = _view_and_request()
-    analytics = mock.MagicMock()
-    has_eval_filter = {
-        "column_id": "has_eval",
-        "filter_config": {
-            "filter_type": "boolean",
-            "filter_op": "equals",
-            "filter_value": True,
-        },
-    }
-
-    response = TraceSessionView._list_sessions_page(
-        view,
-        request,
-        project_id=str(uuid.uuid4()),
-        project=None,
-        analytics=analytics,
-        validated_data={
-            "filters": [has_eval_filter],
-            "sort_params": [{"column_id": "duration", "direction": "asc"}],
+    window = [
+        (start - timedelta(hours=1)).isoformat(),
+        (start + timedelta(hours=1)).isoformat(),
+    ]
+    response = auth_client.post(
+        "/tracer/trace-session/list_sessions/",
+        {
+            "project_id": str(project.id),
+            "filters": [
+                item("created_at", "datetime", "between", window),
+                item("has_eval", "boolean", "equals", True),
+            ],
+            "sort_params": [{"column_id": "duration", "direction": direction}],
             "page_number": 0,
             "page_size": 25,
         },
+        format="json",
     )
 
-    assert response == (
-        "error",
-        400,
-        "This sort can't be combined with the current filters. Clear the sort or the filter.",
-        "unsupported_sort_filter_combination",
-    )
-    analytics.execute.assert_not_called()
+    assert response.status_code == 200, response.content
+    listed = [row["session_id"] for row in response.json()["result"]["table"]]
+    kept = sessions[:2]
+    assert listed == (kept if direction == "desc" else kept[::-1])

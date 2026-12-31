@@ -13,6 +13,7 @@ These tests run the real view against the live test TrajectDB.
 """
 
 import json
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -22,10 +23,16 @@ from rest_framework import status
 from model_hub.models.ai_model import AIModel
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.evals_metric import EvalTemplate
+from model_hub.models.score import Score
 from tracer.models.custom_eval_config import CustomEvalConfig
+from tracer.models.observation_span import EvalLogger
 from tracer.models.project import Project
 from tracer.services.trajectdb.client import get_trajectdb_client
-from tracer.tests._tdb_seed import seed_spans
+from tracer.services.trajectdb.writers.dimensions import (
+    CuratedEndUser,
+    end_user_row,
+)
+from tracer.tests._tdb_seed import seed_eval_loggers, seed_scores, seed_spans
 
 LIST_SPANS = "/tracer/observation-span/list_spans_observe/"
 
@@ -42,18 +49,14 @@ def _observe_project(organization, workspace, name):
     )
 
 
-def _insert(client, table, rows):
-    table = {"end_users": "curated_end_users", "model_hub_score": "pg_model_hub_score"}.get(table, table)
-    client.insert_rows(table, rows)
-
-
 @pytest.fixture
-def copies(db, organization, workspace, ch_seed, ch_eval_logger_table):
+def copies(db, organization, workspace):
     """One trace (root + child) written into projects A and B for one end user.
 
     Each project has its own eval config with a score on its copy of the child
     span. One label carries a score stamped with each project on the child span
-    and a legacy score (no ``tracer_project_id``) on the root span.
+    and a legacy score (no ``tracer_project_id``) on the root span, which both
+    projects hold.
     """
 
     project_a = _observe_project(organization, workspace, "Copy A")
@@ -120,73 +123,52 @@ def copies(db, organization, workspace, ch_seed, ch_eval_logger_table):
 
     eval_scores = {str(project_a.id): 0.8, str(project_b.id): 0.3}
     label_values = {str(project_a.id): 4, str(project_b.id): 2}
-    eval_table = "pg_tracer_eval_logger"
-    client = get_trajectdb_client("admin")
-    try:
-        _insert(
-            client,
-            "end_users",
-            [
-                {
-                    "project_id": uuid.UUID(project_id),
-                    "end_user_id": uuid.UUID(end_user_id),
-                    "organization_id": organization.id,
-                    "user_id": user_id,
-                    "user_id_type": "custom",
-                    "first_seen": started,
-                    "version": datetime.now(UTC),
-                    "is_deleted": 0,
-                }
-                for project_id, end_user_id in end_users.items()
-            ],
+    get_trajectdb_client().insert_rows(
+        "curated_end_users",
+        [
+            end_user_row(
+                CuratedEndUser(
+                    project_id=uuid.UUID(project_id),
+                    end_user_id=uuid.UUID(end_user_id),
+                    organization_id=organization.id,
+                    user_id=user_id,
+                    user_id_type="custom",
+                    first_seen=started,
+                ),
+                version_ns=time.time_ns(),
+            )
+            for project_id, end_user_id in end_users.items()
+        ],
+    )
+    seed_eval_loggers(
+        EvalLogger(
+            trace_id=trace_id,
+            observation_span_id=child_id,
+            target_type="span",
+            custom_eval_config=configs[project_id],
+            output_float=score,
+            created_at=started,
         )
-        _insert(
-            client,
-            eval_table,
-            [
-                {
-                    "id": uuid.uuid4(),
-                    "trace_id": uuid.UUID(trace_id),
-                    "observation_span_id": child_id,
-                    "target_type": "span",
-                    "custom_eval_config_id": configs[project_id].id,
-                    "output_float": score,
-                    "error": 0,
-                    "created_at": started,
-                }
-                for project_id, score in eval_scores.items()
-            ],
+        for project_id, score in eval_scores.items()
+    )
+    score_rows = [
+        *((child_id, project_id, value) for project_id, value in label_values.items()),
+        (root_id, None, 5),
+    ]
+    seed_scores(
+        Score(
+            source_type="observation_span",
+            trace_id=trace_id,
+            observation_span_id=span_id,
+            tracer_project_id=tracer_project_id,
+            label=label,
+            value={"value": value},
+            organization=organization,
+            created_at=started,
         )
-        score_rows = [
-            (child_id, uuid.UUID(project_id), value)
-            for project_id, value in label_values.items()
-        ] + [(root_id, None, 5)]
-        _insert(
-            client,
-            "model_hub_score",
-            [
-                {
-                    "id": uuid.uuid4(),
-                    "source_type": "observation_span",
-                    "trace_id": uuid.UUID(trace_id),
-                    "observation_span_id": span_id,
-                    "tracer_project_id": tracer_project_id,
-                    "label_id": label.id,
-                    "value": json.dumps({"value": value}),
-                    "organization_id": organization.id,
-                    "deleted": 0,
-                    "created_at": started,
-                    "updated_at": started,
-                    "_peerdb_synced_at": started,
-                    "_peerdb_is_deleted": 0,
-                    "_peerdb_version": 1,
-                }
-                for span_id, tracer_project_id, value in score_rows
-            ],
-        )
-    finally:
-        client.close()
-    yield {
+        for span_id, tracer_project_id, value in score_rows
+    )
+    return {
         "project_a": str(project_a.id),
         "project_b": str(project_b.id),
         "config_a": str(configs[str(project_a.id)].id),
@@ -198,12 +180,6 @@ def copies(db, organization, workspace, ch_seed, ch_eval_logger_table):
         "child_id": child_id,
         "started": started,
     }
-    client = get_trajectdb_client("admin")
-    try:
-        for table in ("end_users", eval_table, "model_hub_score"):
-            client.command(f"TRUNCATE TABLE IF EXISTS {table}")
-    finally:
-        client.close()
 
 
 def _user_spans_request(copies, **extra):
@@ -287,9 +263,10 @@ def test_user_span_list_shows_each_copy_only_its_own_evals_and_scores(
     # Scores stamped with a project stay on that project's copy.
     assert child_a[copies["label"]] == 4
     assert child_b[copies["label"]] == 2
-    # A legacy score without a project cannot be attributed: every copy keeps it.
+    # A legacy score names no project. Two hold its span, so nothing says whose
+    # it is, and neither copy shows it.
     for project_id in (copies["project_a"], copies["project_b"]):
-        assert rows[(project_id, trace_id, copies["root_id"])][copies["label"]] == 5
+        assert copies["label"] not in rows[(project_id, trace_id, copies["root_id"])]
 
 
 @pytest.mark.integration
@@ -310,5 +287,6 @@ def test_single_project_span_list_is_unchanged(auth_client, copies):
     child = rows[(copies["project_a"], trace_id, copies["child_id"])]
     assert child[copies["config_a"]] == 80.0
     assert copies["config_b"] not in child
+    # The other project's copy counts also when it is not listed.
     root = rows[(copies["project_a"], trace_id, copies["root_id"])]
-    assert root[copies["label"]] == 5
+    assert copies["label"] not in root

@@ -323,7 +323,7 @@ def check_stored_rows():
     guarded, joined, bare = one(60), one(61), one(65)
     assert guarded["project_id"] == P1 if 60 % 4 else P2
     assert guarded["org_id"] == ORG and guarded["is_deleted"] == 0 and guarded["attributes"]["attr.project_id"] == P2
-    assert joined["input"] == FULL_INPUT and joined["payload_encoding"] == "inline"
+    assert joined["input"] == FULL_INPUT and joined["payload_encoding"] == "indexed"
     assert json.loads(joined["attributes_extra"])["input.value"] == json.loads(FULL_INPUT)
     assert one(62)["name"] == "new" and one(64)["name"] == "fresh"
     assert rows(f"SELECT count() AS n FROM spans WHERE span_id = '{63:016x}'") == [{"n": "0"}]

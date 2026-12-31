@@ -1009,11 +1009,11 @@ def test_a_copy_without_the_seeds_mark_is_never_taken_over(organization, workspa
     assert (kept.name, kept.metadata, kept.deleted) == ("Mine now", {}, False)
 
 
-def test_the_help_says_earlier_clickhouse_rows_stay():
+def test_the_help_says_earlier_trajectdb_rows_stay():
     parser = seed.Command().create_parser("manage.py", "seed_insights_demo")
     text = " ".join(parser.format_help().split())
-    assert "ClickHouse rows of earlier runs are never removed" in text
-    assert "trace_dict memory" in text
+    assert "TrajectDB rows of earlier runs are never removed" in text
+    assert "keep costing storage" in text
 
 
 def test_a_project_of_the_same_name_is_never_taken_over(organization, workspace):

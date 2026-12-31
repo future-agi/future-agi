@@ -209,6 +209,55 @@ and when the certificate is to be checked against the public CAs. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Root CA PEM bundle for TrajectDB's cold object-store HTTPS requests
+(gs:// and s3:// on minimal container images without system CA roots).
+JSON {kind, name, key} from trajectdb.bundled.objectStore.caBundle, or {}. */}}
+{{- define "futureagi.trajectdb.objectStore.caSource" -}}
+{{- $os := .Values.trajectdb.bundled.objectStore | default dict -}}
+{{- $ca := $os.caBundle | default dict -}}
+{{- if not ($os.enabled | default false) -}}{}
+{{- else if $ca.configMap -}}
+{{- dict "kind" "configMap" "name" $ca.configMap "key" ($ca.key | default "ca.crt") | toJson -}}
+{{- else if $ca.secret -}}
+{{- dict "kind" "secret" "name" $ca.secret "key" ($ca.key | default "ca.crt") | toJson -}}
+{{- else -}}{}
+{{- end -}}
+{{- end -}}
+
+{{/* Mounted CA path for TrajectDB object-store HTTPS: objectStore.caBundle,
+else global.caBundle, else empty. */}}
+{{- define "futureagi.trajectdb.objectStore.caPath" -}}
+{{- if get (include "futureagi.trajectdb.objectStore.caSource" . | fromJson) "name" -}}/run/trajectdb/object-store-ca/ca.crt
+{{- else if and (.Values.trajectdb.bundled.objectStore.enabled | default false) (include "futureagi.caBundle.enabled" .) -}}
+{{- include "futureagi.caBundle.path" . -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.trajectdb.objectStore.caVolume" -}}
+{{- $ca := include "futureagi.trajectdb.objectStore.caSource" . | fromJson -}}
+{{- if $ca.name -}}
+- name: object-store-ca
+  {{- if eq $ca.kind "configMap" }}
+  configMap:
+    name: {{ $ca.name }}
+  {{- else }}
+  secret:
+    secretName: {{ $ca.name }}
+  {{- end }}
+    items:
+      - key: {{ $ca.key }}
+        path: ca.crt
+{{- end -}}
+{{- end -}}
+
+{{- define "futureagi.trajectdb.objectStore.caVolumeMount" -}}
+{{- if get (include "futureagi.trajectdb.objectStore.caSource" . | fromJson) "name" -}}
+- name: object-store-ca
+  mountPath: /run/trajectdb/object-store-ca
+  readOnly: true
+{{- end -}}
+{{- end -}}
+
 {{/* NO_PROXY: localhost, the cluster's service suffixes, every Service of the
 release, the PostgreSQL, TrajectDB, Redis and Temporal hosts, then
 global.proxy.noProxy. An external object-storage endpoint is left out: a

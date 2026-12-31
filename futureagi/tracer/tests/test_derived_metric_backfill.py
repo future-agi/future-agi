@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, date, datetime, timedelta
-from types import MethodType, SimpleNamespace
+from types import MethodType
 
 import pytest
 
@@ -24,124 +24,18 @@ from tracer.services.derived_metrics.lease import project_lease
 from tracer.services.derived_metrics.queries import Scope
 from tracer.services.derived_metrics.refresh import RefreshWriter
 from tracer.services.derived_metrics.storage import FIELD_VALUES
-from tracer.tests.test_derived_metric_refresh import Recorder
+from tracer.tests._metric_store import RecordingStore, field_value
 
 NOW = datetime(2026, 10, 31, 12, tzinfo=UTC)
 EMPTY = changes.ChangeBatch((), (), (), (), (), {})
 
 
-class _EmptySession:
-    """Native-session stand-in: scratch captures of an empty store need no replay."""
-
-    def __init__(self):
-        self.socket = object()
-
-
-class EmptyPolicyRecorder(Recorder):
-    def __init__(self):
-        super().__init__()
-        self.checkpoint_projects = set()
-        self.checkpoint_calls = []
-        self.client = SimpleNamespace(
-            connection=_EmptySession(), disconnect=lambda: None
-        )
-
-    def _restore_transients(self):
-        # The session never drops, so no registered capture needs a replay.
-        pass
-
-    def consolidate_checkpoint(self, project_id, *, deadline=None):
-        # Empty physical ranges need no layout work. Still enforce the scope of
-        # the real store's post-publication consolidation callback.
-        assert not self.checkpoint_projects or self.checkpoint_projects == {
-            str(project_id)
-        }
-        self.checkpoint_calls.append((str(project_id), deadline))
-
-    def execute(self, query, params=None):
-        # Pass-scoped session captures of an empty physical store: a native
-        # session probe, scratch DDL, and the (empty) measure and digest reads.
-        if query == "SELECT 1":
-            return [(1,)]
-        if query.startswith(
-            ("CREATE TEMPORARY TABLE metric_capture_", "DROP TEMPORARY TABLE")
-        ) and ("metric_capture_" in query.split("(", 1)[0]):
-            return []
-        if query.startswith("SELECT count(), sum(length(formatRow('RowBinary'"):
-            return [(0, 0, "0")] if "cityHash64" in query else [(0, 0)]
-        # Empty proposals have no oldest retained anchor.
-        if query.startswith("SELECT minOrNull(unit_start) FROM ("):
-            return [(None,)]
-        if query.startswith("SELECT count()"):
-            return [(0,)]
-        # Checkpoint discovery now nominates the last key of a bounded range,
-        # not a count. An empty relation has no last key (not a zero tuple).
-        from tracer.services.derived_metrics.publication import MAX_COMPACTION_ROWS
-
-        assert query.startswith("SELECT tuple(")
-        assert "SELECT DISTINCT" in query
-        assert "LIMIT %(checkpoint_limit)s" in query
-        assert query.endswith("DESC LIMIT 1")
-        assert params["checkpoint_limit"] == MAX_COMPACTION_ROWS
-        assert params["checkpoint_org"] and params["checkpoint_project"]
-        assert params.get("checkpoint_deltas") or params.get("checkpoint_base")
-        self.checkpoint_projects.add(str(params["checkpoint_project"]))
-        return []
-
-
 @pytest.mark.parametrize(
-    "query", ["SELECT * FROM field_values", "DELETE FROM field_values"]
+    "query", ["DELETE FROM metric_field_values", "OPTIMIZE TABLE metric_field_values"]
 )
-def test_empty_policy_recorder_rejects_unbounded_or_mutating_queries(query):
-    with pytest.raises(AssertionError):
-        EmptyPolicyRecorder().execute(query, {})
-
-
-def test_empty_policy_recorder_preserves_zero_count_result():
-    assert EmptyPolicyRecorder().execute("SELECT count() FROM empty") == [(0,)]
-
-
-def test_empty_policy_recorder_consolidates_only_its_nominated_project():
-    recorder = EmptyPolicyRecorder()
-    recorder.checkpoint_projects.add("owned-project")
-    recorder.consolidate_checkpoint("owned-project")
-    assert recorder.checkpoint_calls == [("owned-project", None)]
-    with pytest.raises(AssertionError):
-        recorder.consolidate_checkpoint("foreign-project", deadline=1234.5)
-    assert recorder.checkpoint_calls == [("owned-project", None)]
-
-
-def test_empty_policy_recorder_rejects_unsupported_callback_arguments():
-    recorder = EmptyPolicyRecorder()
-    with pytest.raises(TypeError):
-        recorder.consolidate_checkpoint("owned-project", 1234.5)
-    with pytest.raises(TypeError):
-        recorder.consolidate_checkpoint("owned-project", unsupported=True)
-    assert recorder.checkpoint_calls == []
-
-
-@pytest.mark.django_db
-def test_checkpoint_consolidation_forwards_deadline_and_defaults_on_replay(
-    setup_runner, observe_project, monkeypatch
-):
-    from tracer.services.derived_metrics import refresh
-
-    runner, _ = setup_runner
-    writer = runner.writer
-    initial = writer.begin()
-    writer.seal(initial)
-    writer.stage_and_publish(initial)
-    assert writer.store.checkpoint_calls == []
-    monkeypatch.setattr(refresh, "monotonic", lambda: 1234.5)
-    head = writer.compact()
-    assert writer.store.checkpoint_calls == [(str(observe_project.id), 1834.5)]
-    # The temporary compaction budget must not leak into a later replay. This
-    # calls the real publication path again, not the recorder directly.
-    assert writer.stage_and_publish(head.published_by).id == head.id
-    assert writer.store.checkpoint_calls == [
-        (str(observe_project.id), 1834.5),
-        (str(observe_project.id), None),
-    ]
+def test_the_store_reads_only_with_a_reading_statement(query):
+    with pytest.raises(ValueError, match="only reads"):
+        RecordingStore().execute(query, {})
 
 
 def scrubbed(original):
@@ -280,7 +174,7 @@ def empty_refresh(self, change, definitions, scope, *, purpose, publication, **k
             for d in definitions
         ],
     )
-    self.freeze(attempt, FIELD_VALUES, "SELECT frozen_test_row")
+    self.freeze(attempt, FIELD_VALUES, [field_value()])
     self.seal(attempt, cursors=change.cursor_updates, publication=publication)
     return self.stage_and_publish(attempt)
 
@@ -294,7 +188,7 @@ def setup_runner(observe_project, workspace, monkeypatch):
     ) as lease:
         writer = RefreshWriter(
             lease,
-            EmptyPolicyRecorder(),
+            RecordingStore(),
             org_id=workspace.organization_id,
             workspace_id=workspace.id,
             retention_days=lambda: 2,
@@ -543,7 +437,7 @@ def test_fake_clock_two_project_admission_progresses_90_days_without_idle_cadenc
             ) as lease:
                 writer = RefreshWriter(
                     lease,
-                    EmptyPolicyRecorder(),
+                    RecordingStore(),
                     org_id=workspace.organization_id,
                     workspace_id=workspace.id,
                     retention_days=lambda: 0,
@@ -698,7 +592,7 @@ def _named_version(project, workspace, name, **overrides):
 
 
 def _overflow(*args, **kwargs):
-    raise changes.arrivals.ContinuousCandidateOverflow("metric candidate cap exceeded")
+    raise changes.MetricChangeOverflow("metric candidate cap exceeded")
 
 
 def _two_page_sweep(pages):
@@ -713,7 +607,7 @@ def _two_page_sweep(pages):
             phase="complete" if done else "sources",
             after=None
             if done
-            else ("", "", "2026-10-31 06:00:00", "private-trace", "private-span"),
+            else ("1793426400000000000", "private-trace", "private-span"),
             scanned=2 if done else 1,
             completed_passes=int(done),
             day=None if done else date(2026, 10, 31),
@@ -1271,7 +1165,7 @@ def test_repair_publication_cannot_rewind_privacy_token_and_reuse_empty_cursor_c
         completed_passes=1,
     )
     attempt = runner.writer.begin(purpose="repair")
-    runner.writer.freeze(attempt, FIELD_VALUES, "SELECT frozen_test_row")
+    runner.writer.freeze(attempt, FIELD_VALUES, [field_value()])
     runner.writer.seal(
         attempt,
         cursors={
@@ -1470,7 +1364,7 @@ def test_sealed_intents_cannot_publish_keysets_that_aged_before_publication(
         "keyset_start": aged,
     }
     attempt = writer.begin(purpose="backfill")
-    writer.freeze(attempt, FIELD_VALUES, "SELECT frozen_test_row")
+    writer.freeze(attempt, FIELD_VALUES, [field_value()])
     writer.seal(
         attempt,
         publication={
@@ -1494,7 +1388,7 @@ def test_sealed_intents_cannot_publish_keysets_that_aged_before_publication(
         "keyset_start": aged,
     }
     repair = writer.begin(purpose="repair")
-    writer.freeze(repair, FIELD_VALUES, "SELECT frozen_test_row")
+    writer.freeze(repair, FIELD_VALUES, [field_value()])
     writer.seal(
         repair,
         cursors={"reconciliation_cursor": proposal, "pending_repair": True},

@@ -991,12 +991,11 @@ def test_dataset_preview_gates_jev_like_the_dataset_run(
 
 
 @pytest.mark.django_db
-def test_usage_tab_reads_a_run_stored_with_a_null_reason(
-    auth_client, organization, workspace
-):
+def test_usage_tab_reads_a_run_stored_with_a_null_reason(organization, workspace):
     """Jev runs stored reason=null before reasons were strings; the Usage tab
     must still load for them (and for any evaluator that does the same)."""
     from ee.usage.models.usage import APICallLog, APICallStatusChoices
+    from model_hub.tests._eval_usage import mirror_usage_runs, usage_as_the_worker
 
     template = EvalTemplate.no_workspace_objects.create(
         name="jev-null-reason",
@@ -1020,12 +1019,14 @@ def test_usage_tab_reads_a_run_stored_with_a_null_reason(
             "mappings": {"input": "hello"},
         },
     )
-    response = auth_client.get(
-        f"/model-hub/eval-templates/{template.id}/usage/",
+    mirror_usage_runs(template)
+    usage = usage_as_the_worker(
+        template,
+        organization,
+        workspace,
         {"page": 0, "page_size": 25, "period": "30d"},
     )
-    assert response.status_code == 200, response.content
-    [row] = response.json()["result"]["table"]
+    [row] = usage["table"]
     assert row["row_id"] == str(log.log_id)
     assert row["reason"]["cell_value"] == ""
 

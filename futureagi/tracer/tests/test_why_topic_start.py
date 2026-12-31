@@ -16,6 +16,7 @@ from model_hub.models.run_prompt import PromptTemplate, PromptVersion
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import Topic, TopicAssignment, TopicSessionFact
 from tracer.models.why import RELEASE, WhyExplanation
+from tracer.services.trajectdb.span_reader import to_ns
 from tracer.services.why import (
     change_journey,
     events,
@@ -1484,18 +1485,15 @@ def test_a_month_against_the_one_before_finds_a_switch_ten_days_ago(
         _seeded(observe_project, subject, now, [(days_ago, 30, 6)], lambda at: "new")
 
     def rows(_query, params):
-        first, last = params["start"], params["end"]
-        hours = [first + timedelta(hours=h) for h in range(24 * 60)]
-        at = switched.replace(tzinfo=None)
+        hour_ns = 3600 * 10**9
         return [
-            {"hour": hour, "model": name, "provider": "", "n": 5}
-            for hour in hours
-            if hour < last
-            for name in ("old", *(("new",) if hour >= at else ()))
+            {"hour": hour, "model_name": name, "provider_name": "", "n": 5}
+            for hour in range(params["start_ns"], params["end_ns"], hour_ns)
+            for name in ("old", *(("new",) if hour >= to_ns(switched) else ()))
         ]
 
     monkeypatch.setattr(events, "COLLECTORS", {"model": events.model.collect})
-    monkeypatch.setattr(events, "clickhouse_rows", rows)
+    monkeypatch.setattr(events, "connected_rows", rows)
     row = _asked_across(auth_client, observe_project, subject, days=30, now=now)
     result = _decided(row)
 

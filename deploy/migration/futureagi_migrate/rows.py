@@ -17,6 +17,11 @@ from typing import Any
 
 _EPOCH = datetime(1970, 1, 1)
 
+# Keep these in lockstep with tracer/services/trajectdb/writers/adapter.py.
+SEARCH_INDEX_TABLE = "span_search_index"
+PAYLOAD_INDEXED = "indexed"
+MAX_INDEXED_BYTES = 64 * 1024
+
 # The names no sender may fill. Must match reservedNames in
 # fi-collector/exporter/trajectdbexporter/reserved.go.
 ROOT_MARK = "fi.is_root"
@@ -156,18 +161,127 @@ def dotted(value: Any, prefix: str = "") -> dict[str, Any]:
     return found
 
 
-def tag_list(value: Any) -> list[str]:
-    """TrajectDB takes tags as an array of names; text is stored as none."""
+_ANY_VALUE_KEYS = frozenset({
+    "string_value", "stringValue",
+    "int_value", "intValue",
+    "double_value", "doubleValue",
+    "bool_value", "boolValue",
+})
+
+
+def _unwrap_tag_item(tag: Any) -> Any:
+    """Unwrap ``{"name": "..."}`` or a single-key OTel protobuf ``AnyValue`` dict."""
+    if not isinstance(tag, Mapping):
+        return tag
+    if isinstance(tag.get("name"), str):
+        return tag["name"]
+    if len(tag) == 1:
+        key, val = next(iter(tag.items()))
+        if key in _ANY_VALUE_KEYS:
+            if val is None:
+                return None
+            if key in ("string_value", "stringValue") and isinstance(val, str):
+                return val
+            if key in ("int_value", "intValue") and isinstance(val, (int, str)) and not isinstance(val, bool):
+                return val
+            if key in ("double_value", "doubleValue") and isinstance(val, (int, float, str)) and not isinstance(val, bool):
+                if isinstance(val, float) and not math.isfinite(val):
+                    return None
+                return val
+            if key in ("bool_value", "boolValue") and isinstance(val, bool):
+                return val
+    return tag
+
+
+def _raw_tags(value: Any) -> tuple[list[str], dict[str, Any] | None]:
+    """Return ``(tag_names, legacy_object)`` for a span's ``tags`` value.
+
+    Production ClickHouse rows commonly store ``tags`` as a protobuf/SDK wrapped
+    object ``{"values": [...]}`` (often containing OTel ``AnyValue`` items such
+    as ``{"string_value": "prod"}``). Unwrap that list identically to a JSON
+    array. Any other JSON object does not crash: it yields ``[]`` (or the
+    unwrapped ``values`` list when extra keys are also present) and preserves
+    the raw non-empty object for ``fi.legacy``.
+    """
     tags = _decoded(value, "tags")
     if tags is None:
-        return []
-    if not isinstance(tags, list):
+        return [], None
+    legacy_obj: dict[str, Any] | None = None
+    if isinstance(tags, Mapping):
+        values = tags.get("values")
+        if isinstance(values, list):
+            if len(tags) > 1:
+                legacy_obj = dict(tags)
+            items: Any = values
+        else:
+            return [], dict(tags) if tags else None
+    elif isinstance(tags, list):
+        items = tags
+    else:
         raise ValueError("tags is not a list")
-    names = [tag.get("name") if isinstance(tag, Mapping) and isinstance(tag.get("name"), str) else tag for tag in tags]
-    return [name if isinstance(name, str) else json.dumps(name, ensure_ascii=False) for name in names if name not in (None, "")]
+    names = [_unwrap_tag_item(tag) for tag in items]
+    return [name if isinstance(name, str) else json.dumps(name, ensure_ascii=False) for name in names if name not in (None, "")], legacy_obj
+
+
+def tag_list(value: Any) -> list[str]:
+    """TrajectDB takes tags as an array of names; text is stored as none."""
+    return _raw_tags(value)[0]
 
 
 _EVENT_TIMES = ("timestamp_ns", "time_unix_nano", "timeUnixNano")
+_MAX_INT64 = (1 << 63) - 1
+_MIN_EPOCH_NS = 10**17
+
+
+def _numeric_event_ns(value: int | float) -> int:
+    """Convert numeric seconds, milliseconds, microseconds or nanoseconds to ns."""
+    if isinstance(value, bool):
+        raise ValueError("event timestamp cannot be a boolean")
+    if not math.isfinite(value):
+        raise ValueError("event timestamp is not finite")
+    if value == 0:
+        return 0
+    for scale in (10**9, 10**6, 10**3, 1):
+        scaled = value * scale
+        if math.isfinite(scaled) and _MIN_EPOCH_NS < scaled < (1 << 63):
+            ns = int(scaled)
+            if _MIN_EPOCH_NS < ns <= _MAX_INT64:
+                return ns
+    raise ValueError("event timestamp is out of range")
+
+
+def _event_time(event: Mapping[str, Any]) -> int:
+    """Epoch nanoseconds for a span event, matching writers/adapter.py:_event_time."""
+    for key in _EVENT_TIMES:
+        if key in event and event[key] not in (None, ""):
+            raw = event[key]
+            if isinstance(raw, bool):
+                raise ValueError(f"{key} cannot be a boolean")
+            if isinstance(raw, float) and not math.isfinite(raw):
+                raise ValueError(f"{key} is not finite")
+            ns = int(raw)
+            if ns == 0:
+                continue
+            if not 0 < ns <= _MAX_INT64:
+                raise ValueError(f"{key} is out of range")
+            return ns
+    for key in ("timestamp", "time"):
+        if key in event and isinstance(event[key], bool):
+            raise ValueError("event timestamp cannot be a boolean")
+    value = event["timestamp"] if "timestamp" in event and event["timestamp"] not in (None, "", 0) else event.get("time")
+    if value in (None, ""):
+        return 0
+    if isinstance(value, (int, float)):
+        return _numeric_event_ns(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return 0
+        if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text):
+            number: int | float = int(text) if "." not in text else float(text)
+            return _numeric_event_ns(number)
+        return epoch_ns(text)
+    raise ValueError("event timestamp must be a time or epoch number")
 
 
 def event_list(value: Any) -> list[dict[str, Any]]:
@@ -184,9 +298,7 @@ def event_list(value: Any) -> list[dict[str, Any]]:
         rest = dict(event)
         name, attributes = rest.pop("name", ""), rest.pop("attributes", None)
         rest.pop("dropped_attributes_count", None)
-        at = next((int(rest[key]) for key in _EVENT_TIMES if rest.get(key)), None)
-        if at is None:
-            at = epoch_ns(rest.get("timestamp") or rest.get("time"))
+        at = _event_time(rest)
         for key in (*_EVENT_TIMES, "timestamp", "time"):
             rest.pop(key, None)
         attributes = _decoded(attributes, "event attributes") or {}
@@ -231,10 +343,19 @@ _SPAN_CONVERTED = frozenset(
 )
 # Without a column in TrajectDB: kept under this one attribute when filled.
 LEGACY_ATTRIBUTE = "fi.legacy"
+_CANONICAL_STATUS = {"ok": "OK", "error": "ERROR", "unset": "UNSET", "failed": "ERROR", "fail": "ERROR"}
 # For a source without the two columns. Must match _ENVIRONMENT_KEYS and
 # _RELEASE_KEYS in tracer/services/trajectdb/writers/adapter.py.
 _ENVIRONMENT_KEYS = ("langfuse.environment", "deployment.environment.name", "deployment.environment", "environment")
 _RELEASE_KEYS = ("langfuse.release", "release", "service.version")
+
+
+def canonical_status(value: Any) -> str:
+    """Canonical OTel status casing matching TrajectDB's span normalization."""
+    text = str(value or "").strip()
+    if not text:
+        return "UNSET"
+    return _CANONICAL_STATUS.get(text.lower(), text)
 
 
 def is_finite(value: Any) -> bool:
@@ -278,29 +399,32 @@ def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
     if total != prompt + completion and _TOTAL_TOKENS not in strings and _TOTAL_TOKENS not in booleans:
         numbers.setdefault(_TOTAL_TOKENS, total)  # The server stores the sum of the two.
     extra = dict(_decoded(row.get("attributes_extra"), "attributes_extra") or {})
+    resource = dotted(_decoded(row.get("resource_attrs"), "resource_attrs"))
     metadata = _decoded(row.get("metadata"), "metadata")
     if metadata:
-        for sent in (strings, numbers, booleans, extra):
+        for sent in (strings, numbers, booleans, resource, extra):
             if "metadata" in sent:
                 metadata, unmerged = merged_metadata(metadata, sent.pop("metadata"))
                 if unmerged is not None:
                     extra["metadata"] = unmerged
                 break
     kept = {name: row[name] for name in _SPAN_KEPT if row.get(name)}
+    tags, legacy_tags = _raw_tags(row.get("tags"))
+    if legacy_tags is not None:
+        kept["tags"] = legacy_tags
     if row.get("end_time") and epoch_ns(row["end_time"]) < epoch_ns(row["start_time"]):
         kept["end_time"] = row["end_time"]  # The server stores the start instead.
     if not_finite:
         kept["not_finite"] = not_finite
     if kept:
         extra[LEGACY_ATTRIBUTE] = kept
-    resource = dotted(_decoded(row.get("resource_attrs"), "resource_attrs"))
     if "environment" not in row:
         out["environment"] = _first_named((strings, resource), _ENVIRONMENT_KEYS) or "default"
     if "release" not in row:
         out["release"] = _first_named((strings, resource), _RELEASE_KEYS)
     created, updated = epoch_ns(row.get("created_at")), epoch_ns(row.get("updated_at"))
     out |= {
-        "status": out["status"] or "UNSET",
+        "status": canonical_status(out["status"]),
         "observation_type": out["observation_type"] or "unknown",
         "id": str(row["id"]),
         "span_id": str(row["id"]),
@@ -313,7 +437,7 @@ def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
         "cost_usd": float(row.get("cost") or 0) if is_finite(row.get("cost")) else 0.0,
         "cost_unknown": int(strings.get("fi.cost.kind") == "unknown"),
         "prompt_version": str(row.get("prompt_version_id") or ""),
-        "tags": tag_list(row.get("tags")),
+        "tags": tags,
         "events": event_list(row.get("span_events")),
         "attributes": {},
         "attrs_string": strings,
@@ -329,6 +453,109 @@ def legacy_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
     if metadata:  # An empty one would replace the sender's metadata attribute.
         out["metadata"] = json.dumps(metadata, ensure_ascii=False)
     return protect_span_row(out)
+
+
+# The columns of ``spans`` that the application's schema adds
+# (schema/001_builtin_extensions.sql), which TrajectDB keeps among the attributes.
+_ADDED_TEXT = (
+    "project_version_id", "org_id", "workspace_id", "environment", "release", "semconv_source", "eval_status", "observation_type", "service_name",
+    "custom_eval_config_id", "prompt_version",
+)
+_ADDED_JSON = ("metadata", "resource_attrs", "attributes_extra")
+
+
+def shard_span_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """A row of ``legacy_span_row`` for ``bulk-convert``.
+
+    The converter knows no added column: it takes ``metadata``, ``resource_attrs``
+    and ``attributes_extra`` apart and drops the rest of them, and a server reads
+    each as empty afterwards. An insert keeps such a column as the attribute of
+    its name, and the top-level scalars of the three JSON ones as well. This says
+    the same in attributes, so a shard holds what an insert would have stored.
+    """
+    # The converter shows the keys of the other two as an insert does; of this
+    # one an insert only shows the scalars.
+    out = {name: value for name, value in row.items() if name != "attributes_extra"}
+    strings, numbers, booleans = (dict(row.get(name) or {}) for name in ("attrs_string", "attrs_number", "attrs_bool"))
+
+    def add(name: str, value: Any) -> None:
+        if name in strings or name in numbers or name in booleans:
+            return  # Among the attributes the sender's own one wins.
+        if isinstance(value, bool):
+            booleans[name] = value
+        elif isinstance(value, (int, float)):
+            numbers[name] = value
+        elif isinstance(value, str):
+            strings[name] = value
+
+    for typed in (strings, numbers, booleans):
+        typed.pop("service_name", None)  # But for this one, where the column does.
+    for name in _ADDED_TEXT:
+        add(name, str(row.get(name) or ""))
+    for name in ("cost_unknown", "ingested_at_ns"):
+        add(name, int(row.get(name) or 0))
+    for name in _ADDED_JSON:
+        if name in row:
+            add(name, row[name])
+    for key, value in json.loads(row.get("attributes_extra") or "{}").items():
+        add(key, value)
+    return {**out, "attrs_string": strings, "attrs_number": numbers, "attrs_bool": booleans}
+
+
+def _indexed_text(text: Any) -> str | None:
+    """Return the text that the search index can safely hold.
+
+    Legacy content can be a JSON string literal because it came from a
+    ClickHouse JSON column.  The search index stores the decoded string.  A
+    NUL or text over the indexer's byte limit deliberately makes the span use
+    the full-span fallback instead.
+    """
+    if not isinstance(text, str):
+        text = str(text or "")
+    if text.startswith('"') and text.endswith('"'):
+        try:
+            decoded = json.loads(text)
+        except ValueError:
+            return None
+        if not isinstance(decoded, str):
+            return None
+        text = decoded
+    if "\x00" in text:
+        return None
+    try:
+        return text if len(text.encode()) <= MAX_INDEXED_BYTES else None
+    except UnicodeEncodeError:
+        return None
+
+
+def search_index_row(row: Mapping[str, Any]) -> tuple[dict[str, Any], bool]:
+    """Build the derived ``span_search_index`` row and its whole-text flag."""
+    texts = [_indexed_text(row.get(side, "")) for side in ("input", "output")]
+    whole = None not in texts
+    shown_input, shown_output = texts if whole else ("", "")
+    marks = row.get("attrs_string") or {}
+    root = str(marks.get(ROOT_MARK, "0")) == "1"
+    return {
+        "project_id": row["project_id"],
+        "trace_id": row["trace_id"],
+        "span_id": row["span_id"],
+        "start_ns": epoch_ns(row["start_time"]),
+        "parent_span_id": "" if root else row.get("parent_span_id", ""),
+        "is_root": int(root),
+        "tags_text": marks.get(TAGS_MARK, "[]"),
+        "input_text": shown_input,
+        "output_text": shown_output,
+        "_version": row.get("_version", 0),
+        "is_deleted": 0,
+    }, whole
+
+
+def mark_indexed(row: dict[str, Any]) -> None:
+    """Stamp a span only after its whole text row reached the index."""
+    row["payload_encoding"] = PAYLOAD_INDEXED
+    row.setdefault("attrs_string", {})["payload_encoding"] = PAYLOAD_INDEXED
+    if row.get("attributes"):
+        row["attributes"]["payload_encoding"] = PAYLOAD_INDEXED
 
 
 def coerced(value: Any, target_type: str, column: str = "") -> Any:
@@ -370,4 +597,8 @@ def prepare_rows(source: str, rows: Iterable[Mapping[str, Any]]) -> Iterator[dic
     return (shape(row) for row in rows)
 
 
-__all__ = ["RESERVED_PREFIX", "RESERVED_SPAN_ATTRIBUTES", "coerced", "curated_trace_row", "epoch_ns", "event_list", "legacy_span_row", "prepare_rows", "protect_span_row", "tag_list"]
+__all__ = [
+    "MAX_INDEXED_BYTES", "PAYLOAD_INDEXED", "RESERVED_PREFIX", "RESERVED_SPAN_ATTRIBUTES", "SEARCH_INDEX_TABLE",
+    "_indexed_text", "canonical_status", "coerced", "curated_trace_row", "epoch_ns", "event_list", "legacy_span_row",
+    "mark_indexed", "prepare_rows", "protect_span_row", "search_index_row", "shard_span_row", "tag_list",
+]

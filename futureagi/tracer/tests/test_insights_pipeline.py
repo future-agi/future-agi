@@ -753,13 +753,15 @@ def test_a_unit_whose_content_is_unavailable_is_skipped_with_its_reason(
     says why."""
 
     def load_units(unit, project_id, unit_ids, since, until, **_options):
+        lost = UnitText(unit_id=unit_ids[1])
+        lost.content_unavailable = True
         return {
             unit_ids[0]: UnitText(
                 unit_id=unit_ids[0],
                 content="User: hi\nAssistant: hello",
                 time=datetime(2026, 10, 2, tzinfo=UTC),
             ),
-            unit_ids[1]: UnitText(unit_id=unit_ids[1], content_unavailable=True),
+            unit_ids[1]: lost,
         }
 
     monkeypatch.setattr(pipeline, "load_units", load_units)

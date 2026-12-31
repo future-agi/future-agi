@@ -619,12 +619,13 @@ def eval_reads(monkeypatch):
     sent = []
 
     class Service:
-        def execute_ch_query(self, sql, params, **options):
+        def execute(self, sql, params, **options):
             sent.append((sql, params, options))
-            return SimpleNamespace(data=[])
+            return SimpleNamespace(rows=[])
 
-    monkeypatch.setattr(query_service, "V2AnalyticsQueryService", Service)
+    monkeypatch.setattr(query_service, "TrajectDbQueryService", Service)
     return sent
+
 
 def test_trace_ids_that_are_not_uuids_have_no_evals_to_read(eval_reads):
     trace, config = str(uuid.uuid4()), str(uuid.uuid4())
@@ -633,8 +634,8 @@ def test_trace_ids_that_are_not_uuids_have_no_evals_to_read(eval_reads):
     assert eval_reads == []
     unit_data._eval_rows(["tr-1", trace], [config], None, deadline)
     [(sql, params, _)] = eval_reads
-    assert params == {"tu_ids": (trace,), "tu_configs": (config,)}
-    assert "created_at >=" not in sql
+    assert params == {"trace_ids": [trace], "config_ids": [config]}
+    assert "created_ns >=" not in sql
 
 
 def test_no_eval_configs_no_read(monkeypatch):

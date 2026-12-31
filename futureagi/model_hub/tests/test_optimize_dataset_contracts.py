@@ -8,6 +8,7 @@ from model_hub.models.ai_model import AIModel
 from model_hub.models.column_config import ColumnConfig
 from model_hub.models.metric import Metric
 from model_hub.models.optimize_dataset import OptimizeDataset
+from model_hub.views.optimize_dataset import EVENT_OPTIMIZATION_UNAVAILABLE
 
 
 def assert_unknown_field(response, field_name):
@@ -280,125 +281,13 @@ def test_legacy_optimize_dataset_model_routes_scope_detail_and_column_configs(
     assert guarded_column_config.status_code == status.HTTP_404_NOT_FOUND
 
 
-@pytest.mark.django_db
-def test_legacy_optimize_dataset_result_routes_scope_and_tolerate_empty_clickhouse(
-    auth_client, organization, workspace, user, monkeypatch
-):
-    class EmptyClickHouseClient:
-        def execute_read(self, query, params=None):
-            if "COUNT(*)" in query:
-                return [(0,)]
-            return []
-
-    monkeypatch.setattr(
-        "model_hub.views.optimize_dataset.ClickHouseClientSingleton",
-        EmptyClickHouseClient,
-    )
-
-    model = create_ai_model(organization, workspace)
-    metric = create_metric(model)
-    visible_run = create_legacy_optimize_run(
-        model,
-        metric,
-        organization=organization,
-        workspace=workspace,
-    )
-
-    other_workspace = make_workspace(organization, user)
-    other_model = create_ai_model(organization, other_workspace)
-    other_metric = create_metric(other_model)
-    other_run = create_legacy_optimize_run(
-        other_model,
-        other_metric,
-        organization=organization,
-        workspace=other_workspace,
-    )
-
-    page_payload = {"page": 1, "limit": 10}
-    for path in [
-        f"/model-hub/optimize-dataset/{model.id}/prompt-template-explore/{visible_run.id}/",
-        f"/model-hub/optimize-dataset/{model.id}/right-answers/{visible_run.id}/",
-    ]:
-        response = auth_client.post(path, page_payload, format="json")
-        assert response.status_code == status.HTTP_200_OK
-        body = response.json()
-        assert body["results"] == []
-        assert body["count"] == 0
-
-    result_response = auth_client.post(
-        f"/model-hub/optimize-dataset/{model.id}/prompt-template-result/{visible_run.id}/",
-        {},
-        format="json",
-    )
-    assert result_response.status_code == status.HTTP_200_OK
-    assert result_response.json()["k_prompts"] == visible_run.optimized_k_prompts
-    assert result_response.json()["results"] == []
-
-    guarded_response = auth_client.post(
-        f"/model-hub/optimize-dataset/{model.id}/prompt-template-result/{other_run.id}/",
-        {},
-        format="json",
-    )
-    assert guarded_response.status_code == status.HTTP_404_NOT_FOUND
+# The result routes are covered by test_optimize_results_query_params.
 
 
 @pytest.mark.django_db
-def test_legacy_optimize_dataset_result_routes_tolerate_clickhouse_read_errors(
-    auth_client, organization, workspace, monkeypatch
+def test_legacy_optimize_dataset_model_create_is_refused_and_scopes_the_model(
+    auth_client, organization, workspace, user
 ):
-    class MissingEventsClickHouseClient:
-        def execute_read(self, query, params=None):
-            raise RuntimeError("ClickHouse events table is unavailable")
-
-    monkeypatch.setattr(
-        "model_hub.views.optimize_dataset.ClickHouseClientSingleton",
-        MissingEventsClickHouseClient,
-    )
-
-    model = create_ai_model(organization, workspace)
-    metric = create_metric(model)
-    visible_run = create_legacy_optimize_run(
-        model,
-        metric,
-        organization=organization,
-        workspace=workspace,
-    )
-
-    page_payload = {"page": 1, "limit": 10}
-    for path in [
-        f"/model-hub/optimize-dataset/{model.id}/prompt-template-explore/{visible_run.id}/",
-        f"/model-hub/optimize-dataset/{model.id}/right-answers/{visible_run.id}/",
-    ]:
-        response = auth_client.post(path, page_payload, format="json")
-        assert response.status_code == status.HTTP_200_OK
-        body = response.json()
-        assert body["results"] == []
-        assert body["count"] == 0
-
-    result_response = auth_client.post(
-        f"/model-hub/optimize-dataset/{model.id}/prompt-template-result/{visible_run.id}/",
-        {},
-        format="json",
-    )
-    assert result_response.status_code == status.HTTP_200_OK
-    assert result_response.json()["k_prompts"] == visible_run.optimized_k_prompts
-    assert result_response.json()["results"] == []
-
-
-@pytest.mark.django_db
-def test_legacy_optimize_dataset_model_create_scopes_model_and_metrics(
-    auth_client, organization, workspace, user, monkeypatch
-):
-    dispatched = []
-    monkeypatch.setattr(
-        "model_hub.views.optimize_dataset.check_valid_metrics",
-        lambda *args, **kwargs: (True, ""),
-    )
-    monkeypatch.setattr(
-        "model_hub.views.optimize_dataset.get_topk_prompts.apply_async",
-        lambda *args, **kwargs: dispatched.append((args, kwargs)),
-    )
-
     model = create_ai_model(organization, workspace)
     metric = create_metric(model)
     other_workspace = make_workspace(organization, user)
@@ -422,14 +311,9 @@ def test_legacy_optimize_dataset_model_create_scopes_model_and_metrics(
         format="json",
     )
 
-    assert response.status_code == status.HTTP_200_OK
-    created_id = response.json()["data"]["id"]
-    created = OptimizeDataset.no_workspace_objects.get(id=created_id)
-    assert created.model == model
-    assert created.organization == organization
-    assert created.workspace == workspace
-    assert list(created.metrics.values_list("id", flat=True)) == [metric.id]
-    assert dispatched
+    # A run optimized a model's logged events, a store that is retired.
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == EVENT_OPTIMIZATION_UNAVAILABLE
 
     mismatch_response = auth_client.post(
         f"/model-hub/optimize-dataset/{model.id}/",
@@ -446,22 +330,7 @@ def test_legacy_optimize_dataset_model_create_scopes_model_and_metrics(
         format="json",
     )
     assert mismatch_response.status_code == status.HTTP_400_BAD_REQUEST
-
-    other_metric_response = auth_client.post(
-        f"/model-hub/optimize-dataset/{model.id}/",
-        {
-            "name": "Blocked other metric",
-            "start_date": "2026-01-01T00:00:00",
-            "end_date": "2026-01-02T00:00:00",
-            "model": str(model.id),
-            "optimize_type": OptimizeDataset.OptimizeType.TEMPLATE,
-            "environment": OptimizeDataset.EnvTypes.TRAINING,
-            "version": "v1",
-            "metrics": [str(other_metric.id)],
-        },
-        format="json",
-    )
-    assert other_metric_response.status_code == status.HTTP_400_BAD_REQUEST
+    assert "must match" in mismatch_response.json()["message"]
 
     other_model_response = auth_client.post(
         f"/model-hub/optimize-dataset/{other_model.id}/",
@@ -479,11 +348,7 @@ def test_legacy_optimize_dataset_model_create_scopes_model_and_metrics(
     )
     assert other_model_response.status_code == status.HTTP_404_NOT_FOUND
     assert not OptimizeDataset.no_workspace_objects.filter(
-        name__in=[
-            "Blocked mismatched model",
-            "Blocked other metric",
-            "Blocked other model",
-        ],
+        model__in=[model, other_model]
     ).exists()
 
 
@@ -502,63 +367,29 @@ def _template_create_payload(model, metric, **overrides):
     return payload
 
 
-@pytest.fixture
-def template_dispatches(monkeypatch):
-    dispatched = []
-    monkeypatch.setattr(
-        "model_hub.views.optimize_dataset.check_valid_metrics",
-        lambda *args, **kwargs: (True, ""),
-    )
-    monkeypatch.setattr(
-        "model_hub.views.optimize_dataset.get_topk_prompts.apply_async",
-        lambda *args, **kwargs: dispatched.append((args, kwargs)),
-    )
-    return dispatched
-
-
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("environment", "expected_environment"),
-    [
-        (1, "1"),
-        ("3", "3"),
-        (OptimizeDataset.EnvTypes.PRODUCTION, "Production"),
-        ("Corpus", "Corpus"),
-    ],
+    "environment", [1, "3", OptimizeDataset.EnvTypes.PRODUCTION, "Corpus"]
 )
 def test_optimize_dataset_create_accepts_environment_label_or_code(
-    auth_client,
-    organization,
-    workspace,
-    template_dispatches,
-    environment,
-    expected_environment,
+    auth_client, organization, workspace, environment
 ):
+    """A valid request passes its checks and is refused only because the
+    events it would read are retired."""
     model = create_ai_model(organization, workspace)
     metric = create_metric(model)
-    version = "v" * 255
 
     response = auth_client.post(
         f"/model-hub/optimize-dataset/{model.id}/",
         _template_create_payload(
-            model, metric, environment=environment, version=version
+            model, metric, environment=environment, version="v" * 255
         ),
         format="json",
     )
 
-    assert response.status_code == status.HTTP_200_OK, response.json()
-    created = OptimizeDataset.no_workspace_objects.get(id=response.json()["data"]["id"])
-    assert created.environment == expected_environment
-    assert created.version == version
-    assert len(template_dispatches) == 1
-    _, kwargs = template_dispatches[0]
-    args = kwargs["args"]
-    # Seven positional args: a worker that has not rolled yet must accept them.
-    assert len(args) == 7
-    assert args[0] == str(model.id)
-    assert args[1] == expected_environment
-    assert args[2] == version
-    assert str(organization.id) not in args
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.json()
+    assert response.json()["message"] == EVENT_OPTIMIZATION_UNAVAILABLE
+    assert not OptimizeDataset.no_workspace_objects.filter(model=model).exists()
 
 
 @pytest.mark.django_db
@@ -575,7 +406,7 @@ def test_optimize_dataset_create_accepts_environment_label_or_code(
     ],
 )
 def test_optimize_dataset_create_rejects_invalid_environment_or_version(
-    auth_client, organization, workspace, template_dispatches, overrides, field
+    auth_client, organization, workspace, overrides, field
 ):
     model = create_ai_model(organization, workspace)
     metric = create_metric(model)
@@ -589,7 +420,6 @@ def test_optimize_dataset_create_rejects_invalid_environment_or_version(
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert field in response.json()["details"]
     assert not OptimizeDataset.no_workspace_objects.filter(model=model).exists()
-    assert template_dispatches == []
 
 
 @pytest.mark.django_db

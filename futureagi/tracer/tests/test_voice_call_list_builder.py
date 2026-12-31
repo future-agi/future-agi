@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from tracer.services.trajectdb.query_builders.base import datetime_to_ns
 from tracer.services.trajectdb.query_builders.voice_call_list import (
     VoiceCallListQueryBuilder,
 )
@@ -81,7 +82,7 @@ def test_build_pagination_computes_offset_from_page():
     qb = VoiceCallListQueryBuilder(project_id=PROJECT_ID, page_number=3, page_size=25)
     _, params = qb.build()
     assert params["offset"] == 75  # page_number * page_size
-    assert params["limit"] == 26  # page_size + 1
+    assert params["limit"] == 25
 
 
 @pytest.mark.unit
@@ -237,7 +238,7 @@ def test_time_range_filter_narrows_window_params():
     ]
     qb = VoiceCallListQueryBuilder(project_id=PROJECT_ID, filters=filters)
     _, params = qb.build()
-    assert params["start_date"].year == 2026 and params["start_date"].month == 1
-    assert params["end_date"].day == 31
+    assert params["window_start_ns"] == datetime_to_ns(datetime(2026, 1, 1))
+    assert params["window_end_ns"] == datetime_to_ns(datetime(2026, 1, 31))
 
 

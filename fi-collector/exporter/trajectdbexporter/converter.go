@@ -704,8 +704,10 @@ func spanToRow(
 		"tags":           tags,
 		"events":         spanEvents(span.Events()),
 		"semconv_source": semconv,
-		"_version":       versionNanos,
-		"is_deleted":     uint8(0),
+		// Until curatedwriter.IndexSpans has put its texts in the search index.
+		"payload_encoding": curatedwriter.PayloadInline,
+		"_version":         versionNanos,
+		"is_deleted":       uint8(0),
 	}
 	// Only the auth stamp populates this; raw SDK input stays in resource_attrs.
 	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
@@ -1204,8 +1206,9 @@ func firstNamed(keys []string, attrsStr map[string]string, resourceAttrs map[str
 
 // spanTags maps the OpenInference/OTLP `tag.tags` span attribute into the
 // `tags` column, which TrajectDB reads as a JSON array only: it drops text. SDKs
-// emit `tag.tags` either as a JSON-encoded string (`'["a","b"]'`, e.g. traceAI
-// Python/TS) or as a native OTLP array value (`[]string{"a", "b"}`).
+// emit `tag.tags` as a JSON-encoded array (`'["a","b"]'`, e.g. traceAI
+// Python/TS), a native OTLP array value (`[]string{"a", "b"}`), or a wrapped
+// list object (`{"values":["a","b"]}` as an OTLP map or JSON string).
 func spanTags(attrs pcommon.Map) json.RawMessage {
 	tags := tagList(attrs)
 	if len(tags) == 0 {
@@ -1221,29 +1224,20 @@ func spanTags(attrs pcommon.Map) json.RawMessage {
 	return bytes.TrimRight(encoded.Bytes(), "\n")
 }
 
-func tagList(attrs pcommon.Map) (tags []string) {
+func tagList(attrs pcommon.Map) []string {
 	val, ok := attrs.Get("tag.tags")
 	if !ok {
 		return nil
 	}
 	switch val.Type() {
 	case pcommon.ValueTypeSlice:
-		slice := val.Slice()
-		for i := 0; i < slice.Len(); i++ {
-			el := slice.At(i)
-			switch el.Type() {
-			case pcommon.ValueTypeEmpty:
-				continue
-			case pcommon.ValueTypeStr:
-				if s := el.Str(); s != "" {
-					tags = append(tags, s)
-				}
-			default:
-				if s := el.AsString(); s != "" {
-					tags = append(tags, s)
-				}
-			}
+		return appendSliceTags(nil, val.Slice())
+	case pcommon.ValueTypeMap:
+		values, ok := val.Map().Get("values")
+		if !ok || values.Type() != pcommon.ValueTypeSlice {
+			return nil
 		}
+		return appendSliceTags(nil, values.Slice())
 	case pcommon.ValueTypeStr:
 		raw := strings.TrimSpace(val.Str())
 		if raw == "" {
@@ -1251,33 +1245,136 @@ func tagList(attrs pcommon.Map) (tags []string) {
 		}
 		var decoded []any
 		if err := json.Unmarshal([]byte(raw), &decoded); err == nil {
-			for _, item := range decoded {
-				if item == nil {
-					continue
-				}
-				switch v := item.(type) {
-				case string:
-					if v != "" {
-						tags = append(tags, v)
-					}
-				default:
-					if b, err := json.Marshal(v); err == nil {
-						tags = append(tags, string(b))
-					}
+			return appendJSONTagItems(nil, decoded)
+		}
+		if strings.HasPrefix(raw, "{") {
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(raw), &obj); err == nil {
+				if values, ok := obj["values"].([]any); ok {
+					return appendJSONTagItems(nil, values)
 				}
 			}
-		} else {
-			var scalar string
-			if err := json.Unmarshal([]byte(raw), &scalar); err == nil {
-				if scalar != "" {
-					tags = append(tags, scalar)
+			return nil
+		}
+		var scalar string
+		if err := json.Unmarshal([]byte(raw), &scalar); err == nil {
+			if scalar != "" {
+				return []string{scalar}
+			}
+			return nil
+		}
+		if !strings.HasPrefix(raw, "[") && raw != "null" {
+			return []string{raw}
+		}
+	}
+	return nil
+}
+
+func isAnyValueTagKey(k string) bool {
+	switch k {
+	case "string_value", "stringValue",
+		"int_value", "intValue",
+		"double_value", "doubleValue",
+		"bool_value", "boolValue":
+		return true
+	default:
+		return false
+	}
+}
+
+func appendSliceTags(tags []string, slice pcommon.Slice) []string {
+	for i := 0; i < slice.Len(); i++ {
+		el := slice.At(i)
+		if el.Type() == pcommon.ValueTypeMap {
+			m := el.Map()
+			if name, ok := m.Get("name"); ok && name.Type() == pcommon.ValueTypeStr {
+				if s := name.Str(); s != "" {
+					tags = append(tags, s)
 				}
-			} else if !strings.HasPrefix(raw, "{") && !strings.HasPrefix(raw, "[") && raw != "null" {
-				tags = append(tags, raw)
+				continue
+			}
+			if m.Len() == 1 {
+				var inner pcommon.Value
+				unwrapped := false
+				m.Range(func(k string, v pcommon.Value) bool {
+					if isAnyValueTagKey(k) {
+						switch v.Type() {
+						case pcommon.ValueTypeEmpty, pcommon.ValueTypeStr, pcommon.ValueTypeInt, pcommon.ValueTypeDouble, pcommon.ValueTypeBool:
+							inner = v
+							unwrapped = true
+						}
+					}
+					return false
+				})
+				if unwrapped {
+					el = inner
+				}
+			}
+		}
+		switch el.Type() {
+		case pcommon.ValueTypeEmpty:
+			continue
+		case pcommon.ValueTypeStr:
+			if s := el.Str(); s != "" {
+				tags = append(tags, s)
+			}
+		default:
+			if s := el.AsString(); s != "" {
+				tags = append(tags, s)
 			}
 		}
 	}
 	return tags
+}
+
+func appendJSONTagItems(tags []string, items []any) []string {
+	for _, item := range items {
+		if item == nil {
+			continue
+		}
+		if m, ok := item.(map[string]any); ok {
+			if name, ok := m["name"].(string); ok {
+				if name != "" {
+					tags = append(tags, name)
+				}
+				continue
+			}
+			if len(m) == 1 {
+				for k, v := range m {
+					if isAnyValueTagKey(k) {
+						switch v.(type) {
+						case nil, string, float64, bool:
+							item = v
+						}
+					}
+				}
+				if item == nil {
+					continue
+				}
+			}
+		}
+		switch v := item.(type) {
+		case string:
+			if v != "" {
+				tags = append(tags, v)
+			}
+		default:
+			if s, ok := marshalTagValue(v); ok && s != "" {
+				tags = append(tags, s)
+			}
+		}
+	}
+	return tags
+}
+
+func marshalTagValue(v any) (string, bool) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return "", false
+	}
+	return strings.TrimRight(buf.String(), "\n"), true
 }
 
 // droppedAttributesKey holds how many attributes the sender left out of an

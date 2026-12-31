@@ -1,7 +1,7 @@
 """The world the hidden simulation project tests read, shared by their modules.
 
-Real projects, runs and agents in the database, with the ClickHouse copies of
-their traces in memory. ``test_simulation_managers`` sends the by-id reads
+Real projects, runs and agents in the database, with the copies of their traces
+in TrajectDB.``test_simulation_managers`` sends the by-id reads
 through the HTTP client and ``test_simulation_mcp_tools`` through the MCP tools.
 The ``world`` fixture is imported by name into each module that uses it.
 """
@@ -22,11 +22,9 @@ from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.project import Project
 from tracer.services.simulation_project import ensure_simulation_project
-from tracer.tests.test_detail_identity_collision import (
-    STARTED,
-    _copy,
-    _PhysicalCopies,
-)
+from tracer.services.trajectdb.writers.adapter import epoch_ns
+from tracer.tests._stored_copies import StoredCopies, written_at
+from tracer.tests.test_detail_identity_collision import SERVICE, STARTED, _copy
 from tracer.tests.test_simulation_project import (
     _agent_without_context,
     _other_organization,
@@ -67,42 +65,15 @@ REFUSED_STATUS = {
     "span": status.HTTP_404_NOT_FOUND,
     "physical": status.HTTP_404_NOT_FOUND,
 }
-PHYSICAL_SERVICE = "svc"
+PHYSICAL_SERVICE = SERVICE
 PHYSICAL_HOUR = STARTED.replace(minute=0, second=0, microsecond=0)
 
 
-class _RunScopeCopies(_PhysicalCopies):
-    """The physical copies, plus the exact read of one physical span.
-
-    The exact read passes no ``timeout_ms`` and names its project
-    ``physical_project_id``; every call is recorded.
-    """
-
-    def execute_ch_query(self, query, params, *, timeout_ms=None, settings=None):
-        if "physical_project_id" not in params:
-            return super().execute_ch_query(
-                query, params, timeout_ms=timeout_ms, settings=settings
-            )
-        self.calls.append((query, params))
-        rows = [
-            {
-                **row,
-                "service_name": PHYSICAL_SERVICE,
-                "start_hour": PHYSICAL_HOUR,
-                "_version": str(row["_version"]),
-                "is_deleted": 0,
-            }
-            for row in self.rows
-            if row["project_id"] == params["physical_project_id"]
-            and row["trace_id"] == params["physical_trace_id"]
-            and row["id"] == params["physical_span_id"]
-            and row["observation_type"] == params["physical_observation_type"]
-        ]
-        return SimpleNamespace(data=rows)
-
-
 def _place(rows, project, tag, trace_id, version):
-    """Put a conversation root and one child of ``trace_id`` into ``project``."""
+    """Put a conversation root and one child of ``trace_id`` into ``project``.
+
+    The ``version`` of the result is the one TrajectDB stores, which the exact
+    read of one span names."""
     rows.append(_copy(project, trace_id, f"{tag}-root", version=version))
     rows.append(
         _copy(
@@ -115,13 +86,16 @@ def _place(rows, project, tag, trace_id, version):
         )
     )
     return SimpleNamespace(
-        trace_id=trace_id, span_id=f"{tag}-child", project=project, version=version
+        trace_id=trace_id,
+        span_id=f"{tag}-child",
+        project=project,
+        version=epoch_ns(written_at(version)),
     )
 
 
 @pytest.fixture
 def world(auth_client, user, organization, workspace, monkeypatch):
-    """Real projects, runs and agents; only the ClickHouse rows are in memory."""
+    """Real projects, runs and agents, and the spans of their traces."""
     prod = _project(Project.objects, organization, workspace, "production")
     empty = _project(Project.objects, organization, workspace, "empty")
     agent_x = _agent_without_context(organization, workspace, "X")
@@ -170,11 +144,7 @@ def world(auth_client, user, organization, workspace, monkeypatch):
         organization, second_workspace, None, agent_x
     )
 
-    analytics = _RunScopeCopies(rows)
-    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: analytics)
-    monkeypatch.setattr(
-        "tracer.views.observation_span.V2AnalyticsQueryService", lambda: analytics
-    )
+    analytics = StoredCopies(monkeypatch, rows)
     # The physical span read also reads its trace's spans for their
     # simulation call links; no span here links one.
     monkeypatch.setattr(
@@ -214,13 +184,8 @@ def world(auth_client, user, organization, workspace, monkeypatch):
 
 
 def _carried(analytics):
-    """Every project id any recorded statement was bound to."""
-    ids = set()
-    for _query, params in analytics.calls:
-        ids.update(params.get("detail_project_ids", ()))
-        if "physical_project_id" in params:
-            ids.add(params["physical_project_id"])
-    return ids
+    """Every project id any recorded statement named."""
+    return analytics.projects()
 
 
 def _ids(*projects):
@@ -342,7 +307,7 @@ def second_organization(world, user):
     """A second organization of ``user``, and an API key of it.
 
     ``user.organization`` stays the organization of the ``world``. The new one
-    has its own agent, hidden project with one trace in the in-memory copies,
+    has its own agent, hidden project with one trace in the stored copies,
     visible project, and run; the user owns it. ``own_run`` and ``own_call``
     belong to the user's own organization and have no workspace, so a workspace
     rule cannot refuse them for the key: only the organization rule can.

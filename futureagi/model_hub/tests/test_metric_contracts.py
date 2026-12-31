@@ -223,10 +223,7 @@ class TestMetricContracts:
         assert body["upgrade_required"] is True
         assert not PromptChecker.objects.filter(user_prompt=prompt).exists()
 
-    @patch("model_hub.views.metric.check_valid_metrics", return_value=(True, True))
-    def test_create_metric_uses_scoped_model(
-        self, mock_check_valid_metrics, auth_client, user, workspace
-    ):
+    def test_create_metric_uses_scoped_model(self, auth_client, user, workspace):
         model = _make_model(
             organization=user.organization,
             workspace=workspace,
@@ -252,7 +249,6 @@ class TestMetricContracts:
 
         assert response.status_code == status.HTTP_200_OK
         assert Metric.objects.filter(model=model, name="Created metric").exists()
-        mock_check_valid_metrics.assert_called_once()
 
         hidden_response = auth_client.post(
             "/model-hub/custom-metric/create/",
@@ -264,7 +260,6 @@ class TestMetricContracts:
         assert not Metric.objects.filter(
             model=hidden_model, name="Hidden metric"
         ).exists()
-        mock_check_valid_metrics.assert_called_once()
 
     def test_metric_read_update_and_tag_options_are_workspace_scoped(
         self, auth_client, user, workspace
@@ -333,9 +328,8 @@ class TestMetricContracts:
         assert hidden_metric.name == "Hidden metric"
 
     @pytest.mark.parametrize("datasets", MALFORMED_DATASETS)
-    @patch("model_hub.views.metric.check_valid_metrics", return_value=(True, True))
     def test_create_metric_rejects_malformed_datasets(
-        self, mock_check_valid_metrics, datasets, auth_client, user, workspace
+        self, datasets, auth_client, user, workspace
     ):
         model = _make_model(
             organization=user.organization,
@@ -356,7 +350,6 @@ class TestMetricContracts:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert "datasets" in response.json()["details"]
         assert not Metric.objects.filter(model=model).exists()
-        mock_check_valid_metrics.assert_not_called()
 
     @pytest.mark.parametrize("datasets", MALFORMED_DATASETS)
     def test_update_metric_rejects_malformed_datasets(
@@ -385,9 +378,8 @@ class TestMetricContracts:
         assert metric.name == "Shape checked metric"
         assert metric.datasets == [{"environment": "Production", "model_version": "v1"}]
 
-    @patch("model_hub.views.metric.check_valid_metrics", return_value=(True, True))
     def test_create_and_update_metric_accept_valid_datasets(
-        self, mock_check_valid_metrics, auth_client, user, workspace
+        self, auth_client, user, workspace
     ):
         model = _make_model(
             organization=user.organization,

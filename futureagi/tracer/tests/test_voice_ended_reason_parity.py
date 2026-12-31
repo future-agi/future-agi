@@ -1,18 +1,15 @@
-"""Canonical voice ended-reason parity across list and ClickHouse reads."""
+"""One ended reason of a call: in the list, its filter and the filter's picker."""
 
-from datetime import UTC, datetime
-from types import SimpleNamespace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 from tracer.models.observability_provider import ProviderChoices
-from tracer.services.trajectdb.filter_value_reads import read_span_system_filter_values
-from tracer.services.trajectdb.query_builders.voice_filter_expressions import (
-    VOICE_ENDED_REASON_FILTER_EXPRESSION,
-)
 from tracer.services.observability_providers import ObservabilityService
+from tracer.services.topics import scope
+from tracer.services.trajectdb.filter_value_reads import read_span_system_filter_values
+from tracer.tests._tdb_seed import seed_spans
 
-PROJECT_ID = "00000000-0000-4000-8000-000000000001"
 NOW = datetime(2026, 8, 11, 12, 0, tzinfo=UTC)
 
 
@@ -88,42 +85,86 @@ def test_voice_list_uses_stored_ended_reason_without_raw_log():
     )
 
 
-@pytest.mark.unit
-def test_voice_ended_reason_expression_matches_provider_list_contract():
-    expression = VOICE_ENDED_REASON_FILTER_EXPRESSION
+# The calls of one project: the provider, its log, and whether it is a call's root.
+_CALLS = {
+    "vapi": (ProviderChoices.VAPI, {"endedReason": "assistant-ended-call"}, {}),
+    "retell": (ProviderChoices.RETELL, {"disconnection_reason": "user_hangup"}, {}),
+    # The provider gave no reason: the stored one is shown.
+    "vapi-none": (ProviderChoices.VAPI, {"messages": []}, {}),
+    "no-log": (ProviderChoices.VAPI, None, {}),
+    # Neither is the root of a call.
+    "chat": (ProviderChoices.VAPI, {"endedReason": "of-a-chat"}, {"observation_type": "llm"}),
+    "child": (ProviderChoices.VAPI, {"endedReason": "of-a-child"}, {"parent_span_id": "x"}),
+}
 
-    assert "'raw_log', 'endedReason'" in expression
-    assert "'raw_log', 'disconnection_reason'" in expression
-    assert "span_attr_str['ended_reason']" in expression
-    assert "NOT ((JSONHas(span_attributes_raw, 'raw_log')" in expression
-    assert "= 'retell'" in expression
-    assert "= 'vapi'" in expression
-    assert "coalesce(" in expression
-    assert expression.endswith("span_attr_str['ended_reason'], ''), null))")
+
+@pytest.fixture
+def calls(observe_project):
+    seed_spans(
+        {
+            "project_id": str(observe_project.id),
+            "trace_id": f"{observe_project.id}-{name}",
+            "id": f"{observe_project.id}-{name}",
+            "parent_span_id": None,
+            "observation_type": "conversation",
+            "name": "call",
+            "provider": str(getattr(provider, "value", provider)),
+            "status": "OK",
+            "start_time": NOW - timedelta(hours=1),
+            "end_time": NOW,
+            "span_attributes": {
+                "ended_reason": "collector-ended-call",
+                **({} if raw_log is None else {"raw_log": raw_log}),
+            },
+            **extra,
+        }
+        for name, (provider, raw_log, extra) in _CALLS.items()
+    )
+    return str(observe_project.id)
 
 
-@pytest.mark.unit
-def test_system_ended_reason_value_sql_uses_the_same_canonical_expression():
-    class Analytics:
-        call = None
-
-        def execute_ch_query(self, query, params, **kwargs):
-            self.call = (query, params, kwargs)
-            return SimpleNamespace(data=[])
-
-    analytics = Analytics()
-    read_span_system_filter_values(
-        analytics,
-        project_ids=[PROJECT_ID],
-        metric_name="ended_reason",
-        now=NOW,
+@pytest.mark.django_db
+def test_the_picker_offers_the_reasons_the_list_shows(calls):
+    read = read_span_system_filter_values(
+        None, project_ids=[calls], metric_name="ended_reason", now=NOW
     )
 
-    query, _, _ = analytics.call
-    assert "'raw_log', 'endedReason'" in query
-    assert "'raw_log', 'disconnection_reason'" in query
-    assert "attrs_string['ended_reason']" in query
-    assert "latest_parent_span_id IS NULL OR latest_parent_span_id = ''" in query
-    assert "latest_observation_type = 'conversation'" in query
+    shown = {
+        ObservabilityService.process_raw_logs(
+            raw_log or {},
+            provider,
+            span_attributes={"ended_reason": "collector-ended-call"},
+        )["ended_reason"]
+        for provider, raw_log, extra in _CALLS.values()
+        if not extra
+    }
+    assert set(read.values) == shown
+    assert shown == {"assistant-ended-call", "user_hangup", "collector-ended-call"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "reason, kept",
+    [
+        ("assistant-ended-call", {"vapi"}),
+        ("user_hangup", {"retell"}),
+        ("collector-ended-call", {"vapi-none", "no-log"}),
+        ("of-a-chat", set()),
+    ],
+)
+def test_the_list_filter_compares_the_same_reason(calls, reason, kept):
+    item = {
+        "column_id": "ended_reason",
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": "in",
+            "filter_value": [reason],
+        },
+    }
+    window = (NOW - timedelta(days=1), NOW + timedelta(days=1))
+    assert scope.matching_unit_ids(calls, "traces", [item], window) == {
+        f"{calls}-{name}" for name in kept
+    }
 
 

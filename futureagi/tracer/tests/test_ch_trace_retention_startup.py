@@ -1,11 +1,11 @@
 """Startup authorization of ``manage.py ch_trace_retention``.
 
 ``manage.py ch_trace_retention`` runs ``ModelHubConfig.ready()`` before the
-command; ``call_command`` in test_ch_trace_retention_command does not, so
-these tests drive the real ``ready()`` with the command's argv.
+command; ``call_command`` does not, so these tests drive the real ``ready()``
+with the command's argv.
 
 - The plan (bare or ``--check``) only reads, so it starts in any process.
-- ``--apply`` drops or deletes ClickHouse partitions, so it starts only in a
+- ``--apply`` deletes spans from TrajectDB, so it starts only in a
   one-shot ``SERVICE_TYPE=bootstrap`` ``STARTUP_DB_MUTATION_MODE=operator``
   process or the explicit local mode.
 - Any other option form (abbreviations, ``=`` forms, unknown flags) stays
@@ -42,25 +42,11 @@ STARTUP_ENV = (
 PLAN_FORMS = [
     [],
     ["--check"],
-    # The go-live probe's scoped run.
-    ["--check", "--table", "spans", "--table", "traces"],
-    [
-        "--check",
-        "--table",
-        "spans",
-        "--partition",
-        "20200101",
-        "--org",
-        ORG,
-        "--max-gb",
-        "10",
-        "--oldest-first",
-        "--cluster",
-        "fi_cluster",
-    ],
+    ["--org", ORG],
+    ["--check", "--org", ORG, "--max-spans", "10"],
     ["--help"],
 ]
-APPLY = ["--apply", "--table", "spans", "--max-gb", "10"]
+APPLY = ["--apply", "--org", ORG, "--max-spans", "10"]
 
 
 @pytest.fixture(autouse=True)
@@ -183,15 +169,15 @@ def test_apply_starts_in_the_explicit_local_mode(monkeypatch):
         ["--check", "--apply"],
         ["--apply", "--check"],
         ["--check=1"],
-        ["--table=spans"],
-        ["--table", "--apply"],
-        ["--cluster", "--apply"],
-        ["--cluster", ""],
-        ["--partition", "--apply"],
-        ["--partition", "2020-01"],
-        ["--max-gb", "x"],
-        ["--max-gb", "-1"],
-        ["--max-gb"],
+        # Options of the ClickHouse command.
+        ["--check", "--table", "spans"],
+        ["--max-gb", "10"],
+        ["--max-spans=10"],
+        ["--max-spans", "x"],
+        ["--max-spans", "-1"],
+        ["--max-spans", "--apply"],
+        ["--max-spans"],
+        [f"--org={ORG}"],
         ["--org", "not-a-uuid"],
         ["--org", "--apply"],
         ["--o", "x"],
@@ -216,13 +202,4 @@ def test_guard_covers_every_command_option():
 
     own = option_strings(Command()) - option_strings(BaseCommand())
 
-    assert own == {
-        "--apply",
-        "--check",
-        "--cluster",
-        "--max-gb",
-        "--oldest-first",
-        "--org",
-        "--partition",
-        "--table",
-    }
+    assert own == {"--apply", "--check", "--max-spans", "--org"}

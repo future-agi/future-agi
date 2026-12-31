@@ -15,6 +15,7 @@ import pytest
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.topics import Topic, TopicAssignment, TopicConfig, TopicSessionFact
 from tracer.models.why import WhyExplanation
+from tracer.services.trajectdb.errors import TrajectDbConnectionError
 from tracer.services.why import (
     change_points,
     events,
@@ -203,11 +204,11 @@ def test_a_topic_release_cause_pairs_the_topics_own_sessions(
     def no_spans_read():
         raise AssertionError("a release is not read from the spans")
 
-    def no_cluster(*_):
-        raise events.NotConnected
+    def store_down(*_):
+        raise TrajectDbConnectionError("down")
 
     monkeypatch.setattr(explanations, "_behaviour", no_spans_read)
-    monkeypatch.setattr(events, "connected_rows", no_cluster)
+    monkeypatch.setattr(events, "connected_rows", store_down)
     explanations.summarise_behaviour(str(explanation.id))
     explanation.refresh_from_db()
     part = explanation.result["behaviour"]

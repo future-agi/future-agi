@@ -89,7 +89,7 @@ func TestCheckIngestBytesReadsOnlyCurrentPeriodKey(t *testing.T) {
 	orgID := "org-rollover"
 	mr, _, m := newEdgeMetering(t, orgID, "free")
 	now := time.Now().UTC()
-	prev := now.AddDate(0, -1, 0)
+	prev := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
 	if ObserveIngestKey(orgID, prev) == ObserveIngestKey(orgID, now) {
 		t.Fatalf("period keys must differ across months")
 	}

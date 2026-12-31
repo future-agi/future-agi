@@ -231,7 +231,7 @@ def test_resource_only_mark_on_other_stored_row_withholds_without_org_calls(
 
 
 def test_trace_evidence_read_timeout_fails_closed(
-    post_preview, project, sim_call, monkeypatch
+    auth_client, post_preview, project, sim_call, monkeypatch
 ):
     from tracer.services.read_deadlines import ReadDeadlineExceeded
 
@@ -249,9 +249,23 @@ def test_trace_evidence_read_timeout_fails_closed(
         "tracer.services.simulation_recordings.evidence_execute", unavailable
     )
 
-    trace_context = post_preview(trace.id)
+    run_eval = playground.run_eval_func
+    response = auth_client.post(
+        "/model-hub/eval-playground/",
+        {
+            "template_id": str(uuid.uuid4()),
+            "trace_id": str(trace.id),
+            "model": "",
+            "config": {"data_injection": {"trace_context": True}},
+        },
+        format="json",
+    )
 
-    assert trace_context is None
+    # Asked to retry; the evaluator never runs on a trace nobody could check.
+    assert response.status_code == 503, response.data
+    assert response.data["code"] == "service_unavailable"
+    assert RECORDING_URL not in str(response.data)
+    run_eval.assert_not_called()
 
 
 def test_trace_over_evidence_bound_served_in_strict_mode(

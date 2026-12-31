@@ -177,4 +177,4 @@ class TestRunEntryChInput:
         assert run_entry(entry) == EvalEntryStatus.ERRORED
         entry.refresh_from_db()
         assert entry.error is True
-        assert "ClickHouse" in (entry.error_message or "")
+        assert f"not found in project {project.id}" in (entry.error_message or "")

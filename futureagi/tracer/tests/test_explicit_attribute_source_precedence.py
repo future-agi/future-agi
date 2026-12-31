@@ -5,7 +5,7 @@ Native/omitted-family controls deliberately retain the legacy alias contract.
 """
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import pytest
@@ -57,19 +57,6 @@ COLLISIONS = (
 )
 
 
-# These compilers bind the attribute key as a parameter instead of inlining it,
-# so a key assertion against the raw SQL text no longer bites. Rendering with
-# the caller-owned scope params the builder expects (project/window) lets the
-# same assertion check the statement the database actually receives.
-_CALLER_SCOPE = {
-    "project_id": PROJECT,
-    "start_date": datetime(2026, 9, 1),
-    "end_date": datetime(2026, 9, 5),
-    "snapshot_start_date": datetime(2026, 9, 1),
-    "snapshot_end_date": datetime(2026, 9, 5),
-}
-
-
 @pytest.fixture(autouse=True, scope="session")
 def _drop_legacy_ch_spans_mvs():
     yield
@@ -102,9 +89,6 @@ def public(items):
 @pytest.mark.parametrize("family", ["SYSTEM_METRIC", "NORMAL", "TRACE_END_USER"])
 @pytest.mark.parametrize("key", ["user", "user_id", "user_id_type", "end_user_id"])
 def test_structural_user_aliases_still_use_dimension_or_native_column(family, key):
-    # ``end_user_id`` is a UUID column: a non-UUID literal compiles to a
-    # no-match fold that mentions no column at all, so the routing this test
-    # is about is only observable with a well-formed value.
     value = "00000000-0000-4000-8000-00000000000a"
     sql, params = ClickHouseFilterBuilderV2(project_id=PROJECT).translate(
         [
@@ -112,8 +96,8 @@ def test_structural_user_aliases_still_use_dimension_or_native_column(family, ke
         ]
     )
     assert key not in params.values()
-    assert "attrs_string" not in sql
-    assert "end_user" in sql
+    assert "attributes[" not in sql
+    assert "user_id IN" in sql
 
 
 @pytest.mark.parametrize("family", ["SYSTEM_METRIC", "NORMAL"])
@@ -144,16 +128,18 @@ def test_bounded_public_wire_accepts_raw_dates_without_replacing_native_window(k
     assert filters[1]["column_id"] == key
     assert filters[1]["filter_config"]["col_type"] == "SPAN_ATTRIBUTE"
     assert BaseQueryBuilder.parse_time_range(filters, strict=True) == (
-        datetime(2026, 9, 1),
-        datetime(2026, 9, 5),
+        datetime(2026, 9, 1, tzinfo=UTC),
+        datetime(2026, 9, 5, tzinfo=UTC),
     )
 
 
 @pytest.mark.parametrize("key", ["created_at", "start_time"])
 def test_raw_only_dates_retain_finite_default_window(key):
-    with patch("tracer.services.trajectdb.query_builders.base.datetime") as clock:
-        clock.utcnow.return_value = datetime(2026, 9, 5)
+    with patch(
+        "tracer.services.trajectdb.query_builders.base.datetime", wraps=datetime
+    ) as clock:
+        clock.now.return_value = datetime(2026, 9, 5, tzinfo=UTC)
         assert BaseQueryBuilder.parse_time_range([leaf(key)], strict=True) == (
-            datetime(2026, 8, 6),
-            datetime(2026, 9, 5),
+            datetime(2026, 8, 6, tzinfo=UTC),
+            datetime(2026, 9, 5, tzinfo=UTC),
         )

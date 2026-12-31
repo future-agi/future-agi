@@ -92,6 +92,8 @@ value_sets=(
   # HTTPS to TrajectDB with a private CA, bundled and external.
   "trajectdb-tls|examples/bundled.yaml ci/trajectdb-tls.yaml"
   "trajectdb-ca|examples/external.yaml ci/trajectdb-ca.yaml"
+  # Cold-storage durable writer, CA bundle, Workload Identity and read replicas.
+  "trajectdb-cold-storage|examples/bundled.yaml ci/trajectdb-cold-storage.yaml"
 )
 
 echo "== chart defaults: refuse to render, with guidance"
@@ -123,6 +125,12 @@ refused=(
   "collector ReadWriteOnce volume with two replicas|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.replicas=2"
   "collector ReadWriteOnce volume with autoscaling|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.autoscaling.enabled=true"
   "collector volume with an unknown access mode|fiCollector.persistence.accessMode must be ReadWriteOnce or ReadWriteMany|--set fiCollector.persistence.enabled=true --set fiCollector.persistence.accessMode=ReadOnlyMany"
+  "gateway admin token in ConfigMap|agentccGateway.config.admin.token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.token=t"
+  "gateway previous admin token in ConfigMap|agentccGateway.config.admin.previous_token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.previous_token=t"
+  "gateway control-plane token in ConfigMap|agentccGateway.config.control_plane.token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.token=t"
+  "gateway control-plane admin token in ConfigMap|agentccGateway.config.control_plane.admin_token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.admin_token=t"
+  "gateway webhook secret in ConfigMap|agentccGateway.config.control_plane.webhook_secret must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.webhook_secret=t"
+  "hosted/cloud gateway without durable Connected Accounts store|hosted/cloud gateway requires a durable Connected Accounts store|--set-string agentccGateway.extraEnv.CLOUD_DEPLOYMENT=US --set agentccGateway.redis.enabled=false"
   "gateway TLS without a Secret|agentccGateway.tls.existingSecret is required|--set agentccGateway.tls.enabled=true"
   "frontend TLS without a Secret|frontend.tls.existingSecret is required|--set frontend.tls.enabled=true"
   "gateway TLS overlaps HTTP|agentccGateway.tls.port must differ|--set agentccGateway.tls.enabled=true --set agentccGateway.tls.existingSecret=gw --set agentccGateway.tls.port=8080"
@@ -183,6 +191,7 @@ refused=(
   "bundled TrajectDB TLS without its CA|trajectdb.bundled.tls.enabled needs the CA that signed its certificate|--set trajectdb.bundled.tls.enabled=true --set trajectdb.bundled.tls.existingSecret=tdb --set trajectdb.bundled.tls.caKey="
   "a TrajectDB CA over plain HTTP|trajectdb.caCert is set but the pods reach TrajectDB over plain HTTP|--set trajectdb.caCert.secret=ca"
   "two TrajectDB CA sources|trajectdb.caCert.configMap or trajectdb.caCert.secret, not both|--set trajectdb.bundled.tls.enabled=true --set trajectdb.bundled.tls.existingSecret=tdb --set trajectdb.caCert.configMap=a --set trajectdb.caCert.secret=b"
+  "two TrajectDB objectStore CA sources|trajectdb.bundled.objectStore.caBundle.configMap or trajectdb.bundled.objectStore.caBundle.secret, not both|--set trajectdb.bundled.objectStore.enabled=true --set trajectdb.bundled.objectStore.uri=gs://bucket/prefix --set trajectdb.bundled.objectStore.caBundle.configMap=a --set trajectdb.bundled.objectStore.caBundle.secret=b"
   "two CA bundle sources|global.caBundle.configMap or global.caBundle.secret, not both|--set global.caBundle.configMap=a --set global.caBundle.secret=b"
   "air-gapped serving without its volume|global.airgap with serving.enabled needs serving.persistence.enabled|--set global.airgap=true --set serving.enabled=true"
   "half an OAuth client|auth.google needs both clientId and clientSecret|--set auth.google.clientId=x"

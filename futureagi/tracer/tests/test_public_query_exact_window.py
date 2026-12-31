@@ -1,4 +1,8 @@
-"""SQL-level exact DateTime64(6) window contracts for public Observe queries."""
+"""Exact window contracts for public Observe queries.
+
+A filter time is a whole microsecond, and spans are stored by nanosecond. Each
+statement must take the asked microsecond whole and nothing beside it.
+"""
 
 from __future__ import annotations
 
@@ -10,28 +14,39 @@ from tracer.services.public_query.builder import PublicObserveQueryBuilder
 from tracer.services.public_query.fields import RUNS, THREADS, TRACES, parse_order
 from tracer.services.public_query.translator import compile_public_filter
 
+pytestmark = pytest.mark.unit
+
 PROJECT_ID = "11111111-1111-4111-8111-111111111111"
-SUBSECOND_ISO = "2026-12-20T10:00:00.123456Z"
+SUBSECOND = datetime(2026, 12, 20, 10, 0, 0, 123456, tzinfo=UTC)
+WHOLE_SECOND = datetime(2026, 12, 20, 10, 0, 0, tzinfo=UTC)
 PAGE_START = datetime(2026, 12, 20, 0, 0, 0, tzinfo=UTC)
 PAGE_END = datetime(2026, 12, 21, 0, 0, 0, tzinfo=UTC)
+MICROSECOND = 1_000
+KINDS = [
+    ("runs", RUNS),
+    ("traces", TRACES),
+    ("threads", THREADS),
+    ("daily_traces", TRACES),
+    ("daily_usage", TRACES),
+    ("metrics", TRACES),
+]
 
 
-def _build_statement(
-    kind: str,
-    filters: list[dict],
-) -> tuple[str, dict]:
+def _ns(moment: datetime) -> int:
+    since = moment - datetime(1970, 1, 1, tzinfo=UTC)
+    seconds = since.days * 86_400 + since.seconds
+    return (seconds * 1_000_000 + since.microseconds) * 1_000
+
+
+def _build_statement(kind: str, filters: list[dict]) -> tuple[str, dict]:
     builder = PublicObserveQueryBuilder(project_id=PROJECT_ID, filters=filters)
-    if kind == "runs":
-        return builder.build_public_runs_page(
-            order=parse_order(RUNS, "-start_time"),
+    if kind in {"runs", "traces"}:
+        resource = RUNS if kind == "runs" else TRACES
+        return builder.build_page(
+            order=parse_order(resource, "-start_time"),
             keyset=None,
             limit=25,
-        )
-    if kind == "traces":
-        return builder.build_public_traces_page(
-            order=parse_order(TRACES, "-start_time"),
-            keyset=None,
-            limit=25,
+            roots_only=kind == "traces",
         )
     if kind == "threads":
         return builder.build_public_threads_page(
@@ -56,84 +71,42 @@ def _build_statement(
             interval="day",
             group=None,
             group_key=None,
-            metrics=["trace_count"],
-            groups_limit=10,
+            groups=None,
+            limit=10,
         )
     raise AssertionError(f"unexpected statement kind {kind!r}")
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("kind", "resource"),
-    [
-        ("runs", RUNS),
-        ("traces", TRACES),
-        ("threads", THREADS),
-        ("daily_traces", TRACES),
-        ("daily_usage", TRACES),
-        ("metrics", TRACES),
-    ],
-)
-def test_public_query_eq_start_time_renders_exact_microsecond_bounds(kind, resource):
-    filters = compile_public_filter(
-        resource,
-        f'eq(start_time,"{SUBSECOND_ISO}")',
-    )
+def _assert_window(kind: str, filters: list[dict], start: int, end: int) -> None:
     query, params = _build_statement(kind, filters)
-
-    assert "fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')" in query
-    assert "fromUnixTimestamp64Micro(%(end_date_exact_us)s, 'UTC')" in query
-    assert "%(start_date)s" not in query
-    assert "%(end_date)s" not in query
-    assert params["end_date_exact_us"] - params["start_date_exact_us"] == 1
+    assert "start_ns >= {window_start:Int64}" in query
+    assert "start_ns < {window_end:Int64}" in query
+    assert (params["window_start"], params["window_end"]) == (start, end)
 
 
-@pytest.mark.unit
-@pytest.mark.parametrize(
-    ("kind", "resource"),
-    [
-        ("runs", RUNS),
-        ("traces", TRACES),
-        ("threads", THREADS),
-        ("daily_traces", TRACES),
-        ("daily_usage", TRACES),
-        ("metrics", TRACES),
-    ],
-)
-def test_public_query_whole_second_bounds_keep_historical_placeholders(kind, resource):
+@pytest.mark.parametrize(("kind", "resource"), KINDS)
+def test_an_equal_start_time_is_its_whole_microsecond(kind, resource):
+    asked = SUBSECOND.isoformat().replace("+00:00", "Z")
+    filters = compile_public_filter(resource, f'eq(start_time,"{asked}")')
+    start = _ns(SUBSECOND)
+    _assert_window(kind, filters, start, start + MICROSECOND)
+
+
+@pytest.mark.parametrize(("kind", "resource"), KINDS)
+def test_the_window_of_the_request_ends_before_its_end(kind, resource):
+    end = datetime(2026, 12, 20, 11, 0, 0, tzinfo=UTC)
     filters = compile_public_filter(
-        resource,
-        None,
-        start_time=datetime(2026, 12, 20, 10, 0, 0, tzinfo=UTC),
-        end_time=datetime(2026, 12, 20, 11, 0, 0, tzinfo=UTC),
+        resource, None, start_time=WHOLE_SECOND, end_time=end
     )
-    query, params = _build_statement(kind, filters)
-
-    assert "%(start_date)s" in query
-    assert "%(end_date)s" in query
-    assert "start_date_exact_us" not in params
-    assert "end_date_exact_us" not in params
+    _assert_window(kind, filters, _ns(WHOLE_SECOND), _ns(end))
 
 
-@pytest.mark.unit
-def test_public_query_gt_and_lte_whole_second_use_microsecond_offset():
-    whole_second = "2026-12-20T10:00:00Z"
-    gt_filters = compile_public_filter(
-        RUNS,
-        f'gt(start_time,"{whole_second}")',
-        end_time=datetime(2026, 12, 20, 11, 0, 0, tzinfo=UTC),
-    )
-    gt_query, gt_params = _build_statement("runs", gt_filters)
-    assert "fromUnixTimestamp64Micro(%(start_date_exact_us)s, 'UTC')" in gt_query
-    assert gt_params["start_date_exact_us"] % 1_000_000 == 1
-    assert "end_date_exact_us" not in gt_params
+def test_greater_leaves_the_microsecond_out_and_less_or_equal_takes_it():
+    asked = "2026-12-20T10:00:00Z"
+    end = datetime(2026, 12, 20, 11, 0, 0, tzinfo=UTC)
+    after = compile_public_filter(RUNS, f'gt(start_time,"{asked}")', end_time=end)
+    _assert_window("runs", after, _ns(WHOLE_SECOND) + MICROSECOND, _ns(end))
 
-    lte_filters = compile_public_filter(
-        RUNS,
-        f'lte(start_time,"{whole_second}")',
-        start_time=datetime(2026, 12, 20, 9, 0, 0, tzinfo=UTC),
-    )
-    lte_query, lte_params = _build_statement("runs", lte_filters)
-    assert "fromUnixTimestamp64Micro(%(end_date_exact_us)s, 'UTC')" in lte_query
-    assert lte_params["end_date_exact_us"] % 1_000_000 == 1
-    assert "start_date_exact_us" not in lte_params
+    start = datetime(2026, 12, 20, 9, 0, 0, tzinfo=UTC)
+    until = compile_public_filter(RUNS, f'lte(start_time,"{asked}")', start_time=start)
+    _assert_window("runs", until, _ns(start), _ns(WHOLE_SECOND) + MICROSECOND)

@@ -1,15 +1,16 @@
 """Tests for the 0117 QueueItem.project backfill (RunPython).
 
-The migration resolves each NULL-project tracer source's project from ClickHouse
-via the LEAN id->project readers. Tests call the migration's backfill function
-directly with the live app registry and stub those readers, so no live CH runs.
+The migration resolves each NULL-project tracer source's project from TrajectDB.
+Tests call the migration's backfill function directly with the live app registry,
+over spans stored for them.
 """
 
 from __future__ import annotations
 
 import importlib
+import os
 import uuid
-from unittest import mock
+from datetime import UTC, datetime
 
 import pytest
 from django.apps import apps as django_apps
@@ -22,16 +23,34 @@ from model_hub.models.annotation_queues import (
 )
 from model_hub.models.choices import QueueItemSourceType, QueueItemStatus
 from tracer.models.project import Project
-from tracer.services.trajectdb.span_reader import SpanScope
+from tracer.services.trajectdb.apply_schema import TrajectDBHTTP
+from tracer.services.trajectdb.client import get_trajectdb_client
+from tracer.tests._tdb_seed import seed_spans
+
+pytestmark = pytest.mark.django_db
 
 _migration = importlib.import_module(
     "model_hub.migrations.0117_backfill_queueitem_project"
 )
+START = datetime(2026, 12, 1, 9, tzinfo=UTC)
 
-GET_READER = "tracer.services.trajectdb.span_reader.get_reader"
-SESSION_FIELDS = (
-    "tracer.services.trajectdb.trace_session_dict_reader.resolve_session_fields"
-)
+
+@pytest.fixture(autouse=True)
+def statements(monkeypatch):
+    """The store the migration is pointed at: each (SQL, answer) of it."""
+    monkeypatch.setenv(
+        "TRAJECTDB_URL", os.getenv("TRAJECTDB_URL") or get_trajectdb_client().base_url
+    )
+    sent: list[tuple[str, str]] = []
+    execute = TrajectDBHTTP.execute
+
+    def recorded(self, sql):
+        answer = execute(self, sql)
+        sent.append((sql, answer))
+        return answer
+
+    monkeypatch.setattr(TrajectDBHTTP, "execute", recorded)
+    return sent
 
 
 def _run_backfill():
@@ -48,8 +67,10 @@ def _make_project(*, organization, workspace, name="backfill-proj"):
     )
 
 
-def _queue(*, organization, workspace, user):
-    return AnnotationQueue.objects.create(
+@pytest.fixture
+def item(organization, workspace, user):
+    """Adds an item of a queue, without a project."""
+    queue = AnnotationQueue.objects.create(
         name=f"q-{uuid.uuid4().hex[:8]}",
         status=AnnotationQueueStatusChoices.ACTIVE.value,
         organization=organization,
@@ -57,174 +78,136 @@ def _queue(*, organization, workspace, user):
         created_by=user,
     )
 
+    def add(source_type, **source):
+        return QueueItem.objects.create(
+            queue=queue,
+            source_type=source_type.value,
+            organization=organization,
+            workspace=workspace,
+            status=QueueItemStatus.PENDING.value,
+            **source,
+        )
 
-def _item(*, queue, organization, workspace, source_type, **source):
-    return QueueItem.objects.create(
-        queue=queue,
-        source_type=source_type,
-        organization=organization,
-        workspace=workspace,
-        status=QueueItemStatus.PENDING.value,
-        **source,
+    return add
+
+
+def _store_span(project, *, span_id=None, trace_id=None, session_id=None):
+    seed_spans(
+        [
+            {
+                "project_id": str(project.id),
+                "trace_id": trace_id or str(uuid.uuid4()),
+                "id": span_id or f"span-{uuid.uuid4().hex[:12]}",
+                "trace_session_id": session_id,
+                "name": "root",
+                "observation_type": "llm",
+                "status": "OK",
+                "start_time": START,
+                "end_time": START,
+            }
+        ]
     )
 
 
-def _fake_reader(*, scope=None, roots=None):
-    reader = mock.MagicMock()
-    reader.__enter__.return_value = reader
-    reader.__exit__.return_value = False
-    reader.scope_by_ids.return_value = scope or {}
-    reader.root_ids_by_trace_ids.return_value = roots or {}
-    return reader
+def _project_of(queue_item):
+    queue_item.refresh_from_db()
+    return queue_item.project_id
 
 
-@pytest.mark.django_db
-def test_stamps_all_tracer_kinds_from_ch(organization, workspace, user):
-    """span / trace / session items resolve their project from CH and get stamped.
+def _span_item(item, span_id):
+    return item(QueueItemSourceType.OBSERVATION_SPAN, observation_span_id=span_id)
 
-    Fails on revert: without the migration the items keep project=NULL.
-    """
+
+def test_stamps_all_tracer_kinds_from_the_store(organization, workspace, item):
+    """span / trace / session items resolve their project and get stamped."""
     project = _make_project(organization=organization, workspace=workspace)
-    queue = _queue(organization=organization, workspace=workspace, user=user)
-
     span_id = f"span-{uuid.uuid4().hex[:12]}"
-    trace_id = str(uuid.uuid4())
-    session_id = str(uuid.uuid4())
-    span_item = _item(
-        queue=queue,
-        organization=organization,
-        workspace=workspace,
-        source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
-        observation_span_id=span_id,
-    )
-    trace_item = _item(
-        queue=queue,
-        organization=organization,
-        workspace=workspace,
-        source_type=QueueItemSourceType.TRACE.value,
-        trace_id=trace_id,
-    )
-    session_item = _item(
-        queue=queue,
-        organization=organization,
-        workspace=workspace,
-        source_type=QueueItemSourceType.TRACE_SESSION.value,
-        trace_session_id=session_id,
-    )
+    trace_id, session_id = str(uuid.uuid4()), str(uuid.uuid4())
+    _store_span(project, span_id=span_id)
+    _store_span(project, trace_id=trace_id)
+    _store_span(project, session_id=session_id)
+    items = [
+        _span_item(item, span_id),
+        item(QueueItemSourceType.TRACE, trace_id=trace_id),
+        item(QueueItemSourceType.TRACE_SESSION, trace_session_id=session_id),
+    ]
 
-    reader = _fake_reader(
-        scope={span_id: SpanScope(project_id=str(project.id), trace_id=trace_id)},
-        roots={trace_id: (f"root-{trace_id}", str(project.id))},
-    )
-    with (
-        mock.patch(GET_READER, return_value=reader),
-        mock.patch(
-            SESSION_FIELDS, return_value={session_id: {"project_id": str(project.id)}}
-        ),
-    ):
-        _run_backfill()
+    _run_backfill()
 
-    for item in (span_item, trace_item, session_item):
-        item.refresh_from_db()
-        assert str(item.project_id) == str(project.id)
+    assert [_project_of(one) for one in items] == [project.id] * 3
 
 
-@pytest.mark.django_db
-def test_unresolvable_source_left_null(organization, workspace, user):
-    queue = _queue(organization=organization, workspace=workspace, user=user)
-    span_item = _item(
-        queue=queue,
-        organization=organization,
-        workspace=workspace,
-        source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
-        observation_span_id=f"span-{uuid.uuid4().hex[:12]}",
-    )
-
-    with (
-        mock.patch(GET_READER, return_value=_fake_reader()),
-        mock.patch(SESSION_FIELDS, return_value={}),
-    ):
-        _run_backfill()
-
-    span_item.refresh_from_db()
-    assert span_item.project_id is None
+def test_unresolvable_source_left_null(item):
+    unknown = _span_item(item, f"span-{uuid.uuid4().hex[:12]}")
+    _run_backfill()
+    assert _project_of(unknown) is None
 
 
-@pytest.mark.django_db
-def test_project_in_other_org_left_null(organization, workspace, user):
+def test_project_in_other_org_left_null(workspace, item):
     """Fail-closed org guard: a resolved project in a DIFFERENT org is never
     stamped — a wrong project would make the scoped read miss the source."""
     other_org = Organization.objects.create(name="Other Org")
-    other_project = _make_project(organization=other_org, workspace=workspace)
-
-    queue = _queue(organization=organization, workspace=workspace, user=user)
     span_id = f"span-{uuid.uuid4().hex[:12]}"
-    span_item = _item(
-        queue=queue,
-        organization=organization,
-        workspace=workspace,
-        source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
-        observation_span_id=span_id,
+    _store_span(
+        _make_project(organization=other_org, workspace=workspace), span_id=span_id
     )
-
-    reader = _fake_reader(
-        scope={span_id: SpanScope(project_id=str(other_project.id), trace_id=None)}
-    )
-    with (
-        mock.patch(GET_READER, return_value=reader),
-        mock.patch(SESSION_FIELDS, return_value={}),
-    ):
-        _run_backfill()
-
-    span_item.refresh_from_db()
-    assert span_item.project_id is None
+    foreign = _span_item(item, span_id)
+    _run_backfill()
+    assert _project_of(foreign) is None
 
 
-@pytest.mark.django_db
-def test_clickhouse_outage_is_fail_open(organization, workspace, user):
-    """A CH outage during migrate must not raise (it would block the deploy);
+def test_store_outage_is_fail_open(organization, workspace, item, monkeypatch):
+    """An outage during migrate must not raise (it would block the deploy);
     the row simply stays NULL for a later run."""
-    queue = _queue(organization=organization, workspace=workspace, user=user)
-    span_item = _item(
-        queue=queue,
-        organization=organization,
-        workspace=workspace,
-        source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
-        observation_span_id=f"span-{uuid.uuid4().hex[:12]}",
-    )
+    project = _make_project(organization=organization, workspace=workspace)
+    span_id = f"span-{uuid.uuid4().hex[:12]}"
+    _store_span(project, span_id=span_id)
+    waiting = _span_item(item, span_id)
 
-    with mock.patch(GET_READER, side_effect=RuntimeError("clickhouse unreachable")):
+    def down(self, sql):
+        raise RuntimeError("store unreachable")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(TrajectDBHTTP, "execute", down)
         _run_backfill()  # must not raise
+    assert _project_of(waiting) is None
 
-    span_item.refresh_from_db()
-    assert span_item.project_id is None
+    _run_backfill()
+    assert _project_of(waiting) == project.id
 
 
-@pytest.mark.django_db
-def test_rerun_is_idempotent(organization, workspace, user):
+def test_rerun_is_idempotent(organization, workspace, item, statements):
     """After the first run stamps a row, a second run finds nothing to do."""
     project = _make_project(organization=organization, workspace=workspace)
-    queue = _queue(organization=organization, workspace=workspace, user=user)
     span_id = f"span-{uuid.uuid4().hex[:12]}"
-    span_item = _item(
-        queue=queue,
-        organization=organization,
-        workspace=workspace,
-        source_type=QueueItemSourceType.OBSERVATION_SPAN.value,
-        observation_span_id=span_id,
-    )
+    _store_span(project, span_id=span_id)
+    stamped = _span_item(item, span_id)
 
-    reader = _fake_reader(
-        scope={span_id: SpanScope(project_id=str(project.id), trace_id=None)}
-    )
-    with (
-        mock.patch(GET_READER, return_value=reader) as get_reader_mock,
-        mock.patch(SESSION_FIELDS, return_value={}),
-    ):
-        _run_backfill()
-        first_calls = get_reader_mock.call_count
-        _run_backfill()  # row is scoped now → filter matches nothing → no CH read
-        assert get_reader_mock.call_count == first_calls
+    _run_backfill()
+    assert len(statements) == 1
+    _run_backfill()  # row is scoped now → filter matches nothing → no read
+    assert len(statements) == 1
+    assert _project_of(stamped) == project.id
 
-    span_item.refresh_from_db()
-    assert str(span_item.project_id) == str(project.id)
+
+@pytest.mark.parametrize(
+    "hostile", ["x\\", "x\\') OR (1=1) --", "x') OR (1=1) --", "x'"]
+)
+def test_an_id_of_a_sender_stays_a_text(
+    organization, workspace, item, statements, hostile
+):
+    """A hostile id neither breaks the batch nor reaches another row."""
+    project = _make_project(organization=organization, workspace=workspace)
+    span_id = f"span-{uuid.uuid4().hex[:12]}"
+    _store_span(project, span_id=span_id)
+    odd = _span_item(item, hostile)
+
+    # Nothing has this id. A statement it changed would return other rows.
+    assert _migration._resolve_projects_via_trajectdb({hostile: [odd]}, {}, {}) == {}
+    ((_, answer),) = statements
+    assert answer.strip() == ""
+
+    plain = _span_item(item, span_id)
+    _run_backfill()
+    assert _project_of(plain) == project.id
+    assert _project_of(odd) is None

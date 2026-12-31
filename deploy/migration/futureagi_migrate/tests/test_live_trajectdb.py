@@ -52,7 +52,7 @@ def tsv_rows(text):
 def test_live_schema_backfill_reconcile_rollback_smoke(live_tdb, tmp_path):
     client=TrajectDBHTTP(f'http://127.0.0.1:{PORT}')
     plan=apply_schema(client, SCHEMA, dry_run=False)
-    assert len(plan)==7
+    assert len(plan)==len(list(SCHEMA.glob('*.sql')))>=7
     legacy=[{'project_id':'p','trace_id':'t1','span_id':'s1','timestamp':'2025-01-01T00:00:00Z','cost_usd':1.5,'input_tokens':2,'output_tokens':3,'status':'OK'}]
     insert('spans',[{'project_id':'p','trace_id':'t1','span_id':'s1','start_time_unix_nano':1735689600000000000,'end_time_unix_nano':1735689600000000100,'ingested_at_ns':100,'cost_usd':1.5,'input_tokens':2,'output_tokens':3,'status':'OK'}])
     vector=[{'organization_id':'o','eval_id':'e','item_key':'k','id':'v1','vector':[1.0,0.0],'vector_dim':2,'metadata_json':'{"tenant":"o"}','_version':1,'is_deleted':0}]

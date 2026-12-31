@@ -21,19 +21,19 @@ from tracer.services.read_deadlines.list_page_contract import list_page_exactnes
 
 pytestmark = pytest.mark.unit
 
-# The six ClickHouse read paths behind the four Observe list endpoints.
+# The six read paths behind the four Observe list endpoints.
 LIST_READ_PATHS = {
     "tracer/views/trace.py": (
-        "_list_traces_of_session_clickhouse",  # Trace list, User-detail Traces
-        "_list_voice_calls_clickhouse",  # Voice list
-        "_list_traces_clickhouse",  # prototype trace list
+        "_list_traces_of_session",  # Trace list, User-detail Traces
+        "_list_voice_calls",  # Voice list
+        "_list_traces",  # prototype trace list
     ),
     "tracer/views/observation_span.py": (
-        "_list_spans_clickhouse",  # Span list
-        "_list_spans_non_observe_clickhouse",  # prototype span list
+        "_list_spans",  # Span list
+        "_list_spans_of_version",  # prototype span list
     ),
     "tracer/views/trace_session.py": (
-        "_list_sessions_clickhouse",  # Session list, User-detail Sessions
+        "_list_sessions_page",  # Session list, User-detail Sessions
     ),
 }
 

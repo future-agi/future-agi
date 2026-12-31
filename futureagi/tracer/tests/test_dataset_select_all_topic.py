@@ -89,7 +89,7 @@ def _window() -> dict:
     }
 
 
-def _seed_traces(ch_seed, project, sessions) -> list[tuple[str, str]]:
+def _seed_traces(store_spans, project, sessions) -> list[tuple[str, str]]:
     """One CH-only trace (a root span) per entry of ``sessions``, in that
     session (None: in none). Returns ``[(trace_id, root_span_id), ...]``."""
     rows, traces = [], []
@@ -101,7 +101,7 @@ def _seed_traces(ch_seed, project, sessions) -> list[tuple[str, str]]:
             row["trace_session_id"] = session_id
         rows.append(row)
         traces.append((trace_id, root_id))
-    ch_seed(rows)
+    store_spans(rows)
     return traces
 
 
@@ -122,7 +122,7 @@ def _sort_into_topic(project, unit: str, unit_ids, name: str = "Refunds"):
     return refunds
 
 
-def _topic_scenario(ch_seed, project, unit: str):
+def _topic_scenario(store_spans, project, unit: str):
     """5 traces in the window, 2 of them in the topic (a sessions project
     puts both in one topic session). Returns the list's topic parameter, the
     topic's traces and every trace."""
@@ -130,10 +130,10 @@ def _topic_scenario(ch_seed, project, unit: str):
     if unit == "sessions":
         in_topic = str(uuid.uuid4())
         others = [str(uuid.uuid4()) for _ in range(3)]
-        traces = _seed_traces(ch_seed, project, [in_topic, in_topic, *others])
+        traces = _seed_traces(store_spans, project, [in_topic, in_topic, *others])
         topic = _sort_into_topic(project, "sessions", [in_topic])
     else:
-        traces = _seed_traces(ch_seed, project, [None] * 5)
+        traces = _seed_traces(store_spans, project, [None] * 5)
         topic = _sort_into_topic(project, "traces", [t for t, _ in traces[:2]])
     return f"want:{topic.id}", traces[:2], traces
 
@@ -186,13 +186,13 @@ def test_select_all_with_list_topic_adds_only_the_topics_traces(
     auth_client,
     observe_project,
     existing_dataset,
-    ch_seed,
+    store_spans,
     action,
     unit,
 ):
     mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
     mock_task.delay.return_value = None
-    param, in_topic, _ = _topic_scenario(ch_seed, observe_project, unit)
+    param, in_topic, _ = _topic_scenario(store_spans, observe_project, unit)
 
     response = _add(
         auth_client, action, observe_project, existing_dataset, list_topic=param
@@ -213,13 +213,13 @@ def test_select_all_ids_equal_the_trace_lists_ids_for_the_same_topic(
     auth_client,
     observe_project,
     existing_dataset,
-    ch_seed,
+    store_spans,
     action,
     unit,
 ):
     mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
     mock_task.delay.return_value = None
-    param, _, traces = _topic_scenario(ch_seed, observe_project, unit)
+    param, _, traces = _topic_scenario(store_spans, observe_project, unit)
 
     listed = auth_client.post(
         TRACE_LIST_URL,
@@ -258,12 +258,12 @@ def test_deselected_trace_is_subtracted_from_the_topic(
     auth_client,
     observe_project,
     existing_dataset,
-    ch_seed,
+    store_spans,
     action,
 ):
     mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
     mock_task.delay.return_value = None
-    param, in_topic, _ = _topic_scenario(ch_seed, observe_project, "traces")
+    param, in_topic, _ = _topic_scenario(store_spans, observe_project, "traces")
     (deselected, _), (_, kept_root) = in_topic
 
     response = _add(
@@ -288,13 +288,13 @@ def test_topics_off_ignores_list_topic_like_the_trace_list(
     auth_client,
     observe_project,
     existing_dataset,
-    ch_seed,
+    store_spans,
     monkeypatch,
     action,
 ):
     mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
     mock_task.delay.return_value = None
-    param, _, traces = _topic_scenario(ch_seed, observe_project, "traces")
+    param, _, traces = _topic_scenario(store_spans, observe_project, "traces")
     monkeypatch.setattr(gate, "topics_enabled", lambda _request: False)
 
     listed = auth_client.post(
@@ -333,13 +333,13 @@ def test_unresolvable_list_topic_is_refused_and_creates_no_dataset(
     existing_dataset,
     organization,
     workspace,
-    ch_seed,
+    store_spans,
     action,
     case,
 ):
     mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
     mock_task.delay.return_value = None
-    param, _, _ = _topic_scenario(ch_seed, observe_project, "traces")
+    param, _, _ = _topic_scenario(store_spans, observe_project, "traces")
     if case == "unknown":
         param = f"want:{uuid.uuid4()}"
     elif case == "malformed":
@@ -373,7 +373,7 @@ def test_truncated_topic_is_refused_and_creates_no_dataset(
     auth_client,
     observe_project,
     existing_dataset,
-    ch_seed,
+    store_spans,
     monkeypatch,
     action,
 ):
@@ -383,7 +383,7 @@ def test_truncated_topic_is_refused_and_creates_no_dataset(
     mock_check_allowed.return_value = DATASET_LIMIT_ALLOWED
     mock_task.delay.return_value = None
     _topics.live(observe_project, unit="traces")
-    traces = _seed_traces(ch_seed, observe_project, [None] * 3)
+    traces = _seed_traces(store_spans, observe_project, [None] * 3)
     topic = _sort_into_topic(observe_project, "traces", [t for t, _ in traces])
     before = Dataset.no_workspace_objects.count()
 
@@ -443,7 +443,7 @@ def test_list_topic_needs_select_all_filters_and_a_trace_selection(
 
 @pytest.mark.parametrize("column", ["trace_id", "session_id"])
 def test_bounded_trace_resolver_accepts_a_cap_size_id_list(
-    observe_project, organization, workspace, user, ch_seed, column
+    observe_project, organization, workspace, user, store_spans, column
 ):
     """A topic at the Trace list's cap is one ``in`` entry of 1,500 ids: the
     bounded scan takes it and returns only the seeded matches."""
@@ -452,7 +452,7 @@ def test_bounded_trace_resolver_accepts_a_cap_size_id_list(
 
     session = str(uuid.uuid4())
     traces = _seed_traces(
-        ch_seed, observe_project, [session, session, str(uuid.uuid4())]
+        store_spans, observe_project, [session, session, str(uuid.uuid4())]
     )
     matching = {trace_id for trace_id, _ in traces[:2]}
     picked = [session] if column == "session_id" else sorted(matching)

@@ -11,14 +11,16 @@ import csv
 import io
 import uuid
 from datetime import datetime
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from rest_framework import status
 
 from model_hub.models.ai_model import AIModel
 from tracer.models.project import Project
+from tracer.selectors.user_activity_slice import UserActivitySlice
 from tracer.services.users_list_manager import (
+    USER_LIST_CURSOR_ORDER,
     USERS_EXPORT_COLUMNS,
     UserCursorRead,
     UsersListManager,
@@ -82,6 +84,41 @@ def _cursor_read(rows):
     )
 
 
+def _stored_row(project_id):
+    """A user as the page statement returns it."""
+    row = _user_row(str(project_id))
+    return {
+        **row,
+        "end_user_id": str(row["end_user_id"]),
+        "user_id_hash": "",
+        "total_tokens": 18,
+        "input_tokens": 11,
+        "output_tokens": 7,
+        "num_llm_calls": 1,
+        "num_guardrails_triggered": 0,
+        "num_traces_with_errors": 0,
+        "activated_at": datetime(2026, 12, 1),
+        "last_active": datetime(2026, 12, 2),
+        "known_cost_fact_count": 1,
+        "unknown_cost_fact_count": 0,
+    }
+
+
+def _numbered_page(*project_ids):
+    """The numbered page's one statement answers with a user per project."""
+    rows = [
+        {**_stored_row(one), "total_count": len(project_ids)} for one in project_ids
+    ]
+    return patch("tracer.services.users_list_manager.read_rows", return_value=rows)
+
+
+def _cursor_page(*project_ids):
+    """The cursor page's slice is a user per project, and the last one."""
+    rows = [_stored_row(one) for one in project_ids]
+    found = (UserActivitySlice(rows, len(rows), False), (USER_LIST_CURSOR_ORDER,), ())
+    return patch.object(UsersListManager, "_read_cursor_slice", return_value=found)
+
+
 def _manager(*, project_id=None, names=None):
     names = {SUPPORT: "Support Bot", SALES: "Sales Bot"} if names is None else names
     return UsersListManager(
@@ -98,10 +135,7 @@ class TestUsersRowsNameTheirProject:
 
     def test_same_user_in_two_projects_is_two_rows_each_naming_its_project(self):
         manager = _manager()
-        rows = [_user_row(SUPPORT), _user_row(SALES)]
-        with patch.object(
-            UsersListManager, "_fetch_rows", return_value=(rows, 2, MagicMock())
-        ):
+        with _numbered_page(SUPPORT, SALES):
             # No django_db mark: labelling must not read the database.
             payload = manager.list_payload(page_size=25, current_page=0)
 
@@ -153,14 +187,10 @@ class TestUsersRowsNameTheirProject:
 
     def test_cursor_pages_name_their_projects(self):
         manager = _manager(project_id=SUPPORT)
-        cursor_read = _cursor_read([_user_row(SUPPORT)])
-        with patch.object(
-            UsersListManager, "_read_cursor_page", return_value=cursor_read
-        ) as read_page:
+        with _cursor_page(SUPPORT) as read_slice:
             result = manager.list_cursor_payload(page_size=25)
 
-        read_page.assert_called_once_with(page_size=25, cursor=None, page_wall=True)
-        assert result is cursor_read
+        read_slice.assert_called_once()
         assert result.payload["table"][0]["project_name"] == "Support Bot"
 
 
@@ -185,17 +215,14 @@ class TestUsersEndpointNamesProjects:
         support = self._project(organization, workspace, "Support Bot")
         sales = self._project(organization, workspace, "Sales Bot")
         deleted = self._project(organization, workspace, "Deleted Bot", deleted=True)
-        rows = [_user_row(support.id), _user_row(sales.id), _user_row(deleted.id)]
-        with patch.object(
-            UsersListManager, "_fetch_rows", return_value=(rows, 3, MagicMock())
-        ):
+        with _numbered_page(support.id, sales.id, deleted.id):
             response = auth_client.get(
                 "/tracer/users/",
                 {
                     # No project_id: the cross-project /dashboard/users read.
                     "page_size": 25,
                     "current_page_index": 0,
-                    # Explicit empty projection: no optional ClickHouse reads.
+                    # Explicit empty projection: no optional reads.
                     "requested_columns": "[]",
                 },
             )
@@ -219,11 +246,7 @@ class TestUsersEndpointNamesProjects:
         # /dashboard/users now lists `project_name` among its visible columns,
         # so it rides in `requested_columns`; the API must accept it.
         support = self._project(organization, workspace, "Support Bot")
-        with patch.object(
-            UsersListManager,
-            "_fetch_rows",
-            return_value=([_user_row(support.id)], 1, MagicMock()),
-        ):
+        with _numbered_page(support.id):
             response = auth_client.get(
                 "/tracer/users/",
                 {
@@ -240,12 +263,13 @@ class TestUsersEndpointNamesProjects:
         self, auth_client, organization, workspace
     ):
         # Real view export branch -> real list_cursor_payload wrapper -> real
-        # iter_export_csv; only the ClickHouse page read is stubbed.
+        # iter_export_csv; only the page read is stubbed.
         support = self._project(organization, workspace, "Support Bot")
         sales = self._project(organization, workspace, "Sales Bot")
-        page = _cursor_read([_user_row(support.id), _user_row(sales.id)])
-        with patch.object(UsersListManager, "_read_cursor_page", return_value=page):
-            response = auth_client.get("/tracer/users/", {"export": "true"})
+        with _cursor_page(support.id, sales.id):
+            response = auth_client.get(
+                "/tracer/users/", {"export": "true", "requested_columns": "[]"}
+            )
             body = b"".join(response.streaming_content).decode("utf-8")
 
         assert response.status_code == status.HTTP_200_OK

@@ -2463,6 +2463,36 @@ wins over the plain variable.
     text = "Per-query memory cap passed to the bundled TrajectDB server (`--max-query-memory-mb`, in MiB). On v1.14.2 this is per query, not a global server limit, so 512 MiB does not bound concurrent readers. Use 2–4 GiB host RAM only for small single-user/dev stores; multi-reader stores with 500k–2M+ spans need 16–32 GiB RAM headroom. TrajectDB v1.14.16 is expected to add `--max-total-query-memory-mb`. Helm: `trajectdb.bundled.maxQueryMemoryMb`."
 
     [[part.section.row]]
+    keys = ["TRAJECTDB_OBJECT_STORE_URI"]
+    default = "empty: the cold-storage overlay refuses to start"
+    setups = ["D"]
+    text = "Opt-in durable object-store URI for the cold-storage overlay, such as `gs://bucket/prefix`, `s3://bucket/prefix` or `file:///var/lib/trajectdb/objects`. The base Compose files never set it, so local development keeps its ordinary `/data` writer."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_OBJECT_STORE_PRIMARY", "TRAJECTDB_OBJECT_STORE_PUBLISH_INTERVAL_MS", "TRAJECTDB_NVME_CACHE_GB", "TRAJECTDB_BLOCK_CACHE_MB"]
+    default = "`true`, `1000`, `20`, `1024`"
+    setups = ["D"]
+    text = "Cold-storage writer controls. The overlay passes `--object-store-primary`, the publish interval in milliseconds, and local NVMe and RAM block-cache budgets to TrajectDB. Keep primary enabled for a durable writer that retains local memories and plans across restarts."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_GCS_ENDPOINT", "TRAJECTDB_GCS_CA_CERT"]
+    default = "empty: the provider endpoint"
+    setups = ["D"]
+    text = "Optional GCS API endpoint and custom root CA PEM consumed by the cold-storage overlay. Leave both empty for Google Cloud Storage with its normal endpoint and trust roots."
+
+    [[part.section.row]]
+    keys = ["GCS_HMAC_ACCESS_KEY_ID", "GCS_HMAC_SECRET_ACCESS_KEY", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"]
+    default = "empty: Workload Identity on GKE or the provider's ambient credentials"
+    setups = ["D", "H"]
+    text = "Optional object-store credentials. GCS HMAC pairs are used on Compose or non-GCP hosts, and S3 pairs are used for S3-compatible stores. `gcs_store.rs` does not parse `GOOGLE_APPLICATION_CREDENTIALS` JSON keyfiles; on GKE use Workload Identity, and on rehearsal VMs use `GCS_USE_GCLOUD_AUTH=1`."
+
+    [[part.section.row]]
+    keys = ["TRAJECTDB_TIER_WARM_DAYS", "TRAJECTDB_TIER_COLD_DAYS", "TRAJECTDB_TIER_TAPE_DAYS", "TRAJECTDB_TIER_EXPIRE_DAYS", "TRAJECTDB_KEEP_EVAL_SCORES_FOREVER"]
+    default = "`7`, `30`, `90`, `365`, `true`"
+    setups = ["D", "H"]
+    text = "Day thresholds and score preservation for `python manage.py apply_trajectdb_retention_policy`. The command converts them to seconds and refuses a non-monotonic sequence before calling TrajectDB's administrator retention endpoint."
+
+    [[part.section.row]]
     keys = ["TRAJECTDB_POOL_SIZE"]
     default = "`16`"
     setups = ["S", "D", "H"]

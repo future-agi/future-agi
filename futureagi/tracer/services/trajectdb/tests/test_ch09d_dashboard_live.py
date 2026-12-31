@@ -513,15 +513,31 @@ def _tables():
             [
                 {
                     "id": uid("c1"),
+                    "dataset_id": uid("d1"),
                     "name": "quality",
                     "source": "evaluation",
                     "source_id": TEMPLATE,
                 },
                 {
                     "id": uid("c2"),
+                    "dataset_id": uid("d1"),
                     "name": "price",
                     "source": "OTHERS",
                     "source_id": None,
+                },
+                {
+                    "id": uid("c3"),
+                    "dataset_id": uid("d2"),
+                    "name": "price",
+                    "source": "OTHERS",
+                    "source_id": None,
+                },
+                {
+                    "id": uid("c9"),
+                    "dataset_id": uid("d9"),
+                    "name": "quality",
+                    "source": "evaluation",
+                    "source_id": TEMPLATE,
                 },
             ]
         ),
@@ -529,9 +545,9 @@ def _tables():
     cells = [
         ("x1", "d1", "c1", "Pass", "pass"),
         ("x2", "d1", "c1", "fail", "pass"),
-        ("x3", "d1", "c2", "10", "error"),
-        ("x4", "d2", "c2", "20", "pass"),
-        ("x9", "d9", "c1", "pass", "pass"),
+        ("x3", "d1", "c2", "15", "error"),
+        ("x4", "d2", "c3", "20", "pass"),
+        ("x9", "d9", "c9", "pass", "pass"),
     ]
     yield (
         "pg_model_hub_cell",

@@ -8,6 +8,7 @@ from django.db.models.signals import post_save
 
 import model_hub.tasks  # noqa: F401 -- initialize the existing task import cycle
 from tracer.models.observation_span import EvalEntryStatus, EvalLogger
+from tracer.tests._tdb_seed import seed_span
 from tracer.utils.eval import evaluate_observation_span
 
 pytestmark = pytest.mark.django_db
@@ -27,6 +28,7 @@ def experiment(
         }
     ]
     project_version.save(update_fields=["eval_tags"])
+    seed_span(observation_span)
     return observation_span, custom_eval_config
 
 

@@ -1,14 +1,7 @@
-"""FI_SAVED_TAGS_ENABLED, the default-off flag of the saved_tags table (041).
+"""Tag edits and the ``saved_tags`` table.
 
-Off (the default): no reader queries or joins ``saved_tags`` and both tag
-endpoints run the Postgres-only edit they ran before 041, with the same request
-checks. On: point reads treat a missing table (UNKNOWN_TABLE, code 60) as "no
-saved tags" and raise every other error; JOIN readers leave the join out while a
-cached probe finds no table; a tag edit saves Postgres first, so a failed
-saved-tags write answers 500 and keeps the Postgres edit.
-
-Offline: fakes stand in for ClickHouse. The real-table behaviour is covered by
-the *_saved_tags*_ch25.py files.
+A tag edit saves Postgres first, so a failed saved-tags write answers 500 and
+keeps the Postgres edit. Fakes stand in for the writer here.
 """
 
 from __future__ import annotations
@@ -56,13 +49,8 @@ MEMORY_LIMIT = (
 
 
 @pytest.fixture
-def flag_off(settings):
-    settings.FI_SAVED_TAGS_ENABLED = False
-
-
-@pytest.fixture
-def flag_on(settings):
-    settings.FI_SAVED_TAGS_ENABLED = True
+def flag_on():
+    """TrajectDB always has the table: the flag is gone, and is as if on."""
 
 
 class _ProbeClient:
@@ -208,11 +196,6 @@ _OBJECT_NAME_MATCH = "JSONExtractString(latest_json_item_0, 'name')"
 # ── trace list row tags ───────────────────────────────────────────────────────
 
 
-def test_trace_list_row_tags_are_unchanged_with_the_flag_off(flag_off):
-    assert trace_views._trace_list_row_tags({"trace_tags": '["a"]'}) == '["a"]'
-    assert trace_views._trace_list_row_tags({"trace_tags": None}) == []
-
-
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [
@@ -278,15 +261,6 @@ def failing_writes(monkeypatch):
     monkeypatch.setattr(trace_views, "write_saved_tags", fail)
 
 
-@pytest.fixture
-def no_clickhouse_lookup(monkeypatch):
-    def refuse(*args, **kwargs):
-        raise AssertionError("a ClickHouse tenancy lookup ran")
-
-    monkeypatch.setattr(span_views, "span_project_in_scope", refuse)
-    monkeypatch.setattr(trace_views, "trace_project_in_scope", refuse)
-
-
 def _tag_span(client, span_id, tags):
     return client.post(SPAN_TAGS_URL, {"span_id": span_id, "tags": tags}, format="json")
 
@@ -298,46 +272,10 @@ def _tag_trace(client, trace_id, tags):
 
 
 @pytest.mark.django_db
-def test_flag_off_serializers_keep_tags_writable(flag_off, trace, pg_span):
-    assert TraceSerializer(trace).fields["tags"].read_only is False
-    assert ObservationSpanSerializer(pg_span).fields["tags"].read_only is False
-
-
-@pytest.mark.django_db
 def test_flag_on_serializers_take_tags_on_create_only(flag_on, trace, pg_span):
     assert TraceSerializer().fields["tags"].read_only is False
     assert TraceSerializer(trace).fields["tags"].read_only is True
     assert ObservationSpanSerializer(pg_span).fields["tags"].read_only is True
-
-
-@pytest.mark.django_db
-def test_flag_off_endpoints_are_postgres_only_with_the_old_checks(
-    flag_off, auth_client, trace, pg_span, writes, no_clickhouse_lookup
-):
-    # The span endpoint took any list before 041, objects included.
-    response = _tag_span(auth_client, pg_span.id, [{"name": "a"}, "b"])
-    assert response.status_code == 200, response.content
-    pg_span.refresh_from_db()
-    assert pg_span.tags == [{"name": "a"}, "b"]
-    assert _tag_span(auth_client, pg_span.id, "a").status_code == 400
-    # A span with no Postgres row is not found, with no ClickHouse lookup.
-    assert _tag_span(auth_client, "span_unknown", ["a"]).status_code == 400
-
-    # The trace endpoint stores non-blank strings (numbers as text) and
-    # extracts the name from {name, color} objects sent by the UI.
-    response = _tag_trace(auth_client, trace.id, [1, "x"])
-    assert response.status_code == 200, response.content
-    trace.refresh_from_db()
-    assert trace.tags == ["1", "x"]
-    response = _tag_trace(auth_client, trace.id, [{"name": "vip", "color": "#7857FC"}])
-    assert response.status_code == 200, response.content
-    trace.refresh_from_db()
-    assert trace.tags == ["vip"]
-    assert _tag_trace(auth_client, trace.id, [{"color": "#7857FC"}]).status_code == 400
-    assert _tag_trace(auth_client, trace.id, [{"name": 123}]).status_code == 400
-    assert _tag_trace(auth_client, trace.id, [{"name": ""}]).status_code == 400
-    assert _tag_trace(auth_client, trace.id, [""]).status_code == 400
-    assert writes == []
 
 
 @pytest.mark.django_db

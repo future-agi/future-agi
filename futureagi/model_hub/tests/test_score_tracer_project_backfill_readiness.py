@@ -1,43 +1,17 @@
 from __future__ import annotations
 
 import inspect
-from datetime import timedelta
+import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from django.core.management.base import CommandError
 from django.utils import timezone
 
 from model_hub.management.commands import backfill_score_tracer_project as subject
-
-
-class _Blocks:
-    def __init__(self, rows):
-        self.rows = rows
-
-    def __enter__(self):
-        return iter((self.rows,))
-
-    def __exit__(self, *_args):
-        return None
-
-
-class _ManagedClient:
-    def __init__(self, rows):
-        self.rows = rows
-        self.calls = []
-
-    def execute_read_block_stream(
-        self, query, params, *, timeout_ms=None, block_size=None
-    ):
-        self.calls.append(
-            {
-                "query": query,
-                "params": params,
-                "timeout_ms": timeout_ms,
-                "block_size": block_size,
-            }
-        )
-        return _Blocks(self.rows)
+from tracer.services.read_deadlines import ReadDeadline
+from tracer.services.trajectdb.writers.deletes import delete_spans
+from tracer.tests._tdb_seed import seed_spans
 
 
 def _score(*, created_at=None):
@@ -51,43 +25,53 @@ def _score(*, created_at=None):
     )
 
 
-def test_project_lookup_is_candidate_bounded_latest_state_and_managed():
-    client = _ManagedClient((("trace", "trace-1"), ("span", "span-1")))
+def _span(project_id, trace_id, span_id):
+    start = datetime(2026, 12, 1, 9, tzinfo=UTC)
+    return {
+        "project_id": project_id,
+        "trace_id": trace_id,
+        "id": span_id,
+        "name": "root",
+        "observation_type": "llm",
+        "status": "OK",
+        "start_time": start,
+        "end_time": start,
+    }
 
-    matches = subject._read_project_matches(
-        "00000000-0000-0000-0000-000000000001",
-        trace_ids=("trace-1",),
-        span_ids=("span-1",),
-        client=client,
+
+def test_project_lookup_returns_what_the_project_holds_live():
+    own, other = str(uuid.uuid4()), str(uuid.uuid4())
+    held, gone, foreign = (str(uuid.uuid4()) for _ in range(3))
+    seed_spans(
+        [
+            _span(own, held, f"{held}-span"),
+            _span(own, gone, f"{gone}-span"),
+            _span(other, foreign, f"{foreign}-span"),
+        ]
     )
+    delete_spans([(own, gone, f"{gone}-span")])
 
-    assert matches == {("trace", "trace-1"), ("span", "span-1")}
-    assert len(client.calls) == 1
-    call = client.calls[0]
-    assert call["timeout_ms"] == 9_500
-    assert call["timeout_ms"] < 10_000
-    assert call["block_size"] <= subject.DEFAULT_CHUNK_SIZE
-    assert call["params"]["score_trace_ids"] == ("trace-1",)
-    assert call["params"]["score_span_ids"] == ("span-1",)
-    compact_sql = " ".join(call["query"].split())
-    assert compact_sql.startswith("SELECT")
-    assert compact_sql.count("PREWHERE project_id = toUUID(") == 2
-    assert "trace_id IN %(score_trace_ids)s" in compact_sql
-    assert "id IN %(score_span_ids)s" in compact_sql
-    assert compact_sql.count("argMax(is_deleted, _version)") == 2
-    assert "FINAL" not in compact_sql
+    asked = [held, gone, foreign]
+    matches = subject._read_project_matches(
+        own, trace_ids=asked, span_ids=[f"{trace}-span" for trace in asked]
+    )
+    assert matches == {("trace", held), ("span", f"{held}-span")}
 
 
-def test_project_lookup_rejects_rows_outside_finite_request():
-    client = _ManagedClient((("trace", "not-requested"),))
+def test_project_lookup_is_one_bounded_read(monkeypatch):
+    budgets = []
+    start = ReadDeadline.start
 
-    with pytest.raises(subject.ScoreTracerProjectInvariantError):
-        subject._read_project_matches(
-            "00000000-0000-0000-0000-000000000001",
-            trace_ids=("trace-1",),
-            span_ids=(),
-            client=client,
-        )
+    def started(total_ms, *args, **kwargs):
+        budgets.append(total_ms)
+        return start(total_ms, *args, **kwargs)
+
+    monkeypatch.setattr(ReadDeadline, "start", started)
+    subject._read_project_matches(
+        str(uuid.uuid4()), trace_ids=("trace-1",), span_ids=("span-1",)
+    )
+    assert budgets == [subject.SPAN_READ_TIMEOUT_MS]
+    assert subject.SPAN_READ_TIMEOUT_MS < 10_000
 
 
 def test_score_classification_distinguishes_resolvable_ambiguous_and_orphan():
@@ -296,4 +280,3 @@ def test_gate_fails_when_a_resolvable_null_score_remains(monkeypatch):
 def test_original_migration_now_inherits_strict_default_without_rewrite():
     signature = inspect.signature(subject.backfill_tracer_project_ids)
     assert signature.parameters["allow_partial"].default is False
-    assert subject.CLICKHOUSE_READ_TIMEOUT_MS <= 10_000

@@ -1,13 +1,14 @@
-"""PG-free settle state-machine and indexed queue contract tests."""
+"""The settle state machine, and its queue in the store."""
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
 from tracer.services.derived_metrics.changes import (
+    BudgetedStore,
     MetricChangeReadError,
     MetricReadBudget,
     UnitKey,
@@ -16,15 +17,17 @@ from tracer.services.derived_metrics.changes import (
 from tracer.services.derived_metrics.settle import (
     UnitSnapshot,
     UnitState,
+    committed_unit_states,
     evaluate_settle,
     settle_due_page,
 )
+from tracer.services.derived_metrics.storage import UNIT_STATE
+from tracer.tests._metric_store import RecordingStore
 
 pytestmark = pytest.mark.unit
 NOW = datetime(2026, 10, 29, 12, tzinfo=UTC)
 KEY = UnitKey("conversation", "session-a")
 ARRIVAL = NOW - timedelta(minutes=30)
-ORG, PROJECT, ATTEMPT = (str(uuid4()) for _ in range(3))
 
 
 def snapshot(*, key=KEY, arrival=ARRIVAL, **kwargs):
@@ -145,88 +148,95 @@ def test_mismatched_source_key_rejected():
         evaluate(snapshot(key=UnitKey("conversation", "other")), previous=previous)
 
 
-class QueueAnalytics:
-    supports_per_query_read_settings = True
+class Queue:
+    """The stored queue of a project of its own, and what a manifest commits."""
 
-    def __init__(self, nominees, states):
-        self.nominees, self.states = nominees, states
-        self.calls = []
+    def __init__(self, *states):
+        self.org, self.project = uuid4(), uuid4()
+        self.store = RecordingStore()
+        self.committed, self.version = [], 0
+        if states:
+            self.put(*states)
 
-    def execute_ch_query(self, query, params, **kwargs):
-        self.calls.append((query, params, kwargs))
-        if "argMax" not in query:
-            after = (
-                (params["due_after_0"], params["due_after_1"])
-                if "due_after_0" in params
-                else None
-            )
-            keys = [
-                k
-                for k in self.nominees
-                if after is None or (k.level, k.unit_id) > after
-            ]
-            rows = [
-                {"level": k.level, "unit_id": k.unit_id}
-                for k in keys[: params["page_limit"]]
-            ]
-        else:
-            rows = [
-                {**s.payload(), "last_arrival_ns": s.last_arrival_ns}
-                for s in self.states
-                if (s.key.level, s.key.unit_id) in params["unit_keys"]
-            ]
-        return SimpleNamespace(data=rows)
+    def put(self, *states, committed=True):
+        """One more attempt with these states."""
+        attempt, generation = uuid4(), len(self.committed) + 1
+        rows = []
+        for state in states:
+            self.version += 1
+            stamp = {
+                "org_id": self.org,
+                "project_id": self.project,
+                "generation": generation,
+                "attempt_id": attempt,
+                "_version": self.version,
+            }
+            rows.append({**state.payload(), **stamp})
+        self.store.insert_logical(UNIT_STATE, rows)
+        if committed:
+            self.committed.append((generation, attempt))
+
+    @property
+    def scope(self):
+        committed = list(self.committed)
+        manifest = SimpleNamespace(
+            project_id=self.project,
+            checkpoint_attempt_id=None,
+            allowed_attempts=lambda: committed,
+        )
+        return (self.store, manifest), {"org_id": self.org, "project_id": self.project}
 
 
-def due(analytics, **kwargs):
-    return settle_due_page(
-        analytics,
-        org_id=ORG,
-        project_id=PROJECT,
-        committed_attempts=(ATTEMPT,),
-        now=NOW,
-        settle_minutes=30,
-        **kwargs,
-    )
+def due(queue, **kwargs):
+    args, scope = queue.scope
+    return settle_due_page(*args, **scope, now=NOW, settle_minutes=30, **kwargs)
 
 
 def state(key=KEY, **kwargs):
     return UnitState(key, ns(ARRIVAL), NOW - timedelta(days=30), NOW, **kwargs)
 
 
-def test_raw_superset_is_verified_then_latest_source_is_rechecked():
-    stale, renewed, excluded = (UnitKey("conversation", v) for v in ("b", "c", "d"))
-    analytics = QueueAnalytics(
-        [KEY, stale, renewed, excluded],
-        [
-            state(),
-            state(stale, is_deleted=True),
-            replace(state(renewed), due_at=NOW + timedelta(minutes=1)),
-        ],
+def test_only_the_newest_committed_state_of_a_unit_makes_it_due():
+    settled, renewed, aborted = (UnitKey("conversation", v) for v in ("b", "c", "d"))
+    # Every unit was due once.
+    queue = Queue(state(), state(settled), state(renewed))
+    queue.put(
+        state(settled, is_deleted=True),
+        replace(state(renewed), due_at=NOW + timedelta(minutes=1)),
     )
+    queue.put(state(aborted), committed=False)
     seen = []
 
-    def load(keys, budget):
+    def load(keys):
         seen.extend(keys)
         return {KEY: snapshot()}
 
-    page = due(analytics, load_latest=load)
+    page = due(queue, load_latest=load)
     assert seen == [KEY]
-    assert page.nominated == 4 and page.verified == 1
-    assert [u.status for u in page.updates] == ["settled"]
-    nominate, collapse = (call[0] for call in analytics.calls)
-    assert "is_deleted = 0 AND due_at <=" in nominate
-    assert "due_at >=" not in nominate and "FINAL" not in nominate
-    assert "DISTINCT" not in nominate and "ORDER BY level, unit_id" in nominate
-    assert analytics.calls[0][2]["settings"]["max_block_size"] == 1000
-    assert "attempt_id IN" in collapse and "argMax" in collapse
-    assert "is_deleted = 0" not in collapse and "due_at <=" not in collapse
-    assert analytics.calls[1][1]["committed_attempts"] == (ATTEMPT,)
+    assert [(u.state.key, u.status) for u in page.updates] == [(KEY, "settled")]
+
+
+def test_due_units_of_every_level_fill_one_page():
+    keys = [
+        UnitKey(level, f"{level}-{i}")
+        for level in ("conversation", "span", "trace")
+        for i in range(2)
+    ]
+    queue = Queue(*map(state, keys))
+
+    def load(asked):
+        return {k: snapshot(key=k, root_ended=True, span_ended=True) for k in asked}
+
+    page = due(queue, load_latest=load)
+    assert [u.state.key for u in page.updates] == keys and page.exhausted
+    first = due(queue, load_latest=load, page_size=3)
+    assert [u.state.key for u in first.updates] == keys[:3] and not first.exhausted
+    rest = due(queue, load_latest=load, page_size=4, after=first.after)
+    assert [u.state.key for u in rest.updates] == keys[3:] and rest.exhausted
 
 
 def test_fresh_arrival_from_loader_reschedules_a_verified_due_unit():
-    analytics = QueueAnalytics([KEY], [state()])
-    page = due(analytics, load_latest=lambda keys, budget: {KEY: snapshot(arrival=NOW)})
+    page = due(Queue(state()), load_latest=lambda keys: {KEY: snapshot(arrival=NOW)})
     assert page.updates[0].status == "open"
     assert page.updates[0].state.due_at == NOW + timedelta(minutes=30)
 
@@ -234,16 +244,14 @@ def test_fresh_arrival_from_loader_reschedules_a_verified_due_unit():
 def test_all_overdue_units_are_drained_after_outage_in_finite_pages():
     keys = [UnitKey("conversation", f"unit-{i}") for i in range(7)]
     states = [replace(state(k), due_at=NOW - timedelta(days=9)) for k in keys]
-    analytics = QueueAnalytics(keys, states)
+    queue = Queue(*states)
     after, settled, pages = None, [], 0
-    budget = MetricReadBudget()
     while True:
         page = due(
-            analytics,
-            load_latest=lambda ids, budget: {k: snapshot(key=k) for k in ids},
+            queue,
+            load_latest=lambda ids: {k: snapshot(key=k) for k in ids},
             after=after,
             page_size=2,
-            budget=budget,
         )
         settled.extend(u.state.key for u in page.updates)
         pages += 1
@@ -251,45 +259,29 @@ def test_all_overdue_units_are_drained_after_outage_in_finite_pages():
             break
         after = page.after
     assert pages == 4 and settled == keys
-    assert budget.attempts == 8
-    # Later pages use the key-prunable expanded keyset, not a tuple compare.
-    later = [q for q, p, _ in analytics.calls if "due_after_0" in p]
-    assert later and all(
-        "(level > %(due_after_0)s OR (level = %(due_after_0)s AND unit_id > "
-        "%(due_after_1)s))" in q
-        for q in later
-    )
-    tombstones = [replace(s, is_deleted=True) for s in states]
-    again = QueueAnalytics(keys, tombstones)
-    assert (
-        due(
-            again,
-            load_latest=lambda ids, budget: pytest.fail("must not load tombstones"),
-        ).updates
-        == ()
-    )
+    queue.put(*(replace(s, is_deleted=True) for s in states))
+    again = due(queue, load_latest=lambda ids: pytest.fail("must not load tombstones"))
+    assert again.updates == () and again.exhausted
 
 
 @pytest.mark.parametrize("failure", ["missing", "wrong_key"])
 def test_loader_must_prove_every_due_unit(failure):
-    analytics = QueueAnalytics([KEY], [state()])
     result = (
         {}
         if failure == "missing"
         else {KEY: snapshot(key=UnitKey("conversation", "wrong"))}
     )
     with pytest.raises(MetricChangeReadError):
-        due(analytics, load_latest=lambda keys, budget: result)
+        due(Queue(state()), load_latest=lambda keys: result)
 
 
-def test_late_read_failure_returns_no_partial_settles():
-    analytics = QueueAnalytics([KEY], [state()])
+def test_a_read_over_its_budget_returns_no_partial_settles():
+    queue = Queue(state(), state(UnitKey("trace", "t")))
+    # A read a level: the second one is refused.
+    queue.store = BudgetedStore(queue.store, MetricReadBudget(max_queries=1))
+    queue.store.rows = MethodType(RecordingStore.rows, queue.store)
     with pytest.raises(MetricChangeReadError, match="query budget"):
-        due(
-            analytics,
-            load_latest=lambda keys, budget: {KEY: snapshot()},
-            budget=MetricReadBudget(max_queries=1),
-        )
+        due(queue, load_latest=lambda keys: pytest.fail("nothing was settled"))
 
 
 def test_payload_contains_only_storage_lifecycle_fields():
@@ -301,58 +293,29 @@ def test_payload_contains_only_storage_lifecycle_fields():
         "first_seen",
         "due_at",
         "reopened",
-        "is_deleted",
+        "row_deleted",
     }
-    assert result["is_deleted"] is True
-
-
-def test_source_loader_consumes_the_same_budget_and_deadline():
-    analytics = QueueAnalytics([KEY], [state()])
-    shared = MetricReadBudget()
-
-    def loader(keys, budget):
-        assert budget is shared and budget.attempts == 2
-        budget.deadline = 0
-        return {KEY: snapshot()}
-
-    with pytest.raises(MetricChangeReadError, match="source deadline"):
-        due(analytics, load_latest=loader, budget=shared)
+    assert result["row_deleted"] == 1
 
 
 def test_duplicate_generation_rows_count_as_one_nominee():
-    analytics = QueueAnalytics([KEY, KEY, KEY], [state()])
-    page = due(analytics, load_latest=lambda keys, budget: {KEY: snapshot()})
-    assert page.nominated == 1 and page.verified == 1
+    queue = Queue(state())
+    queue.put(state())
+    queue.put(state())
+    page = due(queue, load_latest=lambda keys: {KEY: snapshot()})
+    assert page.nominated == 1
     assert [u.status for u in page.updates] == ["settled"]
 
 
 def test_committed_states_read_only_the_pinned_allowlist_in_bounded_batches():
-    from tracer.services.derived_metrics import changes
-    from tracer.services.derived_metrics.settle import committed_unit_states
-
-    keys = [UnitKey("conversation", f"u-{i:04d}") for i in range(changes.KEY_BATCH + 3)]
-    analytics = QueueAnalytics([], [state(k) for k in keys])
-    result = committed_unit_states(
-        analytics,
-        org_id=ORG,
-        project_id=PROJECT,
-        committed_attempts=(ATTEMPT,),
-        keys=keys,
-        budget=MetricReadBudget(),
-    )
-    assert set(result) == set(keys)
-    assert [len(p["unit_keys"]) for _, p, _ in analytics.calls] == [
-        changes.KEY_BATCH,
-        3,
-    ]
-    assert (
-        committed_unit_states(
-            analytics,
-            org_id=ORG,
-            project_id=PROJECT,
-            committed_attempts=(),
-            keys=keys,
-            budget=MetricReadBudget(),
-        )
-        == {}
-    )
+    keys = [UnitKey("conversation", f"u-{i:04d}") for i in range(1003)]
+    queue = Queue(*map(state, keys))
+    # Another attempt settled them all and was never committed.
+    queue.put(*(state(key, is_deleted=True) for key in keys), committed=False)
+    args, scope = queue.scope
+    result = committed_unit_states(*args, **scope, keys=keys)
+    assert result == {key: state(key) for key in keys}
+    queue.committed.clear()
+    args, scope = queue.scope
+    assert committed_unit_states(*args, **scope, keys=keys) == {}
+    assert committed_unit_states(args[0], None, **scope, keys=keys) == {}
