@@ -28,6 +28,7 @@ class DeactivateUserTool(BaseTool):
         from django.db import transaction
         from django.utils import timezone
 
+        from accounts.key_cache import disable_member_org_keys_on_commit
         from accounts.models.organization_invite import OrganizationInvite
         from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
@@ -141,6 +142,7 @@ class DeactivateUserTool(BaseTool):
                     actor=actor,
                 )
                 revoke_member_mcp_oauth_grants(target_user.id, organization_id=org.id)
+                disable_member_org_keys_on_commit(target_user.id, org)
                 if not has_other_orgs:
                     # Recorded as this organization's, so only it can turn the
                     # account back on.
