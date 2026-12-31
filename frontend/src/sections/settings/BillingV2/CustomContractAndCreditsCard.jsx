@@ -169,11 +169,14 @@ const CUSTOM_LIMIT_META = {
   },
 };
 
-function formatCadenceLabel(contract) {
+function formatCadenceLabel(contract, { isOneTimeCreditsOnly = false } = {}) {
   if (!contract) return "";
   const cadence = contract.billing_cadence;
   const months = Number(contract.billing_cycle_months);
   if (contract.payment_rail === "comped" && contract.plan_key === "startup") {
+    if (cadence === "one_time" || isOneTimeCreditsOnly) {
+      return "";
+    }
     return "Monthly";
   }
   switch (cadence) {
@@ -448,7 +451,9 @@ export default function CustomContractAndCreditsCard({
       ? "You are on the Startup Plan"
       : `You are on ${planDisplayName}`
     : `${planDisplayName} (${inactiveSuffix})`;
-  const cadenceLabel = formatCadenceLabel(customContract);
+  const cadenceLabel = formatCadenceLabel(customContract, {
+    isOneTimeCreditsOnly: hasCredits && isAllOnce,
+  });
   const railLabel = formatPaymentRailLabel(customContract);
   const cadenceAndRail = [cadenceLabel, railLabel].filter(Boolean).join(" · ");
   const contractPriceUsd = Number(customContract?.contract_price_usd);
