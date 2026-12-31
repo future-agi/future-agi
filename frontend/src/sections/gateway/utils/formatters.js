@@ -114,9 +114,9 @@ export function unknownCostText(log) {
 
 /**
  * Whether a request's cost is a control-plane estimate: the gateway tagged it
- * unpriced (so gateway budgets did not count it), while the control plane
- * recorded a positive cost from its catalogue. A cost that is not known yet is
- * no estimate.
+ * unpriced (blocking own-key budgets count it conservatively rather than using
+ * this estimate), while the control plane recorded a positive cost from its
+ * catalogue. A cost that is not known yet is no estimate.
  */
 export function isEstimatedCost(log) {
   if (!log || isCostPending(log)) return false;
@@ -131,7 +131,7 @@ export function isEstimatedCost(log) {
 }
 
 export const ESTIMATED_COST_HINT =
-  "Estimated cost from the control plane catalogue; gateway budgets did not count it.";
+  "Estimated cost from the control plane catalogue; blocking budgets count unpriced own-key calls conservatively until a model price override is set.";
 
 // A floor: the priced part of a total some of whose requests had no price.
 const AT_LEAST = "\u2265\u00a0";
@@ -178,8 +178,8 @@ export function estimatedNote(estimated, requests) {
  *   cell or custom display format (never "≥ <$0.0001");
  * - none: the amount (`cell`: formatCostCell, titled with the exact amount).
  * When estimated > 0, the rendered figure is marked with "(est.)" and its
- * title notes that part (or all) of the figure is an estimate not counted in
- * gateway budgets.
+ * title notes that part (or all) of the figure is an estimate while blocking
+ * budgets count unpriced own-key calls conservatively.
  * `format` replaces a fully priced amount's format (a non-zero amount it
  * rounds to zero uses shared display); `of` names the figure in the title
  * ("total", "average", "estimate"). Returns { text, title, unknown }.
@@ -219,7 +219,7 @@ export function costTotal(
           : `${AT_LEAST}${boundCost(amount)}`,
       title:
         est > 0
-          ? `${baseTitle} ${estimatedNote(est, total)} (not counted in gateway budgets).`
+          ? `${baseTitle} ${estimatedNote(est, total)} (blocking budgets count unpriced own-key calls conservatively).`
           : baseTitle,
       unknown: false,
     };
@@ -230,7 +230,7 @@ export function costTotal(
     const scope = known && est >= total ? `this ${of}` : `part of this ${of}`;
     return {
       text: `${shown} (est.)`,
-      title: `${estimatedNote(est, total)}, so ${scope} is an estimate not counted in gateway budgets.`,
+      title: `${estimatedNote(est, total)}, so ${scope} is an estimate; blocking budgets count unpriced own-key calls conservatively.`,
       unknown: false,
     };
   }
