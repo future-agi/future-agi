@@ -2909,6 +2909,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         temperature = request.validated_data.get("temperature")
         max_tokens = request.validated_data.get("max_tokens")
         top_p = request.validated_data.get("top_p")
+        reasoning_effort = request.validated_data.get("reasoning_effort")
         tools = request.validated_data.get("tools")
         tool_choice = request.validated_data.get("tool_choice")
         client = get_gateway_client()
@@ -2954,6 +2955,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     "temperature": temperature,
                     "max_tokens": max_tokens,
                     "top_p": top_p,
+                    "reasoning_effort": reasoning_effort,
                     "tools": tools,
                     "tool_choice": tool_choice,
                 },
@@ -2995,6 +2997,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                 temperature=prep["temperature"],
                 max_tokens=prep["max_tokens"],
                 top_p=prep["top_p"],
+                reasoning_effort=prep["reasoning_effort"],
             )
 
             # Extract guardrail info from response
@@ -3074,6 +3077,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     temperature=prep["temperature"],
                     max_tokens=prep["max_tokens"],
                     top_p=prep["top_p"],
+                    reasoning_effort=prep["reasoning_effort"],
                 ) as upstream_response:
                     yield from relay_chat_stream(upstream_response, model)
             except Exception as e:  # noqa: BLE001 - SSE boundary: fixed message, logged by class

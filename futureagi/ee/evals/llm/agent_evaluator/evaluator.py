@@ -1181,6 +1181,9 @@ class AgentEvaluator:
         data_injection: dict | None = None,
         summary: dict | None = None,
         few_shot_examples: list[dict] | None = None,
+        # Judge generation parameters (temperature, max_tokens, reasoning_effort)
+        model_params: dict | None = None,
+        reasoning_effort: str | None = None,
         # Context (set by eval_runner)
         organization_id: str | None = None,
         workspace_id: str | None = None,
@@ -1224,6 +1227,22 @@ class AgentEvaluator:
         self.workspace_id = workspace_id
         self.user_id = user_id
         self.template_format = kwargs.get("template_format", "mustache")
+        if self._is_turing or self._is_protect:
+            self._model_params: dict[str, Any] = {}
+        else:
+            from agentic_eval.core_evals.fi_evals.llm.custom_prompt_evaluator.evaluator import (
+                judge_model_params,
+            )
+
+            if reasoning_effort is not None:
+                merged_raw_params = (
+                    dict(model_params) if isinstance(model_params, dict) else {}
+                )
+                merged_raw_params["reasoning_effort"] = reasoning_effort
+            else:
+                merged_raw_params = model_params
+            self._model_params = judge_model_params(merged_raw_params)
+        self.reasoning_effort: str | None = self._model_params.get("reasoning_effort")
 
         # Token tracking (compatible with BaseEvaluator interface)
         self.token_usage = {
@@ -3138,8 +3157,9 @@ class AgentEvaluator:
             agent.llm_client = EvalLLMClient(
                 provider=_provider,
                 model=_model,
-                max_tokens=_default.max_tokens,
-                temperature=_default.temperature,
+                max_tokens=self._model_params.get("max_tokens", _default.max_tokens),
+                temperature=self._model_params.get("temperature", _default.temperature),
+                reasoning_effort=self.reasoning_effort,
                 **_client_kwargs,
             )
             # Preserve any response_format set externally before this point

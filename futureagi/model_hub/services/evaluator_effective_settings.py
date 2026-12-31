@@ -70,7 +70,14 @@ _READ_AT_TOP_LEVEL = frozenset({"choice_scores", "data_injection"})
 # every other key there with the definition's, or never reads it.
 _READ_FROM_CONFIG = {
     _AGENT: frozenset(
-        {"few_shot_examples", "kb_binding", "rule_prompt", "template_format"}
+        {
+            "few_shot_examples",
+            "kb_binding",
+            "model_params",
+            "reasoning_effort",
+            "rule_prompt",
+            "template_format",
+        }
     ),
     _PROMPT: frozenset(
         {
@@ -78,6 +85,7 @@ _READ_FROM_CONFIG = {
             "knowledge_base_id",
             "messages",
             "model_params",
+            "reasoning_effort",
             "rule_prompt",
             "system_prompt",
             "template_format",
@@ -103,8 +111,8 @@ _READ_FROM_CONFIG = {
 _WITH_OWN_PROMPT = ("choices", "custom_eval", "multi_choice")
 # Given to an evaluator only by its binding, even when the definition has a value.
 _BINDING_ONLY = {
-    _AGENT: frozenset({"kb_binding", "model_params"}),
-    _PROMPT: frozenset({"knowledge_base_id", "model_params"}),
+    _AGENT: frozenset({"kb_binding"}),
+    _PROMPT: frozenset({"knowledge_base_id"}),
     _DETERMINISTIC: frozenset(
         {"check_internet", "few_shots", "input", "input_type", "knowledge_base_id"}
     ),
@@ -508,6 +516,20 @@ def _single_settings(metric, config, inherited):
         for key, value in options.items()
         if not inherits(key, value, read=True)
     }
+    if (
+        "reasoning_effort" in run_config
+        and "reasoning_effort" in run_keys
+        and run_config["reasoning_effort"] is None
+        and any(
+            d.config.get("reasoning_effort") is not None
+            or (
+                isinstance(d.config.get("model_params"), dict)
+                and d.config["model_params"].get("reasoning_effort") is not None
+            )
+            for d in inherited.definitions
+        )
+    ):
+        kept_run["reasoning_effort"] = None
     for key, value in run_config.items():
         if key not in run_keys and key != "model":
             if not is_noise(key, value, read=False):

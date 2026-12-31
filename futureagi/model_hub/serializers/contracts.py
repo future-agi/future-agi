@@ -9,6 +9,10 @@ from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from agent_playground.templates.code_execution import CODE_LANGUAGES, MAX_CODE_CHARS
+from agentic_eval.core.utils.reasoning_capabilities import (
+    REASONING_EFFORT_LEVELS,
+    validate_judge_model_params,
+)
 from evaluations.decision_models import is_decision_model
 from model_hub.constants import (
     MAX_DATASET_COLUMN_CONCURRENCY,
@@ -43,6 +47,13 @@ from tracer.serializers.filters import (
     json_object_query_param_field,
     parse_filter_list_payload,
 )
+
+
+def _validate_judge_model_params_object(value: Any) -> None:
+    try:
+        validate_judge_model_params(value)
+    except ValueError as exc:
+        raise serializers.ValidationError(str(exc)) from exc
 
 
 def _validate_choice_scores_object(value: Any) -> None:
@@ -2229,6 +2240,12 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     check_internet = serializers.BooleanField()
     error_localizer_enabled = serializers.BooleanField()
     template_format = serializers.CharField()
+    model_params = serializers.JSONField(required=False, allow_null=True)
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
     aggregation_enabled = serializers.BooleanField()
     aggregation_function = serializers.CharField()
     composite_child_axis = serializers.CharField(required=False, allow_blank=True)
@@ -2905,6 +2922,16 @@ class EvalTemplateCreateV2RequestSerializer(serializers.Serializer):
         required=False,
         default="mustache",
     )
+    model_params = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        validators=[_validate_judge_model_params_object],
+    )
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
+        required=False,
+        allow_null=True,
+    )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         attrs = super().validate(attrs)
@@ -3047,6 +3074,16 @@ class EvalTemplateUpdateV2RequestSerializer(serializers.Serializer):
     is_draft = serializers.BooleanField(required=False, default=False)
     template_format = serializers.ChoiceField(
         choices=["mustache", "jinja"],
+        required=False,
+        allow_null=True,
+    )
+    model_params = serializers.JSONField(
+        required=False,
+        allow_null=True,
+        validators=[_validate_judge_model_params_object],
+    )
+    reasoning_effort = serializers.ChoiceField(
+        choices=list(REASONING_EFFORT_LEVELS),
         required=False,
         allow_null=True,
     )

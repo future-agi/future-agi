@@ -10,6 +10,13 @@ from typing import Any
 import httpx
 import structlog
 
+from agentic_eval.core.utils.reasoning_capabilities import (
+    bedrock_claude_effort_for_model,
+    claude_effort_for_model,
+    is_openai_reasoning_model,
+    parse_reasoning_effort,
+    resolve_reasoning_effort_for_model,
+)
 from ee.falcon_ai._compat import dispatch_worker, mark_paid_dispatch
 from ee.licensing.activation_client import (
     MAX_RETRY_AFTER_SECONDS,
@@ -180,6 +187,7 @@ class FalconLLMClient:
         model=None,
         max_tokens=None,
         temperature=None,
+        reasoning_effort: str | None = None,
         *,
         api_key: str | None = None,
         api_url: str | None = None,
@@ -240,6 +248,7 @@ class FalconLLMClient:
         self.enable_thinking = (
             os.environ.get("FALCON_AI_EXTENDED_THINKING", "").lower() == "true"
         )
+        self.reasoning_effort: str | None = parse_reasoning_effort(reasoning_effort)
 
         self._require_explicit_credentials = bool(require_explicit_credentials)
         self.aws_access_key_id = _clean_optional(aws_access_key_id)
@@ -429,6 +438,8 @@ class FalconLLMClient:
             "stream": True,
             "stream_options": {"include_usage": True},
         }
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         if tools:
             # Flatten $defs/$ref — Vertex/Gemini (a managed gateway target)
             # rejects JSON-Schema refs, mirroring _stream_openai. Without this
@@ -489,6 +500,11 @@ class FalconLLMClient:
         }
         if system_content.strip():
             body["system"] = system_content.strip()
+        bedrock_effort = bedrock_claude_effort_for_model(
+            self.model, self.reasoning_effort
+        )
+        if bedrock_effort:
+            body["output_config"] = {"effort": bedrock_effort}
 
         if tools:
             anthropic_tools = []
@@ -741,6 +757,9 @@ class FalconLLMClient:
         }
         if system_content.strip():
             payload["system"] = system_content.strip()
+        claude_effort = claude_effort_for_model(self.model, self.reasoning_effort)
+        if claude_effort:
+            payload["output_config"] = {"effort": claude_effort}
 
         # TODO: When FALCON_AI_EXTENDED_THINKING=true, add thinking parameter:
         # payload["thinking"] = {"type": "enabled", "budget_tokens": 4096}
@@ -932,6 +951,16 @@ class FalconLLMClient:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
+        effective_effort = resolve_reasoning_effort_for_model(
+            self.model, self.reasoning_effort, provider=self.provider
+        )
+        if effective_effort:
+            payload["reasoning_effort"] = effective_effort
+            if is_openai_reasoning_model(self.model):
+                if "max_tokens" in payload:
+                    payload["max_completion_tokens"] = payload.pop("max_tokens")
+                if effective_effort != "none" and payload.get("temperature") != 1.0:
+                    payload.pop("temperature", None)
         if tools:
             try:
                 payload["tools"] = _inline_refs(tools)

@@ -3868,6 +3868,17 @@ class EvalTemplateCreateV2View(APIView):
             # Store template_format in config
             config["template_format"] = template_format
 
+            if req.eval_type != "code":
+                merged_model_params = _merge_template_model_params(
+                    None,
+                    model_params=req.model_params,
+                    reasoning_effort=req.reasoning_effort,
+                    model_params_provided=req.model_params is not None,
+                    reasoning_effort_provided=req.reasoning_effort is not None,
+                )
+                if merged_model_params:
+                    config["model_params"] = merged_model_params
+
             # Mirror into config — FE form-load reads from config_snapshot.
             config["pass_threshold"] = req.pass_threshold
             config["choice_scores"] = req.choice_scores
@@ -4326,6 +4337,10 @@ class EvalTemplateDetailView(APIView):
             if detail_model in _legacy_model_map:
                 detail_model = _legacy_model_map[detail_model]
 
+            detail_model_params, detail_reasoning_effort = _extract_detail_model_params(
+                config
+            )
+
             response = EvalDetailResponse(
                 id=str(template.id),
                 name=template.name,
@@ -4375,6 +4390,8 @@ class EvalTemplateDetailView(APIView):
                 template_format=(template.config or {}).get(
                     "template_format", "mustache"
                 ),
+                model_params=detail_model_params,
+                reasoning_effort=detail_reasoning_effort,
                 aggregation_enabled=template.aggregation_enabled,
                 aggregation_function=template.aggregation_function,
                 composite_child_axis=template.composite_child_axis or "",
@@ -4404,7 +4421,67 @@ _COMPOSITE_SINGLE_UPDATE_REFUSAL = (
     "Update them through the composite evaluator endpoint instead."
 )
 _REMOTE_CHILD_REFUSAL = "Remote scorers cannot be used as composite children."
-_NULLABLE_GRADED_UPDATE_KEYS = frozenset({"choice_scores", "jev_mapping"})
+_NULLABLE_GRADED_UPDATE_KEYS = frozenset(
+    {"choice_scores", "jev_mapping", "model_params", "reasoning_effort"}
+)
+
+
+def _merge_template_model_params(
+    existing_config: dict | None,
+    *,
+    model_params: dict | None,
+    reasoning_effort: str | None,
+    model_params_provided: bool,
+    reasoning_effort_provided: bool,
+) -> dict | None:
+    """Merge template-level model_params and top-level reasoning_effort."""
+    if model_params_provided:
+        merged = dict(model_params) if isinstance(model_params, dict) else {}
+    else:
+        existing = (
+            existing_config.get("model_params")
+            if isinstance(existing_config, dict)
+            else None
+        )
+        merged = dict(existing) if isinstance(existing, dict) else {}
+        if (
+            isinstance(existing_config, dict)
+            and existing_config.get("reasoning_effort") is not None
+            and "reasoning_effort" not in merged
+        ):
+            merged["reasoning_effort"] = existing_config["reasoning_effort"]
+    if reasoning_effort_provided:
+        if reasoning_effort is None:
+            merged.pop("reasoning_effort", None)
+        else:
+            merged["reasoning_effort"] = reasoning_effort
+    return merged or None
+
+
+def _extract_detail_model_params(
+    config: dict | None,
+) -> tuple[dict | None, str | None]:
+    """Extract template-level model_params and reasoning_effort for detail API."""
+    from agentic_eval.core.utils.reasoning_capabilities import (
+        parse_reasoning_effort,
+    )
+
+    if not isinstance(config, dict):
+        return None, None
+    raw_params = config.get("model_params")
+    detail_model_params = (
+        dict(raw_params) if isinstance(raw_params, dict) and raw_params else None
+    )
+    raw_effort = (
+        detail_model_params.get("reasoning_effort")
+        if detail_model_params is not None
+        else None
+    )
+    if raw_effort is None:
+        raw_effort = config.get("reasoning_effort")
+    return detail_model_params, parse_reasoning_effort(raw_effort)
+
+
 _EVAL_TYPE_ID_MAP = {
     "agent": "AgentEvaluator",
     "llm": "CustomPromptEvaluator",
@@ -4986,6 +5063,32 @@ class EvalTemplateUpdateView(APIView):
                     if template.config is None:
                         template.config = {}
                     template.config["template_format"] = req.template_format
+
+                is_code_template = (
+                    template.eval_type == "code"
+                    or (template.config or {}).get("eval_type_id") == "CustomCodeEval"
+                )
+                model_params_provided = "model_params" in request.validated_data
+                reasoning_effort_provided = "reasoning_effort" in request.validated_data
+                if is_code_template:
+                    if isinstance(template.config, dict):
+                        template.config.pop("model_params", None)
+                        template.config.pop("reasoning_effort", None)
+                elif model_params_provided or reasoning_effort_provided:
+                    if template.config is None:
+                        template.config = {}
+                    merged_model_params = _merge_template_model_params(
+                        template.config,
+                        model_params=req.model_params,
+                        reasoning_effort=req.reasoning_effort,
+                        model_params_provided=model_params_provided,
+                        reasoning_effort_provided=reasoning_effort_provided,
+                    )
+                    if merged_model_params:
+                        template.config["model_params"] = merged_model_params
+                    else:
+                        template.config.pop("model_params", None)
+                    template.config.pop("reasoning_effort", None)
 
                 from model_hub.utils.jev_templates import (
                     drop_jev_model_from_code_eval,

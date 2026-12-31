@@ -227,3 +227,586 @@ class TestBindingReachesJudgeCall:
         default = _evaluator()
         assert evaluator.temperature == default.temperature
         assert evaluator.max_tokens_explicit is False
+
+
+class TestReasoningEffortJudgeModelParams:
+    @pytest.mark.parametrize(
+        "level",
+        ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    )
+    def test_accepts_all_canonical_reasoning_levels(self, level):
+        assert judge_model_params({"reasoning_effort": level}) == {
+            "reasoning_effort": level
+        }
+
+    def test_normalizes_case_and_whitespace_and_drops_invalid_levels(self):
+        assert judge_model_params(
+            {"temperature": 0.2, "max_tokens": 512, "reasoning_effort": " High "}
+        ) == {
+            "temperature": 0.2,
+            "max_tokens": 512,
+            "reasoning_effort": "high",
+        }
+        assert judge_model_params({"reasoning_effort": "ultra"}) == {}
+        assert judge_model_params({"reasoning_effort": ""}) == {}
+        assert judge_model_params({"reasoning_effort": True}) == {}
+        assert judge_model_params({"reasoning_effort": 3}) == {}
+
+    def test_runtime_allowed_keys_cover_both_custom_prompt_and_agent_evaluators(self):
+        for eval_type_id in ("CustomPromptEvaluator", "AgentEvaluator"):
+            assert "model_params" in _RUNTIME_ALLOWED_KEYS[eval_type_id]
+            assert "reasoning_effort" in _RUNTIME_ALLOWED_KEYS[eval_type_id]
+
+
+class TestEvaluatorReasoningEffortForwarding:
+    def test_gateway_call_forwards_reasoning_effort(self):
+        evaluator = _evaluator(
+            model="claude-opus-4-6",
+            api_key=None,
+            model_params={
+                "temperature": 0.2,
+                "max_tokens": 512,
+                "reasoning_effort": "max",
+            },
+        )
+        kwargs = _gateway_call(evaluator)
+        assert kwargs["reasoning_effort"] == "max"
+        assert kwargs["max_tokens"] == 512
+
+    def test_gateway_call_omits_reasoning_effort_when_unset(self):
+        evaluator = _evaluator(model="claude-opus-4-6", api_key=None)
+        kwargs = _gateway_call(evaluator)
+        assert "reasoning_effort" not in kwargs
+
+    def test_managed_route_call_forwards_reasoning_effort(self):
+        evaluator = _evaluator(
+            model="claude-opus-4-6",
+            api_key=None,
+            reasoning_effort="high",
+        )
+        captured: dict = {}
+
+        def _fake_managed(payload):
+            captured.update(payload)
+            return _response()
+
+        with (
+            patch.object(evaluator, "_managed_route_active", return_value=True),
+            patch.object(
+                evaluator, "_managed_route_completion", side_effect=_fake_managed
+            ),
+            patch.object(
+                evaluator,
+                "_managed_route_content",
+                return_value='{"result": "Pass", "explanation": "ok"}',
+            ),
+        ):
+            evaluator.call_llm(prompt=PROMPT, provider="anthropic")
+
+        assert captured["reasoning_effort"] == "high"
+        assert captured["model"] == "claude-opus-4-6"
+
+    def test_direct_litellm_openai_reasoning_swaps_max_tokens_and_drops_temperature(
+        self,
+    ):
+        evaluator = _evaluator(
+            model="gpt-5.2",
+            model_params={
+                "temperature": 0.2,
+                "max_tokens": 1024,
+                "reasoning_effort": "high",
+            },
+        )
+        kwargs = _litellm_call(evaluator)
+        assert kwargs["reasoning_effort"] == "high"
+        assert kwargs["max_completion_tokens"] == 1024
+        assert "max_tokens" not in kwargs
+        assert "temperature" not in kwargs
+
+    def test_direct_litellm_openai_reasoning_none_keeps_temperature(self):
+        evaluator = _evaluator(
+            model="gpt-5.2",
+            model_params={
+                "temperature": 0.2,
+                "max_tokens": 512,
+                "reasoning_effort": "none",
+            },
+        )
+        kwargs = _litellm_call(evaluator)
+        assert kwargs["reasoning_effort"] == "none"
+        assert kwargs["max_completion_tokens"] == 512
+        assert kwargs["temperature"] == 0.2
+
+    def test_direct_litellm_claude_reasoning_drops_non_unit_temperature(self):
+        with patch.object(LLM, "_init_client"):
+            evaluator = CustomPromptEvaluator(
+                rule_prompt="Is {{input}} polite?",
+                model="claude-opus-4-6",
+                api_key="sk-ant-test",
+                provider="anthropic",
+                model_params={"temperature": 0.2, "reasoning_effort": "max"},
+            )
+        with (
+            _quiet_accounting(evaluator),
+            patch("agentic_eval.core.llm.llm.check_litellm_payload_credentials"),
+            patch(
+                "agentic_eval.core.llm.llm.guarded_litellm_client",
+                side_effect=_no_client_kwargs,
+            ),
+            patch(
+                "agentic_eval.core.llm.llm.litellm.completion",
+                return_value=_response(),
+            ) as completion,
+        ):
+            evaluator.call_llm(prompt=PROMPT, provider="anthropic")
+        kwargs = completion.call_args.kwargs
+        assert kwargs["reasoning_effort"] == "max"
+        assert "temperature" not in kwargs
+
+    def test_top_level_reasoning_effort_overrides_model_params_value(self):
+        evaluator = _evaluator(
+            model="gpt-5.2",
+            model_params={"reasoning_effort": "low"},
+            reasoning_effort="xhigh",
+        )
+        assert evaluator.reasoning_effort == "xhigh"
+
+    def test_turing_judge_ignores_reasoning_effort(self):
+        evaluator = _evaluator(
+            model="turing_large",
+            api_key=None,
+            model_params={"reasoning_effort": "high"},
+            reasoning_effort="max",
+        )
+        assert evaluator.reasoning_effort is None
+
+    @pytest.mark.parametrize(
+        "model,effort",
+        [
+            ("gpt-4o", "high"),
+            ("o1-mini", "high"),
+            ("o3", "max"),
+            ("gpt-5", "max"),
+        ],
+    )
+    def test_direct_litellm_omits_unsupported_model_or_effort_level(
+        self, model, effort
+    ):
+        evaluator = _evaluator(
+            model=model,
+            model_params={
+                "temperature": 0.2,
+                "max_tokens": 512,
+                "reasoning_effort": effort,
+            },
+        )
+        kwargs = _litellm_call(evaluator)
+        assert "reasoning_effort" not in kwargs
+        assert kwargs["max_tokens"] == 512
+        assert kwargs["temperature"] == 0.2
+
+
+class TestAgentEvaluatorAndFalconReasoningEffort:
+    def test_agent_evaluator_stores_and_respects_turing_fixed_settings(self):
+        from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+
+        custom = AgentEvaluator(
+            rule_prompt="Check {{input}}",
+            model="claude-opus-4-6",
+            model_params={
+                "temperature": 0.3,
+                "max_tokens": 4096,
+                "reasoning_effort": "max",
+            },
+        )
+        assert custom.reasoning_effort == "max"
+        assert custom._model_params == {
+            "temperature": 0.3,
+            "max_tokens": 4096,
+            "reasoning_effort": "max",
+        }
+
+        overridden = AgentEvaluator(
+            rule_prompt="Check {{input}}",
+            model="claude-opus-4-6",
+            model_params={"reasoning_effort": "low"},
+            reasoning_effort="high",
+        )
+        assert overridden.reasoning_effort == "high"
+
+        turing = AgentEvaluator(
+            rule_prompt="Check {{input}}",
+            model="turing_large",
+            model_params={"temperature": 0.0, "reasoning_effort": "high"},
+            reasoning_effort="max",
+        )
+        assert turing.reasoning_effort is None
+        assert turing._model_params == {}
+
+    @pytest.mark.asyncio
+    async def test_falcon_managed_stream_forwards_reasoning_effort(self):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        captured: dict = {}
+
+        async def _fake_stream(payload):
+            captured.update(payload)
+            yield {"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]}
+
+        client = FalconLLMClient(model="claude-opus-4-6", reasoning_effort="max")
+        with patch(
+            "ee.licensing.managed_ai.stream_chat_completion", side_effect=_fake_stream
+        ):
+            chunks = [c async for c in client._stream_managed(PROMPT)]
+        assert len(chunks) == 1
+        assert captured["reasoning_effort"] == "max"
+
+    @pytest.mark.asyncio
+    async def test_falcon_openai_stream_forwards_reasoning_and_handles_o_series(self):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        captured: dict = {}
+
+        class _FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            async def aiter_lines(self):
+                yield "data: [DONE]"
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return _FakeResp()
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeAsyncClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, json=None, headers=None):
+                captured["json"] = json
+                return _FakeStreamCtx()
+
+        client = FalconLLMClient(
+            provider="openai",
+            model="gpt-5.2",
+            max_tokens=2048,
+            temperature=0.2,
+            reasoning_effort="high",
+            api_key="sk-test",
+            require_explicit_credentials=True,
+        )
+        with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
+            _ = [c async for c in client._stream_openai(PROMPT)]
+
+        assert captured["json"]["reasoning_effort"] == "high"
+        assert captured["json"]["max_completion_tokens"] == 2048
+        assert "max_tokens" not in captured["json"]
+        assert "temperature" not in captured["json"]
+
+    @pytest.mark.asyncio
+    async def test_falcon_anthropic_stream_emits_output_config_effort(self):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        captured: dict = {}
+
+        class _FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            async def aiter_lines(self):
+                yield "data: [DONE]"
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return _FakeResp()
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeAsyncClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, json=None, headers=None):
+                captured["json"] = json
+                return _FakeStreamCtx()
+
+        client = FalconLLMClient(
+            provider="anthropic",
+            model="claude-opus-4-6",
+            reasoning_effort="max",
+            api_key="sk-ant-test",
+            require_explicit_credentials=True,
+        )
+        with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
+            _ = [c async for c in client._stream_anthropic(PROMPT)]
+
+        assert captured["json"]["output_config"] == {"effort": "max"}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "model,effort",
+        [
+            ("gpt-4o", "high"),
+            ("o1-mini", "high"),
+            ("o1-mini-2024-09-12", "medium"),
+            ("o3", "max"),
+            ("gpt-5", "max"),
+        ],
+    )
+    async def test_falcon_openai_stream_omits_unsupported_model_or_level(
+        self, model, effort
+    ):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        captured: dict = {}
+
+        class _FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            async def aiter_lines(self):
+                yield "data: [DONE]"
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return _FakeResp()
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeAsyncClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, json=None, headers=None):
+                captured["json"] = json
+                return _FakeStreamCtx()
+
+        client = FalconLLMClient(
+            provider="openai",
+            model=model,
+            max_tokens=1024,
+            temperature=0.3,
+            reasoning_effort=effort,
+            api_key="sk-test",
+            require_explicit_credentials=True,
+        )
+        with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
+            _ = [c async for c in client._stream_openai(PROMPT)]
+
+        assert "reasoning_effort" not in captured["json"]
+        assert captured["json"]["max_tokens"] == 1024
+        assert captured["json"]["temperature"] == 0.3
+
+
+@pytest.mark.django_db
+class TestTemplateAndBindingReasoningEffortPropagation:
+    @pytest.fixture
+    def templates(self):
+        org = Organization.objects.create(name="Reasoning params org")
+        user = User.objects.create_user(
+            email="reasoning-params@example.invalid",
+            name="Reasoning params tester",
+            organization=org,
+        )
+        ws = Workspace.objects.create(
+            name="Reasoning params workspace", organization=org, created_by=user
+        )
+        llm_template = EvalTemplate.objects.create(
+            name="llm-reasoning-template",
+            organization=org,
+            workspace=ws,
+            model="gpt-5.2",
+            config={
+                **JUDGE_CONFIG,
+                "model": "gpt-5.2",
+                "model_params": {"temperature": 0.2, "reasoning_effort": "high"},
+            },
+            pass_threshold=0.5,
+        )
+        agent_template = EvalTemplate.objects.create(
+            name="agent-reasoning-template",
+            organization=org,
+            workspace=ws,
+            eval_type="agent",
+            model="claude-opus-4-6",
+            config={
+                "eval_type_id": "AgentEvaluator",
+                "output": "Pass/Fail",
+                "required_keys": ["input"],
+                "rule_prompt": "Check {{input}}",
+                "model": "claude-opus-4-6",
+                "model_params": {"reasoning_effort": "max"},
+            },
+            pass_threshold=0.5,
+        )
+        return SimpleNamespace(llm=llm_template, agent=agent_template, org=org, ws=ws)
+
+    def test_template_model_params_propagate_and_binding_overrides_cleanly(
+        self, templates
+    ):
+        with (
+            patch(
+                "evaluations.engine.instance._get_credentials",
+                return_value=("sk-test-not-real", "openai"),
+            ),
+            patch(
+                "evaluations.engine.params._get_few_shot_examples",
+                return_value=[],
+            ),
+            patch.object(LLM, "_init_client"),
+        ):
+            inherited, _ = create_eval_instance(
+                CustomPromptEvaluator,
+                templates.llm,
+                model="gpt-5.2",
+                organization_id=str(templates.org.id),
+                workspace_id=str(templates.ws.id),
+            )
+            assert inherited.temperature == 0.2
+            assert inherited.reasoning_effort == "high"
+
+            overridden, _ = create_eval_instance(
+                CustomPromptEvaluator,
+                templates.llm,
+                model="gpt-5.2",
+                runtime_config={
+                    "run_config": {"model_params": {"reasoning_effort": "low"}}
+                },
+                organization_id=str(templates.org.id),
+                workspace_id=str(templates.ws.id),
+            )
+            assert overridden.temperature == 0.2
+            assert overridden.reasoning_effort == "low"
+
+            cleared, _ = create_eval_instance(
+                CustomPromptEvaluator,
+                templates.llm,
+                model="gpt-5.2",
+                runtime_config={
+                    "run_config": {"model_params": {"reasoning_effort": None}}
+                },
+                organization_id=str(templates.org.id),
+                workspace_id=str(templates.ws.id),
+            )
+            assert cleared.temperature == 0.2
+            assert cleared.reasoning_effort is None
+
+            cleared_top_level, _ = create_eval_instance(
+                CustomPromptEvaluator,
+                templates.llm,
+                model="gpt-5.2",
+                runtime_config={"run_config": {"reasoning_effort": None}},
+                organization_id=str(templates.org.id),
+                workspace_id=str(templates.ws.id),
+            )
+            assert cleared_top_level.temperature == 0.2
+            assert cleared_top_level.reasoning_effort is None
+            # Template config must not be mutated in place
+            assert templates.llm.config["model_params"]["reasoning_effort"] == "high"
+
+            merged_and_cleared, _ = create_eval_instance(
+                CustomPromptEvaluator,
+                templates.llm,
+                model="gpt-5.2",
+                runtime_config={
+                    "run_config": {
+                        "model_params": {"temperature": 0.6},
+                        "reasoning_effort": None,
+                    }
+                },
+                organization_id=str(templates.org.id),
+                workspace_id=str(templates.ws.id),
+            )
+            assert merged_and_cleared.temperature == 0.6
+            assert merged_and_cleared.reasoning_effort is None
+
+    def test_agent_evaluator_inherits_template_and_accepts_binding_reasoning_effort(
+        self, templates
+    ):
+        from ee.evals.llm.agent_evaluator.evaluator import AgentEvaluator
+
+        inherited, _ = create_eval_instance(
+            AgentEvaluator,
+            templates.agent,
+            model="claude-opus-4-6",
+            organization_id=str(templates.org.id),
+            workspace_id=str(templates.ws.id),
+        )
+        assert inherited.reasoning_effort == "max"
+
+        overridden, _ = create_eval_instance(
+            AgentEvaluator,
+            templates.agent,
+            model="claude-opus-4-6",
+            runtime_config={"run_config": {"reasoning_effort": "medium"}},
+            organization_id=str(templates.org.id),
+            workspace_id=str(templates.ws.id),
+        )
+        assert overridden.reasoning_effort == "medium"
+
+        cleared_top_level, _ = create_eval_instance(
+            AgentEvaluator,
+            templates.agent,
+            model="claude-opus-4-6",
+            runtime_config={"run_config": {"reasoning_effort": None}},
+            organization_id=str(templates.org.id),
+            workspace_id=str(templates.ws.id),
+        )
+        assert cleared_top_level.reasoning_effort is None
+        assert templates.agent.config["model_params"]["reasoning_effort"] == "max"
+
+    def test_effective_settings_distinguishes_top_level_reasoning_reset(
+        self, templates
+    ):
+        from model_hub.services.evaluator_effective_settings import (
+            InheritedSettings,
+            effective_settings,
+        )
+
+        inherited_ctx = InheritedSettings(templates.llm, None, pinned=False)
+        inherited_metric = SimpleNamespace(
+            model="gpt-5.2",
+            error_localizer=False,
+            config={"mapping": {"input": "a"}, "run_config": {}},
+        )
+        reset_metric = SimpleNamespace(
+            model="gpt-5.2",
+            error_localizer=False,
+            config={
+                "mapping": {"input": "a"},
+                "run_config": {"reasoning_effort": None},
+            },
+        )
+        eff_inherited = effective_settings(inherited_metric, inherited_ctx)
+        eff_reset = effective_settings(reset_metric, inherited_ctx)
+        assert eff_inherited != eff_reset
+        assert eff_reset.config["run_config"]["reasoning_effort"] is None
