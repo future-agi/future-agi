@@ -985,9 +985,9 @@ def _usd_amount(credits: float) -> str:
     safe = max(0.0, value)
     if 0 < safe < 1:
         return "<$0.01"
-    usd = (
-        Decimal(str(safe / 100)) if safe >= 2**53 else Decimal(str(safe)) / Decimal(100)
-    )
+    whole = math.trunc(safe)
+    cents = whole + (1 if safe - whole >= 0.5 else 0)
+    usd = Decimal(str(float(cents) / 100))
     with localcontext() as ctx:
         exp = usd.as_tuple().exponent
         extra = abs(exp) if isinstance(exp, int) else 0

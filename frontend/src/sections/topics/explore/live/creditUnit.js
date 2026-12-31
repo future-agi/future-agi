@@ -19,7 +19,8 @@ export function creditsAsUsd(credits) {
   if (!Number.isFinite(credits)) return "–";
   const safe = Math.max(0, credits);
   if (safe > 0 && safe < 1) return "<$0.01";
-  const cents = Math.floor(safe + 0.5);
+  const whole = Math.trunc(safe);
+  const cents = whole + (safe - whole >= 0.5 ? 1 : 0);
   return (cents / CREDITS_PER_USD).toLocaleString("en-US", {
     style: "currency",
     currency: "USD",
