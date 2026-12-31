@@ -459,7 +459,7 @@ def shortened_response(
     return result
 
 
-def _largest_page(parameters: Any, name: str) -> int:
+def _largest_page(parameters: Any, name: str | None) -> int:
     schema = parameters.get(name) if isinstance(parameters, dict) else None
     maximum = schema.get("maximum") if isinstance(schema, dict) else None
     return maximum if isinstance(maximum, int) else _MAX_LIST_ITEMS
