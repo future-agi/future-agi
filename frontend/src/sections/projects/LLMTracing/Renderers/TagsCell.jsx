@@ -1,7 +1,10 @@
 import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Typography } from "@mui/material";
-import { normalizeTag } from "src/components/traceDetail/tagUtils";
+import {
+  normalizeTag,
+  normalizeTags,
+} from "src/components/traceDetail/tagUtils";
 import TagChip from "src/components/traceDetail/TagChip";
 import AddTagsPopover from "src/components/traceDetail/AddTagsPopover";
 
@@ -19,7 +22,7 @@ const TagsCell = ({
   const openRef = useRef(false);
   // The tags stored while the popover is open; null when none were saved.
   const savedTagsRef = useRef(null);
-  const tags = Array.isArray(value) ? value : [];
+  const tags = normalizeTags(value);
 
   // Resolve which single entity this cell tags from the grid context (trace
   // grid vs span grid). A trace row can also carry its root span_id and the
@@ -140,7 +143,7 @@ const TagsCell = ({
 };
 
 TagsCell.propTypes = {
-  value: PropTypes.array,
+  value: PropTypes.oneOfType([PropTypes.array, PropTypes.string]),
   traceId: PropTypes.string,
   spanId: PropTypes.string,
   // "trace" | "span" — which entity this grid tags. Disambiguates rows that

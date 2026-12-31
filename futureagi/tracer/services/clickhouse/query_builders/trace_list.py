@@ -5860,8 +5860,7 @@ class TraceListQueryBuilder(BaseQueryBuilder):
             "AS trace_tags"
         )
 
-    @staticmethod
-    def _trace_tags_join_sql() -> str:
+    def _trace_tags_join_sql(self) -> str:
         """Return an optional source join for the trace-tag projection."""
 
         return ""

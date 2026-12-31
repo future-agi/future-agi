@@ -310,6 +310,11 @@ def test_point_reads_treat_a_missing_table_as_no_saved_tags(flag_on, monkeypatch
     row = {"id": SPAN, "project_id": PROJECT, "tags": '["ingested"]'}
     physical_span_detail_reads._overlay_saved_tags(_analytics(error=missing), row)
     assert row["tags"] == '["ingested"]'
+    rows = [{"project_id": PROJECT, "id": SPAN, "tags": '["ingested"]'}]
+    span_views._overlay_saved_span_list_tags(
+        rows, analytics=_analytics(error=missing), project_id=PROJECT
+    )
+    assert rows[0]["tags"] == '["ingested"]'
     assert (
         read_saved_tags(
             analytics=_analytics(error=missing),
@@ -331,11 +336,79 @@ def test_point_reads_treat_a_missing_table_as_no_saved_tags(flag_on, monkeypatch
 
 
 def test_point_reads_raise_other_errors_with_the_flag_on(flag_on):
+    error = ServerException("memory", code=241)
     row = {"id": SPAN, "project_id": PROJECT, "tags": '["ingested"]'}
     with pytest.raises(ServerException):
-        physical_span_detail_reads._overlay_saved_tags(
-            _analytics(error=ServerException("memory", code=241)), row
+        physical_span_detail_reads._overlay_saved_tags(_analytics(error=error), row)
+    with pytest.raises(ServerException):
+        span_views._overlay_saved_span_list_tags(
+            [{"project_id": PROJECT, "id": SPAN, "tags": '["ingested"]'}],
+            analytics=_analytics(error=error),
+            project_id=PROJECT,
         )
+    with pytest.raises(ServerException):
+        read_saved_tags(
+            analytics=_analytics(error=error),
+            project_id=PROJECT,
+            entity_type="span",
+            entity_ids=[SPAN],
+        )
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_code"),
+    [
+        (ServerException("memory", code=241), "read_budget_exceeded"),
+        (ServerException("network", code=210), "clickhouse_query_failed"),
+    ],
+)
+def test_trace_detail_saved_tags_errors_return_503_with_flag_on(
+    flag_on, monkeypatch, error, expected_code
+):
+    from inspect import unwrap
+
+    from tracer.models.trace import Trace
+    from tracer.services.clickhouse.v2 import trace_detail_reads
+    from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+        retrieve_trace_detail_ch,
+    )
+
+    detail_read = SimpleNamespace(
+        project_id=PROJECT,
+        spans=[{"id": SPAN}],
+        eval_config_ids=(),
+        query_count=1,
+        elapsed_ms=1.0,
+    )
+    project_qs = MagicMock()
+    project_qs.values_list.return_value = [PROJECT]
+    project_mgr = MagicMock()
+    project_mgr.filter.return_value = project_qs
+    trace_mgr = MagicMock()
+    trace_mgr.filter.return_value.first.return_value = None
+    monkeypatch.setattr(Project, "no_workspace_objects", project_mgr)
+    monkeypatch.setattr(Trace, "objects", trace_mgr)
+    monkeypatch.setattr(
+        trace_views, "_project_workspace_scope_q", lambda *_a, **_kw: MagicMock()
+    )
+    monkeypatch.setattr(
+        trace_views, "_resolve_recorded_experiment_trace", lambda *_a, **_kw: None
+    )
+    monkeypatch.setattr(
+        trace_detail_reads, "read_trace_detail", lambda **_kw: detail_read
+    )
+    analytics = _analytics(error=error)
+
+    with pytest.raises(
+        trace_detail_reads.TraceDetailReadUnavailable, match=expected_code
+    ):
+        retrieve_trace_detail_ch(MagicMock(), SimpleNamespace(), TRACE, analytics)
+
+    monkeypatch.setattr(trace_views, "V2AnalyticsQueryService", lambda: analytics)
+    response = unwrap(trace_views.TraceView.retrieve)(
+        trace_views.TraceView(), SimpleNamespace(), pk=TRACE
+    )
+    assert response.status_code == 503
 
 
 # ── JOIN readers: trace list, trace tag filter, tag suggestions ──────────────
@@ -428,9 +501,44 @@ def test_trace_list_select_and_join_agree_when_the_table_appears(flag_on, table)
 # ── trace list row tags ───────────────────────────────────────────────────────
 
 
-def test_trace_list_row_tags_are_unchanged_with_the_flag_off(flag_off):
-    assert trace_views._trace_list_row_tags({"trace_tags": '["a"]'}) == '["a"]'
+def test_trace_list_row_tags_are_parsed_with_the_flag_off(flag_off):
+    assert trace_views._trace_list_row_tags({"trace_tags": '["a"]'}) == ["a"]
     assert trace_views._trace_list_row_tags({"trace_tags": None}) == []
+
+
+def test_span_list_saved_overlay_preserves_repeated_adds_and_clear(settings):
+    from types import SimpleNamespace
+
+    settings.FI_SAVED_TAGS_ENABLED = True
+    analytics = MagicMock()
+    analytics.execute_ch_query.side_effect = [
+        SimpleNamespace(
+            data=[{"entity_id": SPAN, "latest_tags": '["real", "sdk", "hot"]'}]
+        ),
+        SimpleNamespace(
+            data=[
+                {
+                    "entity_id": SPAN,
+                    "latest_tags": '["real", "sdk", "hot", "new"]',
+                }
+            ]
+        ),
+        SimpleNamespace(data=[{"entity_id": SPAN, "latest_tags": "[]"}]),
+    ]
+    rows = [{"project_id": PROJECT, "id": SPAN, "tags": '["real", "sdk"]'}]
+    span_views._overlay_saved_span_list_tags(
+        rows, analytics=analytics, project_id=PROJECT
+    )
+    assert rows[0]["tags"] == ["real", "sdk", "hot"]
+    span_views._overlay_saved_span_list_tags(
+        rows, analytics=analytics, project_id=PROJECT
+    )
+    assert rows[0]["tags"] == ["real", "sdk", "hot", "new"]
+    rows[0]["tags"] = '["real", "sdk", "hot", "new"]'
+    span_views._overlay_saved_span_list_tags(
+        rows, analytics=analytics, project_id=PROJECT
+    )
+    assert rows[0]["tags"] == []
 
 
 @pytest.mark.parametrize(
