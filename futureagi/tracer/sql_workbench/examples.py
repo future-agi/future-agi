@@ -170,7 +170,7 @@ LIMIT 50""",
     Example(
         "costly-users-ranked",
         "Costliest users, ranked",
-        "Dense rank and share of the cost of all traces with a user. Often only "
+        "Dense rank and share of the project's cost in traces with a user. Often only "
         "the root span has the user id and its child spans have the cost, so a "
         "span without a user id counts for the user of its trace, or for one of "
         "them if there are several. With several million spans, use a shorter window.",
