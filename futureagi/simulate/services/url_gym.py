@@ -112,7 +112,10 @@ def _validate_https_public_url(url: Any) -> tuple[str | None, str | None]:
             "URL must not contain whitespace, control characters, or backslashes",
         )
 
-    parsed = urlsplit(url)
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None, "URL is not a valid https:// URL"
     if parsed.scheme.lower() != "https":
         return None, "URL must use https://"
     if (
@@ -150,7 +153,10 @@ def _validate_extra_origin(entry: Any) -> str | None:
         return "extra_origins entries must not include username or password credentials"
 
     if "://" in entry:
-        parsed = urlsplit(entry)
+        try:
+            parsed = urlsplit(entry)
+        except ValueError:
+            return f"extra_origins entry {entry!r} is not a valid origin"
         if parsed.scheme.lower() != "https":
             return f"extra_origins entry {entry!r} must use https://"
         if parsed.username is not None or parsed.password is not None:
@@ -168,7 +174,10 @@ def _validate_extra_origin(entry: Any) -> str | None:
     else:
         if any(sep in entry for sep in ("/", "?", "#")):
             return f"extra_origins entry {entry!r} must be an origin or hostname"
-        parsed = urlsplit(f"https://{entry}")
+        try:
+            parsed = urlsplit(f"https://{entry}")
+        except ValueError:
+            return f"extra_origins entry {entry!r} is not a valid origin"
         if parsed.username is not None or parsed.password is not None:
             return "extra_origins entries must not include username or password credentials"
         try:

@@ -15,8 +15,12 @@ from simulate.models.harness_quality_review import (
     HarnessScenarioQualityReview,
     QualityReviewStatus,
 )
-from simulate.models.hosted_harness import HostedHarnessJob
-from simulate.selectors.harness_named_suites import current_scenario_revisions
+from simulate.models.hosted_harness import HostedHarnessJob, HostedHarnessScenario
+from simulate.selectors.harness_named_suites import (
+    ScenarioRevisionSnapshot,
+    current_scenario_revisions,
+    scenario_content_digest,
+)
 from simulate.selectors.harness_quality_review import (
     ScenarioQualityReviewItem,
     serialize_quality_review,
@@ -30,6 +34,87 @@ from simulate.services.hosted_harness import HostedHarnessError
 
 def _invalid(message: str) -> HostedHarnessError:
     return HostedHarnessError("quality_review_invalid", message, status_code=400)
+
+
+def _scenario_row_content(row: HostedHarnessScenario) -> dict[str, Any]:
+    """Build a canonical scenario content dict from an indexed HostedHarnessScenario row."""
+    from simulate.services.harness_versioning.release_versions import ROW_MEMBER_FIELDS
+    from simulate.services.harness_versioning.versions import OPTIONAL_MEMBER_FIELDS
+
+    content: dict[str, Any] = {}
+    for field in (*ROW_MEMBER_FIELDS, "sources", "surface_task"):
+        value = getattr(row, field, None)
+        if field in OPTIONAL_MEMBER_FIELDS and not value:
+            continue
+        content[field] = value
+    return content
+
+
+def _draft_digests(
+    environment: HostedHarnessJob, keys: Iterable[str]
+) -> dict[str, str]:
+    """Resolve scenario content digests from an open suite draft, when present."""
+    from simulate.services.harness_versioning import drafts
+    from simulate.services.harness_versioning.versions import _member_content
+
+    wanted = set(keys)
+    if not wanted or not drafts.drafts_apply(environment):
+        return {}
+    head = drafts.environment_head(environment)
+    draft = drafts.fresh_draft(head, "suite") if head is not None else None
+    if draft is None:
+        return {}
+    documents = draft.documents or {}
+    docs_by_token = {
+        drafts.document_token(doc): doc
+        for doc in documents.get("scenarios") or []
+        if isinstance(doc, dict)
+    }
+    digests: dict[str, str] = {}
+    for pair in documents.get("pairs") or []:
+        key = str(pair.get("key") or "")
+        if key not in wanted:
+            continue
+        doc = docs_by_token.get(
+            drafts.document_token({"scenario_key": pair.get("doc_key")})
+        )
+        if doc is not None:
+            digests[key] = scenario_content_digest(_member_content(doc))
+    return digests
+
+
+def _resolve_review_digests(
+    *,
+    environment: HostedHarnessJob,
+    scenario_keys: list[str],
+    published_revisions: dict[str, ScenarioRevisionSnapshot],
+) -> dict[str, str]:
+    """Resolve non-empty scenario content digests across published versions, drafts, and indexed rows."""
+    digests: dict[str, str] = {
+        key: snapshot["digest"]
+        for key, snapshot in published_revisions.items()
+        if snapshot.get("digest")
+    }
+    missing = [key for key in scenario_keys if key not in digests]
+    if missing:
+        digests.update(_draft_digests(environment, missing))
+        missing = [key for key in scenario_keys if key not in digests]
+    if missing:
+        rows = HostedHarnessScenario.no_workspace_objects.filter(
+            job=environment, scenario_key__in=missing
+        )
+        for row in rows:
+            digests[row.scenario_key] = scenario_content_digest(
+                _scenario_row_content(row)
+            )
+        missing = [key for key in scenario_keys if key not in digests]
+    if missing:
+        raise HostedHarnessError(
+            "quality_review_digest_unavailable",
+            f"Cannot record a quality review without a scenario content digest for {missing[0]}.",
+            status_code=409,
+        )
+    return digests
 
 
 def _validate_status(status: str) -> str:
@@ -73,6 +158,15 @@ def set_quality_review(
             scenario_keys=[cleaned_key],
         )
     )
+    digests = (
+        {}
+        if is_unreviewed
+        else _resolve_review_digests(
+            environment=environment,
+            scenario_keys=[cleaned_key],
+            published_revisions=revisions,
+        )
+    )
     snapshot = revisions.get(cleaned_key)
     now = timezone.now()
 
@@ -80,11 +174,7 @@ def set_quality_review(
         "organization_id": environment.organization_id,
         "workspace_id": environment.workspace_id,
         "status": validated_status,
-        "reviewed_digest": (
-            ""
-            if is_unreviewed
-            else (snapshot["digest"] if snapshot is not None else "")
-        ),
+        "reviewed_digest": "" if is_unreviewed else digests[cleaned_key],
         "reviewed_by": None if is_unreviewed else user,
         "reviewed_at": None if is_unreviewed else now,
     }
@@ -151,6 +241,15 @@ def bulk_set_quality_review(
             scenario_keys=cleaned_keys,
         )
     )
+    digests = (
+        {}
+        if is_unreviewed
+        else _resolve_review_digests(
+            environment=environment,
+            scenario_keys=cleaned_keys,
+            published_revisions=revisions,
+        )
+    )
     now = timezone.now()
 
     with transaction.atomic():
@@ -167,12 +266,7 @@ def bulk_set_quality_review(
         resolved: dict[str, HarnessScenarioQualityReview] = {}
 
         for key in cleaned_keys:
-            snapshot = revisions.get(key)
-            digest = (
-                ""
-                if is_unreviewed
-                else (snapshot["digest"] if snapshot is not None else "")
-            )
+            digest = "" if is_unreviewed else digests[key]
             reviewer = None if is_unreviewed else user
             reviewed_at = None if is_unreviewed else now
             if key in existing:

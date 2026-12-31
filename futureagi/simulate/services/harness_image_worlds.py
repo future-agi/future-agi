@@ -17,6 +17,7 @@ import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, TypedDict, cast
 from uuid import UUID
@@ -1637,6 +1638,7 @@ def list_inspections_for_scope(
         HarnessImageWorldInspection.no_workspace_objects.select_related(
             "release", "design_job"
         )
+        .defer("alk_inspection", "schema_sql")
         .filter(organization=organization, deleted=False)
         .filter(in_scope(workspace))
         .order_by("-created_at")[:limit]
@@ -2198,6 +2200,25 @@ class ImageWorldBuild:
     existing_job: HostedHarnessJob | None = None
     payload: dict[str, Any] | None = None
     idempotency_key: str = ""
+    # Monotonic updated_at stamp of the claim written by this caller, or None when
+    # piggybacking on another request's open claim (so this caller must not release it).
+    claim_updated_at: datetime | None = None
+
+
+_UNSET_CLAIM: Any = object()
+
+
+def _advance_claim_timestamp(
+    locked: HarnessImageWorldInspection, previous_updated_at: datetime | None
+) -> datetime:
+    """Ensure a new BUILDING claim carries a strictly newer updated_at than the prior row."""
+    if previous_updated_at is not None and locked.updated_at <= previous_updated_at:
+        next_ts = previous_updated_at + timedelta(microseconds=1)
+        HarnessImageWorldInspection.no_workspace_objects.filter(pk=locked.pk).update(
+            updated_at=next_ts
+        )
+        locked.updated_at = next_ts
+    return locked.updated_at
 
 
 def staged_inspection_bytes(row: HarnessImageWorldInspection) -> bytes:
@@ -2413,13 +2434,17 @@ def claim_image_world_build(
             f"{locked.design_job_id or 'first'}"
         )
 
+        claim_updated_at: datetime | None = None
         if not (concurrent_unbound_claim and locked.name == release_name):
+            previous_updated_at = locked.updated_at
             update_fields = ["status", "updated_at", *_forget_failed_checks(locked)]
             locked.status = HarnessImageWorldInspection.Status.BUILDING
             if locked.name != release_name:
                 locked.name = release_name
                 update_fields.append("name")
             locked.save(update_fields=update_fields)
+            if not concurrent_unbound_claim:
+                claim_updated_at = _advance_claim_timestamp(locked, previous_updated_at)
 
         inspected_at = locked.inspected_at or locked.created_at
         canonical_image_ref = str(
@@ -2450,6 +2475,7 @@ def claim_image_world_build(
             existing_job=None,
             payload=payload,
             idempotency_key=idempotency_key,
+            claim_updated_at=claim_updated_at,
         )
 
 
@@ -2531,10 +2557,12 @@ def reclaim_image_world_build(
                 "The container image inspection changed after the build started.",
                 status_code=409,
             )
+        previous_updated_at = locked.updated_at
         locked.status = HarnessImageWorldInspection.Status.BUILDING
         locked.save(
             update_fields=["status", "updated_at", *_forget_failed_checks(locked)]
         )
+        _advance_claim_timestamp(locked, previous_updated_at)
         return locked
 
 
@@ -2557,8 +2585,17 @@ def bind_image_world_build(
     return locked
 
 
-def release_image_world_claim(inspection: HarnessImageWorldInspection) -> None:
-    """Release a BUILDING claim if job submission failed before returning 202."""
+def release_image_world_claim(
+    inspection: HarnessImageWorldInspection,
+    *,
+    claim_updated_at: Any = _UNSET_CLAIM,
+) -> None:
+    """Release only this caller's own BUILDING claim if submission failed before returning 202."""
+    if claim_updated_at is None:
+        return
+    expected_updated_at = (
+        inspection.updated_at if claim_updated_at is _UNSET_CLAIM else claim_updated_at
+    )
     with transaction.atomic():
         locked = (
             HarnessImageWorldInspection.no_workspace_objects.select_for_update(
@@ -2568,6 +2605,8 @@ def release_image_world_claim(inspection: HarnessImageWorldInspection) -> None:
             .get(pk=inspection.pk)
         )
         if locked.status != HarnessImageWorldInspection.Status.BUILDING:
+            return
+        if locked.updated_at != expected_updated_at:
             return
         if (
             locked.design_job is not None

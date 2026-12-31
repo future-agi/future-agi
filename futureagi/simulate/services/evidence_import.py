@@ -1736,6 +1736,25 @@ def add_to_suite(
     add waited for it deletes the import and leaves its cases drafted, and nothing
     of a discarded import is added."""
     wanted = {str(case_id) for case_id in case_ids}
+    # Read per-case proposal archives from object storage before taking the job row lock.
+    prefetched_cases: dict[str, dict[str, bytes]] = {}
+    if wanted:
+        proposal_keys = list(
+            dict.fromkeys(
+                key
+                for key in EvidenceImportCase.objects.filter(
+                    evidence_import_id=evidence_import.id,
+                    evidence_import__deleted=False,
+                    id__in=wanted,
+                    status=EvidenceImportCase.Status.DRAFTED,
+                ).values_list("proposal_object_key", flat=True)
+                if key
+            )
+        )
+        for proposal_key in proposal_keys:
+            prefetched_cases[proposal_key] = archives.read_archive(
+                archives.get_archive(proposal_key)
+            )
     with transaction.atomic():
         locked = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
@@ -1800,6 +1819,7 @@ def add_to_suite(
             cases,
             source_kind=evidence_import.source_kind,
             from_issue=evidence_import.source_issue_id is not None,
+            prefetched_cases=prefetched_cases,
         )
         write = drafts.record_draft(
             locked,
@@ -1956,6 +1976,7 @@ def _with_cases(
     *,
     source_kind: str = "",
     from_issue: bool = False,
+    prefetched_cases: Mapping[str, Mapping[str, bytes]] | None = None,
 ) -> tuple[bytes, set[str]]:
     """The authoring archive with the cases added, and the pieces it changes.
     Stamps a filterable ``from:<source>`` keyword on each added scenario.
@@ -1970,7 +1991,16 @@ def _with_cases(
     documents = suite_documents(suite)
     source_keyword = "from:issue" if from_issue else _SOURCE_KEYWORDS.get(source_kind)
     for case in cases:
-        files = archives.read_archive(archives.get_archive(case.proposal_object_key))
+        prefetched = (
+            prefetched_cases.get(case.proposal_object_key)
+            if prefetched_cases is not None
+            else None
+        )
+        files = (
+            dict(prefetched)
+            if prefetched is not None
+            else archives.read_archive(archives.get_archive(case.proposal_object_key))
+        )
         scenario_path = f"scenarios/{case.scenario_key}/scenario.json"
         document = json.loads(files[scenario_path])
         if source_keyword:

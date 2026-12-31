@@ -1056,7 +1056,23 @@ def locked_version_members(locked_version_id: UUID) -> dict[UUID, str]:
 def require_unlock_admin(environment: HostedHarnessJob, user: User) -> None:
     """Only an owner or an admin of the organization or of the environment's workspace
     may unlock a locked version."""
-    level = get_effective_workspace_level(user, environment.workspace_id)
+    from accounts.models.workspace import Workspace
+
+    workspace_id = environment.workspace_id
+    if workspace_id is None and environment.organization_id is not None:
+        workspace_id = (
+            Workspace.no_workspace_objects.filter(
+                organization_id=environment.organization_id,
+                is_default=True,
+                deleted=False,
+                is_active=True,
+            )
+            .values_list("id", flat=True)
+            .first()
+        )
+    level = get_effective_workspace_level(
+        user, workspace_id, organization=environment.organization
+    )
     if level is None or level < Level.WORKSPACE_ADMIN:
         raise HostedHarnessError(
             "unlock_admin_only",
@@ -1459,6 +1475,22 @@ def split_board(job: HostedHarnessJob) -> SplitBoard:
             locked_version=current.label, tasks=rows, preview=lock_preview(job)
         )
     assigned = _assigned(tasks)
+    line = ready_line(job)
+    if line is not None:
+        plan = _ready_plan(tasks, assigned, line)
+        rows = [
+            SplitBoardTask(
+                scenario_id=task.scenario_id,
+                key=task.key,
+                name=names.get(task.scenario_id, ""),
+                category=task.category,
+                split=plan.splits[task.scenario_id],
+                source="fixed",
+            )
+            for task in tasks
+            if task.scenario_id in plan.splits
+        ]
+        return SplitBoard(locked_version=None, tasks=rows, preview=lock_preview(job))
     chosen = _chosen(tasks, assigned)
     plan = plan_with_choices(tasks, str(job.id))
     rows = [
@@ -1507,6 +1539,13 @@ def choose_split(
                 "version_already_locked",
                 f"Lock {current.label} already fixed these splits. Edit the "
                 "environment or its scenarios to make a new version, then choose.",
+                status_code=409,
+            )
+        if ready_line(locked) is not None:
+            raise HostedHarnessError(
+                "ready_split_fixed",
+                "This environment inherits its train and test split from its ready "
+                "environment, so tasks can't be moved.",
                 status_code=409,
             )
         tasks = _board_tasks(locked, pair)

@@ -4705,7 +4705,7 @@ def _emit_attribution_side_effects(
         attribution=str(verdict.attribution),
         code=verdict.code,
         evidence_source=verdict.evidence_source,
-        signature=verdict.signature,
+        failure_fingerprint=verdict.signature,
         incident_ref=attempt.incident_ref,
         exit_code=exit_code,
     )
