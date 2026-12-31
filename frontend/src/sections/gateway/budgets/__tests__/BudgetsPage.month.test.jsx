@@ -87,7 +87,7 @@ describe("Budgets > Last 30 days", () => {
   it("marks the average as a floor when some had none", () => {
     state.month = month({ value: "1", unpriced_requests: 1 }, 3);
     renderPage();
-    expect(monthSection()).toHaveTextContent(/≥\s\$0\.3333/);
+    expect(monthSection()).toHaveTextContent(/≥\s\$0\.50/);
   });
 
   it("averages a fully priced month", () => {

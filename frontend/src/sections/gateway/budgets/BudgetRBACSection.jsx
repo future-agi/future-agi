@@ -34,7 +34,6 @@ import {
 } from "src/sections/common/format/money";
 import { getInlineActionErrorMessage } from "src/utils/errorUtils";
 
-import { boundPerRequestCost } from "../analytics/ModelComparison";
 import { useAnalyticsOverview } from "../analytics/hooks/useAnalyticsOverview";
 import {
   GatewayEmptyState,
@@ -60,6 +59,7 @@ import {
   formatCount,
   formatCostUpperBound,
   formatDateTime,
+  roundAverageCost,
 } from "../utils/formatters";
 import { overviewCost, val } from "../utils/analyticsHelpers";
 import useCardLayout from "../components/useCardLayout";
@@ -77,6 +77,7 @@ import {
   spendPeriods,
   tagBudgetWaits,
   waitingTagWords,
+  modelLimitsIdle,
 } from "./budgetLevels";
 import {
   formatAbsoluteReset,
@@ -134,6 +135,11 @@ const isOverLimit = (row) =>
 // who can save it reads how to change that.
 function waitingTagText(row) {
   if (!row?.waitsForSave) return null;
+  if (modelLimitsIdle(row.entry)) {
+    const idle =
+      "Its model limits do not apply yet, because it has no limit of its own.";
+    return row.canEdit ? `${idle} Let them apply in Org config.` : idle;
+  }
   const { holdsNow, hold, held } = waitingTagWords(row.name, row.action);
   return row.canEdit
     ? `${holdsNow}. Let it ${hold} all in Org config.`
@@ -145,12 +151,13 @@ function waitingTagText(row) {
 function AverageCost({ overview }) {
   const { value, requests, ...pricing } = overviewCost(overview);
   const count = Number(requests);
-  if (value == null || !(count > 0)) {
+  const priced = count - (Number(pricing.unpriced) || 0);
+  if (value == null || !(priced > 0)) {
     return <CostTotal value={null} requests={requests} {...pricing} />;
   }
   return (
     <CostTotal
-      value={boundPerRequestCost(Number(value) / count)}
+      value={roundAverageCost(Number(value) / priced)}
       requests={requests}
       of="average"
       {...pricing}
@@ -217,6 +224,8 @@ ResetCountdown.propTypes = {
 // block with a 429, log a warning, or past the limit allow only the set
 // number of requests a minute, counted on each gateway replica.
 function actionChip(row) {
+  if (row.waitsForSave && modelLimitsIdle(row.entry))
+    return { tone: "neutral", label: "Does not apply yet" };
   const part = row.waitsForSave && waitingTagWords(row.name, row.action).chip;
   if (row.action === "block") return { tone: "error", label: part || "Blocks" };
   if (row.action === "throttle")

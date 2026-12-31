@@ -127,7 +127,7 @@ describe("Guardrails > Policies by role", () => {
       "aria-disabled",
       "true",
     );
-    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await user.click(screen.getByRole("menuitem", { name: "View" }));
     expect(
       await screen.findByRole("button", { name: "Save policy" }),
     ).toBeDisabled();

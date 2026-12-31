@@ -88,6 +88,22 @@ describe("MCPGuardrailsTab", () => {
     });
   });
 
+  it.each([8, 15])("lets level %s save", async (level) => {
+    mockOrgLevel = level;
+    const user = userEvent.setup();
+    render(
+      <MCPGuardrailsTab
+        config={storedConfig}
+        mcpStatus={{ servers: [] }}
+        gatewayId="default"
+      />,
+    );
+
+    await user.click(screen.getByLabelText("Validate tool outputs"));
+    await user.click(screen.getByRole("button", { name: "Save guardrails" }));
+    expect(mockMutate).toHaveBeenCalledTimes(1);
+  });
+
   it("does not offer custom injection patterns", () => {
     render(
       <MCPGuardrailsTab

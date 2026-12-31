@@ -138,7 +138,7 @@ export default function PolicyDialog({
   onClose,
   policy,
   gatewayId,
-  canEdit = true,
+  readOnly = false,
 }) {
   const [form, setForm] = useState(initial);
   const [errors, setErrors] = useState({});
@@ -272,7 +272,7 @@ export default function PolicyDialog({
       name: form.name.trim(),
       description: form.description,
       // This tab manages key policies only; org-wide checks are set on the
-      // Overview and Rules tabs.
+      // Rules tab.
       scope: "key",
       mode: form.mode,
       applied_keys: appliedKeys,
@@ -305,7 +305,7 @@ export default function PolicyDialog({
         title={policy ? "Edit policy" : "New policy"}
         actionBtnTitle="Save policy"
         onSubmit={save}
-        isValid={canEdit && !pending}
+        isValid={!pending && !readOnly}
         isLoading={pending}
         modalWidth="640px"
         paperSx={{ maxHeight: "90vh", ...smallFieldSx }}
@@ -376,8 +376,8 @@ export default function PolicyDialog({
                 color="text.secondary"
                 sx={{ display: "block", mt: 0.5 }}
               >
-                Applies only to the keys you choose. Org-wide checks are set on
-                the Rules tab.
+                This policy applies only to the keys you choose. Org-wide checks
+                are set on the Rules tab and apply to every key.
               </Typography>
             </Box>
             <FormControl error={Boolean(errors.mode)}>
@@ -653,6 +653,5 @@ PolicyDialog.propTypes = {
   onClose: PropTypes.func,
   policy: PropTypes.object,
   gatewayId: PropTypes.string,
-  // Without it the policy can be read, not saved.
-  canEdit: PropTypes.bool,
+  readOnly: PropTypes.bool,
 };

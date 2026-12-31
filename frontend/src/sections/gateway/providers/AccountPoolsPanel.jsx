@@ -482,7 +482,7 @@ export default function AccountPoolsPanel({
   const [refreshFailedIds, setRefreshFailedIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
   const [testOpen, setTestOpen] = useState(false);
-  const [testAccount, setTestAccount] = useState(null);
+  const [testAccountId, setTestAccountId] = useState(null);
   const [limitsFor, setLimitsFor] = useState(null);
   const [limits, setLimits] = useState({
     daily_token_cap: "",
@@ -557,13 +557,22 @@ export default function AccountPoolsPanel({
 
   // Only users who can manage at least one account get the control; the gateway
   // refreshes only accounts the caller may mutate (CanMutate) and reports that outcome.
-  const canRefreshModels = useMemo(
-    () =>
-      !readOnly &&
-      accounts.some((acc) =>
-        canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
-      ),
-    [accounts, currentUserId, canEdit, readOnly],
+  const managedAccounts = useMemo(() => {
+    if (readOnly) return [];
+    return accounts.filter((acc) =>
+      canManagePoolAccount(acc, { userId: currentUserId, isAdmin: canEdit }),
+    );
+  }, [accounts, currentUserId, canEdit, readOnly]);
+  const canRefreshModels = managedAccounts.length > 0;
+
+  // Read from the list, so a refresh while the dialog is open reaches it.
+  const testAccount = useMemo(() => {
+    const live = accounts.find((acc) => acc.id === testAccountId);
+    return live ? { ...live, label: accountDisplayLabel(live) } : null;
+  }, [accounts, testAccountId]);
+  const testModels = useMemo(
+    () => modelsForAccount(testAccount),
+    [testAccount],
   );
 
   const handleRefreshModels = async () => {
@@ -700,7 +709,7 @@ export default function AccountPoolsPanel({
   };
 
   const openTest = (account) => {
-    setTestAccount({ ...account, label: accountDisplayLabel(account) });
+    setTestAccountId(account.id);
     setTestOpen(true);
   };
 
@@ -987,9 +996,9 @@ export default function AccountPoolsPanel({
                 size="small"
                 variant="outlined"
                 onClick={handleRefreshModels}
-              disabled={refreshModels.isPending}
-              data-testid="connected-accounts-refresh-models-btn"
-            >
+                disabled={refreshModels.isPending}
+                data-testid="connected-accounts-refresh-models-btn"
+              >
                 {refreshModels.isPending ? "Refreshing..." : "Refresh models"}
               </Button>
             </Stack>
@@ -1319,7 +1328,7 @@ export default function AccountPoolsPanel({
         open={testOpen}
         onClose={() => setTestOpen(false)}
         account={testAccount}
-        models={modelsForAccount(testAccount)}
+        models={testModels}
       />
 
       <ClosableDialog

@@ -42,10 +42,10 @@ vi.mock("./hooks/useGuardrailPolicies", () => ({
   useDeleteGuardrailPolicy: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 vi.mock("./PolicyDialog", () => ({
-  default: ({ open, policy, canEdit }) =>
+  default: ({ open, policy, readOnly }) =>
     open ? (
       <div role="dialog">
-        {policy?.name} {canEdit ? "editable" : "read-only"}
+        {policy?.name} {readOnly ? "read-only" : "editable"}
       </div>
     ) : null,
 }));
@@ -62,7 +62,7 @@ describe("PoliciesTab", () => {
 
   it.each([
     [8, false],
-    [3, true],
+    [3, false],
     [1, true],
   ])("level %i sees write controls disabled: %s", async (level, disabled) => {
     mockOrgLevel = level;
@@ -84,7 +84,7 @@ describe("PoliciesTab", () => {
 
   it.each([
     [8, "Edit", "editable"],
-    [3, "View", "read-only"],
+    [3, "Edit", "editable"],
     [1, "View", "read-only"],
   ])("level %i can open a policy: %s, %s", async (level, label, access) => {
     mockOrgLevel = level;

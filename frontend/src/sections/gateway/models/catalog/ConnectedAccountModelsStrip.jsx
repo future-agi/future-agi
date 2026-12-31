@@ -31,7 +31,10 @@ export default function ConnectedAccountModelsStrip() {
   const pooledModels = Array.isArray(modelsQuery.data?.models)
     ? modelsQuery.data.models
     : [];
-  const poolsQuery = useAccountPools({ enabled: pooledModels.length > 0, silent: true });
+  const poolsQuery = useAccountPools({
+    enabled: pooledModels.length > 0,
+    silent: true,
+  });
   const connectedProviderCount = new Set(
     pooledModels.map((m) => m?.provider).filter(Boolean),
   ).size;
@@ -60,7 +63,7 @@ export default function ConnectedAccountModelsStrip() {
   const syncTimes = [
     lastSyncedAt,
     modelsQuery.data?.last_refreshed_at,
-    modelsQuery.data?.health?.last_models_refresh_at,
+    poolsQuery.data?.health?.last_models_refresh_at,
     ...accounts.map((account) => account?.last_models_sync_at),
   ]
     .map((time) => Date.parse(time))
