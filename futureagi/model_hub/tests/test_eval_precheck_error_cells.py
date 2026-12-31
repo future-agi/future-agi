@@ -174,14 +174,24 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
         self, organization, workspace, check_patch
     ):
         from model_hub.models.choices import StatusType
+        from model_hub.models.develop_dataset import Row
         from model_hub.tasks.user_evaluation import process_single_evaluation
         from tfc.utils.evaluation_denials import UsageRefused, is_final_usage_refusal
 
-        uem, eval_col, _reason_col, Cell, _CellStatus = self._seed(
+        uem, eval_col, reason_col, Cell, CellStatus = self._seed(
             organization, workspace
         )
-        uem.status = StatusType.NOT_STARTED.value
+        uem.status = StatusType.RUNNING.value
         uem.save(update_fields=["status"])
+        for row in Row.objects.filter(dataset=uem.dataset, deleted=False):
+            for col in (eval_col, reason_col):
+                Cell.objects.create(
+                    row=row,
+                    column=col,
+                    dataset=uem.dataset,
+                    status=CellStatus.RUNNING.value,
+                    value="",
+                )
 
         with (
             patch("model_hub.tasks.user_evaluation.evaluation_tracker") as tracker,
@@ -201,11 +211,72 @@ class TestMarkCellsUsageLimitErrorCreatesMissingCells:
         assert exc_info.value.code == "ENTITLEMENT_CHECK_UNAVAILABLE"
         assert is_final_usage_refusal(exc_info.value) is False
 
-        # Transient check faults must not permanently mark the run failed or
-        # write plan-denial error cells.
+        # Even if every retry fails, the metric and cells must not stay stuck
+        # in RUNNING, and the cells must carry the retryable message rather
+        # than the permanent plan-denial copy.
         uem.refresh_from_db()
-        assert uem.status == StatusType.NOT_STARTED.value
-        assert not Cell.objects.filter(column_id=eval_col.id, deleted=False).exists()
+        assert uem.status == StatusType.FAILED.value
+        eval_cells = list(Cell.objects.filter(column_id=eval_col.id, deleted=False))
+        assert len(eval_cells) == 2
+        for cell in eval_cells:
+            assert cell.status == CellStatus.ERROR.value
+            assert "Please try again" in (cell.value or "")
+            assert "not available on your plan" not in (cell.value or "")
+            assert (cell.value_infos or {}).get("error_code") == (
+                "ENTITLEMENT_CHECK_UNAVAILABLE"
+            )
+
+        # A subsequent retry that passes the entitlement check runs normally.
+        runner_calls = []
+
+        class _FakeRunner:
+            def __init__(self, **_kwargs):
+                pass
+
+            def _get_all_column_ids_being_used(self):
+                return []
+
+            def run_prompt(self):
+                runner_calls.append(True)
+                Cell.objects.filter(column_id=eval_col.id, deleted=False).update(
+                    status=CellStatus.PASS.value, value="Passed"
+                )
+                uem.status = StatusType.COMPLETED.value
+                uem.save(update_fields=["status"])
+
+        with (
+            patch("model_hub.tasks.user_evaluation.evaluation_tracker") as tracker,
+            patch("model_hub.tasks.user_evaluation.track_mixpanel_event"),
+            patch(
+                "model_hub.tasks.user_evaluation.get_mixpanel_properties",
+                return_value={},
+            ),
+            patch("tfc.capabilities.service.is_configured", return_value=True),
+            patch(
+                "tfc.capabilities.service.check",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch(
+                "ee.usage.services.metering.check_usage",
+                return_value=SimpleNamespace(allowed=True),
+            ),
+            patch(
+                "model_hub.tasks.user_evaluation.EvaluationRunner",
+                _FakeRunner,
+            ),
+        ):
+            tracker.is_running.return_value = False
+            tracker.should_cancel.return_value = False
+            tracker.instance_id = "test"
+            process_single_evaluation(uem)
+
+        assert runner_calls == [True]
+        uem.refresh_from_db()
+        assert uem.status == StatusType.COMPLETED.value
+        assert all(
+            c.status == CellStatus.PASS.value
+            for c in Cell.objects.filter(column_id=eval_col.id, deleted=False)
+        )
 
     @pytest.mark.parametrize(
         "task", ["process_single_evaluation", "process_experiment_evaluation"]

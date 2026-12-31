@@ -467,11 +467,27 @@ def process_single_evaluation(user_eval_metric):
             _agent_check_unavailable = True
 
         if _agent_check_unavailable:
-            raise UsageRefused(
-                "Unable to verify plan entitlements for agent evaluations. "
-                "Please try again.",
-                code="ENTITLEMENT_CHECK_UNAVAILABLE",
+            user_eval_metric.status = StatusType.FAILED.value
+            UserEvalMetric.objects.filter(id=user_eval_metric.id).update(
+                status=StatusType.FAILED.value
             )
+            _err_msg = (
+                "Unable to verify plan entitlements for agent evaluations. "
+                "Please try again."
+            )
+
+            # Mark cells as error so the UI doesn't stay stuck on loading if all
+            # retries fail; a passing retry overwrites these cells normally.
+            class _UnavailableErrInfo:
+                error_code = "ENTITLEMENT_CHECK_UNAVAILABLE"
+                reason = _err_msg
+                dimension = ""
+                current_usage = 0
+                limit = 0
+                upgrade_cta = None
+
+            _mark_cells_usage_limit_error(user_eval_metric, _UnavailableErrInfo())
+            raise UsageRefused(_err_msg, code="ENTITLEMENT_CHECK_UNAVAILABLE")
 
         if _agent_denied:
             user_eval_metric.status = StatusType.FAILED.value

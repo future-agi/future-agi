@@ -286,6 +286,8 @@ class TestEveryFirstVersion:
             config = org_config_service.get_or_create_org_config(organization)
 
         assert (config.version, config.managed_models) == (1, {"enabled": True})
+        assert config.change_description == default.UNPUSHED_FIRST_CONFIG_DESCRIPTION
+        assert "pending" not in config.change_description.lower()
 
     def test_org_config_service_first_then_first_key_keeps_them_on(
         self, declared, auth_client, workspace, user, multi_key_gateway
@@ -301,10 +303,12 @@ class TestEveryFirstVersion:
 
         assert response.status_code in (200, 201), response.content
         assert second.status_code in (200, 201), second.content
-        assert (_active(org).version, _active(org).managed_models) == (
+        active = _active(org)
+        assert (active.version, active.managed_models) == (
             1,
             {"enabled": True},
         )
+        assert active.change_description == default.FIRST_CONFIG_DESCRIPTION
         push.assert_called_once()
 
     def test_first_key_with_metadata_enforcement_pushes_once(

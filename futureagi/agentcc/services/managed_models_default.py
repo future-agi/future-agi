@@ -41,7 +41,7 @@ DEFAULT_ON_FOR_ORGS_CREATED_FROM = datetime(2026, 10, 25, tzinfo=UTC)
 _TRUE = {"1", "true", "yes", "on"}
 
 FIRST_CONFIG_DESCRIPTION = "Future AGI models on for a new organization"
-UNPUSHED_FIRST_CONFIG_DESCRIPTION = "Initial organization config (pending gateway push)"
+UNPUSHED_FIRST_CONFIG_DESCRIPTION = "Initial organization config"
 
 
 def declared_by_deployment() -> bool:
