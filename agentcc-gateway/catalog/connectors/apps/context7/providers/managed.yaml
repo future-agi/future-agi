@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: context7
 id: managed
-version: 1.0.0
+version: 1.2.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -23,7 +23,26 @@ auth:
   help: Instant 1-click Context7 connection managed by Future AGI. No API key required.
 tools:
   source: upstream_mcp
-  defaultPosture: ask
+  defaultPosture: deny
+  items:
+  - name: resolve-library-id
+    title: Resolve library ID
+    description: Resolve a package or library name to a Context7 documentation library ID.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
+  - name: query-docs
+    title: Query library documentation
+    description: Retrieve relevant documentation for a resolved library ID.
+    annotations:
+      readOnlyHint: true
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: true
+    posture: auto
 pricing:
   model: futureagi_managed
   billingModel: managed_mcp_credits

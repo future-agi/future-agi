@@ -41,6 +41,7 @@ from agentcc.services.managed_tool_price_rates import (
     resolve_managed_tool_price_rate,
     seed_default_managed_tool_rates,
 )
+from agentcc.services.managed_tool_pricing import VERIFIED_MANAGED_TOOL_CARDS
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.middleware.workspace_context import clear_workspace_context
@@ -103,10 +104,10 @@ def test_price_rate_micros_and_zero_markup_math():
 @pytest.mark.django_db
 def test_seed_defaults_and_custom_override_and_force():
     first = seed_default_managed_tool_rates()
-    assert first["created"] == 34
+    assert first["created"] == len(VERIFIED_MANAGED_TOOL_CARDS)
     assert first["updated"] == 0
     assert first["skipped_custom"] == 0
-    assert ManagedToolPriceRate.objects.count() == 34
+    assert ManagedToolPriceRate.objects.count() == len(VERIFIED_MANAGED_TOOL_CARDS)
     assert all(r.markup_bps == 0 for r in ManagedToolPriceRate.objects.all())
 
     exa = ManagedToolPriceRate.objects.get(app_id="exa", tool_name="")
