@@ -117,7 +117,7 @@ async function commitEdit(value, key = "Tab", type = "text") {
   fireEvent.doubleClick(cell, { detail: 2 });
   const selector =
     type === "datetime"
-      ? '.ag-popup-editor input[type="date"]'
+      ? '.ag-popup-editor input[type="datetime-local"]'
       : ".ag-popup-editor textarea";
   await waitFor(() => expect(document.querySelector(selector)).not.toBeNull());
   const input = document.querySelector(selector);
@@ -273,7 +273,7 @@ describe("classic dataset acknowledgements with real AG Grid", () => {
 
   it("a date-editor Tab commit does not write again on acknowledgement", async () => {
     await mountGrid("datetime", new Date(2026, 9, 26));
-    await edit("2026-10-27", "Tab", "datetime");
+    await edit("2026-10-27T00:00:00", "Tab", "datetime");
     expect(body()).toEqual({
       column_id: COLUMN,
       row_id: ROW,
@@ -388,6 +388,80 @@ describe("classic dataset acknowledgements with real AG Grid", () => {
       expect(api.getRowNode(ROW).data[COLUMN].cell_value).toBe(value);
     },
   );
+});
+
+// A datetime cell used to open in a date-only input, whose value reads back as
+// midnight, and every commit was written: opening a cell and leaving it
+// replaced 15:45:30 with 00:00:00.
+describe("datetime cells keep their time with real AG Grid", () => {
+  const STORED = "2026-03-04 15:45:30";
+  const openDatetimeCell = async () => {
+    const cell = host.querySelector(`[row-id="${ROW}"] [col-id="${COLUMN}"]`);
+    focusLikeMouseDown();
+    fireEvent.doubleClick(cell, { detail: 2 });
+    const selector = '.ag-popup-editor input[type="datetime-local"]';
+    await waitFor(() =>
+      expect(document.querySelector(selector)).not.toBeNull(),
+    );
+    return document.querySelector(selector);
+  };
+  const storedCell = () => api.getRowNode(ROW).data[COLUMN].cell_value;
+  const keyDown = (input, key, keyCode) =>
+    fireEvent.keyDown(input, { key, code: key, keyCode, which: keyCode });
+
+  it("opens with the stored date and time", async () => {
+    await mountGrid("datetime", STORED);
+    const input = await openDatetimeCell();
+    expect(input.value).toBe("2026-03-04T15:45:30");
+  });
+
+  it.each([
+    ["Enter", (input) => keyDown(input, "Enter", 13)],
+    ["Tab", (input) => keyDown(input, "Tab", 9)],
+    // What stopEditingWhenCellsLoseFocus does on a click elsewhere.
+    ["a click elsewhere", () => api.stopEditing()],
+  ])(
+    "writes nothing when an unchanged cell is left with %s",
+    async (_, leave) => {
+      await mountGrid("datetime", STORED);
+      const input = await openDatetimeCell();
+      input.focus();
+      leave(input);
+      await waitFor(() =>
+        expect(
+          api.getEditingCells().map((c) => c.column.getColId()),
+        ).not.toContain(COLUMN),
+      );
+      await afterResponse();
+      expect(post).not.toHaveBeenCalled();
+      expect(storedCell()).toBe(STORED);
+    },
+  );
+
+  it.each([
+    ["the time", "2026-03-04T16:05:09", "2026-03-04 16:05:09"],
+    ["only the date", "2026-03-05T15:45:30", "2026-03-05 15:45:30"],
+    ["midnight, on purpose", "2026-03-04T00:00:00", "2026-03-04 00:00:00"],
+  ])("writes %s as edited", async (_, typed, sent) => {
+    await mountGrid("datetime", STORED);
+    await edit(typed, "Enter", "datetime");
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(body()).toEqual({
+      column_id: COLUMN,
+      row_id: ROW,
+      new_value: sent,
+    });
+  });
+
+  it("leaves an unreadable stored value alone when it is only opened", async () => {
+    await mountGrid("datetime", "sometime in March");
+    const input = await openDatetimeCell();
+    keyDown(input, "Enter", 13);
+    await waitFor(() => expect(api.getEditingCells()).toEqual([]));
+    await afterResponse();
+    expect(post).not.toHaveBeenCalled();
+    expect(storedCell()).toBe("sometime in March");
+  });
 });
 
 // versionedCellEdit (the dataset page's grid handler, DevelopDataV2.jsx)

@@ -1,14 +1,15 @@
 // Adding an evaluation to an experiment posts to the experiment's add-eval,
-// whose contract has no version pin and refuses unknown fields. The binding
-// payload carries `pinned_version_id` for every host, so the experiment add
-// must leave it out (code-eval params still reach the server); an edit of an
-// existing experiment binding keeps it.
+// which runs the version `pinned_version_id` names
+// (UserEvalMutationRequestSerializer). The version picked in the drawer must
+// reach it; with none picked the field stays out, as it does in a build whose
+// experiments pin no version. An edit of an existing binding keeps its pin.
 import React from "react";
 import { createTheme } from "@mui/material/styles";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
+import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
 import EvaluationDrawer from "../EvaluationDrawer";
 
 const mocks = vi.hoisted(() => ({
@@ -128,12 +129,17 @@ describe("experiment host names in use", () => {
 });
 
 describe("experiment host version pin", () => {
+  afterEach(() => setLaunchOverrideForTest(null));
+
   it.each([
-    ["no version chosen", null],
-    ["a chosen version", "version-1"],
+    ["the picked version", true, "version-1", "version-1"],
+    ["no version when none is picked", true, null, undefined],
+    ["no version in a build without the pin", false, "version-1", undefined],
   ])(
-    "adds without pinned_version_id (%s) and keeps the params",
-    async (_label, versionId) => {
+    "adds with %s and keeps the params",
+    async (_label, experimentsBasic, versionId, pinned) => {
+      // `exp.new` follows this flag.
+      setLaunchOverrideForTest({ launch: true, experimentsBasic });
       mountExperimentHost();
       await waitFor(() => expect(mocks.picker?.source).toBe("experiment"));
       let added;
@@ -149,7 +155,8 @@ describe("experiment host version pin", () => {
       await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
       const [url, body] = axios.post.mock.calls[0];
       expect(url).toBe(endpoints.develop.experiment.addEval("exp-1"));
-      expect(body).not.toHaveProperty("pinned_version_id");
+      expect(body.pinned_version_id).toBe(pinned);
+      expect("pinned_version_id" in body).toBe(pinned !== undefined);
       expect(body).toMatchObject({
         name: "wc-range",
         template_id: "template-1",

@@ -130,6 +130,7 @@ import {
 import { isSurfaceShown } from "src/launch/launchSwitch";
 import {
   clearDataGridFilters,
+  clearNonSnapshotFilters,
   getDataGridView,
   useDataGridUrlSync,
   useDataGridView,
@@ -186,6 +187,7 @@ import {
   versionCellTooltip,
   versionRowClassRules,
   useAsOfViewStore,
+  useSavedRowsShown,
 } from "./Versions/versionedSource";
 const PdfPreviewDrawer = lazy(() => import("src/components/PdfPreviewDrawer"));
 const TraceDetailDrawerV2 = lazy(
@@ -325,6 +327,10 @@ SelectionHeader.propTypes = {
     isDestroyed: PropTypes.func,
   }).isRequired,
 };
+
+// SelectionHeader draws this grid's select-all checkbox. Without `false` the
+// Community grid adds its own beside any header a grid brings: two checkboxes.
+const ROW_SELECTION = { mode: "multiRow", headerCheckbox: false };
 
 const selectionColumnDef = {
   pinned: "left",
@@ -1442,6 +1448,20 @@ const DevelopDataV2 = ({
     asOf,
   ]);
 
+  // Every way to a version's saved rows (the chip, a link, Back, "Rows added
+  // after vN") and every way to set a filter over them ends here.
+  const savedRowsShown = useSavedRowsShown(dataset, versionParam) && versioned;
+  const datasetColumns = averageMetaData?.columnConfig;
+  useEffect(() => {
+    if (!savedRowsShown) return undefined;
+    const clear = () => clearNonSnapshotFilters(dataset, datasetColumns);
+    clear();
+    const stops = [useDevelopFilterStore, useDataGridViewStore].map((store) =>
+      store.subscribe(clear),
+    );
+    return () => stops.forEach((stop) => stop());
+  }, [dataset, savedRowsShown, datasetColumns]);
+
   const {
     clearWaveSurferCache,
     getWaveSurferInstance,
@@ -2338,11 +2358,7 @@ const DevelopDataV2 = ({
                     }
                     rowHeight={rowHeight}
                     rowSelection={
-                      _viewOptions.showCheckbox
-                        ? {
-                            mode: "multiRow",
-                          }
-                        : undefined
+                      _viewOptions.showCheckbox ? ROW_SELECTION : undefined
                     }
                     selectionColumnDef={selectionColumnDef}
                     ref={gridApiRef}

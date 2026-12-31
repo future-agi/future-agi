@@ -466,6 +466,8 @@ function splitRowIds(filters) {
  * @param {{datasetId: string, version?: {id: string, number: number}|null,
  *   isLatest?: boolean, splitIds?: string[], filters?: object[], search?: string,
  *   onProgress?: Function}} p
+ * An older version is read without the filters its saved rows can't answer
+ * (tableRequestFor).
  */
 export async function fetchDatasetRows({
   datasetId,

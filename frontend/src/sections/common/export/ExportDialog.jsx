@@ -33,6 +33,10 @@ import { fmtCount } from "src/sections/common/format/fmt";
 import { latestOf, useDatasetVersions } from "src/api/develop/dataset-versions";
 import { datasetCaps } from "src/sections/develop/realBackendCaps";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import {
+  cachedDatasetColumns,
+  snapshotFilters,
+} from "src/sections/develop-detail/DataTab/Versions/snapshotFilters";
 import { runResultsKey, runResultsParams } from "src/api/develop/run-results";
 import { byteLength, EXPORT_FORMATS, sizeText, hasExpected } from "./writers";
 import {
@@ -301,6 +305,22 @@ function DatasetExportContent({
   const version = versions.find((v) => v.id === versionId) ?? latest ?? null;
   const isLatest = !version || version.id === latest?.id;
 
+  // The grid's filters, less those an older version's saved rows can't answer.
+  // The count, the file and its header all use this one list.
+  const queryClient = useQueryClient();
+  const gridFilters = currentFilter?.filters;
+  const appliedFilters = useMemo(
+    () =>
+      isLatest
+        ? gridFilters ?? []
+        : snapshotFilters(
+            gridFilters,
+            cachedDatasetColumns(queryClient, datasetId),
+          ),
+    [isLatest, gridFilters, queryClient, datasetId],
+  );
+  const leftOutFilters = (gridFilters?.length ?? 0) - appliedFilters.length;
+
   const splitsQ = useQuery({
     queryKey: ["dataset-export", "splits", datasetId],
     queryFn: () => axios.get(endpoints.develop.splits.list(datasetId)),
@@ -333,14 +353,14 @@ function DatasetExportContent({
       "filter-count",
       datasetId,
       version?.id ?? "latest",
-      JSON.stringify(currentFilter ?? null),
+      JSON.stringify([appliedFilters, currentFilter?.search ?? ""]),
     ],
     queryFn: () =>
       countDatasetRows({
         datasetId,
         version,
         isLatest,
-        filters: currentFilter?.filters ?? [],
+        filters: appliedFilters,
         search: currentFilter?.search ?? "",
       }),
     enabled: open && hasFilter,
@@ -357,7 +377,9 @@ function DatasetExportContent({
       datasetId,
       version?.id ?? "latest",
       rowsChoice,
-      useFilter ? JSON.stringify(currentFilter) : "",
+      useFilter
+        ? JSON.stringify([appliedFilters, currentFilter.search ?? ""])
+        : "",
     ],
     queryFn: () =>
       fetchDatasetRows({
@@ -365,7 +387,7 @@ function DatasetExportContent({
         version,
         isLatest,
         splitIds: splitId ? [splitId] : [],
-        filters: useFilter ? currentFilter.filters ?? [] : null,
+        filters: useFilter ? appliedFilters : null,
         search: useFilter ? currentFilter.search ?? "" : "",
         onProgress: (done, total) => setProgress({ done, total }),
       }),
@@ -429,7 +451,7 @@ function DatasetExportContent({
           : useFilter
             ? currentFilter?.label ?? "the current filter"
             : "all rows",
-        filters: useFilter ? currentFilter?.filters ?? [] : [],
+        filters: useFilter ? appliedFilters : [],
         generated_columns: generatedOn,
         row_count: rows.length,
         exported_at: new Date().toISOString(),
@@ -459,6 +481,7 @@ function DatasetExportContent({
     splitName,
     useFilter,
     currentFilter,
+    appliedFilters,
     safeForSpreadsheets,
   ]);
 
@@ -629,6 +652,15 @@ function DatasetExportContent({
           </FormControl>
         )}
       </Stack>
+      {useFilter && leftOutFilters > 0 && (
+        <Typography
+          typography="s3"
+          color="text.secondary"
+          data-testid="export-filters-left-out"
+        >
+          {`v${version.number} holds data columns only, so ${leftOutFilters === 1 ? "1 filter is" : `${leftOutFilters} filters are`} left out.`}
+        </Typography>
+      )}
       {isMessages ? (
         <Stack gap={1} data-testid="export-roles">
           <Typography sx={{ ...labelSx, mb: 0 }}>Messages</Typography>
