@@ -52,6 +52,7 @@ tools:
         path: /v2/userinfo
       inputSchema:
         type: object
+        x-origin: https://api.linkedin.com
         additionalProperties: false
 pricing:
   model: "vendor_plan"
