@@ -560,6 +560,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	// on the system prefix.
 	var systemParts []geminiPart
 	leadingSystem := true
+	blankUser := false // the latest turn of the chat is a user's without content
 	for _, msg := range messages {
 		if msg.Role == "system" || msg.Role == "developer" {
 			if leadingSystem {
@@ -594,7 +595,7 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		noteCalls(msg)
 		gc := translateMessage(msg, toolCallNames)
 		gc.Parts = filterUsableParts(gc.Parts)
-		if len(gc.Parts) == 0 {
+		if blankUser = len(gc.Parts) == 0 && gc.Role == "user"; len(gc.Parts) == 0 {
 			continue
 		}
 
@@ -607,16 +608,11 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		}
 	}
 
-	// Vertex AI and Gemini 2.5+/3.x reject requests whose contents are empty or
-	// end with a model turn (for example, Anthropic assistant prefill, a resumed
-	// conversation ending on an assistant reply, or a dropped trailing turn).
-	// Note: a dangling trailing FunctionCall without a tool result remains an
-	// invalid caller sequence upstream (Gemini requires a functionResponse).
-	if len(gr.Contents) == 0 || gr.Contents[len(gr.Contents)-1].Role == "model" {
-		gr.Contents = append(gr.Contents, geminiContent{
-			Role:  "user",
-			Parts: []geminiPart{{Text: emptyContentsFallbackText}},
-		})
+	// Gemini refuses a request without contents. A user turn that was dropped above
+	// because it is blank stays the user's turn. A chat that ends with a turn of the
+	// assistant goes out as it is (withUserTurn).
+	if len(gr.Contents) == 0 || blankUser && gr.Contents[len(gr.Contents)-1].Role == "model" {
+		gr.addMinimalUserTurn()
 	}
 
 	if len(systemParts) > 0 {
@@ -1658,13 +1654,13 @@ func logPromptBlocked(model, blockReason string, stream bool) {
 
 func parseGeminiError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp geminiErrorResponse
-	parsed := false
+	parsed, inArray := false, false
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var arr []geminiErrorResponse
 		if err := json.Unmarshal(trimmed, &arr); err == nil && len(arr) > 0 && arr[0].Error.Message != "" {
 			errResp = arr[0]
-			parsed = true
+			parsed, inArray = true, true
 		}
 	} else if err := json.Unmarshal(trimmed, &errResp); err == nil && errResp.Error.Message != "" {
 		parsed = true
@@ -1682,6 +1678,7 @@ func parseGeminiError(status int, body []byte, secrets ...string) *models.APIErr
 			Code:           code,
 			Message:        common.RedactProviderText(errResp.Error.Message, secrets...),
 			ProviderStatus: status,
+			FailoverAs502:  inArray,
 		}
 	}
 

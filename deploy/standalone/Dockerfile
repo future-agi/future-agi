@@ -14,8 +14,12 @@
 # context is just this directory and nothing is compiled. bin/bootstrap.py
 # runs the backend's `manage.py bootstrap_install`, so BACKEND_IMAGE must
 # come from the same version as this directory: check out the tag you pass,
-# or use ./bin/install --from-source.
-#   docker build --build-arg BACKEND_IMAGE=futureagi/future-agi:vX.Y.Z \
+# or use ./bin/install --from-source. Pass the other three of that version too:
+# their defaults are v1.68 (below).
+#   docker build --build-arg BACKEND_IMAGE=futureagi/future-agi:vX.Y.Z-slim \
+#     --build-arg FRONTEND_IMAGE=futureagi/frontend:vX.Y.Z \
+#     --build-arg FI_COLLECTOR_IMAGE=futureagi/fi-collector:vX.Y.Z \
+#     --build-arg AGENTCC_GATEWAY_IMAGE=futureagi/agentcc-gateway:vX.Y.Z \
 #     -t futureagi/standalone:vX.Y.Z deploy/standalone
 # A from-source install (./bin/install --from-source) and the release build
 # pass their own component tags instead. The backend they pass is the slim
@@ -35,9 +39,9 @@
 # bin/start then drops to it with no capabilities left. Code evals run in the dedicated `code-executor`
 # container. FI_STANDALONE_RUN_AS_ROOT=true keeps the legacy root mode
 # (docker-compose.dev.yml) for bind-mounted hot reload.
-# The component image defaults float on :latest, the newest release, which
-# only a checkout of that release's tag matches; a release pins all four to
-# the digests it just published (release-images.yml).
+# The component image defaults are :latest, which stays on v1.68, so a build of
+# this checkout must pass all four build arguments; a release pins them to the
+# digests it just published (release-images.yml).
 # ============================================================================
 ARG BACKEND_IMAGE=futureagi/future-agi:latest
 ARG FRONTEND_IMAGE=futureagi/frontend:latest

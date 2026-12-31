@@ -381,6 +381,8 @@ beforeEach(() => {
     worse: 9,
     better: 0,
     worseRows: ["row-1"],
+    // What the verdict's worse rows are on (ResultsVerdict).
+    worseOn: "answer_correctness",
   };
   useLiveCounts.setState({ byExperiment: {}, stateByExperiment: {} });
 });
@@ -404,5 +406,24 @@ describe("Data tab Worse tab names the evaluator in words", () => {
       /^9 rows worse on any eval · 9 on Answer correctness\b/,
     );
     expect(tab.textContent).not.toMatch(/answer_correctness/);
+  });
+
+  it("names the evaluator the worse rows are on, not the one shown first", async () => {
+    h.lead = { ...h.lead, worse: 3, worseOn: "Short answer" };
+    render(page());
+    const tab = await screen.findByTestId("worse-tab");
+    expect(screen.getByTestId("worse-any-tip").textContent).toMatch(
+      /^9 rows worse on any eval · 3 on Short answer\b/,
+    );
+    expect(tab.textContent).not.toMatch(/Answer correctness/);
+  });
+
+  it("names no evaluator when the verdict gives none", async () => {
+    h.lead = { ...h.lead, worseOn: null };
+    render(page());
+    const tab = await screen.findByTestId("worse-tab");
+    expect(screen.getByTestId("worse-label").textContent).toBe("Worse");
+    expect(screen.getByTestId("worse-any-tip").textContent).toBe("");
+    expect(tab.textContent).not.toMatch(/Answer correctness| on /);
   });
 });

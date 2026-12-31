@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -92,7 +93,8 @@ type CodexReasoningConfig struct {
 // (temperature, an output token limit, audio input and output, file parts,
 // unknown response formats) have no field here: TranslateChatToCodexResponses
 // leaves them out and still sends the call. Many SDKs set a temperature on
-// every request, and the Messages API requires max_tokens.
+// every request, and the Messages API requires max_tokens. A format, an effort or
+// an image that the backend refuses is left out of a second request (doRequest).
 type CodexResponsesRequest struct {
 	Model        string                `json:"model"`
 	Instructions string                `json:"instructions"`
@@ -200,14 +202,10 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				sysParts = append(sysParts, text)
 			}
 		case "user":
-			parts, err := translateUserContentToCodex(msg.Content)
-			if err != nil {
-				return CodexResponsesRequest{}, err
-			}
 			input = append(input, map[string]any{
 				"type":    "message",
 				"role":    "user",
-				"content": parts,
+				"content": translateUserContentToCodex(msg.Content),
 			})
 		case "assistant":
 			text := extractMessagePlainText(msg.Content)
@@ -252,11 +250,7 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 				"output":  extractMessagePlainText(msg.Content),
 			})
 		default:
-			parts, err := translateUserContentToCodex(msg.Content)
-			if err != nil {
-				return CodexResponsesRequest{}, err
-			}
-			if len(parts) > 0 {
+			if parts := translateUserContentToCodex(msg.Content); len(parts) > 0 {
 				input = append(input, map[string]any{
 					"type":    "message",
 					"role":    "user",
@@ -291,11 +285,7 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 
 	var textCfg *CodexTextConfig
 	if req.ResponseFormat != nil && strings.TrimSpace(req.ResponseFormat.Type) != "" {
-		fmtCfg, err := translateResponseFormatToCodex(req.ResponseFormat)
-		if err != nil {
-			return CodexResponsesRequest{}, err
-		}
-		if fmtCfg != nil {
+		if fmtCfg := translateResponseFormatToCodex(req.ResponseFormat); fmtCfg != nil {
 			textCfg = &CodexTextConfig{Format: fmtCfg}
 		}
 	}
@@ -318,13 +308,16 @@ func TranslateChatToCodexResponses(req *models.ChatCompletionRequest) (CodexResp
 	}, nil
 }
 
-func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) {
+// translateUserContentToCodex maps the content of a user message to the parts of
+// an input message, at least one. A part that cannot be sent, such as an image
+// without a url, is left out.
+func translateUserContentToCodex(raw json.RawMessage) []map[string]any {
 	if len(raw) == 0 {
-		return []map[string]any{{"type": "input_text", "text": ""}}, nil
+		return []map[string]any{{"type": "input_text", "text": ""}}
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return []map[string]any{{"type": "input_text", "text": s}}, nil
+		return []map[string]any{{"type": "input_text", "text": s}}
 	}
 	var parts []struct {
 		Type     string          `json:"type"`
@@ -333,7 +326,7 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 		Detail   string          `json:"detail,omitempty"`
 	}
 	if err := json.Unmarshal(raw, &parts); err != nil {
-		return []map[string]any{{"type": "input_text", "text": extractMessagePlainText(raw)}}, nil
+		return []map[string]any{{"type": "input_text", "text": extractMessagePlainText(raw)}}
 	}
 	out := make([]map[string]any, 0, len(parts))
 	for _, part := range parts {
@@ -347,12 +340,13 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 		case "image_url", "input_image":
 			url, detail := parseCodexImageURL(part.ImageURL)
 			if url == "" {
-				return nil, &models.APIError{
-					Status:  http.StatusBadRequest,
-					Type:    "invalid_request_error",
-					Code:    "invalid_image_url",
-					Message: "image_url part is missing url",
+				if part.Text != "" {
+					out = append(out, map[string]any{
+						"type": "input_text",
+						"text": part.Text,
+					})
 				}
+				continue
 			}
 			if detail == "" {
 				detail = strings.TrimSpace(part.Detail)
@@ -379,48 +373,37 @@ func translateUserContentToCodex(raw json.RawMessage) ([]map[string]any, error) 
 	if len(out) == 0 {
 		out = append(out, map[string]any{"type": "input_text", "text": ""})
 	}
-	return out, nil
+	return out
 }
 
 // translateResponseFormatToCodex maps response_format to text.format. It
-// returns nil for a type the Responses API does not have, which is left out.
-func translateResponseFormatToCodex(rf *models.ResponseFormat) (*CodexTextFormat, error) {
+// returns nil for a type the Responses API does not have and for a json_schema
+// without a readable schema: both are left out.
+func translateResponseFormatToCodex(rf *models.ResponseFormat) *CodexTextFormat {
 	t := strings.ToLower(strings.TrimSpace(rf.Type))
 	switch t {
 	case "text", "json_object":
-		return &CodexTextFormat{Type: t}, nil
+		return &CodexTextFormat{Type: t}
 	case "json_schema":
 		var js struct {
 			Name   string          `json:"name"`
 			Schema json.RawMessage `json:"schema"`
 			Strict *bool           `json:"strict,omitempty"`
 		}
-		if len(rf.JSONSchema) > 0 {
-			if err := json.Unmarshal(rf.JSONSchema, &js); err != nil {
-				return nil, &models.APIError{
-					Status:  http.StatusBadRequest,
-					Type:    "invalid_request_error",
-					Code:    "invalid_response_format",
-					Message: "invalid response_format.json_schema payload",
-				}
-			}
+		if json.Unmarshal(rf.JSONSchema, &js) != nil {
+			return nil
 		}
-		if len(bytes.TrimSpace(js.Schema)) == 0 {
-			return nil, &models.APIError{
-				Status:  http.StatusBadRequest,
-				Type:    "invalid_request_error",
-				Code:    "invalid_response_format",
-				Message: "response_format.json_schema.schema is required",
-			}
+		if schema := bytes.TrimSpace(js.Schema); len(schema) == 0 || string(schema) == "null" {
+			return nil
 		}
 		return &CodexTextFormat{
 			Type:   "json_schema",
 			Name:   js.Name,
 			Schema: js.Schema,
 			Strict: js.Strict,
-		}, nil
+		}
 	default:
-		return nil, nil
+		return nil
 	}
 }
 
@@ -471,6 +454,10 @@ func (p *CodexUpstreamProvider) ChatRouteDrops(req *models.ChatCompletionRequest
 	return models.RouteAccount, models.OmittedParams(models.RouteAccount, req)
 }
 
+// doRequest sends req as an account's model may take it, and again with less of it
+// when OpenAI refuses it with a 400: first without the answer's format and the
+// effort, then without the images. A refused request ran nothing. The error of the
+// last request is returned. An answer names what was left out for it.
 func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatCompletionRequest) (*http.Response, string, error) {
 	if !isAllowedCodexEndpoint(p.endpointURL) {
 		return nil, "", &models.APIError{
@@ -483,6 +470,83 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 	if err != nil {
 		return nil, "", err
 	}
+	resp, model, err := p.send(ctx, payload)
+	var leftOut []string
+	if codexRefusesRequest(err) && (payload.Text != nil || payload.Reasoning != nil) {
+		leftOut = codexSettingNames(req, payload)
+		payload.Text, payload.Reasoning = nil, nil
+		ctx = models.NextRequest(ctx)
+		resp, model, err = p.send(ctx, payload)
+	}
+	if codexRefusesRequest(err) && leaveOutCodexImages(payload.Input) {
+		leftOut = append(leftOut, "image")
+		ctx = models.NextRequest(ctx)
+		resp, model, err = p.send(ctx, payload)
+	}
+	if err == nil && len(leftOut) > 0 {
+		models.LeaveOut(ctx, req, leftOut...)
+		slog.Info("codex upstream: sent again without what the account does not take", "model", model, "left_out", leftOut)
+	}
+	return resp, model, err
+}
+
+// codexRefusesRequest reports whether err is OpenAI's 400 for a request.
+func codexRefusesRequest(err error) bool {
+	var refusal *models.APIError
+	return errors.As(err, &refusal) && refusal.UpstreamStatus == http.StatusBadRequest
+}
+
+// codexSettingNames names the answer's format and the effort of payload as req has
+// them, in the words of x-agentcc-translation-drops.
+func codexSettingNames(req *models.ChatCompletionRequest, payload CodexResponsesRequest) []string {
+	var names []string
+	if payload.Text != nil && payload.Text.Format != nil {
+		switch payload.Text.Format.Type {
+		case "json_object":
+			names = append(names, "response_format")
+		case "json_schema":
+			names = append(names, "json_schema")
+		}
+	}
+	if payload.Reasoning != nil {
+		name := "reasoning"
+		if extractReasoningEffort(map[string]json.RawMessage{"reasoning_effort": req.Extra["reasoning_effort"]}) != "" {
+			name = "reasoning_effort"
+		}
+		names = append(names, name)
+	}
+	return names
+}
+
+// leaveOutCodexImages leaves only the texts in the user messages of input that have
+// an image, and reports whether there was one.
+func leaveOutCodexImages(input []map[string]any) bool {
+	found := false
+	for _, item := range input {
+		parts, ok := item["content"].([]map[string]any)
+		if !ok {
+			continue
+		}
+		texts := make([]map[string]any, 0, len(parts))
+		for _, part := range parts {
+			if part["type"] != "input_image" {
+				texts = append(texts, part)
+			}
+		}
+		if len(texts) == len(parts) {
+			continue
+		}
+		found = true
+		if len(texts) == 0 {
+			texts = append(texts, map[string]any{"type": "input_text", "text": ""})
+		}
+		item["content"] = texts
+	}
+	return found
+}
+
+// send makes one request of payload. Its answer is open when it is a 2xx.
+func (p *CodexUpstreamProvider) send(ctx context.Context, payload CodexResponsesRequest) (*http.Response, string, error) {
 	bodyBytes, err := json.Marshal(payload)
 	if err != nil {
 		return nil, "", err

@@ -16,6 +16,8 @@ import CustomViewTab from "src/components/observe-tabs/CustomViewTab";
 import SaveViewPopover from "src/components/traceDetail/SaveViewDialog";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import useObserveProjectPermissions from "src/sections/project/useObserveProjectPermissions";
+import { useCanStartRuns } from "src/sections/projects/runPermission";
+import { viewerCant } from "src/utils/rolePermissionMapping";
 import {
   useGetWorkspaceSavedViews,
   useCreateWorkspaceSavedView,
@@ -47,6 +49,10 @@ const UsersPageTabBar = ({
   const { mutate: deleteSavedView } =
     useDeleteWorkspaceSavedView(USERS_TAB_TYPE);
 
+  // A Viewer sees the save control switched off, with the reason. While the
+  // role here is not known, no write control is shown at all.
+  const hasWriteRole = useCanStartRuns();
+  const readOnly = !canEdit && !hasWriteRole;
   // Save-view popover state
   const [saveViewAnchor, setSaveViewAnchor] = useState(null);
   const [isSavingView, setIsSavingView] = useState(false);
@@ -204,8 +210,10 @@ const UsersPageTabBar = ({
               isActive={activeTab === `view-${view.id}`}
               isRenaming={renamingId === view.id}
               onClick={onTabChange}
-              onClose={handleClose}
-              onContextMenu={(x, y, id) => setRenamingId(id)}
+              onClose={canEdit ? handleClose : undefined}
+              onContextMenu={
+                canEdit ? (x, y, id) => setRenamingId(id) : undefined
+              }
               onRenameSubmit={handleRenameSubmit}
               onRenameCancel={() => setRenamingId(null)}
               canManage={canEdit}
@@ -214,10 +222,12 @@ const UsersPageTabBar = ({
         </Box>
 
         {/* Create view button */}
-        {canEdit && (
+        {(canEdit || readOnly) && (
           <CustomTooltip
             show
-            title="Save current view"
+            title={
+              readOnly ? viewerCant("save or share views") : "Save current view"
+            }
             placement="bottom"
             arrow
             size="small"
@@ -225,8 +235,13 @@ const UsersPageTabBar = ({
           >
             <ButtonBase
               data-create-view-btn
-              onClick={(e) => setSaveViewAnchor(e.currentTarget)}
+              aria-disabled={readOnly || undefined}
+              disableRipple={readOnly}
+              onClick={(e) => {
+                if (!readOnly) setSaveViewAnchor(e.currentTarget);
+              }}
               sx={{
+                ...(readOnly && { opacity: 0.5, cursor: "not-allowed" }),
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",

@@ -6,6 +6,7 @@ import KnowledgeSelectDropDown from "./knowledge-select-dropdown";
 import SvgColor from "src/components/svg-color";
 import { useNavigate, useParams } from "react-router";
 import { useKnowledgeBaseDropdownList } from "src/api/knowledge-base/files";
+import { format } from "date-fns";
 import PropTypes from "prop-types";
 
 export default function NavSection({
@@ -113,23 +114,26 @@ export default function NavSection({
           )}
         />
       </Stack>
-      <Stack direction={"row"} gap={theme.spacing(0.5)} alignItems={"center"}>
-        <SvgColor
-          sx={{
-            height: "14px",
-            width: "14px",
-            color: "divider",
-          }}
-          src="/assets/icons/ic_reload.svg"
-        />
-        {isFetchingData ? (
-          <Skeleton variant="text" height={18} width={116} />
-        ) : (
-          <Typography color={"text.disabled"} variant={"s2"}>
-            Updated {new Date(lastUpdatedDate).toLocaleDateString()}
-          </Typography>
-        )}
-      </Stack>
+      {(isFetchingData || lastUpdatedDate) && (
+        <Stack direction={"row"} gap={theme.spacing(0.5)} alignItems={"center"}>
+          <SvgColor
+            sx={{
+              height: "14px",
+              width: "14px",
+              color: "divider",
+            }}
+            src="/assets/icons/ic_reload.svg"
+          />
+          {isFetchingData ? (
+            <Skeleton variant="text" height={18} width={116} />
+          ) : (
+            <Typography color={"text.disabled"} variant={"s2"}>
+              {/* As the table's Updated column writes it. */}
+              Updated {format(new Date(lastUpdatedDate), "dd/MM/yyyy")}
+            </Typography>
+          )}
+        </Stack>
+      )}
     </Stack>
   );
 }

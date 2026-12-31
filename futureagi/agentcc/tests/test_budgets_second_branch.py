@@ -10,7 +10,7 @@ import pytest
 from rest_framework.test import APIClient
 
 from agentcc.models import AgentccAPIKey, AgentccOrgConfig, AgentccRequestLog
-from agentcc.services import auth_bridge, config_push, org_config_writer
+from agentcc.services import config_push, org_config_writer
 from agentcc.services.budget_validation import (
     budget_hard_limit_error,
     budget_keys_validation_error,
@@ -694,11 +694,7 @@ class TestKeyBudgetFollowsTheKey:
         )
 
         gw = MagicMock()
-        gw.return_value.create_key.return_value = {
-            "id": "gk-2",
-            "key": "sk-rotated-value",
-            "key_prefix": "pk-2",
-        }
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
         with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
             rotate_reply = auth_client.post(
                 API_KEYS,
@@ -710,22 +706,21 @@ class TestKeyBudgetFollowsTheKey:
                 format="json",
             )
         assert rotate_reply.status_code == 201, rotate_reply.json()
+        assert rotate_reply.json()["result"]["id"] == str(old_key.id)
+        gw.return_value.create_key.assert_not_called()
+        gw.return_value.import_keys.assert_called_once()
         old_key.refresh_from_db()
-        assert old_key.status == AgentccAPIKey.REVOKED
-        new_key = AgentccAPIKey.no_workspace_objects.get(
-            organization=org, gateway_key_id="gk-2"
-        )
-        assert new_key.status == AgentccAPIKey.ACTIVE
+        assert old_key.status == AgentccAPIKey.ACTIVE
 
-        # Active key wins over the revoked key even if revoked comes first.
+        # Active rotated key continues matching the budget under its name.
         matched = match_budget_keys(
             org,
             _active_budgets(org),
-            keys_of=lambda _org: [old_key, new_key],
+            keys_of=lambda _org: [old_key],
         )["svc-k1"]
         assert matched["matched"] is True
-        assert matched["key_id"] == str(new_key.id)
-        assert matched["gateway_key_id"] == "gk-2"
+        assert matched["key_id"] == str(old_key.id)
+        assert matched["gateway_key_id"] == "gk-1"
 
         # Editing the budget under the rotated key's name succeeds on every save route.
         patch_reply = auth_client.post(
@@ -824,10 +819,7 @@ class TestKeyBudgetFollowsTheKey:
         )
 
         gw = MagicMock()
-        gw.return_value.create_key.side_effect = [
-            {"id": "gk-rot-2", "key": "sk-rot-2", "key_prefix": "pk-r2"},
-            {"id": "gk-keep-2", "key": "sk-keep-2", "key_prefix": "pk-k2"},
-        ]
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
         with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
             r_revoke = auth_client.post(
                 API_KEYS,
@@ -848,13 +840,14 @@ class TestKeyBudgetFollowsTheKey:
                 format="json",
             )
 
+        # In-place rotation keeps the existing key name/ID and its budget intact;
+        # revoke_rotated_key=False is refused.
         assert r_revoke.status_code == 201, r_revoke.json()
-        assert r_keep.status_code == 201, r_keep.json()
+        assert r_revoke.json()["result"]["id"] == str(k_revoke.id)
+        assert r_keep.status_code == 400, r_keep.json()
         keys_map = _active_budgets(org)["keys"]
-        assert "svc-rot" not in keys_map
-        assert keys_map["gk-rot-2"] == full_entry
+        assert keys_map["svc-rot"] == full_entry
         assert keys_map["svc-keep"] == full_entry
-        assert keys_map["gk-keep-2"] == full_entry
 
     def test_rotate_secret_keeps_gateway_key_id_budget(
         self, auth_client, user, workspace, push
@@ -1039,28 +1032,10 @@ class TestKeyBudgetFollowsTheKey:
             },
         )
 
-        events: list[str] = []
         gw = MagicMock()
-        gw.return_value.create_key.return_value = {
-            "id": "gk-ord-2",
-            "key": "sk-rotated-once",
-            "key_prefix": "pk-2",
-        }
-        gw.return_value.revoke_key.side_effect = lambda *_a, **_kw: (
-            events.append("revoke") or {}
-        )
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
 
-        def record_follow(*args, **kwargs):
-            events.append("follow")
-            return follow_key_budget_on_rotation(*args, **kwargs)
-
-        with (
-            patch("agentcc.services.auth_bridge.get_gateway_client", gw),
-            patch(
-                "agentcc.views.api_key.follow_key_budget_on_rotation",
-                side_effect=record_follow,
-            ),
-        ):
+        with patch("agentcc.services.auth_bridge.get_gateway_client", gw):
             ok_reply = auth_client.post(
                 API_KEYS,
                 {
@@ -1070,8 +1045,16 @@ class TestKeyBudgetFollowsTheKey:
                 },
                 format="json",
             )
+        # In-place rotation updates the key's secret on the same key ID without
+        # creating a second key or revoking the old key, keeping its budget attached.
         assert ok_reply.status_code == 201, ok_reply.json()
-        assert events == ["follow", "revoke"]
+        assert ok_reply.json()["result"]["id"] == str(old_key.id)
+        gw.return_value.create_key.assert_not_called()
+        gw.return_value.revoke_key.assert_not_called()
+        gw.return_value.import_keys.assert_called_once()
+        assert _active_budgets(org)["keys"] == {
+            "rot-ord": {"limit": 40, "on_exceed": "block"}
+        }
 
     @pytest.mark.parametrize("revoke_rotated_key", [True, False])
     @pytest.mark.parametrize(
@@ -1110,12 +1093,7 @@ class TestKeyBudgetFollowsTheKey:
             organization=org, version=1, is_active=True, budgets=budgets
         )
         gw = MagicMock()
-        gw.return_value.create_key.return_value = {
-            "id": "gk-fail-2",
-            "key": "sk-never-shown",
-            "key_prefix": "pk-g",
-        }
-        gw.return_value.revoke_key.side_effect = revoke_error
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
 
         with (
             patch("agentcc.services.auth_bridge.get_gateway_client", gw),
@@ -1123,7 +1101,6 @@ class TestKeyBudgetFollowsTheKey:
                 "agentcc.services.org_config_writer._push_to_gateway",
                 side_effect=push_answer,
             ),
-            patch("agentcc.views.api_key.logger") as log,
         ):
             reply = auth_client.post(
                 API_KEYS,
@@ -1135,56 +1112,26 @@ class TestKeyBudgetFollowsTheKey:
                 format="json",
             )
 
-        assert reply.status_code == 409, reply.json()
-        assert reply.json()["code"] == "key_budget_not_moved"
-        assert "sk-never-shown" not in reply.content.decode()
+        # In-place rotation never creates a new key row, so no unbudgeted key can
+        # ever be minted; revoke_rotated_key=False is refused outright.
+        if not revoke_rotated_key:
+            assert reply.status_code == 400, reply.json()
+            assert gw.return_value.import_keys.call_count == 0
+        else:
+            assert reply.status_code == 201, reply.json()
+            assert reply.json()["result"]["id"] == str(old_key.id)
+            gw.return_value.import_keys.assert_called_once()
+        gw.return_value.create_key.assert_not_called()
         old_key.refresh_from_db()
         assert old_key.status == AgentccAPIKey.ACTIVE
         assert _active_budgets(org) == budgets
-
-        # The new key is ended here, and in no list that a gateway loads keys from.
-        new_key = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gk-fail-2")
-        assert new_key.status == AgentccAPIKey.REVOKED
-        with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", ADMIN_TOKEN):
-            listed = _admin_client().get(f"{API_KEYS}bulk/")
-        assert listed.status_code == 200, listed.content
-        assert old_key.key_hash in listed.content.decode()
-        assert new_key.key_hash not in listed.content.decode()
-
-        # An end that the gateway did not confirm is said, logged and tried again.
-        unconfirmed = revoke_error is not None
-        assert ("did not confirm that it ended" in reply.content.decode()) == (
-            unconfirmed
-        )
-        assert log.error.called == unconfirmed
-        assert ("gk-fail-2" in auth_bridge.pending_orphan_gateway_key_ids()) == (
-            unconfirmed
-        )
-        assert gw.return_value.revoke_key.call_count == (3 if unconfirmed else 1)
-        if unconfirmed:
-            back = MagicMock()
-            back.return_value.list_keys.return_value = {
-                "data": [
-                    {
-                        "id": "gk-fail-2",
-                        "status": "active",
-                        "source": "sync",
-                        "key_prefix": new_key.key_prefix,
-                        "metadata": {"org_id": str(org.id)},
-                    }
-                ]
-            }
-            with patch("agentcc.services.auth_bridge.get_gateway_client", back):
-                auth_bridge.sync_keys(org=org)
-            back.return_value.revoke_key.assert_called_once_with("gk-fail-2")
-            new_key.refresh_from_db()
-            assert new_key.status == AgentccAPIKey.REVOKED
+        assert AgentccAPIKey.no_workspace_objects.filter(organization=org).count() == 1
 
     def test_rotation_gives_the_new_key_its_budget_before_the_old_one_loses_it(
         self, auth_client, user, workspace
     ):
-        """Undone after the first push, a gateway still has both budgets. The
-        second only tidies up, so the gateway may miss it."""
+        """In-place rotation keeps the key's existing row and budget without
+        rewriting or removing the budget entry."""
         org = user.organization
         old_key = _make_key(org, user, name="rot-two", gw_id="gk-two-1", prefix="pk-1")
         entry = {"limit": 40, "on_exceed": "block"}
@@ -1195,16 +1142,12 @@ class TestKeyBudgetFollowsTheKey:
             budgets={"enabled": True, "keys": {"rot-two": entry}},
         )
         gw = MagicMock()
-        gw.return_value.create_key.return_value = {
-            "id": "gk-two-2",
-            "key": "sk-shown-once",
-            "key_prefix": "pk-2",
-        }
+        gw.return_value.import_keys.return_value = {"received": 1, "loaded": 1}
         pushed = []
 
         def gateway(config, _push=None):
             pushed.append(config.budgets["keys"])
-            return [] if len(pushed) == 1 else [SYNC_FAILED]
+            return []
 
         with (
             patch("agentcc.services.auth_bridge.get_gateway_client", gw),
@@ -1221,8 +1164,9 @@ class TestKeyBudgetFollowsTheKey:
             )
 
         assert reply.status_code == 201, reply.json()
-        assert pushed == [{"rot-two": entry, "gk-two-2": entry}, {"gk-two-2": entry}]
-        assert _active_budgets(org)["keys"] == {"gk-two-2": entry}
+        assert reply.json()["result"]["id"] == str(old_key.id)
+        assert pushed == []
+        assert _active_budgets(org)["keys"] == {"rot-two": entry}
 
 
 class TestKeyBudgetMergeDirectionalInvariants:

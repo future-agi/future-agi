@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from django.db import InterfaceError, OperationalError
 
 from tracer.utils import observability_provider as op
 from tracer.utils.otel import CallAttributes
@@ -186,6 +187,99 @@ def test_retell_rehost_uploads_are_billed_with_project_aware_normalization(
             ),
         }
     ]
+
+
+_PRICING_UPDATED = datetime(2026, 1, 2, tzinfo=UTC)
+_BEFORE_UPDATE = datetime(2025, 6, 1, tzinfo=UTC)
+_AFTER_UPDATE = datetime(2026, 2, 1, tzinfo=UTC)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "choice,created_at,updated_at,metered",
+    [
+        ("eleven_labs", _BEFORE_UPDATE, _PRICING_UPDATED, False),
+        ("eleven_labs", _AFTER_UPDATE, _PRICING_UPDATED, True),
+        ("twilio", _BEFORE_UPDATE, _PRICING_UPDATED, False),
+        ("twilio", _AFTER_UPDATE, _PRICING_UPDATED, True),
+        # The update is not recorded yet: every connection was there before it.
+        ("twilio", _AFTER_UPDATE, None, False),
+        # These providers' recordings were copied and metered all along.
+        ("bland", _BEFORE_UPDATE, _PRICING_UPDATED, True),
+        ("retell", _BEFORE_UPDATE, _PRICING_UPDATED, True),
+        ("vapi", _BEFORE_UPDATE, _PRICING_UPDATED, True),
+    ],
+)
+def test_recording_copies_are_metered_unless_the_connection_never_paid_for_them(
+    monkeypatch, choice, created_at, updated_at, metered
+):
+    provider = SimpleNamespace(
+        provider=op.ProviderChoices(choice),
+        project=SimpleNamespace(id="project-1", organization_id="org-1"),
+        id="provider-1",
+        created_at=created_at,
+    )
+    normalized = {"id": "call-123", "rehost_uploads": {"mono_combined": 200}}
+    emitted = []
+
+    monkeypatch.setattr(
+        "tfc.utils.upgrade_time.migration_applied_at", lambda *_args: updated_at
+    )
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
+    monkeypatch.setattr(
+        op, f"normalize_{choice}_data", lambda _log, **_kwargs: normalized
+    )
+    monkeypatch.setattr(op, "_create_observation_span", lambda *_args: Mock())
+    monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
+    monkeypatch.setattr(
+        op, "emit_span_ingestion_usage", lambda **kwargs: emitted.append(kwargs)
+    )
+
+    outcome = op.process_and_store_logs([{}], provider, api_key="test-key")
+
+    assert outcome.stored == 1
+    assert [event["payload_bytes"] for event in emitted] == ([200] if metered else [])
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("failure", [InterfaceError, OperationalError])
+@pytest.mark.parametrize(
+    "choice,metered", [("eleven_labs", False), ("twilio", False), ("retell", True)]
+)
+def test_a_poll_stores_every_call_while_the_connection_age_cannot_be_read(
+    monkeypatch, choice, metered, failure
+):
+    provider = SimpleNamespace(
+        provider=op.ProviderChoices(choice),
+        project=SimpleNamespace(id="project-1", organization_id="org-1"),
+        id="provider-1",
+        created_at=_BEFORE_UPDATE,
+    )
+    emitted = []
+
+    monkeypatch.setattr(
+        "tfc.utils.upgrade_time.migration_applied_at", Mock(side_effect=failure)
+    )
+    monkeypatch.setattr(op, "_pii_redaction_enabled", lambda _project: False)
+    monkeypatch.setattr(
+        op,
+        f"normalize_{choice}_data",
+        lambda log, **_kwargs: {
+            "id": log["id"],
+            "rehost_uploads": {"mono_combined": 200},
+        },
+    )
+    monkeypatch.setattr(op, "_create_observation_span", lambda *_args: Mock())
+    monkeypatch.setattr(op, "_export_provider_call_to_collector", lambda *_args: 1)
+    monkeypatch.setattr(
+        op, "emit_span_ingestion_usage", lambda **kwargs: emitted.append(kwargs)
+    )
+
+    logs = [{"id": f"call-{number}"} for number in range(3)]
+    outcome = op.process_and_store_logs(logs, provider, api_key="test-key")
+
+    assert outcome == op.StoreOutcome(stored=3, malformed=0, export_failed=0)
+    assert len(emitted) == (3 if metered else 0)
 
 
 @pytest.fixture

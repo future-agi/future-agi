@@ -30,11 +30,8 @@ func keepsAlive(ev streaming.Event) bool {
 		return false
 	}
 	for line := range bytes.Lines(ev.Raw) {
-		field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
-		switch string(field) {
-		case "data", "", "event", "id", "retry": // "" is an empty line or a comment
-		default:
-			return common.KeepsAlive(ev.Name, line) // bytes that are no events
+		if !eventLine(line) {
+			return common.KeepsAlive(ev.Name, line)
 		}
 	}
 	if keepsAliveToken(ev.Name) {
@@ -50,6 +47,17 @@ func keepsAlive(ev streaming.Event) bool {
 		}
 	}
 	return common.KeepsAlive(ev.Name, ev.Data())
+}
+
+// eventLine reports whether line is one of an event stream. Bytes that are no events
+// have others.
+func eventLine(line []byte) bool {
+	field, _, _ := bytes.Cut(bytes.TrimRight(line, "\r\n"), []byte{':'})
+	switch string(field) {
+	case "data", "", "event", "id", "retry": // "" is an empty line or a comment
+		return true
+	}
+	return false
 }
 
 // errServerShutdown is the cancellation cause applied to active request
@@ -104,6 +112,10 @@ func anthropicTerminalEvent(name string, data []byte) bool {
 // genaiTerminalEvent reports whether a GenAI SSE chunk carries a terminal
 // finish reason or prompt block reason.
 func genaiTerminalEvent(data []byte) bool {
+	// Most chunks of a stream have neither, and are not read as JSON for it.
+	if !bytes.Contains(data, []byte(`"finishReason"`)) && !bytes.Contains(data, []byte(`"blockReason"`)) {
+		return false
+	}
 	var chunk struct {
 		Candidates []struct {
 			FinishReason string `json:"finishReason"`

@@ -564,7 +564,7 @@ func TestToolsAreHeldAsTheAdapterSendsThem(t *testing.T) {
 			rc := models.AcquireRequestContext()
 			defer rc.Release()
 			rc.Metadata["org_id"], rc.Provider, rc.Model, rc.Request = "a", provider, model, request(model)
-			if f.handlers.noteTarget(rc); client != "" {
+			if f.handlers.tellsTools(rc); client != "" {
 				f.handlers.tellsFirstForm(t.Context(), rc)
 			}
 			if got := rc.FirstForm(provider, model).Tools[0].Function.Parameters; (len(got) > len(written)) != longer {

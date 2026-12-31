@@ -80,13 +80,13 @@ export const askRunKeys = {
   summary: (projectId, taskId, tz) => ["ask-summary", projectId, taskId, tz],
   records: (projectId, taskId, tz) => ["ask-records", projectId, taskId, tz],
   rows: (projectId, taskId) => ["ask-rows", projectId, taskId],
-  // Its answers split as its origin asks (useAskOrigin's useAskSplit).
-  split: (projectId, taskId, tz, split) => [
+  // Its answers split as its origin asks (useAskOrigin's useAskSplit) or by the
+  // change it was asked about (AskChangeSplit); each adds what it reads by.
+  split: (projectId, taskId, ...rest) => [
     "ask-split",
     projectId,
     taskId,
-    tz,
-    split,
+    ...rest,
   ],
 };
 
@@ -148,11 +148,6 @@ export function toRecord(row, unit) {
     excerpt: row.excerpt || "",
     trace_id: row.trace_id || null,
     ...(typeof row.sessions === "number" ? { sessions: row.sessions } : {}),
-    // The excerpt's source input could not be read in full: the server sends
-    // an empty excerpt and lists the side here. Absent on rows that were read.
-    ...(Array.isArray(row.content_unavailable)
-      ? { content_unavailable: row.content_unavailable }
-      : {}),
     facets: {
       model: facets.model ?? null,
       turns: finite(facets.turns),

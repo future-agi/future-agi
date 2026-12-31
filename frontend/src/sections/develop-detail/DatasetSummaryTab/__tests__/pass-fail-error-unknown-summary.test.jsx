@@ -59,6 +59,44 @@ describe("OME-2805: Dataset Summary pass/fail/error/unknown display", () => {
     expect(graphData[0].status).toBe("error");
   });
 
+  it("draws shares of all cells while the pass rate covers the scored cells", () => {
+    const item = {
+      id: "eval-1",
+      name: "Hallucination",
+      output_type: "Pass/Fail",
+      total_pass_rate: "100.00",
+      total_fail_rate: "0.00",
+      total_error_rate: "50.00",
+      total_unknown_rate: "0.00",
+      total_error_count: 50,
+      total_unknown_count: 0,
+      status: "error",
+      result: [
+        {
+          id: "metric-1",
+          name: "Hallucination",
+          total_cells: 100,
+          output: {
+            pass: "100.00",
+            fail: "0.00",
+            error: "50.00",
+            unknown: "0.00",
+            pass_count: 50,
+            fail_count: 0,
+            error_count: 50,
+            unknown_count: 0,
+            status: "error",
+          },
+        },
+      ],
+    };
+
+    expect(summarizePassFailEval(item).average).toBe(100);
+    expect(getPassFailChartData(item.result).graphData[0].value).toEqual([
+      50, 0, 50, 0,
+    ]);
+  });
+
   it("summarizePassFailEval marks empty data as unknown instead of 0%", () => {
     const summary = summarizePassFailEval({
       id: "eval-empty",

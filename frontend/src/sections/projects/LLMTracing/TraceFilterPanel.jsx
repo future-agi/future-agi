@@ -235,7 +235,21 @@ const BASE_TRACE_FILTER_FIELDS = [
   { value: "provider", label: "Provider", type: "string" },
   { value: "environment", label: "Environment", type: "string" },
   { value: "release", label: "Release", type: "string" },
-  { value: "tag", label: "Tag", type: "string" },
+  {
+    value: "tag",
+    label: "Tag",
+    type: "string",
+    // A trace holds a list of tags and the server matches whole tags in it, so
+    // it has no "starts with" or "ends with" for them.
+    operators: [
+      "in",
+      "not_in",
+      "contains",
+      "not_contains",
+      "is_null",
+      "is_not_null",
+    ],
+  },
 ];
 
 // Users discover custom attributes through the trace catalog, but these row
@@ -6490,6 +6504,10 @@ const TraceFilterPanel = ({
   ValuePickerOverride,
   showAi = true,
   showQueryTab = true,
+  // The caller's own Expression mode, shown beside Basic and Query, and the
+  // mode the panel opens in (null keeps the last one).
+  expressionTab = null,
+  initialTab = null,
   categories: categoriesOverride,
   propertyFilter,
   operatorFilter,
@@ -6666,8 +6684,13 @@ const TraceFilterPanel = ({
   );
   const chooseTab = (tab) => {
     setActiveTab(tab);
-    rememberMode(modeMemoryKey, tab);
+    if (tab !== "expression") rememberMode(modeMemoryKey, tab);
   };
+  useEffect(() => {
+    if (open && initialTab) setActiveTab(initialTab);
+  }, [open, initialTab]);
+  const shownTab =
+    activeTab === "expression" && !expressionTab ? "basic" : activeTab;
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
@@ -7852,7 +7875,7 @@ const TraceFilterPanel = ({
         {/* Tabs */}
         {showQueryTab && (
           <Tabs
-            value={activeTab}
+            value={shownTab}
             onChange={(_, v) => {
               chooseTab(v);
               // The notices are about the last Query edit and the last Ask
@@ -7871,11 +7894,12 @@ const TraceFilterPanel = ({
           >
             <Tab value="basic" label="Basic" />
             <Tab value="query" label="Query" />
+            {expressionTab && <Tab value="expression" label="Expression" />}
           </Tabs>
         )}
 
         {/* Basic tab */}
-        {(activeTab === "basic" || !showQueryTab) && (
+        {(shownTab === "basic" || !showQueryTab) && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
             {rows.length >= 2 && (() => {
               const alwaysAndSet = new Set(alwaysAndFields || []);
@@ -8095,6 +8119,11 @@ const TraceFilterPanel = ({
           </Box>
         )}
 
+        {/* Expression tab — the caller's own content */}
+        {showQueryTab && shownTab === "expression" && (
+          <Box sx={{ px: 0.5, pt: 0.25 }}>{expressionTab}</Box>
+        )}
+
         {/* Query tab — inline token builder using same properties from dashboard API */}
         {showQueryTab && activeTab === "query" && (
           <Box sx={{ px: 0.5, pt: 0.25 }}>
@@ -8266,6 +8295,8 @@ TraceFilterPanel.propTypes = {
   ValuePickerOverride: PropTypes.elementType,
   showAi: PropTypes.bool,
   showQueryTab: PropTypes.bool,
+  expressionTab: PropTypes.node,
+  initialTab: PropTypes.oneOf(["basic", "query", "expression"]),
   categories: PropTypes.array,
   propertyFilter: PropTypes.func,
   operatorFilter: PropTypes.func,

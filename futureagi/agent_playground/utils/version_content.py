@@ -23,6 +23,7 @@ from agent_playground.services.engine.utils.json_path import parse_variable
 from agent_playground.services.node_crud import (
     _resolve_node_template,
     create_node_with_ports,
+    deleted_prompt_template_ids,
     lock_prompt_templates,
 )
 from tfc.routers import primary_required
@@ -79,6 +80,10 @@ def update_version_content(
     # Only dynamic nodes use the supplied prompt; new prompts have no existing
     # parent to lock.
     template_ids = _dynamic_prompt_template_ids(nodes_data)
+    deleted_ids = deleted_prompt_template_ids(template_ids, organization, workspace)
+    if deleted_ids:
+        nodes_data = _detach_prompts(nodes_data, deleted_ids)
+        template_ids = _dynamic_prompt_template_ids(nodes_data)
 
     if not version._state.adding:
         # A replacement also writes existing nodes. Match PATCH's node-before-
@@ -158,6 +163,26 @@ def _dynamic_prompt_template_ids(nodes_data: list[dict[str, Any]]) -> set[Any]:
         if template_id:
             template_ids.add(template_id)
     return template_ids
+
+
+def _detach_prompts(
+    nodes_data: list[dict[str, Any]], template_ids: set[UUID]
+) -> list[dict[str, Any]]:
+    """Steps linked to ``template_ids`` start a prompt of their own instead.
+
+    A saved version keeps a step whose prompt was deleted. A copy of it sends
+    the step's whole prompt, so a new one can be made from that; the deleted
+    prompt is not brought back.
+    """
+    deleted = {str(pk) for pk in template_ids}
+    detached = []
+    for data in nodes_data:
+        prompt = data.get("prompt_template") or {}
+        if str(prompt.get("prompt_template_id")) in deleted:
+            prompt = {**prompt, "prompt_template_id": None, "prompt_version_id": None}
+            data = {**data, "prompt_template": prompt}
+        detached.append(data)
+    return detached
 
 
 def _soft_delete_version_content(version: GraphVersion) -> None:

@@ -5,9 +5,11 @@ from uuid import UUID
 
 from django.utils.http import parse_etags
 from drf_yasg import openapi
+from rest_framework.permissions import SAFE_METHODS
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.authentication.skills_context import (
     ContextCredentialAuthentication,
     ContextPurposePermission,
@@ -66,6 +68,12 @@ def header_uuid(request, name, *, required=True):
 class ContextCredentialsView(SkillsView):
     private_resource = True
 
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
+
     @contract(
         s.CredentialIssued,
         body=s.CredentialInput,
@@ -114,6 +122,12 @@ class ContextCredentialsView(SkillsView):
 
 class ContextCredentialView(SkillsView):
     private_resource = True
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     @contract(status=204)
     def delete(self, request, credential_id):

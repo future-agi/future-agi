@@ -41,7 +41,7 @@ func (h *Handlers) providerForKey(ctx context.Context, rc *models.RequestContext
 		rc.Metadata["billing_mode"] = billingBYOK
 		return p, nil
 	}
-	if orgCfg.ManagedModelsEnabled() && h.registry.IsManaged(providerID) && managedEndpoint(rc) && h.managedServes(providerID, model) {
+	if orgCfg.ManagedModelsEnabled() && h.registry.IsManaged(providerID) && managedEndpoint(rc) && !onOrgKeyOnly(rc) && h.managedServes(providerID, model) {
 		rc.Metadata["billing_mode"] = billingManaged
 		return global, nil
 	}
@@ -57,12 +57,22 @@ func (h *Handlers) providerForKey(ctx context.Context, rc *models.RequestContext
 	return nil, errProviderNotPermitted
 }
 
+// onOrgKeyOnly reports whether rc is a run that the platform sends with its own
+// key for the org because the org has a provider key for it (an evaluation, a
+// prompt run). Such a run is never billed to Future AGI credits: when none of
+// the org's providers here serves the model, the platform sends the run to the
+// org's provider itself.
+func onOrgKeyOnly(rc *models.RequestContext) bool {
+	return rc.Metadata[platformByokMetadata] == "true"
+}
+
 // resolveManaged sends model to a managed provider when the org has opted in
 // and one serves it. A name no managed provider takes as it is is tried as
 // the catalogue id it names (managedCatalogID: "gpt-4o" for
 // "openai/gpt-4o"). It points rc.Request at the model ID the provider takes.
+// A platform run never goes to one (onOrgKeyOnly).
 func (h *Handlers) resolveManaged(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, bool) {
-	if !orgCfg.ManagedModelsEnabled() || !managedEndpoint(rc) {
+	if !orgCfg.ManagedModelsEnabled() || !managedEndpoint(rc) || onOrgKeyOnly(rc) {
 		return nil, "", false
 	}
 	p, upstream, ok := h.registry.ResolveManaged(model, h.catalogHas)

@@ -25,10 +25,6 @@ from tracer.services.clickhouse.v2.property_catalog.source_adapters import (
 from tracer.services.clickhouse.v2.query_builders.dashboard import (
     DashboardQueryBuilderV2,
 )
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryReadState,
-    pinned_read_state,
-)
 from tracer.utils.property_registry import (
     parse_property_registry_id,
     validate_property_filter_binding,
@@ -54,9 +50,7 @@ def deny_network(monkeypatch):
 
     monkeypatch.setattr(socket, "create_connection", denied)
     monkeypatch.setattr(socket.socket, "connect", denied)
-    # SQL compiles as with the trajectory store off, without a schema probe.
-    with pinned_read_state(TrajectoryReadState.NOT_READY):
-        yield
+    yield
 
 
 @pytest.fixture(

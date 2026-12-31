@@ -60,11 +60,6 @@ from tracer.models.trace_investigation import (
 from tracer.queries import deep_analysis_state
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan, merge_span_attributes
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_KEY,
-    CSV_UNAVAILABLE_PREFIX,
-    unavailable_sides,
-)
 from tracer.services.feed_recording_gate import (
     TraceEvidenceUnavailable,
     strict_text,
@@ -1601,32 +1596,12 @@ def _trace_output_str(trace) -> str | None:
     return _safe_str(trace.output)
 
 
-def _root_unavailable_sides(root) -> list[str]:
-    """The sides of a hydrated CH root span whose full content could not be
-    read (its column then holds only the stored preview). Anything that is
-    not a hydrated span (no root, a stand-in without ``content_state``) has
-    none."""
-    if root is None or not isinstance(getattr(root, "content_state", None), tuple):
-        return []
-    return unavailable_sides(root)
-
-
-def _root_column_display(root, side: str):
-    """A root span's ``input`` / ``output`` column for display. A side whose
-    full content could not be read is shown behind the fixed marker, never
-    as if the preview were the content."""
-    value = getattr(root, side, None)
-    if value is None or side not in _root_unavailable_sides(root):
-        return value
-    return CSV_UNAVAILABLE_PREFIX + (_safe_str(value) or "")
-
-
 def _root_side_text(root, side: str) -> str | None:
     """A root span's display text for ``side``: the typed ``<side>.value``
-    attribute when present, else the column (marked when only a preview)."""
+    attribute when present, else the column."""
     text = (root.attrs_string or {}).get(f"{side}.value")
     if text is None and getattr(root, side, None) is not None:
-        text = _safe_str(_root_column_display(root, side))
+        text = _safe_str(getattr(root, side, None))
     return text
 
 
@@ -1636,8 +1611,6 @@ def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
     ``input.value``/``output.value`` attrs, falling back to the span's raw
     input/output payload, matching the pass-reel precedence so the same trace
     renders identically across surfaces. ``None`` if the trace has no CH root.
-    A column side whose full content could not be read is shown behind the
-    fixed marker (``CSV_UNAVAILABLE_PREFIX``).
 
     ``project_id`` is the cluster's project: a trace id can exist in several
     projects and organizations, and the preview must show this project's copy.
@@ -1657,17 +1630,15 @@ def _ch_trace_preview(trace_id: str, project_id: str) -> TracePreview | None:
 class _CHTraceShim:
     """Trace-like view backed by the CH root span, for post-cutover traces
     that have no PG ``Trace`` row. Exposes the attributes the row / rep
-    builders read (``id``, ``created_at``, ``input``, ``output``). They only
-    display ``input`` / ``output``: a side whose full content could not be
-    read carries the fixed marker."""
+    builders read (``id``, ``created_at``, ``input``, ``output``)."""
 
     __slots__ = ("id", "created_at", "input", "output")
 
     def __init__(self, trace_id: str, root):
         self.id = trace_id
         self.created_at = getattr(root, "start_time", None)
-        self.input = _root_column_display(root, "input")
-        self.output = _root_column_display(root, "output")
+        self.input = getattr(root, "input", None)
+        self.output = getattr(root, "output", None)
 
 
 def _resolve_member_traces(
@@ -2182,30 +2153,13 @@ def _root_input_texts(trace_ids: list[str], project_id: str) -> dict[str, str]:
     failing-vs-passing input corpora for the distinctive-topic builder.
 
     ``project_id`` (single tenant — both corpora belong to the cluster's
-    project) pins the root read so its FINAL scan prunes by primary-key prefix.
-
-    A root whose input column is only the stored preview (its full content
-    could not be read) and that has no ``input.value`` attribute is left out
-    of the corpora and logged: a preview is never grouped as the input."""
+    project) pins the root read so its FINAL scan prunes by primary-key prefix."""
     roots = _get_root_spans_batch(trace_ids, project_id)
     out: dict[str, str] = {}
-    skipped_unavailable: list[str] = []
     for tid, root in roots.items():
-        attr_text = (root.attrs_string or {}).get("input.value")
-        if not attr_text and "input" in _root_unavailable_sides(root):
-            skipped_unavailable.append(str(tid))
-            continue
-        text = attr_text or root.input or ""
+        text = (root.attrs_string or {}).get("input.value") or root.input or ""
         if text:
             out[str(tid)] = str(text)
-    if skipped_unavailable:
-        logger.warning(
-            "feed_topic_input_skipped_content_unavailable",
-            project_id=str(project_id),
-            trace_ids=skipped_unavailable[:20],
-            trace_count=len(skipped_unavailable),
-            reason="root input full content unavailable",
-        )
     return out
 
 
@@ -2730,7 +2684,8 @@ def _get_trace_totals(
 def _get_trace_totals_batch(
     trace_ids: list[str], project_id: str | None = None
 ) -> dict:
-    """Return {trace_id_str: (latency, prompt, completion)} aggregated from spans.
+    """Return {trace_id_str: (latency, prompt, completion)}: the root span's
+    latency and the spans' summed tokens.
 
     Root-span latency and summed tokens, computed CH-side — three ints per
     trace come back, not the span payloads.
@@ -3101,24 +3056,10 @@ def _omega_findings_to_reel(
             attrs = context.get("attrs_string") or {}
             input_value = attrs.get("input.value")
             output_value = attrs.get("output.value")
-            # A side whose full content could not be read holds only its
-            # stored preview: it is never shown as the recorded value. The
-            # typed attribute still is; without one the side is marked.
-            flagged = unavailable_sides(context)
-            unavailable: list[str] = []
-            if input_value is None:
-                if "input" in flagged:
-                    unavailable.append("input")
-                elif context.get("input") not in (None, "", "null"):
-                    input_value = context["input"]
-            if output_value is None:
-                if "output" in flagged:
-                    unavailable.append("output")
-                elif context.get("output") not in (None, "", "null"):
-                    output_value = context["output"]
-            step_unavailable = (
-                {CONTENT_UNAVAILABLE_KEY: unavailable} if unavailable else {}
-            )
+            if input_value is None and context.get("input") not in (None, "", "null"):
+                input_value = context["input"]
+            if output_value is None and context.get("output") not in (None, "", "null"):
+                output_value = context["output"]
             steps.append(
                 {
                     "label": role.upper(),
@@ -3140,7 +3081,6 @@ def _omega_findings_to_reel(
                     else None,
                     "io_source": "recorded_span" if context else None,
                     "meta": None,
-                    **step_unavailable,
                 }
             )
     return steps[:8]

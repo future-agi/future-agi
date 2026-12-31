@@ -6,7 +6,7 @@ import DevelopView from "../DevelopView";
 
 const h = vi.hoisted(() => ({
   data: null, delete: vi.fn(), notify: vi.fn(), finishUndo: null,
-  noop: () => {}, Null: () => null,
+  noop: () => {}, Null: () => null, role: "Owner",
 }));
 vi.mock("src/utils/axios", () => ({
   default: { delete: h.delete },
@@ -15,7 +15,7 @@ vi.mock("src/utils/axios", () => ({
 vi.mock("src/utils/Mixpanel", () => ({
   trackEvent: h.noop, handleOnDocsClicked: h.noop, Events: {}, PropertyName: {},
 }));
-vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ role: "Owner" }) }));
+vi.mock("src/auth/hooks", () => ({ useAuthContext: () => ({ role: h.role }) }));
 vi.mock("src/components/iconify", () => ({ default: h.Null }));
 vi.mock("src/components/svg-color", () => ({ default: h.Null }));
 vi.mock("../hooks/useDatasetListQuery", () => ({
@@ -108,6 +108,7 @@ const tick = (row) => fireEvent.click(screen.getByLabelText(row.name));
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
+  h.role = "Owner";
   setRows([A, B, C]);
   h.delete.mockReset().mockResolvedValue({ data: {} });
   h.finishUndo = null;
@@ -167,6 +168,16 @@ describe("c26 dataset list stable selection", () => {
     tick(C);
     tick(D);
     expect(compare()).toBeEnabled();
+  });
+
+  // The server refuses the comparison to a Viewer: it stores files.
+  it.each(["Viewer", "workspace_viewer"])("DS-COMPARE is off for the role %s", (role) => {
+    h.role = role;
+    mount();
+    tick(A);
+    tick(B);
+    expect(screen.getByRole("button", { name: "Compare datasets" })).toBeDisabled();
+    expect(screen.getByLabelText("Compare datasets: Viewers can't compare datasets")).toBeInTheDocument();
   });
 
   it("DS-PRUNE does not revive an absent ID when a later poll returns it", () => {

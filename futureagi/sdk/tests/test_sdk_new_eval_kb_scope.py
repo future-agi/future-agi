@@ -11,11 +11,15 @@ from rest_framework.test import APIRequestFactory
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
+from agentic_eval.core.utils.functions import detect_input_type
 from evaluations.engine import EvalResult
 from model_hub.models.choices import OwnerChoices
 from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
+from model_hub.services.knowledge_base_scope import (
+    extract_requested_knowledge_base_ids,
+)
 from sdk.serializers.evaluations import ConfigureEvaluationsSerializer
 from sdk.utils import evaluations as sdk_evaluations
 from sdk.utils.evaluations import StandaloneEvalRequestError
@@ -341,6 +345,91 @@ def test_run_eval_helper_rejects_out_of_scope_kb_before_billing(
 
     bill_mock.assert_not_called()
     run_mock.assert_not_called()
+
+
+# No knowledge base has this id. Fixed, because it is part of the test names.
+_DATA_ID = "7d9f1c52-3b64-4e0a-9a51-0c8e2f6b4d17"
+
+
+@pytest.mark.parametrize(
+    ("payload_inputs", "runs"),
+    [
+        # The released SDK sends a list of objects, such as conversation
+        # messages or retrieved documents, as JSON text.
+        (
+            {
+                "input": json.dumps([{"id": _DATA_ID, "content": "hi"}]),
+                "output": "world",
+            },
+            1,
+        ),
+        ({"input": json.dumps({"id": _DATA_ID}), "output": "world"}, 1),
+        ({"input": json.dumps(["some text", _DATA_ID]), "output": "world"}, 1),
+        # A list after a text input is one value, not a batch.
+        ({"input": "hello", "output": ["some text", _DATA_ID]}, 1),
+        # A batch: every item is judged on its own.
+        (
+            {
+                "input": [["some text", _DATA_ID], [_DATA_ID, "more text"]],
+                "output": [["world"], ["world"]],
+            },
+            2,
+        ),
+    ],
+)
+def test_new_eval_reads_ids_inside_other_data_as_text(
+    auth_client, sdk_kb_env, payload_inputs, runs
+):
+    fake_log = Mock(config="{}", status="processing", save=Mock())
+
+    with (
+        patch.object(
+            sdk_evaluations,
+            "_log_and_deduct_cost_for_standalone_eval",
+            return_value=fake_log,
+        ),
+        patch("evaluations.engine.run_eval", return_value=_eval_result()) as run,
+        patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
+    ):
+        response = auth_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": sdk_kb_env.template.name,
+                "inputs": payload_inputs,
+                "config": {},
+                "is_async": False,
+            },
+            format="json",
+        )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    assert run.call_count == runs
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _DATA_ID,
+        f'"{_DATA_ID}"',
+        [_DATA_ID],
+        json.dumps([_DATA_ID]),
+        [{"id": _DATA_ID}],
+        [["some text", _DATA_ID]],
+        ["some text", _DATA_ID],
+        json.dumps([{"id": _DATA_ID, "content": "hi"}]),
+        json.dumps(["some text", _DATA_ID]),
+        json.dumps([[_DATA_ID]]),
+        "[]",
+        "[not json",
+    ],
+)
+def test_knowledge_base_inputs_are_the_ones_the_judge_reads(value):
+    refs = extract_requested_knowledge_base_ids(
+        inputs={"input": value}, detect_uuid_inputs=True
+    )
+
+    reads_as_kb = detect_input_type(value)["type"] == "knowledge_base"
+    assert [str(ref) for ref in refs] == ([_DATA_ID] if reads_as_kb else [])
 
 
 @pytest.mark.parametrize("kind", ["own", "own_legacy"])

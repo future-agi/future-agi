@@ -119,6 +119,33 @@ func TestChooseAutoRespectsContextAndOutputLimits(t *testing.T) {
 	}
 }
 
+// A prompt is measured against a model's context at one token for four characters,
+// whatever its text is.
+func TestChooseAutoMeasuresEveryTextAlike(t *testing.T) {
+	info := autoInfo(2.5, 10, allCaps)
+	info.MaxInputTokens = 128000
+	pool := []AutoCandidate{{Model: "gpt-4o", ProviderID: "openai", Info: info}}
+	for name, piece := range map[string]string{
+		"prose":   "word ",
+		"numbers": `{"id":12345,"value":67.891},`,
+		"chinese": "你好世界",
+	} {
+		t.Run(name, func(t *testing.T) {
+			send := func(size int) error {
+				req := &models.ChatCompletionRequest{Messages: []models.Message{userMsg(strings.Repeat(piece, size/len(piece)))}}
+				_, err := ChooseAuto(req, pool, AutoPolicy{})
+				return err
+			}
+			if err := send(400_000); err != nil {
+				t.Errorf("400,000 bytes for a context of 128,000 tokens: %v", err)
+			}
+			if send(600_000) == nil {
+				t.Error("600,000 bytes fit a context of 128,000 tokens")
+			}
+		})
+	}
+}
+
 func TestChooseAutoUnknownModelsAreNotEligible(t *testing.T) {
 	req := &models.ChatCompletionRequest{Messages: []models.Message{userMsg("hello")}}
 	_, err := ChooseAuto(req, []AutoCandidate{{Model: "mystery", ProviderID: "x"}}, AutoPolicy{})

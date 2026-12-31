@@ -260,6 +260,12 @@ export default function UnifiedMcpHubPanels({
     isLoading: statusLoading,
   };
   const features = releaseFeatures(statusFeatureRead);
+  // A failed background read keeps the tabs of the last good answer, so a form
+  // that is open in one stays. Saving waits for the status (useMCPWriteHold).
+  const tabFeatures = releaseFeatures({
+    ...statusFeatureRead,
+    isError: statusError && !mcpStatus,
+  });
   const switchesOff = releaseSwitchesOff(statusFeatureRead);
   const { explorer: toolCallExplorer } = toolCallFeatures(statusFeatureRead);
   const clientOAuth = features.clientOAuth;
@@ -270,8 +276,8 @@ export default function UnifiedMcpHubPanels({
       clientOAuth,
       clientInstalls,
       toolCallExplorer,
-      credentialVault: features.credentialVault,
-      virtualServers: features.virtualServers,
+      credentialVault: tabFeatures.credentialVault,
+      virtualServers: tabFeatures.virtualServers,
       credentialVaultOff: switchesOff.credentialVault,
       virtualServersOff: switchesOff.virtualServers,
       runtimeOff: mcpOff,
@@ -467,6 +473,9 @@ export default function UnifiedMcpHubPanels({
     const activeSub = CALLS_SUB_TABS.some((t) => t.id === sub)
       ? sub
       : "analytics";
+    // While the export is off every SIEM route answers 404. A failed background
+    // read keeps the last answer, so an open drawer and its form stay.
+    const siemExport = mcpStatus?.features?.siem_export === true;
     return (
       <Box
         data-testid="hub-panel-calls"
@@ -492,14 +501,16 @@ export default function UnifiedMcpHubPanels({
             value={activeSub}
             onChange={onSubChange}
           />
-          <Button
-            size="small"
-            variant="outlined"
-            startIcon={<GatewayIcon name="download" size={14} />}
-            onClick={() => setSiemOpen(true)}
-          >
-            SIEM export
-          </Button>
+          {siemExport && (
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<GatewayIcon name="download" size={14} />}
+              onClick={() => setSiemOpen(true)}
+            >
+              SIEM export
+            </Button>
+          )}
         </Box>
         {activeSub === "analytics" ? (
           <McpAnalyticsDashboard
@@ -519,9 +530,8 @@ export default function UnifiedMcpHubPanels({
           </>
         )}
         <SiemExportDrawer
-          open={siemOpen}
+          open={siemOpen && siemExport}
           onClose={() => setSiemOpen(false)}
-          switchedOff={mcpStatus?.features?.siem_export === false}
           hosted={hostedDeployment}
         />
       </Box>

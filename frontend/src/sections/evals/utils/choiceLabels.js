@@ -4,6 +4,8 @@
 
 export const DUPLICATE_CHOICE = "Choice name already exists";
 export const TOO_FEW_CHOICES = "Add at least two choices.";
+export const ONE_SCORED_CHOICE =
+  "Add a second choice, or remove this one to get a score from 0 to 1.";
 
 const normalized = (label) =>
   String(label ?? "")
@@ -59,7 +61,8 @@ export function applyChoiceDrafts(choiceScores, drafts) {
 
 /**
  * Why these choices cannot be saved, or "" when they can. A pass/fail output
- * has none. Scoring may map any number of labels, but each only once.
+ * has none. Scoring needs none, but one alone would give every item the same
+ * score.
  * @param {string} outputType  pass_fail | percentage | deterministic
  * @param {Object<string, number>} choiceScores
  * @param {Object<string, string>} [drafts]
@@ -71,8 +74,7 @@ export function choiceError(outputType, choiceScores, drafts) {
     return `Choice names must be unique. Rename “${String(
       drafts?.[label] ?? label,
     ).trim()}”.`;
-  return outputType === "deterministic" &&
-    Object.keys(choiceScores ?? {}).length < 2
-    ? TOO_FEW_CHOICES
-    : "";
+  const count = Object.keys(choiceScores ?? {}).length;
+  if (outputType === "percentage") return count === 1 ? ONE_SCORED_CHOICE : "";
+  return count < 2 ? TOO_FEW_CHOICES : "";
 }

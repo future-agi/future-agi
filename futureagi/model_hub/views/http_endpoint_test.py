@@ -17,6 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.api_key import SecretModel
 from model_hub.services.http_experiment_source import redact_secrets
 from tfc.utils import outbound_destination
@@ -275,7 +276,9 @@ def execute_endpoint_request(prepared, *, resolve_secret):
 
 
 class HttpEndpointTestView(APIView):
-    permission_classes = [IsAuthenticated]
+    # The request can carry a stored secret to any public URL, so a session
+    # started by support cannot send it.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
 
     @validated_request(
         request_serializer=HttpEndpointTestRequest,

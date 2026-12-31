@@ -8,10 +8,12 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// mintedKeyID is the form the admin API gives a key it creates (auth newKeyID):
-// 12 random bytes, never reissued. Configuration slots (cfg_N) and counter IDs
-// (key_N) can be reused by a later key, so they are never tombstoned by ID.
-var mintedKeyID = regexp.MustCompile(`^key_[0-9a-f]{24}$`)
+// mintedKeyID matches key IDs backed by random, never-reissued identities:
+// admin-created keys (auth newKeyID: "key_" + 24 lowercase hex) and hosted
+// authoring meter keys ("harness_authoring_" + canonical lowercase UUID).
+// Configuration slots (cfg_N) and counter IDs (key_N) can be reused by a later
+// key, so they are never tombstoned by ID.
+var mintedKeyID = regexp.MustCompile(`^(?:key_[0-9a-f]{24}|harness_authoring_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$`)
 
 // TombstoneUnheldKeyIDVersioned records the durable raw key ID tombstone and
 // broadcasts a versioned ID payload when version > 0.

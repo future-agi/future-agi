@@ -91,8 +91,11 @@ func (db *ModelDB) ServedBy(names ...string) *ModelDB {
 	if !known {
 		return db
 	}
+	if db.prepaid {
+		view = view.ForPrepaidKeys()
+	}
 	if db.listPrices {
-		return view.WithListPrices()
+		view = view.WithListPrices()
 	}
 	return view
 }

@@ -39,23 +39,23 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"output_format":"webp"`: nil, `"size":"1024x1536"`: nil, `"seed":7`: nil, `"moderation":"low"`: nil, `"aspect":"16:9"`: nil, `"x":""`: nil,
 		`"note":"say it slowly"`: {"say it slowly"}, `"note":"alice@example.com"`: {"alice@example.com"}, `"note":"123-45-6789"`: {"123-45-6789"},
 		`"note":"猫"`: {"猫"}, `"note":"AKIA0123456789ABCDEF"`: {"AKIA0123456789ABCDEF"},
-		`"hotwords":["Ada","Ben"]`:                                                                 {"Ada", "Ben"},
-		`"instructions":"Sing"`:                                                                    {"Sing"},
-		`"x":{"b":[1,{"instructions":"low"}],"a":"low"}`:                                           {"low"},
-		`"x":{"a name of words":1}`:                                                                {"a name of words"},
-		`"x":{"silence_duration_ms":1,"top_k":2,"a.b":3}`:                                          nil,
-		`"x":{"123-45-6789":1,"say-it-slowly-now":2}`:                                              {"123-45-6789", "say-it-slowly-now"},
-		`"x":{"AKIA0123456789ABCDEF":"low"}`:                                                       {"AKIA0123456789ABCDEF"},
-		`"say-it-slowly-now":1`:                                                                    {"say-it-slowly-now"},
-		`"hotwords":[{"word":"Ada","boost":2}]`:                                                    {"boost", "word", "Ada"},
-		`"x":{"hotwords":{"Ada":{"like":"Eda"}}}`:                                                  {"Ada", "like", "Eda"},
-		`"voice_sample":"` + sample + `"`:                                                          {sample},
-		`"voice_sample":["` + sample[:1000] + `"]`:                                                 {sample[:1000]},
-		`"voice_sample":"` + sample[:996] + `"`:                                                    {sample[:996]},
-		`"voice_sample":"` + padded + `\n"`:                                                        {padded + "\n"},
-		`"voice_sample":"` + sample + `\n"`:                                                        {sample + "\n"},
-		`"voice_sample":"` + sample + `."`:                                                         {sample + "."},
-		`"voice_sample":"` + strings.ReplaceAll(lines, "\r\n", `\r\n`) + `"`:                       {lines},
+		`"hotwords":["Ada","Ben"]`:                                           {"Ada", "Ben"},
+		`"instructions":"Sing"`:                                              {"Sing"},
+		`"x":{"b":[1,{"instructions":"low"}],"a":"low"}`:                     {"low"},
+		`"x":{"a name of words":1}`:                                          {"a name of words"},
+		`"x":{"silence_duration_ms":1,"top_k":2,"a.b":3}`:                    nil,
+		`"x":{"123-45-6789":1,"say-it-slowly-now":2}`:                        {"123-45-6789", "say-it-slowly-now"},
+		`"x":{"AKIA0123456789ABCDEF":"low"}`:                                 {"AKIA0123456789ABCDEF"},
+		`"say-it-slowly-now":1`:                                              {"say-it-slowly-now"},
+		`"hotwords":[{"word":"Ada","boost":2}]`:                              {"word", "Ada", "boost"},
+		`"x":{"hotwords":{"Ada":{"like":"Eda"}}}`:                            {"Ada", "like", "Eda"},
+		`"voice_sample":"` + sample + `"`:                                    {sample},
+		`"voice_sample":["` + sample[:1000] + `"]`:                           {sample[:1000]},
+		`"voice_sample":"` + sample[:996] + `"`:                              {sample[:996]},
+		`"voice_sample":"` + padded + `\n"`:                                  {padded + "\n"},
+		`"voice_sample":"` + sample + `\n"`:                                  {sample + "\n"},
+		`"voice_sample":"` + sample + `."`:                                   {sample + "."},
+		`"voice_sample":"` + strings.ReplaceAll(lines, "\r\n", `\r\n`) + `"`: {lines},
 		`"voice_sample":"data:audio/wav;base64,` + strings.ReplaceAll(lines, "\r\n", `\r\n`) + `"`: {"data:audio/wav;base64," + lines},
 		`"voice_sample":"` + sample[:1500] + `\r\n` + sample[1500:] + `"`:                          {sample[:1500] + "\r\n" + sample[1500:]},
 		`"voice_sample":"` + sample[:1500] + `\n` + sample[1500:2500] + `\n` + sample[2500:] + `"`: {sample[:1500] + "\n" + sample[1500:2500] + "\n" + sample[2500:]},
@@ -82,6 +82,8 @@ func TestSettingsAreNoTexts(t *testing.T) {
 		`"voice_sample":"data:audio/wav;base64,4111111111111111"`:                                  {"4111111111111111", "data:audio/wav;base64,4111111111111111"},
 		`"voice_sample":"data:audio/wav;x=7;y=8;base64,QUJD"`:                                      {"x=7\ny=8", "data:audio/wav;x=7;y=8;base64,QUJD"},
 		`"safety_identifier":"5f4dcc3b5aa765d61d8327deb882cf99"`:                                   {"5f4dcc3b5aa765d61d8327deb882cf99"},
+		`"safety_identifier":["5f4dcc3b5aa765d61d8327deb882cf99"]`:                                 {"5f4dcc3b5aa765d61d8327deb882cf99"},
+		`"safety_identifier":{"id":"5f4dcc3b5aa765d61d8327deb882cf99"}`:                            {"5f4dcc3b5aa765d61d8327deb882cf99"},
 		`"voice_sample":"data:audio/wav;base64,"`:                                                  {"data:audio/wav;base64,"},
 		`"voice_sample":"data:;base64,QUJD"`:                                                       {"data:;base64,QUJD"},
 		`"voice_sample":"data:text/plain;base64,QUJD"`:                                             {"data:text/plain;base64,QUJD"},
@@ -100,7 +102,7 @@ func TestSettingsAreNoTexts(t *testing.T) {
 			if !field.Option {
 				t.Errorf("%s is read as what the caller says", field.At)
 			}
-			if want := strings.HasPrefix(option, `"safety_identifier"`) || strings.HasPrefix(option, `"voice_sample"`) && slices.Contains(samples, field.Text); field.Sample != want {
+			if want := strings.HasPrefix(option, `"safety_identifier":"`) || strings.HasPrefix(option, `"voice_sample"`) && slices.Contains(samples, field.Text); field.Sample != want {
 				t.Errorf("%.80s: a sample = %t", option, field.Sample)
 			}
 		}
@@ -147,5 +149,95 @@ func TestARewriteOfAListTakesNoTime(t *testing.T) {
 	}
 	if x := string(speech.Options["x"]); speech.Input != "***" || string(speech.Options["instructions"]) != `"***"` || !strings.HasPrefix(x, `{"n":1.5,"notes":["***","***",`) || strings.Contains(x, "write") {
 		t.Errorf("written as %.80s and %s", x, speech.Options["instructions"])
+	}
+}
+
+// A rewrite goes into the place of its text, and the rest of an option keeps its bytes.
+func TestARewriteKeepsTheRestOfAnOption(t *testing.T) {
+	const option = `{ "size":"1024x1536", "n":1.50, "note" : "call \u0041da\nnow", "a list":[ "", {"deep":"write to Ben"}, "<Eda> \\ \"x\"" ] }`
+	speech := &models.SpeechRequest{Input: "good day", Options: models.MediaOptions{"x": json.RawMessage(option)}}
+	view := Speech(speech)
+	chat, _ := view.ChatRequest(context.Background())
+	var got []string
+	for _, message := range chat.Messages[1:] {
+		text, _ := models.ContentText(message.Content)
+		got = append(got, text)
+	}
+	if want := []string{"call Ada\nnow", "a list", "write to Ben", `<Eda> \ "x"`}; !slices.Equal(got, want) {
+		t.Fatalf("%q", got)
+	}
+	for i, text := range map[int]string{1: "call ***\nnow", 4: `"***" <y>`} {
+		chat.Messages[i].Content = marshal(text)
+	}
+	if err := view.ApplyChecks(); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.NewReplacer(`"call \u0041da\nnow"`, `"call ***\nnow"`, `"<Eda> \\ \"x\""`, `"\"***\" <y>"`).Replace(option)
+	if x := string(speech.Options["x"]); x != want {
+		t.Errorf("written as %s, want %s", x, want)
+	}
+	chat.Messages[1].Content, chat.Messages[3].Content = marshal("no \"***\""), marshal("write to nobody at all")
+	if err := view.ApplyChecks(); err != nil {
+		t.Fatal(err)
+	}
+	want = strings.NewReplacer(`"call ***\nnow"`, `"no \"***\""`, `"write to Ben"`, `"write to nobody at all"`).Replace(want)
+	if x := string(speech.Options["x"]); x != want {
+		t.Errorf("written again as %s, want %s", x, want)
+	}
+	if chat.Messages[2].Content = marshal("***"); view.ApplyChecks() == nil {
+		t.Error("a rewrite of a name is written")
+	}
+}
+
+// The bytes of an option count once, also when a check reads a part of it for itself.
+func TestTheBytesOfAnOptionCountOnce(t *testing.T) {
+	sample := strings.Repeat("Ab1+", 400)
+	for value, texts := range map[string]int64{
+		`"` + sample + `"`:          1,
+		`"` + sample + `\n1234"`:    2,
+		`{"a name of words":"a b"}`: 2,
+	} {
+		want := int64(len(value))
+		if value[0] == '{' {
+			want = int64(len(`"a b"`)) // a name is not rewritten
+		}
+		all, empty, bytes := OptionTexts(models.MediaOptions{"voice_sample": json.RawMessage(value)})
+		if all != texts || empty != 0 || bytes != want {
+			t.Errorf("%.30s: %d texts, %d of them empty, with %d bytes, want %d with %d", value, all, empty, bytes, texts, want)
+		}
+	}
+}
+
+// The texts are the same with messages and without them.
+func TestEachText(t *testing.T) {
+	options := models.MediaOptions{
+		"size": json.RawMessage(`"1024x1536"`), "x": json.RawMessage(`["say it", "", {"a name of words":[1,"low",{}]}]`),
+		"instructions": json.RawMessage(`["", "a", {"b":"c"}]`), "sample": json.RawMessage(`"` + strings.Repeat("QUJD", 400) + `"`),
+	}
+	for name, make := range map[string]func() *Fields{
+		"speech":  func() *Fields { return Speech(&models.SpeechRequest{Input: "good day", Options: options}) },
+		"picture": func() *Fields { return Image(&models.ImageRequest{Prompt: "good day", Options: options}) },
+	} {
+		var each, messages []string
+		if !make().EachText(func(role, text string) { each = append(each, role+": "+text) }) {
+			t.Errorf("%s: no texts", name)
+		}
+		view := make()
+		chat, _ := view.ChatRequest(context.Background())
+		for _, message := range chat.Messages {
+			text, _ := models.ContentText(message.Content)
+			messages = append(messages, message.Role+": "+text)
+		}
+		slices.Sort(each)
+		slices.Sort(messages)
+		if !slices.Equal(each, messages) {
+			t.Errorf("%s: %q, want %q", name, each, messages)
+		}
+		if all, empty, bytes := OptionTexts(options); all-empty != int64(len(each)-1) || empty != 1 || bytes < 1600 {
+			t.Errorf("%s: %d texts, %d of them empty, with %d bytes, want %d and one more that is empty", name, all, empty, bytes, len(each)-1)
+		}
+		if view.EachText(func(string, string) {}) {
+			t.Errorf("%s: its messages are not used", name)
+		}
 	}
 }

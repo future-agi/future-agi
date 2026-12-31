@@ -35,7 +35,7 @@ class _RequeueState(TypedDict):
     requeued: int
 
 
-# Marks a spend-skipped entry proved out of scope (see requeue_spend_skipped).
+# Marks a skipped entry proved out of scope (see requeue_unevaluated).
 SPEND_SCOPE_OUT = "spend_scope_out"
 
 IDENTITY_FIELDS = {
@@ -128,39 +128,38 @@ def _proved_out(entry: EvalLogger, version: str) -> bool:
     return mark == {"version": version, "at": entry.updated_at.isoformat()}
 
 
-def requeue_spend_skipped(
+def requeue_unevaluated(
     task: EvalTask,
     policy: dict,
     version: str,
     cohort: EvalSamplingCohort,
     now: datetime,
     *,
+    reasons: tuple[str, ...],
     page_write: Callable[[], AbstractContextManager] = transaction.atomic,
 ) -> int:
-    """Put the entries the weekly spend limit skipped back to pending when their
+    """Put the entries skipped for one of ``reasons`` back to pending when their
     row is still selected, one bounded locked page per transaction. The caller
-    checks that the limit no longer blocks. An entry proved out of scope stays
-    skipped and is marked with the policy version and its terminal stamp, so it
-    is not read again until either changes."""
+    decides the reasons (``skip_reasons_to_ask_again``). An entry proved out of
+    scope stays skipped and is marked with the policy version and its terminal
+    stamp, so it is not read again until either changes."""
     identity_field = IDENTITY_FIELDS[task.row_type]
     state: _RequeueState = {"last_id": None, "requeued": 0}
     while True:
         with page_write():
-            if not _requeue_spend_page(
-                task, policy, version, cohort, now, identity_field, state
+            if not _requeue_page(
+                task, policy, version, cohort, now, reasons, identity_field, state
             ):
                 return state["requeued"]
 
 
-def _requeue_spend_page(
-    task, policy, version, cohort, now, identity_field, state
+def _requeue_page(
+    task, policy, version, cohort, now, reasons, identity_field, state
 ) -> bool:
-    from tracer.services.eval_tasks.reconciler import (
-        _flip_spend_skipped,
-        spend_skipped_entries,
-    )
+    from tracer.selectors.eval_tasks.progress import rows_skipped_for
+    from tracer.services.eval_tasks.reconciler import requeue_skipped_ids
 
-    query = spend_skipped_entries(task)
+    query = rows_skipped_for(task, reasons)
     if state["last_id"] is not None:
         query = query.filter(pk__gt=state["last_id"])
     page = list(
@@ -184,7 +183,7 @@ def _requeue_spend_page(
     for entry in unchecked:
         in_scope = str(getattr(entry, identity_field)) in proven
         (flip if in_scope else out).append(entry)
-    state["requeued"] += _flip_spend_skipped([entry.pk for entry in flip])
+    state["requeued"] += requeue_skipped_ids([entry.pk for entry in flip], reasons)
     for entry in out:
         metadata = deepcopy(entry.output_metadata or {})
         metadata.setdefault("_task_selection", {})[SPEND_SCOPE_OUT] = {

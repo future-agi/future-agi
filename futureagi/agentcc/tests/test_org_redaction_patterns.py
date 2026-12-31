@@ -102,11 +102,20 @@ def _active(user):
 
 
 @pytest.mark.parametrize("pattern", REFUSED)
-def test_refused_pattern_is_named_and_redacts_all_in_siem(pattern):
+def test_refused_pattern_is_named(pattern):
     error = privacy_patterns_error(_privacy("secret", pattern))
     assert error is not None and "'p1'" in error
-    # Stored before the check: SIEM export redacts everything, as the gateway.
-    assert siem_redactor.from_privacy(_privacy(pattern)) is siem_redactor.REDACT_ALL
+
+
+def test_siem_export_applies_a_saved_pattern_that_python_runs():
+    redactor = siem_redactor.from_privacy(_privacy(CARD))
+    assert redactor.redacts("4111111111111111")
+    assert not redactor.redacts("researcher")
+
+
+def test_siem_export_redacts_all_for_a_pattern_python_cannot_compile():
+    redactor = siem_redactor.from_privacy(_privacy("(unclosed"))
+    assert redactor is siem_redactor.REDACT_ALL
 
 
 @pytest.mark.parametrize("pattern", ACCEPTED)
@@ -164,15 +173,43 @@ def test_a_stored_bad_pattern_does_not_block_another_section(auth_client, user):
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_a_stored_bad_pattern_is_named_when_privacy_is_edited(auth_client, user):
+def test_a_stored_bad_pattern_does_not_block_another_privacy_setting(auth_client, user):
     _store(user, _privacy(CARD))
     response = auth_client.post(
         UPDATE_CONFIG,
         {"privacy": {"retention": {"request_log_days": 400}}},
         format="json",
     )
+    assert response.status_code == 200, response.json()
+    saved = _active(user)
+    assert saved.version == 2
+    assert saved.privacy["redact_patterns"] == _privacy(CARD)["redact_patterns"]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("url", [UPDATE_CONFIG, ORG_CONFIGS])
+@pytest.mark.parametrize("added", [[], ["secret"]], ids=["same", "one more"])
+def test_a_pattern_in_force_can_be_saved_again(auth_client, user, url, added):
+    _store(user, _privacy(CARD))
+    privacy = _privacy(CARD, *added)
+    response = auth_client.post(url, {"privacy": privacy}, format="json")
+    assert response.status_code < 300, response.json()
+    saved = _active(user)
+    assert saved.version == 2
+    assert saved.privacy["redact_patterns"] == privacy["redact_patterns"]
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.parametrize("url", [UPDATE_CONFIG, ORG_CONFIGS])
+def test_a_new_bad_pattern_beside_one_in_force_is_refused(auth_client, user, url):
+    _store(user, _privacy(CARD))
+    response = auth_client.post(
+        url, {"privacy": _privacy(CARD, r"(a)\1")}, format="json"
+    )
     assert response.status_code == 400, response.json()
-    assert "Redaction pattern 'p0'" in str(response.json())
+    assert "Redaction pattern 'p1'" in str(response.json())
     assert _active(user).version == 1
 
 
@@ -189,11 +226,9 @@ def test_turning_bad_patterns_back_on_is_refused(auth_client, user):
 
 @pytest.mark.integration
 @pytest.mark.api
-def test_rolling_back_to_a_bad_pattern_is_refused(auth_client, user):
+def test_rolling_back_to_a_version_with_such_a_pattern_works(auth_client, user):
     old = _store(user, _privacy(CARD), version=1, is_active=False)
     _store(user, {}, version=2)
     response = auth_client.post(f"{ORG_CONFIGS}{old.id}/activate/")
-    assert response.status_code == 400, response.json()
-    assert "Redaction pattern 'p0'" in str(response.json())
-    assert "Activate another version" in str(response.json())
-    assert _active(user).version == 2
+    assert response.status_code == 200, response.json()
+    assert _active(user).version == 1

@@ -26,6 +26,7 @@ from model_hub.serializers.dataset_imports import (
 )
 from model_hub.services import dataset_imports as imports
 from model_hub.services.row_generation import GenerationOutputError
+from model_hub.services.dataset_share import respond_to_refusal
 from tfc.utils.api_contracts import validated_request
 
 
@@ -36,6 +37,7 @@ def success(result, status=200):
 class DatasetImportsView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @respond_to_refusal
     @validated_request(
         operation_id="dataset_imports_create",
         request_serializer=ImportRequestSerializer,

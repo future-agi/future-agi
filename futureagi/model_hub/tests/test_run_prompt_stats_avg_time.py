@@ -37,6 +37,28 @@ def test_get_prompt_stats_returns_none_avg_time_when_no_timed_cells():
 
 
 @pytest.mark.unit
+def test_get_prompt_stats_keeps_the_cost_of_a_cheap_prompt():
+    """gpt-4o-mini, 100 + 50 tokens per cell: not rounded to 0."""
+    rp = MagicMock(id="rp-1", name="Prompt A", model="gpt-4o-mini")
+    qs = MagicMock()
+    qs.aggregate.return_value = {
+        "total_prompt_tokens": 200,
+        "total_completion_tokens": 100,
+        "total_response_time": 0,
+        "timed_cells_count": 0,
+        "cells_count": 2,
+    }
+
+    with (
+        patch("tfc.utils.functions.Cell.objects.filter", return_value=qs),
+        patch("tfc.utils.functions.run_prompt_cells_cost", return_value=0.00009),
+    ):
+        stats = get_prompt_stats([rp], "dataset-1")
+
+    assert stats["avg_cost"] == 0.000045
+
+
+@pytest.mark.unit
 def test_get_prompt_stats_averages_only_timed_cells():
     rp = MagicMock(id="rp-1", name="Prompt A", model="gpt-4o")
     agg_result = {

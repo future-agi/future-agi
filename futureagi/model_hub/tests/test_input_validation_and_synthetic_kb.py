@@ -46,7 +46,7 @@ def test_kb_is_file_readable_accepts_non_empty_txt():
 
 
 # ---------------------------------------------------------------------------
-# Annotation labels reject empty settings for types that require settings
+# Annotation label settings are optional, but have to be an object
 # ---------------------------------------------------------------------------
 
 
@@ -59,20 +59,18 @@ def test_kb_is_file_readable_accepts_non_empty_txt():
         AnnotationTypeChoices.STAR.value,
     ],
 )
-@pytest.mark.parametrize("empty_settings", [{}, None])
-def test_annotation_label_rejects_empty_settings_for_configured_types(
-    label_type, empty_settings
-):
+@pytest.mark.parametrize("bad_settings", [[], None])
+def test_annotation_label_rejects_settings_that_are_no_object(label_type, bad_settings):
     label = AnnotationsLabels(
         name="bad-label",
         type=label_type,
-        settings=empty_settings,
+        settings=bad_settings,
     )
     with pytest.raises(ValidationError):
         label.validate_settings(require_non_empty=True)
 
     serializer = AnnotationsLabelsSerializer(
-        data={"name": "bad-label", "type": label_type, "settings": empty_settings}
+        data={"name": "bad-label", "type": label_type, "settings": bad_settings}
     )
     assert not serializer.is_valid()
     assert "settings" in serializer.errors

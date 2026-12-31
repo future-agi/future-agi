@@ -9,10 +9,6 @@ from django.db import DatabaseError
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.monitor import MonitorMetricTypeChoices
 from tracer.services.clickhouse.read_budget import ReadDeadlineExceeded
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    TrajectoryContentUnavailable,
-    TrajectoryHydrationUnavailable,
-)
 from tracer.utils import monitor_graphs
 from tracer.views import monitor as monitor_view
 
@@ -330,41 +326,3 @@ def _call_graph_action(action, graph_reader):
     ):
         action_fn = _unwrap(getattr(monitor_view.UserAlertMonitorView, action))
         return action_fn(view, request)
-
-
-@pytest.mark.parametrize("action", ["graph_data", "preview_graph"])
-@pytest.mark.parametrize(
-    ("code", "api_code"),
-    [
-        ("logical_v1_content_filter_unsupported", "trace_content_unsupported"),
-        (
-            "logical_attribute_unsupported:raw_attributes_filter",
-            "trace_content_unsupported",
-        ),
-        ("kill_switch", "service_unavailable"),
-    ],
-)
-def test_graph_actions_answer_trajectory_refusals_with_the_typed_503(
-    action, code, api_code
-):
-    """A monitor filter over trace content that cannot be answered exactly
-    reaches the global handler, which answers 503 (with Retry-After only when
-    retrying can help), never the generic 500."""
-    from accounts.authentication import custom_exception_handler
-
-    error = TrajectoryHydrationUnavailable(code)
-    with pytest.raises(TrajectoryHydrationUnavailable) as caught:
-        _call_graph_action(action, Mock(side_effect=error))
-    assert caught.value is error
-
-    response = custom_exception_handler(caught.value, context={})
-    assert response.status_code == 503
-    assert response.data["code"] == api_code
-
-
-@pytest.mark.parametrize("action", ["graph_data", "preview_graph"])
-def test_graph_actions_answer_lost_trajectory_content_with_the_typed_503(action):
-    error = TrajectoryContentUnavailable(surface="monitor_graph")
-    with pytest.raises(TrajectoryContentUnavailable) as caught:
-        _call_graph_action(action, Mock(side_effect=error))
-    assert caught.value is error

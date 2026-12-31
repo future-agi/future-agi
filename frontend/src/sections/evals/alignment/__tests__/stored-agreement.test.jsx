@@ -22,20 +22,24 @@ vi.mock("src/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({ currentWorkspaceId: "ws-a" }),
 }));
 
+// A source key is `<binding uuid>:<label uuid>` (eval_agreement.agreement_report).
+const KEY =
+  "20000000-0000-4000-8000-000000000001:30000000-0000-4000-8000-000000000001";
+
 beforeEach(() => {
   state.refetch.mockClear();
   state.result = {
     data: {
       sources: [
         {
-          key: "binding:label",
+          key: KEY,
           dataset_name: "Saved data",
           binding_name: "Correctness",
           label_name: "Human review",
         },
       ],
       report: {
-        key: "binding:label",
+        key: KEY,
         n: 3,
         numeric: false,
         accuracy: 2 / 3,
@@ -126,7 +130,7 @@ it("keeps source selection usable when the first report is too large", () => {
       name: "Saved data · Correctness · Human review",
     }),
   );
-  expect(state.options.queryKey[4]).toEqual({ source: "binding:label" });
+  expect(state.options.queryKey[4]).toEqual({ source: KEY });
   expect(screen.queryByTestId("w7-headline")).toBeNull();
 });
 it("does not render a missing numeric correlation as zero or perfect", () => {
@@ -147,17 +151,25 @@ it("respects a linked source and can clear a deleted selection", () => {
   render(
     <MemoryRouter
       initialEntries={[
-        "/?tab=agreement&source=deleted&dataset=dataset-a&label=label-a",
+        `/?tab=agreement&source=${KEY}&dataset=dataset-a&label=label-a`,
       ]}
     >
       <StoredAgreement templateId="template-a" />
     </MemoryRouter>,
   );
   expect(state.options.queryKey[4]).toEqual({
-    source: "deleted",
+    source: KEY,
     dataset_id: "dataset-a",
     label_id: "label-a",
   });
   fireEvent.click(screen.getByRole("button", { name: "Choose a source" }));
+  expect(state.options.queryKey[4]).toEqual({});
+});
+it("does not ask for the test panel's source=dataset as a label source", () => {
+  render(
+    <MemoryRouter initialEntries={["/?tab=agreement&source=dataset"]}>
+      <StoredAgreement templateId="template-a" />
+    </MemoryRouter>,
+  );
   expect(state.options.queryKey[4]).toEqual({});
 });

@@ -22,6 +22,7 @@ import { emptyExperimentValues } from "../experimentFormValues";
 import { experimentBodyOfValues } from "../experimentBody";
 import { serverExperimentBody } from "../serverBody";
 import { withStoredRunSettings } from "../editRunSettings";
+import { configurationIssues } from "../stepIssues";
 
 const harness = vi.hoisted(() => ({
   availability: null,
@@ -210,6 +211,33 @@ describe("a run added on Edit to an experiment that holds a time limit", () => {
       expect(fields).not.toContain("prompt_config[].row_limits");
     },
   );
+});
+
+describe("Edit on an experiment of 16 runs", () => {
+  it("has no open issue, sends every run and still adds one", () => {
+    const values = {
+      ...editValues(),
+      promptConfig: Array.from({ length: 16 }, (_, i) =>
+        savedPrompt(
+          `run-${i}`,
+          `1b2c3d4e-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+        ),
+      ),
+    };
+    render(<Configure values={values} isEditing />);
+    expect(configurationIssues(harness.form.getValues())).toEqual([]);
+    const wire = editWire(harness.form.getValues());
+    expect(wire.body.prompt_config).toHaveLength(16);
+    const heading = within(screen.getByTestId("runs-heading"));
+    expect(heading.getByText("16")).toBeInTheDocument();
+    expect(heading.getByRole("button", { name: "Add run" })).toBeEnabled();
+    addRun("agent", {
+      id: GRAPH,
+      name: "Support agent",
+      active_version_id: GRAPH_VERSION,
+    });
+    expect(harness.form.getValues("promptConfig")).toHaveLength(17);
+  });
 });
 
 describe("a run added to a new experiment", () => {

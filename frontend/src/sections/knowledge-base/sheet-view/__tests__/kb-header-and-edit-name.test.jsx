@@ -90,5 +90,18 @@ describe("Knowledge base header and Edit Name beyond the 10 newest items", () =>
       ),
     );
     expect(await screen.findByText("Knowledge Base 12")).toBeInTheDocument();
+    // Before the files are read there is no date to show.
+    expect(screen.queryByText(/^Updated/)).toBeNull();
+  });
+
+  it("writes the header's date day first, as the table beside it does", async () => {
+    renderWithQuery(
+      <NavSection
+        lastUpdatedDate="2026-12-24T12:11:00.123456Z"
+        setName={vi.fn()}
+        isFetchingData={false}
+      />,
+    );
+    expect(await screen.findByText("Updated 24/12/2026")).toBeInTheDocument();
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "src/utils/test-utils";
+import { MD_UP, rulesOf } from "src/utils/__tests__/styleRules";
 import userEvent from "@testing-library/user-event";
 import ErrorChecksList from "../ErrorChecksList";
 import ErrorMetadataPanel from "../ErrorMetadataPanel";
@@ -215,7 +216,9 @@ describe("ErrorMetadataPanel checks", () => {
 
     const panel = container.firstChild;
     expect(getComputedStyle(panel).overflowX).toBe("hidden");
-    expect(getComputedStyle(panel).overflowY).toBe("auto");
+    // jsdom's computed style leaves out @media rules, so the column's own
+    // scrolling from 900 px is read from the rules.
+    expect(rulesOf(panel)[MD_UP]["overflow-y"]).toBe("auto");
     expect(screen.getByText("First seen")).toBeInTheDocument();
 
     // All 12 checks are listed; the 3 failed ones, long name included, lead.

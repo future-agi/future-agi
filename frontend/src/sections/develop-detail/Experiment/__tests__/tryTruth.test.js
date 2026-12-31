@@ -26,6 +26,16 @@ describe("Try on one row truth (IT-R1 G1 P10)", () => {
     expect(claimsAction("Could you share your order number?")).toBe(false);
   });
 
+  it("says nothing about tool calls when the read did not count them", () => {
+    // The trace_summary the results read answers (results_grid.result_cell).
+    expect(
+      unbackedClaim({
+        output: "Your order was cancelled and refunded.",
+        trace_summary: { status: "completed", trial_number: 1, carried: false },
+      }),
+    ).toBe(null);
+  });
+
   it("tool evals fail on zero calls; other evals pass through", () => {
     const evals = [
       { key: "eval:task_completion", passed: true },

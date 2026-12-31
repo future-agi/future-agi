@@ -526,6 +526,30 @@ def test_expanded_alk_denylist_env_vars_rejected(
     )
 
 
+@pytest.mark.parametrize("env_name", ["GIT_SHA", "CLAUDE_CODE_USE_BEDROCK"])
+def test_a_build_can_ask_for_an_ordinary_name_its_agent_needs(
+    organization, workspace, settings, env_name
+):
+    settings.HARNESS_TYPED_QUESTIONS_ENABLED = True
+    job = _make_job(organization, workspace)
+    archive = _make_archive(
+        {
+            "source/app/cfg.py": f'import os\nVAL = os.environ["{env_name}"]\n'.encode(),
+        }
+    )
+    asked = admit_input_request(
+        job,
+        _req_bytes(
+            subject=env_name,
+            secret=False,
+            evidence=[{"path": "app/cfg.py", "line": 2}],
+        ),
+        archive,
+    )
+    assert asked is not None
+    assert asked["title"] == f"{env_name} is needed to run your agent"
+
+
 def test_credential_lookup_failure_fails_closed(
     organization, workspace, settings, monkeypatch
 ):

@@ -135,15 +135,16 @@ function HeroCard({ row, onTryInPlayground }) {
             : "Catalog pricing"
           : "Not reported",
     },
-    {
-      label: "Median TTFT",
-      value: measuredTtft != null ? `${Math.round(measuredTtft)} ms` : DASH,
-      sub:
-        measuredTtft != null
-          ? "Measured from gateway traffic"
-          : "No live traffic yet",
-    },
   ];
+  // The API does not send this figure yet. Without it there is no tile: an
+  // empty one says nothing about traffic, which Live health below shows.
+  if (measuredTtft != null) {
+    kpis.push({
+      label: "Median TTFT",
+      value: `${Math.round(measuredTtft)} ms`,
+      sub: "Measured from gateway traffic",
+    });
+  }
 
   return (
     <Box

@@ -896,7 +896,7 @@ def test_update_status_requires_queue_manager_with_workspace_write(
 
 
 @pytest.mark.django_db
-def test_get_or_create_default_leaves_archived_queue_for_non_manager(
+def test_get_or_create_default_restores_archived_queue_for_workspace_writer(
     auth_client, organization, workspace, lifecycle_actors
 ):
     qid = lifecycle_actors.qid
@@ -904,7 +904,8 @@ def test_get_or_create_default_leaves_archived_queue_for_non_manager(
     resp = auth_client.delete(f"{QUEUE_URL}{qid}/")
     assert resp.status_code == status.HTTP_200_OK, resp.data
 
-    for actor in (lifecycle_actors.writer, lifecycle_actors.viewer_manager):
+    # A viewer does not restore it, not even as a queue manager.
+    for actor in (lifecycle_actors.viewer, lifecycle_actors.viewer_manager):
         with _no_quota():
             resp = _call_view(
                 "post",
@@ -917,11 +918,29 @@ def test_get_or_create_default_leaves_archived_queue_for_non_manager(
         assert resp.status_code == status.HTTP_409_CONFLICT, resp.data
         assert DEFAULT_QUEUE_ARCHIVED_MESSAGE in str(resp.data)
         assert AnnotationQueue.all_objects.get(pk=qid).deleted is True
-    assert not AnnotationQueueAnnotator.all_objects.filter(
-        queue_id=qid, user=lifecycle_actors.writer
-    ).exists()
 
-    # A configuring manager still restores it.
+    # A writer who is no queue manager does, and joins as an annotator.
+    with _no_quota():
+        resp = _call_view(
+            "post",
+            _default_url(),
+            lifecycle_actors.writer,
+            workspace,
+            organization,
+            {"project_id": project_id},
+        )
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+    assert resp.data["result"]["action"] == "restored"
+    assert AnnotationQueue.all_objects.get(pk=qid).deleted is False
+    membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=lifecycle_actors.writer, deleted=False
+    )
+    assert membership.role == AnnotatorRole.ANNOTATOR.value
+    assert AnnotatorRole.MANAGER.value not in membership.normalized_roles
+
+    # So does a configuring manager.
+    resp = auth_client.delete(f"{QUEUE_URL}{qid}/")
+    assert resp.status_code == status.HTTP_200_OK, resp.data
     with _no_quota():
         resp = auth_client.post(
             _default_url(), {"project_id": project_id}, format="json"
@@ -984,6 +1003,38 @@ def test_resolve_default_queue_refuses_archived_and_reuses_as_annotator(
     assert not AnnotationQueueAnnotator.all_objects.filter(
         queue_id=qid, user=other
     ).exists()
+
+
+@pytest.mark.django_db
+def test_resolve_default_queue_restores_archived_for_a_writer_request_only(
+    auth_client, organization, workspace, lifecycle_actors
+):
+    qid = lifecycle_actors.qid
+    queue = AnnotationQueue.all_objects.get(pk=qid)
+    source = SimpleNamespace(project=queue.project)
+    resp = auth_client.delete(f"{QUEUE_URL}{qid}/")
+    assert resp.status_code == status.HTTP_200_OK, resp.data
+
+    def resolve_for(actor):
+        return resolve_default_queue_for_source(
+            "trace",
+            source,
+            organization,
+            actor,
+            request=SimpleNamespace(user=actor, workspace=workspace),
+        )
+
+    for actor in (lifecycle_actors.viewer, lifecycle_actors.viewer_manager):
+        with pytest.raises(DefaultQueueArchived):
+            resolve_for(actor)
+        assert AnnotationQueue.all_objects.get(pk=qid).deleted is True
+
+    assert resolve_for(lifecycle_actors.writer).pk == queue.pk
+    assert AnnotationQueue.all_objects.get(pk=qid).deleted is False
+    membership = AnnotationQueueAnnotator.objects.get(
+        queue_id=qid, user=lifecycle_actors.writer, deleted=False
+    )
+    assert membership.role == AnnotatorRole.ANNOTATOR.value
 
 
 @pytest.mark.django_db

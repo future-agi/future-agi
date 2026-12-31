@@ -16,7 +16,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
 import { useAuthContext } from "src/auth/hooks";
 import axios, { endpoints } from "src/utils/axios";
-import { ROLES } from "src/utils/rolePermissionMapping";
+import { READ_ONLY_ROLES } from "src/utils/rolePermissionMapping";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
 import AddToQueueDialog from "src/sections/annotations/queues/components/add-to-queue-dialog";
@@ -84,6 +84,7 @@ import { activityBadge, rowViewGate } from "./rowAccessGate";
 import { resolveDevelopDatasetAccess } from "../dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { useRowComments } from "src/api/develop/row-collab";
+import { useScoresForSource } from "src/api/scores/scores";
 import useRowNavigation from "./useRowNavigation";
 import useRowViewShortcuts from "./useRowViewShortcuts";
 import useRowViewUrl from "./useRowViewUrl";
@@ -196,7 +197,7 @@ const RowView = ({ grid, suppressed = false }) => {
   const open = Boolean(url.rowId) && !suppressed;
   const rowId = open ? url.rowId : null;
   const { role } = useAuthContext();
-  const viewer = role === ROLES.VIEWER || role === ROLES.WORKSPACE_VIEWER;
+  const viewer = READ_ONLY_ROLES.includes(role);
   const asOf = versionParam != null && versionParam !== "";
 
   const wide = useMediaQuery("(min-width:1440px)");
@@ -267,6 +268,13 @@ const RowView = ({ grid, suppressed = false }) => {
     runId: "all",
     ...(isSurfaceShown("dataset.collab.comments") ? {} : { enabled: false }),
   });
+  // The Annotations tab's own read (same cache): its number. The tab says it
+  // when the read failed; a missing number needs no toast on every row.
+  const { data: rowScores } = useScoresForSource(
+    "dataset_row",
+    isNew ? null : rowId,
+    { meta: { errorHandled: true } },
+  );
   const { data: versions } = useDatasetVersions(datasetId, {
     enabled:
       Boolean(datasetId) &&
@@ -439,18 +447,22 @@ const RowView = ({ grid, suppressed = false }) => {
     revert: (id) => changeSet.revert(rowId, id),
   };
 
-  // Add row opens a blank row ready to type: the first input field (else
-  // the first expected one) is in edit, once per row.
+  // Add row opens a blank row ready to type: the first input field (else the
+  // first expected, no-role or metadata one) is in edit, once per row.
   const autoEdited = useRef(null);
   const blankNew = isNew && isBlankAddRow(findAddRowOp(changeSet.ops, rowId));
   useEffect(() => {
     if (!open || !blankNew || !canEdit || !columns.length) return;
     if (autoEdited.current === rowId) return;
-    const first = model.input[0]?.column.id ?? model.expected[0]?.column.id;
+    const first =
+      model.input[0] ??
+      model.expected[0] ??
+      model.noRole[0] ??
+      model.metadata[0];
     if (!first) return;
     autoEdited.current = rowId;
     if (url.rowTab !== "row") url.setRowTab("row");
-    setEditingId(first);
+    setEditingId(first.column.id);
   }, [open, blankNew, canEdit, columns.length, rowId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // `edit=expected` (one-shot link) opens the first Expected editor.
@@ -524,8 +536,13 @@ const RowView = ({ grid, suppressed = false }) => {
   const toggleRaw = () => url.setRowTab(url.rowTab === "raw" ? "row" : "raw");
   const startEdit = () => {
     if (url.rowTab !== "row") url.setRowTab("row");
-    const first = model.expected[0]?.column.id ?? model.input[0]?.column.id;
-    if (first) edit.start(first);
+    const first =
+      model.expected[0] ??
+      model.input[0] ??
+      model.noRole[0] ??
+      model.metadata[0];
+    if (first) edit.start(first.column.id);
+    else notify("This row has no field to edit.", { key: "row-edit-none" });
   };
   const copyRowId = async () => {
     if (isNew) {
@@ -582,16 +599,20 @@ const RowView = ({ grid, suppressed = false }) => {
     onAddToQueue: () => openQueue(),
     onHelp: () => setHelpOpen(true),
     onTab: (e) => {
+      // In the label form 1–9 answer the focused label.
+      if (e?.target?.closest?.("[data-row-label-form]")) return;
       const t = tabByKey.current[Number(e?.key) - 1];
       if (t) url.setRowTab(t);
     },
-    onSplits: openSplits,
+    onSplits: canEdit ? openSplits : undefined,
     onCollapseAll: () => {
       if (url.rowTab !== "row") url.setRowTab("row");
       setCollapseTick((n) => n + 1);
     },
     onCopyRowId: copyRowId,
-    onSaveVersion: saveVersion,
+    // Edits saved at once leave no version to save: Cmd+S then applies the
+    // open editor, and saves a version only when changes are waiting.
+    onSaveVersion: classic && !changeSet.hasPending ? undefined : saveVersion,
     // A1-15: `/` focuses Find field on the Row and Raw tabs.
     onFindField:
       url.rowTab === "raw" || url.rowTab === "row"
@@ -701,7 +722,8 @@ const RowView = ({ grid, suppressed = false }) => {
     {
       value: "annotations",
       label: "Annotations",
-      badge: counts.annotations ?? 0,
+      // The row read carries no counts; the row's annotations do.
+      badge: counts.annotations ?? rowScores?.length ?? 0,
     },
     {
       value: "activity",
@@ -955,9 +977,10 @@ const RowView = ({ grid, suppressed = false }) => {
         open={confirmDelete}
         title={n ? `Delete Row ${n}?` : "Delete this row?"}
         body={
-          classic
+          // The delete's own write mode (useRowActions), not the fields'.
+          gridWritesClassic() || actions.deletesNow
             ? `${n ? `Row ${n}` : "This row"} is deleted from the dataset now. This can't be undone.`
-            : `Row ${n ?? ""} is removed from the dataset when you save the next version. Older versions and the experiments that ran on them keep it. You can undo for 10 seconds.`
+            : `${n ? `Row ${n}` : "This row"} is removed from the dataset when you save the next version. Older versions and the experiments that ran on them keep it. You can undo for a few seconds.`
         }
         confirmLabel="Delete row"
         cancelLabel="Keep row"

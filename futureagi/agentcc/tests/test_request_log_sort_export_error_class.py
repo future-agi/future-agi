@@ -195,22 +195,31 @@ def test_request_log_error_class_filter_matches_metadata_and_attempts(user, work
     )
 
     client = password_sign_in(user, workspace)
+    started_after = (now - timedelta(hours=1)).isoformat()
 
-    def _list_ids(query: str) -> list[str]:
-        resp = client.get(f"/agentcc/request-logs/?{query}")
+    def _list_ids(**params: str) -> list[str]:
+        resp = client.get(
+            "/agentcc/request-logs/",
+            {"started_after": started_after, **params},
+        )
         assert resp.status_code == status.HTTP_200_OK, resp.content
         return [row["request_id"] for row in resp.json()["results"]]
 
-    assert _list_ids("error_class=rate_limited") == ["req-top-rate"]
-    assert _list_ids("error_class=timeout") == ["req-attempt-timeout"]
-    assert set(_list_ids("error_class=rate_limited,timeout")) == {
+    assert _list_ids(error_class="rate_limited") == ["req-top-rate"]
+    assert _list_ids(error_class="timeout") == ["req-attempt-timeout"]
+    assert set(_list_ids(error_class="rate_limited,timeout")) == {
         "req-top-rate",
         "req-attempt-timeout",
     }
 
     export_resp = client.get(
-        "/agentcc/request-logs/export/"
-        "?export_format=json&error_class=timeout&max_rows=10"
+        "/agentcc/request-logs/export/",
+        {
+            "export_format": "json",
+            "error_class": "timeout",
+            "max_rows": "10",
+            "started_after": started_after,
+        },
     )
     assert export_resp.status_code == status.HTTP_200_OK
     exported = [

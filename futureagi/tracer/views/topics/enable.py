@@ -218,21 +218,20 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
                 preview_id = None
         # A first sort whose workflow ended without marking it live or off
         # would answer "backfilling" below forever: it is recorded as the
-        # failed start it is, and this request starts it again. Asked
-        # outside the lock: it may wait on Temporal.
-        stalled = TopicConfig._base_manager.filter(
+        # failed start it is, and this request starts it again. All of these
+        # may ask Temporal, ClickHouse, the cache or billing, so they run
+        # outside the lock, which a delete and a trace's arrival wait for.
+        saved = TopicConfig._base_manager.filter(
             project_id=scoped.id, deleted=False
         ).first()
-        if stalled is not None:
-            settle_stalled_start(stalled)
-        if preview_id and entry and not setup_preview.same_environment(entry, stalled):
+        if saved is not None:
+            settle_stalled_start(saved)
+        if preview_id and entry and not setup_preview.same_environment(entry, saved):
             # Read in another environment: neither its month nor its sample
             # is this project's scope now.
             preview_id = None
-        # These may ask ClickHouse, the cache or billing: outside the lock
-        # too, which a delete and a trace's arrival wait for.
-        unit = setup_preview.default_unit(scoped) if stalled is None else None
-        is_live = stalled is not None and stalled.status == TopicConfigStatus.LIVE
+        unit = setup_preview.default_unit(scoped) if saved is None else None
+        is_live = saved is not None and saved.status == TopicConfigStatus.LIVE
         covered = _coverage(scoped) if is_live else {}
         month = min(
             _preview_month(preview_id, scoped), setup_preview.BACKFILL_MAX_UNITS
@@ -244,10 +243,10 @@ class TopicSetupEnableView(TopicsLicenseRequired, APIView):
         # needs no cap check for this idempotent request.
         capped: bool | None = False
         if (
-            stalled is not None
-            and stalled.status
+            saved is not None
+            and saved.status
             not in (TopicConfigStatus.BACKFILLING, TopicConfigStatus.LIVE)
-            and not stalled.basic_only
+            and not saved.basic_only
         ):
             capped = _cap_reached(organization, scoped)
             if capped is None:

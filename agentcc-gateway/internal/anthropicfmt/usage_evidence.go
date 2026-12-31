@@ -1,7 +1,6 @@
 package anthropicfmt
 
 import (
-	"bytes"
 	"encoding/json"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -43,61 +42,30 @@ func ExtractUsageEvidence(body []byte) *models.Usage {
 // reported by Anthropic in message_start or message_delta are folded into
 // prompt tokens and prompt_tokens_details identically to the canonical adapter.
 func (s *StreamUsageScanner) UsageEvidence() *models.Usage {
-	var prompt, completion *int
-	if in, found := firstUsageField(s.head, "input_tokens"); found {
-		prompt = &in
-	}
-	if out, found := lastUsageField(s.tail, "output_tokens"); found {
-		completion = &out
-	}
-	cacheRead, hasCacheRead := lastUsageField(s.tail, "cache_read_input_tokens")
-	if !hasCacheRead {
-		cacheRead, hasCacheRead = firstUsageField(s.head, "cache_read_input_tokens")
-	}
-	cacheCreation, hasCacheCreation := lastUsageField(s.tail, "cache_creation_input_tokens")
-	if !hasCacheCreation {
-		cacheCreation, hasCacheCreation = firstUsageField(s.head, "cache_creation_input_tokens")
-	}
-	if prompt == nil && completion == nil && !hasCacheRead && !hasCacheCreation {
+	last := s.last
+	if s.input == nil && last.OutputTokens == nil && last.CacheReadInputTokens == nil && last.CacheCreationInputTokens == nil {
 		return nil
 	}
-	if cacheRead < 0 {
-		cacheRead = 0
-	}
-	if cacheCreation < 0 {
-		cacheCreation = 0
-	}
-	prompt = models.AddTokenCount(prompt, cacheRead+cacheCreation)
-	usage := models.NewUsage(prompt, completion)
+	cacheRead, cacheCreation := reported(last.CacheReadInputTokens), reported(last.CacheCreationInputTokens)
+	usage := models.NewUsage(models.AddTokenCount(s.input, cacheRead+cacheCreation), last.OutputTokens)
 	usage.PromptDetails.CachedTokens = cacheRead
 	usage.PromptDetails.CacheWriteTokens = cacheCreation
-	if split := lastCacheCreation(s.tail); split != nil {
-		usage.CacheCreation = split
-	} else if split := firstCacheCreation(s.head); split != nil {
-		usage.CacheCreation = split
-	}
+	usage.CacheCreation = last.CacheCreation
 	usage.ServiceTier = s.ServiceTier()
 	usage.MergeDetails()
 	return usage
 }
 
+// reported is a count of tokens, 0 when it was not stated.
+func reported(tokens *int) int {
+	if tokens == nil {
+		return 0
+	}
+	return max(0, *tokens)
+}
+
 // ServiceTier is the tier that the events seen so far name (AnthropicServiceTier). The
 // last event that has a field states it.
 func (s *StreamUsageScanner) ServiceTier() string {
-	var speed, geo json.RawMessage
-	for _, buf := range [][]byte{s.head, s.tail} {
-		for _, data := range sseDataLines(buf) {
-			if !bytes.Contains(data, []byte(`"speed"`)) && !bytes.Contains(data, []byte(`"inference_geo"`)) {
-				continue
-			}
-			var ev usageEvent
-			if json.Unmarshal(data, &ev) != nil {
-				continue
-			}
-			for _, u := range []usageFields{ev.Message.Usage, ev.Usage} {
-				speed, geo = models.LaterText(speed, u.Speed), models.LaterText(geo, u.InferenceGeo)
-			}
-		}
-	}
-	return models.AnthropicServiceTier(speed, geo)
+	return models.AnthropicServiceTier(s.last.Speed, s.last.InferenceGeo)
 }

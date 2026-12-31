@@ -14,6 +14,7 @@ import { provenanceOf } from "src/sections/common/Runs/provenanceModel";
 import { useCell } from "./cellContext";
 import RunStatusCell from "./RunStatusCell";
 import { updatedOf } from "./leaderboardVersions";
+import { missingScoresOf } from "src/sections/experiment-detail/results/evalFailureShare";
 import {
   reducedText,
   reducerLabel,
@@ -95,7 +96,13 @@ export function UpdatedCell(params) {
   // the capability contract: so does a failed run and a run that finished with errors
   // (its real outcome, the one derivation), never a time like a clean run.
   const status = getRunStatus(data);
-  if (status.active || status.waiting || CHIP_KEYS.has(status.key))
+  if (
+    status.active ||
+    status.waiting ||
+    CHIP_KEYS.has(status.key) ||
+    // Finished, but scores are missing: the chip and the count, not a time.
+    missingScoresOf([data]).count > 0
+  )
     return <RunStatusCell {...params} />;
   const iso = updatedOf(data);
   if (!iso) return null;

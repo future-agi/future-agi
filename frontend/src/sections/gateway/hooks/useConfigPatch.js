@@ -13,11 +13,14 @@ import {
 } from "../guardrails/catalog/rule-model";
 
 import {
+  GATEWAY_CONFIG_QUERY_KEY,
   asRequestError,
   refreshGatewayConfig,
   saveErrorMessage,
 } from "../providers/hooks/useGatewayConfig";
 import { writableOrgConfig } from "../utils/orgConfig";
+
+export { saveErrorMessage };
 
 // Every caller reports a missing plan or license itself (saveErrorMessage).
 const REQUEST_CONFIG = { timeout: 30000, upgradeRefusalHandled: true };
@@ -407,9 +410,6 @@ export function guardrailsForSave(edited, saved) {
   return next;
 }
 
-// What a failed save says; one definition, beside the shared save hook.
-export { saveErrorMessage };
-
 export function postConfigPatch(gatewayId, config, action) {
   return axios
     .post(endpoints.gateway.updateConfig(gatewayId), config, REQUEST_CONFIG)
@@ -464,12 +464,15 @@ export async function postGuardrailsWithCredential(
 // re-read: a next save made from the org config of before this one would send
 // its version, and be refused for the user's own change.
 export function refreshAfterConfigSave(queryClient, ...alsoStaleKeys) {
+  const staleKeys = alsoStaleKeys.filter(
+    ([name]) => name !== GATEWAY_CONFIG_QUERY_KEY,
+  );
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: [ORG_CONFIG_QUERY_KEY] }),
     refreshGatewayConfig(
       queryClient,
       [ORG_CONFIG_HISTORY_QUERY_KEY],
-      ...alsoStaleKeys,
+      ...staleKeys,
     ),
   ]);
 }

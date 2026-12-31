@@ -223,7 +223,7 @@ func TestLaterDeadLetterFailureIsReported(t *testing.T) {
 	}
 }
 
-// The position lookups of keptRows, markHeld and confirm give the same sets
+// The position lookups of keptRows and confirm give the same sets
 // as a lookup in the list of skipped positions (what they did before), on a
 // large batch with many rows left out, for the whole batch and for chunks of
 // it.
@@ -262,11 +262,6 @@ func TestSkipLookupMatchesPositionList(t *testing.T) {
 		if len(kept) != len(wantKept) || (len(kept) > 0 && !reflect.DeepEqual(kept, wantKept)) {
 			t.Errorf("[%d,%d): kept %d rows, want %d", start, end, len(kept), len(wantKept))
 		}
-		held := make([]bool, n)
-		markHeld(held, start, end, skip)
-		if !slices.Equal(held, wantMarked) {
-			t.Errorf("[%d,%d): held differs from the position list's", start, end)
-		}
 		confirmed := make([]bool, n)
 		w.confirm(confirmed, start, end, skip)
 		if !slices.Equal(confirmed, wantMarked) {
@@ -274,10 +269,8 @@ func TestSkipLookupMatchesPositionList(t *testing.T) {
 		}
 	}
 	// Without any row left out, skip stays nil and nothing is skipped.
-	held := make([]bool, 4)
-	markHeld(held, 0, 4, nil)
-	if fmt.Sprint(held) != "[true true true true]" || len(keptRows(rows, 0, 4, nil, 0)) != 4 {
-		t.Errorf("nil skip: held %v", held)
+	if len(keptRows(rows, 0, 4, nil, 0)) != 4 {
+		t.Errorf("nil skip: keptRows dropped a row")
 	}
 }
 
@@ -325,64 +318,51 @@ func countIDs(ids []any) map[any]int {
 }
 
 // One large insert with many rows left out as unencodable: exactly the other
-// rows are sent, in order, and confirmed (accepted) or held (refused by the
-// table's columns); exactly the left-out rows are dead-lettered.
+// rows are sent, in order, and confirmed; exactly the left-out rows are
+// dead-lettered.
 func TestLargeInsertManyUnencodableRows(t *testing.T) {
 	const n = 3000
 	rows, wantSent, wantDL, wantMarked := manyUnencodableRows(n)
-	for _, refuse := range []bool{false, true} {
-		for _, concurrent := range []bool{false, true} {
-			t.Run(fmt.Sprintf("refuse=%v/concurrent=%v", refuse, concurrent), func(t *testing.T) {
-				var mu sync.Mutex
-				var bodies [][]byte
-				w, _ := newStubWriter(t, func(w http.ResponseWriter, r *http.Request) {
-					b, _ := io.ReadAll(r.Body)
-					mu.Lock()
-					bodies = append(bodies, b)
-					mu.Unlock()
-					if refuse {
-						w.Header().Set("X-ClickHouse-Exception-Code", "117")
-						http.Error(w, "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: payload_envelope: (at row 1)", http.StatusBadRequest)
-					}
-				}, "")
-				if concurrent {
-					w.SetMaxConcurrentInserts(2)
-				}
-				confirmed, held, err := w.InsertConfirmedWith(context.Background(), rows, InsertOptions{HoldSchemaRefusals: true})
-				if err == nil {
-					t.Fatal("want the left-out rows reported")
-				}
-				wantConfirmed, wantHeld := wantMarked, make([]bool, n)
-				if refuse {
-					wantConfirmed, wantHeld = make([]bool, n), wantMarked
-				}
-				if !slices.Equal(confirmed, wantConfirmed) {
-					t.Errorf("confirmed differs: want exactly the encodable rows confirmed=%v", !refuse)
-				}
-				if !slices.Equal(held, wantHeld) {
-					t.Errorf("held differs: want exactly the encodable rows held=%v", refuse)
-				}
+	for _, concurrent := range []bool{false, true} {
+		t.Run(fmt.Sprintf("concurrent=%v", concurrent), func(t *testing.T) {
+			var mu sync.Mutex
+			var bodies [][]byte
+			w, _ := newStubWriter(t, func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
 				mu.Lock()
-				sentBodies := slices.Clone(bodies)
+				bodies = append(bodies, b)
 				mu.Unlock()
-				if len(sentBodies) != 1 {
-					t.Fatalf("%d inserts sent, want 1", len(sentBodies))
-				}
-				if sent := insertIDs(t, sentBodies[0]); !reflect.DeepEqual(sent, wantSent) {
-					t.Errorf("sent %d rows, want the %d encodable rows in order", len(sent), len(wantSent))
-				}
-				var dl []any
-				for _, l := range deadLetterLines(t, w.cfg.DeadLetterFile) {
-					dl = append(dl, l["id"])
-				}
-				if !reflect.DeepEqual(dl, wantDL) {
-					t.Errorf("dead-lettered %d rows, want the %d unencodable rows in order", len(dl), len(wantDL))
-				}
-				if s := w.Snapshot(); s.RowsUnencodable != uint64(len(wantDL)) || s.RowsDeadLettered != uint64(len(wantDL)) || s.RowsLost != 0 {
-					t.Errorf("stats %+v", s)
-				}
-			})
-		}
+			}, "")
+			if concurrent {
+				w.SetMaxConcurrentInserts(2)
+			}
+			confirmed, err := w.InsertConfirmed(context.Background(), rows)
+			if err == nil {
+				t.Fatal("want the left-out rows reported")
+			}
+			if !slices.Equal(confirmed, wantMarked) {
+				t.Errorf("confirmed differs: want exactly the encodable rows confirmed")
+			}
+			mu.Lock()
+			sentBodies := slices.Clone(bodies)
+			mu.Unlock()
+			if len(sentBodies) != 1 {
+				t.Fatalf("%d inserts sent, want 1", len(sentBodies))
+			}
+			if sent := insertIDs(t, sentBodies[0]); !reflect.DeepEqual(sent, wantSent) {
+				t.Errorf("sent %d rows, want the %d encodable rows in order", len(sent), len(wantSent))
+			}
+			var dl []any
+			for _, l := range deadLetterLines(t, w.cfg.DeadLetterFile) {
+				dl = append(dl, l["id"])
+			}
+			if !reflect.DeepEqual(dl, wantDL) {
+				t.Errorf("dead-lettered %d rows, want the %d unencodable rows in order", len(dl), len(wantDL))
+			}
+			if s := w.Snapshot(); s.RowsUnencodable != uint64(len(wantDL)) || s.RowsDeadLettered != uint64(len(wantDL)) || s.RowsLost != 0 {
+				t.Errorf("stats %+v", s)
+			}
+		})
 	}
 }
 
@@ -391,15 +371,10 @@ func TestLargeInsertManyUnencodableRows(t *testing.T) {
 // insert.
 //   - Accepted: exactly the encodable rows are sent and confirmed, and exactly
 //     the unencodable rows dead-lettered, in order.
-//   - Refused by the table's columns: the batch stops at the refusal
-//     (sequential: at the first insert; concurrent: after however many were
-//     in flight). Nothing is confirmed, and every row is either held or
-//     dead-lettered, never both: the dead-lettered rows are the unencodable
-//     rows of the inserts encoded before the stop, a prefix of them in order.
 //   - ClickHouse unavailable: the unsent rest is dead-lettered at once
 //     (concurrent: the stopping insert's kept rows plus the rows after it,
 //     when some of its rows were left out). Every row is dead-lettered exactly
-//     once, and nothing is lost, confirmed or held.
+//     once, and nothing is lost or confirmed.
 func TestSplitInsertManyUnencodableRows(t *testing.T) {
 	const n = 3000
 	rows, wantSent, wantDL, wantMarked := manyUnencodableRows(n)
@@ -407,7 +382,7 @@ func TestSplitInsertManyUnencodableRows(t *testing.T) {
 	for i, r := range rows {
 		pos[r["id"]] = i
 	}
-	for _, mode := range []string{"accept", "refuse", "unavailable"} {
+	for _, mode := range []string{"accept", "unavailable"} {
 		for _, concurrent := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/concurrent=%v", mode, concurrent), func(t *testing.T) {
 				var mu sync.Mutex
@@ -417,11 +392,7 @@ func TestSplitInsertManyUnencodableRows(t *testing.T) {
 					mu.Lock()
 					bodies = append(bodies, b)
 					mu.Unlock()
-					switch mode {
-					case "refuse":
-						w.Header().Set("X-ClickHouse-Exception-Code", "117")
-						http.Error(w, "Code: 117. DB::Exception: Unknown field found while parsing JSONEachRow format: payload_envelope: (at row 1)", http.StatusBadRequest)
-					case "unavailable":
+					if mode == "unavailable" {
 						http.Error(w, "unavailable", http.StatusServiceUnavailable)
 					}
 				}, "")
@@ -429,7 +400,7 @@ func TestSplitInsertManyUnencodableRows(t *testing.T) {
 				if concurrent {
 					w.SetMaxConcurrentInserts(2)
 				}
-				confirmed, held, err := w.InsertConfirmedWith(context.Background(), rows, InsertOptions{HoldSchemaRefusals: true})
+				confirmed, err := w.InsertConfirmed(context.Background(), rows)
 				if err == nil {
 					t.Fatal("want the left-out rows reported")
 				}
@@ -461,8 +432,8 @@ func TestSplitInsertManyUnencodableRows(t *testing.T) {
 					} else if !reflect.DeepEqual(sent, wantSent) {
 						t.Errorf("sent %d rows, want the %d encodable rows in order", len(sent), len(wantSent))
 					}
-					if !slices.Equal(confirmed, wantMarked) || !slices.Equal(held, none) {
-						t.Errorf("want exactly the encodable rows confirmed and none held")
+					if !slices.Equal(confirmed, wantMarked) {
+						t.Errorf("want exactly the encodable rows confirmed")
 					}
 					if !reflect.DeepEqual(dl, wantDL) {
 						t.Errorf("dead-lettered %d rows, want the %d unencodable rows in order", len(dl), len(wantDL))
@@ -470,36 +441,9 @@ func TestSplitInsertManyUnencodableRows(t *testing.T) {
 					if s.RowsUnencodable != uint64(len(wantDL)) || s.RowsDeadLettered != uint64(len(wantDL)) {
 						t.Errorf("stats %+v, want %d unencodable and dead-lettered", s, len(wantDL))
 					}
-				case "refuse":
-					if !concurrent && len(sentBodies) != 1 {
-						t.Fatalf("%d inserts sent, want the batch stopped at the first", len(sentBodies))
-					}
-					if !slices.Equal(confirmed, none) {
-						t.Errorf("rows confirmed although every insert was refused")
-					}
-					if len(dl) == 0 || len(dl) > len(wantDL) || !reflect.DeepEqual(dl, wantDL[:len(dl)]) {
-						t.Fatalf("dead-lettered %d rows, want a non-empty prefix of the %d unencodable rows, in order", len(dl), len(wantDL))
-					}
-					inDL := make([]bool, n)
-					for _, id := range dl {
-						inDL[pos[id]] = true
-					}
-					for i := range rows {
-						if held[i] == inDL[i] {
-							t.Fatalf("row %d: held=%v dead-lettered=%v, want exactly one", i, held[i], inDL[i])
-						}
-					}
-					for _, id := range sent {
-						if p, ok := pos[id]; !ok || !wantMarked[p] || !held[p] {
-							t.Fatalf("sent row %v: want an encodable row, held", id)
-						}
-					}
-					if s.RowsUnencodable != uint64(len(dl)) || s.RowsDeadLettered != uint64(len(dl)) {
-						t.Errorf("stats %+v, want %d unencodable and dead-lettered", s, len(dl))
-					}
 				case "unavailable":
-					if !slices.Equal(confirmed, none) || !slices.Equal(held, none) {
-						t.Errorf("rows confirmed or held although ClickHouse took nothing")
+					if !slices.Equal(confirmed, none) {
+						t.Errorf("rows confirmed although ClickHouse took nothing")
 					}
 					counts := countIDs(dl)
 					if len(dl) != n || len(counts) != n {

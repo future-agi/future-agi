@@ -149,10 +149,66 @@ func TestUnderestimatedCallsOvershootIsBounded(t *testing.T) {
 	refuse(t, p, holdRulesRC("m"))
 }
 
-// A level with per-model limits and no total limit enforces them, at
+// Per-model limits of a level with no limit of its own hold no call, as in v1.68, until
+// the budget says that they hold alone. Its spend is counted all the time.
+func TestPerModelLimitsHoldAloneOnceTheBudgetSaysSo(t *testing.T) {
+	f := false
+	for name, tc := range map[string]struct {
+		level   tenant.BudgetLevelConfig
+		refused bool
+	}{
+		"saved before":             {tenant.BudgetLevelConfig{}, false},
+		"saved before, throttle":   {tenant.BudgetLevelConfig{Action: tenant.BudgetActionThrottle}, false},
+		"beside a limit":           {tenant.BudgetLevelConfig{Limit: 100}, true},
+		"alone":                    {tenant.BudgetLevelConfig{PerModelAlone: true}, true},
+		"alone, only warns":        {tenant.BudgetLevelConfig{PerModelAlone: true, Hard: &f}, false},
+		"a tag budget saved since": {tenant.BudgetLevelConfig{RequestTags: true}, true},
+	} {
+		for group, put := range map[string]func(*tenant.BudgetsConfig, map[string]*tenant.BudgetLevelConfig){
+			"teams": func(b *tenant.BudgetsConfig, l map[string]*tenant.BudgetLevelConfig) { b.Teams = l },
+			"users": func(b *tenant.BudgetsConfig, l map[string]*tenant.BudgetLevelConfig) { b.Users = l },
+			"keys":  func(b *tenant.BudgetsConfig, l map[string]*tenant.BudgetLevelConfig) { b.Keys = l },
+			"tags":  func(b *tenant.BudgetsConfig, l map[string]*tenant.BudgetLevelConfig) { b.Tags = l },
+		} {
+			if tc.level.RequestTags && group != "tags" {
+				continue
+			}
+			t.Run(name+", "+group, func(t *testing.T) {
+				level := tc.level
+				level.PerModel = map[string]float64{"dear": 0.5}
+				cfg := &tenant.BudgetsConfig{Enabled: true, DefaultPeriod: "daily"}
+				put(cfg, map[string]*tenant.BudgetLevelConfig{"one": &level, "season:winter": &level})
+				p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, cfg))
+				call := func() *models.RequestContext {
+					return makeRC("dear", "acme", map[string]string{
+						"key_org_id": holdRulesOrg, "key_team": "one", "auth_key_owner": "one", "auth_key_name": "one", "tag:season": "winter",
+					})
+				}
+				settle(p, admit(t, p, call()), "0.35")
+				settle(p, admit(t, p, call()), "0.35")
+				if tc.refused {
+					if err := refuse(t, p, call()); err.Code != "org_budget_exceeded" {
+						t.Errorf("code = %s, want org_budget_exceeded", err.Code)
+					}
+				} else {
+					for range 3 {
+						settle(p, admit(t, p, call()), "0.35")
+					}
+				}
+				other := call()
+				other.Model = "cheap"
+				if err := p.CheckHop(t.Context(), other, "", "dear"); (err != nil) != tc.refused {
+					t.Errorf("a fallback to the model: %v, want refused=%v", err, tc.refused)
+				}
+			})
+		}
+	}
+}
+
+// A level with per-model limits that hold alone enforces them, at
 // admission and on a fallback hop, and says nothing about a total.
 func TestPerModelLimitsWithoutATotalLimit(t *testing.T) {
-	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{PerModel: map[string]float64{"dear": 1}})))
+	p := New(nil, testPricing(), false, testTenantStore(holdRulesOrg, keyBudget(&tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"dear": 1}})))
 	p.SetAdmissionEstimator(fixedEstimate(0.6))
 
 	first := admit(t, p, holdRulesRC("dear"))

@@ -1,8 +1,9 @@
 // collectorUrlFromSdkCode reads the trace collector out of the setup snippet
 // project_sdk_code returns: the FI_TRACES_URL line, and on an older cached
-// server (no such line) the FI_BASE_URL line.
+// server (no such line) the FI_BASE_URL line. Cloud sends no lines.
 import { describe, expect, it } from "vitest";
 import { collectorUrlFromSdkCode } from "../snippets/installCollector";
+import { traceUploadScript } from "../snippets/python";
 
 const API = "https://api.acme.example";
 const COLLECTOR = "https://otel.acme.example:4318";
@@ -60,8 +61,49 @@ describe("collectorUrlFromSdkCode", () => {
     ).toBe("");
   });
 
-  it("returns empty on Cloud, where the snippet has no address lines", () => {
-    expect(collectorUrlFromSdkCode(result(head))).toBe("");
+  it("returns the Cloud API address that takes spans, and the script sends them there", () => {
+    const url = collectorUrlFromSdkCode(
+      result(head, { sdk_urls: null }),
+      "https://api.futureagi.com",
+    );
+    expect(url).toBe("https://api.futureagi.com");
+    expect(
+      traceUploadScript({
+        entry: undefined,
+        ids: { datasetId: "d1", collectorUrl: url, globalTracer: true },
+      }),
+    ).toContain(
+      `TRACES_URL = os.environ.get("FI_TRACES_URL", "").strip() or "${url}"`,
+    );
+  });
+
+  it("returns empty on a Cloud host that is not known to take spans", () => {
+    for (const host of [
+      "https://api-eu.futureagi.com",
+      "https://api-us.futureagi.com",
+      "https://dev.api.futureagi.com",
+      "",
+    ])
+      expect(
+        collectorUrlFromSdkCode(result(head, { sdk_urls: null }), host),
+      ).toBe("");
+  });
+
+  it("returns a self-hosted install's own collector, whatever API the page calls", () => {
+    const sdk_urls = { api_url: API, traces_url: COLLECTOR };
+    const py = head + base(API) + traces(COLLECTOR);
+    expect(
+      collectorUrlFromSdkCode(
+        result(py, { sdk_urls }),
+        "https://api.futureagi.com",
+      ),
+    ).toBe(COLLECTOR);
+  });
+
+  it("returns empty when an older server sends neither address lines nor sdk_urls", () => {
+    expect(
+      collectorUrlFromSdkCode(result(head), "https://api.futureagi.com"),
+    ).toBe("");
   });
 
   it("returns empty for a missing result, a non-string snippet or collector_url_missing", () => {

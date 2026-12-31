@@ -243,24 +243,33 @@ export const getPromptConfigValidation = (allColumns) =>
     })
     .transform((arr) => arr.map(({ id, ...rest }) => rest));
 
-export const experimentEvaluatorEntry = (evalItem, isEditing = false) => ({
-  ...(isEditing &&
-    evalItem?.actualEvalCreatedId &&
-    isUUID(evalItem?.actualEvalCreatedId) && {
-      id: evalItem?.actualEvalCreatedId,
-    }),
-  template_id:
-    evalItem?.templateDetails?.id ||
-    evalItem.templateId ||
-    evalItem.template_id ||
-    evalItem.id,
-  name: evalItem.name || evalItem.evalTemplateName || "Unnamed Evaluation",
-  config: evalItem.config,
-  // `model` is optional on the wire and not nullable (EvalMetricEntry).
-  ...(evalItem.model ? { model: evalItem.model } : {}),
-  error_localizer: evalItem.errorLocalizer ?? evalItem.error_localizer,
-  kb_id: evalItem.kbId || evalItem.kb_id || null,
-});
+export const experimentEvaluatorEntry = (evalItem, isEditing = false) => {
+  // A composite's child weights for this experiment. The server reads them
+  // beside `config`, never inside it.
+  const weights =
+    evalItem.compositeWeightOverrides ??
+    evalItem.composite_weight_overrides ??
+    evalItem.config?.composite_weight_overrides;
+  return {
+    ...(isEditing &&
+      evalItem?.actualEvalCreatedId &&
+      isUUID(evalItem?.actualEvalCreatedId) && {
+        id: evalItem?.actualEvalCreatedId,
+      }),
+    template_id:
+      evalItem?.templateDetails?.id ||
+      evalItem.templateId ||
+      evalItem.template_id ||
+      evalItem.id,
+    name: evalItem.name || evalItem.evalTemplateName || "Unnamed Evaluation",
+    config: evalItem.config,
+    // `model` is optional on the wire and not nullable (EvalMetricEntry).
+    ...(evalItem.model ? { model: evalItem.model } : {}),
+    error_localizer: evalItem.errorLocalizer ?? evalItem.error_localizer,
+    kb_id: evalItem.kbId || evalItem.kb_id || null,
+    ...(weights ? { composite_weight_overrides: weights } : {}),
+  };
+};
 
 export const getNewExperimentValidationSchema = (
   allColumns,

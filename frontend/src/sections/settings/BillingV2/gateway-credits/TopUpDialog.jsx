@@ -47,7 +47,7 @@ export default function TopUpDialog({ open, onClose, minTopup }) {
           else setError("The payment page could not be opened. Try again.");
         },
         onError: (err) => {
-          const status = err?.statusCode;
+          const status = err?.statusCode ?? err?.response?.status ?? err?.status;
           const serverMessage =
             typeof err?.result === "string"
               ? err.result

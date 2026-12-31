@@ -69,7 +69,7 @@ const limitPausesUsage = (res) => {
 };
 
 const LIMIT_COUNTS =
-  "It counts this month's usage charges, without your platform fee and AI Gateway model spend paid with AI Gateway credits.";
+  "It counts this month's usage charges, without your platform fee and AI Gateway model spend paid with AI Gateway credits. Plan and add-on fees do not count toward it.";
 // Usage is counted after the work, so the limit is not an exact ceiling.
 const LIMIT_PAUSES =
   "After spend reaches it, usage is paused. That can take several minutes, so spend can end above the limit. Running work can stop partway.";

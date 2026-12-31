@@ -248,7 +248,7 @@ func TestThreeReplicasPricedBurst(t *testing.T) {
 }
 
 func TestThreeReplicasPerModelOnlyBurst(t *testing.T) {
-	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{PerModel: map[string]float64{"dear": 1}}, fixedEstimate(0.25))
+	replicas := sharedReplicas(t, 3, &tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"dear": 1}}, fixedEstimate(0.25))
 	if got := len(sharedBurst(t, replicas, 48, "dear")); got != 4 {
 		t.Fatalf("admitted %d of 48 under a $1 model limit, want 4", got)
 	}

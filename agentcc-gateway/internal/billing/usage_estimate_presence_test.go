@@ -48,3 +48,30 @@ func TestCompleteUsagePresence(t *testing.T) {
 		t.Fatalf("literal skipped estimate: %+v", got)
 	}
 }
+
+// The later output is added to a stated count, and to the thoughts alone when only they
+// have one. A stated total can hold more than the two parts.
+func TestAddLaterOutput(t *testing.T) {
+	input, output := 1000, 5
+	stated := models.NewUsage(&input, &output)
+	stated.TotalTokens = 9005
+	thoughts := models.NewUsage(&input, nil)
+	thoughts.SetCompletionTokenFloor(7)
+	for name, tc := range map[string]struct {
+		reported                *models.Usage
+		prompt, completion, sum int
+	}{
+		"a count":           {stated, 1000, 15, 9005},
+		"thoughts alone":    {thoughts, 1000, 17, 1017},
+		"the input alone":   {models.NewUsage(&input, nil), 1000, 10, 1010},
+		"nothing is stated": {nil, 0, 10, 10},
+	} {
+		u := AddLaterOutput(tc.reported, 40)
+		if u.PromptTokens != tc.prompt || u.CompletionTokens != tc.completion || u.TotalTokens != tc.sum || !u.Estimated || !u.HasCompletionTokens() || u.HasPromptTokens() != (tc.prompt > 0) {
+			t.Errorf("%s: %+v, want %d, %d and %d in all, as an estimate", name, u, tc.prompt, tc.completion, tc.sum)
+		}
+	}
+	if stated.CompletionTokens != 5 || stated.Estimated {
+		t.Errorf("the reported usage changed: %+v", stated)
+	}
+}

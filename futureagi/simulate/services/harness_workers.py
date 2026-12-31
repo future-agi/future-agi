@@ -50,10 +50,6 @@ from simulate.types import (
 from tracer.services.clickhouse.application_read_policy import application_read_context
 from tracer.services.clickhouse.v2 import get_reader
 from tracer.services.clickhouse.v2.span_reader import CHSpan
-from tracer.services.clickhouse.v2.trajectory_hydration import (
-    CONTENT_UNAVAILABLE_TEXT,
-    unavailable_sides,
-)
 
 logger = structlog.get_logger(__name__)
 
@@ -73,14 +69,6 @@ SPAN_READ_CAP_MS = 30_000
 
 
 def _span_dict(span: CHSpan) -> WorkerSpan:
-    # A side whose full content could not be read holds a preview: the record
-    # keeps a fixed marker in its place (shown and summarised as such), never
-    # the preview, and names the side.
-    unavailable = unavailable_sides(span)
-    content = {
-        side: CONTENT_UNAVAILABLE_TEXT if side in unavailable else getattr(span, side)
-        for side in ("input", "output")
-    }
     one: WorkerSpan = {
         "span_id": str(span.id),
         "parent_span_id": span.parent_span_id or None,
@@ -89,16 +77,14 @@ def _span_dict(span: CHSpan) -> WorkerSpan:
         "start_time": span.start_time.isoformat() if span.start_time else None,
         "end_time": span.end_time.isoformat() if span.end_time else None,
         "status": span.status,
-        "input": content["input"],
-        "output": content["output"],
+        "input": span.input,
+        "output": span.output,
         "attributes": dict(span.attrs_string or {}),
         "trace_id": str(span.trace_id or ""),
         "model": span.model or "",
         # The collector writes 0 when the span reported none: unreported, not zero.
         "tokens": int(span.total_tokens) if span.total_tokens else None,
     }
-    if unavailable:
-        one["content_unavailable"] = unavailable
     return one
 
 

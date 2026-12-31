@@ -82,10 +82,22 @@ export default function useRowKeyboardNav(opts) {
   const enabled = opts?.enabled !== false;
   const surface = opts?.surface ?? "row";
 
-  // R3: the open panel is the `?` sheet's current surface.
+  // R3: the open panel is the `?` sheet's current surface, and the sheet
+  // lists the keys the panel has a handler for.
   useEffect(() => {
     if (!enabled) return undefined;
-    const token = useShortcutStore.getState().push(surface);
+    const live = () => {
+      const { onNext, onPrev, onClose, onFull, keys = {} } = ref.current ?? {};
+      const bound = {
+        next: onNext,
+        prev: onPrev,
+        escape: onClose,
+        full: onFull,
+        ...keys,
+      };
+      return Object.keys(bound).filter((action) => bound[action]);
+    };
+    const token = useShortcutStore.getState().push(surface, undefined, live);
     return () => useShortcutStore.getState().pop(token);
   }, [enabled, surface]);
 

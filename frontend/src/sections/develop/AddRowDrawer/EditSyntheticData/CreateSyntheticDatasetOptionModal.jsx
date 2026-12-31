@@ -25,7 +25,11 @@ export default function CreateSyntheticDatasetOptionModal({
   isLoading,
   editMode,
   onStop,
+  rowCount,
 }) {
+  // The form's number is how many rows are generated, so an append adds that
+  // many whatever the dataset holds now.
+  const rowsText = Number(rowCount) > 0 ? `${rowCount} new rows` : "new rows";
   const [optionState, setOptionState] = useState({
     option: "replace_dataset",
     datasetName: "",
@@ -113,8 +117,9 @@ export default function CreateSyntheticDatasetOptionModal({
                   fontWeight="fontWeightRegular"
                   color="text.secondary"
                 >
-                  The current synthetic dataset will be replaced by the newly
-                  configured dataset
+                  Deletes every row and column in this dataset, including
+                  evaluation, run prompt and hand-made columns and any rows you
+                  added, then generates new rows.
                 </Typography>
               </Stack>
             }
@@ -195,8 +200,7 @@ export default function CreateSyntheticDatasetOptionModal({
                   fontWeight="fontWeightRegular"
                   color="text.secondary"
                 >
-                  We will generate a new dataset and add it to the previously
-                  generated synthetic dataset
+                  {`Generates ${rowsText} and adds them below the rows this dataset has. Existing rows and columns stay as they are.`}
                 </Typography>
               </Stack>
             }
@@ -271,7 +275,11 @@ export default function CreateSyntheticDatasetOptionModal({
             color="primary"
             variant="contained"
           >
-            {editMode ? "Add" : "Create Dataset"}
+            {optionState.option === "add_to_existing_dataset"
+              ? "Add rows"
+              : editMode && optionState.option === "replace_dataset"
+                ? "Delete and replace"
+                : "Create Dataset"}
           </LoadingButton>
         </Stack>
       </DialogActions>
@@ -286,4 +294,5 @@ CreateSyntheticDatasetOptionModal.propTypes = {
   isLoading: PropTypes.bool,
   editMode: PropTypes.bool,
   onStop: PropTypes.func,
+  rowCount: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
 };

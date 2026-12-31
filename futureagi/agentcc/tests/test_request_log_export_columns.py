@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework import status
 
 from accounts.models.organization import Organization
+from accounts.models.user import OrgApiKey
 from agentcc.models import AgentccCustomPropertySchema, AgentccRequestLog
 from agentcc.services.export import CSV_COLUMNS
 
@@ -170,13 +171,47 @@ def test_a_formula_in_a_custom_property_is_not_run_by_a_spreadsheet(
         workspace=workspace,
         request_id="req-formula",
         started_at=timezone.now(),
-        metadata={"team": "=1+1", "auth_key_name": "@key"},
+        metadata={"team": "=1+1", "auth_key_name": "@SUM(1)"},
     )
 
     (row,) = _csv_rows(auth_client)
 
     assert row["metadata.team"] == "'=1+1"
-    assert row["api_key_name"] == "'@key"
+    assert row["api_key_name"] == "'@SUM(1)"
+
+
+def test_plain_text_and_values_for_an_api_key_are_written_as_they_are(
+    auth_client, api_client, organization, workspace, user, custom_properties
+):
+    AgentccRequestLog.no_workspace_objects.create(
+        organization=organization,
+        workspace=workspace,
+        request_id="req-exact",
+        started_at=timezone.now(),
+        model="@cf/meta/llama-3.1-8b",
+        user_id="+14155550100",
+        metadata={"team": "=1+1"},
+    )
+    OrgApiKey.objects.create(
+        organization=organization,
+        user=user,
+        type="user",
+        name="Export script",
+        api_key="log-export-key",
+        secret_key="log-export-secret",
+    )
+    api_client.credentials(
+        HTTP_X_API_KEY="log-export-key", HTTP_X_SECRET_KEY="log-export-secret"
+    )
+
+    (browser_row,) = _csv_rows(auth_client)
+    (key_row,) = _csv_rows(api_client)
+
+    for row in (browser_row, key_row):
+        assert row["model"] == "@cf/meta/llama-3.1-8b"
+        assert row["user_id"] == "+14155550100"
+    assert browser_row["metadata.team"] == "'=1+1"
+    assert key_row["metadata.team"] == "=1+1"
 
 
 def test_a_refused_tool_call_names_the_tool_and_who_refused_it(
@@ -288,7 +323,7 @@ def test_attempts_are_empty_where_none_were_recorded(auth_client, logs):
         ("-0.0000001", "-0.0000001"),
         ("-.5", "-.5"),
         ("-1e5+cmd", "'-1e5+cmd"),
-        ("-1e99999", "'-1e99999"),
+        ("-1e99999", "-1e99999"),
         ("-5+cmd", "'-5+cmd"),
         ("=1+1", "'=1+1"),
         ("-٥", "'-٥"),

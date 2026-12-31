@@ -16,6 +16,15 @@ DT_TOKEN = "dt0c01.PUBLIC.TOKENSECRET554433"
 DUPLICATE = "/tracer/user-alerts/duplicate/"
 
 
+@pytest.fixture(autouse=True)
+def public_dns():
+    """Every host resolves to a public address, with no network."""
+    with patch(
+        "tfc.utils.webhook_delivery._resolve_pinned_ip", return_value="93.184.216.34"
+    ):
+        yield
+
+
 def _result(response):
     data = response.json()
     return data.get("result", data)
