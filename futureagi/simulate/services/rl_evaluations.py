@@ -161,8 +161,10 @@ def _policy_target(request, env_name: str | None) -> _Target:
         from simulate.services.rl_training_runs import resolve_key_workspace
 
         organization = request_organization(request)
-        workspace = getattr(request, "workspace", None) or resolve_key_workspace(
-            getattr(request, "org_api_key", None), organization=organization
+        workspace = resolve_key_workspace(
+            getattr(request, "org_api_key", None),
+            organization=organization,
+            request=request,
         )
         target_key = f"release:{playable.suite_release.id}"
     return _Target(
@@ -462,7 +464,9 @@ def start_evaluation(
             organization=target.organization
         )
         if idempotency_key:
-            repeat = evaluations.filter(idempotency_key=idempotency_key).first()
+            repeat = evaluations.filter(
+                workspace=effective_workspace, idempotency_key=idempotency_key
+            ).first()
             if repeat is not None:
                 if repeat.request_digest != digest:
                     raise _refuse(
@@ -777,7 +781,9 @@ def start_hosted_auto_evaluation(run: HostedHarnessJob) -> RlEvaluation | None:
     with transaction.atomic():
         advisory_xact_lock(f"rl-test-eval-org:{environment.organization_id}")
         existing = RlEvaluation.no_workspace_objects.filter(
-            organization=environment.organization, idempotency_key=idempotency_key
+            organization=environment.organization,
+            workspace=environment.workspace,
+            idempotency_key=idempotency_key,
         ).first()
         if existing is not None:
             return existing

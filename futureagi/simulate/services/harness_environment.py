@@ -3755,9 +3755,11 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
     settings["enable_tool_evaluation"] = bool(
         job.run_test.enable_tool_evaluation if job.run_test_id else False
     )
-    settings["allow_production_scenarios"] = bool(
-        job.workspace.allow_production_scenarios if job.workspace is not None else True
+    from simulate.services.evidence_import import (
+        effective_production_scenarios_allowed,
     )
+
+    settings["allow_production_scenarios"] = effective_production_scenarios_allowed(job)
     settings["workspace_id"] = str(job.workspace_id) if job.workspace_id else None
     return settings
 

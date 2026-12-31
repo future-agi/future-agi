@@ -631,6 +631,7 @@ def _open(trial: Trial, evaluation: RlEvaluation, playable) -> RlSession:
             playable,
             organization=evaluation.organization,
             api_key=evaluation.api_key,
+            workspace=evaluation.workspace,
             test_evaluation=evaluation,
         )
     except HostedHarnessError as exc:

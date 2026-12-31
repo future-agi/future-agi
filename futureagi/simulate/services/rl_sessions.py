@@ -1376,6 +1376,7 @@ def open_session(request, playable: Playable) -> RlSession:
         playable,
         organization=request_organization(request),
         api_key=getattr(request, "org_api_key", None),
+        workspace=request_workspace(request),
         training_run_name=training_run_name,
         round_value=round_value,
         checkpoint=checkpoint,
@@ -1388,6 +1389,7 @@ def open_session_for(
     *,
     organization,
     api_key,
+    workspace=None,
     test_evaluation=None,
     training_run_name: str | None = None,
     round_value: int | None = None,
@@ -1422,7 +1424,11 @@ def open_session_for(
         workspace = playable.lock.environment.workspace
     else:
         # A ready environment belongs to no organization: the session is the caller's.
-        workspace = resolve_key_workspace(key, organization=organization)
+        key_workspace = getattr(key, "workspace", None)
+        if key_workspace is not None and getattr(key, "type", None) != "system":
+            workspace = key_workspace
+        elif workspace is None:
+            workspace = resolve_key_workspace(key, organization=organization)
     training_run = None
     if training_run_name is not None:
         training_run = join_or_create_training_run(

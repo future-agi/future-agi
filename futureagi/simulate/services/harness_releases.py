@@ -1013,7 +1013,13 @@ _Release = TypeVar("_Release", HarnessEnvironmentRelease, HarnessSuiteRelease)
 
 def _shared_with(existing: _Release, workspace) -> _Release:
     """An identical release sealed again: still the one row. Sealed again outside the
-    workspace that holds it, it becomes organization-wide, so both callers can use it."""
+    workspace that holds it, it becomes organization-wide, so both callers can use it.
+    A published environment release keeps its workspace so its base suite stays visible."""
+    if (
+        isinstance(existing, HarnessEnvironmentRelease)
+        and existing.visibility in PUBLISHED_VISIBILITIES
+    ):
+        return existing
     if existing.workspace_id is not None and existing.workspace_id != getattr(
         workspace, "id", None
     ):

@@ -64,11 +64,17 @@ def parse_attempt_labels(
     return parsed_run, parsed_round, parsed_checkpoint
 
 
-def resolve_key_workspace(api_key, *, organization=None):
-    """Return the API key's workspace, or the organization's default workspace."""
-    workspace = getattr(api_key, "workspace", None)
-    if workspace is not None:
-        return workspace
+def resolve_key_workspace(api_key, *, organization=None, request=None):
+    """Return the bound key's workspace, the request's workspace, or the org default."""
+    key_workspace = getattr(api_key, "workspace", None)
+    if key_workspace is not None and getattr(api_key, "type", None) != "system":
+        return key_workspace
+    if request is not None:
+        req_workspace = getattr(request, "workspace", None)
+        if req_workspace is not None:
+            return req_workspace
+    if key_workspace is not None:
+        return key_workspace
     org = organization or getattr(api_key, "organization", None)
     if org is None:
         return None
@@ -262,7 +268,9 @@ def finish_training_run(request, body: Mapping[str, Any]) -> dict[str, Any]:
 
     organization = rl_sessions.request_organization(request)
     key = getattr(request, "org_api_key", None)
-    key_workspace = resolve_key_workspace(key, organization=organization)
+    key_workspace = resolve_key_workspace(
+        key, organization=organization, request=request
+    )
     env_name = body.get("env_name") or request.headers.get("X-Deployment")
 
     run = training_run_of(request, name, env_name=env_name, workspace=key_workspace)

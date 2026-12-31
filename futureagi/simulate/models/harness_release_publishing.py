@@ -69,6 +69,7 @@ class HarnessEnvironmentInstall(BaseModel):
 # change through any save path.
 _FROZEN_FIELDS = (
     "organization_id",
+    "workspace_id",
     "digest",
     "name",
     "parent_id",

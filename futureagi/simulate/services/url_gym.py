@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import time
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -39,8 +41,13 @@ from simulate.services.harness_environment_evidence import (
     _secret_safe_url,
 )
 from simulate.services.hosted_harness_diagnostics import _redact
-from tfc.utils.ssrf_guard import SsrfBlocked, assert_url_host_public
-from tfc.utils.ssrf_httpx import check_outbound_url, refuse_internal_name
+from tfc.utils.ssrf_guard import (
+    IPClass,
+    SsrfBlocked,
+    assert_url_host_public,
+    classify_ip,
+)
+from tfc.utils.ssrf_httpx import refuse_internal_name
 
 logger = structlog.get_logger(__name__)
 
@@ -50,6 +57,7 @@ _PROVENANCE_CANDIDATE_PATHS = (
 )
 
 _MAX_TRACK_REASON_LENGTH = 128
+_URL_GYM_DNS_BUDGET_SECONDS = 5.0
 
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s<>\"'`]+", re.IGNORECASE)
 _SCHEME_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
@@ -97,8 +105,30 @@ def _has_forbidden_url_chars(value: str) -> bool:
     )
 
 
-def _validate_https_public_url(url: Any) -> tuple[str | None, str | None]:
-    """Validate an ``https://`` URL via syntax, no-userinfo, and SSRF checks.
+def _check_public_url(url: str, host: str, *, deadline: float | None = None) -> None:
+    """Validate host naming and public IP resolution once within a bounded deadline."""
+    refuse_internal_name(host)
+    literal = host.strip("[]")
+    try:
+        ip = ipaddress.ip_address(literal)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if classify_ip(ip) is not IPClass.PUBLIC:
+            raise SsrfBlocked(
+                f"URL host '{host}' resolves to a private/internal address."
+            )
+        return
+    effective_deadline = (
+        time.monotonic() + _URL_GYM_DNS_BUDGET_SECONDS if deadline is None else deadline
+    )
+    assert_url_host_public(url, deadline=effective_deadline)
+
+
+def _validate_https_public_url(
+    url: Any, *, deadline: float | None = None
+) -> tuple[str | None, str | None]:
+    """Validate an ``https://`` URL via syntax, no-userinfo, and bounded SSRF checks.
 
     Returns ``(normalized_host, error_message)``.
     """
@@ -133,15 +163,14 @@ def _validate_https_public_url(url: Any) -> tuple[str | None, str | None]:
         return None, "URL host is missing"
 
     try:
-        check_outbound_url(url)
-        assert_url_host_public(url)
+        _check_public_url(url, host, deadline=deadline)
     except (SsrfBlocked, ValueError, TimeoutError) as exc:
         return None, str(exc) or "URL failed outbound safety validation"
     return host, None
 
 
-def _validate_extra_origin(entry: Any) -> str | None:
-    """Validate one ``extra_origins`` entry with full SSRF checks. Returns an error message or ``None``."""
+def _validate_extra_origin(entry: Any, *, deadline: float | None = None) -> str | None:
+    """Validate one ``extra_origins`` entry with bounded SSRF checks. Returns an error message or ``None``."""
     if not isinstance(entry, str) or not entry:
         return "extra_origins entries must be non-empty strings"
     if _has_forbidden_url_chars(entry):
@@ -184,9 +213,7 @@ def _validate_extra_origin(entry: Any) -> str | None:
         return f"extra_origins entry {entry!r} is missing a host"
 
     try:
-        refuse_internal_name(origin_host)
-        check_outbound_url(check_url)
-        assert_url_host_public(check_url)
+        _check_public_url(check_url, origin_host, deadline=deadline)
     except (SsrfBlocked, ValueError, TimeoutError) as exc:
         return str(exc) or f"extra_origins entry {entry!r} failed safety validation"
     return None
@@ -252,8 +279,11 @@ def validate_website_source(
         )
 
     errors: dict[str, str] = {}
+    dns_deadline = time.monotonic() + _URL_GYM_DNS_BUDGET_SECONDS
 
-    _target_host, url_err = _validate_https_public_url(data.get("url"))
+    _target_host, url_err = _validate_https_public_url(
+        data.get("url"), deadline=dns_deadline
+    )
     if url_err is not None:
         errors["url"] = url_err
 
@@ -278,7 +308,7 @@ def validate_website_source(
             )
         else:
             for origin in extra_origins:
-                origin_err = _validate_extra_origin(origin)
+                origin_err = _validate_extra_origin(origin, deadline=dns_deadline)
                 if origin_err is not None:
                     errors["extra_origins"] = origin_err
                     break
