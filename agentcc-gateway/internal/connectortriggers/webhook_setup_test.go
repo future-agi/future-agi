@@ -384,14 +384,31 @@ func TestSlackAddressChallenge(t *testing.T) {
 	now := time.Now()
 	vendor := Vendor{Scheme: "hmac-sha256", Header: "X-Slack-Signature", Prefix: "v0=", Format: "slack-v0", Event: "app_mention", EventIDPointer: "/challenge", EventTypePointer: "/type"}
 	key := []byte("slack-signing-secret")
-	read := func(signer []byte) (VerifiedEvent, error) {
-		return ReadVerifiedEvent(httptest.NewRecorder(), signedDelivery(t, vendor, signer, "3eZbrw1aB", "url_verification", now), vendor, key, "slack", func() time.Time { return now })
+	read := func(signer []byte, contentTypes ...string) (VerifiedEvent, error) {
+		r := signedDelivery(t, vendor, signer, "3eZbrw1aB", "url_verification", now)
+		r.Header["Content-Type"] = contentTypes
+		return ReadVerifiedEvent(httptest.NewRecorder(), r, vendor, key, "slack", func() time.Time { return now })
 	}
-	if got, err := read(key); err != nil || got.Challenge != "3eZbrw1aB" || got.ID != "" {
-		t.Errorf("challenge = %+v, %v", got, err)
+	for _, contentType := range []string{"application/json", "application/json; charset=utf-8", "Application/JSON"} {
+		if got, err := read(key, contentType); err != nil || got.Challenge != "3eZbrw1aB" || got.ID != "" {
+			t.Errorf("%q: challenge = %+v, %v", contentType, got, err)
+		}
 	}
-	if got, err := read([]byte("somebody-else")); err == nil || got.Challenge != "" {
-		t.Errorf("unsigned challenge = %+v, %v", got, err)
+	for name, contentTypes := range map[string][]string{
+		"text": {"text/plain"}, "html": {"text/html"}, "missing": nil, "empty": {""}, "malformed": {"application/json; charset"},
+		"like JSON": {"application/jsonp"}, "two": {"application/json", "text/html"},
+	} {
+		var refused *Error
+		if got, err := read(key, contentTypes...); !errors.As(err, &refused) || refused.Status != 415 || got.Challenge != "" {
+			t.Errorf("%s: challenge = %+v, %v", name, got, err)
+		}
+	}
+	// The signature comes first: without it, nothing is said of the rest.
+	for _, contentType := range []string{"application/json", "text/plain"} {
+		var refused *Error
+		if got, err := read([]byte("somebody-else"), contentType); !errors.As(err, &refused) || refused.Status != 401 || got.Challenge != "" {
+			t.Errorf("%q, unsigned: challenge = %+v, %v", contentType, got, err)
+		}
 	}
 }
 
