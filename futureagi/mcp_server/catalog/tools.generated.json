@@ -1225,7 +1225,7 @@
                 "$ref": "#/definitions/PromptConfig"
               }
             ],
-            "description": "Only what changes, for example {\"messages\": [{\"role\": \"user\", \"content\": \"Answer in one line: {{question}}\"}]}. messages replaces the whole prompt."
+            "description": "Only what changes; {} keeps all settings, for example for a new name. Example: {\"messages\": [{\"role\": \"user\", \"content\": \"Answer in one line: {{question}}\"}]}. messages replaces the whole prompt."
           },
           "scope": {
             "description": "all: clear and rewrite every answer. changed: only answers that no longer match the prompt, settings or inputs, so every row after a new text. failed: only rows in error; the others keep their old answer.",
@@ -1242,7 +1242,8 @@
         "required": [
           "dataset_id",
           "column_id",
-          "scope"
+          "scope",
+          "config"
         ],
         "definitions": {
           "PromptConfig": {
@@ -16466,7 +16467,7 @@
     },
     {
       "name": "get_environment_run_plan",
-      "description": "Show what a run would do without starting it: agent, environment and suite versions, number of calls, warnings, blockers and a cost estimate. A run can start when runnable is true, blockers is empty and calls is not above max_executions. For the reasons single scenarios are held back use get_environment_readiness.",
+      "description": "Show what a run would do without starting it: agent, environment and suite versions, number of calls, warnings, blockers and a cost estimate in credits (100 credits = $1). A run can start when runnable is true, blockers is empty and calls is not above max_executions. For the reasons single scenarios are held back use get_environment_readiness.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -16672,7 +16673,7 @@
                 "type": "null"
               }
             ],
-            "description": "Stops the run at this many credits. A value above the workspace's own maximum is refused."
+            "description": "Stops the run at this many credits; 100 credits are $1 here, so 500 is $5. A value above the workspace's own maximum is refused."
           },
           "source_run_id": {
             "description": "A finished run of this environment (its test_execution_id) to repeat on its pinned versions. Must be sent together with only.",
