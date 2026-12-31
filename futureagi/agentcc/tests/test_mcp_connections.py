@@ -11,6 +11,7 @@ directly, so this file collects on a build without the list and each test
 then fails on what it asserts.
 """
 
+import copy
 import json
 from datetime import timedelta
 from unittest.mock import patch
@@ -30,7 +31,7 @@ from agentcc.models import AgentccEndUser, AgentccEndUserConnectLink
 from agentcc.models.mcp_credential import AgentccMCPCredential
 from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.services import gateway_client
+from agentcc.services import connector_catalog, gateway_client
 from agentcc.services import mcp_upstream_oauth as connect
 from agentcc.tests.mcp_upstream_oauth_helpers import (
     ADMIN_TOKEN,
@@ -368,7 +369,7 @@ def test_a_connected_catalogue_app_reads_its_real_readiness(
     [
         # A provider that the catalogue does not hold.
         "slate-mail/slate-oauth@1.0.0",
-        # An app of the shipped catalogue that the gateway does not serve.
+        # An app of the shipped catalogue whose record the gateway does not serve.
         "google-meet/futureagi-rest@1.0.1",
     ],
 )
@@ -379,6 +380,10 @@ def test_no_sign_in_starts_for_an_app_that_is_held_back(
     organization, user, vendor, monkeypatch, way, ref
 ):
     monkeypatch.delenv("AGENTCC_MCP_CATALOG_ENABLED", raising=False)
+    records = connector_catalog.load_bundle().providers
+    unserved = copy.deepcopy(records[("google-meet", "futureagi-rest")])
+    del unserved["x-gateway"]
+    monkeypatch.setitem(records, ("google-meet", "futureagi-rest"), unserved)
     credential = {"mode": "per_user"}
     if way == "shared account":
         credential = {"mode": "shared", "kind": "oauth"}

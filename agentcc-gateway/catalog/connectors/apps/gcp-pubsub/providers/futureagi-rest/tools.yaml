@@ -1,0 +1,99 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/pubsub-v1.discovery.json.gz
+tools:
+  - name: list_topics
+    title: List topics
+    description: List the Pub/Sub topics of a project, for example project=projects/my-project. Pass nextPageToken
+      back as pageToken for the next page.
+    operation:
+      id: pubsub.projects.topics.list
+    params:
+      describe:
+        project: The project, as projects/my-project.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/pubsub
+  - name: publish_messages
+    title: Publish messages
+    description: 'Publish messages to a topic. data is base64, for example {"messages": [{"data": "SGVsbG8=",
+      "attributes": {"source": "agent"}}]}.'
+    operation:
+      id: pubsub.projects.topics.publish
+    params:
+      describe:
+        topic: The topic, as projects/my-project/topics/my-topic.
+    body:
+      fields:
+        - messages.data
+        - messages.attributes
+        - messages.orderingKey
+      required:
+        - messages
+      description: The messages to publish.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: true
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/pubsub
+  - name: list_subscriptions
+    title: List subscriptions
+    description: List the Pub/Sub subscriptions of a project, for example project=projects/my-project.
+      Pass nextPageToken back as pageToken for the next page.
+    operation:
+      id: pubsub.projects.subscriptions.list
+    params:
+      describe:
+        project: The project, as projects/my-project.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - https://www.googleapis.com/auth/pubsub
+  - name: pull_messages
+    title: Pull messages
+    description: Take waiting messages from a subscription. They come back later unless acknowledge_messages
+      is called with their ackId values, and other consumers do not see them meanwhile.
+    operation:
+      id: pubsub.projects.subscriptions.pull
+    params:
+      describe:
+        subscription: The subscription, as projects/my-project/subscriptions/my-subscription.
+    body:
+      fields:
+        - maxMessages
+      required:
+        - maxMessages
+      description: How many messages to take.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/pubsub
+  - name: acknowledge_messages
+    title: Acknowledge messages
+    description: Mark pulled messages as handled by their ackId values, so that Pub/Sub does not deliver
+      them again.
+    operation:
+      id: pubsub.projects.subscriptions.acknowledge
+    params:
+      describe:
+        subscription: The subscription, as projects/my-project/subscriptions/my-subscription.
+    body:
+      fields:
+        - ackIds
+      required:
+        - ackIds
+      description: The messages to acknowledge.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - https://www.googleapis.com/auth/pubsub

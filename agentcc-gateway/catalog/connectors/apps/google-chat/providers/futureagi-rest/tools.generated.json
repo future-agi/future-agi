@@ -1,24 +1,23 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.google.com/workspace/chat/api/reference/rest",
-    "sha256": "b9af78d45e983f9eed530fd926acb8aff097b847af7c310ad59650abeb805256"
+    "url": "https://raw.githubusercontent.com/googleapis/google-api-go-client/b2487a489315d16e91d98a8d940dca2e59e0bd9d/chat/v1/chat-api.json",
+    "sha256": "982b95eb999454ed8f7d500df593745a242b723e2e110e47b0b4c31035fe9b63"
   },
   "tools": [
     {
       "name": "list_spaces",
-      "title": "List Google Chat spaces",
-      "description": "List Google Chat spaces accessible to the caller.",
+      "title": "List spaces",
+      "description": "List the Google Chat spaces, group chats and direct messages the user is in. filter takes a space type, for example spaceType = \"SPACE\". Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/chat.spaces.readonly",
-        "https://www.googleapis.com/auth/chat.messages"
+        "https://www.googleapis.com/auth/chat.spaces.readonly"
       ],
       "operation": {
         "method": "GET",
@@ -27,67 +26,79 @@
       "inputSchema": {
         "type": "object",
         "properties": {
+          "filter": {
+            "type": "string",
+            "description": "Optional. A query filter. You can filter spaces by the space type ([`space_type`](https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces#spacetype)). To filter by space type, you must specify valid enum value, such as `SPACE` or `GROUP_CHAT` (the `space_type` can't be `SPACE_TYPE_UNSPECIFIED`). To query for multiple space types, use the `OR` operator. For example, the following queries are valid: ``` space_type = \"SPACE\" spaceType = \"GROUP_CHAT\" OR spaceType = \"DIRECT_MESSAGE\" ``` Invalid queries are rejected by the server with an `INVALID_ARGUMENT` error."
+          },
           "pageSize": {
             "type": "integer",
-            "description": "Page size",
-            "minimum": 1,
-            "maximum": 1000
+            "format": "int32",
+            "description": "Optional. The maximum number of spaces to return. The service might return fewer than this value. If unspecified, at most 100 spaces are returned. The maximum value is 1000. If you use a value more than 1000, it's automatically changed to 1000. Negative values return an `INVALID_ARGUMENT` error."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Optional. A page token, received from a previous list spaces call. Provide this parameter to retrieve the subsequent page. When paginating, the filter value should match the call that provided the page token. Passing a different value may lead to unexpected results."
           }
         },
         "additionalProperties": false,
         "x-origin": "https://chat.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_messages",
-      "title": "List Google Chat messages",
-      "description": "List messages inside a Google Chat space.",
+      "title": "List messages",
+      "description": "List the messages of one space, for example parent=spaces/AAAAAAAAAAA with orderBy=createTime desc. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/chat.spaces.readonly",
         "https://www.googleapis.com/auth/chat.messages"
       ],
       "operation": {
         "method": "GET",
-        "path": "/v1/{parent}/messages"
+        "path": "/v1/{+parent}/messages"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
           "parent": {
             "type": "string",
-            "description": "Space resource name (e.g. spaces/AAA)"
+            "pattern": "^spaces/[^/]+$",
+            "description": "Space resource name from list_spaces, for example spaces/AAAAAAAAAAA."
+          },
+          "filter": {
+            "type": "string",
+            "description": "Optional. A query filter. You can filter messages by date (`create_time`) and thread (`thread.name`). To filter messages by the date they were created, specify the `create_time` with a timestamp in [RFC-3339](https://www.rfc-editor.org/rfc/rfc3339) format and double quotation marks. For example, `\"2023-04-21T11:30:00-04:00\"`. You can use the greater than operator `>` to list messages that were created after a timestamp, or the less than operator `<` to list messages that were created before a timestamp. To filter messages within a time interval, use the `AND` operator between two timestamps. To filter by thread, specify the `thread.name`, formatted as `spaces/{space}/threads/{thread}`. You can only specify one `thread.name` per query. To filter by both thread and date, use the `AND` operator in your query. For example, the following queries are valid: ``` create_time > \"2012-04-21T11:30:00-04:00\" create_time > \"2012-04-21T11:30:00-04:00\" AND thread.name = spaces/AAAAAAAAAAA/threads/123 create_time > \"2012-04-21T11:30:00+00:00\" AND create_time < \"2013-01-01T00:00:00+00:00\" AND thread.name = spaces/AAAAAAAAAAA/threads/123 thread.name = spaces/AAAAAAAAAAA/threads/123 ``` Invalid queries are rejected by the server with an `INVALID_ARGUMENT` error."
+          },
+          "orderBy": {
+            "type": "string",
+            "description": "Optional. How the list of messages is ordered. Specify a value to order by an ordering operation. Valid ordering operation values are as follows: - `ASC` for ascending. - `DESC` for descending. The default ordering is `create_time ASC`."
           },
           "pageSize": {
             "type": "integer",
-            "description": "Page size",
-            "minimum": 1,
-            "maximum": 1000
+            "format": "int32",
+            "description": "Optional. The maximum number of messages returned. The service might return fewer messages than this value. If unspecified, at most 25 are returned. The maximum value is 1000. If you use a value more than 1000, it's automatically changed to 1000. Negative values return an `INVALID_ARGUMENT` error."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Optional. A page token received from a previous list messages call. Provide this parameter to retrieve the subsequent page. When paginating, all other parameters provided should match the call that provided the page token. Passing different values to the other parameters might lead to unexpected results."
           }
         },
-        "additionalProperties": false,
         "required": [
           "parent"
         ],
+        "additionalProperties": false,
         "x-origin": "https://chat.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "create_message",
-      "title": "Send Google Chat message",
-      "description": "Post a text or card message to a Google Chat space.",
+      "title": "Send a message",
+      "description": "Post a text message to a space as the signed-in user, for example parent=spaces/AAAAAAAAAAA with body {\"text\": \"Hello\"}.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": false,
@@ -96,71 +107,88 @@
       },
       "posture": "ask",
       "scopes": [
-        "https://www.googleapis.com/auth/chat.spaces.readonly",
         "https://www.googleapis.com/auth/chat.messages"
       ],
       "operation": {
         "method": "POST",
-        "path": "/v1/{parent}/messages"
+        "path": "/v1/{+parent}/messages"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
           "parent": {
             "type": "string",
-            "description": "Space resource name"
+            "pattern": "^spaces/[^/]+$",
+            "description": "Space resource name from list_spaces, for example spaces/AAAAAAAAAAA."
           },
-          "text": {
-            "type": "string",
-            "description": "Message text"
+          "body": {
+            "type": "object",
+            "description": "The message to send.",
+            "properties": {
+              "text": {
+                "type": "string",
+                "description": "Optional. Plain-text body of the message. The first link to an image, video, or web page generates a [preview chip](https://developers.google.com/workspace/chat/preview-links). You can also [@mention a Google Chat user](https://developers.google.com/workspace/chat/format-messages#messages-@mention), or everyone in the space. To learn about creating text messages, see [Send a message](https://developers.google.com/workspace/chat/create-messages)."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "text"
+            ]
           }
         },
-        "additionalProperties": false,
         "required": [
           "parent",
-          "text"
+          "body"
         ],
+        "additionalProperties": false,
         "x-origin": "https://chat.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     },
     {
       "name": "list_members",
-      "title": "List Google Chat space members",
-      "description": "List human and app members of a Google Chat space.",
+      "title": "List members",
+      "description": "List the people and apps in a space, for example parent=spaces/AAAAAAAAAAA. Pass nextPageToken back as pageToken for the next page.",
       "annotations": {
         "readOnlyHint": true,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": true
+        "openWorldHint": false
       },
       "posture": "auto",
       "scopes": [
-        "https://www.googleapis.com/auth/chat.spaces.readonly",
-        "https://www.googleapis.com/auth/chat.messages"
+        "https://www.googleapis.com/auth/chat.memberships.readonly"
       ],
       "operation": {
         "method": "GET",
-        "path": "/v1/{parent}/members"
+        "path": "/v1/{+parent}/members"
       },
       "inputSchema": {
         "type": "object",
         "properties": {
           "parent": {
             "type": "string",
-            "description": "Space resource name"
+            "pattern": "^spaces/[^/]+$",
+            "description": "Space resource name from list_spaces, for example spaces/AAAAAAAAAAA."
+          },
+          "filter": {
+            "type": "string",
+            "description": "Optional. A query filter. You can filter memberships by a member's role ([`role`](https://developers.google.com/workspace/chat/api/reference/rest/v1/spaces.members#membershiprole)) and type ([`member.type`](https://developers.google.com/workspace/chat/api/reference/rest/v1/User#type)). To filter by role, set `role` to `ROLE_MEMBER` or `ROLE_MANAGER`. To filter by type, set `member.type` to `HUMAN` or `BOT`. You can also filter for `member.type` using the `!=` operator. To filter by both role and type, use the `AND` operator. To filter by either role or type, use the `OR` operator. Either `member.type = \"HUMAN\"` or `member.type != \"BOT\"` is required when `use_admin_access` is set to true. Other member type filters will be rejected. For example, the following queries are valid: ``` role = \"ROLE_MANAGER\" OR role = \"ROLE_MEMBER\" member.type = \"HUMAN\" AND role = \"ROLE_MANAGER\" member.type != \"BOT\" ``` The following queries are invalid: ``` member.type = \"HUMAN\" AND member.type = \"BOT\" role = \"ROLE_MANAGER\" AND role = \"ROLE_MEMBER\" ``` Invalid queries are rejected by the server with an `INVALID_ARGUMENT` error."
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Optional. The maximum number of memberships to return. The service might return fewer than this value. If unspecified, at most 100 memberships are returned. The maximum value is 1000. If you use a value more than 1000, it's automatically changed to 1000. Negative values return an `INVALID_ARGUMENT` error."
+          },
+          "pageToken": {
+            "type": "string",
+            "description": "Optional. A page token, received from a previous call to list memberships. Provide this parameter to retrieve the subsequent page. When paginating, all other parameters provided should match the call that provided the page token. Passing different values to the other parameters might lead to unexpected results."
           }
         },
-        "additionalProperties": false,
         "required": [
           "parent"
         ],
+        "additionalProperties": false,
         "x-origin": "https://chat.googleapis.com"
-      },
-      "response": {
-        "maxBytes": 65536
       }
     }
   ]

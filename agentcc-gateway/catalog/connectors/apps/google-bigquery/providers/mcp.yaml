@@ -3,7 +3,9 @@
 # redirect URI is our callback), with the bigquery scope. The client is
 # Google's group (clientGroup google), so EE may give it its shared Google
 # client, whose secret goes only to Google's token endpoint. access_type
-# offline asks Google for a refresh token.
+# offline with prompt consent asks Google for a refresh token on every
+# sign-in. clientSources: the organization's own Google client, else FutureAGI's
+# platform client.
 #
 # Before a call works, the customer's Cloud project needs the BigQuery MCP
 # server enabled, and the person needs the MCP Tool User role plus BigQuery
@@ -22,7 +24,7 @@
 schema: "connector-manifest/v1#provider"
 app: google-bigquery
 id: mcp
-version: 1.0.2
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -40,10 +42,11 @@ auth:
     authorizeUrl: https://accounts.google.com/o/oauth2/v2/auth
     tokenUrl: https://oauth2.googleapis.com/token
     scopes: ["https://www.googleapis.com/auth/bigquery"]
-    pkce: false
+    pkce: true
     tokenBody: form
     clientAuth: body
-    extraAuthorizeParams: { access_type: offline }
+    extraAuthorizeParams: { access_type: offline, prompt: consent }
+    refresh: { supported: true, rotates: false }
     revocation:
       url: https://oauth2.googleapis.com/revoke
       method: POST
@@ -52,6 +55,7 @@ auth:
       clientAuth: body
     registration: [preregistered]
     clientGroup: google
+    clientSources: [org, platform]
 tools: { source: upstream_mcp, defaultPosture: ask }
 pricing: { model: vendor_plan }
 quality: { tier: listed, owner: connectors }
@@ -93,6 +97,12 @@ sources:
   - fact: auth.oauth2.extraAuthorizeParams
     url: https://developers.google.com/identity/protocols/oauth2/web-server
     fetchedAt: 2026-10-21
+  - fact: auth.oauth2.pkce
+    url: https://accounts.google.com/.well-known/openid-configuration
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.refresh
+    url: https://developers.google.com/identity/protocols/oauth2/web-server
+    fetchedAt: 2026-12-31
   - fact: auth.oauth2.registration
     url: https://docs.cloud.google.com/mcp/authenticate-mcp
     fetchedAt: 2026-10-21

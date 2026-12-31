@@ -1,0 +1,127 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/graph-v1.0-openapi.yaml.gz
+tools:
+  - name: list_task_lists
+    title: List task lists
+    description: List the signed-in user's Microsoft To Do lists with their ids.
+    operation:
+      operationId: me.todo.ListLists
+    params:
+      rename:
+        $top: top
+        $skip: skip
+        $filter: filter
+        $orderby: orderby
+        $select: select
+      exclude:
+        - $search
+        - $count
+        - $expand
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/todo-list-lists?view=graph-rest-1.0
+  - name: list_tasks
+    title: List tasks
+    description: List the tasks of one To Do list. filter takes OData, for example status ne 'completed'.
+    operation:
+      operationId: me.todo.lists.ListTasks
+    params:
+      rename:
+        $top: top
+        $skip: skip
+        $filter: filter
+        $orderby: orderby
+        $select: select
+        todoTaskList-id: todoTaskListId
+      exclude:
+        - $search
+        - $count
+        - $expand
+      describe:
+        todoTaskList-id: The list id, from list_task_lists.
+    annotations:
+      openWorldHint: false
+    posture: auto
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/todotasklist-list-tasks?view=graph-rest-1.0
+  - name: create_task
+    title: Create a task
+    description: 'Create a task in a To Do list, for example {"title": "Call the bank", "importance":
+      "high"}.'
+    operation:
+      operationId: me.todo.lists.CreateTasks
+    params:
+      rename:
+        todoTaskList-id: todoTaskListId
+      describe:
+        todoTaskList-id: The list id, from list_task_lists.
+    body:
+      fields:
+        - title
+        - importance
+        - status
+        - dueDateTime
+      required:
+        - title
+      description: The task to create.
+    annotations:
+      destructiveHint: false
+      idempotentHint: false
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/todotasklist-post-tasks?view=graph-rest-1.0
+  - name: update_task
+    title: Change a task
+    description: 'Change a To Do task: its title, importance, status or due date, for example {"status":
+      "completed"}.'
+    operation:
+      operationId: me.todo.lists.UpdateTasks
+    params:
+      rename:
+        todoTaskList-id: todoTaskListId
+        todoTask-id: taskId
+      describe:
+        todoTaskList-id: The list id, from list_task_lists.
+        todoTask-id: The task id, from list_tasks.
+    body:
+      fields:
+        - title
+        - importance
+        - status
+        - dueDateTime
+      description: The fields to change.
+    annotations:
+      destructiveHint: false
+      idempotentHint: true
+      openWorldHint: false
+    posture: ask
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/todotask-update?view=graph-rest-1.0
+  - name: delete_task
+    title: Delete a task
+    description: Permanently delete a task from a To Do list.
+    operation:
+      operationId: me.todo.lists.DeleteTasks
+    params:
+      exclude:
+        - If-Match
+      rename:
+        todoTaskList-id: todoTaskListId
+        todoTask-id: taskId
+      describe:
+        todoTaskList-id: The list id, from list_task_lists.
+        todoTask-id: The task id, from list_tasks.
+    annotations:
+      destructiveHint: true
+      openWorldHint: false
+    posture: deny
+    scopes:
+      - Tasks.ReadWrite
+    scopeSource: https://learn.microsoft.com/en-us/graph/api/todotask-delete?view=graph-rest-1.0
