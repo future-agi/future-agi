@@ -47,11 +47,14 @@ export default function GeneratePromptDrawer({
   // Identifies the run that owns the drawer. Starting a run, closing the drawer,
   // or unmounting moves it on, so late events from an older run change nothing.
   const activeRunRef = useRef(0);
+  // Ends the run under way without a message.
+  const cancelRunRef = useRef(null);
   // Registered before useActiveSocket so that on unmount the run ends before its
   // socket closes, and a stream URL that arrives later opens no socket.
   useEffect(() => {
     return () => {
       activeRunRef.current += 1;
+      cancelRunRef.current?.();
     };
   }, []);
   const [activeSocketRef, closeActiveSocket] = useActiveSocket();
@@ -120,6 +123,11 @@ export default function GeneratePromptDrawer({
         const isSettled = () => settled;
         const markSettled = () => {
           settled = true;
+        };
+        cancelRunRef.current = () => {
+          if (settled) return;
+          settled = true;
+          reject(new Error("Prompt generation cancelled"));
         };
         const resetGenerationState = () => {
           setStreamedText("");
@@ -232,6 +240,10 @@ export default function GeneratePromptDrawer({
             if (settled) return;
             settled = true;
             resetGenerationState();
+            enqueueSnackbar(
+              "Connection closed before the prompt was generated. Please try again.",
+              { variant: "error" },
+            );
             reject(
               new Error("WebSocket closed before prompt generation completed"),
             );
@@ -264,6 +276,7 @@ export default function GeneratePromptDrawer({
       setIsConfirmDialogOpen(true);
     } else {
       activeRunRef.current += 1;
+      cancelRunRef.current?.();
       closeActiveSocket();
       reset();
       onClose();

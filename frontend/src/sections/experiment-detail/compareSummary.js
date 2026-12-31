@@ -313,7 +313,8 @@ function combinedScoreScope(scores, compare) {
   });
   const names = scores.map((scope) => scope.label);
   return {
-    label: names.length === 2 ? names.join(" and ") : "every score evaluator",
+    // A row counts when ANY of them moved, so the name never says all did.
+    label: names.length === 2 ? names.join(" or ") : "any score evaluator",
     def: null,
     counts,
     rows,
@@ -329,6 +330,34 @@ function combinedScoreScope(scores, compare) {
     ),
     scopes: scores,
   };
+}
+
+/**
+ * The Pass/fail evaluators a compare's worse rows are on, for the sentence
+ * that counts those rows: `Short answer`, or `Judge or Short answer`. Null,
+ * so the count stands without a name, when no one or two evaluators got worse
+ * on exactly those rows (an errored try has no evaluator to name).
+ * @param {object} matrix  R3 shape=matrix
+ * @param {object} compare  runNumbers.compareRuns(...) over it
+ */
+export function worseEvaluatorsText(matrix, compare) {
+  const worse = new Set(compare?.worseIds ?? []);
+  if (!worse.size) return null;
+  const on = evaluatorsOfMatrix(
+    matrix,
+    [],
+    [compare.baseline.id, compare.candidate.id],
+  )
+    .map((def) => evaluatorScope(matrix, compare, def))
+    .filter((scope) => scope.isPassFail && scope.rows.worse.length);
+  const rows = new Set(on.flatMap((scope) => scope.rows.worse));
+  const exact =
+    rows.size === worse.size && [...rows].every((id) => worse.has(id));
+  // An evaluator nothing names comes back as its bare id: never shown.
+  const named = on.every((scope) => typeof scope.def === "object");
+  return exact && named && on.length <= 2
+    ? on.map((scope) => scope.label).join(" or ")
+    : null;
 }
 
 /** One pair, with an overall success scope and an independent scope per evaluator. */

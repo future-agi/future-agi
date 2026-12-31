@@ -8,10 +8,11 @@ from drf_yasg.utils import swagger_auto_schema
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
+from accounts.permissions import RefusesSupportSession
 from accounts.utils import get_request_organization
 from common.utils.page_limits import clamp_page_size
 from simulate.models import AgentDefinition
@@ -122,6 +123,13 @@ class ObservabilityProviderViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSe
     serializer_class = ObservabilityProviderSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
         queryset = super().get_queryset()

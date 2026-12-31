@@ -31,6 +31,7 @@ from model_hub.serializers.dataset_collab_comments import (
     RowCommentsResponseSerializer,
     RowCommentsResultSerializer,
 )
+from model_hub.services.dataset_row_state import shown_rows
 from model_hub.services.dataset_runs import _live_runs, run_label
 from model_hub.utils.json_parser import BoundedJSONParser
 from model_hub.views.dataset_views import _datasets, _scope
@@ -248,11 +249,17 @@ class DatasetRowCommentsView(CommentView):
         labels = self.labels()
         writable = self.writable and (example is not None or not row.deleted)
         items = threads(comments, writable, labels)
+        mentioned = {id_ for thread in items for id_ in thread["mention_ids"]}
         result = {
             "threads": items,
             "open": open_count(items),
             "limits": LIMITS,
-            "access": {id_: m["can_view"] for id_, m in self.members().items()},
+            # People who can read this workspace, and anyone mentioned here.
+            "access": {
+                id_: m["can_view"]
+                for id_, m in self.members().items()
+                if m["can_view"] or id_ in mentioned
+            },
             "me": {
                 **self.person,
                 "is_admin": self.admin,
@@ -425,7 +432,9 @@ class DatasetCommentsView(CommentView):
         self.load_dataset(dataset_id)
         query = request.validated_query_data
         grouped = defaultdict(list)
-        for comment in self.comments().filter(row__deleted=False):
+        # Each number here opens the grid on those rows; it hides archived rows.
+        shown = shown_rows(Row.objects.filter(dataset=self.dataset, deleted=False))
+        for comment in self.comments().filter(row__in=shown.order_by()):
             if "run_id" not in query or query["run_id"] == (
                 str(comment.run_id) if comment.run_id else None
             ):

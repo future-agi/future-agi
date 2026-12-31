@@ -332,7 +332,10 @@ describe("EmailAlertsCard (R7 alerts)", () => {
   it("says that no email comes while request logging is off", () => {
     mockAlerts.data = [alert];
     mockOrganization.orgLevel = 8;
-    mockGateway.config = { gateway_log_storage_mode: "off" };
+    mockGateway.config = {
+      gateway_log_storage_mode: "raw_050",
+      logging: { request_logging: false },
+    };
     const card = (
       <GatewayContext.Provider value={{ gatewayId: "gw-1" }}>
         <EmailAlertsCard />
@@ -345,7 +348,10 @@ describe("EmailAlertsCard (R7 alerts)", () => {
       "Request logging is off, so requests, errors, guardrails and budgets send no emails. Send test still works. Check Gateway settings.",
     );
     unmount();
-    mockGateway.config = { gateway_log_storage_mode: "raw_050" };
+    mockGateway.config = {
+      gateway_log_storage_mode: "off",
+      logging: { request_logging: false },
+    };
     render(card);
     expect(
       screen.queryByTestId("gateway-email-alerts-log-storage-off"),

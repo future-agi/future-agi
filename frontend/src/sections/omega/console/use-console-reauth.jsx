@@ -12,6 +12,9 @@
 // The step-up status names the first, second and last, and refuses a single
 // sign-on session by code. A session that passed the step-up and is refused
 // all the same is an organization's too.
+//
+// Deployments, Sandboxes and Agents ask the same way, in their own words
+// (shared/reauth/OmegaReauth.jsx).
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 
@@ -25,7 +28,7 @@ import {
 } from "src/sections/omega/embed/reauth-stepup";
 
 import { REAUTH_COPY, REAUTH_PROMPT } from "./console-copy";
-import { MINT_STATE } from "./session-assertion";
+import { MINT_STATE, createAssertionMinter } from "./session-assertion";
 
 export const REAUTH_WAY = Object.freeze({
   PROMPT: "prompt",
@@ -40,6 +43,7 @@ const WAY_OF_REFUSAL = {
 };
 
 const { passkeySupported } = createStepUp();
+const mintOne = createAssertionMinter();
 
 // How this person can confirm. An answer that says nothing (no network, an
 // older server) offers the prompt; the step-up itself then decides.
@@ -71,16 +75,25 @@ const ANY_METHOD = () => ({
  * @param {boolean} options.open  the Console is open: the prompt comes by itself
  * @param {boolean} [options.stepUpOpen]  the Console's own step-up dialog is
  *   open; it renews the same sign-in, so this prompt stays away
- * @param {(options: {count: number}) => Promise<object>} options.mintAssertion
+ * @param {(options: {count: number}) => Promise<object>} [options.mintAssertion]
  * @param {() => void} options.onConfirmed  keys can be minted again
- * @returns {{ copy: object, action: object, dialog: React.ReactNode, signIn: () => void }}
+ * @param {object} [options.copy]  the words for each way; one with
+ *   `signInAgain` also offers a new sign-in, as `secondaryAction`
+ * @param {{title: string, failed: string}} [options.prompt]  the dialog's words
+ * @param {string} [options.testId]
+ * @returns {{ way: string | null, copy: object, action: object,
+ *   secondaryAction: object | null, dialog: React.ReactNode, signIn: () => void }}
+ *   `way` is null until it is known.
  */
 export function useConsoleReauth({
   needed,
   open,
   stepUpOpen = false,
-  mintAssertion,
+  mintAssertion = mintOne,
   onConfirmed,
+  copy: copyOf = REAUTH_COPY,
+  prompt: promptWords = REAUTH_PROMPT,
+  testId = "omega-console-reauth",
 }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -173,7 +186,7 @@ export function useConsoleReauth({
     if (running.current !== run) return;
     running.current = null;
     if (exchanged === null) {
-      setPrompt({ phase: "choose", note: REAUTH_PROMPT.failed });
+      setPrompt({ phase: "choose", note: promptWords.failed });
       return;
     }
     setPrompt(null);
@@ -190,11 +203,11 @@ export function useConsoleReauth({
   // Signs out first: the sign-in page sends a signed-in person straight back.
   const signIn = () =>
     signOutToSignIn(logout, navigate, {
-      returnTo: `${location.pathname}${location.search}`,
+      returnTo: `${location.pathname}${location.search}${location.hash}`,
     });
 
   const { way, password, passkey } = known ?? ANY_METHOD();
-  const copy = REAUTH_COPY[way];
+  const copy = copyOf[way];
   const act = {
     [REAUTH_WAY.PROMPT]: () => {
       askedFor.current = true;
@@ -209,17 +222,17 @@ export function useConsoleReauth({
   };
 
   return {
+    way: known?.way ?? null,
     copy,
-    action: {
-      label: copy.action,
-      onClick: act[way] ?? signIn,
-      testId: "omega-console-reauth",
-    },
+    action: { label: copy.action, onClick: act[way] ?? signIn, testId },
+    secondaryAction: copy.signInAgain
+      ? { label: copy.signInAgain, onClick: signIn }
+      : null,
     signIn,
     dialog:
       needed && prompt ? (
         <ReauthDialog
-          title={REAUTH_PROMPT.title}
+          title={promptWords.title}
           phase={prompt.phase}
           note={prompt.note}
           password={password}

@@ -200,25 +200,40 @@ func (p *Plugin) estimateFor(rc *models.RequestContext, st *runState, provider, 
 	if req == nil || (rc.EndpointType != "" && rc.EndpointType != "chat") {
 		return estimate{priced: true}
 	}
-	e := estimate{maxOut: p.defaultMaxOutFor(rc, st, provider, model)}
-	listed := p.deps.Prices
-	if isManaged(rc) {
-		e.markupBps = p.deps.Settings.markupBps()
-	} else {
-		if p.deps.OwnKeyPrices != nil {
-			listed = p.deps.OwnKeyPrices
-		}
-		if card, ok := orgOwnKeyCard(st.orgCfg, rc, provider, model, listed); ok {
-			e.card = card
-			if !card.Billable() {
-				e.priced = true
-				return e
-			}
-			listed = func(string, string, string) (models.PriceCard, bool) {
-				return card, true
-			}
-		}
+	configured := p.deps.Settings.ReserveDefaultOutputTokens
+	if st.pol.defaultMaxTokens > 0 {
+		configured = st.pol.defaultMaxTokens
 	}
+	if isManaged(rc) {
+		return p.estimateAt(rc, provider, model, p.deps.Prices, p.deps.Settings.markupBps(), configured)
+	}
+	listed := p.ownKeyList()
+	if card, ok := orgOwnKeyCard(st.orgCfg, rc, provider, model, listed); ok {
+		if !card.Billable() {
+			return estimate{card: card, priced: true} // the org's own price of $0
+		}
+		listed = func(string, string, string) (models.PriceCard, bool) { return card, true }
+	}
+	return p.estimateAt(rc, provider, model, listed, 0, configured)
+}
+
+// ownKeyList is the price list for a call on an own key.
+func (p *Plugin) ownKeyList() models.PriceLookup {
+	if p.deps.OwnKeyPrices != nil {
+		return p.deps.OwnKeyPrices
+	}
+	return p.deps.Prices
+}
+
+// estimateAt is estimateFor at the prices of listed. A call with no max_tokens counts
+// configured output tokens, or the model's maximum when that is lower, as the credits
+// plugin holds it.
+func (p *Plugin) estimateAt(rc *models.RequestContext, provider, model string, listed models.PriceLookup, markupBps, configured int) estimate {
+	modelMax := 0
+	if p.deps.MaxOutput != nil {
+		modelMax = p.deps.MaxOutput(provider, model)
+	}
+	e := estimate{markupBps: markupBps, maxOut: billing.DefaultMaxOut(modelMax, configured)}
 	prices := listed
 	if prices != nil {
 		// The shared estimator intentionally does not pin model-lookup token
@@ -238,26 +253,12 @@ func (p *Plugin) estimateFor(rc *models.RequestContext, st *runState, provider, 
 	return e
 }
 
-// defaultMaxOutFor is the output a call with no max_tokens is held for on
-// (provider, model), as the credits plugin holds it.
-func (p *Plugin) defaultMaxOutFor(_ *models.RequestContext, st *runState, provider, model string) int {
-	configured := p.deps.Settings.ReserveDefaultOutputTokens
-	if st.pol.defaultMaxTokens > 0 {
-		configured = st.pol.defaultMaxTokens
-	}
-	modelMax := 0
-	if p.deps.MaxOutput != nil {
-		modelMax = p.deps.MaxOutput(provider, model)
-	}
-	return billing.DefaultMaxOut(modelMax, configured)
-}
-
 // fit admits a call on an own key under the org's max_call_cost_usd, by its
 // estimate: a call within it as it is, one over it with max_tokens clamped to
 // fit when that leaves at least 256 tokens, and otherwise refuses it
 // (agent_call_cap_exceeded). An unpriced model is refused with
-// call_cap_unenforceable unless the org allows it. Every other limit holds the
-// most that the call can cost (CapAttempt).
+// call_cap_unenforceable unless the org allows it. CapAttempt keeps every other
+// limit.
 func (p *Plugin) fit(rc *models.RequestContext, st *runState, e *estimate) *models.APIError {
 	if st.pol.maxCallMicros < 0 || isManaged(rc) {
 		return nil
@@ -275,10 +276,6 @@ func (p *Plugin) fitFor(rc *models.RequestContext, st *runState, e *estimate, pr
 		return ErrCallCapUnenforceable(st.scope, model)
 	}
 	if e.micros <= capMicros {
-		if rc.Request != nil && !hasExplicitOutputCap(rc.Request) &&
-			e.card.Inclusive == nil && e.card.Completion > 0 && e.maxOut > 0 {
-			sendMaxTokens(rc, e.maxOut)
-		}
 		return nil
 	}
 	if out, micros, ok := clampOutput(rc.FirstForm(provider, model), e, capMicros); ok {
@@ -317,7 +314,7 @@ func (p *Plugin) HoldAttempt(_ context.Context, rc *models.RequestContext, kind 
 	}
 	most := est.micros
 	if m.InRun {
-		most = m.AttemptMicros - m.ListedFees
+		most = m.AttemptMicros
 	}
 	if most > 0 {
 		st.estMicros, st.estPriced = max(st.estMicros, most), true
@@ -386,7 +383,7 @@ func clampOutput(req *models.ChatCompletionRequest, e *estimate, capMicros int64
 	guess := current - 1
 	for _, card := range billing.Reachable(req)(e.card) {
 		room := capUSD - in*card.Prompt - card.Request
-		if g := math.Floor(room / card.DearestOutput()); g < float64(guess) {
+		if g := math.Floor(room / card.DearestOutput() / float64(billing.Choices(req))); g < float64(guess) {
 			guess = int(g)
 		}
 	}
@@ -424,16 +421,6 @@ func sendMaxTokens(rc *models.RequestContext, n int) {
 	limited := *rc.Request
 	setMaxTokens(&limited, n)
 	rc.SetOutputLimits(limited.MaxTokens, limited.MaxCompletionTokens)
-}
-
-// hasExplicitOutputCap reports whether the request already carries a positive
-// max_tokens or max_completion_tokens limit.
-func hasExplicitOutputCap(req *models.ChatCompletionRequest) bool {
-	if req == nil {
-		return false
-	}
-	return (req.MaxTokens != nil && *req.MaxTokens > 0) ||
-		(req.MaxCompletionTokens != nil && *req.MaxCompletionTokens > 0)
 }
 
 // orgOwnKeyCard returns the org's own price card for a BYOK call (matching

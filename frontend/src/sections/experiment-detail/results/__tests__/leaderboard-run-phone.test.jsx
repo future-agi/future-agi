@@ -448,6 +448,7 @@ describe("one leaderboard run's cards show each row's scores", () => {
         kind: "eval",
         output_type: "score",
         pass_threshold: 0.7,
+        higher_is_better: true,
       },
       {
         key: "eval:toxicity",
@@ -499,6 +500,26 @@ describe("one leaderboard run's cards show each row's scores", () => {
     expect(scoreLines(cardOf("Row 2")).map((li) => li.textContent)).toEqual([
       "ResolvedFail",
       "Tone0.40Fail",
+      "Toxicity0.60Fail",
+    ]);
+  });
+
+  // The results read sends such an evaluator with its threshold and a null
+  // direction (test_experiment_results_page_values.py); it has no pass rule.
+  it("gives no verdict for an evaluator without a declared direction", () => {
+    h.phone = true;
+    const data = scored();
+    data.summary.metrics[0].higher_is_better = null;
+    h.query.data = data;
+    render(page({ boardRun: true }));
+    expect(scoreLines(cardOf("Row 1")).map((li) => li.textContent)).toEqual([
+      "ResolvedPass",
+      "Tone0.82",
+      "Toxicity0.10Pass",
+    ]);
+    expect(scoreLines(cardOf("Row 2")).map((li) => li.textContent)).toEqual([
+      "ResolvedFail",
+      "Tone0.40",
       "Toxicity0.60Fail",
     ]);
   });

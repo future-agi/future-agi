@@ -34,10 +34,6 @@ vi.mock("src/utils/axios", () => ({
 }));
 vi.mock("../RunsLoggingNotice", () => ({ default: () => null }));
 vi.mock("../../logs/RequestDetailDrawer", () => ({ default: () => null }));
-vi.mock("../../shell/page-status", async (importOriginal) => ({
-  ...(await importOriginal()),
-  isGatewayPageHidden: () => false,
-}));
 
 const original = window.matchMedia;
 function setNarrow(narrow) {

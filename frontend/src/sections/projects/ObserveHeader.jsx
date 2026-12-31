@@ -58,6 +58,13 @@ import {
   OBSERVE_PAGE_CHANGED_EVENT,
   PASSIVE_LIST_REFRESH_INTERVAL_MS,
 } from "./observeEvents";
+import lazyWithRetry from "src/utils/lazyWithRetry";
+
+// The rule form brings the filter panels with it; people who may only read
+// the workspace never load it (the server refuses them the rules too).
+const ProjectAutomationRules = lazyWithRetry(
+  () => import("./project-automation-rules"),
+);
 
 const parseUrlFilterArray = (raw) => {
   if (!raw) return [];
@@ -109,7 +116,7 @@ const ObserveHeader = ({
     false,
   );
   const { observeId } = useParams();
-  const { canEdit: canEditProject } = useObserveProjectPermissions();
+  const { canEdit } = useObserveProjectPermissions();
 
   // The page around the header reads the project; this only looks on.
   const {
@@ -195,7 +202,7 @@ const ObserveHeader = ({
     if (autoRefresh) {
       intervalId = setInterval(() => {
         // Keep the current rows painted while their same-query replacement is
-        // fetched. Calling the parent refresh callback directly bypasses each
+        // fetched. Calling the parent refresh callback directly skips each
         // grid's preserve-rows path and makes the whole table flash black.
         // Auto refresh never touches exact aggregations. They recompute on an
         // explicit Reload, and (for the Observe system-metric charts and the
@@ -430,8 +437,11 @@ const ObserveHeader = ({
       headerConfig?.selectedTab ??
       searchParams.get("selectedTab") ??
       "trace";
+    // A voice project lists its calls, whichever of Trace and Spans is pressed.
     const isSpansExport =
-      !isSessionsExport && (activeTab === "spans" || activeTab === "span");
+      !isSessionsExport &&
+      (activeTab === "spans" || activeTab === "span") &&
+      projectDetail?.source !== PROJECT_SOURCE.SIMULATOR;
     const endpoint = isSessionsExport
       ? endpoints.project.projectSessionListExport
       : isSpansExport
@@ -444,10 +454,14 @@ const ObserveHeader = ({
       : isSpansExport
         ? filterSpan ?? headerConfig?.filterSpan
         : filterTrace ?? headerConfig?.filterTrace;
+    // The Spans tab hands over every filter of its list, so nothing is added.
+    const hasListFilters = isSpansExport && Array.isArray(localFilters);
 
     let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
     const viewConfig =
-      typeof getViewConfig === "function" ? getViewConfig() : null;
+      !hasListFilters && typeof getViewConfig === "function"
+        ? getViewConfig()
+        : null;
     if (
       combinedFilters.length === 0 &&
       Array.isArray(viewConfig?.filters) &&
@@ -455,11 +469,11 @@ const ObserveHeader = ({
     ) {
       combinedFilters = [...viewConfig.filters];
     }
-    if (combinedFilters.length === 0) {
+    if (combinedFilters.length === 0 && !hasListFilters) {
       const urlKeys = isSessionsExport
         ? ["sessionFilter", "filters"]
         : isSpansExport
-          ? ["primarySpanFilter", "primaryTraceFilter", "filters"]
+          ? ["primarySpanFilter", "filters"]
           : ["primaryTraceFilter", "filters"];
       for (const key of urlKeys) {
         const parsed = parseUrlFilterArray(searchParams.get(key));
@@ -541,6 +555,7 @@ const ObserveHeader = ({
     location.search,
     observeId,
     projectDetail?.name,
+    projectDetail?.source,
     selectedTab,
     text,
   ]);
@@ -561,7 +576,7 @@ const ObserveHeader = ({
           display="flex"
           alignItems="center"
           gap={1.5}
-          flexWrap={isLLMTracingTab ? "wrap" : undefined}
+          flexWrap={isLLMTracingTab || canEdit ? "wrap" : undefined}
         >
           {/* Back button */}
           <Button
@@ -723,7 +738,7 @@ const ObserveHeader = ({
                 key={observeId}
                 projectId={observeId}
                 projectName={currentProject?.label}
-                readOnly={!canEditProject}
+                readOnly={!canEdit}
               />
             </Box>
           )}
@@ -735,6 +750,14 @@ const ObserveHeader = ({
               projectName={projectDetail.name || currentProject?.label}
               linkedAgent={projectDetail.linked_agent ?? null}
             />
+          )}
+          {observeId && projectDetail && canEdit && (
+            <React.Suspense fallback={null}>
+              <ProjectAutomationRules
+                key={`automation-rules-${observeId}`}
+                projectId={observeId}
+              />
+            </React.Suspense>
           )}
 
           {isLLMTracingTab && observeId && projectDetail && (
@@ -906,11 +929,13 @@ const ObserveHeader = ({
             </CustomTooltip>
 
             {/* Bounded workspace-scoped CSV export honoring active filters (terminal comment row discloses truncation).
-                The Trace page's own toolbar exports every row, except on a
-                voice project: only there is this one offered on it. */}
+                The Trace tab has its own full export. Keep this bounded action
+                for voice calls and for the non-voice Spans tab. */}
             {(text === "Sessions" ||
               (text === "LLM Tracing" &&
-                projectDetail?.source === PROJECT_SOURCE.SIMULATOR)) && (
+                (projectDetail?.source === PROJECT_SOURCE.SIMULATOR ||
+                  activeObserveTab === "spans" ||
+                  activeObserveTab === "span"))) && (
               <CustomTooltip
                 show
                 title={
@@ -974,7 +999,7 @@ const ObserveHeader = ({
             </CustomTooltip>
 
             {/* Share */}
-            {canEditProject && (
+            {canEdit && (
               <CustomTooltip show title="Share" arrow size="small" type="black">
                 <ObserveIconButton
                   size="small"

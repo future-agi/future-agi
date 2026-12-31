@@ -6,8 +6,58 @@ from tfc.temporal.schedules.config import ScheduleConfig
 logger = structlog.get_logger(__name__)
 
 
+def _start_due_retention_windows() -> None:
+    """Start the shorter windows whose waiting time has ended, and end
+    single sign-on whose post-Security-Pack grace has expired.
+
+    Storage is charged by the window in force, and Security Pack end notices
+    name a date, so both take effect on their day also while no data is deleted.
+    """
+    try:
+        from ee.cloud.billing.entitlements_v2 import end_due_single_sign_on
+    except ImportError:
+        end_due_single_sign_on = None
+    if end_due_single_sign_on is not None:
+        try:
+            end_due_single_sign_on()
+        except Exception:  # noqa: BLE001 - tried again the next night
+            logger.exception("single_sign_on_after_the_pack_not_ended")
+
+    try:
+        from ee.cloud.billing.billing_v2_views import promote_due_retention_changes
+    except ImportError:
+        return
+    try:
+        promote_due_retention_changes()
+    except Exception:  # noqa: BLE001 - tried again the next night
+        logger.exception("retention_due_windows_failed")
+
+
+def _job_only_counts() -> bool:
+    """Whether the job of Cloud says that this run counts and changes nothing.
+
+    Its own answer (``RETENTION_DRY_RUN_ENABLED``), so that both always agree. A job
+    that has none may hide rows.
+    """
+    try:
+        from ee.cloud.tasks.retention import _retention_dry_run_enabled
+    except ImportError:
+        return False
+    return bool(_retention_dry_run_enabled())
+
+
+_SKIPPED_DETAIL = (
+    "Trace and plan-window retention deletion did not run: this build has no "
+    "optional retention package. Other daily jobs apply the retention windows an "
+    "organization chose for eval results, simulation recordings and gateway logs."
+)
+
+
 @temporal_activity(time_limit=7200, queue="default")
 def soft_delete_expired_data_activity():
+    """Hide data past its days, only where ``RETENTION_DELETES_DATA`` is on."""
+    from tfc.retention_switch import retention_deletes
+
     try:
         from ee.usage.tasks.retention import soft_delete_expired_data
     except ImportError:
@@ -18,9 +68,18 @@ def soft_delete_expired_data_activity():
             "soft_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
+            detail=_SKIPPED_DETAIL,
+        )
+        return {}
+
+    if not retention_deletes() and not _job_only_counts():
+        _start_due_retention_windows()
+        logger.info(
+            "soft_delete_activity_skipped",
+            reason="retention_deletes_data_not_on",
             detail=(
-                "Retention deletion did not run; builds without the optional "
-                "retention package never delete expired data."
+                "Expired data stays visible until RETENTION_DELETES_DATA=true; "
+                "manage.py retention_report shows it."
             ),
         )
         return {}
@@ -47,10 +106,7 @@ def hard_delete_expired_data_activity():
             "hard_delete_activity_skipped",
             dependency="ee.usage.tasks.retention",
             reason="retention_dependency_unavailable",
-            detail=(
-                "Retention deletion did not run; builds without the optional "
-                "retention package never delete expired data."
-            ),
+            detail=_SKIPPED_DETAIL,
         )
         return {}
 

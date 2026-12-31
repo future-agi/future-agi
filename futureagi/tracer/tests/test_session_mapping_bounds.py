@@ -66,8 +66,44 @@ def test_session_traces_ch_enforces_trace_cap_inside_session_mapping_limits() ->
     assert exc_info.value.observed == 4
     assert "3" in str(exc_info.value)
     assert "4" in str(exc_info.value)
+    assert "An evaluation task can still run on this session." in str(exc_info.value)
     # Refused before per-trace hydration / root-span start-time lookup.
     reader.per_trace_root_span_start_times.assert_not_called()
+
+
+def test_default_limits_let_a_long_session_be_tested() -> None:
+    ids = [f"t{i}" for i in range(250)]
+    start = datetime(2026, 12, 19, tzinfo=UTC)
+    reader = MagicMock()
+    reader.session_trace_ids.return_value = ids
+    reader.per_trace_root_span_start_times.return_value = {}
+    spans = [SimpleNamespace(id=f"s{i}", start_time=start) for i in range(2500)]
+
+    @contextmanager
+    def _fake_reader():
+        yield reader
+
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader", _fake_reader),
+        patch(
+            "tracer.services.clickhouse.v2.eval_loader.get_trace",
+            lambda tid, **_kwargs: SimpleNamespace(id=tid, created_at=start),
+        ),
+        patch(
+            "tracer.services.clickhouse.v2.eval_loader._read_source",
+            return_value="clickhouse",
+        ),
+        patch(
+            "tracer.services.clickhouse.v2.eval_loader.filter_observation_spans_by_trace",
+            return_value=spans,
+        ),
+        patch.object(eval_utils, "_prime_span_attributes_gate"),
+        session_mapping_limits(),
+    ):
+        session = SimpleNamespace(id="sess-1", project_id="proj-1")
+        assert len(_session_traces_ch(session)) == 250
+        trace: Any = SimpleNamespace(id="t1", project_id="proj-1")
+        assert len(_ordered_trace_spans(trace)) == 2500
 
 
 def test_session_traces_ch_allows_background_eval_over_cap_without_limits() -> None:

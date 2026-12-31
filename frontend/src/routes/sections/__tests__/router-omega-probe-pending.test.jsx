@@ -74,6 +74,10 @@ vi.mock("src/contexts/OrganizationContext", async (importOriginal) => ({
 vi.mock("src/pages/dashboard/falcon-ai/FalconAI", () => ({
   default: () => <p>Falcon AI page</p>,
 }));
+// Its own health checks would add to the gateway probe's fetch counts below.
+vi.mock("src/sections/omega/console/useConsoleSignInExpired", () => ({
+  useConsoleSignInExpired: () => ({ expired: false }),
+}));
 vi.mock("src/api/workspaces/list", () => ({
   useWorkspacesList: () => ({ data: [] }),
   useWorkspaceFromList: () => ({ workspace: null }),

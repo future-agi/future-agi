@@ -289,6 +289,35 @@ describe("RunInsightsTab", () => {
     expect(screen.getByRole("button", { name: "Run report" })).toBeDisabled();
   });
 
+  it("prices a report in the run's $1 credits, from the server's cents", async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await user.click(emptyStateNew());
+
+    expect(
+      screen.getByText("4 trials · about 0.0019 credits"),
+    ).toBeInTheDocument();
+  });
+
+  it("gives a refused report's price once, in the server's words", async () => {
+    const user = userEvent.setup();
+    // As the server words 130 cents, in $1 credits.
+    const message =
+      "This report needs about 1.3 credits; you have 0.2 left this month. Upgrade your plan in billing to run it.";
+    mocks.cost = {
+      ...PRICED,
+      data: {
+        ...PRICED.data,
+        credits: { estimate: 130, limited: true, message },
+      },
+    };
+    renderTab();
+    await user.click(emptyStateNew());
+
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByText("4 trials")).toBeInTheDocument();
+  });
+
   it("says why a report is held back for credits even when the server gave no words", async () => {
     const user = userEvent.setup();
     mocks.cost = {

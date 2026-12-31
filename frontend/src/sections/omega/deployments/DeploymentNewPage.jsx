@@ -15,6 +15,7 @@ import HubDraftOwner, {
   useHubDraftState,
 } from "./lib/hubDraftOwner";
 
+import { isReauthNeeded } from "src/sections/omega/shared/omegaStates";
 import { OMEGA_PART } from "src/sections/omega/shell/rollout";
 import { projectWords } from "src/sections/omega/shell/switches";
 import { useOmegaPart } from "src/sections/omega/shell/useOmegaPart";
@@ -23,6 +24,7 @@ import DeployFromTerminal from "../code/DeployFromTerminal";
 import { deploymentCreateRequest } from "../code/deploymentRequests";
 import { useCanManageDeployments } from "../code/manageRole";
 import ShowAsCode from "../code/ShowAsCode";
+import { isUncertain } from "./api/idempotency";
 import {
   isTransient,
   newIdempotencyKey,
@@ -50,6 +52,7 @@ import {
 } from "./lib/redeploy";
 import { replicaCapOf, saysReplicaLimit } from "./lib/scalingTracing";
 import { settingsProblems } from "./lib/settingsForm";
+import { isNotSent } from "./lib/switchover";
 import { useDeploymentLimits } from "./lib/useDeploymentLimits";
 import { useDeploymentPlan } from "./lib/useDeploymentPlan";
 import {
@@ -67,7 +70,8 @@ const NO_DRAFT = { fingerprint: null, key: null };
 /**
  * One Idempotency-Key per distinct request: the same request re-sent keeps it.
  * `input` is what Deploy sends (lib/redeploy.js), whole, so nothing that
- * changes the request can keep an old key.
+ * changes the request can keep an old key. `resent`: that request was sent
+ * before and got no clear answer, so it may have been done.
  */
 function useRequestKey(input) {
   const ref = useHubDraftRef("wizard.requestKey", NO_DRAFT);
@@ -81,7 +85,14 @@ function useRequestKey(input) {
   const renew = useCallback(() => {
     ref.current = NO_DRAFT;
   }, [ref]);
-  return [ref.current.key, renew];
+  const { key } = ref.current;
+  const noteAnswer = useCallback(
+    (isLost) => {
+      if (ref.current.key === key) ref.current.resent = isLost;
+    },
+    [ref, key],
+  );
+  return { key, renew, resent: Boolean(ref.current.resent), noteAnswer };
 }
 
 /**
@@ -106,7 +117,12 @@ function useRedeployTarget(linked, name) {
   return {
     existing: named || linked,
     base,
-    lookup: { state, name: target?.name, retry: () => read.refetch() },
+    lookup: {
+      state,
+      name: target?.name,
+      error: read.error,
+      retry: () => read.refetch(),
+    },
   };
 }
 
@@ -175,14 +191,23 @@ function Wizard({ linked = null, initialBundle = null }) {
     () => deployInput({ bundle, settings, checks }),
     [bundle, settings, checks],
   );
-  const [key, renewKey] = useRequestKey(input);
+  const { key, renew: renewKey, resent, noteAnswer } = useRequestKey(input);
   const replicaFiles = base?.replicaFiles ?? newLimits.replicaFiles;
   const tracesSent = tracesAreSent(newLimits, base?.observe);
   // Undefined on an older server: then the page is offered as before.
   const studioPage = newLimits.studioPage;
 
   const create = useDeploymentMutation(
-    (api) => api.create(input, { idempotencyKey: key }),
+    async (api) => {
+      try {
+        const detail = await api.create(input, { idempotencyKey: key });
+        noteAnswer(false);
+        return detail;
+      } catch (error) {
+        if (isUncertain(error) && !isNotSent(error)) noteAnswer(true);
+        throw error;
+      }
+    },
     {
       retry: retryIdempotent,
       onSuccess: (detail) => {
@@ -242,11 +267,13 @@ function Wizard({ linked = null, initialBundle = null }) {
   // What the review was read from is no longer what runs: another deploy, a
   // roll back, or a deployment that took this name meanwhile. Not after a send
   // whose answer was lost: that request may be the new version itself, and
-  // sending it again under its key is safe.
+  // sending it again under its key is safe. The same when the next send only
+  // had to wait for a confirmation.
   const outdated =
     reviewing &&
     !create.isPending &&
     !isTransient(create.error) &&
+    !(resent && isReauthNeeded(create.error)) &&
     ((existing?.id ?? null) !== id ||
       (lookup.state === "ready" && current?.revision !== base?.revision));
   const ready = checks.ok && (reviewing ? !outdated : lookup.state === "ready");
@@ -359,6 +386,7 @@ function Wizard({ linked = null, initialBundle = null }) {
               )}
               <CreateError
                 error={create.error}
+                resent={resent}
                 names={[...Object.keys(checks.env), ...settings.secretRefs]}
               />
             </Box>

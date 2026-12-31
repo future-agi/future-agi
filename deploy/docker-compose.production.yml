@@ -119,6 +119,13 @@ services:
       <<: *production-backend-env
       AGENTCC_ADMIN_TOKEN: !reset null
       FRONTEND_URL: ${FRONTEND_URL:?must be set for production}
+      # Which web pages may call the API: setup.sh writes the switch into a new
+      # env file. The two lists are read only next to the switch, because releases
+      # up to v1.68.0 did not read a CORS_ALLOWED_ORIGINS or EXTRA_CSRF_ORIGINS
+      # line of this file.
+      CORS_RESTRICT_TO_UI: ${CORS_RESTRICT_TO_UI:-}
+      CORS_ALLOWED_ORIGINS: ${CORS_RESTRICT_TO_UI:+${CORS_ALLOWED_ORIGINS:-}}
+      EXTRA_CSRF_ORIGINS: ${CORS_RESTRICT_TO_UI:+${EXTRA_CSRF_ORIGINS:-}}
     restart: always
 
   worker:

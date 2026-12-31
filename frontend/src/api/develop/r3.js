@@ -121,92 +121,25 @@ const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const DATASET_LIST_SURFACE = "datasetList";
-const LOCAL_SAVED_VIEWS_FALLBACK = new Map();
-
-function localSavedViewsKey(surface, orgId, workspaceId) {
-  return `fa.savedViews.${surface}.${orgId ?? "default"}.${workspaceId ?? "default"}`;
-}
-
-function readLocalSavedViews(storageKey) {
-  try {
-    const raw = window?.localStorage?.getItem(storageKey);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-    return [];
-  } catch {
-    return LOCAL_SAVED_VIEWS_FALLBACK.get(storageKey) ?? [];
-  }
-}
-
-function writeLocalSavedViews(storageKey, records) {
-  try {
-    window?.localStorage?.setItem(storageKey, JSON.stringify(records));
-  } catch {
-    LOCAL_SAVED_VIEWS_FALLBACK.set(storageKey, records);
-  }
-}
-
-function nextLocalViewId() {
-  if (typeof globalThis.crypto?.randomUUID === "function") {
-    return globalThis.crypto.randomUUID();
-  }
-  return `lv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function toPublicLocalView(record, userId) {
-  const mine =
-    record.owner_id == null || userId == null
-      ? true
-      : String(record.owner_id) === String(userId);
-  return {
-    id: record.id,
-    surface: record.surface,
-    scope: record.scope ?? "",
-    name: record.name,
-    state: record.state ?? {},
-    shared: Boolean(record.shared),
-    mine,
-    can_delete: mine || Boolean(record.shared),
-    created_by: record.created_by || "You",
-    created_at: record.created_at,
-  };
-}
-
-function visibleLocalSavedViews(storageKey, userId) {
-  return readLocalSavedViews(storageKey)
-    .filter(
-      (record) =>
-        !record.deleted &&
-        (Boolean(record.shared) ||
-          record.owner_id == null ||
-          userId == null ||
-          String(record.owner_id) === String(userId)),
-    )
-    .map((record) => toPublicLocalView(record, userId));
-}
-
 /**
- * Whether this surface uses workspace-scoped browser persistence on the real
- * backend (the server's `/r3/saved-views/` persists dataset-scoped `"grid"`
- * views by UUID; dataset list views are workspace-scoped with zero migrations).
+ * The surfaces the server keeps: a list of its own per dataset, and one per
+ * workspace for the dataset list, which names no scope.
  */
-export function isLocalSavedViewsSurface(surface, real = isRealBackend()) {
-  return Boolean(real && surface === DATASET_LIST_SURFACE);
-}
+const SERVER_SURFACES = ["grid", "rowLayout", DATASET_LIST_SURFACE];
+const scopeOf = (surface, scopeId) =>
+  surface === DATASET_LIST_SURFACE ? {} : { scope: scopeId };
 
 /**
  * Whether saved views are available for `surface` in `scopeId`. On the real
- * backend: `"grid"` with a dataset UUID (server-persisted) and `"datasetList"`
- * (workspace-scoped persistence). Every other real surface answers 400 on the
- * server, so it is never asked. The prototype world serves every surface.
+ * backend: `"grid"` and `"rowLayout"` with a dataset UUID, and `"datasetList"`
+ * for the workspace. Every other real surface answers 400 on the server, so it
+ * is never asked. The prototype world serves every surface.
  */
 export function savedViewsServed(surface, scopeId, real = isRealBackend()) {
   if (!surface) return false;
   if (!real) return surface !== "grid" || Boolean(scopeId);
   if (surface === DATASET_LIST_SURFACE) return true;
-  return surface === "grid" && UUID_RE.test(String(scopeId ?? ""));
+  return SERVER_SURFACES.includes(surface) && UUID_RE.test(`${scopeId ?? ""}`);
 }
 
 /**
@@ -223,7 +156,6 @@ export function savedViewsServed(surface, scopeId, real = isRealBackend()) {
 export function useSavedViews(surface, scopeId) {
   const queryClient = useQueryClient();
   const served = savedViewsServed(surface, scopeId);
-  const local = isLocalSavedViewsSurface(surface);
   // A page that asks for saved views this server does not keep: no request,
   // and the menu says so (`notStored`) instead of failing.
   const notStored = Boolean(surface) && !served;
@@ -231,12 +163,6 @@ export function useSavedViews(surface, scopeId) {
   const { currentOrganizationId } = useOrganization();
   const { currentWorkspaceId } = useWorkspace();
   const userId = auth?.user?.id ?? null;
-  const userName = auth?.user?.name || auth?.user?.email || "You";
-  const storageKey = localSavedViewsKey(
-    surface,
-    currentOrganizationId,
-    currentWorkspaceId,
-  );
   const key = [
     ...savedViewsKey(surface, scopeId),
     userId,
@@ -246,18 +172,10 @@ export function useSavedViews(surface, scopeId) {
   const list = useQuery({
     queryKey: key,
     queryFn: async () => {
-      if (local) {
-        return {
-          data: {
-            status: true,
-            result: { results: visibleLocalSavedViews(storageKey, userId) },
-          },
-        };
-      }
       const response = await axios.get(endpoints.develop.r3.savedViews, {
-        params: { surface, scope: scopeId ?? "" },
+        params: { surface, ...scopeOf(surface, scopeId ?? "") },
       });
-      if (surface !== "grid") return response;
+      if (!SERVER_SURFACES.includes(surface)) return response;
       const results = [...response.data.result.results];
       const seen = new Set();
       let after = response.data.result.next;
@@ -266,7 +184,7 @@ export function useSavedViews(surface, scopeId) {
           throw new Error("Saved view pagination did not advance.");
         seen.add(after);
         const page = await axios.get(endpoints.develop.r3.savedViews, {
-          params: { surface, scope: scopeId, after },
+          params: { surface, ...scopeOf(surface, scopeId), after },
         });
         results.push(...page.data.result.results);
         after = page.data.result.next;
@@ -274,14 +192,6 @@ export function useSavedViews(surface, scopeId) {
       return { ...response, data: { ...response.data, result: { results } } };
     },
     select: (res) => res.data?.result?.results ?? [],
-    initialData: local
-      ? () => ({
-          data: {
-            status: true,
-            result: { results: visibleLocalSavedViews(storageKey, userId) },
-          },
-        })
-      : undefined,
     enabled: served,
     retry: false,
     // Saved views are optional on every page: a refused read is returned as
@@ -289,126 +199,39 @@ export function useSavedViews(surface, scopeId) {
     meta: { errorHandled: true },
     staleTime: 30_000,
   });
-  const syncLocalCache = () => {
-    queryClient.setQueryData(key, {
-      data: {
-        status: true,
-        result: { results: visibleLocalSavedViews(storageKey, userId) },
-      },
-    });
-  };
   const create = useMutation({
     mutationFn: async ({ name, state, shared }) => {
       if (notStored) return Promise.reject(new Error(SAVED_VIEWS_NOT_STORED));
-      if (local) {
-        const trimmed = String(name ?? "").trim();
-        const records = readLocalSavedViews(storageKey);
-        const duplicate = records.some(
-          (r) =>
-            !r.deleted &&
-            r.name === trimmed &&
-            String(r.owner_id ?? "") === String(userId ?? ""),
-        );
-        if (duplicate) {
-          const err = new Error("A view with that name already exists.");
-          err.statusCode = 409;
-          err.response = {
-            status: 409,
-            data: { result: "A view with that name already exists." },
-          };
-          throw err;
-        }
-        const record = {
-          id: nextLocalViewId(),
-          surface,
-          scope: scopeId ?? "",
-          name: trimmed,
-          state: state ?? {},
-          shared: Boolean(shared),
-          deleted: false,
-          owner_id: userId,
-          created_by: userName,
-          created_at: new Date().toISOString(),
-        };
-        writeLocalSavedViews(storageKey, [...records, record]);
-        return toPublicLocalView(record, userId);
-      }
       return axios
         .post(endpoints.develop.r3.savedViews, {
           surface,
-          scope: scopeId ?? "",
+          ...scopeOf(surface, scopeId ?? ""),
           name,
           state,
           ...(shared ? { shared: true } : {}),
         })
         .then((res) => res.data?.result);
     },
-    onSuccess: () => {
-      if (local) syncLocalCache();
-      return queryClient.invalidateQueries({ queryKey: key });
-    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   });
   const remove = useMutation({
-    mutationFn: async (id) => {
-      if (local) {
-        const records = readLocalSavedViews(storageKey);
-        const updated = records.map((r) =>
-          r.id === id ? { ...r, deleted: true } : r,
-        );
-        writeLocalSavedViews(storageKey, updated);
-        return { id };
-      }
-      return axios
+    mutationFn: (id) =>
+      axios
         .delete(endpoints.develop.r3.savedView(id))
-        .then((res) => res.data?.result);
-    },
-    onSuccess: () => {
-      if (local) syncLocalCache();
-      return queryClient.invalidateQueries({ queryKey: key });
-    },
+        .then((res) => res.data?.result),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   });
   const restore = useMutation({
-    mutationFn: async (id) => {
-      if (local) {
-        const records = readLocalSavedViews(storageKey);
-        const target = records.find((r) => r.id === id);
-        if (!target) {
-          const err = new Error("Couldn't find the deleted view.");
-          err.statusCode = 404;
-          throw err;
-        }
-        const conflict = records.some(
-          (r) =>
-            !r.deleted &&
-            r.id !== id &&
-            r.name === target.name &&
-            String(r.owner_id ?? "") === String(target.owner_id ?? ""),
-        );
-        if (conflict) {
-          const msg = `A view named "${target.name}" already exists.`;
-          const err = new Error(msg);
-          err.statusCode = 400;
-          err.result = msg;
-          err.response = { status: 400, data: { result: msg } };
-          throw err;
-        }
-        const updated = records.map((r) =>
-          r.id === id ? { ...r, deleted: false } : r,
-        );
-        writeLocalSavedViews(storageKey, updated);
-        return toPublicLocalView({ ...target, deleted: false }, userId);
-      }
-      return axios
+    mutationFn: (id) =>
+      axios
         .post(endpoints.develop.r3.savedViews, {
           restore_id: id,
-          ...(surface === "grid" ? { surface, scope: scopeId } : {}),
+          ...(SERVER_SURFACES.includes(surface)
+            ? { surface, ...scopeOf(surface, scopeId) }
+            : {}),
         })
-        .then((res) => res.data?.result);
-    },
-    onSuccess: () => {
-      if (local) syncLocalCache();
-      return queryClient.invalidateQueries({ queryKey: key });
-    },
+        .then((res) => res.data?.result),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: key }),
   });
   const views = useMemo(() => list.data ?? [], [list.data]);
   return {

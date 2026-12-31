@@ -53,9 +53,9 @@ const (
 
 // runWalkR2 runs the output checks and the real logging plugin over an answer
 // whose second choice is message, and hands assert the request and the
-// record the plugin emitted. The logging plugin runs in the pipeline's
-// parallel observer phase; its emitter is buffered without workers so the
-// exact record can be read without a server or network I/O.
+// record the plugin queued for the request log. The logging plugin runs in the
+// pipeline's parallel observer phase; nothing is flushed, so the record can be read
+// without a server or network I/O.
 func runWalkR2(t *testing.T, origin, action, override, message string, check guardrails.Guardrail, assert func(*models.RequestContext, TraceRecord)) {
 	t.Helper()
 	rc := models.AcquireRequestContext()
@@ -85,15 +85,14 @@ func runWalkR2(t *testing.T, origin, action, override, message string, check gua
 	if err := json.Unmarshal([]byte(`{"choices":[{"index":0,"message":{"role":"assistant","content":"plain"}},{"index":1,"message":`+message+`}]}`), &rc.Response); err != nil {
 		t.Fatal(err)
 	}
-	log := &Plugin{cfg: config.RequestLoggingConfig{Enabled: true, IncludeBodies: true}, emitter: &TraceEmitter{ch: make(chan TraceRecord, 1)}}
+	flusher := NewLogFlusher("http://127.0.0.1:1/never", "", time.Hour, 100)
+	log := &Plugin{cfg: config.RequestLoggingConfig{Enabled: true, IncludeBodies: true}, emitter: &TraceEmitter{ch: make(chan TraceRecord, 1)}, flusher: flusher}
 	pipeline.NewEngine(log, checks).RunPostPlugins(context.Background(), rc)
-	var rec TraceRecord
-	select {
-	case rec = <-log.emitter.ch:
-	default:
-		t.Fatal("request was not logged")
+	records := flusher.take()
+	if len(records) != 1 {
+		t.Fatalf("queued records = %d, want one", len(records))
 	}
-	assert(rc, rec)
+	assert(rc, records[0])
 }
 
 // A model's refusal or an audio answer's transcript that the output checks

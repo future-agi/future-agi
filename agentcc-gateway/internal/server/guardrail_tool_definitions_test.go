@@ -214,8 +214,12 @@ func (p definitionPlace) send(t *testing.T, g *rf17Gateway, text string) (sent s
 }
 
 // A check that rewrites requests takes a secret out of the descriptions the
-// provider gets. In every other place outside the messages the request goes out
-// as it is, and the log says where the secret is, never what it is.
+// provider gets. With the action redact, a secret in any place outside the
+// messages that is sent as it is refuses the request with 403
+// remediation_unavailable; with action block and a check's own remediation,
+// the places read without a rewrite refuse it with 403 content_blocked. Under
+// warn or log with a check's own remediation, the request goes out as it is
+// and the log says where the secret is, never what it is.
 func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 	for _, p := range slices.Concat(chatDefinitionPlaces, nativeDefinitionPlaces, geminiSchemaPlaces) {
 		for _, m := range definitionModes {
@@ -225,6 +229,24 @@ func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 				}
 				t.Run(strings.Join([]string{p.name, m.name, where}, "/"), func(t *testing.T) {
 					g := definitionGateway(t, where, "secret-detection", m.action, m.cfg, secrets.New(m.cfg))
+					refusedCode := ""
+					if p.sent != "" && m.name == "redact" {
+						refusedCode = "remediation_unavailable"
+					} else if p.sent != "" && m.name == "own mask, block" && (slices.ContainsFunc(chatDefinitionPlaces, func(c definitionPlace) bool { return c.name == p.name && c.sent != "" }) ||
+						slices.Contains([]string{
+							"messages, enum", "messages, stop", "responses, enum", "gemini, enum", "gemini, stop",
+							"gemini, responseSchema", "gemini, response_schema", "gemini, responseJsonSchema", "gemini, response_json_schema",
+						}, p.name)) {
+						refusedCode = "content_blocked"
+					}
+					if refusedCode != "" {
+						body := strings.ReplaceAll(p.body, "SECRET", definitionSecret)
+						code, reply := g.send(t, postBlockKey, otherAPISurface{path: p.path, body: func(string) string { return body }}, "", nil)
+						if code != http.StatusForbidden || g.providerCalls() != 0 || !strings.Contains(reply, refusedCode) {
+							t.Fatalf("status %d, provider calls %d, want 403 %s and none: %s", code, g.providerCalls(), refusedCode, reply)
+						}
+						return
+					}
 					sent := p.send(t, g, definitionSecret)
 					if got := strings.Contains(sent, definitionSecret); got != (p.sent != "") {
 						t.Errorf("the provider got the secret: %v, want %v: %s", got, p.sent != "", sent)
@@ -250,26 +272,39 @@ func TestSecretDetection_RewritesDescriptionsAndRecordsTheRest(t *testing.T) {
 	}
 }
 
-// A text of the input that a rewrite does not reach goes out as it is, and the log
-// says so. A check that blocks refuses the request, and so does a key policy's check,
-// which has to know that the secret is gone.
+// A text of the input that a rewrite does not reach refuses the request under
+// block (content_blocked), under redact (remediation_unavailable), and under a
+// key policy. With warn or log and a check's own remediation, it goes out as
+// it is on rules and organization checks and the log says so.
 func TestSecretDetection_RecordsATextThatARewriteDoesNotReach(t *testing.T) {
-	refuses := func(t *testing.T, g *rf17Gateway, p definitionPlace) {
+	refuses := func(t *testing.T, g *rf17Gateway, p definitionPlace, wantCode string) {
 		t.Helper()
 		body := strings.ReplaceAll(p.body, "SECRET", definitionSecret)
 		code, reply := g.send(t, postBlockKey, otherAPISurface{path: p.path, body: func(string) string { return body }}, "", nil)
-		if code != http.StatusForbidden || g.providerCalls() != 0 {
-			t.Errorf("status %d, provider calls %d, want 403 and none: %s", code, g.providerCalls(), reply)
+		if code != http.StatusForbidden || g.providerCalls() != 0 || wantCode != "" && !strings.Contains(reply, wantCode) {
+			t.Errorf("status %d, provider calls %d, want 403 %s and none: %s", code, g.providerCalls(), wantCode, reply)
 		}
 	}
 	for _, p := range unwrittenPlaces {
 		for _, where := range []string{"rule", "organization", "key policy"} {
 			t.Run(p.name+"/"+where, func(t *testing.T) {
-				refuses(t, definitionGateway(t, where, "secret-detection", "block", nil, secrets.New(nil)), p)
+				refuses(t, definitionGateway(t, where, "secret-detection", "block", nil, secrets.New(nil)), p, "")
 				for _, m := range definitionModes {
 					g := definitionGateway(t, where, "secret-detection", m.action, m.cfg, secrets.New(m.cfg))
+					if m.name == "redact" {
+						refuses(t, g, p, "remediation_unavailable")
+						continue
+					}
+					if m.name == "own mask, block" {
+						wantCode := "content_blocked"
+						if where == "key policy" {
+							wantCode = ""
+						}
+						refuses(t, g, p, wantCode)
+						continue
+					}
 					if where == "key policy" {
-						refuses(t, g, p)
+						refuses(t, g, p, "")
 						continue
 					}
 					if sent := p.send(t, g, definitionSecret); !strings.Contains(sent, definitionSecret) {
@@ -286,8 +321,10 @@ func TestSecretDetection_RecordsATextThatARewriteDoesNotReach(t *testing.T) {
 	}
 }
 
-// A secret in a message is rewritten whatever else holds it, and a place that is
-// sent as it is does not read as redacted.
+// A secret in a message is rewritten whatever else holds it under a check's
+// own remediation, and a place that is sent as it is does not read as
+// redacted. With the action redact, the sent place refuses the request with
+// 403 remediation_unavailable.
 func TestSecretDetection_AMessageAndAPlaceThatIsSent(t *testing.T) {
 	p := chatDefinitionPlaces[3]
 	p.body = strings.Replace(p.body, `"hi"`, `"my SECRET"`, 1)
@@ -297,6 +334,14 @@ func TestSecretDetection_AMessageAndAPlaceThatIsSent(t *testing.T) {
 		}
 		for _, where := range []string{"rule", "organization", "key policy"} {
 			g := definitionGateway(t, where, "secret-detection", m.action, m.cfg, secrets.New(m.cfg))
+			if m.name == "redact" {
+				body := strings.ReplaceAll(p.body, "SECRET", definitionSecret)
+				code, reply := g.send(t, postBlockKey, otherAPISurface{path: p.path, body: func(string) string { return body }}, "", nil)
+				if code != http.StatusForbidden || g.providerCalls() != 0 || !strings.Contains(reply, "remediation_unavailable") {
+					t.Errorf("%s, %s: status %d, provider calls %d, want 403 remediation_unavailable and none: %s", m.name, where, code, g.providerCalls(), reply)
+				}
+				continue
+			}
 			sent := p.send(t, g, definitionSecret)
 			if strings.Count(sent, definitionSecret) != 1 || !strings.Contains(sent, `"my `+m.mask+`"`) {
 				t.Errorf("%s, %s: sent %s", m.name, where, sent)
@@ -346,7 +391,8 @@ func TestSecretDetection_LeavesTheRestOfATool(t *testing.T) {
 	}
 }
 
-// A response schema of any depth is no reason to refuse a request.
+// A secret inside a deep response schema is still refused with 403
+// remediation_unavailable under the action redact.
 func TestSecretDetection_ADeepResponseSchemaIsServed(t *testing.T) {
 	const depth = 100 // deeper than requestview.MaxDepth
 	deep := strings.Repeat(`{"items":`, depth) + `{"description":"SECRET"}` + strings.Repeat("}", depth)
@@ -356,9 +402,10 @@ func TestSecretDetection_ADeepResponseSchemaIsServed(t *testing.T) {
 	} {
 		for _, where := range []string{"rule", "organization", "key policy"} {
 			g := definitionGateway(t, where, "secret-detection", "redact", nil, secrets.New(nil))
-			p.send(t, g, definitionSecret)
-			if record := fmt.Sprint(g.entry(t)["guardrail_results"]); !strings.Contains(record, "sent unchanged: response schema, description") {
-				t.Errorf("%s, %s: record %s", p.name, where, record)
+			body := strings.ReplaceAll(p.body, "SECRET", definitionSecret)
+			code, reply := g.send(t, postBlockKey, otherAPISurface{path: p.path, body: func(string) string { return body }}, "", nil)
+			if code != http.StatusForbidden || g.providerCalls() != 0 || !strings.Contains(reply, "remediation_unavailable") {
+				t.Errorf("%s, %s: status %d, provider calls %d, want 403 remediation_unavailable and none: %s", p.name, where, code, g.providerCalls(), reply)
 			}
 		}
 	}

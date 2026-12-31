@@ -459,7 +459,9 @@ export const DIAGNOSIS = Object.freeze({
   lowSample: "Rows with fewer than 30 traces show their counts in grey, with no change.",
   noEvals: "No evals ran on these traces.",
   rootMissing: (count) => `${plural(count, "trace")} ${count === 1 ? "has" : "have"} no root span yet and ${count === 1 ? "isn't" : "aren't"} counted.`,
-  projectCap: ({ shown, total }) => `Showing ${formatCount(shown)} of ${formatCount(total)} projects.`,
+  projectCap: ({ shown, total }) => total
+    ? `Showing ${formatCount(shown)} of ${formatCount(total)} projects.`
+    : `Showing the first ${formatCount(shown)} projects. Choose projects above to see the others.`,
   unreadable: (count) => `${plural(count, "project")} you can't open ${count === 1 ? "isn't" : "aren't"} included.`,
   readBudget: "This took too long. Try a shorter window.",
 });

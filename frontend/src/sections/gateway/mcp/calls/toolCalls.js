@@ -113,6 +113,13 @@ export const LATENCIES = [
   { value: "5000", label: "Over 5 s" },
 ];
 
+// The connection scope Analytics opens the list with (?scope=), counted by the
+// same rule on the server (agentcc/views/mcp_analytics.py filter_scope).
+export const SCOPES = [
+  { value: "personal", label: "Personal" },
+  { value: "workspace", label: "Workspace" },
+];
+
 export const EMPTY_FILTERS = Object.freeze({
   runId: "",
   agentId: "",
@@ -134,6 +141,7 @@ export function activeFilterCount(filters) {
     filters.runId,
     filters.agentId,
     filters.apiKeyId,
+    filters.scope,
     filters.userId,
     filters.connectorId,
     filters.billingMode,
@@ -150,6 +158,7 @@ export function hasFilters(filters) {
     filters.runId ||
       filters.agentId ||
       filters.apiKeyId ||
+      filters.scope ||
       filters.userId ||
       filters.connectorId ||
       filters.billingMode ||

@@ -86,6 +86,7 @@ const IGNORED_KEYS = [
   "agent_type",
   "total_duration",
   "is_inbound",
+  "skipped_dataset_row_count",
 ];
 
 function calculatePercentage(

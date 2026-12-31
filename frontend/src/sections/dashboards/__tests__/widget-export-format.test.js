@@ -14,6 +14,7 @@ describe("widgetExportFormat", () => {
         ["=SUM(A1:A2)", -0.5, -12.25],
         ["+1+2", 1.25, 0],
         ["-delta", 0, -3],
+        ["@handle(1)", "—", ""],
         ["@handle", "—", ""],
       ];
 
@@ -24,7 +25,9 @@ describe("widgetExportFormat", () => {
       expect(lines[1]).toBe("'=SUM(A1:A2),-0.5,-12.25");
       expect(lines[2]).toBe("'+1+2,1.25,0");
       expect(lines[3]).toBe("'-delta,0,-3");
-      expect(lines[4]).toBe("'@handle,—,");
+      expect(lines[4]).toBe("'@handle(1),—,");
+      // A plain name is no formula.
+      expect(lines[5]).toBe("@handle,—,");
     });
 
     it("keeps computed scalar averages as finite numbers so negative averages are not prefixed", () => {
@@ -67,13 +70,13 @@ describe("widgetExportFormat", () => {
       expect(formatWidgetTsvCell('  "quoted"')).toBe('\'  "quoted"');
     });
 
-    it("prefixes leading trigger characters in strings while keeping numeric cells unprefixed", () => {
+    it("prefixes leading trigger characters in strings while keeping numbers and plain names unprefixed", () => {
       expect(formatWidgetTsvCell("=SUM(A1)")).toBe("'=SUM(A1)");
-      // A plain number starts no formula, also when the cell holds it as text.
-      expect(formatWidgetTsvCell("+10")).toBe("+10");
-      expect(formatWidgetTsvCell("+10+A1")).toBe("'+10+A1");
+      expect(formatWidgetTsvCell("+10+1")).toBe("'+10+1");
       expect(formatWidgetTsvCell("-label")).toBe("'-label");
-      expect(formatWidgetTsvCell("@mention")).toBe("'@mention");
+      expect(formatWidgetTsvCell("@SUM(1)")).toBe("'@SUM(1)");
+      expect(formatWidgetTsvCell("+10")).toBe("+10");
+      expect(formatWidgetTsvCell("@mention")).toBe("@mention");
       expect(formatWidgetTsvCell(-0.5)).toBe("-0.5");
       expect(formatWidgetTsvCell(42)).toBe("42");
       expect(formatWidgetTsvCell("")).toBe("");

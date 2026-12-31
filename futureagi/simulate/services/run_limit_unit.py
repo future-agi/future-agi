@@ -1,37 +1,199 @@
-"""The unit a web page counts a run's credit limit in."""
+"""The unit an API caller counts simulation credits in.
+
+The platform stores and enforces run limits and Epoch budgets in $1.00 credits. A
+request that names no unit counts in credits of $0.01: the amounts it sends are read
+so, and the amounts of its answer are given so, which keeps a script, a CI job or an
+MCP client at the dollars it was written for. A request with the header
+``X-FI-Credit-Unit: usd_1``, as the web app sends it (frontend/src/utils/axios.js),
+counts in $1.00 credits both ways.
+"""
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
+from contextvars import ContextVar
+from decimal import Decimal
 from typing import Any
 
-from rest_framework import status
-
-from simulate.services import harness_usage
-from simulate.services.hosted_harness import HostedHarnessError
-
-# Sent by the web app with every limit it saves (frontend/src/utils/axios.js).
 CREDIT_UNIT_HEADER = "X-FI-Credit-Unit"
 DOLLAR_CREDIT_UNIT = "usd_1"
+CENT_CREDITS_PER_USD = 100
+CREDIT_UNIT_HELP = (
+    "100 credits are $1.00. In a request with the header "
+    f"{CREDIT_UNIT_HEADER}: {DOLLAR_CREDIT_UNIT}, 1 credit is $1.00."
+)
+
+# The objects of an answer that hold credit amounts, by the name they have in it. Only
+# these are read, so a customer's own data in the same answer is never changed.
+_CONTAINERS = frozenset(
+    {
+        "agent",
+        "agent_constraints",
+        "agent_definition_detail",
+        "blocked",
+        "candidates",
+        "check_runs",
+        "cost",
+        "defaults",
+        "epoch_constraints",
+        "epoch_defaults",
+        "evaluations",
+        "execution",
+        "failure",
+        "limits",
+        "quotas",
+        "recheck_preview",
+        "regrade_available",
+        "request",
+        "result",
+        "results",
+        "runs",
+        "selected",
+        "suggested",
+        "usage_limit",
+        "variations_blocked",
+    }
+)
+_AMOUNTS = frozenset(
+    {
+        "budget_credits",
+        "budget_credits_max",
+        "committed_credits",
+        "continued_from_budget_credits",
+        "cost_credits",
+        "credits_per_run",
+        "lineage_budget_credits",
+        "lineage_spent_credits",
+        "max_allowed",
+        "max_credits",
+        "max_run_credits",
+        "monthly_spend_credits",
+        "monthly_spend_limit_credits",
+        "remaining_spend_credits",
+        "spent_credits",
+    }
+)
+# A run's cost with the lines of its breakdown, or an estimate. Their amounts have names
+# that other parts of an answer use for something else.
+_COSTS = frozenset({"cost", "recheck_preview", "regrade_available"})
+_COST_CONTAINERS = _CONTAINERS | {"by_action"}
+_COST_AMOUNTS = _AMOUNTS | {
+    "credits",
+    "estimated_credits",
+    "final_credits",
+    "high",
+    "late_usage_credits",
+    "low",
+    "per_call_high",
+    "per_call_low",
+    "rate_credits",
+}
+# The refusals that name a credit amount, in their fields and in their text.
+_REFUSALS = frozenset(
+    {
+        "RUN_CREDIT_LIMIT",
+        "fix_attempt_too_large",
+        "fix_budget_below_hold",
+        "fix_budget_cap_exceeded",
+        "fix_budget_too_low",
+        "fix_org_spend_cap_exceeded",
+        "run_limit_over_policy",
+        "run_limit_reached",
+        "run_limit_too_low",
+    }
+)
+_REFUSAL_AMOUNTS = _AMOUNTS | {
+    "current_usage",
+    "limit",
+    "limit_credits",
+    "remaining_credits",
+    "requested_credits",
+    "used_credits",
+}
+_AMOUNT_IN_TEXT = re.compile(r"\d[\d,]*(?:\.\d+)?(?=(?:-| )credits?\b)")
+
+# Whether the view that answers now has a caller that counts in $0.01 credits.
+_ANSWERS_IN_CENT_CREDITS: ContextVar[bool] = ContextVar(
+    "simulate_answers_in_cent_credits", default=False
+)
 
 
-def refuse_limit_from_outdated_page(request: Any, max_credits: Any) -> None:
-    """Refuse a limit typed in a page loaded before a credit became $1.00.
+def sends_dollar_credits(request: Any) -> bool:
+    """Whether ``request`` counts in $1.00 credits; False for none."""
+    headers = getattr(request, "headers", None) or {}
+    return headers.get(CREDIT_UNIT_HEADER) == DOLLAR_CREDIT_UNIT
 
-    Such a page still counts 100 credits per dollar, so its limit would allow
-    100 times the amount it showed. A browser sends ``Origin`` with every write
-    and the current page names its unit, so a limit with an ``Origin`` and no
-    unit comes from an earlier page. API callers send no ``Origin``. Without
-    cloud billing every limit is refused for its own reason.
-    """
-    if max_credits is None or not request.headers.get("Origin"):
-        return
-    if request.headers.get(CREDIT_UNIT_HEADER) == DOLLAR_CREDIT_UNIT:
-        return
-    if not harness_usage.is_cloud_billing_active():
-        return
-    raise HostedHarnessError(
-        "run_limit_page_outdated",
-        "Credits are now worth $1.00 each and this page still counts 100 per "
-        "dollar. Reload the page, then set the limit again.",
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+
+def credit_unit_context(request: Any) -> dict[str, Any]:
+    """The serializer context that a credit amount in a request is read with."""
+    return {"request": request}
+
+
+def _cent_credits(value: Any) -> Any:
+    """A $1.00-credit amount in $0.01 credits. What is no number stays: a refused field
+    has its error under the field's name."""
+    if isinstance(value, bool) or not isinstance(value, int | float | Decimal):
+        return value
+    amount = Decimal(str(value)) * CENT_CREDITS_PER_USD
+    return int(amount) if amount == amount.to_integral_value() else float(amount)
+
+
+def _cent_credits_text(text: str) -> str:
+    return _AMOUNT_IN_TEXT.sub(
+        lambda found: f"{_cent_credits(Decimal(found.group().replace(',', ''))):,}",
+        text,
     )
+
+
+def in_cent_credits(data: Any, *, in_cost: bool = False) -> Any:
+    """``data``, a part of an answer, with its credit amounts in $0.01 credits."""
+    if isinstance(data, list | tuple):
+        return [in_cent_credits(one, in_cost=in_cost) for one in data]
+    if not isinstance(data, Mapping):
+        return data
+    codes = (data.get("error"), data.get("code"), data.get("error_code"))
+    refusal = any(isinstance(code, str) and code in _REFUSALS for code in codes)
+    if refusal:
+        amounts = _REFUSAL_AMOUNTS
+    else:
+        amounts = _COST_AMOUNTS if in_cost else _AMOUNTS
+    containers = _COST_CONTAINERS if in_cost else _CONTAINERS
+    shown: dict[str, Any] = {}
+    for key, value in data.items():
+        if key in amounts:
+            unlimited = key == "monthly_spend_limit_credits" and value == -1
+            shown[key] = value if unlimited else _cent_credits(value)
+        elif key in containers:
+            shown[key] = in_cent_credits(value, in_cost=in_cost or key in _COSTS)
+        elif refusal and key in ("message", "reason") and isinstance(value, str):
+            shown[key] = _cent_credits_text(value)
+        else:
+            shown[key] = value
+    return shown
+
+
+def shown_credit_places() -> int:
+    """The decimal places an answer's amounts in $1.00 credits are rounded to: a
+    hundredth of the credit its caller counts in."""
+    return 4 if _ANSWERS_IN_CENT_CREDITS.get() else 2
+
+
+class CallersCreditUnitMixin:
+    """A view whose answers give credit amounts in the unit its caller counts in."""
+
+    def dispatch(self, request, *args, **kwargs):
+        in_cents = _ANSWERS_IN_CENT_CREDITS.set(not sends_dollar_credits(request))
+        try:
+            return super().dispatch(request, *args, **kwargs)  # type: ignore[misc]
+        finally:
+            _ANSWERS_IN_CENT_CREDITS.reset(in_cents)
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        response = super().finalize_response(  # type: ignore[misc]
+            request, response, *args, **kwargs
+        )
+        data = getattr(response, "data", None)
+        if data is not None and not sends_dollar_credits(request):
+            response.data = in_cent_credits(data)
+        return response

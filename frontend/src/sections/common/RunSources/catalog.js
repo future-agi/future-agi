@@ -300,16 +300,25 @@ const BY_ID = Object.fromEntries(
   [...FRAMEWORKS, ...HARNESSES, ...ENDPOINTS, ...RUNNING].map((e) => [e.id, e]),
 );
 
-// The Agent harness card has its own entries; the Already running gate does
-// not hide them.
+// The Agent harness card has its own entries; its own gate hides them, not
+// the Already running one.
 const HARNESS_IDS = new Set(HARNESSES.map((e) => e.id));
 
 /** Every offered entry, in catalog order. */
 export const allEntries = () => ALL;
 
+/**
+ * Whether picking this entry opens Your code with the harness's agent.py: the
+ * server never starts a harness, so it runs from the customer's machine. Only
+ * the prototype keeps the setup that adds one as a run of the experiment.
+ */
+export const opensHarnessDoor = (id) =>
+  HARNESS_IDS.has(id) && !isSurfaceShown("shell.protoOnly");
+
 /** Picker visibility follows the card gate; the server's report gates picks. */
 export const isOffered = (id) =>
-  ALL.some((e) => e.id === id) && (HARNESS_IDS.has(id) || runningShown());
+  allEntries().some((e) => e.id === id) &&
+  (HARNESS_IDS.has(id) || runningShown());
 
 /** One entry by id, or null. */
 export const catalogEntry = (id) => (id ? BY_ID[id] ?? null : null);
@@ -371,7 +380,7 @@ export const moreCount = (card, shown) =>
   Math.max(0, Number(card?.total ?? 0) - Number(shown ?? 0));
 
 /** Every visible catalog entry, including unavailable source cards. */
-export const catalogCount = () => ALL.length;
+export const catalogCount = () => allEntries().length;
 
 const fill = (text, values) =>
   text.replace(/\{(\w+)\}/g, (_, k) => String(values[k] ?? ""));
@@ -671,7 +680,7 @@ const pickableCards = (availability) =>
  */
 export const stepWayCount = (availability) =>
   pickableCards(availability).length +
-  (runningShown() ? runnable(ALL, availability).length : 0) +
+  (runningShown() ? runnable(allEntries(), availability).length : 0) +
   doorCardsShown().length;
 
 // Words that name a step-1 card (its title, what it is made of).
@@ -771,7 +780,9 @@ export function searchStepCards(
  */
 export const stepWayNames = (availability) => [
   ...pickableCards(availability).map((c) => c.title),
-  ...(runningShown() ? runnable(ALL, availability).map((e) => e.name) : []),
+  ...(runningShown()
+    ? runnable(allEntries(), availability).map((e) => e.name)
+    : []),
   ...doorCardsShown().map((c) => c.title),
 ];
 
@@ -898,7 +909,7 @@ export function matcherOf(q) {
 export function searchCatalog(q, availability) {
   // L6: no Already running entries where the launch hides them.
   if (!runningShown()) return [];
-  const entries = runnable(ALL, availability);
+  const entries = runnable(allEntries(), availability);
   const query = norm(q);
   if (!query) return entries;
   const has = matcherOf(q);

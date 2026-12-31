@@ -13,7 +13,6 @@ import Typography from "@mui/material/Typography";
 import { enqueueSnackbar } from "notistack";
 import ContentSkeleton from "src/components/content-skeleton";
 import CustomTooltip from "src/components/tooltip";
-import { useOrganization } from "src/contexts/OrganizationContext";
 import OverflowTooltip from "src/components/tooltip/OverflowTooltip";
 
 import ConfirmDialog from "../components/ConfirmDialog";
@@ -21,9 +20,10 @@ import EventTime from "../components/EventTime";
 import { GatewayEmptyState, GatewayGrid } from "../components/frame";
 import WhyDisabled from "../components/WhyDisabled";
 import {
-  WORKSPACE_WRITE_LEVEL,
+  GATEWAY_VIEWER_ALERTS_REASON,
   WORKSPACE_WRITE_ONLY,
 } from "../constants/gatewayAdmin";
+import { useGatewayReadOnly } from "../hooks/useGatewayReadOnly";
 import LogStorageOffNotice from "../webhooks/LogStorageOffNotice";
 import EmailAlertDialog from "./EmailAlertDialog";
 import {
@@ -222,6 +222,7 @@ ActiveCell.propTypes = { data: PropTypes.object, context: PropTypes.object };
 // provider now, without spending its cooldown; Edit and Delete change it
 // (Delete asks first).
 function RowActions({ data, context }) {
+  // A disabled button takes no tooltip: the row's own says why.
   return (
     <WhyDisabled reason={context.readOnly}>
       <Stack direction="row" gap={0.5} alignItems="center" sx={{ height: 1 }}>
@@ -235,7 +236,7 @@ function RowActions({ data, context }) {
         >
           Send test
         </Button>
-        <Tooltip title="Edit">
+        <Tooltip title={context.readOnly ? "" : "Edit"}>
           <IconButton
             size="small"
             aria-label={`Edit ${data.name}`}
@@ -245,7 +246,7 @@ function RowActions({ data, context }) {
             <Glyph name="edit" />
           </IconButton>
         </Tooltip>
-        <Tooltip title="Delete">
+        <Tooltip title={context.readOnly ? "" : "Delete"}>
           <IconButton
             size="small"
             aria-label={`Delete ${data.name}`}
@@ -315,6 +316,7 @@ const COLUMNS = [
 // Email alerts on Gateway settings > General: the gateway sends an alert's
 // events to its recipients through its email provider, at most once per
 // cooldown. Add one, switch it on or off, edit it, send a test or delete it.
+// A Member may do all of it; the server refuses a Viewer.
 export default function EmailAlertsCard() {
   const {
     data: alerts = [],
@@ -324,18 +326,17 @@ export default function EmailAlertsCard() {
     refetch,
   } = useEmailAlerts();
   const { mutate: updateAlert } = useUpdateEmailAlert();
-  const { mutate: deleteAlert } = useDeleteEmailAlert();
+  const { mutate: deleteAlert, isPending: deleting } = useDeleteEmailAlert();
+  // The alert a row asked to delete, until the person confirms. Its name
+  // stays in the window while that closes.
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const { mutate: testAlert, isPending: testing } = useTestEmailAlert();
-  // The server refuses a change by a Viewer of the organization
-  // (GATEWAY_SETTINGS_WRITE_PERMISSION).
-  const { orgLevel } = useOrganization();
-  const readOnly =
-    orgLevel && Number(orgLevel) < WORKSPACE_WRITE_LEVEL
-      ? WORKSPACE_WRITE_ONLY
-      : null;
+  // Why the controls are off for a Viewer of the organization: the server
+  // refuses their change (GATEWAY_SETTINGS_WRITE_PERMISSION).
+  const readOnly = useGatewayReadOnly() ? WORKSPACE_WRITE_ONLY : null;
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingAlert, setEditingAlert] = useState(null);
-  const [deleting, setDeleting] = useState(null);
   // The list says whether a Temporal worker is there to send event emails;
   // without one, events are queued but no email goes out.
   const noWorker = alerts.some(
@@ -395,6 +396,11 @@ export default function EmailAlertsCard() {
           )
         }
       >
+        {readOnly && (
+          <Typography typography="s2" color="text.secondary" sx={{ mb: 1.5 }}>
+            {GATEWAY_VIEWER_ALERTS_REASON}
+          </Typography>
+        )}
         {noWorker && (
           <Alert
             severity="warning"
@@ -455,7 +461,7 @@ export default function EmailAlertsCard() {
         {!isLoading && !isError && alerts.length === 0 && (
           <GatewayEmptyState
             icon="settings"
-            actionLabel="Add alert"
+            actionLabel={readOnly ? undefined : "Add alert"}
             onAction={readOnly ? undefined : () => openDialog(null)}
             title="No email alerts configured"
             description="Set up email alerts to get notified about budget overages, errors, guardrail triggers, and more."
@@ -485,29 +491,38 @@ export default function EmailAlertsCard() {
                     },
                   },
                 ),
-              onDelete: setDeleting,
+              onDelete: (alert) => {
+                setDeleteTarget(alert);
+                setDeleteOpen(true);
+              },
             }}
           />
         )}
       </SettingsPanel>
 
-      <ConfirmDialog
-        open={Boolean(deleting)}
-        onClose={() => setDeleting(null)}
-        onConfirm={() => {
-          deleteAlert(deleting.id);
-          setDeleting(null);
-        }}
-        title="Delete email alert?"
-        message={`"${deleting?.name || ""}" stops sending emails. This can't be undone.`}
-        confirmLabel="Delete"
-        confirmColor="error"
-      />
-
       <EmailAlertDialog
         open={dialogOpen}
         onClose={() => setDialogOpen(false)}
         alert={editingAlert}
+      />
+      {/* A refused delete shows the app's error message; the window stays
+          open for another try. */}
+      <ConfirmDialog
+        open={deleteOpen}
+        onClose={() => setDeleteOpen(false)}
+        title="Delete email alert?"
+        message={`${deleteTarget?.name || "This alert"} stops sending emails, and this cannot be undone.`}
+        confirmLabel="Delete alert"
+        confirmColor="error"
+        isLoading={Boolean(deleting)}
+        onConfirm={() =>
+          deleteAlert(deleteTarget.id, {
+            onSuccess: () => {
+              enqueueSnackbar("Email alert deleted", { variant: "success" });
+              setDeleteOpen(false);
+            },
+          })
+        }
       />
     </>
   );

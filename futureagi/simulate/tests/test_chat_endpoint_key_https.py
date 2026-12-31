@@ -1,8 +1,8 @@
-"""A stored chat endpoint key is only ever sent over https or wss.
+"""Where a stored chat endpoint key is sent.
 
-For an http:// endpoint with a stored key, no key goes out and the user sees why:
-the hosted run fails with the message as its error_reason, and an adaptation is
-refused with it.
+A hosted run sends the key to the agent's own endpoint, http:// or https://. An
+adaptation needs an https:// or wss:// endpoint for it, and is refused with a
+message that says so.
 """
 
 from types import SimpleNamespace
@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
+from structlog.testing import capture_logs
+from temporalio.exceptions import ApplicationError
 
 from model_hub.models.choices import StatusType
 from simulate.models import (
@@ -24,10 +26,10 @@ from simulate.services.alk_simulate_ingestion import create_alk_sim_test_executi
 from simulate.services.harness_releases import connected_agent_connection
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_runner import (
-    HostedRunnerBuildError,
     _chat_target_credentials,
     build_start_runner_job,
 )
+from simulate.temporal.activities.hosted_runner import _resolve_provider_credential
 
 pytestmark = pytest.mark.django_db
 
@@ -118,43 +120,62 @@ def _build(run):
 # ---------------------------------------------------------------------------
 
 
-def test_an_http_endpoint_gets_no_stored_key_and_the_run_says_why(
-    organization, workspace, simulator_agent
+@pytest.mark.parametrize("url", [HTTP_URL, HTTPS_URL], ids=["http", "https"])
+def test_a_run_sends_the_stored_key_to_the_agents_own_endpoint(
+    organization, workspace, simulator_agent, url
 ):
-    run = _chat_run(organization, workspace, simulator_agent, HTTP_URL)
-
-    credentials = _chat_target_credentials(run.agent)
-
-    assert credentials is not None
-    assert credentials.api_key == ""
-    with pytest.raises(HostedRunnerBuildError) as refused:
-        _build(run)
-    assert getattr(refused.value, "public_message", None) == HTTPS_MESSAGE
-    assert SAVED_KEY not in str(refused.value)
-    run.execution.refresh_from_db()
-    assert run.execution.error_reason == HTTPS_MESSAGE
-
-
-def test_an_https_endpoint_gets_its_stored_key(
-    organization, workspace, simulator_agent
-):
-    # Control: an https endpoint gets its stored key.
-    run = _chat_run(organization, workspace, simulator_agent, HTTPS_URL)
+    run = _chat_run(organization, workspace, simulator_agent, url)
 
     job = _build(run)
 
     target = job["spec"]["target"]
     assert target["adapter"] == "http"
-    assert target["config"]["url"] == HTTPS_URL
+    assert target["config"]["url"] == url
     assert target["secret_refs"]["api_key"]["credential_id"] == str(run.row.id)
+    # The job names the row; the key itself is not in it.
+    assert SAVED_KEY not in str(job)
     run.execution.refresh_from_db()
     assert not run.execution.error_reason
+    # The worker reads the key for this endpoint, and for no other host.
+    ref = target["secret_refs"]["api_key"]
+    assert (
+        _resolve_provider_credential(
+            ref, {}, organization_id=str(organization.id), endpoint_url=url
+        )
+        == SAVED_KEY
+    )
+    with pytest.raises(ApplicationError) as refused:
+        _resolve_provider_credential(
+            ref,
+            {},
+            organization_id=str(organization.id),
+            endpoint_url=url.replace("chat.example", "other.example"),
+        )
+    assert refused.value.type == "target_endpoint_changed"
+
+
+def test_a_key_sent_over_http_is_logged_without_key_or_url(
+    organization, workspace, simulator_agent
+):
+    run = _chat_run(organization, workspace, simulator_agent, HTTP_URL)
+
+    with capture_logs() as logs:
+        credentials = _chat_target_credentials(run.agent)
+
+    assert credentials.api_key == SAVED_KEY
+    (entry,) = [
+        one for one in logs if one["event"] == "hosted_chat_target_key_over_http"
+    ]
+    assert entry["log_level"] == "warning"
+    assert entry["credential_id"] == str(run.row.id)
+    assert SAVED_KEY not in str(entry)
+    assert "example.test" not in str(entry)
 
 
 def test_an_http_endpoint_without_a_stored_key_still_runs(
     organization, workspace, simulator_agent
 ):
-    # Control: an http endpoint with no key has nothing to protect.
+    # Control: an http endpoint with no key gets no secret ref.
     run = _chat_run(organization, workspace, simulator_agent, HTTP_URL, key="")
 
     job = _build(run)

@@ -4,6 +4,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.contrib.auth import get_user_model
+from django.template.loader import render_to_string
+from django.utils.html import strip_tags
 
 from model_hub.utils.annotation_queue_helpers import send_rule_completion_email
 
@@ -49,6 +51,34 @@ def test_rule_completion_actor(name, trigger, expected, error_message):
         get_user.assert_not_called()
     else:
         get_user.assert_called_once_with(pk=triggered_by_user_id)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "result, shown",
+    [
+        ({"matched": 600, "added": 0, "failed": 2, "deferred": 598}, True),
+        ({"matched": 600, "added": 600, "duplicates": 0}, False),
+    ],
+)
+def test_the_mail_says_what_a_run_did_not_deliver(result, shown):
+    with (
+        patch(
+            "model_hub.utils.annotation_queue_helpers._rule_completion_recipients",
+            return_value=["manager@example.com"],
+        ),
+        patch("tfc.utils.email.email_helper") as email_helper,
+    ):
+        send_rule_completion_email(MagicMock(), result)
+    sent = email_helper.call_args.kwargs
+    text = strip_tags(render_to_string(sent["template_name"], sent["template_data"]))
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if shown:
+        assert lines[lines.index("Failed") + 1] == "2"
+        assert lines[lines.index("Waiting for a later run") + 1] == "598"
+    else:
+        assert "Failed" not in lines
+        assert "Waiting for a later run" not in lines
 
 
 @pytest.mark.unit

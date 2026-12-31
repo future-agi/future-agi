@@ -34,6 +34,11 @@ describe("Recovery model guard", () => {
       failureEvidence(c3, "signed-out"),
       admin,
     ],
+    [
+      "held diagnostic while a recent sign-in check is missing",
+      failureEvidence(c3, "reauth-required"),
+      admin,
+    ],
   ])("BS-RESOLVER-FROZEN accepts %s", (_name, input, viewer) => {
     expect(guardRecovery(input, viewer)).toEqual({
       model: resolveRecovery(input, viewer),
@@ -103,6 +108,23 @@ describe("Recovery model guard", () => {
     expect(
       guardRecovery(input, viewer, (current) =>
         resolveRecovery(current, previous),
+      ),
+    ).toEqual(fallback);
+  });
+
+  it("BS-RESOLVER-FROZEN rejects a Sign in action for a session that only has to confirm", () => {
+    const signedOut = resolveRecovery(failureEvidence(c3, "signed-out"), admin);
+    expect(
+      guardRecovery(
+        failureEvidence(c3, "reauth-required"),
+        admin,
+        (input, viewer) => {
+          const model = resolveRecovery(input, viewer);
+          return {
+            ...model,
+            check: { ...model.check, secondary: signedOut.check.secondary },
+          };
+        },
       ),
     ).toEqual(fallback);
   });

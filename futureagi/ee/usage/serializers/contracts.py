@@ -1080,6 +1080,7 @@ class GatewayLogStorageStatusSerializer(serializers.Serializer):
 class UsageRetentionDataTypeSerializer(serializers.Serializer):
     data_type = serializers.CharField()
     days = serializers.IntegerField()
+    enforced = serializers.BooleanField(required=False)
     included_days = serializers.IntegerField(required=False)
     options = serializers.ListField(child=serializers.IntegerField(), required=False)
     # The reply names its own field `read_only`; DRF collects it as a declared field.

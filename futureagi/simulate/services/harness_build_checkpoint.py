@@ -658,16 +658,16 @@ def _store_checkpoint(job: HostedHarnessJob, body: bytes) -> tuple[str, str] | N
 def _with_checkpoint(
     locked: HostedHarnessJob, descriptor: dict[str, Any]
 ) -> tuple[dict[str, Any], str | None]:
-    """``locked``'s payload holding ``descriptor``, and the replaced checkpoint's key."""
+    """``locked``'s payload holding ``descriptor``, and the key of the checkpoint it
+    replaces, when the platform stored that one for this job."""
+    previous_key = own_checkpoint_key(locked)
     payload = dict(locked.payload or {})
     metadata = dict(payload.get("metadata") or {})
-    previous = metadata.get(BUILD_CHECKPOINT_KEY)
-    previous_key = previous.get("object_key") if isinstance(previous, dict) else None
     metadata[BUILD_CHECKPOINT_KEY] = descriptor
     metadata.pop(BUILD_RESUME_KEY, None)
     payload["metadata"] = metadata
     replaced = (
-        str(previous_key)
+        previous_key
         if previous_key and previous_key != descriptor.get("object_key")
         else None
     )

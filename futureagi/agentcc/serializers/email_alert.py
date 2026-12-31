@@ -1,4 +1,5 @@
 import logging
+import re
 from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -32,7 +33,8 @@ SMTP_PASSWORD_REQUIRED = (
     "Enter the SMTP password again: the saved one is only sent to the host "
     "and port it was saved for."
 )
-
+# "Name <address>"; a name with a comma or an @ in it must be quoted.
+_NAMED_ADDRESS = re.compile(r'(?:"[^"<>\r\n]*"[ \t]*|[^"<>,@\r\n]*)<([^<>\s]+)>')
 
 SMTP_SERVER_MOVED = (
     "Somebody changed the mail server of this alert meanwhile. Open it again and enter "
@@ -42,6 +44,8 @@ PROVIDER_MOVED = (
     "Somebody changed the email provider of this alert meanwhile. Open it again and "
     "enter the API key for the provider it shows."
 )
+# "Name <address>"; a name with a comma or an @ in it must be quoted.
+_NAMED_ADDRESS = re.compile(r'(?:"[^"<>\r\n]*"[ \t]*|[^"<>,@\r\n]*)<([^<>\s]+)>')
 
 
 class AgentccEmailAlertSerializer(serializers.ModelSerializer):
@@ -131,11 +135,33 @@ def _is_email(value) -> bool:
     return True
 
 
+def _is_mailbox(value) -> bool:
+    """An email address, plain or as 'Name <address>'. Resend and SMTP take
+    both; SendGrid takes only the plain address."""
+    if not isinstance(value, str):
+        return False
+    named = _NAMED_ADDRESS.fullmatch(value)
+    return _is_email(named.group(1) if named else value)
+
+
 def _has_text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _provider_config_errors(provider: str, config: dict) -> list[str]:
+def _keeps_username_alone(config: dict, saved: dict) -> bool:
+    """An alert of an earlier version can hold a user name without a password. It
+    sends without a login, and a save that leaves both as they are goes through."""
+    return (
+        _has_text(saved.get("username"))
+        and not _has_text(saved.get("password"))
+        and config.get("username") == saved["username"]
+        and not _has_text(config.get("password"))
+    )
+
+
+def _provider_config_errors(provider: str, config: dict, saved: dict) -> list[str]:
+    """What is wrong with the mail settings. ``saved``: those that the alert has now
+    for this provider, {} without."""
     errors = []
     if provider in ("sendgrid", "resend"):
         if not _has_text(config.get("api_key")):
@@ -143,9 +169,18 @@ def _provider_config_errors(provider: str, config: dict) -> list[str]:
     if provider == "smtp":
         if not _has_text(config.get("host")):
             errors.append("SMTP host is required.")
-        if _has_text(config.get("username")) != _has_text(config.get("password")):
+        if _has_text(config.get("username")) != _has_text(
+            config.get("password")
+        ) and not _keeps_username_alone(config, saved):
             errors.append("Enter both an SMTP username and password, or neither.")
-    if not _is_email(config.get("from_email")):
+    sender = config.get("from_email")
+    if provider == "sendgrid":
+        valid_sender = _is_email(sender)
+    else:
+        # The sender that the alert has can be a host name without a dot.
+        kept = _has_text(sender) and sender == saved.get("from_email")
+        valid_sender = kept or _is_mailbox(sender)
+    if not valid_sender:
         errors.append("From email must be a valid email address.")
     return errors
 
@@ -214,8 +249,15 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
     def validate_recipients(self, value):
         if not isinstance(value, list):
             raise serializers.ValidationError("recipients must be a JSON array")
+        # An entry that the alert has stays valid. validate() refuses another one with
+        # the 'Name <address>' form for SendGrid.
+        saved = (
+            self.instance.recipients or []
+            if isinstance(self.instance, AgentccEmailAlert)
+            else []
+        )
         for email in value:
-            if not _is_email(email):
+            if email not in saved and not _is_mailbox(email):
                 raise serializers.ValidationError(f"Invalid email: {email}")
         return value
 
@@ -270,25 +312,41 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
         )
         if instance is not None:
             _refuse_moved(instance, attrs)
-        config = self._config_after_save(instance, provider, attrs)
+        # What a save leaves as it is, is checked only when it switches the alert on.
+        checks_all = instance is None or (
+            attrs.get("is_active") is True and not instance.is_active
+        )
+        config_changed = (
+            instance is None or "provider" in attrs or "provider_config" in attrs
+        )
         errors: dict[str, Any] = {}
         recipients = attrs.get(
             "recipients", instance.recipients if instance is not None else []
         )
         if not recipients:
-            errors["recipients"] = "Add at least one recipient."
+            if checks_all or "recipients" in attrs:
+                errors["recipients"] = "Add at least one recipient."
+        elif provider == "sendgrid" and ("recipients" in attrs or "provider" in attrs):
+            saved: list = []
+            if instance is not None and instance.provider == provider:
+                saved = instance.recipients or []
+            named = [e for e in recipients if e not in saved and not _is_email(e)]
+            if named:
+                errors["recipients"] = f"Invalid email: {named[0]}"
         events = attrs.get("events", instance.events if instance is not None else [])
-        if not events:
+        if not events and (checks_all or "events" in attrs):
             errors["events"] = "Select at least one event."
-        config_errors = _provider_config_errors(provider, config)
-        if config_errors:
-            errors["provider_config"] = config_errors
+        config: dict[str, Any] = {}
+        if checks_all or config_changed:
+            config = self._config_after_save(instance, provider, attrs)
+            config_errors = _provider_config_errors(
+                provider, config, _saved_config_for(instance, provider)
+            )
+            if config_errors:
+                errors["provider_config"] = config_errors
         if errors:
             raise serializers.ValidationError(errors)
 
-        config_changed = (
-            instance is None or "provider" in attrs or "provider_config" in attrs
-        )
         if provider == "smtp" and config_changed:
             try:
                 ensure_public_smtp_host_port(
@@ -304,13 +362,7 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
 
     def _config_after_save(self, instance, provider, attrs):
         incoming = attrs.get("provider_config") or {}
-        current = {}
-        if (
-            instance is not None
-            and instance.provider == provider
-            and instance.encrypted_config
-        ):
-            current = _saved_config(instance)
+        current = _saved_config_for(instance, provider)
         if provider == "smtp":
             username = incoming.get("username", current.get("username"))
             if username and not incoming.get("password"):
@@ -369,7 +421,9 @@ class AgentccEmailAlertWriteSerializer(serializers.ModelSerializer):
             state["retry"] = {}
             before = _saved_config(alert)
             config = self._config_after_save(alert, provider, validated_data)
-            errors = _provider_config_errors(provider, config)
+            errors = _provider_config_errors(
+                provider, config, {} if provider_changed else before
+            )
             if errors:
                 raise serializers.ValidationError({"provider_config": errors})
             if config.get(VERIFY_CERTIFICATE) is True:
@@ -406,6 +460,13 @@ def _saved_config(alert) -> dict:
     if not alert.encrypted_config:
         return {}
     return CredentialManager.decrypt(bytes(alert.encrypted_config))
+
+
+def _saved_config_for(alert, provider) -> dict:
+    """The mail settings that the alert has for ``provider``, {} without."""
+    if alert is None or alert.provider != provider:
+        return {}
+    return _saved_config(alert)
 
 
 def _refuse_moved(alert, attrs):

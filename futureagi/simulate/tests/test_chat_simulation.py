@@ -57,6 +57,7 @@ from simulate.services.types.chat import (
 )
 from simulate.tasks.chat_sim import (
     CHAT_STORE_ATTEMPT_START_KEY,
+    EMPTY_CHAT_RUN_GRACE,
     _attempt_start_from_metrics,
     chat_store_metrics,
     monitor_chat_test_executions,
@@ -1144,6 +1145,11 @@ class TestMonitorTestExecutionForChat:
     ):
         """Test execution should be marked completed when no call executions
         exist; its summary is marked not current and no summary is queued."""
+        # A run this old gets no more chats
+        TestExecution.objects.filter(id=test_execution.id).update(
+            created_at=timezone.now() - EMPTY_CHAT_RUN_GRACE - timedelta(minutes=1)
+        )
+
         # Execute
         monitor_test_execution_for_chat(str(test_execution.id))
 

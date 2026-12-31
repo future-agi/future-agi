@@ -40,35 +40,30 @@ vi.mock("src/utils/axios", () => ({
   },
 }));
 
+// A row as the sessions API answers it (agentcc/serializers/session.py, with
+// the stats of views/session.py _get_session_stats).
 const session = (n, over = {}) => ({
   id: `row-${n}`,
+  organization: "org-1",
   session_id: `conv-${String(n).padStart(3, "0")}`,
   name: `Chat ${n}`,
   status: "active",
   metadata: {},
   created_at: "2026-10-20T09:38:16.807Z",
-  first_request_at: "2026-10-20T09:38:16.807Z",
-  last_request_at: "2026-10-20T09:41:05.120Z",
-  closed_reason: "",
-  idle_timeout_seconds: 1800,
+  updated_at: "2026-10-20T09:38:16.807Z",
   stats: {
     request_count: 3,
+    priced_request_count: 3,
+    unpriced_request_count: 0,
     total_tokens: 54,
-    total_cost: 0.00027,
+    total_cost: "0.000270",
     avg_latency_ms: 1385,
   },
   ...over,
 });
 const LIST = {
   count: 2,
-  results: [
-    session(12),
-    session(11, {
-      status: "closed",
-      closed_reason: "closed",
-      stats: { request_count: 1, total_tokens: 9, total_cost: 0.5 },
-    }),
-  ],
+  results: [session(12), session(11, { status: "closed" })],
 };
 
 let listAnswer;

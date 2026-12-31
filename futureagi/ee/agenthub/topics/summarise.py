@@ -505,6 +505,13 @@ def _cut_values_masked(text: str) -> str:
     return "".join(pieces)
 
 
+def _encodable(text: str) -> str:
+    """``text`` with "?" for half an emoji, which a message cut by its sender
+    ends with: neither the scanner nor the model takes a text that holds one,
+    and the whole session would go unread for it."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _redacted(text: str) -> str:
     """``text`` with emails, phone numbers, card numbers, SSNs, IP addresses
     and keys replaced by tokens: by Presidio, then by fixed-shape patterns
@@ -516,7 +523,7 @@ def _redacted(text: str) -> str:
         raise pii_scrubber.PIIScrubError(
             "Personal data can't be redacted here, so the session is not read."
         )
-    text = pii_scrubber.scrub_pii_in_string(text, strict=True)
+    text = pii_scrubber.scrub_pii_in_string(_encodable(text), strict=True)
     if text == pii_scrubber.UNSCANNABLE_VALUE:
         raise pii_scrubber.PIIScrubError(
             "The session couldn't be scanned for personal data, so it is not read."
@@ -616,8 +623,8 @@ def summarise(
 
     The text is sent as given unless ``redact_pii`` is set; then the lens
     questions, labels and ``agent_description`` are redacted too, and with no
-    PII scanner to run nothing is sent and PIIScrubError is raised. The model
-    is called once, its reply capped at ``max_tokens_for`` the lenses. Quotes
+    PII scanner to run nothing is sent and PIIScrubError is raised. The fast
+    model is called once, with room for ``max_tokens_for`` the lenses. Quotes
     are checked against the text as the model saw it, and their offsets index
     the text as sent (after redaction and clipping); ``key`` names the
     session in their evidence ids. A failure stands only on a quote that
@@ -638,7 +645,7 @@ def summarise(
     resolved, description = _shown(resolved, description, redact_pii)
     if sum(len(_lens_line(lens)) for lens in resolved) > LENS_CHARS:
         raise ValueError(f"the lenses take over {LENS_CHARS} characters")
-    text = _clipped(content)
+    text = _encodable(_clipped(content))
     try:
         scale = max(0.1, float(token_scale))
     except (TypeError, ValueError):
@@ -650,7 +657,9 @@ def summarise(
         max_tokens=min(int(max_tokens_for(len(resolved)) * scale), MAX_TOKENS * 2),
         temperature=0.1,
         spend=spend,
-        attempts=1,
+        # A larger model may think past THINKING_TOKENS: its cut reply is
+        # asked for once more, with more room.
+        attempts=1 if (tier or FAST) == FAST else 2,
     )
     raw = raw if isinstance(raw, dict) else {}
     # A yes or no written as a word reads as one, as the signals do.

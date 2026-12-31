@@ -183,6 +183,9 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 				}
 			}
 		}
+		if !orgRulesHoldOnFailover(callCtx, orgCfg) {
+			return p, nil, nil
+		}
 		// The org's provider lock and data policy hold on every target.
 		return p, h.orgPolicyRefusal(rc, orgCfg, id, modelFor(modelOverride), p), nil
 	}

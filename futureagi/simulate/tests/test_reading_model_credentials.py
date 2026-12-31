@@ -340,6 +340,32 @@ class TestSpend:
         )
         assert (_spent(token), _in_flight(token)) == (2 * HOLD, 2)
 
+    def test_a_large_run_goes_on_and_its_high_spend_is_logged_once(
+        self, settings, monkeypatch
+    ):
+        settings.AGENT_READING_SANDBOX_SPEND_CAP_USD = None
+        monkeypatch.delenv("AGENT_READING_SANDBOX_SPEND_CAP_USD", raising=False)
+        logged = []
+        monkeypatch.setattr(
+            credentials,
+            "logger",
+            SimpleNamespace(
+                info=lambda *_args, **_fields: None,
+                warning=lambda event, **_fields: logged.append(event),
+            ),
+        )
+        token = _mint()
+        grant = credentials.authorize(token)
+        credentials.settle(credentials.reserve(grant), 4_000_000)
+        assert logged == []
+
+        credentials.settle(credentials.reserve(grant), 2_000_000)
+        credentials.settle(credentials.reserve(grant), 1_000_000)
+        credentials.settle(credentials.reserve(grant), 1_000_000)
+
+        assert _spent(token) == 8_000_000
+        assert logged == ["reading_model_spend_high"]
+
     def test_too_many_calls_in_flight_are_told_to_wait(self, settings):
         settings.AGENT_READING_SANDBOX_MAX_CALLS_IN_FLIGHT = 2
         token = _mint()
@@ -910,6 +936,19 @@ class TestModelEndpoint:
         assert len(gateway.requests) == 1
         assert await sync_to_async(_spent)(token) == 80_000
         assert await sync_to_async(_in_flight)(token) == 0
+
+    async def test_without_the_harness_key_nothing_goes_out_on_the_internal_key(
+        self, async_client, gateway, monkeypatch
+    ):
+        token = await sync_to_async(_mint)()
+        monkeypatch.delenv("AGENTCC_HARNESS_API_KEY")
+
+        response = await _post(async_client, "messages", _MESSAGES, token=token)
+
+        assert response.status_code == 503
+        assert json.loads(response.content)["error"] == "agentcc_not_configured"
+        assert gateway.requests == []
+        assert await sync_to_async(_spent)(token) == 0
 
     async def test_an_unreachable_gateway_charges_nothing(self, async_client, gateway):
         token = await sync_to_async(_mint)()

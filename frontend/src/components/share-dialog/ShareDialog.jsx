@@ -32,6 +32,7 @@ import useShareExpiry, {
 } from "./useShareExpiry";
 import useCopyLink from "./useCopyLink";
 import { ShareDialogFrame } from "./ShareDialogFrame";
+import OtherPublicLinks from "./OtherPublicLinks";
 
 /* ── AccessOption ─────────────────────────────── */
 
@@ -182,7 +183,8 @@ const TracerShareDialog = ({
     generation,
   });
   const { shareLink, loading } = link;
-  const shareLinkReady = access.ready;
+  // Every control that changes the link; copying it needs no write access.
+  const shareLinkReady = access.ready && link.canWrite;
   const linkId = shareLink?.id;
   const detail = useGetSharedLinkDetail(open ? linkId || null : null);
 
@@ -683,6 +685,11 @@ const TracerShareDialog = ({
               onClick={() => access.changeMode("restricted")}
             />
           </Stack>
+          <OtherPublicLinks
+            open={open}
+            resourceType={resourceType}
+            resourceId={resourceId}
+          />
 
           {/* ── Link Expiration ───────────────── */}
           <Stack

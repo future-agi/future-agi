@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Box, Button, Stack, TextField, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
 import AgentKeysForm from "src/sections/agent-playground/connected/detail/AgentKeysForm";
+import { replayBlockProps } from "src/utils/replay-block";
 import { isSecretEnvName } from "../buildDraft";
 import { INPUT_SX, OUTLINED_BTN_SX, ROW_BOX_SX, T12 } from "../drawerStyles";
 import { REASON_TEXT, VALUE_KIND, VALUE_REASON } from "./refusedValues";
@@ -104,6 +105,7 @@ function ValuesForm({ rows, atBuild, busy, onSubmit }) {
                 />
               ) : (
                 <TextField
+                  {...replayBlockProps()}
                   id={`value-to-update-${row.name}`}
                   fullWidth
                   size="small"

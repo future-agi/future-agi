@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Button from "@mui/material/Button";
+import IconButton from "@mui/material/IconButton";
 import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import { TablePaginationCustom } from "src/components/table";
@@ -41,6 +44,7 @@ import {
 import RunsLoggingNotice from "./RunsLoggingNotice";
 import { runAgentLabel, runCost } from "./runModel";
 import { GATEWAY_MONO } from "../utils/fonts";
+import { GatewayIcon } from "../shell/gateway-icons";
 
 // Agent runs that called the gateway: requests that carried a run id
 // (x-agentcc-run-id), grouped by run. The server searches, sorts and pages
@@ -260,6 +264,7 @@ const runsColumns = (ordering) =>
 
 export default function RunsSection() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const stacked = useCardLayout();
   const [searchParams, setSearchParams] = useSearchParams();
   const { range, search, page, asOf } = readRunsQuery(searchParams);
@@ -307,6 +312,20 @@ export default function RunsSection() {
     updateQuery({ page: 1 });
   };
 
+  // A later page belongs to the list as it was when page 1 was read, so a
+  // refresh opens page 1 of the list as it is now.
+  const refresh = () => {
+    if (page === 1) {
+      refetch();
+      return;
+    }
+    queryClient.invalidateQueries({
+      queryKey: ["gateway-runs", "list"],
+      refetchType: "none",
+    });
+    updateQuery({ page: 1 });
+  };
+
   const openRun = (event) => {
     event.preventDefault();
     const id = openId.trim();
@@ -317,6 +336,13 @@ export default function RunsSection() {
     <GatewayPageFrame
       title="Runs"
       description="Agent runs that called the gateway: requests that carried a run id, grouped by run."
+      actions={
+        <Tooltip title="Refresh">
+          <IconButton size="small" aria-label="Refresh" onClick={refresh}>
+            <GatewayIcon name="refresh" size={16} />
+          </IconButton>
+        </Tooltip>
+      }
     >
       <GatewayFilterBar
         search={search}
@@ -412,7 +438,7 @@ export default function RunsSection() {
                   icon: "runs",
                   title: `No agent runs in ${period}`,
                   description:
-                    "Requests that send an x-agentcc-run-id header (with x-agentcc-agent-id and x-agentcc-step) are grouped here by run.",
+                    "Requests that send an x-agentcc-run-id header (with x-agentcc-agent-id and x-agentcc-step) are grouped here by run, with the tool calls the gateway refused. Requests stored before run ids were recorded belong to no run.",
                   ...(range !== WIDEST_RANGE && {
                     actionLabel: "Show all stored runs",
                     onAction: () =>

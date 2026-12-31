@@ -4,7 +4,8 @@ A run is asked about a view: its unit, its filters and its date window. The
 server resolves that population itself, with the same ClickHouse list builders
 as the view's grid, so a run is not limited to the ids a browser can collect.
 
-- ``count_population`` is the grid's own count query.
+- ``count_population`` is the grid's own count query, without the rows a
+  deletion has not merged out of ClickHouse yet.
 - ``pick_rows`` takes the next ``n`` rows of the view in ``cityHash64(row id)``
   order. That order is a uniform random sample, the same every time, and it
   extends: the next pick continues after the largest hash already read.
@@ -51,6 +52,20 @@ _BUILDER = {
     "traces": ("TRACE_LIST", "trace_id"),
     "spans": ("SPAN_LIST", "id"),
     "sessions": ("SESSION_LIST", "session_id"),
+}
+
+# What the count and the pick ask of a builder besides the view's filters: a
+# deleted row must not be read while ClickHouse still holds its older versions.
+# The session builder reads the newest versions already (``spans FINAL``).
+_COUNT_OPTIONS = {
+    "traces": {"exact": True, "exclude_deleted": True},
+    "spans": {"exclude_deleted": True},
+    "sessions": {},
+}
+_PICK_OPTIONS = {
+    "traces": {"exclude_deleted": True},
+    "spans": {"exclude_deleted": True},
+    "sessions": {},
 }
 
 # Set in the task's filters by the start endpoint: the task reads the rows its
@@ -235,9 +250,13 @@ def count_population(
     project_id: str, unit: str, filters: list[dict], *, search: str | None = None
 ) -> Population:
     """How many rows the view holds, from the grid's own count query (for
-    users, the Users list's: ``instant_eval_users``, with its search text).
-    Traces are counted exactly, from the root rows ``pick_rows`` reads: the
-    grid's quick total keeps counting a trace deleted since."""
+    users, the Users list's: ``instant_eval_users``, with its search text; it
+    keeps a count for ten minutes). A deleted trace, span or session is left
+    out at once, as ``pick_rows`` leaves it out, not when ClickHouse merges the
+    deletion; the grid's quick trace total keeps counting it. Until parts merge
+    the count can still be off for other rewrites: a live span written twice
+    counts twice, a filter can match the version a row had before, and a root
+    given a parent and then deleted still counts as a trace."""
     if unit == "users":
         from tracer.services.instant_eval_users import count_users
 
@@ -249,8 +268,7 @@ def count_population(
         # The grids build their page first; that binds the window the count
         # query reads.
         builder.build()
-        exact = {"exact": True} if row_type == "traces" else {}
-        sql, params = builder.build_count_query(**exact)
+        sql, params = builder.build_count_query(**_COUNT_OPTIONS[row_type])
     except PopulationUnavailable:
         raise
     except ValueError as exc:
@@ -273,7 +291,8 @@ def pick_rows(
     window: tuple[datetime | None, datetime | None] = (None, None),
     search: str | None = None,
 ) -> list[tuple[str, int]]:
-    """The next ``n`` rows of the view in hash order, as (row id, hash).
+    """The next ``n`` rows of the view in hash order, as (row id, hash). A
+    deleted row is left out, merged or not, as ``count_population`` does.
 
     Given ``extents``, the same statement also fills it with each row's
     ``Extent`` in the facet window of the run's ``window``, or None for a row
@@ -288,7 +307,7 @@ def pick_rows(
         return pick_users(project_id, filters, n=n, after=after, search=search)
     row_type = ROW_TYPE[unit]
     builder, id_col = _builder(project_id, row_type, filters)
-    inner, params = builder.build_id_query()
+    inner, params = builder.build_id_query(**_PICK_OPTIONS[row_type])
     params = dict(params)
     params["ie_n"] = int(n)
     where = ""
@@ -935,96 +954,9 @@ _RAW_VALUE_SQL = (
 )
 
 
-def _facet_sql(row_type: str, state=None) -> str:
-    """The facet read for ``row_type``.
-
-    While the trajectory store is readable the excerpt source is a content
-    ref (``trajectory_refs``) in the same aggregate, so it names the span the
-    dev read would; ``read_facets`` turns it into the first ``_RAW_INPUT_CHARS``
-    characters of that span's full input. A value taken from the ``input.value``
-    attribute is marked inline: it is never compacted.
-
-    ``state`` is the read state the caller hydrates under (``read_facets``
-    resolves it once); without it the current state is read."""
-    sql = _FACET_SQL[row_type]
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        trajectory_read_state,
-    )
-
-    if state is None:
-        state = trajectory_read_state()
-    if not state.projects_pointers:
-        return sql
-    from tracer.services.clickhouse.v2.trajectory_refs import content_ref_sql
-
-    ref = content_ref_sql(
-        "input",
-        text_sql=_RAW_VALUE_SQL,
-        encoding_sql=(
-            "if(attrs_string['input.value'] != '', 'inline', "
-            "toString(payload_encoding))"
-        ),
-    )
-    if _RAW_VALUE_SQL not in sql:
-        raise RuntimeError(f"facet read for {row_type!r} no longer selects its excerpt")
-    return sql.replace(_RAW_VALUE_SQL, ref, 1)
-
-
-def _hydrate_excerpt_sources(
-    rows: list[dict], state=None, *, project_id: str | None = None
-) -> None:
-    """Replace each row's excerpt-source ref with the first
-    ``_RAW_INPUT_CHARS`` characters of the span's full input, in place (one
-    batched items read).
-
-    A side whose content is gone (an unreadable envelope, the kill switch,
-    an invalid template, lost items) is never cut from its stored preview:
-    its source becomes ``""`` and the row carries ``excerpt_unavailable``.
-
-    ``state`` is the read state the refs were selected under
-    (``read_facets`` passes the one it built the SQL with), pinned for the
-    hydration: a state read again here could have turned NOT_READY and
-    passed every ref's preview on as inline text."""
-    from tracer.services.clickhouse.v2.query_service import V2AnalyticsQueryService
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        TrajectoryHydrationUnavailable,
-        pinned_read_state,
-        trajectory_read_state,
-    )
-    from tracer.services.clickhouse.v2.trajectory_refs import (
-        UNIT_CHARS,
-        analytics_items_query,
-        hydrate_ref_prefixes,
-        is_content_ref,
-    )
-
-    refs = [row for row in rows if is_content_ref(row.get("raw"))]
-    if not refs:
-        return
-    if state is None:
-        state = trajectory_read_state()
-    if not state.projects_pointers:
-        # Refs are only selected while pointers are projected: a state that
-        # no longer projects them would pass each preview on as inline text.
-        raise TrajectoryHydrationUnavailable("read_state_changed")
-    with pinned_read_state(state):
-        prefixes = hydrate_ref_prefixes(
-            [row["raw"] for row in refs],
-            column="input",
-            limit=_RAW_INPUT_CHARS,
-            unit=UNIT_CHARS,
-            query_fn=analytics_items_query(V2AnalyticsQueryService()),
-            state=state,
-            surface="instant_eval_excerpt",
-            project_id=project_id,
-        )
-    for row, prefix in zip(refs, prefixes, strict=True):
-        if prefix.missing:
-            # "" rather than None: the session merge compares sources.
-            row["raw"] = ""
-            row["excerpt_unavailable"] = True
-        else:
-            row["raw"] = prefix.text
+def _facet_sql(row_type: str) -> str:
+    """The facet read for ``row_type``."""
+    return _FACET_SQL[row_type]
 
 
 # The column a row's spans are found by, as each facet read matches it.
@@ -1255,21 +1187,14 @@ def read_facets(
     pick, or read here first) rather than the whole window: a sample spread
     over a month reads each day about once. Every span a row reads starts
     inside its batch's bounds, so its facets are what a read of the whole
-    window gives.
-
-    The trajectory read state is resolved once: the SQL is built and every
-    batch's excerpt sources are hydrated under that same state."""
+    window gives."""
     from tracer.services.analysis_retention import deleted_source_ids, source_generation
-    from tracer.services.clickhouse.v2.trajectory_hydration import (
-        trajectory_read_state,
-    )
 
     generation = source_generation(project_id)
     askers, aliases = _resolve(row_type, list(dict.fromkeys(str(i) for i in ids)))
     raw_ids = list(aliases)
     window, params_window = _facet_window(start, end)
-    read_state = trajectory_read_state()
-    template = _facet_sql(row_type, read_state)
+    template = _facet_sql(row_type)
     # The bounds the read puts on a span's start.
     edges: tuple[tuple[str, str], ...] = (
         ((">=", "w_start"), ("<", "w_end")) if window else ()
@@ -1314,7 +1239,6 @@ def read_facets(
                 **_whole_hours(edges, given),
             },
         )
-        _hydrate_excerpt_sources(rows, read_state, project_id=str(project_id))
         for row in rows:
             parts[aliases[str(row["rid"])]].append(row)
     # A session read under several ids takes its earliest versioned span.

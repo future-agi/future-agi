@@ -6,7 +6,6 @@ from typing import Literal, TypedDict
 
 from simulate.services.harness_worker_text import digest, moment
 from simulate.types import WorkerEvent, WorkerStatus
-from tracer.services.clickhouse.v2.trajectory_hydration import CONTENT_UNAVAILABLE_TEXT
 
 # Two records of one call can be stamped by different clocks; further apart than this, they are different calls.
 _SAME_CALL_SECONDS = 5.0
@@ -29,24 +28,10 @@ class MatchRow(TypedDict):
     at: str | None
 
 
-def _unread(span: WorkerEvent, side: str) -> bool:
-    """Whether a tool call's side holds the marker for content that could not be
-    read in full: it is not the call's own, so it is never compared with a row's."""
-    return side in (span.get("content_unavailable") or ())
-
-
-def _read(text: str | None) -> str | None:
-    """A hand-off's task or answer as the spans read it; None when it is the marker
-    for content that could not be read in full, which is never the row's own."""
-    return text if text and text != CONTENT_UNAVAILABLE_TEXT else None
-
-
 def _sig(span: WorkerEvent) -> str | None:
     if span["type"] == "tool_call":
-        # An input that could not be read is no evidence: the match rests on time.
-        return None if _unread(span, "input") else digest(span.get("input"))
-    # Nor is a task read from an agent span whose input could not be read.
-    return _read(span.get("task"))
+        return digest(span.get("input"))
+    return span.get("task") or None
 
 
 def _fits(row: MatchRow, span: WorkerEvent) -> bool:
@@ -158,13 +143,12 @@ def _same_outcome(
         status, mine, theirs = (
             span.get("status"),
             row["output"],
-            None if _unread(span, "output") else digest(span.get("output")),
+            digest(span.get("output")),
         )
     else:
         status = returned.get("status") if returned is not None else None
         mine = row["result"]
-        # An answer the spans could not read is no outcome that differs from the row's.
-        theirs = _read(returned.get("result")) if returned is not None else None
+        theirs = (returned.get("result") or None) if returned is not None else None
     if row["status"] and status and row["status"] != status:
         return False
     return mine is None or theirs is None or mine == theirs

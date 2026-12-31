@@ -24,7 +24,7 @@ import UploadedFileIllustration from "./UploadFileIllustration";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { UploadFileValidationSchema } from "./validation";
 import { RHFUpload } from "src/components/hook-form";
-import axios from "src/utils/axios";
+import axios, { endpoints } from "src/utils/axios";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "src/components/snackbar";
 import CustomTooltip from "src/components/tooltip";
@@ -32,6 +32,7 @@ import { IMPORTS_PATH } from "src/sections/common/AddData/mappingModel";
 import { useChangeSetStore } from "src/sections/develop-detail/DataTab/Versions/changeSetStore";
 import { latestOf, useDatasetVersions } from "src/api/develop/dataset-versions";
 import { revealNewRows } from "src/sections/develop-detail/DataTab/DataGrid/newRowsReveal";
+import { usesClassicDatasetWrites } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import ImportFileExtras from "../AddDatasetDrawer/ImportFileExtras";
 import { getImportSnapshotWarning } from "src/sections/develop/snapshotSizeWarning";
 import {
@@ -770,13 +771,14 @@ const StagedUploadFileModal = ({
 };
 
 function UploadFileModal(props) {
-  // The imports route takes no `source.kind: "file"` on the real backend (it
-  // answers 400), so a real upload posts the file to add_rows_from_file/.
-  // Both services and a versioned writer are needed for pending operations.
+  // Follows the grid's write mode, as Paste and Add a blank row do: the staged
+  // window posts a file source that the served imports route refuses. That
+  // route takes no `source.kind: "file"` on the real backend at all (it answers
+  // 400), so a real upload always posts the file to add_rows_from_file/.
   // The classic branch does not mount the staged component's query hooks.
   const staged =
     !isRealBackend() &&
-    !gridWritesClassic() &&
+    !usesClassicDatasetWrites(gridWritesClassic(), endpoints) &&
     isSurfaceShown("dataset.imports.sources") &&
     isSurfaceShown("dataset.versions");
   return staged ? (

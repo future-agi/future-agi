@@ -2,7 +2,7 @@
 
 Written by `go run ./cmd/agentcc-catalog build` (run from agentcc-gateway/) from the records in `apps/` and `platforms/`. Do not edit them: `agentcc-catalog check` fails when any of them differs from what build writes.
 
-This generation is bundle version 2026.12.30.2, sha256 `8f860725331ef666c1fc2a5ba42a4c9fcbc1c51005e8408c86a0d62f551c2c4f`, built from commit `69a43e3ac5a1ff18c9dca850881c18da9bd73228`.
+This generation is bundle version 2026.12.30.3, sha256 `34e8b418590cac837cd51046bbd42a3ae2629a9f2be5eeb9229581ace8d7491c`, built from commit `8a7a435dbab685bc8399c3880ebaa5976e45cf74`.
 
 | File | Schema | What it is |
 | --- | --- | --- |
@@ -60,15 +60,15 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `fireflies` | `fireflies/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `folk` | `folk/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `front` | `front/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
-| `gamma` | `gamma/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `gitguardian` | `gitguardian/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `gamma` | `gamma/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
+| `gitguardian` | `gitguardian/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `google-analytics` | `google-analytics/mcp@1.1.0` | preregistered | not stated | `oauth_public_client_not_proven` |
 | `google-bigquery` | `google-bigquery/mcp@1.0.2` | preregistered | no | `oauth_public_client_not_proven` |
 | `gorgias` | `gorgias/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `gusto` | `gusto/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `heygen` | `heygen/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `hibob` | `hibob/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `highlevel` | `highlevel/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
+| `highlevel` | `highlevel/mcp@1.0.1` | none declared | not stated | `oauth_public_client_not_proven` |
 | `honeybadger` | `honeybadger/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `hootsuite` | `hootsuite/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `hubspot` | `hubspot/mcp@1.0.1` | preregistered | no | `oauth_public_client_not_proven` |
@@ -86,15 +86,15 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `pipedrive` | `pipedrive/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `postman` | `postman/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `prisma` | `prisma/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `qdrant` | `qdrant/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `qdrant` | `qdrant/mcp@1.0.1` | cimd | not stated | `oauth_client_self_registration_only` |
 | `ramp` | `ramp/mcp@1.0.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
-| `rudderstack` | `rudderstack/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `rudderstack` | `rudderstack/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `sentry-remote` | `sentry/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
 | `shortcut` | `shortcut/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `similarweb` | `similarweb/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `slack` | `slack/mcp@1.2.0` | preregistered | no | `oauth_public_client_not_proven` |
 | `socket` | `socket/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
-| `square` | `square/mcp@1.1.0` | dcr, preregistered | not stated | `oauth_public_client_not_proven` |
+| `square` | `square/mcp@1.1.1` | dcr, preregistered | not stated | `oauth_public_client_not_proven` |
 | `supabase` | `supabase/mcp@1.0.1` | preregistered, dcr | no | `oauth_public_client_not_proven` |
 | `thoughtspot` | `thoughtspot/mcp@1.0.1` | none declared | no | `oauth_public_client_not_proven` |
 | `todoist` | `todoist/mcp@1.1.0` | cimd, dcr | not stated | `oauth_client_self_registration_only` |
@@ -104,7 +104,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `vanta` | `vanta/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `webex` | `webex/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
 | `webflow` | `webflow/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
-| `whatsapp-business` | `whatsapp-business/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `whatsapp-business` | `whatsapp-business/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 | `whimsical` | `whimsical/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `wise` | `wise/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
 | `wix` | `wix/mcp@1.0.0` | none declared | not stated | `oauth_public_client_not_proven` |
@@ -112,7 +112,7 @@ const text = JSON.stringify(sort({ apps: b.apps, providers: b.providers, platfor
 | `workable` | `workable/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `workos` | `workos/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
 | `zendesk` | `zendesk/mcp@1.0.0` | preregistered | not stated | `oauth_public_client_not_proven` |
-| `zoominfo` | `zoominfo/mcp@1.0.0` | dcr | not stated | `oauth_client_self_registration_only` |
+| `zoominfo` | `zoominfo/mcp@1.0.1` | dcr | not stated | `oauth_client_self_registration_only` |
 
 ## Servers left out of `emit/server-json`
 

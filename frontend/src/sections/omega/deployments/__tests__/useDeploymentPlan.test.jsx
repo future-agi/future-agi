@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -240,5 +240,62 @@ describe("useDeploymentPlan resolution", () => {
       "max",
       "10",
     );
+  });
+});
+
+describe("useDeploymentPlan on a self-hosted installation, which has no plans", () => {
+  it.each(["oss", "ee"])(
+    "applies no Cloud plan and asks for none in %s mode",
+    async (mode) => {
+      axiosGet.mockRejectedValue(new Error("no such route"));
+
+      renderWithQuery(<PlanProbe />, { mode });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(screen.getByTestId("resolved-plan")).toHaveTextContent("none");
+      expect(axiosGet).not.toHaveBeenCalled();
+    },
+  );
+
+  const openSettings = async (limits) => {
+    // An answer without a plan.
+    axiosGet.mockResolvedValue({
+      data: { status: true, result: { projects: [] } },
+    });
+    renderDeployments(<DeploymentNewPage />, {
+      api: fakeApi({
+        list: vi.fn(async () => []),
+        limits: vi.fn(async () => limits),
+      }),
+      route: "/dashboard/deployments/new",
+    });
+    await userEvent.click(await screen.findByTestId("sample-use"));
+    await screen.findByTestId("bundle-summary");
+    await userEvent.click(screen.getByTestId("wizard-continue"));
+  };
+  const max = () => screen.getByTestId("scaling-max-replicas");
+
+  it("opens the wizard at 5 replicas, accepts 10 and refuses more than the engine's 16", async () => {
+    await openSettings({ maxReplicas: 16 });
+    await waitFor(() => expect(max()).toHaveValue(5));
+    expect(max()).toHaveAttribute("max", "16");
+    expect(screen.getByText("This server allows up to 16")).toBeInTheDocument();
+
+    fireEvent.change(max(), { target: { value: "10" } });
+    expect(max()).toHaveValue(10);
+    expect(screen.getByTestId("wizard-continue")).toBeEnabled();
+
+    fireEvent.change(max(), { target: { value: "17" } });
+    expect(
+      screen.getByText("This server allows at most 16 replicas."),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("wizard-continue")).toBeDisabled();
+  });
+
+  it("accepts 10 replicas also when the engine does not say its limit", async () => {
+    await openSettings({});
+    fireEvent.change(max(), { target: { value: "10" } });
+    expect(max()).toHaveValue(10);
+    expect(screen.queryByText(/plan cap/i)).toBeNull();
+    expect(screen.getByTestId("wizard-continue")).toBeEnabled();
   });
 });

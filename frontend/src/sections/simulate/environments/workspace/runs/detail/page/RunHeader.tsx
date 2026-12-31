@@ -215,7 +215,6 @@ export default function RunHeader({
         useFlexGap
         gap={2}
         data-testid="run-detail-header-actions"
-        sx={{ flexShrink: 0 }}
       >
         {actions}
       </Stack>

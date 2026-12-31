@@ -11,6 +11,7 @@ import React from "react";
 import { useFieldArray } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
+import { replayBlockProps } from "src/utils/replay-block";
 
 function HeaderRow({ index, control, onRemove }) {
   return (
@@ -24,6 +25,7 @@ function HeaderRow({ index, control, onRemove }) {
         size="small"
       />
       <FormTextFieldV2
+        {...replayBlockProps()}
         fieldName={`headers.${index}.value`}
         control={control}
         label="value"

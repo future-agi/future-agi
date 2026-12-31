@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  averagesLine,
   columnGroups,
   columnWidthFor,
   shortTextWidth,
@@ -155,6 +156,54 @@ describe("header stats line (G5)", () => {
 
   it("returns null without stats", () => {
     expect(statsLine(null)).toBeNull();
+  });
+});
+
+// GetDatasetTableView with column_config_only (views/develop_dataset.py
+// process_single_column): a completed Run Prompt column has its averages in
+// metadata, latency in milliseconds. No column has `stats`.
+describe("header averages of a Run Prompt column", () => {
+  const column = (metadata, over = {}) => ({
+    originType: "run_prompt",
+    status: "Completed",
+    metadata: { run_prompt: false, run_prompt_id: [], ...metadata },
+    ...over,
+  });
+  const averages = {
+    average_latency: 1241.3333,
+    average_tokens: 356.2,
+    average_cost: 0.00021437,
+  };
+  const texts = (col) => averagesLine(col)?.parts.map((p) => p.text);
+
+  it("reads latency, tokens and cost", () => {
+    expect(texts(column(averages))).toEqual([
+      "avg 1.2 s",
+      "356 tok",
+      "$0.000214",
+    ]);
+  });
+
+  it("leaves out what is not known", () => {
+    expect(
+      texts(column({ ...averages, average_latency: null, average_cost: 0 })),
+    ).toEqual(["avg 356 tok"]);
+    const none = { average_latency: null, average_tokens: null };
+    expect(averagesLine(column({ ...none, average_cost: null }))).toBeNull();
+    expect(averagesLine(column())).toBeNull();
+  });
+
+  it("shows no averages of the run before while a new one runs", () => {
+    ["Running", "Queued", "NotStarted", "Failed"].forEach((status) =>
+      expect(averagesLine(column(averages, { status }))).toBeNull(),
+    );
+  });
+
+  it("is for Run Prompt columns only", () => {
+    expect(
+      averagesLine(column(averages, { originType: "evaluation" })),
+    ).toBeNull();
+    expect(averagesLine(undefined)).toBeNull();
   });
 });
 

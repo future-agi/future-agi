@@ -118,6 +118,26 @@ describe("QueueAgreementTab", () => {
     expect(screen.queryByRole("button", { name: "0" })).not.toBeInTheDocument();
   });
 
+  it("names the annotators of a pair, and keeps the id of one without a name", () => {
+    mocks.useQueueAgreement.mockReturnValue({
+      data: {
+        ...mockAgreementData,
+        annotator_pairs: [
+          {
+            ...mockAgreementData.annotator_pairs[0],
+            annotator_1_name: "Maya Chen",
+            annotator_2_name: null,
+          },
+        ],
+      },
+      isLoading: false,
+    });
+    render(<QueueAgreementTab queueId="queue-1" />);
+    expect(screen.getByRole("cell", { name: "Maya Chen" })).toBeVisible();
+    expect(screen.queryByText("user-1")).not.toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "user-2" })).toBeVisible();
+  });
+
   it("opens popover on click with heading, truncated short IDs, and aria-labelledby", async () => {
     const user = userEvent.setup();
     render(<QueueAgreementTab queueId="queue-1" />);

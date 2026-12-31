@@ -34,11 +34,34 @@ describe("setupReadiness", () => {
     },
   );
 
-  it("requires a pushed provider, not a saved source or a health label", () => {
+  it("follows an explicit pushed state, never a health label alone", () => {
     expect(derive({ providers: [{ pushed: false, status: "healthy" }] }).source).toBe("not-ready");
     expect(derive({ providers: [{ name: "fixture-provider", status: "healthy" }] }).source).toBe("unknown");
     expect(derive({ providers: [{ pushed: true }] }).source).toBe("ready");
     expect(derive({ providers: { first: { pushed: false }, second: { pushed: true } } }).source).toBe("ready");
+  });
+
+  it("counts a provider the API returns without a pushed field once it lists a model", () => {
+    // One entry as the providers API returns it: every field it sends.
+    const apiProvider = {
+      id: "openai",
+      name: "openai",
+      status: "healthy",
+      healthy: true,
+      circuit_state: "n/a",
+      display_name: "OpenAI",
+      base_url: "https://api.openai.com",
+      api_format: "openai",
+      models: ["gpt-4o"],
+      request_count: 0,
+      avg_latency: 0,
+      error_rate: 0,
+    };
+    const source = (...providers) => derive({ providers }).source;
+    expect(source(apiProvider)).toBe("ready");
+    expect(derive({ providers: { openai: apiProvider } }).source).toBe("ready");
+    expect(source({ ...apiProvider, models: [] })).toBe("unknown");
+    expect(source({ ...apiProvider, pushed: false })).toBe("not-ready");
   });
 
   it.each([undefined, null, "invalid", [null]])("keeps unknown provider reads unknown: %j", (providers) => {

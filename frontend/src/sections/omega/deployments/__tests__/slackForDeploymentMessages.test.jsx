@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dashboardRoutes } from "src/routes/sections/dashboard";
 
+import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared/omegaStates";
+
 import { DeploymentEnvSecretsPane } from "../detail/DeploymentLiveWorkspace";
 import {
   ID,
@@ -43,6 +45,12 @@ const TOKEN = "xoxb-made-up-token-1234";
 const NONE = { connected: false };
 const ACME = { connected: true, teamId: "T1", teamName: "Acme" };
 const CHANNELS = [{ id: "C1", name: "ops" }];
+const TOO_OLD = () =>
+  new OmegaError({
+    state: OMEGA_STATE.REAUTH,
+    status: 401,
+    code: "omega_reauthentication_required",
+  });
 const refusal = (status, code, detail) => [
   status,
   { error: { code, message: "words of the server", detail } },
@@ -60,15 +68,25 @@ afterEach(() => {
 /** The page at its address; `answers` by method, each `[status, body]`. */
 async function openPage(answers = {}, search = "") {
   const calls = [];
+  // What the sign-in step before each request fails with.
+  const exchange = { fails: null };
   const all = {
     GET: () => [200, NONE],
     channels: () => [200, { channels: CHANNELS }],
     ...answers,
   };
-  const { api } = realApi(async (path, init) => {
-    calls.push({ method: init.method, path, body: init.body });
-    return path === `${SLACK}/channels` ? all.channels() : all[init.method]();
-  });
+  const { api } = realApi(
+    async (path, init) => {
+      calls.push({ method: init.method, path, body: init.body });
+      return path === `${SLACK}/channels` ? all.channels() : all[init.method]();
+    },
+    {
+      mintAssertion: async () => {
+        if (exchange.fails) throw exchange.fails;
+        return { token: "t" };
+      },
+    },
+  );
   const { route } = matchRoutes(dashboardRoutes({}, null, {}), PAGE).at(-1);
   expect(route.path).toBe("integrations/deployment-slack");
   renderDeployments(<Suspense>{route.element.props.children}</Suspense>, {
@@ -77,6 +95,7 @@ async function openPage(answers = {}, search = "") {
   });
   return {
     calls,
+    exchange,
     sent: (method) => calls.filter((call) => call.method === method),
   };
 }
@@ -172,6 +191,33 @@ describe("The page that connects Slack for deployment messages", () => {
     expect(screen.getByTestId("slack-error")).toHaveTextContent(
       "The change may be made all the same",
     );
+  });
+
+  it("asks for a sign-in check that is too old, and for the token again: it is not kept", async () => {
+    const { exchange, sent } = await openPage();
+    await screen.findByTestId("slack-token");
+    exchange.fails = TOO_OLD();
+    await paste(TOKEN);
+    const error = await screen.findByTestId("slack-error");
+    expect(error).toHaveTextContent(
+      "Future AGI needs a recent check that it's you. Confirm it's you, then try again. Paste the token again: it was not kept on this page.",
+    );
+    expect(error).not.toHaveTextContent("may be made all the same");
+    expect(screen.getByTestId("slack-token")).toHaveValue("");
+    expect(sent("PUT")).toEqual([]);
+  });
+
+  it("does not speak of a token when removing had to wait for that check", async () => {
+    const { exchange, sent } = await openPage({ GET: () => [200, ACME] });
+    await userEvent.click(await screen.findByTestId("slack-remove"));
+    await screen.findByRole("dialog");
+    questionIsRead();
+    exchange.fails = TOO_OLD();
+    await userEvent.click(screen.getByTestId("slack-remove-dialog-submit"));
+    const error = await screen.findByTestId("slack-error");
+    expect(error).toHaveTextContent("Confirm it's you, then try again.");
+    expect(error).not.toHaveTextContent("Paste the token");
+    expect(sent("DELETE")).toEqual([]);
   });
 
   it("asks before it removes the workspace, and says what stops", async () => {

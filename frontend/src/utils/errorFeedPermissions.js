@@ -16,9 +16,13 @@ const ORG_GLOBAL_WRITE_ROLES = new Set([
   ROLES.ADMIN.toLowerCase(),
 ]);
 
+// Operators read like Viewers: the backend denies their workspace writes too.
 const VIEWER_ROLES = new Set([
+  ROLES.OPERATOR.toLowerCase(),
   ROLES.VIEWER.toLowerCase(),
+  ROLES.WORKSPACE_OPERATOR.toLowerCase(),
   ROLES.WORKSPACE_VIEWER.toLowerCase(),
+  "workspace operator",
   "workspace viewer",
   "member_view_only",
 ]);

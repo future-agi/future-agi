@@ -212,6 +212,12 @@ vi.mock("src/components/data-table", () => {
 /* eslint-enable react/prop-types */
 
 import ExperimentTabSwitch from "../ExperimentTabSwitch";
+import { EXPERIMENT_TAB_SURFACE } from "../experimentTabView";
+import {
+  emptyLayout,
+  layoutKey,
+  setLayout,
+} from "src/sections/common/ux/oneview/layoutPrefs";
 
 const DATASET = "11111111-1111-4111-8111-111111111111";
 const LIST_URL = endpoints.develop.experiment.experimentListPaginated;
@@ -295,6 +301,13 @@ function openTab() {
   );
 }
 
+// The person opened the runs view earlier; the tab remembers it.
+const rememberRunsView = () =>
+  setLayout(layoutKey(null, EXPERIMENT_TAB_SURFACE), {
+    ...emptyLayout(),
+    extras: { view: "runs" },
+  });
+
 const group = () => screen.getByRole("region", { name: HEADING });
 const inGroup = (testId) => within(group()).queryByTestId(testId);
 
@@ -303,6 +316,7 @@ beforeEach(() => {
   // mockReset also drops answers a previous case queued but never used.
   for (const fn of Object.values(http)) fn.mockReset();
   runsTab.runs = [];
+  rememberRunsView();
   http.list.mockResolvedValue(listPage([]));
   // Every other read (the dataset's first page, its access and so on).
   http.other.mockImplementation(async (url) =>
@@ -321,6 +335,53 @@ describe("Experiments tab with unreleased parts shown (as shipped)", () => {
   beforeEach(() => {
     unreleased.shown = true;
     setLaunchOverrideForTest({ launch: true, experimentsBasic: true });
+  });
+
+  it("starts on the list of every experiment, with the entry to the runs view over its rows", async () => {
+    setLayout(layoutKey(null, EXPERIMENT_TAB_SURFACE), emptyLayout());
+    runsTab.runs = [RUN];
+    // Shapes of experiments/v2/list/: from v1.68.0 (no recorded runs),
+    // recorded, still running, failed.
+    const all = [
+      experiment(51, { full: false, name: "From v1.68.0" }),
+      experiment(52, { full: true, name: "Recorded" }),
+      experiment(53, { full: false, status: "Running", name: "Going" }),
+      experiment(54, { full: true, status: "Failed", name: "Broken" }),
+    ];
+    http.list.mockResolvedValue(listPage(all));
+    openTab();
+
+    for (const row of all) {
+      const shown = await screen.findByTestId(`row-${row.id}`);
+      expect(shown).toHaveTextContent(row.name);
+      expect(shown).toHaveTextContent(row.status);
+      expect(
+        within(shown).getByRole("button", {
+          name:
+            row.status === "Running" ? "Stop Experiment" : "Rerun Experiment",
+        }),
+      ).toBeEnabled();
+    }
+    expect(screen.queryByTestId("runs-grid")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open the runs view" }));
+    expect(await screen.findByTestId("runs-grid")).toBeVisible();
+    // What the runs view cannot show in full is listed under it.
+    expect(await screen.findByTestId(`row-${all[0].id}`)).toBeVisible();
+    expect(inGroup(`row-${all[2].id}`)).toBeVisible();
+    expect(inGroup(`row-${all[1].id}`)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Back to the experiments list" }),
+    ).toBeVisible();
+  });
+
+  it("offers no runs view on a dataset without experiments", async () => {
+    setLayout(layoutKey(null, EXPERIMENT_TAB_SURFACE), emptyLayout());
+    openTab();
+    expect(await screen.findByText(FIRST_RUN)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Open the runs view" }),
+    ).toBeNull();
   });
 
   it("lists a dataset's other experiments under the runs view when it has no runs", async () => {

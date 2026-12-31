@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, screen } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "src/utils/test-utils";
 import { useTabStore } from "src/sections/projects/LLMTracing/tabStore";
@@ -67,7 +67,7 @@ describe("TraceDetailDrawerV2 Save as new view", () => {
     client.clear();
   });
 
-  it("renders the disabled Share with project item in TraceDisplayPanel without Save as new view", async () => {
+  it("renders the enabled Share with project item in TraceDisplayPanel without Save as new view", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -95,8 +95,7 @@ describe("TraceDetailDrawerV2 Save as new view", () => {
 
     expect(screen.queryByText(/Save as new view/i)).not.toBeInTheDocument();
     const shareBtn = screen.getByRole("button", { name: /Share with project/i });
-    expect(shareBtn).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(shareBtn);
+    expect(shareBtn).not.toHaveAttribute("aria-disabled");
     expect(useTabStore.getState().saveAsNewRequested).toBe(false);
 
     panel.unmount();

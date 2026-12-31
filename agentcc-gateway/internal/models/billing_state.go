@@ -114,17 +114,9 @@ type BillingState struct {
 	CallCapUSD *float64
 	// Maximum is what the call may cost over all its attempts, nil for no limit.
 	// OutputCeiling is the largest limit that credits may choose for the next
-	// attempt under it, 0 for any. OutputLimitVendor is the maker whose own API the
-	// next attempt goes to (providers.OutputLimitVendor).
-	Maximum           *CallMaximum
-	OutputCeiling     int
-	OutputLimitVendor string
-	ToOpenRouter      bool
-	ToPerplexity      bool // its own API, which names its models without a prefix
-	// SendsTool says which tools, besides functions, the adapter of the next attempt
-	// sends on; nil for all, and for the fields of the body that ask for one.
-	SendsTool              func(name string) bool `json:"-"`
-	DearerField            string                 // a field that the Messages body has and its translation drops (agentbudget)
+	// attempt under it, 0 for any.
+	Maximum                *CallMaximum
+	OutputCeiling          int
 	RunBudgetRemainingUSD  *float64
 	CreditsRemainingMicros *int64
 
@@ -169,13 +161,10 @@ type CallMaximum struct {
 	MaxTokens, MaxCompletionTokens *int
 	Clamped                        string
 	DefaultOutput                  int
-	// AttemptMicros is the most that the next attempt can cost. RunHeld is what
-	// the call holds on its run, -1 before that and without a run that has a limit.
+	// AttemptMicros is what the next attempt counts as: the most that it can cost on
+	// credits, its estimate on an own key. RunHeld is what the call holds on its run,
+	// -1 before that and without a run that has a limit.
 	AttemptMicros, RunHeld int64
-	// ListedFees is the part of AttemptMicros that is for searches and for reading
-	// files on an own key. The recorded cost of a call has no such list price, so a run
-	// holds it and never counts it as spent.
-	ListedFees int64
 	// CostOf is the most that the next attempt is charged for its usage, at the
 	// price that it was checked at; nil without a price.
 	CostOf func(*Usage) int64 `json:"-"`

@@ -15,10 +15,13 @@ import { collabSystemColumns } from "../collabColumnDefs";
 import { dataGridCatalog } from "../useDataGridLayout";
 
 describe("HO D4 · optional Row info columns", () => {
-  it("offers Comments and Assigned to where served, Tags when a row has tags", () => {
+  it("offers Comments and Assigned to where each is offered, Tags when a row has tags", () => {
     expect(collabCatalogEntries({}).map((e) => e.id)).toEqual([]);
+    const onlyAssigned = collabCatalogEntries({ assigned: true });
+    expect(onlyAssigned.map((e) => e.id)).toEqual([COLLAB_COLUMN.assigned]);
+    const every = { comments: true, assigned: true, hasTags: true };
     expect(
-      collabCatalogEntries({ served: true, hasTags: true }).map((e) => [
+      collabCatalogEntries(every).map((e) => [
         e.id,
         e.label,
         e.defaultVisible,
@@ -33,7 +36,7 @@ describe("HO D4 · optional Row info columns", () => {
     expect(datasetHasTags({ counts: { tags: {} } })).toBe(false);
     // The catalog keeps its own order and appends them after Updated.
     const ids = dataGridCatalog([{ id: "c1", name: "q", role: "input" }], {
-      collab: collabCatalogEntries({ served: true }),
+      collab: collabCatalogEntries({ comments: true, assigned: true }),
     }).map((c) => c.id);
     expect(ids.slice(-3)).toEqual([
       "system:updated",

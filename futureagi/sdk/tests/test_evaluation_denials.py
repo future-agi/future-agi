@@ -12,11 +12,13 @@ from django.utils import timezone
 from ee.usage.exceptions import UsageLimitExceeded
 from ee.usage.schemas.events import CheckResult
 from sdk.tests import test_evaluations as evaluation_fixtures
+from tfc.tests import usage_refusal_fixtures
 from tfc.utils.evaluation_denials import EvaluationDenied, EvaluationRateLimited
 
 api_key = evaluation_fixtures.api_key
 eval_template = evaluation_fixtures.eval_template
 sdk_client = evaluation_fixtures.sdk_client
+usage_refusals = usage_refusal_fixtures.usage_refusals
 
 
 @pytest.fixture
@@ -926,3 +928,117 @@ def test_sdk_legacy_eval_gates_turing_off_cloud(
         eng.assert_not_called()
     else:
         assert response.status_code != 402, response.data
+
+
+@pytest.mark.django_db
+def test_new_eval_over_the_free_limit_keeps_its_402_and_is_reported(
+    sdk_client, eval_template, organization, metering, usage_refusals
+):
+    metering.return_value = CheckResult(
+        allowed=False,
+        error_code="FREE_TIER_LIMIT",
+        reason="Free tier AI credits limit reached",
+        dimension="ai_credits",
+        current_usage=2000,
+        limit=2000,
+    )
+    with patch("tfc.ee_gates.turing_oss_gate_response", return_value=None):
+        response = sdk_client.post(
+            "/sdk/api/v1/new-eval/",
+            {
+                "eval_name": eval_template.name,
+                "inputs": {"input": "hello", "output": "world"},
+            },
+            format="json",
+        )
+
+    assert response.status_code == 402, response.data
+    assert {
+        key: response.data[key]
+        for key in ("error_code", "dimension", "current_usage", "limit")
+    } == {
+        "error_code": "FREE_TIER_LIMIT",
+        "dimension": "ai_credits",
+        "current_usage": 2000,
+        "limit": 2000,
+    }
+    usage_refusals.assert_one_warning(
+        organization.id, "FREE_TIER_LIMIT", current_usage=2000, limit=2000
+    )
+
+
+# The check runs again when the logged call type is another one than the caller's.
+@pytest.mark.parametrize("refused_at", ["first_check", "logged_call_type"])
+@pytest.mark.parametrize("path", ["sdk", "run_eval_func"])
+def test_every_usage_refusal_of_an_evaluation_is_reported_once(
+    metering, usage_refusals, path, refused_at
+):
+    from model_hub.views.utils import evals as evals_module
+    from sdk.utils import evaluations
+
+    paused = CheckResult(
+        allowed=False,
+        error_code="BUDGET_PAUSED",
+        reason="Usage is paused",
+        dimension="ai_credits",
+    )
+    first = refused_at == "first_check"
+    metering.side_effect = [paused] if first else [CheckResult(allowed=True), paused]
+    row = SimpleNamespace(
+        status="processing",
+        config="{}",
+        api_call_type=SimpleNamespace(name="another_call_type"),
+        save=MagicMock(),
+    )
+    org = SimpleNamespace(id="org-1")
+    template = SimpleNamespace(
+        id="template-1", name="t", eval_type="llm", model=None, config={}
+    )
+    runner = MagicMock()
+    runner.map_fields.return_value = {"input": "hello"}
+
+    with (
+        patch.object(
+            evaluations, "log_and_deduct_cost_for_api_request", return_value=row
+        ),
+        patch.object(
+            evals_module, "log_and_deduct_cost_for_api_request", return_value=row
+        ),
+        patch.object(
+            evals_module,
+            "_prepare_eval_template_for_call",
+            return_value=(template, None, False),
+        ),
+        patch.object(
+            evals_module,
+            "_build_eval_setup",
+            return_value=(runner, MagicMock(), "CustomPromptEvaluator", False),
+        ),
+        pytest.raises(UsageLimitExceeded) as refused,
+    ):
+        if path == "sdk":
+            evaluations._log_and_deduct_cost_for_standalone_eval(
+                SimpleNamespace(id="user-1"),
+                template,
+                False,
+                {"input": "hello"},
+                model="turing_flash",
+                organization=org,
+            )
+        else:
+            evals_module.run_eval_func(
+                config={},
+                mappings={"input": "hello"},
+                template=template,
+                org=org,
+                model="turing_flash",
+                with_examples=False,
+            )
+
+    assert refused.value.check_result is paused
+    if first:
+        row.save.assert_not_called()
+    else:
+        assert row.status == "error"
+        row.save.assert_called_once_with(update_fields=["status"])
+    usage_refusals.assert_one_warning("org-1")

@@ -698,6 +698,11 @@ def test_a_row_with_more_than_one_situation_cell_is_not_read(
             (State.NOT_CAPTURED, Cause.NO_RECORD, None, None),
         ),
         (
+            {"call_metadata": {"scenario_name": "Refunds"}},
+            True,
+            (State.NOT_CAPTURED, Cause.NO_RECORD, None, None),
+        ),
+        (
             {"persona": "Bob", "scenario": "Bob wants an exchange."},
             False,
             (State.PRESENT, None, "call_row_situation", "Bob wants an exchange."),

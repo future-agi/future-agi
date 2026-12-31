@@ -96,37 +96,40 @@ class TestResolvePrivateBucket:
         log_error.assert_called_once()
         assert log_error.call_args.args[0] == "private_storage_bucket_unset_deprecated"
 
+    @pytest.mark.parametrize("accepted", [False, True], ids=["unset", "accepted"])
     @pytest.mark.parametrize("bundled", [False, True], ids=["unbundled", "bundled"])
-    def test_external_gcs_unset_fails_closed(self, settings, monkeypatch, bundled):
-        settings.UPLOAD_BUCKET_NAME = "futureagi-eu-uploads"
+    def test_external_gcs_unset_keeps_the_upload_bucket_with_one_error_log(
+        self, settings, monkeypatch, bundled, accepted
+    ):
+        settings.UPLOAD_BUCKET_NAME = "example-uploads"
         settings.PRIVATE_STORAGE_BUCKET = ""
-        settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = False
+        settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = accepted
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
         monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", bundled)
 
-        with pytest.raises(
-            private_storage.PrivateStorageConfigurationError,
-            match="PRIVATE_STORAGE_BUCKET is required when STORAGE_BACKEND=gcs",
-        ):
-            private_storage.resolve_private_bucket()
-
-    def test_external_gcs_break_glass_allows_fallback_with_error_log(
-        self, settings, monkeypatch
-    ):
-        settings.UPLOAD_BUCKET_NAME = "futureagi-eu-uploads"
-        settings.PRIVATE_STORAGE_BUCKET = ""
-        settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = True
-        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
-        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
-
         with patch.object(private_storage.logger, "error") as log_error:
-            assert private_storage.resolve_private_bucket() == "futureagi-eu-uploads"
-            assert private_storage.resolve_private_bucket() == "futureagi-eu-uploads"
+            assert private_storage.resolve_private_bucket() == "example-uploads"
+            assert private_storage.resolve_private_bucket() == "example-uploads"
 
         log_error.assert_called_once()
         assert (
             log_error.call_args.args[0] == "private_storage_insecure_gcs_single_bucket"
         )
+        assert log_error.call_args.kwargs["accepted_by_operator"] is accepted
+
+    def test_external_gcs_rejects_the_upload_bucket_as_private_bucket(
+        self, settings, monkeypatch
+    ):
+        settings.UPLOAD_BUCKET_NAME = "example-uploads"
+        settings.PRIVATE_STORAGE_BUCKET = "example-uploads"
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
+
+        with pytest.raises(
+            private_storage.PrivateStorageConfigurationError,
+            match="must differ from UPLOAD_BUCKET_NAME",
+        ):
+            private_storage.check_private_storage_on_startup()
 
 
 class TestEnsurePrivateBucket:
@@ -753,7 +756,25 @@ class TestAuditFixesAndOssBoundary:
 
         build_client.assert_not_called()
 
-    def test_setup_checks_fails_closed_on_misconfigured_gcs_and_probes_private_bucket(
+    def test_check_private_storage_on_startup_starts_on_gcs_with_one_bucket(
+        self, settings, monkeypatch
+    ):
+        settings.UPLOAD_BUCKET_NAME = "example-uploads"
+        settings.PRIVATE_STORAGE_BUCKET = ""
+        settings.ALLOW_INSECURE_GCS_SINGLE_BUCKET = False
+        monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
+        monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
+
+        with (
+            patch.object(storage_client, "build_storage_client") as build_client,
+            patch.object(private_storage.logger, "error") as log_error,
+        ):
+            private_storage.check_private_storage_on_startup()
+
+        build_client.assert_not_called()
+        log_error.assert_called_once()
+
+    def test_setup_checks_probes_the_buckets_a_gcs_install_uses(
         self, settings, monkeypatch
     ):
         from tfc.views import setup_checks
@@ -767,7 +788,12 @@ class TestAuditFixesAndOssBoundary:
         monkeypatch.setattr(storage_client, "STORAGE_BACKEND", "gcs")
         monkeypatch.setattr(storage_client, "STORAGE_BUNDLED", False)
 
-        assert setup_checks._object_storage_up() is False
+        with patch("tfc.views.setup_checks.boto3.client") as factory:
+            assert setup_checks._object_storage_up() is True
+            assert [
+                call.kwargs["Bucket"]
+                for call in factory.return_value.head_bucket.call_args_list
+            ] == ["futureagi-eu-uploads"]
 
         settings.PRIVATE_STORAGE_BUCKET = "futureagi-eu-private"
         with patch("tfc.views.setup_checks.boto3.client") as factory:

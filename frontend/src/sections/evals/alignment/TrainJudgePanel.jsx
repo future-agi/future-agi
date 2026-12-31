@@ -1,13 +1,19 @@
 import React, { useState } from "react";
 import PropTypes from "prop-types";
-import { Button, Stack, TextField, Tooltip, Typography } from "@mui/material";
+import {
+  Alert,
+  Button,
+  Stack,
+  TextField,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import Section from "src/components/section";
-import { useAgreement } from "./alignmentApi";
+import { scoreErrorOf, useAgreement } from "./alignmentApi";
 import TunedJudgeCheck from "./TunedJudgeCheck";
 import {
   TRAIN_DONE,
   leakActionsOf,
-  leftOutTestRows,
   sharesReason,
   splitParams,
   trainingFilesOf,
@@ -32,38 +38,30 @@ const download = (file) => {
 /**
  * Train a smaller judge (W7-2, owner decision 2: export, no trainer): the
  * labelled rows split into train / validation / test files, then the held-out
- * check of a tuned judge on the test rows before it is used. The check runs
- * on the definition the tuned judge would be saved on: this eval's current
- * version, or, for a built-in rule, its editable copy's (on the built-in's
- * labels), so the version's checked_on describes that version.
+ * check of a tuned judge on the test rows before it is used.
  */
-const TrainJudgePanel = ({
-  templateId,
-  templateName,
-  mode,
-  editableCopy,
-  report,
-}) => {
+const TrainJudgePanel = ({ templateId, templateName, report }) => {
   const [form, setForm] = useState(EMPTY);
   const [shares, setShares] = useState(null);
   const [downloaded, setDownloaded] = useState(false);
   const [leaveOut, setLeaveOut] = useState({});
   const reason = sharesReason(form);
-  const base = { source: report.source_key, ...splitParams(shares) };
   const prepared = useAgreement(
     templateId,
-    { ...base, include: "training" },
+    {
+      source: report.source_key,
+      ...splitParams(shares),
+      include: "training",
+    },
     { enabled: Boolean(shares) },
   );
-  const training = prepared.data?.training ?? null;
+  const training = shares ? prepared.data?.training ?? null : null;
   const plan = training ? trainingPlanOf(training, leaveOut) : null;
-  const excluded = leftOutTestRows(plan);
   const files = plan ? trainingFilesOf(training, plan) : [];
-  const testN = (training?.split?.test?.length ?? 0) - excluded.length;
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  // A rule kind that reads no judge (W7-SCOPE §2.6) has no judge to train.
-  if (!mode) return null;
+  // An evaluator that reads no judge model has no judge to train.
+  if (!report.judge_model) return null;
   return (
     <Section
       variant="panel"
@@ -72,10 +70,11 @@ const TrainJudgePanel = ({
     >
       <Stack gap={1.5}>
         <Typography typography="s3" color="text.secondary">
-          Export these labelled rows as a training set: the judge&apos;s inputs
-          and each reviewer&apos;s verdict (and note) as OpenAI fine-tuning
-          JSONL. Tune a model with your provider, then check it here on the test
-          rows before it judges anything.
+          Export these labelled rows as OpenAI fine-tuning JSONL: the
+          judge&apos;s instructions and inputs, and the reviewers&apos; verdict
+          with why. The files hold content of your dataset. Tune a model with
+          your provider, then check it here on the test rows before it judges
+          anything.
         </Typography>
         <Stack direction="row" gap={1} alignItems="flex-end" flexWrap="wrap">
           {[
@@ -99,7 +98,7 @@ const TrainJudgePanel = ({
               <Button
                 size="small"
                 variant="outlined"
-                disabled={Boolean(reason)}
+                disabled={Boolean(reason) || prepared.isFetching}
                 onClick={() => {
                   setShares({ ...form });
                   setLeaveOut({});
@@ -116,6 +115,11 @@ const TrainJudgePanel = ({
           <Typography typography="s3" color="text.secondary">
             {reason}
           </Typography>
+        ) : null}
+        {prepared.isError ? (
+          <Alert severity="error" data-testid="w7-train-error">
+            {scoreErrorOf(prepared.error)}
+          </Alert>
         ) : null}
         {plan ? (
           <Stack gap={0.75} data-testid="w7-train-plan">
@@ -167,18 +171,14 @@ const TrainJudgePanel = ({
           </Stack>
         ) : null}
         {plan ? (
+          // Other files have other test rows: the check is then owed again.
           <TunedJudgeCheck
+            key={JSON.stringify([shares, leaveOut])}
             templateId={templateId}
             templateName={templateName}
-            mode={mode}
-            editableCopy={editableCopy}
             report={report}
             shares={shares}
-            base={base}
-            excluded={excluded}
-            testN={testN}
             plan={plan}
-            planKey={JSON.stringify([shares, leaveOut])}
           />
         ) : null}
       </Stack>
@@ -189,8 +189,6 @@ const TrainJudgePanel = ({
 TrainJudgePanel.propTypes = {
   templateId: PropTypes.string.isRequired,
   templateName: PropTypes.string,
-  mode: PropTypes.string,
-  editableCopy: PropTypes.object,
   report: PropTypes.object.isRequired,
 };
 

@@ -1,5 +1,6 @@
 """Tests for the bounded orphaned execution reservation sweeper."""
 
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -7,6 +8,7 @@ import pytest
 from django.utils import timezone
 
 from accounts.models import Organization, User, Workspace
+from simulate.models.hosted_harness import HostedHarnessJob
 from simulate.models.run_test import RunTest
 from simulate.models.test_execution import TestExecution
 from simulate.services.call_rerun import (
@@ -17,6 +19,7 @@ from simulate.services.stranded_runs_sweep import (
     ORPHAN_RESERVATION_GRACE,
     REASON_ORPHANED_RESERVATION,
     sweep_orphaned_execution_reservations,
+    sweep_stranded_test_executions,
 )
 
 
@@ -274,6 +277,7 @@ class TestOrphanedExecutionReservationSweep:
             status=TestExecution.ExecutionStatus.RUNNING,
             execution_metadata={},
             updated_at=old_ts,
+            picked_up=True,
         )
         recent_running = _make_execution(
             org=organization,
@@ -282,6 +286,7 @@ class TestOrphanedExecutionReservationSweep:
             status=TestExecution.ExecutionStatus.RUNNING,
             execution_metadata={},
             updated_at=recent_ts,
+            picked_up=True,
         )
         completed_exec = _make_execution(
             org=organization,
@@ -308,6 +313,257 @@ class TestOrphanedExecutionReservationSweep:
         assert legacy_running.status == TestExecution.ExecutionStatus.FAILED
         assert recent_running.status == TestExecution.ExecutionStatus.RUNNING
         assert completed_exec.status == TestExecution.ExecutionStatus.COMPLETED
+
+    @pytest.mark.parametrize(
+        ("run_status", "execution_metadata", "picked_up"),
+        [
+            # An SDK caller's chats, or prompt chats, still talking or graded.
+            ("running", {"grading_snapshot": {"evals": []}}, False),
+            ("evaluating", {"grading_snapshot": {"evals": []}}, False),
+            # A finished platform run whose evaluations are run again: nothing
+            # but its status says so.
+            ("evaluating", {"result_sink": "native_temporal"}, False),
+            ("evaluating", {"result_sink": "hosted_runner"}, False),
+            # A hosted run being graded, for the first time or for an added
+            # evaluator: it keeps the mark after its workflow has ended.
+            ("evaluating", {"result_sink": "hosted_runner"}, True),
+            ("evaluating", {"result_sink": "hosted_harness"}, True),
+            # A server died while rerunning one finished chat's evaluations;
+            # the run's other chats still go on.
+            (
+                "running",
+                {
+                    EVAL_ONLY_CLAIM_KEY: {
+                        "token": "dead-claim-on-a-live-run",
+                        "claimed_at": "2020-01-01T00:00:00+00:00",
+                    }
+                },
+                False,
+            ),
+        ],
+        ids=[
+            "chats",
+            "chat-scoring",
+            "regrade",
+            "hosted-regrade",
+            "hosted-scoring",
+            "environment-scoring",
+            "live-chats",
+        ],
+    )
+    def test_a_run_nothing_reserved_is_left_alone(
+        self,
+        organization,
+        workspace,
+        user,
+        run_status,
+        execution_metadata,
+        picked_up,
+    ):
+        now = timezone.now()
+        execution = _make_execution(
+            org=organization,
+            workspace=workspace,
+            user=user,
+            status=run_status,
+            execution_metadata=execution_metadata,
+            updated_at=now - timedelta(hours=2),
+            picked_up=picked_up,
+        )
+
+        with patch(
+            "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+            return_value=False,
+        ):
+            counts = sweep_orphaned_execution_reservations(
+                now=now, organization_id=organization.id
+            )
+
+        assert counts["terminalized"] == 0
+        execution.refresh_from_db()
+        assert execution.status == run_status
+        assert execution.error_reason is None
+
+    def test_an_environment_run_from_before_result_sinks_is_left_scoring(
+        self, organization, workspace, user
+    ):
+        now = timezone.now()
+        execution = _make_execution(
+            org=organization,
+            workspace=workspace,
+            user=user,
+            status=TestExecution.ExecutionStatus.EVALUATING,
+            execution_metadata={},
+            updated_at=now - timedelta(hours=2),
+            picked_up=True,
+        )
+        HostedHarnessJob.no_workspace_objects.create(
+            organization=organization,
+            workspace=workspace,
+            run_test=execution.run_test,
+            test_execution=execution,
+            run_id=uuid.uuid4(),
+            idempotency_key=f"hh-{uuid.uuid4().hex}",
+            request_digest=f"sha256:{'0' * 64}",
+            schema_version="v1",
+            seed=1,
+            scenario_count=1,
+            artifact_level="standard",
+            max_artifact_bytes=1024,
+            deadline_at=now - timedelta(hours=1),
+            payload={},
+        )
+
+        with (
+            patch(
+                "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.stranded_runs_sweep.workflow_running_by_id",
+                return_value=False,
+            ),
+        ):
+            counts = sweep_orphaned_execution_reservations(
+                now=now, organization_id=organization.id
+            )
+
+        assert counts["terminalized"] == 0
+        execution.refresh_from_db()
+        assert execution.status == TestExecution.ExecutionStatus.EVALUATING
+
+    @pytest.mark.parametrize("sink", ["hosted_runner", "hosted_harness"])
+    @pytest.mark.parametrize(
+        "reservation",
+        [
+            {
+                EVAL_ONLY_CLAIM_KEY: {
+                    "token": "dead-claim",
+                    "claimed_at": "2020-01-01T00:00:00+00:00",
+                }
+            },
+            {"active_rerun_workflow_id": "wf-gone"},
+        ],
+        ids=["claim", "workflow"],
+    )
+    def test_a_lost_evaluation_rerun_of_a_hosted_run_is_still_closed(
+        self, organization, workspace, user, sink, reservation
+    ):
+        now = timezone.now()
+        execution = _make_execution(
+            org=organization,
+            workspace=workspace,
+            user=user,
+            status=TestExecution.ExecutionStatus.EVALUATING,
+            execution_metadata={"result_sink": sink, **reservation},
+            updated_at=now - timedelta(hours=2),
+            picked_up=True,
+        )
+
+        with (
+            patch(
+                "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.stranded_runs_sweep.workflow_running_by_id",
+                return_value=False,
+            ),
+        ):
+            counts = sweep_orphaned_execution_reservations(
+                now=now, organization_id=organization.id
+            )
+
+        assert counts["terminalized"] == 1
+        execution.refresh_from_db()
+        assert execution.status == TestExecution.ExecutionStatus.FAILED
+        assert execution.error_reason == REASON_ORPHANED_RESERVATION
+
+    def test_unreserved_runs_do_not_hide_a_lost_reservation(
+        self, organization, workspace, user
+    ):
+        now = timezone.now()
+        old_ts = now - timedelta(hours=2)
+        for _ in range(3):
+            _make_execution(
+                org=organization,
+                workspace=workspace,
+                user=user,
+                status=TestExecution.ExecutionStatus.RUNNING,
+                execution_metadata={"grading_snapshot": {"evals": []}},
+                updated_at=old_ts,
+            )
+        lost = _make_execution(
+            org=organization,
+            workspace=workspace,
+            user=user,
+            status=TestExecution.ExecutionStatus.EVALUATING,
+            execution_metadata={"active_rerun_workflow_id": "wf-gone"},
+            updated_at=now - timedelta(hours=1),
+            picked_up=True,
+        )
+
+        with (
+            patch(
+                "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+                return_value=False,
+            ),
+            patch(
+                "simulate.services.stranded_runs_sweep.workflow_running_by_id",
+                return_value=False,
+            ),
+        ):
+            counts = sweep_orphaned_execution_reservations(
+                now=now, organization_id=organization.id, batch_limit=2
+            )
+
+        assert counts["checked"] == 1
+        assert counts["terminalized"] == 1
+        lost.refresh_from_db()
+        assert lost.status == TestExecution.ExecutionStatus.FAILED
+
+    def test_abandoned_sdk_runs_do_not_hide_a_stranded_platform_run(
+        self, organization, workspace, user
+    ):
+        now = timezone.now()
+        ages = {"sdk": 5, "legacy_a": 4, "legacy_b": 3, "stranded": 1}
+        runs = {
+            name: _make_execution(
+                org=organization,
+                workspace=workspace,
+                user=user,
+                status=TestExecution.ExecutionStatus.PENDING,
+                execution_metadata=(
+                    {"result_sink": "sdk"}
+                    if name == "sdk"
+                    else {"result_sink": "native_temporal"}
+                    if name == "stranded"
+                    else {}
+                ),
+                picked_up=True,
+            )
+            for name in ages
+        }
+        for name, hours in ages.items():
+            old = now - timedelta(hours=hours)
+            TestExecution.no_workspace_objects.filter(id=runs[name].id).update(
+                created_at=old, started_at=old, updated_at=old
+            )
+
+        with (
+            patch(
+                "simulate.services.stranded_runs_sweep.test_execution_workflow_running",
+                return_value=False,
+            ),
+            patch("simulate.services.stranded_runs_sweep._BATCH_LIMIT", 1),
+        ):
+            sweep_stranded_test_executions(now=now)
+
+        for run in runs.values():
+            run.refresh_from_db()
+        assert runs["stranded"].status == TestExecution.ExecutionStatus.FAILED
+        for name in ("sdk", "legacy_a", "legacy_b"):
+            assert runs[name].status == TestExecution.ExecutionStatus.PENDING
 
     def test_scoped_sweep_does_not_mutate_other_organization(
         self, organization, workspace, user

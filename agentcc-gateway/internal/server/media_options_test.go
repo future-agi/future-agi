@@ -563,7 +563,7 @@ func TestSpeechRecordsTheInstructionsThatWereSent(t *testing.T) {
 			}
 		}
 	}
-	for option, want := range map[string]int{`"ab"`: 4, `{"a":1}`: 9, `null`: 2, `""`: 2} {
+	for option, want := range map[string]int{`"ab"`: 4, `{"a":1}`: 9, `{ "a" : 1 }`: 9, `null`: 2, `""`: 2} {
 		if got := (&models.SpeechRequest{Input: "hi", Options: models.MediaOptions{"instructions": json.RawMessage(option)}}).Characters(); got != want {
 			t.Errorf("instructions %s: %d characters, want %d", option, got, want)
 		}
@@ -655,8 +655,8 @@ func TestOwnMetadataAloneIsNoOption(t *testing.T) {
 func TestWhatIsLeftOutIsNamed(t *testing.T) {
 	const others = `"Stream":true,"say it":1,"Style":"vivid","seed":null,"x":{"a":1,"b":2,"a":3.50}`
 	for body, tc := range map[string]struct{ path, sent, left string }{
-		`{"model":"whisper-1","prompt":"a ferry",` + others + `}`:                               {"/v1/images/generations", `{"a":3.50,"b":2}`, "Stream,a field with another name"},
-		`{"model":"whisper-1","input":"good day","voice":"alloy","stream":true,` + others + `}`: {"/v1/audio/speech", `{"a":3.50,"b":2}`, "Stream,a field with another name,stream"},
+		`{"model":"whisper-1","prompt":"a ferry",` + others + `}`:                               {"/v1/images/generations", `{"b":2,"a":3.50}`, "Stream,a field with another name"},
+		`{"model":"whisper-1","input":"good day","voice":"alloy","stream":true,` + others + `}`: {"/v1/audio/speech", `{"b":2,"a":3.50}`, "Stream,a field with another name,stream"},
 	} {
 		vendor := &mediaVendor{}
 		srv := mediaAtOwnHost(t, vendor)

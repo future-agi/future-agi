@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/routing"
 )
 
 // OpenAI has an error event's code and message at the top, Azure one level down.
@@ -35,6 +36,9 @@ func TestErrorEventInAResponsesStream(t *testing.T) {
 		if apiErr.Status != tc.status || apiErr.UpstreamStatus != tc.status || apiErr.Code != tc.code ||
 			!strings.HasPrefix(apiErr.Message, tc.message) || strings.Contains(apiErr.Message, "secret-key-1") {
 			t.Errorf("%s: %+v", tc.event, apiErr)
+		}
+		if !routing.MatchesFailoverStatus([]int{http.StatusBadGateway}, err) {
+			t.Errorf("%s: a failover list with 502 does not move the request on", tc.event)
 		}
 	}
 }

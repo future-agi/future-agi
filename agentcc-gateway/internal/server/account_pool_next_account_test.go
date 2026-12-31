@@ -61,7 +61,7 @@ func nextAccountGateway(t *testing.T, orgCfg *tenant.OrgConfig, up *poolUpstream
 			case "custom":
 				r.Models = append(r.Models, openRouterAccountModel)
 			}
-			r.DailyTokenCap = 100000 // so that a call reserves tokens
+			r.DailyTokenCap = 100000 // so that a call has a reservation
 		})
 	}
 	return g, ids
@@ -126,7 +126,7 @@ func TestNextConnectedAccountFollowsTheRules(t *testing.T) {
 					if view := quota.Snapshot(acct); view.TotalFailovers != 0 || view.TotalRequests != 0 {
 						t.Errorf("%s was not called, but its record changed: %+v", p, view)
 					}
-					if _, ok := quota.Reserve(acct, acct.DailyTokenCap, 0); !ok {
+					if quota.OpenReservations(ids[p]) != 0 {
 						t.Errorf("%s was not called, but holds a reservation", p)
 					}
 				}

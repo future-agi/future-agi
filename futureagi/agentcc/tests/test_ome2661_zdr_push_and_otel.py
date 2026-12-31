@@ -10,7 +10,9 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
+from datetime import timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,7 +21,7 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 
 from accounts.models import Organization, User, Workspace
 from agentcc.models import AgentccOrgConfig
-from agentcc.services import config_push
+from agentcc.services import config_push, log_ingestion
 from ee.usage.models.retention_policy import (
     GatewayLogStorageModeChoices,
     OrganizationRetentionPolicy,
@@ -34,6 +36,7 @@ from ee.usage.services.retention_policy import (
 from ee.usage.views.retention_policy import RetentionPolicyUpdateView
 from model_hub.models.ai_model import AIModel
 from tfc.utils.payload_storage import payload_storage
+from tracer.ee_boundary import NOT_BILLED
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
 from tracer.utils import create_otel_span as single_span_mod
@@ -470,6 +473,70 @@ class TestOTelZDRIngestionGuard:
         assert resp.status_code == 201
         assert resp.data["result"] == {"ids": []}
         mock_create.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("since_creation", "saved_off", "kept"),
+        [
+            (timedelta(days=1), False, True),
+            (timedelta(days=-1), False, False),
+            (timedelta(days=1), True, False),
+        ],
+        ids=["older organization", "new organization", "older, turned off"],
+    )
+    def test_cloud_organization_from_before_log_pricing_keeps_its_gateway_spans(
+        self, organization, monkeypatch, since_creation, saved_off, kept
+    ):
+        monkeypatch.setattr(
+            log_ingestion,
+            "stored_logs_before_the_price",
+            lambda org_id: (
+                str(org_id) == str(organization.id)
+                and organization.created_at < organization.created_at + since_creation
+            ),
+        )
+        if saved_off:
+            _set_retention_mode(organization, GatewayLogStorageModeChoices.OFF)
+        gw = _gateway_span(via="attr")
+
+        with patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True):
+            spans, dropped = gateway_zdr.filter_gateway_otel_spans(
+                [gw], organization.id
+            )
+
+        assert (spans, dropped) == (([gw], 0) if kept else ([], 1))
+
+    @pytest.mark.django_db(transaction=True)
+    def test_create_otel_span_stores_a_gateway_span_of_an_older_cloud_organization(
+        self, auth_client, organization, monkeypatch
+    ):
+        monkeypatch.setattr(
+            log_ingestion,
+            "stored_logs_before_the_price",
+            lambda org_id: str(org_id) == str(organization.id),
+        )
+        now = time.time_ns()
+        span = {
+            **_gateway_span(via="attr"),
+            "start_time": now - 1_000_000_000,
+            "end_time": now,
+            "parent_id": None,
+            "events": [],
+            "status": "OK",
+        }
+
+        with (
+            patch("ee.usage.deployment.DeploymentMode.is_cloud", return_value=True),
+            patch("tracer.ee_boundary.check_usage", return_value=NOT_BILLED),
+        ):
+            resp = auth_client.post(
+                "/tracer/observation-span/create_otel_span/", [span], format="json"
+            )
+
+        assert resp.status_code == 201, resp.json()
+        (span_id,) = resp.json()["result"]["ids"]
+        assert ObservationSpan.objects.filter(
+            id=span_id, org_id=organization.id
+        ).exists()
 
     def test_otlp_http_views_strip_gateway_spans_before_redis(self, organization):
         ws = Workspace.objects.create(organization=organization, name="http-otlp-ws")

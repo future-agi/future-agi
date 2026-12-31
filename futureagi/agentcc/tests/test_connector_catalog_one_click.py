@@ -998,6 +998,623 @@ def test_pending_client_approval_is_not_marked_one_click_ready():
     assert enriched["providers"][0].get("connect") is None
 
 
+def test_square_mcp_pending_client_approval_card_consistency_with_and_without_platform_client(
+    tmp_path, monkeypatch
+):
+    """A [dcr, preregistered] provider with pending clientApproval (like square/mcp)
+    must stay 100% consistent across is_platform_oauth_client_configured,
+    connector_catalog._app_record, enrich_app_one_click, and ConnectorCatalogAppView:
+    - Without a configured platform client: no false 1-click badge, connect.state is
+      registration_required, own_app.required is True, availability is needs_setup.
+    - With a configured platform client: 1-click oauth_platform ready, connect.state is
+      ready, own_app is not required, availability is available, supports_one_click_oauth
+      is True.
+    - A DCR-only pending-approval provider (like gamma/mcp) never claims oauth_platform
+      even if a stray client entry exists.
+    """
+    from agentcc.services import connector_catalog as cc
+    from agentcc.services import connector_catalog_filter as ccf
+
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "true")
+
+    square_app = {
+        "id": "square",
+        "version": "1.0.0",
+        "name": "Square",
+        "description": "Payments and commerce",
+        "eeCategory": "commerce",
+        "group": "other",
+        "categories": ["payments"],
+        "tags": ["payments"],
+        "docsUrl": "https://developer.squareup.com/docs/mcp",
+        "defaultProvider": "mcp",
+        "lifecycle": {"status": "active"},
+        "vendor": {"name": "Square", "domains": ["squareup.com"]},
+    }
+    square_mcp = {
+        "id": "mcp",
+        "app": "square",
+        "version": "1.1.1",
+        "kind": "vendor_mcp",
+        "publisher": "vendor",
+        "vendorStatus": {"label": "beta"},
+        "hosted": True,
+        "trusted": False,
+        "accountModes": ["agent", "user"],
+        "transport": {
+            "kind": "http",
+            "url": "https://mcp.squareup.com/mcp",
+            "era": "auto",
+        },
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "authorizeUrl": "https://mcp.squareup.com/authorize",
+                "tokenUrl": "https://mcp.squareup.com/token",
+                "scopes": [],
+                "pkce": True,
+                "tokenBody": "form",
+                "clientAuth": "body",
+                "registration": ["dcr", "preregistered"],
+            },
+            "clientApproval": {
+                "required": True,
+                "program": "Square MCP DCR redirect-URI domain allowlist",
+                "url": "https://forms.gle/tFJLDX4skizJMp9X8",
+                "source": "https://developer.squareup.com/docs/mcp",
+            },
+        },
+        "tools": {"source": "upstream_mcp", "defaultPosture": "ask"},
+        "pricing": {"model": "vendor_plan"},
+        "quality": {"tier": "listed", "owner": "connectors"},
+        "lifecycle": {"status": "active"},
+    }
+    gamma_app = {
+        "id": "gamma",
+        "version": "1.0.0",
+        "name": "Gamma",
+        "description": "Presentations",
+        "eeCategory": "productivity",
+        "group": "other",
+        "categories": ["design"],
+        "tags": ["presentations"],
+        "docsUrl": "https://developers.gamma.app/docs/gamma-mcp-server",
+        "defaultProvider": "mcp",
+        "lifecycle": {"status": "active"},
+        "vendor": {"name": "Gamma", "domains": ["gamma.app"]},
+    }
+    gamma_mcp = {
+        "id": "mcp",
+        "app": "gamma",
+        "version": "1.0.1",
+        "kind": "vendor_mcp",
+        "publisher": "vendor",
+        "vendorStatus": {"label": "unknown"},
+        "hosted": True,
+        "trusted": False,
+        "accountModes": ["agent", "user"],
+        "transport": {
+            "kind": "http",
+            "url": "https://mcp.gamma.app/mcp",
+            "era": "auto",
+        },
+        "auth": {
+            "kind": "oauth2",
+            "oauth2": {
+                "authorizeUrl": "https://auth.gamma.app/oauth/authorize",
+                "tokenUrl": "https://auth.gamma.app/oauth/token",
+                "scopes": ["generate"],
+                "pkce": True,
+                "tokenBody": "form",
+                "clientAuth": "body",
+                "registration": ["dcr"],
+            },
+            "clientApproval": {
+                "required": True,
+                "program": "Gamma MCP redirect-URI allowlist",
+                "url": "https://developers.gamma.app/docs/gamma-mcp-server",
+                "source": "https://developers.gamma.app/docs/gamma-mcp-server",
+            },
+        },
+        "tools": {"source": "upstream_mcp", "defaultPosture": "ask"},
+        "pricing": {"model": "vendor_plan"},
+        "quality": {"tier": "listed", "owner": "connectors"},
+        "lifecycle": {"status": "active"},
+    }
+
+    bundle_file = tmp_path / "catalog.json"
+    bundle_file.write_text(
+        json.dumps(
+            {
+                "schema": "connector-catalog-bundle/v1",
+                "version": "2026.12.30.3",
+                "sha256": "0" * 64,
+                "sourceCommit": "1" * 40,
+                "apps": [square_app, gamma_app],
+                "providers": [square_mcp, gamma_mcp],
+                "platforms": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CATALOG_PATH", str(bundle_file))
+    monkeypatch.setattr(cc, "_cache", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+    monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+    try:
+
+        def _app_record_for(app_id: str) -> dict:
+            entry = cc.load_bundle().apps[app_id]
+            rec = cc._app_record(entry, [])
+            assert rec is not None
+            return rec
+
+        # 1. Without a Square platform client configured: NO false 1-click anywhere.
+        assert (
+            managed_catalog.is_platform_oauth_client_configured("square", square_mcp)
+            is False
+        )
+        assert (
+            ccf.classify_one_click_mode(
+                "square", square_mcp, upstream_oauth=True, dcr_enabled=True
+            )
+            is None
+        )
+        card_no_plat = _app_record_for("square")
+        prov_no_plat = card_no_plat["providers"][0]
+        assert card_no_plat["availability"] == "needs_setup"
+        assert card_no_plat["supports_one_click_oauth"] is False
+        assert prov_no_plat["connect"]["state"] == "registration_required"
+        assert prov_no_plat["connect"]["one_click_ready"] is False
+        assert prov_no_plat["connect"]["own_app"]["required"] is True
+
+        enriched_no_plat = ccf.enrich_app_one_click(
+            {**square_app, "providers": [square_mcp]},
+            upstream_oauth=True,
+            dcr_enabled=True,
+        )
+        assert enriched_no_plat["one_click"] is False
+        assert enriched_no_plat["one_click_mode"] is None
+        assert enriched_no_plat.get("supports_one_click_oauth") is not True
+
+        with (
+            patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
+            patch.object(catalog_views, "_add_catalog_available", return_value=True),
+            patch.object(
+                catalog_views.managed_tool_pricing,
+                "get_managed_pricing_summary",
+                return_value=None,
+            ),
+        ):
+            resp_no = catalog_views.ConnectorCatalogAppView.as_view()(
+                _make_catalog_request("/agentcc/connectors/catalog/square/"),
+                app_id="square",
+            )
+            assert resp_no.status_code == 200
+            res_no = resp_no.data["result"]
+            assert res_no["one_click"] is False
+            assert res_no["one_click_mode"] is None
+            assert res_no.get("supports_one_click_oauth") is not True
+
+        # 2. With a Square (and stray Gamma) platform client installed:
+        #    Square unlocks oauth_platform consistently across every layer,
+        #    while DCR-only Gamma stays blocked.
+        clients_file = tmp_path / "clients.json"
+        clients_file.write_text(
+            json.dumps(
+                {
+                    "square": {
+                        "client_id": "sq-platform-client-id",
+                        "client_secret": "sq-platform-client-secret",
+                    },
+                    "gamma": {
+                        "client_id": "gamma-stray-id",
+                        "client_secret": "gamma-stray-secret",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        clients_file.chmod(0o600)
+        monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+        monkeypatch.setattr(catalog_views, "_CACHED_KEY", None)
+        monkeypatch.setattr(catalog_views, "_CACHED_BUNDLE", None)
+
+        assert (
+            managed_catalog.is_platform_oauth_client_configured("square", square_mcp)
+            is True
+        )
+        assert (
+            ccf.classify_one_click_mode(
+                "square", square_mcp, upstream_oauth=True, dcr_enabled=True
+            )
+            == "oauth_platform"
+        )
+        card_plat = _app_record_for("square")
+        prov_plat = card_plat["providers"][0]
+        assert card_plat["availability"] == "available"
+        assert card_plat["supports_one_click_oauth"] is True
+        assert prov_plat["connect"]["state"] == "ready"
+        assert prov_plat["connect"]["one_click_ready"] is True
+        assert (prov_plat["connect"].get("own_app") or {}).get("required") is not True
+
+        enriched_plat = ccf.enrich_app_one_click(
+            {**square_app, "providers": [square_mcp]},
+            upstream_oauth=True,
+            dcr_enabled=True,
+        )
+        assert enriched_plat["one_click"] is True
+        assert enriched_plat["one_click_mode"] == "oauth_platform"
+        assert enriched_plat["supports_one_click_oauth"] is True
+        assert enriched_plat["providers"][0]["connect"]["state"] == "ready"
+        assert enriched_plat["providers"][0]["connect"]["one_click_ready"] is True
+        assert enriched_plat["providers"][0]["connect"]["registration"] == "platform"
+
+        with (
+            patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
+            patch.object(catalog_views, "_add_catalog_available", return_value=True),
+            patch.object(
+                catalog_views.managed_tool_pricing,
+                "get_managed_pricing_summary",
+                return_value=None,
+            ),
+        ):
+            resp_yes = catalog_views.ConnectorCatalogAppView.as_view()(
+                _make_catalog_request("/agentcc/connectors/catalog/square/"),
+                app_id="square",
+            )
+            assert resp_yes.status_code == 200
+            res_yes = resp_yes.data["result"]
+            assert res_yes["one_click"] is True
+            assert res_yes["one_click_mode"] == "oauth_platform"
+            assert res_yes["supports_one_click_oauth"] is True
+            assert res_yes["providers"][0]["connect"]["state"] == "ready"
+            assert res_yes["providers"][0]["connect"]["one_click_ready"] is True
+
+        # DCR-only pending-approval Gamma must NEVER claim oauth_platform.
+        assert (
+            managed_catalog.is_platform_oauth_client_configured("gamma", gamma_mcp)
+            is False
+        )
+        assert (
+            ccf.classify_one_click_mode(
+                "gamma", gamma_mcp, upstream_oauth=True, dcr_enabled=True
+            )
+            is None
+        )
+        gamma_card = _app_record_for("gamma")
+        assert gamma_card["availability"] == "needs_setup"
+        assert gamma_card["supports_one_click_oauth"] is False
+        assert gamma_card["providers"][0]["connect"]["state"] == "registration_required"
+        assert gamma_card["providers"][0]["connect"]["own_app"]["required"] is True
+    finally:
+        monkeypatch.setattr(cc, "_cache", None)
+
+
+def test_shipped_catalog_live_probe_drift_fixes_and_square_consistency(
+    tmp_path, monkeypatch
+):
+    """Verify the real shipped catalog.json.gz reflects all live-probe drift fixes
+    and keeps Square consistent across both catalog card paths with and without
+    an installed platform client."""
+    import gzip
+
+    from agentcc.services import connector_catalog as cc
+    from agentcc.services import connector_catalog_filter as ccf
+    from agentcc.services import connector_catalog_parts as parts
+
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "true")
+    monkeypatch.setattr(cc, "_cache", None)
+
+    with gzip.open(parts.bundle_path()) as fh:
+        raw = json.load(fh)
+    provs = {(p["app"], p["id"]): p for p in raw["providers"]}
+
+    # 1. synq-data URLs, qdrant CIMD, microsoft-entra-id scopes
+    assert (
+        provs[("synq-data", "mcp-oauth")]["transport"]["url"]
+        == "https://mcp.synq.io/mcp"
+    )
+    assert (
+        provs[("synq-data", "vendor-mcp")]["transport"]["url"]
+        == "https://mcp.synq.io/mcp"
+    )
+    assert provs[("qdrant", "mcp")]["auth"]["oauth2"]["registration"] == ["cimd"]
+    entra_scopes = provs[("microsoft-entra-id", "admin-mcp")]["auth"]["oauth2"][
+        "scopes"
+    ]
+    assert (
+        "https://mcp.svc.cloud.microsoft/admin/EntitlementMgmt-SubjectAccess.ReadWrite"
+        not in entra_scopes
+    )
+    assert "https://mcp.svc.cloud.microsoft/admin/MCP.Server.Access" in entra_scopes
+    assert "https://mcp.svc.cloud.microsoft/admin/User.Read" in entra_scopes
+
+    # 2. All 12 refused-DCR providers (7 oauth2 + 5 mcp_oauth) have pending clientApproval
+    #    and zero false 1-click badges without a configured platform client.
+    refused_dcr = (
+        "square",
+        "gamma",
+        "gitguardian",
+        "rudderstack",
+        "shippo",
+        "whatsapp-business",
+        "zoominfo",
+        "cartesia",
+        "docsend",
+        "highlevel",
+        "omnisend",
+        "tavus",
+    )
+    bundle = cc.load_bundle()
+    for app_id in refused_dcr:
+        prov = provs[(app_id, "mcp")]
+        approval = prov["auth"].get("clientApproval") or {}
+        assert approval.get("required") is True, app_id
+        assert not approval.get("approvedAt"), app_id
+        assert (
+            managed_catalog.is_platform_oauth_client_configured(app_id, prov) is False
+        ), app_id
+        assert (
+            ccf.classify_one_click_mode(
+                app_id, prov, upstream_oauth=True, dcr_enabled=True
+            )
+            is None
+        ), app_id
+        card = cc._app_record(bundle.apps[app_id], [])
+        assert card is not None, app_id
+        assert card["availability"] == "needs_setup", app_id
+        assert card["supports_one_click_oauth"] is False, app_id
+
+    # 3. With a Square platform client configured, shipped square/mcp unlocks oauth_platform cleanly.
+    clients_file = tmp_path / "square-clients.json"
+    clients_file.write_text(
+        json.dumps({"square": {"client_id": "sq-id", "client_secret": "sq-secret"}}),
+        encoding="utf-8",
+    )
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+    sq_prov = provs[("square", "mcp")]
+    assert (
+        sq_prov["auth"]["clientApproval"]["url"]
+        == "https://forms.gle/tFJLDX4skizJMp9X8"
+    )
+    assert (
+        managed_catalog.is_platform_oauth_client_configured("square", sq_prov) is True
+    )
+    assert (
+        ccf.classify_one_click_mode(
+            "square", sq_prov, upstream_oauth=True, dcr_enabled=True
+        )
+        == "oauth_platform"
+    )
+    sq_card = cc._app_record(bundle.apps["square"], [])
+    assert sq_card is not None
+    assert sq_card["availability"] == "available"
+    assert sq_card["supports_one_click_oauth"] is True
+    sq_mcp_card = next(p for p in sq_card["providers"] if p["id"] == "mcp")
+    assert sq_mcp_card["connect"]["state"] == "ready"
+    assert sq_mcp_card["connect"]["one_click_ready"] is True
+    assert (sq_mcp_card["connect"].get("own_app") or {}).get("required") is not True
+
+
+def test_pending_client_approval_mcp_oauth_ignores_stray_clients_and_approved_dcr_keeps_platform_fallback(
+    tmp_path, monkeypatch
+):
+    """Two invariants:
+    1. mcp_oauth providers with pending clientApproval (cartesia, docsend, highlevel,
+       omnisend, tavus, mongodb-atlas) have no tokenUrl and must NEVER fall through to
+       a stray installed platform client (even if clients_file contains an entry).
+    2. Approved DCR/CIMD-only oauth2 apps (no pending clientApproval, e.g. linear,
+       sentry) preserve origin/dev oauth_platform fallback when DCR 1-click is off.
+    """
+    import gzip
+
+    from agentcc.services import connector_catalog as cc
+    from agentcc.services import connector_catalog_filter as ccf
+    from agentcc.services import connector_catalog_parts as parts
+
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "true")
+    monkeypatch.setattr(cc, "_cache", None)
+
+    pending_mcp_oauth = (
+        "cartesia",
+        "docsend",
+        "highlevel",
+        "omnisend",
+        "tavus",
+        "mongodb-atlas",
+    )
+    approved_dcr_only = ("linear", "sentry")
+
+    clients_payload = {
+        app_id: {
+            "client_id": f"{app_id}-stray-client-id",
+            "client_secret": f"{app_id}-stray-client-secret",
+        }
+        for app_id in (*pending_mcp_oauth, *approved_dcr_only)
+    }
+    clients_file = tmp_path / "stray-and-approved-clients.json"
+    clients_file.write_text(json.dumps(clients_payload), encoding="utf-8")
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+
+    with gzip.open(parts.bundle_path()) as fh:
+        raw = json.load(fh)
+    provs = {(p["app"], p["id"]): p for p in raw["providers"]}
+    bundle = cc.load_bundle()
+
+    # 1. All 6 pending-approval mcp_oauth providers reject stray clients cleanly.
+    for app_id in pending_mcp_oauth:
+        prov = provs[(app_id, "mcp")]
+        assert prov["auth"]["kind"] == "mcp_oauth", app_id
+        assert (prov["auth"].get("clientApproval") or {}).get("required") is True, (
+            app_id
+        )
+        assert not (prov["auth"].get("clientApproval") or {}).get("approvedAt"), app_id
+        assert (
+            managed_catalog.is_platform_oauth_client_configured(app_id, prov) is False
+        ), app_id
+        assert (
+            ccf.classify_one_click_mode(
+                app_id, prov, upstream_oauth=True, dcr_enabled=True
+            )
+            is None
+        ), app_id
+        assert (
+            ccf.classify_one_click_mode(
+                app_id, prov, upstream_oauth=True, dcr_enabled=False
+            )
+            is None
+        ), app_id
+        card = cc._app_record(bundle.apps[app_id], [])
+        assert card is not None, app_id
+        assert card["availability"] == "needs_setup", app_id
+        assert card["supports_one_click_oauth"] is False, app_id
+        mcp_card = next(p for p in card["providers"] if p["id"] == "mcp")
+        assert mcp_card["connect"]["state"] == "registration_required", app_id
+        assert mcp_card["connect"]["one_click_ready"] is False, app_id
+        assert mcp_card["connect"]["own_app"]["required"] is True, app_id
+
+    # 2. Approved DCR/CIMD-only oauth2 apps preserve oauth_platform fallback when DCR is off.
+    monkeypatch.setenv("AGENTCC_MCP_DCR_ONE_CLICK_ENABLED", "false")
+    for app_id in approved_dcr_only:
+        prov = provs[(app_id, "mcp")]
+        assert prov["auth"]["kind"] == "oauth2", app_id
+        assert not prov["auth"].get("clientApproval"), app_id
+        reg = prov["auth"]["oauth2"].get("registration") or []
+        assert "preregistered" not in reg and ({"dcr", "cimd"} & set(reg)), app_id
+        assert (
+            managed_catalog.is_platform_oauth_client_configured(app_id, prov) is True
+        ), app_id
+        assert (
+            ccf.classify_one_click_mode(
+                app_id, prov, upstream_oauth=True, dcr_enabled=False
+            )
+            == "oauth_platform"
+        ), app_id
+
+
+_REFUSED_DCR_MCP_OAUTH = (
+    "cartesia",
+    "docsend",
+    "highlevel",
+    "omnisend",
+    "tavus",
+    "mongodb-atlas",
+)
+_REFUSED_DCR_OAUTH2 = (
+    "gamma",
+    "gitguardian",
+    "rudderstack",
+    "shippo",
+    "whatsapp-business",
+    "zoominfo",
+)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("dcr_one_click", [True, False], ids=["dcr_on", "dcr_off"])
+def test_served_cards_ignore_stray_platform_clients_on_refused_dcr_apps(
+    tmp_path, monkeypatch, dcr_one_click
+):
+    """The real ConnectorCatalogAppView over the shipped catalog, with a platform
+    client installed for every app under test.
+
+    The view annotates ``credential.kind = "oauth"`` before the card is classified,
+    so the pending-approval guards must read the declared ``auth.kind``. Classifying
+    the raw catalog record alone does not exercise that.
+    """
+    from agentcc.services import connector_catalog as cc
+
+    _clear_oauth_and_managed_env(monkeypatch)
+    monkeypatch.delenv("AGENTCC_CONNECTOR_CATALOG_PATH", raising=False)
+    monkeypatch.setenv(mcp_features.UPSTREAM_OAUTH, "true")
+    monkeypatch.setenv(mcp_features.APP_REGISTRATION, "true")
+    monkeypatch.setenv(mcp_features.DCR_ONE_CLICK, "true" if dcr_one_click else "false")
+    monkeypatch.setattr(cc, "_cache", None)
+
+    refused = (*_REFUSED_DCR_MCP_OAUTH, *_REFUSED_DCR_OAUTH2)
+    unchanged = ("square", "figma", "slack", "linear")
+    clients_file = tmp_path / "clients.json"
+    clients_file.write_text(
+        json.dumps(
+            {
+                group: {"client_id": f"{group}-id", "client_secret": f"{group}-sec"}
+                for group in (*refused, *unchanged)
+            }
+        ),
+        encoding="utf-8",
+    )
+    clients_file.chmod(0o600)
+    monkeypatch.setenv("AGENTCC_CONNECTOR_CLIENTS_FILE", str(clients_file))
+
+    def served(app_id):
+        response = catalog_views.ConnectorCatalogAppView.as_view()(
+            _make_catalog_request(f"/agentcc/connectors/catalog/{app_id}/"),
+            app_id=app_id,
+        )
+        assert response.status_code == 200, app_id
+        card = response.data["result"]
+        return card, next(p for p in card["providers"] if p["id"] == "mcp")
+
+    with (
+        patch.object(catalog_views, "_org_catalog_servers_by_app", return_value={}),
+        patch.object(
+            catalog_views.managed_tool_pricing,
+            "get_managed_pricing_summary",
+            return_value=None,
+        ),
+    ):
+        served_modes = {
+            app_id: served(app_id)[0]["one_click_mode"] for app_id in refused
+        }
+        assert served_modes == dict.fromkeys(refused)
+
+        for app_id in refused:
+            card, mcp = served(app_id)
+            # The conditions of the bug hold: annotated kind, declared kind,
+            # and an installed client that would serve this provider.
+            assert mcp["credential"]["kind"] == "oauth", app_id
+            assert mcp["auth"]["kind"] == (
+                "mcp_oauth" if app_id in _REFUSED_DCR_MCP_OAUTH else "oauth2"
+            ), app_id
+            assert oauth_readiness.provider_platform_client_installed(
+                mcp, app_id=app_id
+            ), app_id
+
+            assert card["one_click"] is False, app_id
+            assert card["instant"] is False, app_id
+            assert card.get("supports_one_click_oauth") is not True, app_id
+            for provider in card["providers"]:
+                assert provider.get("one_click_ready") is not True, app_id
+                connect = provider.get("connect") or {}
+                assert connect.get("one_click_ready") is not True, app_id
+            # The card asks the organization for its own OAuth app instead.
+            assert mcp["connect"]["configure_oauth"] is True, app_id
+
+        # Apps that accept a preregistered client, or whose DCR is not refused,
+        # keep their 1-click sign-in.
+        for app_id in unchanged:
+            card, mcp = served(app_id)
+            assert mcp["credential"]["kind"] == "oauth", app_id
+            assert card["one_click"] is True, app_id
+            assert card["one_click_mode"] == "oauth_platform", app_id
+            assert card["supports_one_click_oauth"] is True, app_id
+            assert mcp["one_click_ready"] is True, app_id
+            assert mcp["connect"]["state"] == "ready", app_id
+            assert mcp["connect"]["one_click_ready"] is True, app_id
+
+
 @pytest.mark.django_db
 def test_overlay_managed_pricing_reflects_live_db_override_without_stale_cache(
     monkeypatch,

@@ -19,6 +19,7 @@ from model_hub.models.api_key import ApiKey, SecretModel
 from model_hub.models.custom_models import CustomAIModel
 from model_hub.services import key_at_rest
 from tfc.settings import settings as tfc_settings
+from tfc.utils.compose_secrets import FORMER_COMPOSE_SECRET_KEY
 
 
 def _legacy_salted(clear: str) -> str:
@@ -308,3 +309,35 @@ class TestModelHubKeysAtRestCommand:
                 key_at_rest.LEGACY,
                 "api-secret-value-1111",
             )
+
+    @pytest.mark.parametrize(
+        "command", ["model_hub_keys_at_rest", "encrypt_provider_credentials"]
+    )
+    def test_a_key_saved_under_the_key_compose_supplied_stays_the_same(self, command):
+        org, ws = org_with_workspace("Compose Key Org")
+        stored = base64.b64encode(
+            FORMER_COMPOSE_SECRET_KEY[:16].encode() + b"sk-from-v1.68"
+        ).decode()
+        with (
+            patch.dict(os.environ, {"ENV_TYPE": "test"}, clear=False),
+            override_settings(
+                SECRET_KEY="5f" * 32,
+                INTEGRATION_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+                INTEGRATION_ENCRYPTION_KEYS="",
+                INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+                ENV_TYPE="test",
+            ),
+        ):
+            os.environ.pop("INTEGRATION_ENCRYPTION_KEYS", None)
+            row = ApiKey.no_workspace_objects.create(
+                provider="openai", organization=org, workspace=ws, key="placeholder"
+            )
+            ApiKey._base_manager.filter(pk=row.pk).update(key=stored)
+            assert ApiKey._base_manager.get(pk=row.pk).actual_key == "sk-from-v1.68"
+
+            args = ["--encrypt"] if command == "model_hub_keys_at_rest" else []
+            call_command(command, *args, stdout=io.StringIO())
+
+            sealed = ApiKey._base_manager.get(pk=row.pk)
+            assert sealed.key.startswith(key_at_rest.ENCRYPTED_PREFIX)
+            assert sealed.actual_key == "sk-from-v1.68"

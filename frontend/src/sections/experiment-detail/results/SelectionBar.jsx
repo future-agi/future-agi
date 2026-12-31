@@ -20,6 +20,7 @@ import { canRerunHere } from "src/sections/common/Runs/runKind";
 import { useExternalRunHandoff } from "src/sections/common/Runs/useExternalRunHandoff";
 import { canIterate } from "../iterate/iterateModel";
 import { useRescore } from "src/sections/common/Runs/useRescore";
+import { rescoreAsk } from "src/sections/common/Runs/rescoreTargets";
 import { scoreWithChoices } from "src/sections/common/Runs/rescoreCopyModel";
 import { askFalconAboutRows } from "src/sections/common/Selection/askFalconAboutRows";
 import { useSelectAllMatching } from "src/sections/common/Selection/useSelectAllMatching";
@@ -272,13 +273,20 @@ const SelectionBar = ({
               id: `score-${c.key}`,
               label: c.label,
               run: () =>
-                rescore.request({
-                  runs: [scoreRun],
-                  evalIdsOf: () => [c.id],
-                  evalNames: [c.name],
-                  rowIds: exampleIds,
-                  storedOutputs: true,
-                }),
+                rescore.request(
+                  c.def
+                    ? rescoreAsk({
+                        runs: [scoreRun],
+                        defs: [c.def],
+                        rowIds: exampleIds,
+                      })
+                    : {
+                        runs: [scoreRun],
+                        evalIdsOf: () => [c.id],
+                        evalNames: [c.name],
+                        rowIds: exampleIds,
+                      },
+                ),
             })),
           },
         ]

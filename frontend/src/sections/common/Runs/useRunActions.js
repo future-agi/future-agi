@@ -7,7 +7,6 @@ import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
   rerunCells,
   rerunExperiments,
-  uploadRunResults,
 } from "src/api/develop/experiment-run-actions";
 import { fetchExperimentDetail, readEnvelope } from "src/api/develop/runs";
 import {
@@ -29,6 +28,7 @@ import {
   rerunRunBody,
   startedRunsOf,
   startedToast,
+  waitingRerunText,
 } from "./rerunCopyModel";
 import { rescoreMessage } from "./rescoreCopyModel";
 import { canResumeRun, resumeOutcomeOf } from "./runResume";
@@ -58,7 +58,7 @@ export function rescoreToast(result, label = "") {
  *
  * Frozen API (+ `rerunRun`, `labels` and `stopInList`, additive):
  *   const { stop, stopInList, resume, rerunAll, rerunRun, rerunFailed,
- *           rescore, simulateUpload, can: { edit }, pending,
+ *           rescore, can: { edit }, pending,
  *           labels: { resume } } = useRunActions(run);
  * rerunAll re-runs the run's whole experiment (POST re-run/
  * {experiment_ids}); rerunRun re-runs only this run (rerun-cells by source).
@@ -154,10 +154,12 @@ export default function useRunActions(run) {
         const res = await request();
         if (held && res === null) return sayHeld(held);
         refresh();
+        // A rerun that waits for the going run has not started: say that.
         const text =
-          typeof successText === "function"
+          waitingRerunText(res) ||
+          (typeof successText === "function"
             ? await successText(res)
-            : successText;
+            : successText);
         if (text)
           notify(text, {
             variant: "success",
@@ -498,21 +500,6 @@ export default function useRunActions(run) {
             }),
           // L5 G1: the scorer says whether any definition changed.
           (res) => rescoreToast(res?.data?.result, label),
-        ),
-      // Prototype only: plays every example's result in through E3.
-      simulateUpload: () =>
-        call(
-          () =>
-            uploadRunResults(experimentId, runId, {
-              results: [],
-              complete: true,
-            }),
-          (res) => {
-            const n = res?.data?.result?.accepted;
-            return n != null
-              ? `${label} · ${plural(n, "result")} received`
-              : `Results received for ${label}`;
-          },
         ),
       can: {
         edit: Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]),
