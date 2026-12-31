@@ -9,6 +9,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -392,7 +393,8 @@ describe("the sign-in gets too old while the Console is open", () => {
     expect(
       await screen.findByTestId("omega-console-reauth-notice"),
     ).toBeInTheDocument();
-    await waitFor(() => expect(callsTo(STATUS)).toHaveLength(1));
+    // Read once for the step-up, once for the line.
+    await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2));
     await act(flush);
     // `hidden` also finds a dialog that lies below another one.
     expect(screen.getAllByRole("dialog", { hidden: true })).toHaveLength(1);
@@ -800,6 +802,73 @@ describe("a session that began with Google, GitHub or Microsoft", () => {
     await typePassword("right");
     await waitFor(() => expect(pageState()).toBe("connecting"));
     expect(logout).not.toHaveBeenCalled();
+  });
+
+  it("cannot be cancelled once the provider is opening", async () => {
+    const address = heldBack();
+    const answered = server.providerLogin;
+    server.providerLogin = address.promise;
+    server.status = methods({ password: true }, "google");
+    await showPanel();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Confirm another way" }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(
+      within(dialog).getByRole("button", { name: "Cancel" }),
+    ).toBeEnabled();
+    fireEvent.click(
+      within(dialog).getByRole("button", {
+        name: "Sign in again with Google",
+      }),
+    );
+
+    const cancel = within(dialog).getByRole("button", { name: "Cancel" });
+    await waitFor(() => expect(cancel).toBeDisabled());
+    fireEvent.click(cancel);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toHaveTextContent("Opening Google…");
+    await address.release(answered);
+    await waitFor(() => expect(left).toEqual([PROVIDER_URL]));
+  });
+
+  it("runs a command with a passkey added while the Console waits, without leaving it", async () => {
+    webauthn.supported = true;
+    server.fresh = true;
+    server.status = methods({}, "google");
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const posted = await openConsole();
+    const element = frame();
+    await askForStepUp();
+
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() =>
+      expect(dialog).toHaveTextContent("You sign in with Google"),
+    );
+    expect(within(dialog).queryByLabelText("Password")).toBeNull();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Open profile settings" }),
+    );
+    expect(open).toHaveBeenCalledTimes(1);
+
+    server.status = methods({ passkey: true }, "google");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await flush();
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Use a passkey" }),
+    );
+    await waitFor(() =>
+      expect(posted.filter((m) => m.type === "embed.reauthed")).toEqual([
+        expect.objectContaining({ state: "done", token: TOKEN }),
+      ]),
+    );
+    expect(callsTo(PASSKEY)).toHaveLength(1);
+    expect(callsTo(PASSWORD)).toHaveLength(0);
+    expect(callsTo(PROVIDER_LOGIN)).toHaveLength(0);
+    expect(logout).not.toHaveBeenCalled();
+    expect(frame()).toBe(element);
   });
 
   it("opens no prompt over an open Console, and warns before it leaves the page", async () => {

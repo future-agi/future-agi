@@ -11,9 +11,11 @@ from django.db.models import (
     Value,
     When,
 )
+from django.http import Http404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -304,6 +306,8 @@ class GraphViewSet(ModelViewSet):
             response_serializer = GraphCreateResponseSerializer(graph)
             return self._gm.create_response(response_serializer.data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception("Error creating graph", error=str(e))
             return self._gm.internal_server_error_response(
@@ -905,8 +909,10 @@ class GraphViewSet(ModelViewSet):
             serializer = ReferenceableGraphSerializer(result, many=True)
             return self._gm.success_response({"graphs": serializer.data})
 
-        except Graph.DoesNotExist:
+        except (Graph.DoesNotExist, Http404, ValidationError):
             return self._gm.not_found(get_error_message("GRAPH_NOT_FOUND"))
+        except APIException:
+            raise
         except Exception as e:
             logger.exception("Error getting referenceable graphs", error=str(e))
             return self._gm.internal_server_error_response(

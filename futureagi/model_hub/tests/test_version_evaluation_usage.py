@@ -126,6 +126,7 @@ def test_a_finished_run_is_counted_once(usage, eval_type, event_type, unit):
     assert event.properties == {
         "source": "version_evaluation",
         "source_id": str(template.id),
+        "workspace_id": str(WORKSPACE),
         "unit": unit,
         "count_is_runs": True,
         "prompt_tokens": 100,

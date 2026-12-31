@@ -118,20 +118,34 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
     ):
         """A usage-limit refusal is user-actionable, so it gets its own
         fixed message, and still propagates as a ValueError."""
+        from types import SimpleNamespace
+
         from model_hub.tasks.develop_dataset import create_synthetic_dataset
+        from tfc.utils.evaluation_denials import is_final_usage_refusal
 
         mock_dataset = MagicMock(spec=Dataset)
         # The handler locks the row: select_for_update().filter().first().
         mock_dataset_objects.select_for_update.return_value.filter.return_value.first.return_value = mock_dataset
         mock_task_manager_cls.return_value = MagicMock()
 
-        side_effect = SyntheticDataUsageLimitExceeded("plan quota 0/100 left")
+        paused = SimpleNamespace(
+            allowed=False,
+            error_code="BUDGET_PAUSED",
+            reason="plan quota 0/100 left",
+        )
 
-        with patch(
-            "model_hub.tasks.develop_dataset.Organization.objects.get",
-            side_effect=side_effect,
+        with (
+            patch(
+                "model_hub.tasks.develop_dataset.Organization.objects.get",
+                return_value=SimpleNamespace(id="org-1"),
+            ),
+            patch(
+                "model_hub.tasks.develop_dataset._is_superseded_synthetic_request",
+                return_value=False,
+            ),
+            patch("ee.usage.services.metering.check_usage", return_value=paused),
         ):
-            with pytest.raises(ValueError):
+            with pytest.raises(SyntheticDataUsageLimitExceeded) as exc_info:
                 create_synthetic_dataset(
                     validated_data={},
                     dataset_id=self.dataset_id,
@@ -139,6 +153,8 @@ class TestCreateSyntheticDatasetFailureHandling(TestCase):
                     creating_synthetic_dataset=True,
                 )
 
+        assert is_final_usage_refusal(exc_info.value) is True
+        assert exc_info.value.code == "BUDGET_PAUSED"
         assert mock_dataset.status == StatusType.FAILED.value  # noqa: PT017
         assert (  # noqa: PT017
             mock_dataset.failure_reason == SYNTHETIC_USAGE_LIMIT_MESSAGE

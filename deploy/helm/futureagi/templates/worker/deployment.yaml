@@ -119,6 +119,9 @@ backend.image. */ -}}
 {{- end -}}
 {{- /* A queue's extraEnv wins over worker.extraEnv, and both over the chart. */ -}}
 {{- $overrides := merge (dict) ($spec.extraEnv | default dict) ($w.extraEnv | default dict) }}
+{{- $connectorOAuthEnabled := and (eq (include "futureagi.agentccConnectors.enabled" $root) "true") (ne (dig "oauthClients" "existingSecret" "" ($root.Values.agentccConnectors | default dict)) "") -}}
+{{- $connectorOAuthSecret := dig "oauthClients" "existingSecret" "" ($root.Values.agentccConnectors | default dict) -}}
+{{- $connectorOAuthKey := dig "oauthClients" "key" "oauth-clients.json" ($root.Values.agentccConnectors | default dict) -}}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -167,6 +170,29 @@ spec:
       securityContext:
         {{- include "futureagi.podSecurityContext" (dict "root" $ "uid" 1000 "overrides" $w.podSecurityContext) | nindent 8 }}
       {{- include "futureagi.block" (dict "text" (include "futureagi.scheduling" (dict "root" $root "values" $v "fallback" $w "spread" true "component" $spec.suffix "multi" (include "futureagi.multiReplica" $spec))) "indent" 6) }}
+      {{- if $connectorOAuthEnabled }}
+      initContainers:
+        - name: connector-oauth-clients
+          image: {{ $image }}
+          imagePullPolicy: {{ include "futureagi.imagePullPolicy" (dict "root" $root "image" (merge (dict) $queueImage $w.image) "fallback" $root.Values.backend.image) }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - >-
+              cp -L /var/run/futureagi-connector-oauth-source/oauth-clients.json
+              /run/futureagi-connectors/oauth-clients.json &&
+              chmod 0600 /run/futureagi-connectors/oauth-clients.json
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { cpu: 100m, memory: 64Mi }
+          securityContext:
+            {{- include "futureagi.containerSecurityContext" (dict "root" $ "overrides" $w.containerSecurityContext) | nindent 12 }}
+          volumeMounts:
+            - name: connector-oauth-source
+              mountPath: /var/run/futureagi-connector-oauth-source
+              readOnly: true
+            - name: connector-oauth-clients
+              mountPath: /run/futureagi-connectors
+      {{- end }}
       containers:
         - name: worker
           image: {{ $image }}
@@ -216,6 +242,11 @@ spec:
             {{- with $w.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+            {{- if $connectorOAuthEnabled }}
+            - name: connector-oauth-clients
+              mountPath: /run/futureagi-connectors
+              readOnly: true
+            {{- end }}
       volumes:
         {{- include "futureagi.python.volumes" $root | trim | nindent 8 }}
         {{- with include "futureagi.omega.hostEvents.volumes" $root | trim }}
@@ -224,6 +255,18 @@ spec:
         {{- with $w.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+        {{- if $connectorOAuthEnabled }}
+        - name: connector-oauth-source
+          secret:
+            secretName: {{ $connectorOAuthSecret }}
+            items:
+              - key: {{ $connectorOAuthKey }}
+                path: oauth-clients.json
+        - name: connector-oauth-clients
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
+        {{ end }}
 {{- if and $spec.autoscaling $spec.autoscaling.enabled }}
 ---
 {{ include "futureagi.hpa" (dict "root" $root "component" $spec.suffix "name" (include "futureagi.component" $ctx) "autoscaling" $spec.autoscaling) }}
@@ -231,5 +274,5 @@ spec:
 {{- if $pdb.enabled }}
 ---
 {{ include "futureagi.pdb" (dict "root" $root "component" $spec.suffix "name" (include "futureagi.component" $ctx) "pdb" $pdb) }}
-{{- end }}
+{{ end }}
 {{- end }}

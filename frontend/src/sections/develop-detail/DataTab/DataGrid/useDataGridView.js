@@ -16,6 +16,10 @@ import {
   validateFilter,
 } from "../DevelopFilters/common";
 import {
+  generatedColumnIds,
+  isSnapshotFilter,
+} from "../Versions/snapshotFilters";
+import {
   DEFAULT_DENSITY,
   DEFAULT_SYSTEM_COLS,
   MAX_NAMED_ROW_IDS,
@@ -164,6 +168,61 @@ export function clearDataGridFilters(datasetId) {
     pendingSplitNames: null,
     hydratedAt: Date.now(),
   });
+}
+
+// The toolbar's filters a saved version can't answer, each with its off value.
+const NOT_IN_SNAPSHOT = Object.freeze({
+  failedOnly: false,
+  failedEvalIds: [],
+  cellErrorOnly: false,
+  invalidOnly: false,
+  tags: [],
+  collab: null,
+  expression: null,
+});
+
+/**
+ * Turn off the filters a saved version can't answer (snapshotFilters.js), so
+ * no chip says the rows are narrowed by a filter their read leaves out. The
+ * others stay on. `columns` is the dataset's column_config, when known.
+ * @returns {boolean} whether any was on
+ */
+export function clearNonSnapshotFilters(datasetId, columns) {
+  const view = getDataGridView(datasetId);
+  const isOn = (value) => (Array.isArray(value) ? value.length > 0 : !!value);
+  const patch = Object.fromEntries(
+    Object.entries(NOT_IN_SNAPSHOT).filter(([key]) => isOn(view[key])),
+  );
+  const generated = generatedColumnIds(columns);
+  const { filters, setFilters, resetFilters } =
+    useDevelopFilterStore.getState();
+  const kept = filters.filter(
+    ({ columnId, filterConfig }) =>
+      // A row with no column yet is a blank line of the panel.
+      !columnId ||
+      isSnapshotFilter(
+        {
+          column_id: columnId,
+          filter_config: { filter_op: filterConfig?.filterOp },
+        },
+        generated,
+      ),
+  );
+  const columnsDropped = kept.length < filters.length;
+  if (!columnsDropped && !Object.keys(patch).length) return false;
+  if (columnsDropped) {
+    if (kept.length) setFilters(kept);
+    else resetFilters();
+  }
+  // `hydratedAt` is in the grid's re-query key.
+  useDataGridViewStore
+    .getState()
+    .patch(datasetId, { ...patch, hydratedAt: Date.now() });
+  notify(
+    "Saved versions hold data columns only, so filters on anything else were turned off.",
+    { key: "grid-version-filters", variant: "info" },
+  );
+  return true;
 }
 
 /** Reactive view + setters for one dataset. */

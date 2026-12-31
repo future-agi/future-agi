@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -290,23 +290,6 @@ export default function IntegrationsFilterBar({
   const availabilityOptions = canConnect ? AVAILABILITY : AVAILABILITY.slice(1);
   const focusSearch = () => searchInput.current?.focus();
 
-  // Cmd/Ctrl+K focuses search cleanly like Composio Connect.
-  useEffect(() => {
-    const onKeyDown = (event) => {
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        String(event.key || "").toLowerCase() === "k"
-      ) {
-        event.preventDefault();
-        searchInput.current?.focus();
-        searchInput.current?.select?.();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
   const hasActiveFilter = Boolean(
     filters.search?.trim() ||
       filters.category ||
@@ -403,6 +386,8 @@ export default function IntegrationsFilterBar({
                     <Iconify icon="solar:close-circle-linear" width={15} />
                   </IconButton>
                 ) : (
+                  // `/` focuses the page's search (GlobalKeyboard); Cmd/Ctrl+K
+                  // is the command palette's.
                   <Box
                     component="kbd"
                     aria-hidden="true"
@@ -420,7 +405,7 @@ export default function IntegrationsFilterBar({
                       pointerEvents: "none",
                     }}
                   >
-                    ⌘K
+                    /
                   </Box>
                 ),
               }}

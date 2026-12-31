@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
 import axios, { endpoints } from "src/utils/axios";
+import { matchesTagFilter } from "src/sections/evals/components/tagUtils";
 import { useEvalsList } from "src/sections/evals/hooks/useEvalsList";
 import { paramsSerializer } from "src/utils/utils";
 
@@ -259,7 +260,7 @@ export function useEvalPickerData({
         checks.push(it.template_type === templateType);
       }
       if (tags?.length) {
-        checks.push(tags.some((t) => it.eval_template_tags?.includes(t)));
+        checks.push(matchesTagFilter(it.eval_template_tags, tags));
       }
       if (!checks.length) return true;
       return effectiveCombinator === "or"

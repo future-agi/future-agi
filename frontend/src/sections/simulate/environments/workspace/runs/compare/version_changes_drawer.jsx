@@ -83,8 +83,7 @@ function PieceChanges({ envId, change, run, baseline }) {
       />
     );
   else if (data.diff == null) body = note(DETAIL.notComparable);
-  else if (isEmptyDiff(piece, data.diff) && !data.diff.restored?.length)
-    body = note(DETAIL.noChange);
+  else if (isEmptyDiff(piece, data.diff)) body = note(DETAIL.noChange);
   else
     body = (
       <VersionChangesList

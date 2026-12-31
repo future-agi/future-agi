@@ -1,5 +1,6 @@
 {
   "agent_crashed_on_start": "user_actionable",
+  "agent_postgres_role_missing": "user_actionable",
   "build_cache_unavailable": "platform_internal",
   "callback_entrypoint_ambiguous": "user_actionable",
   "compose_dependency_exited": "user_actionable",

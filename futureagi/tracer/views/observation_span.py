@@ -40,6 +40,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import JSONObject, Round
+from django.http import Http404
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from drf_yasg import openapi
@@ -94,6 +95,7 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import HeavyListPagination
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.observation_span import (
     EndUser,
@@ -1507,6 +1509,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
     serializer_class = ObservationSpanSerializer
+    pagination_class = HeavyListPagination
 
     def get_queryset(self):
         observation_span_id = self.kwargs.get("pk")
@@ -3104,6 +3107,8 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             return self._gm.internal_server_error_response(
                 f"Error creating observation span: {message}"
             )
+        except (Http404, APIException):
+            raise
         except (OperationalError, InterfaceError):
             raise
         except Exception as e:  # noqa: BLE001 - request boundary, logs the class only

@@ -709,3 +709,65 @@ describe("AutoReloadForm low-balance email", () => {
     expect(screen.queryByText(paused)).toBeNull();
   });
 });
+
+describe("AutoReloadForm limits", () => {
+  const LIMITS = {
+    min_threshold_usd: 5,
+    max_threshold_usd: 1000,
+    max_amount_usd: 2000,
+  };
+  const enter = async (user, label, value) => {
+    await user.clear(screen.getByLabelText(label));
+    await user.type(screen.getByLabelText(label), value);
+  };
+
+  it("names them beside the fields", () => {
+    reload.data = { ...RELOAD, ...LIMITS };
+    render(<AutoReloadForm summary={ENABLED} canBuy />);
+
+    expect(
+      screen.getByText("At least $5.00, at most $1,000.00."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("At least $25.00, at most $2,000.00."),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      "Reload amount (USD)",
+      "2000.01",
+      "The reload amount must be at most $2,000.00.",
+    ],
+    ["Reload amount (USD)", "24", "The reload amount must be at least $25.00."],
+    [
+      "Reload amount (USD)",
+      "25.999",
+      "The reload amount must be in whole cents, such as 25.50.",
+    ],
+    [
+      "Reload when balance is at or below (USD)",
+      "1001",
+      "The threshold must be at most $1,000.00.",
+    ],
+    [
+      "Reload when balance is at or below (USD)",
+      "4",
+      "The threshold must be at least $5.00.",
+    ],
+  ])(
+    "%s %s: names no charge, and is not sent",
+    async (label, value, message) => {
+      const user = userEvent.setup();
+      reload.data = { ...RELOAD, ...LIMITS };
+      render(<AutoReloadForm summary={ENABLED} canBuy />);
+      await enter(user, label, value);
+
+      expect(screen.queryByText(/Future AGI will charge/)).toBeNull();
+      expect(agreement()).toBeDisabled();
+      await user.click(saveButton());
+      expect(screen.getByRole("alert").textContent).toBe(message);
+      expect(save.mutate).not.toHaveBeenCalled();
+    },
+  );
+});

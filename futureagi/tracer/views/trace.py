@@ -65,6 +65,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import HeavyListPagination
 from tfc.utils.serializer_fields import StringOrObjectField
 from tracer.models.custom_eval_config import CustomEvalConfig, EvalOutputType
 from tracer.models.observation_span import EvalLogger, ObservationSpan
@@ -2670,6 +2671,7 @@ class TraceView(CurrentTraceAuthorityMixin, BaseModelViewSetMixin, ModelViewSet)
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
     serializer_class = TraceSerializer
+    pagination_class = HeavyListPagination
 
     def _save_trace(self, serializer):
         row = dict(serializer.validated_data)

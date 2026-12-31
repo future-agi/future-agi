@@ -2457,7 +2457,9 @@ class TestDeductCallCost:
         )
 
         # Execute
-        TestExecutor._deduct_call_cost(voice_call_execution)
+        emitted = []
+        with patch("ee.usage.services.emitter.emit", side_effect=emitted.append):
+            TestExecutor._deduct_call_cost(voice_call_execution)
 
         # Assert
         mock_deduct_cost.assert_called_once()
@@ -2474,6 +2476,11 @@ class TestDeductCallCost:
         assert "duration_minutes" in config
         assert config["service_provider_call_id"] == "vapi-123"
         assert config["source"] == "voice_call"
+        voice_events = [e for e in emitted if e.event_type == "voice_call"]
+        assert len(voice_events) == 1
+        assert voice_events[0].properties["workspace_id"] == str(
+            voice_call_execution.test_execution.run_test.workspace_id
+        )
 
     @patch("simulate.services.test_executor.deduct_cost_for_request")
     def test_deduct_cost_config_is_json_serializable(

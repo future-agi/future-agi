@@ -1107,3 +1107,66 @@ def test_imagine_analysis_refuses_tombstoned_and_cross_workspace_collector_trace
     crossed_response = post_trigger(auth_client, crossed_view, str(uuid.uuid4()))
     assert_refused(crossed_response, crossed_view, workflow_calls)
     assert lookup_calls == []
+
+
+@pytest.mark.django_db
+def test_imagine_usage_event_names_project_workspace_and_survives_lookup_errors(
+    observe_project, organization, workspace, user, monkeypatch
+):
+    from tfc.temporal.imagine.activities import _emit_imagine_analysis_usage
+
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    analysis = ImagineAnalysis.no_workspace_objects.create(
+        saved_view=saved_view,
+        project=observe_project,
+        organization=organization,
+        widget_id="summary",
+        trace_id=str(uuid.uuid4()),
+        prompt="Summarize this trace.",
+        status="completed",
+    )
+    emitted = []
+    monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)
+
+    _emit_imagine_analysis_usage(
+        org_id=str(organization.id),
+        analysis_id=str(analysis.id),
+        attempt=1,
+        event_id=str(uuid.uuid4()),
+        model_used="gemini-2.5-flash",
+        gateway_cost_usd=0.01,
+        input_tokens=100,
+        output_tokens=20,
+    )
+    assert len(emitted) == 1
+    assert emitted[0].properties["workspace_id"] == str(workspace.id)
+
+    _emit_imagine_analysis_usage(
+        org_id=str(organization.id),
+        analysis_id="",
+        attempt=1,
+        event_id=str(uuid.uuid4()),
+        model_used="gemini-2.5-flash",
+        gateway_cost_usd=0.01,
+        input_tokens=100,
+        output_tokens=20,
+    )
+    assert len(emitted) == 2
+    assert emitted[1].properties["workspace_id"] == ""
+
+    def _boom(*_args, **_kwargs):
+        raise RuntimeError("db unavailable")
+
+    monkeypatch.setattr(ImagineAnalysis.no_workspace_objects, "filter", _boom)
+    _emit_imagine_analysis_usage(
+        org_id=str(organization.id),
+        analysis_id=str(analysis.id),
+        attempt=1,
+        event_id=str(uuid.uuid4()),
+        model_used="gemini-2.5-flash",
+        gateway_cost_usd=0.01,
+        input_tokens=100,
+        output_tokens=20,
+    )
+    assert len(emitted) == 3
+    assert emitted[2].properties["workspace_id"] == ""

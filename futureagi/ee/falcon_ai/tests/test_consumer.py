@@ -518,6 +518,18 @@ class TestFalconAIConsumer:
         assert event.properties["gateway_cost_usd"] == "0.02"
         assert event.properties["raw_cost_usd"] == "0.02"
         assert event.properties["pricing_source"] == "gateway"
+        assert event.properties["workspace_id"] == ""
+
+        mock_emit.reset_mock()
+        consumer.workspace = SimpleNamespace(id="ws-falcon")
+        consumer._emit_chat_usage(
+            input_tokens=100,
+            output_tokens=40,
+            model_used="turing_small",
+            conversation_id="conv-123",
+            gateway_cost_usd=0.02,
+        )
+        assert mock_emit.call_args.args[0].properties["workspace_id"] == "ws-falcon"
 
     @pytest.mark.parametrize(
         ("model", "gateway_cost", "held", "expected"),
@@ -581,6 +593,17 @@ class TestFalconAIConsumer:
 
         credits.assert_called_once_with(0.02)
         assert emit.call_args.args[0].properties["raw_cost_usd"] == "0.02"
+        assert emit.call_args.args[0].properties["workspace_id"] == ""
+
+        emit.reset_mock()
+        consumer.workspace = SimpleNamespace(id="ws-falcon-cost")
+        with (
+            patch("ee.falcon_ai.consumers.emit", emit),
+            patch("ee.falcon_ai.consumers.BillingConfig") as config,
+        ):
+            config.get.return_value.calculate_ai_credits.return_value = 3
+            consumer._emit_chat_usage_from_cost(0.02, "gemini-3.7-flash", "conv-123")
+        assert emit.call_args.args[0].properties["workspace_id"] == "ws-falcon-cost"
 
     @pytest.mark.parametrize("month", [1, 2])
     @pytest.mark.parametrize(("gateway_cost", "expected"), [(0.02, 0.02), (0, 0.0)])

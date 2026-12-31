@@ -1,0 +1,159 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://raw.githubusercontent.com/discord/discord-api-spec/3a21a01249a763cd47f1dfec3da91c5ba71bb974/specs/openapi.json",
+    "sha256": "ef338088f4c6a73fdb9840acd1ce2bf8f16c1870f4437bfc563418c7e0de7278"
+  },
+  "tools": [
+    {
+      "name": "get_current_user",
+      "title": "Get my profile",
+      "description": "Return the signed-in Discord user (id, username, display name). It never includes an email address. Use it to check the connection.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "identify"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/users/@me"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      },
+      "response": {
+        "fields": [
+          "id",
+          "username",
+          "global_name",
+          "avatar",
+          "locale"
+        ]
+      }
+    },
+    {
+      "name": "list_my_guilds",
+      "title": "List my servers",
+      "description": "List the servers (guilds) the signed-in user is a member of, with ids, names and the user's permissions. Page with after set to the last id returned.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "guilds"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/users/@me/guilds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "before": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Return guilds before this guild id."
+          },
+          "after": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Return guilds after this guild id."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200,
+            "description": "Maximum guilds to return, 1 to 200."
+          },
+          "with_counts": {
+            "type": "boolean",
+            "description": "Include approximate member counts."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "get_my_guild_member",
+      "title": "Get my server membership",
+      "description": "Get the signed-in user's own membership in one server, with nickname, role ids and join date, for example guild_id `123456789012345678`. Get ids from list_my_guilds.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "scopes": [
+        "guilds.members.read"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/users/@me/guilds/{guild_id}/member"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guild_id": {
+            "type": "string",
+            "format": "snowflake",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "Server (guild) id."
+          }
+        },
+        "required": [
+          "guild_id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      }
+    },
+    {
+      "name": "list_my_connections",
+      "title": "List my linked accounts",
+      "description": "List the third-party accounts the signed-in user linked to Discord, such as GitHub or Steam, with type, name and whether each is verified.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "scopes": [
+        "connections"
+      ],
+      "operation": {
+        "method": "GET",
+        "path": "/api/v10/users/@me/connections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://discord.com"
+      },
+      "response": {
+        "fields": [
+          "id",
+          "name",
+          "type",
+          "verified",
+          "visibility"
+        ]
+      }
+    }
+  ]
+}

@@ -673,7 +673,7 @@ function drawerHeldReason(app) {
       app.unavailable_reason,
       ...(app.providers || []).map((card) => card.connect?.reason),
       ...(app.servers || []).map((server) => server.start?.reason),
-    ].includes(`${account.toLowerCase()}_coming_soon`);
+    ].some((code) => /^(google|microsoft)_coming_soon$/.test(code));
     if (reasonReported || authFact(app, null, null, true) === "Sign in") {
       return `${account} sign-in for ${app.name} is not open in this deployment yet.`;
     }

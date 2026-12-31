@@ -603,12 +603,24 @@ def _is_jev_evaluator(evaluator) -> bool:
     )
 
 
-def _emit_jev_usage(evaluator, *, org_id: str, run_id: str) -> bool:
+def _emit_jev_usage(
+    evaluator, *, org_id: str, run_id: str, workspace_id: object = None
+) -> bool:
     """Bill a completed Jev run the one way every eval path bills Jev: the
     ee.jev.metering events at the flat per-run eval fee, with ids stable per
     run attempt. Emits nothing and returns False for any other evaluator, which
     the caller bills as before."""
-    return _emit_jev_usage_billed(evaluator, org_id=org_id, run_id=run_id) is not None
+    return (
+        _emit_jev_usage_billed(
+            evaluator,
+            org_id=org_id,
+            run_id=run_id,
+            extra_properties=(
+                {"workspace_id": str(workspace_id)} if workspace_id else None
+            ),
+        )
+        is not None
+    )
 
 
 def _emit_jev_usage_billed(

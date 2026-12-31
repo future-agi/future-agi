@@ -2,11 +2,13 @@ from rest_framework import serializers
 
 from model_hub.serializers.contracts import (
     DATASET_COLUMN_ROLES,
+    DatasetSortListField,
     DerivedVariableDetailSerializer,
 )
 from model_hub.serializers.dataset_row_read import DatasetRowReadMetaSerializer
 from model_hub.serializers.develop_dataset import ColumnSerializer, DatasetSerializer
 from tfc.utils.serializer_fields import JsonValueField
+from tracer.serializers.filters import parse_filter_list_payload
 
 
 class _StrictSerializer(serializers.Serializer):
@@ -105,6 +107,19 @@ class DatasetListQuerySerializer(_StrictSerializer):
         allow_null=True,
         default=None,
     )
+
+    def validate_sort(self, value: str | None) -> list[dict[str, str]]:
+        try:
+            sort: list[dict[str, str]] = DatasetSortListField().run_validation(
+                parse_filter_list_payload(value)
+            )
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError(
+                "Send JSON text such as "
+                '[{"column_id":"updated_at","type":"descending"}].',
+                code="invalid",
+            ) from exc
+        return sort
 
 
 class DatasetListResultSerializer(serializers.Serializer):

@@ -176,12 +176,12 @@ StageStatusIcon.propTypes = {
   status: PropTypes.oneOf(["done", "running", "failed", "pending"]).isRequired,
 };
 
-export function InspectionStepper({ stages }) {
+export function InspectionStepper({ stages, label = "Inspection progress" }) {
   if (!stages || stages.length === 0) return null;
   return (
     <Box
       component="ol"
-      aria-label="Inspection progress"
+      aria-label={label}
       aria-live="polite"
       sx={{
         ...ROW_BOX_SX,
@@ -252,6 +252,7 @@ export function InspectionStepper({ stages }) {
   );
 }
 InspectionStepper.propTypes = {
+  label: PropTypes.string,
   stages: PropTypes.arrayOf(
     PropTypes.shape({
       id: PropTypes.string.isRequired,

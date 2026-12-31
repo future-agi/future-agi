@@ -2431,6 +2431,7 @@ class ExperimentDetailV2Serializer(serializers.ModelSerializer):
                         else None
                     ),
                     "name": m.name,
+                    "eval_type": m.template.eval_type if readable else None,
                     "config": run_settings(m.config) if readable else None,
                     "model": m.model,
                     "error_localizer": m.error_localizer,

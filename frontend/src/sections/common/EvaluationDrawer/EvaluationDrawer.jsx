@@ -62,6 +62,7 @@ import { useRescore } from "src/sections/common/Runs/useRescore";
 import { joinAnd } from "src/sections/common/Runs/rescoreWords";
 import { useWorkbenchEvaluationContext } from "src/sections/workbench/createPrompt/Evaluation/context/WorkbenchEvaluationContext";
 import { rightDrawerLayer } from "src/utils/drawerLayer";
+import { isSurfaceShown } from "src/launch/launchSwitch";
 
 const EvaluationDrawerChild = ({
   onClose,
@@ -1006,11 +1007,15 @@ const EvaluationDrawerChild = ({
           // hook(F68): retain the selected jury version in the binding contract.
           if (effectiveModule === "workbench")
             juryBindingPayload(payload, evalConfig);
-          // An experiment's add-eval takes no version pin and refuses unknown
-          // fields: a new experiment binding runs its template's current
-          // version, as the classic picker already sends it
-          // (src/launch/experimentExecutionPin.js). Edits keep their pin.
-          if (effectiveModule === "experiment" && !evalConfig?.userEvalId)
+          // An experiment's add-eval runs the version picked here. With none
+          // picked, or in a build whose experiments pin no version
+          // (src/launch/experimentExecutionPin.js), the field stays out and
+          // the template's current version runs. Edits keep their pin.
+          if (
+            effectiveModule === "experiment" &&
+            !evalConfig?.userEvalId &&
+            (!payload.pinned_version_id || !isSurfaceShown("exp.new"))
+          )
             delete payload.pinned_version_id;
           if (
             evalConfig?.userEvalId &&

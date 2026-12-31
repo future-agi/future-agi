@@ -42,6 +42,7 @@ except ImportError:
     EvalRecommender = _ee_stub("EvalRecommender")
     SyntheticDataAgent = _ee_stub("SyntheticDataAgent")
 from tfc.telemetry import wrap_for_thread
+from tfc.utils.evaluation_denials import UsageRefused
 
 logger = structlog.get_logger(__name__)
 from model_hub.models.choices import (
@@ -483,7 +484,7 @@ def _dataset_knowledge_base_id(kb_id, dataset_id, organization_id):
     return str(kb.pk)
 
 
-class SyntheticDataUsageLimitExceeded(ValueError):
+class SyntheticDataUsageLimitExceeded(UsageRefused):
     """The organization has no synthetic-data usage left."""
 
 
@@ -588,9 +589,7 @@ def create_synthetic_dataset(
                 str(organization.id), BillingEventType.SYNTHETIC_DATA_GENERATION
             )
             if not _usage_check.allowed:
-                raise SyntheticDataUsageLimitExceeded(
-                    _usage_check.reason or "Usage limit exceeded"
-                )
+                raise SyntheticDataUsageLimitExceeded.from_check(_usage_check)
 
         dataset = Dataset.objects.get(id=dataset_id)
         agent = SyntheticDataAgent(
@@ -787,6 +786,9 @@ def create_synthetic_dataset(
                             properties={
                                 "source": "synthetic_dataset",
                                 "source_id": str(dataset.id),
+                                "workspace_id": str(
+                                    getattr(dataset, "workspace_id", None) or ""
+                                ),
                                 "raw_cost_usd": str(actual_cost),
                                 **cost_flag,
                                 **llm_usage_properties(agent),

@@ -66,6 +66,7 @@ from agentcc.services.key_metadata import (
     key_allowed_ips,
     with_new_limits,
 )
+from agentcc.services.managed_models_default import ensure_first_org_config
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.middleware.workspace_context import restored_workspace_context
 from tfc.permissions.rbac import IsNotViewer
@@ -466,6 +467,11 @@ class AgentccAPIKeyViewSet(
                     },
                     actor=request.user,
                 )
+
+            # A new org's first key works without a switch where the
+            # deployment offers Future AGI models: its first org config turns
+            # them on (best effort; never fails the key).
+            ensure_first_org_config(org, user=request.user)
 
             result = AgentccAPIKeySerializer(api_key).data
             result["key"] = raw_key  # Only returned on creation.

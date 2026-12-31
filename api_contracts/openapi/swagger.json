@@ -138081,6 +138081,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "403": {
                         "description": "",
                         "schema": {
@@ -138133,6 +138139,12 @@
                         }
                     },
                     "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
+                    "402": {
                         "description": "",
                         "schema": {
                             "$ref": "#/definitions/ApiErrorResponse"
@@ -313412,6 +313424,18 @@
                     "minimum": 0,
                     "x-nullable": true
                 },
+                "memory_gib_hours": {
+                    "title": "Memory gib hours",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "memory_rate_credits": {
+                    "title": "Memory rate credits",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
                 "credits": {
                     "title": "Credits",
                     "type": "number",
@@ -350215,6 +350239,49 @@
                 }
             }
         },
+        "BuildEstimate": {
+            "required": [
+                "available",
+                "reason",
+                "low",
+                "high",
+                "basis_builds"
+            ],
+            "type": "object",
+            "properties": {
+                "available": {
+                    "title": "Available",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "title": "Reason",
+                    "type": "string",
+                    "enum": [
+                        "no_history",
+                        "billing_off",
+                        "unavailable"
+                    ],
+                    "x-nullable": true
+                },
+                "low": {
+                    "title": "Low",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "high": {
+                    "title": "High",
+                    "type": "number",
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "basis_builds": {
+                    "title": "Basis builds",
+                    "type": "integer",
+                    "minimum": 0
+                }
+            }
+        },
         "SimulationRunPolicy": {
             "required": [
                 "max_run_credits",
@@ -350258,6 +350325,9 @@
                             "text"
                         ]
                     }
+                },
+                "build_estimate": {
+                    "$ref": "#/definitions/BuildEstimate"
                 }
             }
         },

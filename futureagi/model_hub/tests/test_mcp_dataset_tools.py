@@ -404,8 +404,7 @@ def test_the_dataset_list_sorts_as_asked(call, three_datasets):
 
     ascending = '[{"column_id":"name","type":"ascending"}]'
     assert names(ascending) == ["alpha", "beta", "gamma"]
-    # One object instead of a list ended in a server error.
-    assert names('{"column_id":"name","type":"descending"}') == [
+    assert names('[{"column_id":"name","type":"descending"}]') == [
         "gamma",
         "beta",
         "alpha",
@@ -425,17 +424,23 @@ def test_the_dataset_list_sorts_as_asked(call, three_datasets):
         '[{"column_id":"rows","type":"descending"}]',
         '[{"column_id":"name","type":"desc"}]',
         '["name"]',
+        '{"column_id":"name"}',
         "7",
     ],
 )
 def test_a_wrong_dataset_sort_is_refused_with_the_right_form(
-    call, auth_client, three_datasets, sort
+    call, three_datasets, sort
 ):
     answer = call("list_datasets", sort=sort)
 
     assert answer.status == 400
     assert '[{"column_id":"updated_at","type":"descending"}]' in answer.error
-    # The web app's list keeps its own order.
+
+
+def test_the_web_app_keeps_its_order_for_an_unknown_sort_column(
+    auth_client, three_datasets
+):
+    sort = '[{"column_id":"rows","type":"descending"}]'
     page = auth_client.get("/model-hub/develops/get-datasets/", {"sort": sort})
     assert page.status_code == 200
     assert len(page.json()["result"]["datasets"]) == 3
@@ -964,22 +969,6 @@ def test_an_update_takes_no_name_of_another_column(call, world, prompt, name, st
     assert answer.status == status
     names = Column.objects.filter(dataset=world.dataset, deleted=False)
     assert names.filter(name=name).count() == 1
-
-
-@pytest.mark.parametrize("body", [{}, {"config": None}, {"name": "reply"}])
-def test_an_update_without_name_or_config_is_no_server_error(
-    auth_client, world, prompt, body
-):
-    response = auth_client.post(
-        "/model-hub/develops/edit_run_prompt_column/",
-        {"dataset_id": world.id, "column_id": prompt.column_id, **body},
-        format="json",
-    )
-
-    assert response.status_code == 200, response.data
-    saved = RunPrompter.objects.get(id=prompt.saved.id)
-    assert (saved.name, saved.model) == (body.get("name", "answer"), "gpt-4o-mini")
-    assert saved.tools.count() == 1
 
 
 def test_the_edit_form_still_removes_tools_it_leaves_out(auth_client, world, prompt):

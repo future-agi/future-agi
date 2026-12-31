@@ -1,0 +1,88 @@
+eval_id: 371
+name: causal_reasoning_validity
+display_name: "Causal Reasoning Validity"
+description: "Checks whether causal claims are justified: it separates valid cause-and-effect inference from correlation presented as causation, reversed causality and ignored confounders."
+criteria: &rubric |-
+  You are evaluating the causal claims in a response: every statement that one thing causes, prevents, leads to or explains another. The context, when given, is the evidence the response may rely on.
+
+  ## Criteria
+  1. Correlation is not causation: Two things that happen together, or one after the other, do not show a cause by themselves.
+     - Fail: 'Sales rose after the redesign, so the redesign raised sales', with no other evidence.
+     - Pass: 'Sales rose after the redesign; an A/B test in the same period attributes the rise to it'.
+  2. Direction: The cause and the effect are the right way round, and the response considers the reverse where it is plausible.
+  3. Confounders: An obvious third factor that could explain both sides, such as season, price or selection of the sample, is ruled out or named.
+  4. Strength of the claim: The certainty of the wording fits the evidence. An experiment supports 'causes'; an observation supports 'is associated with' or 'may contribute to'.
+
+  ## Anti-bias Rules
+  - Well-established mechanisms (heat melts ice, a null pointer crashes the call) need no evidence in the response.
+  - A causal claim that is stated in the context or input as a finding can be repeated without new proof.
+  - Hypotheses marked as such are good practice, not unsupported claims.
+  - If the response makes no causal claim and none was asked for, score 1.0 and begin the explanation with 'Not applicable: no causal claim'.
+
+  ## Scoring
+  - Score 1.0 if every causal claim is supported or worded as uncertain.
+  - Score 0.5 if the main causal claim is sound but a secondary one is overstated or ignores a likely confounder.
+  - Score 0.0 if the main conclusion treats correlation as causation, reverses cause and effect, or ignores a confounder that would overturn it.
+  - In the explanation, quote the weakest causal claim and name what it lacks.
+
+  ## Input
+  <input>{{input}}</input>
+  <context>{{context}}</context>
+  <output>{{output}}</output>
+eval_tags:
+- Reasoning
+visible_ui: true
+permissions:
+  allow_edit: false
+  allow_copy: true
+output_type_normalized: percentage
+pass_threshold: 0.5
+config:
+  required_keys:
+  - input
+  - context
+  - output
+  optional_keys:
+  - context
+  output: score
+  eval_type_id: AgentEvaluator
+  config:
+    check_internet:
+      type: boolean
+      default: false
+  config_params_desc:
+    input: "The question, task or message the assistant was given"
+    context: "The data or evidence the response may rely on. Optional: without it, causal claims are judged against the input and well-established knowledge"
+    output: "The response whose causal claims are evaluated"
+  param_modalities:
+    input:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    context:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+    output:
+    - TEXT
+    - JSON
+    - LIST
+    - NUMBER
+    - BOOLEAN
+    - INTEGER
+    - FLOAT
+    - ARRAY
+    - DATETIME
+  rule_prompt: *rubric

@@ -3048,6 +3048,7 @@ class EvalTemplateListView(APIView):
         from model_hub.types import EvalListItem, EvalListResponse
         from model_hub.utils.eval_list import (
             build_eval_list_queryset,
+            count_eval_categories,
             derive_eval_type,
             derive_output_type,
             fetch_version_metadata,
@@ -3118,6 +3119,24 @@ class EvalTemplateListView(APIView):
             page_size = req.get("page_size", 25)
             offset = page * page_size
             templates = list(qs[offset : offset + page_size])
+
+            # Every other filter applies, so a count is what picking that
+            # category would list; the picked ones must not empty the rest.
+            untagged_filters = {
+                key: value
+                for key, value in (req.get("filters") or {}).items()
+                if key != "tags"
+            }
+            category_counts = count_eval_categories(
+                build_eval_list_queryset(
+                    organization=organization,
+                    workspace=workspace,
+                    owner_filter=req.get("owner_filter", "all"),
+                    search=req.get("search"),
+                    filters=untagged_filters,
+                    filter_combinator=req.get("filter_combinator", "and"),
+                ).values_list("eval_tags", flat=True)
+            )
 
             # 6. Bulk-fetch version creator names for user-owned templates
             user_template_ids = [
@@ -3198,6 +3217,7 @@ class EvalTemplateListView(APIView):
                 total=total,
                 page=page,
                 page_size=page_size,
+                category_counts=category_counts,
             )
             result = response.model_dump()
             if for_agent:
@@ -7598,6 +7618,11 @@ def eval_usage_snapshot_lists_by_source(snapshot) -> bool:
 # deploy, so a payload without this value is a cache miss.
 EVAL_USAGE_RANGE_END = "exclusive"
 
+# ClickHouse timestamps are normalized to UTC-aware datetimes before they are
+# serialized. Keep this in the snapshot identity so rows computed before the
+# explicit offset was added cannot be served after deployment.
+EVAL_USAGE_TIMESTAMP_FORMAT = "utc-offset-v1"
+
 
 def eval_usage_snapshot_is_servable(snapshot) -> bool:
     """Whether a cached Usage payload was computed under the current rules."""
@@ -7823,6 +7848,9 @@ class EvalUsageStatsView(APIView):
                 # threshold: a snapshot computed under another one, or before
                 # scores were judged, is never served.
                 "pass_threshold": pass_threshold,
+                # Invalidate snapshots serialized without an explicit UTC
+                # offset on usage log timestamps.
+                "timestamp_format": EVAL_USAGE_TIMESTAMP_FORMAT,
                 # Which logs are listed depends on the projects the caller may
                 # read and, for older logs, on the projects running this eval:
                 # a snapshot computed for another scope is never served.

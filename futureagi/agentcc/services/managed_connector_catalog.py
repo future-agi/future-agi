@@ -774,7 +774,10 @@ def _dcr_one_click_enabled() -> bool:
 
 
 def is_platform_oauth_client_configured(
-    app_id: str, record: Mapping[str, Any] | None
+    app_id: str,
+    record: Mapping[str, Any] | None,
+    *,
+    clients: Mapping[str, Any] | None = None,
 ) -> bool:
     """Return True ONLY when an OAuth provider can actually complete 1-click sign-in
     in this deployment without the customer registering their own OAuth app.
@@ -821,7 +824,9 @@ def is_platform_oauth_client_configured(
         try:
             from agentcc.services import connector_oauth_readiness as readiness
 
-            return readiness.provider_platform_client_installed(record, app_id=app_id)
+            return readiness.provider_platform_client_installed(
+                record, app_id=app_id, clients=clients
+            )
         except Exception:  # noqa: BLE001 - boundary exception handling
             return False
 
@@ -846,6 +851,8 @@ def is_platform_oauth_client_configured(
     try:
         from agentcc.services import connector_oauth_readiness as readiness
 
-        return readiness.provider_platform_client_installed(record, app_id=app_id)
+        return readiness.provider_platform_client_installed(
+            record, app_id=app_id, clients=clients
+        )
     except Exception:  # noqa: BLE001 - boundary exception handling
         return False

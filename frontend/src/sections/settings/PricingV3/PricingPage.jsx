@@ -49,7 +49,6 @@ import {
 import Section from "src/components/section";
 import SideDrawer from "src/components/side-drawer";
 import Iconify from "src/components/iconify";
-import CustomDialog from "src/sections/develop-detail/Common/CustomDialog/CustomDialog";
 import ConfirmDowngrade from "src/pages/dashboard/settings/ConfirmDowngrade";
 import InvoiceDetailsHint from "./InvoiceDetailsHint";
 
@@ -74,10 +73,12 @@ import {
 import CardProblemNotice from "./CardProblemNotice";
 import LatePaymentNotice from "./LatePaymentNotice";
 import SalesPlanCard from "./SalesPlanCard";
+import PlanDialog from "./PlanDialog";
 import PlanSetupNotice from "./PlanSetupNotice";
 import {
   announceChangedSpendLimit,
   announceNewSpendLimit,
+  limitAfterAddon,
 } from "./newSpendLimit";
 import {
   LATE_AFTER_MS,
@@ -128,6 +129,7 @@ import {
   downgradeNotice,
   errorReason,
   otherChanges,
+  shownPreview,
 } from "./planChange";
 import {
   annualPlanSavings,
@@ -139,6 +141,7 @@ import {
   securityPackFeatureLabels,
   securityPackKeeps,
 } from "./pricingV2Catalog";
+import SecurityPackContents from "./SecurityPackContents";
 import SecurityPackEnds from "./SecurityPackEnds";
 import SingleSignOnNotice from "./SingleSignOnNotice";
 import {
@@ -199,6 +202,30 @@ function shownPricing(data) {
   };
 }
 
+// A contract's price steps start at their own number and end at none or the next.
+function contractTierRange({ start, end }, unit) {
+  const [from, to] = [start, end].map((step) => Number(step) || 0);
+  const name = billingUnit(unit);
+  const amount = `${(to || from).toLocaleString("en-US")}${name && ` ${name}`}`;
+  if (to > 0) return `${from.toLocaleString("en-US")} – ${amount}`;
+  return from > 0 ? `Above ${amount}` : "All usage";
+}
+
+// A feature that is sent both as a yes and as a number is named once, by its number.
+const isNotNamedTwice = ([key, value], _index, rows) =>
+  typeof value === "number" ||
+  !rows.some(
+    ([other, count]) =>
+      typeof count === "number" &&
+      FEATURE_LABELS[other] === FEATURE_LABELS[key],
+  );
+
+// The older price lists sell AI credits for a cent each: there a credit is not $1.
+const hasCentCredits = (pricing) =>
+  pricing?.ai_credits?.tiers?.some(
+    ({ price_per_unit: price }) => price > 0 && price < 1,
+  ) === true;
+
 function storageBillingNote(storage) {
   const included = storage?.tiers?.find(
     (tier) => tier.price_per_unit === 0 && tier.up_to,
@@ -238,6 +265,10 @@ const CHARGED_ON_CONFIRM =
   "The exact amount cannot be shown here right now. Your saved payment method is charged as soon as you confirm.";
 const CHARGED_ON_CONFIRM_IF_SAVED =
   "The exact amount cannot be shown here right now. If you have a saved payment method, it is charged as soon as you confirm. If not, Stripe shows the amount before you pay.";
+
+// The server names no exact amount for the pool: this is how it is charged.
+const poolCharge = (monthlyUsd) =>
+  `You are charged now for the rest of the current billing period: a part of ${fCurrency(monthlyUsd)}. After that you pay ${fCurrency(monthlyUsd)} every month (list price, before discounts, credit and tax). ${CHARGED_ON_CONFIRM}`;
 
 const PLAN_UNKNOWN =
   "It is not known whether your plan was changed. Please check your plan here before you choose it again.";
@@ -685,10 +716,12 @@ function AddonCard({
   isPlanEnding = false,
   canEdit = true,
   cancelAt,
+  isWaiting = false,
   onAdd,
   onRemove,
   onReinstate,
 }) {
+  const cancelDay = billingDay(cancelAt);
   const iconName = ADDON_ICONS[addon.key] || "solar:star-bold";
   // Add-ons have one monthly price (ee bills them monthly whatever the plan's
   // interval), so the card always shows that price.
@@ -816,8 +849,8 @@ function AddonCard({
           pendingCancel && !endsWithPlan ? (
             <Stack spacing={1}>
               <Typography variant="caption" color="warning.main">
-                {cancelAt
-                  ? `Inactive on ${billingDay(cancelAt)}`
+                {cancelDay
+                  ? `Inactive on ${cancelDay}`
                   : "Scheduled to cancel at period end"}
               </Typography>
               <Button
@@ -825,7 +858,7 @@ function AddonCard({
                 color="primary"
                 size="small"
                 fullWidth
-                disabled={!canEdit}
+                disabled={!canEdit || isWaiting}
                 onClick={() => onReinstate(addon.key)}
               >
                 Reinstate add-on
@@ -837,7 +870,7 @@ function AddonCard({
               color="error"
               size="small"
               fullWidth
-              disabled={!canEdit}
+              disabled={!canEdit || isWaiting}
               onClick={() => onRemove(addon.key)}
             >
               Remove add-on
@@ -874,6 +907,7 @@ function AddonCard({
             color="primary"
             size="small"
             fullWidth
+            disabled={isWaiting}
             onClick={() => onAdd(addon.key)}
           >
             Add {addon.display_name}
@@ -907,6 +941,7 @@ AddonCard.propTypes = {
   isPlanEnding: PropTypes.bool,
   canEdit: PropTypes.bool,
   cancelAt: PropTypes.string,
+  isWaiting: PropTypes.bool,
   onAdd: PropTypes.func.isRequired,
   onRemove: PropTypes.func.isRequired,
   onReinstate: PropTypes.func.isRequired,
@@ -1589,6 +1624,8 @@ export default function PricingPage() {
       window.history.replaceState({}, "", window.location.pathname);
     }
   };
+  // The plan is changed, and the page still shows the one from before.
+  const [isReadingNewPlan, setIsReadingNewPlan] = useState(false);
   const isPurchaseLate = usePurchaseClock(purchase?.since, stopWaiting);
   const changeInterval = (isNowAnnual) => {
     // The last choice counts, not the one of a card page that was left. While a
@@ -2033,7 +2070,10 @@ export default function PricingPage() {
       else
         enqueueSnackbar("Plan updated successfully!", { variant: "success" });
       announceLimitOf(result);
-      queryClient.invalidateQueries({ queryKey: PLANS_QUERY_KEY });
+      setIsReadingNewPlan(true);
+      queryClient
+        .invalidateQueries({ queryKey: PLANS_QUERY_KEY })
+        .finally(() => setIsReadingNewPlan(false));
       queryClient.invalidateQueries({ queryKey: ["v2-billing-overview"] });
       queryClient.invalidateQueries({ queryKey: ["v2-usage-overview"] });
       closeUpgradeDialog();
@@ -2368,6 +2408,8 @@ export default function PricingPage() {
   }, [isAnyPlanAwaited, queryClient]);
   const planSetupNotice = isWaitingForPlan ? (
     <PlanSetupNotice isLate={isPurchaseLate} isDone={purchase.isDone} />
+  ) : isReadingNewPlan ? (
+    <PlanSetupNotice isDone />
   ) : setUpByOthers ? (
     <PlanSetupNotice
       planOfOthers={
@@ -2387,6 +2429,7 @@ export default function PricingPage() {
   // Off only while the page can expect the answer. After that the purchase can
   // have ended at the bank, and these buttons are the way there.
   const arePlansLocked =
+    isReadingNewPlan ||
     Boolean(setUpByOthers) ||
     (isWaitingForPlan && !isPurchaseLate && !purchase.canChooseAgain);
 
@@ -2512,7 +2555,6 @@ export default function PricingPage() {
       )}
     </>
   );
-  const changesWithPlan = otherChanges(previewState.data);
   const isDialogLoading = addonMutation.isPending || removeMutation.isPending;
   const storageNote = storageBillingNote(data?.pricing?.storage);
 
@@ -2549,6 +2591,14 @@ export default function PricingPage() {
   }
 
   const catalogPlans = catalogPlansByKey(data?.pricing_v2);
+  const preview = shownPreview(previewState.data, catalogPlans);
+  const changesWithPlan = otherChanges(preview);
+  const isAddingAddon = addonDialog.open && addonDialog.action === "add";
+  const limitWithAddon = isAddingAddon
+    ? limitAfterAddon(data, addonDialog.plan, {
+        hasContract: isCustomPricing || Boolean(customContract),
+      })
+    : null;
   const currentPlanRank = Number(catalogPlans[v2PlanKey]?.rank);
   // An org on an old plan gets only that plan's own tiers from the server. The
   // paid plans it can buy instead come from the catalog, by name and price.
@@ -2604,9 +2654,15 @@ export default function PricingPage() {
     previewState.data?.target_plan_display_name ||
     upgradeTarget?.display_name ||
     (upgradeDialog.plan === "payg" ? "Team" : upgradeDialog.plan || "Paid");
-  const pageDescription = hasV2Tiers && !isOlderPlan
-    ? "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them."
-    : "Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits.";
+  let pageDescription =
+    "Start free or pay as you go. Add Boost, Scale, or Enterprise for advanced features and higher limits.";
+  if (isCustomPricing || planChangeLocked) {
+    pageDescription =
+      "What your plan includes and what it costs. Your plan is changed together with our team.";
+  } else if (hasV2Tiers && !isOlderPlan) {
+    pageDescription =
+      "Start on Developer for $0, or move to Team, Business or Enterprise. Add the Security Pack or a Dedicated Warm Pool when you need them.";
+  }
 
   return (
     <Box>
@@ -2725,6 +2781,7 @@ export default function PricingPage() {
                           (typeof v === "boolean" ||
                             (typeof v === "number" && v !== 0)),
                       )
+                      .filter(isNotNamedTwice)
                       .map(([key, v]) => (
                         <TableRow key={key}>
                           <TableCell sx={{ py: 1 }}>
@@ -2829,9 +2886,7 @@ export default function PricingPage() {
                                   borderLeftColor: "divider",
                                 }}
                               >
-                                {tier.start.toLocaleString()} -{" "}
-                                {tier.end ? tier.end.toLocaleString() : "+"}{" "}
-                                {dim.display_unit}
+                                {contractTierRange(tier, dim.display_unit)}
                               </TableCell>
                               <TableCell
                                 sx={{
@@ -2839,7 +2894,7 @@ export default function PricingPage() {
                                   borderLeftColor: "divider",
                                 }}
                               >
-                                {fCurrency(tier.rate, true)} per{" "}
+                                {formatCatalogUnitPrice(tier.rate)} per{" "}
                                 {rateUnit(dimKey, dim)}
                               </TableCell>
                             </TableRow>
@@ -2881,7 +2936,7 @@ export default function PricingPage() {
                   <Typography variant="caption" color="text.secondary">
                     Billed {data.billing_interval}
                     {data?.billing_period_end &&
-                      ` \u00b7 Renews ${data.billing_period_end}`}
+                      ` \u00b7 Renews ${billingDay(data.billing_period_end) || data.billing_period_end}`}
                   </Typography>
                 )}
                 {planIsEnding && (
@@ -3118,6 +3173,7 @@ export default function PricingPage() {
                   isPlanEnding={planIsEnding}
                   canEdit={canEditAddons}
                   cancelAt={data?.cancel_at}
+                  isWaiting={isReadingNewPlan}
                   onAdd={handleAddAddon}
                   onRemove={handleRemoveAddon}
                   onReinstate={handleReinstateAddon}
@@ -3273,7 +3329,7 @@ export default function PricingPage() {
       )}
 
       {/* Upgrade confirmation dialog with exact proration preview (OME-1622) */}
-      <CustomDialog
+      <PlanDialog
         open={upgradeDialog.open}
         onClose={closeUpgradeDialog}
         title={`${isLowerPlan ? "Switch" : "Upgrade"} to ${upgradeName}`}
@@ -3301,8 +3357,8 @@ export default function PricingPage() {
             >
               You cancelled your plan. This change takes the cancellation back,
               and you go on paying for the new plan
-              {previewState.data?.next_renewal_date
-                ? `, which renews on ${previewState.data.next_renewal_date}`
+              {preview?.next_renewal_date
+                ? `, which renews on ${preview.next_renewal_date}`
                 : ""}
               .
             </Alert>
@@ -3312,7 +3368,7 @@ export default function PricingPage() {
               <Skeleton variant="rounded" height={48} />
               <Skeleton variant="rounded" height={32} />
             </Stack>
-          ) : previewState.data ? (
+          ) : preview ? (
             <Stack spacing={1.5} py={1} data-testid="upgrade-proration-preview">
               <Box
                 sx={{
@@ -3329,44 +3385,37 @@ export default function PricingPage() {
                   alignItems="baseline"
                 >
                   <Typography variant="body2" color="text.secondary">
-                    {/estimate/.test(previewState.data.preview_source || "")
+                    {/estimate/.test(preview.preview_source || "")
                       ? "Estimated charge today"
                       : "Charged today"}
-                    {previewState.data.prorated ? " (prorated)" : ""}
+                    {preview.prorated ? " (prorated)" : ""}
                   </Typography>
                   <Typography
                     variant="h6"
                     fontWeight={600}
                     sx={{ fontVariantNumeric: "tabular-nums" }}
                   >
-                    {formatUsdCents(
-                      previewState.data.estimated_charge_today_usd,
-                    )}
+                    {formatUsdCents(preview.estimated_charge_today_usd)}
                   </Typography>
                 </Stack>
                 {Boolean(
-                  previewState.data.unused_plan_usd ||
-                    previewState.data.other_today_usd,
+                  preview.unused_plan_usd || preview.other_today_usd,
                 ) && (
                   <Box data-testid="upgrade-charge-parts">
                     <ChargePart
-                      label={`${previewState.data.target_plan_display_name} for the rest of this period`}
-                      amount={formatUsdCents(
-                        previewState.data.new_plan_today_usd,
-                      )}
+                      label={`${preview.target_plan_display_name} for the rest of this period`}
+                      amount={formatUsdCents(preview.new_plan_today_usd)}
                     />
-                    {previewState.data.unused_plan_usd > 0 && (
+                    {preview.unused_plan_usd > 0 && (
                       <ChargePart
-                        label={`Unused time on ${previewState.data.current_plan_display_name}`}
-                        amount={`-${formatUsdCents(previewState.data.unused_plan_usd)}`}
+                        label={`Unused time on ${preview.current_plan_display_name}`}
+                        amount={`-${formatUsdCents(preview.unused_plan_usd)}`}
                       />
                     )}
-                    {Boolean(previewState.data.other_today_usd) && (
+                    {Boolean(preview.other_today_usd) && (
                       <ChargePart
                         label="Earlier changes, account credit, discounts and tax"
-                        amount={formatUsdCents(
-                          previewState.data.other_today_usd,
-                        )}
+                        amount={formatUsdCents(preview.other_today_usd)}
                       />
                     )}
                   </Box>
@@ -3379,8 +3428,8 @@ export default function PricingPage() {
                 >
                   <Typography variant="caption" color="text.secondary">
                     Next renewal
-                    {previewState.data.next_renewal_date
-                      ? ` (${previewState.data.next_renewal_date})`
+                    {preview.next_renewal_date
+                      ? ` (${preview.next_renewal_date})`
                       : ""}
                   </Typography>
                   <Typography
@@ -3388,44 +3437,40 @@ export default function PricingPage() {
                     fontWeight={600}
                     sx={{ fontVariantNumeric: "tabular-nums" }}
                   >
-                    {fCurrency(previewState.data.recurring_usd)}
-                    {previewState.data.billing_interval === "annual"
-                      ? "/yr"
-                      : "/mo"}
+                    {fCurrency(preview.recurring_usd)}
+                    {preview.billing_interval === "annual" ? "/yr" : "/mo"}
                   </Typography>
                 </Stack>
-                {previewState.data.proration_note && (
+                {preview.proration_note && (
                   <Typography
                     variant="caption"
                     color="text.secondary"
                     display="block"
                     mt={1}
                   >
-                    {previewState.data.proration_note}
+                    {preview.proration_note}
                   </Typography>
                 )}
               </Box>
-              {previewState.data.service_period_start &&
-                previewState.data.service_period_end && (
-                  <Typography variant="caption" color="text.secondary">
-                    Current billing period:{" "}
-                    {previewState.data.service_period_start} to{" "}
-                    {previewState.data.service_period_end}
-                  </Typography>
-                )}
+              {preview.service_period_start && preview.service_period_end && (
+                <Typography variant="caption" color="text.secondary">
+                  Current billing period: {preview.service_period_start} to{" "}
+                  {preview.service_period_end}
+                </Typography>
+              )}
               {/* Usage of the old plan that is still to be charged. */}
-              {previewState.data.earlier_usage?.note && (
+              {preview.earlier_usage?.note && (
                 <Alert severity="info" data-testid="upgrade-earlier-usage">
-                  {previewState.data.earlier_usage.note}
+                  {preview.earlier_usage.note}
                 </Alert>
               )}
-              {Array.isArray(previewState.data.removed_addons) &&
-                previewState.data.removed_addons.length > 0 && (
+              {Array.isArray(preview.removed_addons) &&
+                preview.removed_addons.length > 0 && (
                   <Alert
                     severity="warning"
                     data-testid="upgrade-removed-addons"
                   >
-                    {previewState.data.removed_addons.map((addon) => (
+                    {preview.removed_addons.map((addon) => (
                       <Typography
                         key={addon.addon || addon.display_name}
                         variant="caption"
@@ -3449,8 +3494,8 @@ export default function PricingPage() {
                     display="block"
                   >
                     Features changing
-                    {previewState.data.effective_date
-                      ? ` effective ${previewState.data.effective_date}`
+                    {preview.effective_date
+                      ? ` effective ${preview.effective_date}`
                       : ""}
                     :
                   </Typography>
@@ -3474,7 +3519,7 @@ export default function PricingPage() {
           )}
           {!isLowerPlan && <InvoiceDetailsHint />}
         </DialogContent>
-      </CustomDialog>
+      </PlanDialog>
 
       {yearlyDialog && (
         <YearlyChangeDialog
@@ -3502,9 +3547,10 @@ export default function PricingPage() {
               All usage rates
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              1 credit = $1 USD · AI Gateway direct calls are{" "}
-              {gatewayMarkup(data?.pricing)} · RL Environments &amp; Simulate
-              bill active sandbox compute + model credits + Evals.
+              {hasCentCredits(data?.pricing) ? "" : "1 credit = $1 USD · "}AI
+              Gateway direct calls are {gatewayMarkup(data?.pricing)} · RL
+              Environments &amp; Simulate bill active sandbox compute + model
+              credits + Evals.
             </Typography>
           </Box>
           <IconButton
@@ -3521,7 +3567,7 @@ export default function PricingPage() {
       </SideDrawer>
 
       {/* Add / Remove add-on confirmation dialog */}
-      <CustomDialog
+      <PlanDialog
         open={addonDialog.open}
         onClose={closeDialog}
         title={
@@ -3572,7 +3618,10 @@ export default function PricingPage() {
                   data-testid="addon-preview-fallback"
                   sx={{ my: 2 }}
                 >
-                  {previewState.error || CHARGED_ON_CONFIRM}
+                  {isWarmPoolAddonKey(addonDialog.plan) &&
+                  Number(dialogAddon?.platform_fee_monthly) > 0
+                    ? poolCharge(dialogAddon.platform_fee_monthly)
+                    : CHARGED_ON_CONFIRM}
                 </Alert>
               )}
             </>
@@ -3622,11 +3671,22 @@ export default function PricingPage() {
                 color="text.secondary"
                 data-testid="security-pack-contents"
               >
-                {`Turns on ${joinWithAnd(
-                  securityPackFeatureLabels(dialogAddon, data?.pricing_v2),
-                )}.`}
+                <SecurityPackContents
+                  addon={dialogAddon}
+                  pricingV2={data?.pricing_v2}
+                />
               </Typography>
             )}
+          {limitWithAddon !== null && (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              mt={1}
+              data-testid="addon-spend-limit-change"
+            >
+              {`This also ${limitWithAddon > data.hard_cap_usd ? "raises" : "lowers"} your monthly spend limit from ${fCurrency(data.hard_cap_usd)} to ${fCurrency(limitWithAddon)}. You can change it on the Billing page.`}
+            </Typography>
+          )}
           {/* V2 add-ons describe themselves above; the generic list would
               only show raw catalog keys or contradict "immediately". */}
           {dialogAddon && !V2_ADDON_KEYS.includes(dialogAddon.key) && (
@@ -3636,7 +3696,7 @@ export default function PricingPage() {
             />
           )}
         </DialogContent>
-      </CustomDialog>
+      </PlanDialog>
 
       <ConfirmDowngrade
         open={downgradeOpen}
@@ -3645,7 +3705,7 @@ export default function PricingPage() {
         onExited={clearDowngradePreview}
         onConfirm={handleDowngradeConfirm}
         isLoading={removeMutation.isPending || downgradeMutation.isPending}
-        preview={previewState.data}
+        preview={preview}
         previewLoading={previewState.loading}
         previewError={previewState.error}
         previewUnavailable={previewState.unavailable}

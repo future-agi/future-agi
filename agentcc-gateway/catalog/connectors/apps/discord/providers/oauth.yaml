@@ -1,0 +1,95 @@
+# FutureAGI's own Discord connector for a signed-in person: the
+# agentcc-connectors runtime serves these tools over MCP and calls the Discord
+# HTTP API with that person's OAuth2 access token, as Authorization: Bearer.
+# It reads the person's own account only. Discord gives a user token no access
+# to channels or messages; those need a bot token (futureagi-rest).
+#
+# Both providers are served at /discord/mcp. The runtime tells them apart by
+# the Authorization scheme: Bearer is this provider, Bot is the other.
+#
+# Every scope is one a person can grant with no Discord approval. connections
+# is what Discord requires for /users/@me/connections.
+schema: "connector-manifest/v1#provider"
+app: discord
+id: oauth
+version: 1.0.0
+kind: rest
+hostKind: "vendor_saas"
+publisher: futureagi
+vendorStatus:
+  label: ga
+  source: https://docs.discord.com/developers/topics/oauth2
+transport:
+  kind: http
+  url: "https://{connectorsHost}/discord/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://discord.com/oauth2/authorize
+    tokenUrl: https://discord.com/api/oauth2/token
+    scopes: [identify, guilds, guilds.members.read, connections]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    refresh: { supported: true, rotates: true }
+    revocation:
+      url: https://discord.com/api/oauth2/token/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [preregistered]
+    clientSources: [org, platform]
+  help: "Reads your own Discord profile, servers and linked accounts. Reading channels or messages needs a bot token."
+  verify: { tool: get_current_user }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: free }
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/discord/discord-api-spec/3a21a01249a763cd47f1dfec3da91c5ba71bb974/specs/openapi.json
+    format: openapi-3
+    sha256: ef338088f4c6a73fdb9840acd1ce2bf8f16c1870f4437bfc563418c7e0de7278
+    licence: MIT (discord/discord-api-spec)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://docs.discord.com/developers/topics/oauth2
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.authorizeUrl
+    url: https://docs.discord.com/developers/topics/oauth2
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.tokenUrl
+    url: https://docs.discord.com/developers/topics/oauth2
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.scopes
+    url: https://docs.discord.com/developers/resources/user
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.pkce
+    url: https://docs.discord.com/developers/topics/oauth2
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.clientAuth
+    url: https://discord.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.refresh
+    url: https://docs.discord.com/developers/topics/oauth2
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.revocation.url
+    url: https://docs.discord.com/developers/topics/oauth2
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.registration
+    url: https://docs.discord.com/developers/topics/oauth2
+    fetchedAt: 2026-12-31
+x-omega: { ee: exclude, oss: exclude }
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

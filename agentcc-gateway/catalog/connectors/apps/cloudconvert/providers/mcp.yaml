@@ -7,7 +7,7 @@
 schema: "connector-manifest/v1#provider"
 app: cloudconvert
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -32,3 +32,77 @@ sources:
     url: https://cloudconvert.com/docs/integrations/mcp-server
     fetchedAt: 2026-11-21
 x-omega: { oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# CloudConvert-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "job.created"
+      description: "Emitted when a new job was just created."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "CloudConvert-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/job/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+    - event: "job.finished"
+      description: "A job (and all associated tasks) completed successfully."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "CloudConvert-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/job/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+    - event: "job.failed"
+      description: "A job failed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "CloudConvert-Signature"
+        prefix: ""
+        format: raw
+      payload:
+        eventIdPointer: "/job/id"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://cloudconvert.com/api/v2/webhooks", fetchedAt: 2026-12-31 }

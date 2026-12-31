@@ -14,7 +14,7 @@
 schema: "connector-manifest/v1#provider"
 app: docusign
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -93,3 +93,83 @@ sources:
     url: https://developers.docusign.com/page-data/platform/mcp-server/page-data.json
     fetchedAt: 2026-10-21
 x-omega: { ee: exclude, oss: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-DocuSign-Signature-1: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "envelope-completed"
+      description: "An envelope is completed by all of its recipients."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-DocuSign-Signature-1"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/data/envelopeId"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://developers.docusign.com/platform/webhooks/connect/validate/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+    - event: "envelope-declined"
+      description: "An envelope is declined by a recipient."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-DocuSign-Signature-1"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/data/envelopeId"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://developers.docusign.com/platform/webhooks/connect/validate/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+    - event: "envelope-voided"
+      description: "An envelope is voided by its sender."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-DocuSign-Signature-1"
+        prefix: ""
+        format: raw
+        encoding: base64
+      payload:
+        eventIdPointer: "/data/envelopeId"
+        eventTypePointer: "/event"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://developers.docusign.com/platform/webhooks/connect/hmac/", fetchedAt: 2026-12-31 }
+        - { fact: signature.encoding, url: "https://developers.docusign.com/platform/webhooks/connect/validate/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://developers.docusign.com/platform/webhooks/connect/json-sim-event-model/", fetchedAt: 2026-12-31 }

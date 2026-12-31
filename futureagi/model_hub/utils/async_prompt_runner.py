@@ -281,6 +281,9 @@ async def run_template_async(
                                     properties={
                                         "source": "run_prompt_gen",
                                         "source_id": str(template.id),
+                                        "workspace_id": str(
+                                            getattr(workspace, "id", None) or ""
+                                        ),
                                     },
                                 )
                             )

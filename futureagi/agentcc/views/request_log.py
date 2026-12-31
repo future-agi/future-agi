@@ -91,7 +91,7 @@ from agentcc.views.analytics import unseen_traffic_note
 from tfc.services.csv_export import wants_exact_csv_values
 from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.pagination import ExtendedPageNumberPagination, HeavyListPagination
 
 logger = structlog.get_logger(__name__)
 
@@ -223,6 +223,7 @@ class _RunPagination(ExtendedPageNumberPagination):
 class AgentccRequestLogViewSet(OrganizationRequestLogScopeMixin, ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticated]
     serializer_class = AgentccRequestLogSerializer
+    pagination_class = HeavyListPagination
     queryset = AgentccRequestLog.no_workspace_objects.all()
     _gm = GeneralMethods()
     _status_codes: list[int] | None = None

@@ -2362,13 +2362,22 @@ def _app_record(
             for plan, record in held
         )
     )
+
+    # A provider on hold (``microsoft.CODE``, which a Google pilot the gateway
+    # does not serve reports too) holds the app only when no other provider of
+    # it is served: Gmail's preview MCP server never hides its REST sign-in.
+    def on_hold(card: Mapping) -> bool:
+        connect = card.get("connect") or {}
+        return connect.get("served") is False and connect.get("reason") == (
+            microsoft.CODE
+        )
+
+    any_served = any(
+        (card.get("connect") or {}).get("served") is not False for card in providers
+    )
     coming_soon = (
         coming_soon
-        or any(
-            card.get("connect", {}).get("served") is False
-            and card.get("connect", {}).get("reason") == microsoft.CODE
-            for card in providers
-        )
+        or (not any_served and any(on_hold(card) for card in providers))
         or any(
             server.get("start", {}).get("reason") == microsoft.CODE
             for server in servers
@@ -2430,6 +2439,7 @@ def _app_record(
     )
     if providers and (
         default_card is None
+        or (any_served and on_hold(default_card))
         or (
             (default_card.get("credential") or {}).get("kind")
             == managed_connector_catalog.MANAGED_VENDOR_AUTH_KIND

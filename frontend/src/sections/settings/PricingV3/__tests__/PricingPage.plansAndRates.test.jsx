@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "src/utils/test-utils";
-import { computeAddonSpendLimitExcess } from "../AddonSpendLimitWarning";
 import PricingPage from "../PricingPage";
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
@@ -207,28 +206,5 @@ describe("Plans & Pricing", () => {
     const notice = await screen.findByTestId("addon-remove-timing-notice");
     expect(notice).toHaveTextContent(says);
     expect(notice).not.toHaveTextContent(not);
-  });
-});
-
-describe("the spend limit suggested with an add-on", () => {
-  const BUSINESS = {
-    currentFixedFeesUsd: 150,
-    addonMonthlyUsd: 250,
-    planDefaultCapUsd: 450,
-  };
-  it("leaves room for usage", () => {
-    expect(
-      computeAddonSpendLimitExcess({ hardCapUsd: 300, ...BUSINESS }),
-    ).toMatchObject({ exceeds: true, suggestedLimitUsd: 700 });
-  });
-  it("is not made for a default limit, which rises by itself", () => {
-    expect(
-      computeAddonSpendLimitExcess({
-        hardCapUsd: 87,
-        currentFixedFeesUsd: 29,
-        addonMonthlyUsd: 200,
-        planDefaultCapUsd: 87,
-      }).exceeds,
-    ).toBe(false);
   });
 });

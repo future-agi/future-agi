@@ -17,6 +17,7 @@ import { enqueueSnackbar } from "notistack";
 
 import Section from "src/components/section";
 
+import { rangeError, rangeText } from "../amountRange";
 import { reloadReasonText } from "../reloadReason";
 import {
   cardsUnread,
@@ -54,7 +55,6 @@ import {
   movedCardText,
   settingsErrorText,
 } from "./autoReloadConsent";
-import { formatAmount } from "./format";
 import {
   DEFAULT_LEVEL_TEXT,
   DEFAULT_PAUSED_TEXT,
@@ -174,7 +174,24 @@ export default function AutoReloadForm({ summary, canBuy }) {
   // Keep the switch visible after an unsaved revocation, but never offer
   // re-enabling while purchases or automatic reloads are unavailable.
   const showAutoReload = unavailable || canBuy || savedOn || enabled;
-  const valuesReady = isUsd(threshold) && isUsd(amount);
+  const thresholdRange = {
+    min: reload?.min_threshold_usd,
+    max: reload?.max_threshold_usd,
+    partCents: true,
+  };
+  const amountRange = { min: minTopup, max: reload?.max_amount_usd };
+  const thresholdError = rangeError(
+    threshold,
+    thresholdRange,
+    "The threshold must be",
+  );
+  const amountError = rangeError(
+    amount,
+    amountRange,
+    "The reload amount must be",
+  );
+  // No charge is named, and none can be agreed to, that the server refuses.
+  const valuesReady = !thresholdError && !amountError;
   const chargeKey = JSON.stringify([threshold, amount, card?.id]);
   const limitText =
     card && valuesReady ? nextLimitText(reload, amount) : "";
@@ -208,17 +225,12 @@ export default function AutoReloadForm({ summary, canBuy }) {
         setError("Set both the reload threshold and the reload amount.");
         return;
       }
-      if (!valuesReady) {
+      if (!isUsd(threshold) || !isUsd(amount)) {
         setError(USD_NOT_A_NUMBER_ERROR);
         return;
       }
-      const minThreshold = Number(reload?.min_threshold_usd ?? 0);
-      if (Number(threshold) < minThreshold) {
-        setError(`The threshold is at least ${formatAmount(minThreshold)}.`);
-        return;
-      }
-      if (Number(amount) < minTopup) {
-        setError(`The reload amount is at least ${formatAmount(minTopup)}.`);
+      if (!valuesReady) {
+        setError(thresholdError || amountError);
         return;
       }
       if (!card) {
@@ -383,9 +395,12 @@ export default function AutoReloadForm({ summary, canBuy }) {
                   setAckKey(null);
                 }}
                 inputProps={{
-                  min: Number(reload?.min_threshold_usd ?? 0),
+                  min: thresholdRange.min ?? 0,
+                  max: thresholdRange.max,
                   step: "0.01",
                 }}
+                error={threshold !== "" && !!thresholdError}
+                helperText={rangeText(thresholdRange)}
                 fullWidth
               />
               <TextField
@@ -398,7 +413,13 @@ export default function AutoReloadForm({ summary, canBuy }) {
                   setAmount(event.target.value);
                   setAckKey(null);
                 }}
-                inputProps={{ min: minTopup, step: "0.01" }}
+                inputProps={{
+                  min: amountRange.min,
+                  max: amountRange.max,
+                  step: "0.01",
+                }}
+                error={amount !== "" && !!amountError}
+                helperText={rangeText(amountRange)}
                 fullWidth
               />
             </Stack>

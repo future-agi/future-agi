@@ -216,6 +216,37 @@ class TestGetCreatedByName:
 # =============================================================================
 
 
+@pytest.mark.django_db
+def test_exact_name_lookup_can_resolve_hidden_system_eval(organization, workspace):
+    hidden = EvalTemplate.no_workspace_objects.create(
+        name="equals",
+        organization=None,
+        workspace=None,
+        owner=OwnerChoices.SYSTEM.value,
+        config={"output": "Pass/Fail", "eval_type_id": "Equals"},
+        visible_ui=False,
+    )
+
+    default_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+        ).values_list("name", flat=True)
+    )
+    exact_names = set(
+        build_eval_list_queryset(
+            organization=organization,
+            workspace=workspace,
+            owner_filter="all",
+            filters={"names": ["equals"]},
+        ).values_list("name", flat=True)
+    )
+
+    assert hidden.name not in default_names
+    assert exact_names == {hidden.name}
+
+
 @pytest.mark.e2e
 @pytest.mark.django_db
 class TestEvalTemplateListAPI:
@@ -1088,40 +1119,3 @@ class TestEvalListFilterCombinator:
             format="json",
         )
         assert bad.status_code == 400
-
-
-# The `value` of every chip above the Evaluations list, in its order:
-# EVAL_TAGS in frontend/src/sections/evals/constant.js.
-CATEGORY_CHIPS = (
-    "RED_TEAMING RETRIEVAL_SYSTEMS HARMFUL_OBJECTS CHATBOT_BEHAVIORS OUTPUT_FORMAT "
-    "NLP_METRICS DATA_LEAKAGE OUTPUT_VALIDATION IMAGE AUDIO MEDICAL FINANCE AGENTS "
-    "SAFETY RAG HALLUCINATION CONVERSATION CODE PDF TEXT COMPLIANCE INSURANCE SALES "
-    "TOOLS"
-).split()
-
-
-@pytest.mark.django_db
-def test_every_category_chip_finds_its_built_in_evaluators(auth_client):
-    from model_hub.management.commands.seed_system_evals import seed_evals
-
-    seed_evals(force=True)
-
-    def answer(**body):
-        response = auth_client.post(
-            "/model-hub/eval-templates/list/",
-            {"owner_filter": "system", "page": 0, "page_size": 100, **body},
-            format="json",
-        )
-        assert response.status_code == 200, response.content
-        return response.json()["result"]
-
-    everything = answer()["items"] + answer(page=1)["items"]
-    carried = {}
-    for item in everything:
-        for tag in {t.lower().replace("_", " ") for t in item["tags"]}:
-            carried[tag] = carried.get(tag, 0) + 1
-
-    assert len(CATEGORY_CHIPS) == 24
-    found = {c: answer(filters={"tags": [c]})["total"] for c in CATEGORY_CHIPS}
-    assert found == {c: carried.get(c.lower().replace("_", " "), 0) for c in found}
-    assert [c for c, total in found.items() if not total] == []

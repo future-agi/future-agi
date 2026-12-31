@@ -12,6 +12,8 @@ import structlog
 from cryptography.fernet import Fernet
 from django.conf import settings
 from django.core.cache import cache
+from django.core.exceptions import NON_FIELD_ERRORS
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import (
     DatabaseError,
     IntegrityError,
@@ -31,9 +33,11 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
+    ErrorDetail,
     PermissionDenied,
     Throttled,
 )
+from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.response import Response
 
 from accounts.api_key_policy import APIKeyRetired, reject_if_retired
@@ -2233,6 +2237,38 @@ def decode_token(
             )
 
 
+def _django_validation_error_to_drf(exc: DjangoValidationError) -> DRFValidationError:
+    """Convert an unhandled Django ValidationError into a DRF ValidationError."""
+    error_dict = getattr(exc, "error_dict", None)
+    if isinstance(error_dict, dict):
+        details: dict[str, list[ErrorDetail]] = {}
+        for field, errors in error_dict.items():
+            key = "non_field_errors" if field == NON_FIELD_ERRORS else str(field)
+            bucket = details.setdefault(key, [])
+            for err in errors:
+                code = str(getattr(err, "code", None) or "invalid")
+                messages = getattr(err, "messages", None) or [str(err)]
+                for msg in messages:
+                    bucket.append(ErrorDetail(str(msg), code=code))
+        if details:
+            return DRFValidationError(details)
+
+    error_list = getattr(exc, "error_list", None)
+    if isinstance(error_list, list):
+        items: list[ErrorDetail] = []
+        for err in error_list:
+            code = str(getattr(err, "code", None) or "invalid")
+            messages = getattr(err, "messages", None) or [str(err)]
+            for msg in messages:
+                items.append(ErrorDetail(str(msg), code=code))
+        if items:
+            return DRFValidationError(items)
+
+    return DRFValidationError(
+        [ErrorDetail(str(exc) or "Invalid input.", code="invalid")]
+    )
+
+
 def _pydantic_error_response(exc):
     errors = exc.errors()
     details = {}
@@ -2353,6 +2389,8 @@ def _error_response(exc, context):
             **_cache_unavailable_metadata(exc),
         )
         exc = CacheUnavailable()
+    elif isinstance(exc, DjangoValidationError):
+        exc = _django_validation_error_to_drf(exc)
     response = exception_handler(exc, context)
 
     if isinstance(exc, FeatureUnavailable):

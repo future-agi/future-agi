@@ -1,6 +1,7 @@
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { errorStatus } from "src/sections/projects/requestErrors";
+import { creditsAsUsd } from "src/sections/topics/explore/live/creditUnit";
 import { ACTION } from "./whyApi";
 
 // The replay that splits changes that landed together: the same
@@ -67,7 +68,7 @@ export async function requestReplay(explanationId) {
 /**
  * The refusal as the button's tooltip: the server's reason, then what the
  * replay would take, "Replays need Simulate to play back recorded tool
- * replies. · 200 conversations · about 3 min · 40 credits".
+ * replies. · 200 conversations · about 3 min · $0.40".
  */
 export function replayRefusalText(refused, sample = REPLAY_SAMPLE) {
   const minutes = refused?.estimate?.minutes;
@@ -77,7 +78,7 @@ export function replayRefusalText(refused, sample = REPLAY_SAMPLE) {
     isText(refused?.message) ? refused.message : "Replay isn't available yet.",
     cost ? `${sample.toLocaleString()} conversations` : "",
     cost ? `about ${minutes} min` : "",
-    cost ? `${credits.toLocaleString()} credits` : "",
+    cost ? creditsAsUsd(credits) : "",
   ]
     .filter(Boolean)
     .join(" · ");

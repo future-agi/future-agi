@@ -2,6 +2,7 @@ package responses
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -61,7 +62,11 @@ func TestStore_Delete(t *testing.T) {
 	}
 }
 
-func TestStore_Expiry(t *testing.T) {
+// The TTL tests run on the synctest clock: a scheduler pause between Put and
+// Get cannot outlast their millisecond TTLs.
+func TestStore_Expiry(t *testing.T) { synctest.Test(t, testStoreExpiry) }
+
+func testStoreExpiry(t *testing.T) {
 	// Very short TTL.
 	s := NewStore(10 * time.Millisecond)
 
@@ -81,7 +86,9 @@ func TestStore_Expiry(t *testing.T) {
 	}
 }
 
-func TestStore_CleanExpired(t *testing.T) {
+func TestStore_CleanExpired(t *testing.T) { synctest.Test(t, testStoreCleanExpired) }
+
+func testStoreCleanExpired(t *testing.T) {
 	s := NewStore(10 * time.Millisecond)
 
 	s.Put("resp_1", "org-1", []byte(`{"id":"resp_1"}`))
@@ -174,6 +181,10 @@ func TestStore_PutKeepsAnotherOrgsResponse(t *testing.T) {
 
 // Another org's expired response under the same id never stands in the way.
 func TestStore_PutReusesAnExpiredId(t *testing.T) {
+	synctest.Test(t, testStorePutReusesAnExpiredID)
+}
+
+func testStorePutReusesAnExpiredID(t *testing.T) {
 	s := NewStore(time.Millisecond)
 	s.Put("resp_x", "org-a", []byte(`{"owner":"a"}`))
 	time.Sleep(5 * time.Millisecond)

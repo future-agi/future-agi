@@ -217,6 +217,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import (
     ExtendedPageNumberPagination,
+    HeavyListPagination,
     StableCursorPagination,
 )
 from tfc.utils.parse_errors import parse_serialized_errors
@@ -2996,6 +2997,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                             properties={
                                                 "source": "run_prompt_gen",
                                                 "source_id": str(template.id),
+                                                "workspace_id": str(
+                                                    getattr(workspace, "id", None) or ""
+                                                ),
                                             },
                                         )
                                     )
@@ -4086,6 +4090,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             if api_call_log_row is not None
                             else single_run_event_id()
                         ),
+                        workspace_id=ws_id,
                     )
                 ):
                     is_check = is_code_check(eval_template, eval_instance)
@@ -4094,6 +4099,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         {
                             "source": "prompt_template",
                             "source_id": str(eval_template.id),
+                            "workspace_id": str(ws_id or ""),
                             **token_usage_properties(metadata.get("usage", {})),
                         },
                     )
@@ -4680,6 +4686,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.custom_error_response(
                 status.HTTP_409_CONFLICT, DEADLOCK_PARTIAL_RETRY_MESSAGE
             )
+        except (Http404, APIException):
+            raise
         except (DjangoValidationError, ValueError):
             return self._gm.bad_request("Invalid template ID.")
         except Exception as e:
@@ -5478,7 +5486,7 @@ class PromptHistoryExecutionViewSet(
     queryset = PromptVersion.no_workspace_objects.none()
     serializer_class = PromptHistoryExecutionSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = ExtendedPageNumberPagination
+    pagination_class = HeavyListPagination
     filter_backends = [
         DjangoFilterBackend,
         filters.SearchFilter,

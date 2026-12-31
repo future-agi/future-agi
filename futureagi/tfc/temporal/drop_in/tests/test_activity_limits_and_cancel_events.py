@@ -190,3 +190,89 @@ class TestCancelAndFailureEvents:
         assert calls[0].kwargs["error_type"] == "ValueError"
         assert calls[0].kwargs["final"] is True
         assert "payload-in-the-message" not in repr(calls[0])
+
+    @pytest.mark.asyncio
+    async def test_a_final_usage_refusal_is_non_retryable_and_logged_as_warning(self):
+        from temporalio.exceptions import ApplicationError
+        from temporalio.testing import ActivityEnvironment
+
+        from tfc.utils.evaluation_denials import UsageRefused
+
+        def refuse():
+            raise UsageRefused("Usage is paused", code="BUDGET_PAUSED")
+
+        def crash():
+            raise RuntimeError("boom")
+
+        refused_wrapper = _wrapper("fixture_refused_eval", refuse, max_retries=2)
+        crashed_wrapper = _wrapper("fixture_crashed_eval", crash, max_retries=2)
+        env = ActivityEnvironment()
+        env.info = dataclasses.replace(env.info, attempt=1)
+
+        with (
+            patch("tfc.logging.temporal.get_logger", MagicMock()) as get_logger,
+            patch("temporalio.activity.logger", MagicMock()) as activity_logger,
+        ):
+            with pytest.raises(ApplicationError) as exc_info:
+                await env.run(refused_wrapper, {"args": [], "kwargs": {}})
+
+        assert exc_info.value.non_retryable is True
+        assert exc_info.value.type == "EvaluationDenied"
+        calls = _logged(get_logger)
+        assert len(calls) == 1
+        assert calls[0].args[0] == "temporal_activity_failed"
+        assert calls[0].kwargs["attempt"] == 1
+        assert calls[0].kwargs["final"] is True
+        assert calls[0].kwargs["error_type"] == "UsageRefused"
+        activity_logger.warning.assert_called_once()
+        activity_logger.error.assert_not_called()
+
+        with (
+            patch("tfc.logging.temporal.get_logger", MagicMock()),
+            patch("temporalio.activity.logger", MagicMock()) as crash_logger,
+        ):
+            with pytest.raises(RuntimeError, match="boom"):
+                await env.run(crashed_wrapper, {"args": [], "kwargs": {}})
+
+        crash_logger.error.assert_called_once()
+        crash_logger.warning.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "make_error",
+        [
+            lambda: _usage_refused("BUDGET_CHECK_UNAVAILABLE"),
+            lambda: _usage_refused("RATE_LIMITED"),
+            lambda: ValueError("plain value error"),
+        ],
+        ids=["budget_check_unavailable", "rate_limited", "plain_value_error"],
+    )
+    async def test_passing_usage_refusals_and_plain_value_errors_stay_retryable(
+        self, make_error
+    ):
+        from temporalio.testing import ActivityEnvironment
+
+        error = make_error()
+
+        def fail():
+            raise error
+
+        wrapper = _wrapper("fixture_retryable_failure", fail, max_retries=2)
+        env = ActivityEnvironment()
+        env.info = dataclasses.replace(env.info, attempt=1)
+
+        with patch("tfc.logging.temporal.get_logger", MagicMock()) as get_logger:
+            with pytest.raises(ValueError) as exc_info:
+                await env.run(wrapper, {"args": [], "kwargs": {}})
+
+        assert exc_info.value is error
+        calls = _logged(get_logger)
+        assert len(calls) == 1
+        assert calls[0].args[0] == "temporal_activity_failed"
+        assert calls[0].kwargs["final"] is False
+
+
+def _usage_refused(code: str):
+    from tfc.utils.evaluation_denials import UsageRefused
+
+    return UsageRefused("temporarily refused", code=code)

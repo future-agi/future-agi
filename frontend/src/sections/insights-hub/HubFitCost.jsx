@@ -6,9 +6,9 @@ import { useLiveRead } from "src/sections/topics/explore/live/liveApi";
 import { costLine } from "./hubFitCostLine";
 import { HUB_TABS } from "./insightsHubLinks";
 
-// "Credits per 1,000 sessions: Topics ~2 · Ask ~59 · Insights ~1,000", under
-// the hand-offs in "How they fit together": what each of the project's tabs
-// costs for the same number of units, from the project's prices (E38). Topics
+// "Est. cost per 1,000 sessions: Topics ~$0.02 · Ask ~$0.59 · Insights ~$10.00",
+// under the hand-offs in "How they fit together": what each of the project's
+// tabs costs for the same number of units, from the project's prices (E38). Topics
 // is priced at the model it reads with (Fast unless its settings say
 // otherwise); reading in Basic mode uses no model and costs nothing. A price
 // the server does not give is left out, and nothing shows where nothing is

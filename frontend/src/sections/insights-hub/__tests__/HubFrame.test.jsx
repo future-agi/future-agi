@@ -525,7 +525,7 @@ describe("the How they fit together popover", () => {
     const dialog = openFit();
     expect(
       within(dialog).getByText(
-        "Credits per 1,000 sessions: Topics ~2.2 · Ask ~59 · Insights ~1,000",
+        "Est. cost per 1,000 sessions: Topics ~$0.02 · Ask ~$0.59 · Insights ~$10.00",
       ),
     ).toBeInTheDocument();
   });
@@ -543,7 +543,7 @@ describe("the How they fit together popover", () => {
     });
     expect(
       within(openFit()).getByText(
-        "Credits per 1,000 calls: Ask ~59 · Insights ~1,000",
+        "Est. cost per 1,000 calls: Ask ~$0.59 · Insights ~$10.00",
       ),
     ).toBeInTheDocument();
   });
@@ -839,7 +839,7 @@ describe("How they fit together capability gating", () => {
     expect(dialog).toBeInTheDocument();
     expect(state.useLiveReadSpy).not.toHaveBeenCalled();
     expect(state.useTopicsConfigSpy).not.toHaveBeenCalled();
-    expect(within(dialog).queryByText(/Credits per 1,000/)).toBeNull();
+    expect(within(dialog).queryByText(/Est\. cost per 1,000/)).toBeNull();
     expect(
       within(dialog).queryByRole("heading", { name: /^How Topics counts/ }),
     ).toBeNull();

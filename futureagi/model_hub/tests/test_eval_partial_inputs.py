@@ -407,7 +407,7 @@ class TestSharedValidator:
         from model_hub.utils.eval_input_validation import validate_eval_inputs
 
         template = _FakeTemplate(required_keys=["content"])
-        with pytest.raises(ValueError, match="No input received for any of"):
+        with pytest.raises(ValueError, match="No input received for 'content'"):
             validate_eval_inputs(template, {"content": ""})
 
     def test_system_eval_per_key_strict(self):
