@@ -138,7 +138,7 @@ func KeyAuthScoped(keyStore *auth.KeyStore, enabled bool, ipACL *ipacl.Plugin, s
 			if apiKey == nil && keyStore != nil {
 				if bkID, bkOrg, ok := auth.BatchKeyPrincipal(r.Context()); ok {
 					batchPrincipal = true
-					if k := keyStore.Get(bkID); k != nil && k.IsActive() && keyStore.Identity(k).OrgID == bkOrg {
+					if k := keyStore.SnapshotActiveForOrg(bkID, bkOrg); k != nil {
 						apiKey = k
 					}
 				}
