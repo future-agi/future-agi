@@ -195907,6 +195907,20 @@
                     "maximum": 1.0,
                     "minimum": 0.0
                 },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "x-nullable": true
+                },
                 "tools": {
                     "type": "array",
                     "items": {
@@ -227908,6 +227922,17 @@
                     "x-nullable": true,
                     "x-json-value": true,
                     "description": "Any valid JSON value."
+                },
+                "supports_reasoning": {
+                    "title": "Supports reasoning",
+                    "type": "boolean"
+                },
+                "reasoning_levels": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
                 }
             }
         },
@@ -249680,6 +249705,25 @@
                         "jinja"
                     ],
                     "default": "mustache"
+                },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "x-nullable": true
                 }
             }
         },
@@ -252411,6 +252455,25 @@
                     "type": "string",
                     "minLength": 1
                 },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
+                    ],
+                    "x-nullable": true
+                },
                 "aggregation_enabled": {
                     "title": "Aggregation enabled",
                     "type": "boolean"
@@ -253709,6 +253772,25 @@
                     "enum": [
                         "mustache",
                         "jinja"
+                    ],
+                    "x-nullable": true
+                },
+                "model_params": {
+                    "title": "Model params",
+                    "type": "object",
+                    "x-nullable": true
+                },
+                "reasoning_effort": {
+                    "title": "Reasoning effort",
+                    "type": "string",
+                    "enum": [
+                        "none",
+                        "minimal",
+                        "low",
+                        "medium",
+                        "high",
+                        "xhigh",
+                        "max"
                     ],
                     "x-nullable": true
                 }

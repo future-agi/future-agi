@@ -11473,6 +11473,9 @@ export const AgentccGatewaysTestPlaygroundStreamBody = zod.object({
     .min(agentccGatewaysTestPlaygroundStreamBodyTopPMin)
     .max(agentccGatewaysTestPlaygroundStreamBodyTopPMax)
     .optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
   tools: zod
     .array(
       zod.record(
@@ -11513,6 +11516,9 @@ export const AgentccGatewaysTestPlaygroundBody = zod.object({
     .number()
     .min(agentccGatewaysTestPlaygroundBodyTopPMin)
     .max(agentccGatewaysTestPlaygroundBodyTopPMax)
+    .optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
     .optional(),
   tools: zod
     .array(
@@ -31713,6 +31719,8 @@ export const ModelHubApiModelsListListResponse = zod.object({
       rate_limits: jsonValueSchema.optional().describe("Any valid JSON value."),
       latency: jsonValueSchema.optional().describe("Any valid JSON value."),
       pricing: jsonValueSchema.optional().describe("Any valid JSON value."),
+      supports_reasoning: zod.boolean().optional(),
+      reasoning_levels: zod.array(zod.string().min(1)).optional(),
     }),
   ),
 });
@@ -44503,6 +44511,10 @@ export const ModelHubEvalTemplatesCreateV2CreateBody = zod.object({
   template_format: zod
     .enum(["mustache", "jinja"])
     .default(modelHubEvalTemplatesCreateV2CreateBodyTemplateFormatDefault),
+  model_params: zod.looseObject({}).optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
 });
 
 export const ModelHubEvalTemplatesCreateV2CreateResponse = zod.object({
@@ -45880,6 +45892,10 @@ export const ModelHubEvalTemplatesDetailListResponse = zod.object({
     check_internet: zod.boolean(),
     error_localizer_enabled: zod.boolean(),
     template_format: zod.string().min(1),
+    model_params: zod.looseObject({}).optional(),
+    reasoning_effort: zod
+      .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+      .optional(),
     aggregation_enabled: zod.boolean(),
     aggregation_function: zod.string().min(1),
     composite_child_axis: zod.string().optional(),
@@ -46707,6 +46723,10 @@ export const ModelHubEvalTemplatesUpdateUpdateBody = zod.object({
     .boolean()
     .default(modelHubEvalTemplatesUpdateUpdateBodyIsDraftDefault),
   template_format: zod.enum(["mustache", "jinja"]).optional(),
+  model_params: zod.looseObject({}).optional(),
+  reasoning_effort: zod
+    .enum(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+    .optional(),
 });
 
 export const ModelHubEvalTemplatesUpdateUpdateResponse = zod.object({
