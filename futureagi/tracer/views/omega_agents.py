@@ -24,6 +24,7 @@ from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import refuse_support_session
 from omega_rollout import products as rollout_products
 from omega_rollout import readiness
 from omega_rollout.enforce import log_refusal, not_admitted, require_product
@@ -199,6 +200,7 @@ class OmegaAgentObserveView(APIView):
         ),
     )
     def post(self, request, agent_id):
+        refuse_support_session(request)
         workspace, refusal = self._scope(request, agent_id)
         if refusal is not None:
             return refusal
@@ -253,6 +255,7 @@ class OmegaAgentObserveView(APIView):
         ),
     )
     def delete(self, request, agent_id):
+        refuse_support_session(request)
         workspace, refusal = self._scope(request, agent_id)
         if refusal is not None:
             return refusal

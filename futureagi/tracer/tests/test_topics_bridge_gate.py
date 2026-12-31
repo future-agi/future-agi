@@ -68,29 +68,34 @@ class _View:
         return "handled"
 
 
-# ─── Self-hosted ─────────────────────────────────────────────────────────────
+# ─── Self-hosted & Cloud ─────────────────────────────────────────────────────
 @pytest.mark.parametrize(
     ("environ", "expected"),
     [
-        ({}, False),
+        ({}, True),
+        ({"TOPICS_EXPLORE": ""}, True),
         ({"TOPICS_EXPLORE": "off"}, False),
         ({"TOPICS_EXPLORE": "on"}, True),
         ({"TOPICS_EXPLORE": " ON "}, True),
         ({"TOPICS_EXPLORE": "true"}, True),
         ({"TOPICS_EXPLORE": "1"}, True),
         ({"TOPICS_EXPLORE": "yes"}, False),
-        ({"TOPICS_EXPLORE": ""}, False),
     ],
 )
-def test_the_setting_is_off_unless_turned_on(environ, expected):
+def test_the_setting_is_on_by_default_unless_turned_off(environ, expected):
     assert topics_explore_setting(environ) is expected
 
 
-def test_self_hosted_follows_the_setting_and_never_asks_posthog(self_hosted, asked):
+@pytest.mark.parametrize("deployment", ["", "DEV"], ids=["self_hosted", "hosted"])
+def test_every_deployment_follows_the_setting_and_never_asks_posthog(
+    settings, asked, deployment
+):
+    settings.CLOUD_DEPLOYMENT = deployment
     asked.answer = True
-    self_hosted.TOPICS_EXPLORE = False
+    settings.TOPICS_EXPLORE = False
     assert not gate.enabled_for(_organization())
-    self_hosted.TOPICS_EXPLORE = True
+    asked.answer = False
+    settings.TOPICS_EXPLORE = True
     assert gate.enabled_for(_organization())
     assert asked.calls == []
 
@@ -123,66 +128,19 @@ def test_a_view_without_its_own_helper_still_answers_404(self_hosted):
     assert response.status_code == status.HTTP_404_NOT_FOUND
 
 
-# ─── Hosted ──────────────────────────────────────────────────────────────────
-def test_hosted_reads_the_flag_on_the_organization_group(hosted, asked):
-    hosted.TOPICS_EXPLORE = False
-    organization = _organization()
-    asked.answer = True
-    assert gate.enabled_for(organization)
-    assert asked.calls == [
-        ("topicsExplore", organization.pk, {"organization": str(organization.pk)})
-    ]
-
-
-def test_hosted_on_lets_the_request_through(hosted, asked):
-    hosted.TOPICS_EXPLORE = False
-    asked.answer = True
-    view = _View()
-    request = _request(_organization())
-    assert view.get(request) == "handled"
-    assert view.handled == [request]
-
-
-def test_hosted_reads_the_request_organization_not_the_user_one(hosted, asked):
-    home, acting = _organization(), _organization()
-    user = SimpleNamespace(pk=uuid.uuid4(), organization=home)
-    asked.answer = lambda groups: groups == {"organization": str(home.pk)}
-    view = _View()
-    response = view.get(SimpleNamespace(organization=acting, user=user))
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert view.handled == []
-    assert asked.calls == [("topicsExplore", user.pk, {"organization": str(acting.pk)})]
-
-
-@pytest.mark.parametrize("answer", [False, None], ids=["flag_off", "flag_missing"])
-def test_hosted_with_the_flag_off_or_missing_fails_closed(hosted, asked, answer):
-    asked.answer = answer
-    view = _View()
-    response = view.get(_request(_organization()))
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert view.handled == []
-    assert asked.calls
-
-
-def test_hosted_fails_closed_when_posthog_raises(hosted, monkeypatch):
-    raised = []
+def test_hosted_stays_on_without_posthog_or_when_posthog_raises(hosted, monkeypatch):
+    hosted.TOPICS_EXPLORE = True
+    monkeypatch.setattr(posthog_tracker, "client", None)
+    assert gate.enabled_for(_organization()) is True
 
     def unreachable(*args, **kwargs):
-        raised.append(True)
         raise RuntimeError("flag service unreachable")
 
     monkeypatch.setattr(posthog_tracker, "is_feature_enabled", unreachable)
     view = _View()
-    response = view.get(_request(_organization()))
-    assert response.status_code == status.HTTP_404_NOT_FOUND
-    assert view.handled == []
-    # The setting is on, so only the failed flag check can explain the 404.
-    assert raised == [True]
-
-
-def test_hosted_fails_closed_without_a_posthog_client(hosted, monkeypatch):
-    monkeypatch.setattr(posthog_tracker, "client", None)
-    assert not gate.enabled_for(_organization())
+    request = _request(_organization())
+    assert view.get(request) == "handled"
+    assert view.handled == [request]
 
 
 # ─── No organization ─────────────────────────────────────────────────────────

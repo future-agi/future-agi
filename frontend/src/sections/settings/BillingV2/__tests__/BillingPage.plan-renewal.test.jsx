@@ -37,7 +37,7 @@ describe("when the plan renews, on the billing page", () => {
   it("names the day the server sends", async () => {
     await openWith("2028-01-01");
 
-    expect(screen.getByText("Renews 2028-01-01")).toBeInTheDocument();
+    expect(screen.getByText("Renews Jan 1, 2028")).toBeInTheDocument();
   });
 
   it.each([null, undefined])("says nothing without a day (%s)", async (day) => {

@@ -103,6 +103,9 @@ export function mapCompareRun(raw) {
     agentType: ex.agent_type ?? null,
     agentLabel: ex.pinned_agent_version?.label ?? ex.agent_version ?? null,
     environmentLabel: ex.environment_version?.label ?? null,
+    // The versions the run was pinned to ({id, label}), null before versioning.
+    environmentVersion: ex.environment_version ?? null,
+    suiteVersion: ex.suite_version ?? null,
     // The split the run took and the lock it ran under; null for neither.
     split: ex.split ?? null,
     lockedVersion: ex.locked_version ?? null,

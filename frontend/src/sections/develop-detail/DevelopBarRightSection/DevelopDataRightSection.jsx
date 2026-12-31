@@ -55,7 +55,10 @@ import {
   useDevelopFilterStore,
 } from "../states";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
-import { useAsOfVersion } from "src/api/develop/dataset-versions";
+import {
+  parseVersionParam,
+  useAsOfVersion,
+} from "src/api/develop/dataset-versions";
 import PropTypes from "prop-types";
 import SyntheticSummaryDrawer from "../../develop/AddRowDrawer/EditSyntheticData/SyntheticSummaryDrawer";
 import { useEditSyntheticDataStore } from "../../develop/AddRowDrawer/EditSyntheticData/state";
@@ -131,14 +134,14 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
   // As-of mode (`?version=5`, §3.2): every write is off while viewing an
   // older version.
   const [searchParams] = useSearchParams();
-  const asOfVersion = Number.parseInt(searchParams.get("version") ?? "", 10);
+  const asOfVersion = parseVersionParam(searchParams.get("version"));
   // The versions list says which version is the latest (the latest table read
   // names no version). While the link resolves or is unavailable the page is
   // read-only too, with the reason.
   const { liveRowsHeld, isAsOf } = useAsOfVersion(dataset, {
     enabled: Boolean(dataset) && searchParams.has("version"),
   });
-  const asOf = Number.isFinite(asOfVersion) && (liveRowsHeld || isAsOf);
+  const asOf = asOfVersion != null && (liveRowsHeld || isAsOf);
   const isSyntheticDataset = Boolean(
     tableData?.data?.result?.synthetic_dataset,
   );
@@ -263,6 +266,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
     if (b.event) trackEvent(b.event, { [PropertyName.id]: dataset });
   };
   const addBlank = () => {
+    if (asOf || processingData || !canUpdate || accessEditOff) return;
     // L1 (the capability contract): the real backend has no change-set; a blank row
     // is written at once (dev's add_empty_rows), then the grid refreshes. It
     // follows the Row view's write mode, which can't edit a staged `new-` row.
@@ -353,6 +357,7 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
           startIcon={<Iconify icon="solar:add-linear" width={14} />}
           endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={() => {
+            if (writeOff) return;
             trackEvent(Events.addRowsClicked, { [PropertyName.id]: dataset });
             setAddRowDrawerOpen(true);
           }}
@@ -582,7 +587,8 @@ const DevelopDataRightSection = ({ hideScenarioFeatures = false }) => {
         </FloatingSelectionBar>
       )}
       <AddRowDrawer
-        open={addRowDrawerOpen}
+        open={addRowDrawerOpen && !asOf}
+        readOnly={asOf}
         onClose={() => setAddRowDrawerOpen(false)}
       />
       <AddColumnDrawer hideScenarioFeatures={hideScenarioFeatures} />

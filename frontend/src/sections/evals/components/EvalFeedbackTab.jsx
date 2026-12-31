@@ -28,7 +28,6 @@ import { useAuthContext } from "src/auth/hooks";
 import { normalizeEvalCellValue } from "src/sections/develop-detail/DataTab/common";
 import { useEvalFeedbackList } from "../hooks/useEvalFeedback";
 import { isEditableElement } from "src/utils/keyboardUtils";
-import { useEvalDrawerSuppressEscape } from "src/pages/dashboard/evals/evalDrawerContext";
 
 const displayFeedbackValue = (raw) => {
   const normalized = normalizeEvalCellValue(raw);
@@ -299,8 +298,6 @@ const EvalFeedbackTab = ({ templateId }) => {
       queryKey: ["evals", "feedback-list", templateId],
     });
   }, [queryClient, templateId]);
-
-  useEvalDrawerSuppressEscape(detailIndex !== null);
 
   // j/k navigation
   React.useEffect(() => {

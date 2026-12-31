@@ -105,3 +105,23 @@ describe("Text column role", () => {
     expect(body.role).toBe(role);
   });
 });
+
+describe("Text column name", () => {
+  it("says a name of only spaces is missing, and does not send it", async () => {
+    await renderTextColumnDialog();
+    const user = userEvent.setup();
+    const name = screen.getByRole("textbox", { name: "Column name" });
+    const submit = screen.getByRole("button", { name: "Add Column" });
+
+    await user.type(name, "   ");
+    expect(screen.getByText("Column name is required")).toBeInTheDocument();
+    expect(submit).toBeDisabled();
+
+    await user.type(name, "notes ");
+    expect(screen.queryByText("Column name is required")).toBeNull();
+    http.post.mockResolvedValue({ data: { status: true } });
+    await user.click(submit);
+    await waitFor(() => expect(http.post).toHaveBeenCalledTimes(1));
+    expect(http.post.mock.calls[0][1].new_column_name).toBe("notes");
+  });
+});

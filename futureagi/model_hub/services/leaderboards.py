@@ -318,11 +318,18 @@ def read_board(board, sources, query):
         matched = [r for r in runs if predicate(filter_fields(r, definitions))]
     except ValueError as exc:
         matched, error = [], str(exc)
-    rows, unranked, unfinished = [], [], 0
+    rows, unranked = [], []
+    left_out = {"no_value": 0, "not_finished": 0, "failed": 0, "stopped": 0}
     key = definition["sort"]["column"]
     for run in matched:
-        if status_of(run) not in {"Completed", "PartialCompleted"}:
-            unfinished += 1
+        run_status = status_of(run)
+        if run_status not in {"Completed", "PartialCompleted"}:
+            if run_status == "Failed":
+                left_out["failed"] += 1
+            elif run_status in {"Cancelled", "Stopped"}:
+                left_out["stopped"] += 1
+            else:
+                left_out["not_finished"] += 1
             continue
         row = {
             field: run.get(field)
@@ -364,6 +371,7 @@ def read_board(board, sources, query):
             current_rank = position
             last_value = value
         row["rank"] = current_rank
+    left_out["no_value"] = len(unranked)
     snapshot = revision(
         [
             definition,
@@ -371,7 +379,9 @@ def read_board(board, sources, query):
             columns,
             rows,
             unranked,
-            unfinished,
+            left_out["not_finished"],
+            left_out["failed"],
+            left_out["stopped"],
             len(matched),
             error,
         ],
@@ -385,7 +395,7 @@ def read_board(board, sources, query):
         "columns": columns,
         "rows": [r for r in page if r["rank"] is not None],
         "unranked": [r for r in page if r["rank"] is None],
-        "left_out": {"no_value": len(unranked), "not_finished": unfinished},
+        "left_out": left_out,
         "matched": len(matched),
         "filter_error": error,
         **info,

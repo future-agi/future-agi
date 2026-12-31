@@ -38,6 +38,11 @@ from simulate.models.harness_image_world import (
     REVIEW_SECTIONS,
 )
 from simulate.selectors.agent_environments import in_scope
+from simulate.services.harness_image_world_checks import (
+    CHECK_DID_NOT_RUN,
+    CHECK_NAMES,
+    failed_build_checks,
+)
 from simulate.services.harness_releases import (
     register_environment_release,
     register_release,
@@ -65,13 +70,6 @@ SUPPORTED_RUNTIMES: tuple[str, ...] = (
     HarnessImageWorldInspection.Runtime.MYSQL_MCP,
     HarnessImageWorldInspection.Runtime.SQLITE_REST,
     HarnessImageWorldInspection.Runtime.SQLITE_MCP,
-)
-
-CHECK_NAMES: tuple[str, ...] = (
-    "starts_from_pinned_image",
-    "resets_to_same_state_twice",
-    "reference_solution_passes",
-    "wrong_answer_fails",
 )
 
 INSPECTION_STAGES: tuple[tuple[str, str], ...] = (
@@ -1894,7 +1892,7 @@ def _extract_proof_verdicts(report: Any) -> tuple[dict[str, str], dict[str, str]
     checks: dict[str, str] = {}
     details: dict[str, str] = {}
     for check_name in CHECK_NAMES:
-        passed, detail = by_name.get(check_name, (False, "Check did not run."))
+        passed, detail = by_name.get(check_name, (False, CHECK_DID_NOT_RUN))
         checks[check_name] = "passed" if passed else "failed"
         if detail:
             details[check_name] = detail
@@ -2165,6 +2163,15 @@ def effective_inspection_status(row: HarnessImageWorldInspection) -> str:
     return str(row.status)
 
 
+def _forget_failed_checks(locked: HarnessImageWorldInspection) -> list[str]:
+    """Drop the last build's failed checks as a new one starts; the fields to save."""
+    if "failed" not in (locked.checks or {}).values():
+        return []
+    locked.checks = dict(DEFAULT_CHECKS)
+    locked.check_details = {}
+    return ["checks", "check_details"]
+
+
 def _heal_stale_build(locked: HarnessImageWorldInspection) -> None:
     """Lazy-heal a BUILDING inspection whose linked design job ended as failed or canceled."""
     if _is_stale_build(locked):
@@ -2407,7 +2414,7 @@ def claim_image_world_build(
         )
 
         if not (concurrent_unbound_claim and locked.name == release_name):
-            update_fields = ["status", "updated_at"]
+            update_fields = ["status", "updated_at", *_forget_failed_checks(locked)]
             locked.status = HarnessImageWorldInspection.Status.BUILDING
             if locked.name != release_name:
                 locked.name = release_name
@@ -2525,7 +2532,9 @@ def reclaim_image_world_build(
                 status_code=409,
             )
         locked.status = HarnessImageWorldInspection.Status.BUILDING
-        locked.save(update_fields=["status", "updated_at"])
+        locked.save(
+            update_fields=["status", "updated_at", *_forget_failed_checks(locked)]
+        )
         return locked
 
 
@@ -2661,10 +2670,15 @@ def settle_image_world_build(job: HostedHarnessJob) -> None:
                         ]
                     )
             else:
+                stopped_by = failed_build_checks(job)
                 for row in rows:
                     if row.status == HarnessImageWorldInspection.Status.BUILDING:
+                        update_fields = ["status", "updated_at"]
                         row.status = HarnessImageWorldInspection.Status.INSPECTED
-                        row.save(update_fields=["status", "updated_at"])
+                        if stopped_by is not None:
+                            row.checks, row.check_details = stopped_by
+                            update_fields.extend(["checks", "check_details"])
+                        row.save(update_fields=update_fields)
     except DatabaseError:
         logger.warning(
             "settle_image_world_build_failed",

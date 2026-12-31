@@ -142,7 +142,7 @@ def test_the_operations_check_sends_it(world, monkeypatch):
     monkeypatch.setattr(ops, "check_and_page", lambda: {"paged": 0})
     monkeypatch.setattr(waiting, "mail", lambda: True)
     check = getattr(temporal.check_operations, "__wrapped__", temporal.check_operations)
-    assert check() == {"paged": 0, "waitingMailed": True}
+    assert check() == {"paged": 0, "unroutedReplayed": 0, "waitingMailed": True}
 
 
 def test_support_hours_end_at_the_closing_time():

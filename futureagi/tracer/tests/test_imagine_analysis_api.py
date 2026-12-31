@@ -8,6 +8,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from model_hub.models.ai_model import AIModel
+from tfc import ee_gating
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tracer.models.imagine_analysis import ImagineAnalysis
@@ -17,6 +18,24 @@ from tracer.models.trace import Trace
 
 
 IMAGINE_ANALYSIS_PATH = "/tracer/imagine-analysis/"
+
+
+@pytest.fixture(autouse=True)
+def real_ee_check(monkeypatch):
+    """Allow FALCON_AI through tfc.ee_gating; every other feature keeps the real gate.
+
+    The test settings carry a placeholder license, which the gate refuses. A test
+    of the gate itself puts the returned real check back.
+    """
+    real_check = ee_gating.check_ee_feature
+
+    def _check(feature, *args, **kwargs):
+        if ee_gating._feature_name(feature) == ee_gating.EEFeature.FALCON_AI.value:
+            return None
+        return real_check(feature, *args, **kwargs)
+
+    monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+    return real_check
 
 
 def result(response):
@@ -56,6 +75,41 @@ def create_imagine_saved_view(
         position=0,
         config={"widgets": [{"id": "summary", "dynamicAnalysis": True}]},
     )
+
+
+@pytest.mark.django_db
+def test_imagine_analysis_without_falcon_ai_entitlement_is_refused(
+    auth_client,
+    observe_project,
+    workspace,
+    user,
+    monkeypatch,
+    real_ee_check,
+):
+    monkeypatch.setattr(ee_gating, "check_ee_feature", real_ee_check)
+    saved_view = create_imagine_saved_view(observe_project, workspace, user)
+    workflow_calls = []
+    monkeypatch.setattr(
+        "tfc.temporal.imagine.client.start_imagine_analysis",
+        lambda **kwargs: workflow_calls.append(kwargs),
+    )
+
+    response = auth_client.post(
+        IMAGINE_ANALYSIS_PATH,
+        data={
+            "saved_view_id": str(saved_view.id),
+            "trace_id": str(create_trace(observe_project).id),
+            "project_id": str(observe_project.id),
+            "widgets": [{"widget_id": "summary", "prompt": "Summarize this trace."}],
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED
+    assert workflow_calls == []
+    assert not ImagineAnalysis.no_workspace_objects.filter(
+        saved_view=saved_view
+    ).exists()
 
 
 @pytest.mark.django_db

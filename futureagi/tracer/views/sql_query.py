@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from accounts.authentication import workspace_read_only
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ManagementAPIErrorResponseSerializer
@@ -248,7 +249,7 @@ class SQLQueryViewSet(SQLViewMixin, ViewSet):
         return response
 
 
-class SavedSQLQueryViewSet(SQLViewMixin, ViewSet):
+class SavedSQLQueryViewSet(RefusesSupportWritesMixin, SQLViewMixin, ViewSet):
     @validated_request(
         query_serializer=SQLListSerializer, responses={200: SQLSavedListSerializer}
     )

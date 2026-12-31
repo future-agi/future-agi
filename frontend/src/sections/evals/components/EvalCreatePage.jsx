@@ -20,7 +20,10 @@ import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router";
-import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
+import {
+  useEvalDrawerDirty,
+  useEvalRequestClose,
+} from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSnackbar } from "notistack";
 import {
   useFeatureLocked,
@@ -482,6 +485,7 @@ function EvalCreateForm() {
   useEvalDrawerDirty(
     currentDirtySnapshot !== dirtyBaseline || typedDraft !== null,
   );
+  const requestClose = useEvalRequestClose();
 
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
@@ -1204,11 +1208,11 @@ function EvalCreateForm() {
               underline="hover"
               color="text.secondary"
               sx={{ cursor: "pointer" }}
-              onClick={() =>
-                jevNotSavedReason
-                  ? setConfirmLeave(true)
-                  : navigate("/dashboard/evaluations")
-              }
+              onClick={() => {
+                if (jevNotSavedReason) setConfirmLeave(true);
+                else if (requestClose) requestClose();
+                else navigate("/dashboard/evaluations");
+              }}
             >
               Evals List
             </Link>

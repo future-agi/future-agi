@@ -728,8 +728,16 @@ def test_shipped_bundle_serves_rest_apps_with_tenant_urls_when_runtime_set(
     result = resp.data["result"]
     assert result.get("status") != "coming_soon"
     assert result.get("unavailable_reason") is None
-    assert result["default_provider"] == "futureagi-rest"
-    parts = result["providers"][0]["auth"]["credentialParts"]
+    expected_default = (
+        "rovo-mcp" if app_id in {"jira", "confluence"} else "futureagi-rest"
+    )
+    assert result["default_provider"] == expected_default
+    rest_provider = next(
+        provider
+        for provider in result["providers"]
+        if provider["id"] == "futureagi-rest"
+    )
+    parts = rest_provider["auth"]["credentialParts"]
     assert any(
         part.get("kind") == "host_selector" and part.get("label") == tenant_label
         for part in parts
@@ -793,9 +801,14 @@ def test_shipped_bundle_holds_rest_apps_when_no_runtime_is_set(monkeypatch, app_
     assert listed.status_code == 200
     by_id = {app["id"]: app for app in listed.data["results"]}
     for app in (detail.data["result"], by_id[app_id]):
-        assert app["status"] == "coming_soon"
-        assert app["unavailable_reason"] == REST_RUNTIME_NOT_CONFIGURED_REASON
-        assert app["default_provider"] is None
+        if app_id in {"jira", "confluence"}:
+            assert app.get("status") != "coming_soon"
+            assert app.get("unavailable_reason") is None
+            assert app["default_provider"] == "rovo-mcp"
+        else:
+            assert app["status"] == "coming_soon"
+            assert app["unavailable_reason"] == REST_RUNTIME_NOT_CONFIGURED_REASON
+            assert app["default_provider"] is None
 
 
 @pytest.mark.unit

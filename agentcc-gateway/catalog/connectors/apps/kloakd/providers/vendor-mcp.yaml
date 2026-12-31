@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: kloakd
 id: vendor-mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -39,3 +39,31 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# X-Webhook-Signature: the vendor signs the unchanged request body with HMAC-SHA256.
+triggers:
+  events:
+    - event: "job.completed"
+      description: "A scraping job finishes."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "X-Webhook-Signature"
+        prefix: "sha256="
+        format: raw
+      payload:
+        eventIdPointer: "/delivery_id"
+        eventTypePointer: "/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://kloakd.dev/docs/webhooks", fetchedAt: 2026-12-31 }

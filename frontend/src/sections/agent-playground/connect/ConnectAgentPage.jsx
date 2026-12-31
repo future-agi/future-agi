@@ -291,12 +291,14 @@ export default function ConnectAgentPage() {
                 ) : onUpload ? (
                   <UploadConnectFlow
                     onSourceKind={setUploadKind}
+                    showLocalAlk
                     prefillProjectId={prefillProjectId}
                     prefillProjectName={prefillProjectName}
                   />
                 ) : (
                   <GitHubConnectFlow
                     outcome={params.get("github") || undefined}
+                    showLocalAlk
                     prefillProjectId={prefillProjectId}
                     prefillProjectName={prefillProjectName}
                   />

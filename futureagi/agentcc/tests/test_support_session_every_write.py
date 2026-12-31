@@ -106,6 +106,12 @@ REFUSED = {
     "update-account": ("patch", f"{POOLS}/acct-1/", {"paused": True}),
     "disconnect-account": ("delete", f"{POOLS}/acct-1/", None),
     "refresh-account-usage": ("post", f"{POOLS}/acct-1/usage/refresh/", {}),
+    "refresh-account": ("post", f"{POOLS}/acct-1/refresh/", {}),
+    "spend-account-limit-reset": (
+        "post",
+        f"{POOLS}/acct-1/limit-reset/consume/",
+        {"redeem_request_id": UNKNOWN},
+    ),
     "refresh-account-sign-in": ("post", f"{POOLS}/acct-1/oauth/refresh/", {}),
     "account-policy": ("put", f"{POOLS}/policy/", {"strategy": "round_robin"}),
     "account-sign-in-start": ("post", f"{POOLS}/oauth/start/", {"provider": "openai"}),

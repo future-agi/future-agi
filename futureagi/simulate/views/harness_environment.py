@@ -13,6 +13,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from agentcc.permissions import RefusesSupportWritesMixin
 from model_hub.models.develop_dataset import Dataset
 from simulate.models import (
     AgentDefinition,
@@ -607,7 +608,10 @@ def _counted_paginator(count: int) -> type[Paginator]:
 
 
 class HarnessEnvironmentViewSet(
-    CallersCreditUnitMixin, HarnessStartingRecordsMixin, viewsets.ViewSet
+    RefusesSupportWritesMixin,
+    CallersCreditUnitMixin,
+    HarnessStartingRecordsMixin,
+    viewsets.ViewSet,
 ):
     """The environments surface: list, delete, and start a simulation.
 

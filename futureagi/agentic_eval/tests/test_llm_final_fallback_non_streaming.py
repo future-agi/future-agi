@@ -12,6 +12,7 @@ from agentic_eval.core.llm.llm import LLM
 def _make_llm():
     llm = LLM.__new__(LLM)
     llm.provider = "openai"
+    llm.model_name = "gpt-4o-mini"
     llm._refuse_fallback_on_managed_route = MagicMock()
     llm._validate_judge_choice = MagicMock()
     llm._record_call = MagicMock()

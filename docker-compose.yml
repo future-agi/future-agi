@@ -31,7 +31,7 @@ services:
     # before this tag is published, run `./bin/install --from-source` (which
     # writes FUTURE_AGI_VERSION=local).
     # x-release-please-start-version
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.2}
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.68.3}
     # x-release-please-end
     env_file:
       - path: .env
@@ -65,7 +65,7 @@ services:
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.2}
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.68.3}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
@@ -321,13 +321,13 @@ services:
       # passes them. The web app's VITE_* switches are separate;
       # deploy/env-reference.toml says what each one does. An empty TOPICS_MAP is
       # passed as it is: the backend reads it as off.
-      TOPICS_LIVE: ${TOPICS_LIVE:-off}
+      TOPICS_LIVE: ${TOPICS_LIVE:-on}
       TOPICS_MAX_UNITS_PER_DAY: ${TOPICS_MAX_UNITS_PER_DAY:-20000}
       TOPICS_MAP: ${TOPICS_MAP-on}
-      TOPICS_EXPLORE: ${TOPICS_EXPLORE:-off}
-      INSIGHTS_HUB: ${INSIGHTS_HUB:-off}
-      WHY_EXPLAINER: ${WHY_EXPLAINER:-off}
-      ASK_VERSION_SPLIT: ${ASK_VERSION_SPLIT:-off}
+      TOPICS_EXPLORE: ${TOPICS_EXPLORE:-on}
+      INSIGHTS_HUB: ${INSIGHTS_HUB:-on}
+      WHY_EXPLAINER: ${WHY_EXPLAINER:-on}
+      ASK_VERSION_SPLIT: ${ASK_VERSION_SPLIT:-on}
 
       # --- hosted agent harness (same defaults as the distributed topology) --------
       ALK_HARNESS_SANDBOX_URL: ${ALK_HARNESS_SANDBOX_URL:-}
@@ -405,6 +405,8 @@ services:
       # 1/true -> force on, 0/false -> force off) and optional Console URL.
       VITE_OMEGA_CONSOLE: ${VITE_OMEGA_CONSOLE:-}
       VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      # Set to 1 to show "Run in Omega Console" on Skills; off while empty.
+      VITE_OMEGA_CONSOLE_SKILLS: ${VITE_OMEGA_CONSOLE_SKILLS:-}
       # Optional nginx upstreams for /omega/api/ and /omega/console/ (automatically
       # set when layering deploy/docker-compose.omega.standalone.yml).
       OMEGA_GATEWAY_UPSTREAM: ${OMEGA_GATEWAY_UPSTREAM:-}
@@ -538,7 +540,7 @@ services:
   # knowledge bases (a few GB of RAM once models load).
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.68.2}
+    image: futureagi/serving:${SERVING_VERSION:-v1.68.3}
     # x-release-please-end
     profiles: ["ml"]
     env_file:
@@ -555,7 +557,7 @@ services:
   # filtered public egress on CODE_EXECUTOR_EGRESS_PORTS).
   code-executor:
     # x-release-please-start-version
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.2}
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.68.3}
     # x-release-please-end
     # Network administration is available only during policy initialization.
     cap_drop: [ALL]

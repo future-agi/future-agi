@@ -196,9 +196,19 @@ func quotaRejection(reason string) *rejection {
 // usageRejection answers a quota check that did not allow the request: a
 // check whose plan lookup could not be answered is retryable (rejectQuotaUnavailable);
 // anything else is over quota or paused (quotaRejection).
+// paymentRejection is a request refused because the organization has an unpaid
+// invoice pause (HTTP 402, gRPC PERMISSION_DENIED).
+func paymentRejection(reason string) *rejection {
+	return &rejection{reason: "payment_paused", kind: rejectBusy, status: http.StatusPaymentRequired,
+		code: codes.PermissionDenied, msg: reason}
+}
+
 func usageRejection(check auth.CheckResult) *rejection {
 	if check.Unavailable {
 		return rejectQuotaUnavailable
+	}
+	if check.ErrorCode == "PAYMENT_PAUSED" {
+		return paymentRejection(check.Reason)
 	}
 	return quotaRejection(check.Reason)
 }

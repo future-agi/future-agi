@@ -29,6 +29,8 @@ export interface ImageWorld
         | "release_digest"
         | "inspected_at"
         | "created_at"
+        | "checks"
+        | "check_details"
       >
     > {
   tables: {

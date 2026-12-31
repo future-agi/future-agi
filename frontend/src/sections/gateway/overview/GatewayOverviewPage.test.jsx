@@ -7,6 +7,7 @@ import GatewayOverviewPage from "./GatewayOverviewPage";
 
 const state = vi.hoisted(() => ({
   gateway: null,
+  overview: { total_requests: 0 },
   hosted: true,
   deploymentModeConfirmed: true,
 }));
@@ -54,7 +55,7 @@ vi.mock("../providers/hooks/useGatewayConfig", () => ({
   }),
 }));
 vi.mock("../analytics/hooks/useAnalyticsOverview", () => ({
-  useAnalyticsOverview: () => ({ data: { total_requests: 0 } }),
+  useAnalyticsOverview: () => ({ data: state.overview }),
 }));
 vi.mock("../keys/hooks/useApiKeys", () => ({
   useApiKeys: () => ({ data: [], isLoading: false }),
@@ -344,5 +345,33 @@ describe("gateway public endpoint on the live overview page", () => {
       ).toBeInTheDocument();
       expect(endpoint.textContent).not.toMatch(/localhost|:8090\b/);
     });
+  });
+});
+
+describe("Overview figures of the last 24 hours", () => {
+  afterEach(() => {
+    state.overview = { total_requests: 0 };
+  });
+  const kpis = () => screen.getByTestId("overview-kpis");
+
+  // The API gives cache_hit_rate and no cache_hits.
+  it("says how many requests the cache answered", () => {
+    state.overview = {
+      total_requests: { value: 40 },
+      cache_hit_rate: { value: 25 },
+    };
+    renderPage();
+    expect(kpis()).toHaveTextContent("10 cached");
+  });
+
+  it("shows no figure for a value that is not a number", () => {
+    state.overview = {
+      total_requests: { value: 40 },
+      avg_latency_ms: { value: "n/a" },
+      error_rate: { value: "NaN" },
+      cache_hit_rate: { value: "?" },
+    };
+    renderPage();
+    expect(kpis()).not.toHaveTextContent("NaN");
   });
 });

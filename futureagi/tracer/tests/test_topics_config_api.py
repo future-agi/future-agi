@@ -43,6 +43,7 @@ from tracer.tests.test_instant_eval_insights_licensing import (
 from tracer.tests.test_instant_eval_insights_licensing import enterprise
 from tracer.tests.test_instant_eval_insights_roles import REFUSED, _signed_in
 from tracer.views.topics import TopicConfigView
+from tracer.views.topics.config import DID_LENS
 
 pytestmark = pytest.mark.django_db
 
@@ -180,6 +181,7 @@ def test_a_project_without_settings_reads_the_defaults(auth_client, observe_proj
         builtin("want", "What users want"),
         builtin("short", "Where AI falls short"),
         builtin("feel", "How users feel"),
+        DID_LENS,
     ]
     assert result["coverage_rate"] == 1.0
     assert result["readiness_s"] == 600
@@ -240,6 +242,7 @@ def test_put_saves_the_settings_and_get_reads_them_back(
         builtin("want", "What users want"),
         builtin("feel", "How users feel"),
         {**REFUND_LENS, **LIVE_LENS, "builtin": False},
+        DID_LENS,
     ]
     assert result["coverage_rate"] == 0.25
     assert result["readiness_s"] == 900
@@ -263,7 +266,7 @@ def test_put_saves_the_settings_and_get_reads_them_back(
 
     # So can what it returned before the built-in lenses were renamed, from a
     # page opened before then; GET reads the new names.
-    want, feel, refund = result["lenses"]
+    want, feel, refund, _did = result["lenses"]
     former = put(
         auth_client,
         observe_project,
@@ -479,7 +482,8 @@ def test_a_custom_lens_in_auto_mode_names_its_own_topics(auth_client, observe_pr
     saved = put(auth_client, observe_project, lenses=[lens])
     assert saved.status_code == status.HTTP_200_OK, saved.content
     assert saved.json()["result"]["lenses"] == [
-        {**lens, **LIVE_LENS, "builtin": False, "labels": []}
+        {**lens, **LIVE_LENS, "builtin": False, "labels": []},
+        DID_LENS,
     ]
 
 

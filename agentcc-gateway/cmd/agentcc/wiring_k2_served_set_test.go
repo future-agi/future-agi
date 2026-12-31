@@ -38,6 +38,15 @@ func TestK2ServedSetDisabledGuard(t *testing.T) {
 			}
 		})
 	}
+	hidden := func(ref string) bool {
+		cc := &mcp.CallContext{OrgConfig: &tenant.OrgConfig{MCP: &tenant.MCPOrgConfig{
+			Servers: map[string]*tenant.MCPServerOrgConfig{"service": {CatalogRef: ref}}}}}
+		cc.Upstream.ServerID = "service"
+		return k2CallHidden(cc)
+	}
+	if !hidden("discord/oauth@1.0.0") || hidden("x-twitter/oauth@1.0.0") {
+		t.Fatal("the guard must hide the declared OAuth REST provider and leave a vendor MCP one alone")
+	}
 	if k2CallHidden(&mcp.CallContext{}) {
 		t.Fatal("an ordinary server was treated as K2")
 	}

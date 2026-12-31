@@ -8,7 +8,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, screen } from "@testing-library/react";
 import { render } from "src/utils/test-utils";
 import axios from "src/utils/axios";
-import { runRate } from "src/sections/common/Runs/runNumbers";
+import {
+  SUCCESS_NEEDS_PASS_FAIL,
+  runRate,
+} from "src/sections/common/Runs/runNumbers";
 import {
   LOUD_OLD,
   PLAIN,
@@ -32,9 +35,13 @@ afterEach(() => {
   getSpy.mockRestore();
 });
 
-const answerOf = (matrix, candId, { baseId = PLAIN, status } = {}) => {
+const answerOf = (matrix, candId, { baseId = PLAIN, status, extra } = {}) => {
   const runs = RUNS.filter((r) => [candId, baseId].includes(r.run_id)).map(
-    (r) => (status && r.run_id === candId ? { ...r, status } : r),
+    (r) => ({
+      ...r,
+      ...extra,
+      ...(status && r.run_id === candId ? { status } : {}),
+    }),
   );
   const byRun = Object.fromEntries(
     runs.map((r) => [r.run_id, { rate: runRate({ matrix, runId: r.run_id }) }]),
@@ -128,5 +135,46 @@ describe("a baseline with no scored row", () => {
     expect(shipText()).toBe(
       "Not fully scored yet: 4 of 4 rows for #3 Loud bot.",
     );
+  });
+});
+
+describe("one run with no Pass/fail evaluation, the other not scored yet", () => {
+  const none = Array(4).fill([null, null]);
+
+  it.each([
+    ["the baseline", PLAIN, POLITE],
+    ["the candidate", POLITE, PLAIN],
+  ])(
+    "says what Success needs and gives no ship line: %s has none",
+    (_, withoutId, waitingId) => {
+      const matrix = matrixOf({ [withoutId]: none, [waitingId]: none });
+      matrix.columns[withoutId].pass_fail_evals = 0;
+      expect(matrix.columns[waitingId].pass_fail_evals).toBe(2);
+      // An uploaded run's own rate counts its finished rows.
+      const text = answerOf(matrix, POLITE, {
+        extra: { success_rate: { passed: 4, total: 4 } },
+      });
+      expect(text).toContain(SUCCESS_NEEDS_PASS_FAIL);
+      expect(text).not.toMatch(
+        /can't be compared|got worse|Not fully scored yet|passes/,
+      );
+      expect(screen.queryByTestId("leaderboard-ship")).toBeNull();
+    },
+  );
+});
+
+describe("two finished runs with no Pass/fail evaluation", () => {
+  it("say what Success needs, never a tie or rows that were not run", () => {
+    const none = Array(4).fill([null, null]);
+    const matrix = matrixOf({ [PLAIN]: none, [POLITE]: none });
+    matrix.columns[PLAIN].pass_fail_evals = 0;
+    matrix.columns[POLITE].pass_fail_evals = 0;
+    // An uploaded run's own rate counts its finished rows.
+    const text = answerOf(matrix, POLITE, {
+      extra: { success_rate: { passed: 4, total: 4 } },
+    });
+    expect(text).toContain(SUCCESS_NEEDS_PASS_FAIL);
+    expect(text).not.toMatch(/passes|about as many|not run|it ran|— vs —/);
+    expect(screen.queryByTestId("leaderboard-ship")).toBeNull();
   });
 });

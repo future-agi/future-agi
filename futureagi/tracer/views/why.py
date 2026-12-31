@@ -51,6 +51,7 @@ from rest_framework.views import APIView
 from accounts.authentication import is_browser_session, workspace_read_only
 from accounts.models.organization_membership import org_admin_q
 from accounts.models.workspace import Workspace
+from agentcc.permissions import RefusesSupportWritesMixin
 from tfc.constants.levels import Level
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
@@ -1929,7 +1930,7 @@ def _reverses(config: CustomEvalConfig) -> bool:
 
 # Not read-only: starting an explanation writes, so Viewers get the
 # workspace write check's 403 on POST and can still list.
-class WhyExplanationsView(InsightsLicenseRequired, APIView):
+class WhyExplanationsView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2421,7 +2422,7 @@ def _recheck_saved(project, at) -> None:
 
 # Not read-only: recording a release writes, so Viewers get the workspace
 # write check's 403 on POST.
-class WhyMarkersView(InsightsLicenseRequired, APIView):
+class WhyMarkersView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2514,7 +2515,7 @@ class WhyMarkersView(InsightsLicenseRequired, APIView):
         return self._gm.success_response({"markers": [_marker(row) for row in rows]})
 
 
-class WhyMarkerDetailView(InsightsLicenseRequired, APIView):
+class WhyMarkerDetailView(RefusesSupportWritesMixin, InsightsLicenseRequired, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2550,7 +2551,9 @@ class WhyExpectedMarkerResponseSerializer(serializers.Serializer):
 
 # Not read-only: marking writes a marker, so Viewers get the workspace write
 # check's 403.
-class WhyExplanationExpectedView(InsightsLicenseRequired, APIView):
+class WhyExplanationExpectedView(
+    RefusesSupportWritesMixin, InsightsLicenseRequired, APIView
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -2642,7 +2645,9 @@ def _saved(request, explanation_id) -> WhyExplanation | None:
 
 # Not read-only: saving keeps the explanation in the project's changes for
 # everyone, so Viewers get the workspace write check's 403.
-class WhyExplanationSavedView(InsightsLicenseRequired, APIView):
+class WhyExplanationSavedView(
+    RefusesSupportWritesMixin, InsightsLicenseRequired, APIView
+):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 

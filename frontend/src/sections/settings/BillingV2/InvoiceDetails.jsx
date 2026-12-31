@@ -21,6 +21,7 @@ import { PASS_THROUGH_TEXT } from "../billingUnits";
 import {
   formatInvoiceLineDescription,
   hasProviderInvoice,
+  invoicePayment,
   invoiceQuantityText,
   invoiceRateTexts,
   linesFromBreakdown,
@@ -238,6 +239,7 @@ export default function InvoiceDetails({ inv, query }) {
         extra: withOtherLine(total, own.items, own.extra),
         meteredUsage: [],
       };
+  const payment = invoicePayment(inv, detail?.invoice, breakdown.data);
   // Without a single line, "other charges" would only repeat the total.
   if (own.items.length === 0 && own.extra.length === 0 && !breakdown.data) {
     return (
@@ -265,6 +267,18 @@ export default function InvoiceDetails({ inv, query }) {
             strong
             testId={`invoice-total-${inv.id}`}
           />
+          {payment.balance > 0 && (
+            <SummaryRow label="From your balance" amount={-payment.balance} />
+          )}
+          {payment.balance > 0 && payment.card !== null && (
+            <SummaryRow label="Paid by card" amount={payment.card} />
+          )}
+          {payment.kept > 0 && (
+            <SummaryRow
+              label="Kept for your next invoice"
+              amount={payment.kept}
+            />
+          )}
         </TableBody>
       </Table>
       {shown.meteredUsage.length > 0 && (

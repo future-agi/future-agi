@@ -283,6 +283,41 @@ def async_log_llm_usage(func):
     return wrapper
 
 
+# Request fields that carry one provider's credentials or routing.
+_PROVIDER_ROUTING_KEYS = frozenset(
+    {
+        "api_key",
+        "api_base",
+        "vertex_location",
+        "vertex_project",
+        "vertex_credentials",
+        "aws_access_key_id",
+        "aws_secret_access_key",
+        "aws_region_name",
+        "aws_session_token",
+        "extra_headers",
+    }
+)
+
+# What a fallback on the refused request's own provider may take from it. A
+# request can carry fields of several providers, so each provider names its own.
+_SAME_PROVIDER_ROUTING_KEYS = {
+    "vertex_ai": ("vertex_location", "vertex_project", "vertex_credentials"),
+    "openai": ("api_key",),
+    "anthropic": ("api_key",),
+    "openrouter": ("api_key",),
+}
+
+# Tried in this order after the Vertex and OpenAI fallbacks, each only when the
+# deployment has its key: (provider, model, environment variable).
+_ENV_KEY_FALLBACK_SPECS = (
+    ("anthropic", "anthropic/claude-sonnet-4-6", "ANTHROPIC_API_KEY"),
+    ("openrouter", "openrouter/openai/gpt-4o-mini", "OPENROUTER_API_KEY"),
+)
+_ENV_KEY_FALLBACK_TEMPERATURE = 0.2
+_ENV_KEY_FALLBACK_MAX_TOKENS = 8100
+
+
 class LLM:
     """
     A class representing a Language Model instance with support for multiple providers.
@@ -434,6 +469,11 @@ class LLM:
             return cleaned
 
         self._caller_supplied_api_key = _real_caller_key(api_key)
+        # Where the caller's key was saved for, when that is not the provider's
+        # own address; the key is only ever sent there.
+        self._caller_base_url = (
+            _dict_base_url(api_key) if isinstance(api_key, dict) else None
+        )
 
         def _key_for(name: str, env_var: str) -> str | None:
             # Never populate a provider slot with the platform env var when the
@@ -512,7 +552,7 @@ class LLM:
                 # caller's own key and never fall back to or leak the platform
                 # OPENAI_API_KEY to a custom endpoint.
                 resolved_key = _dict_api_key(api_key)
-                resolved_base = _dict_base_url(api_key)
+                resolved_base = self._caller_base_url
                 if not resolved_key:
                     raise CustomModelCredentialError(API_KEY_REQUIRED)
                 client_kwargs: dict[str, Any] = {"api_key": resolved_key}
@@ -547,8 +587,11 @@ class LLM:
             if self._platform_key_conflict is not None:
                 self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
-                self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
-                self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
+                anthropic_kwargs: dict[str, Any] = {"api_key": anthropic_key}
+                if self._caller_base_url is not None:
+                    anthropic_kwargs["base_url"] = self._caller_base_url
+                self.llm_client = anthropic.Client(**anthropic_kwargs)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
+                self.llm_client_async = AsyncAnthropic(**anthropic_kwargs)
         elif self.provider == "openrouter":
             # Left as None, not an SDK client, when no OpenRouter key is set or a
             # caller key conflicts with the platform env variable.
@@ -890,6 +933,7 @@ class LLM:
 
                 from model_hub.services.gateway_provider_keys import (
                     lookup_gateway_provider_credential,
+                    split_custom_endpoint,
                 )
             except ImportError:
                 has_gw_byok = False
@@ -901,6 +945,11 @@ class LLM:
                         workspace_id=getattr(self, "workspace_id", None),
                     )
                     has_gw_byok = bool(gw_plain_key or gw_cfg)
+                    if gw_cfg and not gw_plain_key:
+                        # Saved for a custom base URL: still the key to compare.
+                        gw_plain_key = split_custom_endpoint(gw_cfg)[0]
+                        if not isinstance(gw_plain_key, str):
+                            gw_plain_key = None
                 except (
                     ImproperlyConfigured,
                     DatabaseError,
@@ -1811,6 +1860,10 @@ class LLM:
             return self._handle_final_fallback(messages, payload)
         except EmptyCompletionError:
             raise
+        except APIStatusError as org_rule:
+            # The organization's rule: the only gateway error a fallback raises.
+            self._raise_if_non_retryable_client_error(org_rule)
+            raise
         except ValueError:
             # No fallback model answered: say why the chosen model refused.
             if refused is not None:
@@ -2337,6 +2390,10 @@ class LLM:
             return await self._handle_final_fallback_async(messages, payload)
         except EmptyCompletionError:
             raise
+        except APIStatusError as org_rule:
+            # The organization's rule: the only gateway error a fallback raises.
+            self._raise_if_non_retryable_client_error(org_rule)
+            raise
         except ValueError:
             # No fallback model answered: say why the chosen model refused.
             if refused is not None:
@@ -2347,13 +2404,11 @@ class LLM:
         self, messages: Messages, payload: Payload, direct_job=None
     ) -> str:
         """Async version of final fallback handling."""
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         self._refuse_fallback_on_managed_route()
-        payload = dict(payload)
-        payload["drop_params"] = True
-        payload.pop("max_output_tokens", None)
-        payload.pop("thinking", None)
-        payload.pop("stream", None)
-        payload.pop("stream_options", None)
+        selected_payload = payload
+        payload = self._fallback_base_payload(selected_payload)
         original_max_tokens = payload.get("max_tokens")
 
         vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
@@ -2363,7 +2418,10 @@ class LLM:
 
         try:
             logger.info(f"Final fallback: attempting {vertex_cfg.model_name}")
-            vertex_payload = dict(payload)
+            vertex_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, vertex_cfg.provider),
+            }
             vertex_payload["model"] = vertex_cfg.model_name
             vertex_payload["temperature"] = vertex_cfg.temperature
             vertex_payload["max_tokens"] = min(
@@ -2375,6 +2433,11 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            gateway_content = await self._gateway_fallback_content_async(
+                vertex_payload, direct_job=direct_job
+            )
+            if gateway_content is not None:
+                return gateway_content
             response = await direct_metering.dispatch(
                 direct_job,
                 vertex_payload,
@@ -2394,17 +2457,26 @@ class LLM:
             raise
         except Exception as vertex_error:
             direct_metering.check_live(direct_job)
+            if is_org_rule_refusal(vertex_error):
+                raise
             if direct_job is None:
                 logger.exception(
                     f"Vertex fallback error: {str(vertex_error)}",
                     payload={**payload, "messages": "[REDACTED]"},
                 )
             else:
-                logger.warning("direct_prompt_fallback_failed", provider="vertex")
+                logger.warning(
+                    "direct_prompt_fallback_failed",
+                    provider="vertex",
+                    error_type=type(vertex_error).__name__,
+                )
 
         try:
             logger.info("Final fallback: attempting OpenAI GPT-5.1")
-            openai_payload = dict(payload)
+            openai_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, openai_cfg.provider),
+            }
             openai_payload["model"] = openai_cfg.model_name
             openai_payload["temperature"] = openai_cfg.temperature
             openai_payload["max_tokens"] = min(
@@ -2417,6 +2489,11 @@ class LLM:
             openai_payload["messages"] = preprocess_messages_for_provider(
                 openai_messages, openai_cfg.provider
             )
+            gateway_content = await self._gateway_fallback_content_async(
+                openai_payload, direct_job=direct_job
+            )
+            if gateway_content is not None:
+                return gateway_content
             response = await direct_metering.dispatch(
                 direct_job,
                 openai_payload,
@@ -2436,13 +2513,166 @@ class LLM:
             raise
         except Exception as openai_error:
             direct_metering.check_live(direct_job)
+            if is_org_rule_refusal(openai_error):
+                raise
+            last_error: Exception = openai_error
             if direct_job is None:
                 logger.exception(f"OpenAI fallback error: {str(openai_error)}")
             else:
-                logger.warning("direct_prompt_fallback_failed", provider="openai")
-                raise ValueError("Direct prompt fallback failed") from None
-            logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
+                logger.warning(
+                    "direct_prompt_fallback_failed",
+                    provider="openai",
+                    error_type=type(openai_error).__name__,
+                )
+
+        for provider, model_name, api_key in self._env_key_fallbacks():
+            try:
+                logger.info(
+                    "llm_env_key_fallback_attempt", provider=provider, model=model_name
+                )
+                env_payload = self._env_key_fallback_payload(
+                    payload, base_messages, provider, model_name, api_key
+                )
+                response = await direct_metering.dispatch(
+                    direct_job,
+                    env_payload,
+                    litellm.acompletion,
+                    **env_payload,
+                    num_retries=LITELLM_NUM_RETRIES,
+                    retry_strategy=LITELLM_RETRY_STRATEGY,
+                )
+                self._record_call(response, model_name=model_name)
+                if not response.choices:
+                    raise ValueError("Empty response from model")
+                content = response.choices[0].message.content
+                return content if content is not None else ""
+            except Exception as env_error:  # noqa: BLE001
+                # Whatever stopped this provider, the next one may answer.
+                direct_metering.check_live(direct_job)
+                last_error = env_error
+                logger.warning(
+                    "direct_prompt_fallback_failed"
+                    if direct_job is not None
+                    else "llm_env_key_fallback_failed",
+                    provider=provider,
+                    error_type=type(env_error).__name__,
+                )
+
+        if direct_job is not None:
+            raise ValueError("Direct prompt fallback failed") from None
+        logger.error("Max retries reached for all APIs")
+        raise ValueError("FAILED_TO_PROCESS_EVALUATION") from last_error
+
+    def _gateway_fallback_content(self, payload: Payload) -> str | None:
+        """A fallback model's answer through the gateway, None without one.
+
+        The gateway can hold provider credentials this deployment does not.
+        With a caller's key it is skipped: it would send that key, which is for
+        the refused provider, to the fallback's provider.
+        """
+        if getattr(self, "api_key", None):
+            return None
+        response = self._try_gateway_completion(payload)
+        if response is None:
+            return None
+        return self._fallback_response_content(response, payload["model"])
+
+    async def _gateway_fallback_content_async(
+        self, payload: Payload, direct_job: Any = None
+    ) -> str | None:
+        """Async twin of ``_gateway_fallback_content``."""
+        if getattr(self, "api_key", None):
+            return None
+        if direct_job is None:
+            response = await self._try_gateway_completion_async(payload)
+        else:
+            response = await self._try_gateway_completion_async(
+                payload, direct_job=direct_job
+            )
+        if response is None:
+            return None
+        return self._fallback_response_content(response, payload["model"])
+
+    def _fallback_response_content(self, response: Any, model_name: str) -> str:
+        self._validate_judge_choice(response)
+        self._record_call(response, model_name=model_name)
+        if not response.choices:
+            raise ValueError("Empty response from model")
+        content = response.choices[0].message.content
+        return content if content is not None else ""
+
+    @staticmethod
+    def _fallback_base_payload(payload: Payload) -> Payload:
+        """The refused request without what only its own provider understands.
+
+        Credentials and routing never reach another provider: LiteLLM would
+        send a Bedrock region, a Vertex location or a customer's key along.
+        """
+        dropped = _PROVIDER_ROUTING_KEYS | {
+            "max_output_tokens",
+            "thinking",
+            "stream",
+            "stream_options",
+        }
+        cleaned = {key: val for key, val in payload.items() if key not in dropped}
+        cleaned["drop_params"] = True
+        return cleaned
+
+    def _same_provider_routing(self, payload: Payload, provider: str) -> Payload:
+        """Credentials the fallback may keep: this provider's own fields only.
+
+        A key with its own ``api_base`` belongs to that endpoint, which need
+        not serve the fallback model, so it is not kept.
+        """
+        if self.provider != provider or payload.get("api_base"):
+            return {}
+        return {
+            key: payload[key]
+            for key in _SAME_PROVIDER_ROUTING_KEYS.get(provider, ())
+            if payload.get(key) is not None
+        }
+
+    def _env_key_fallbacks(self) -> list[tuple[str, str, str]]:
+        """``(provider, model, key)`` of the last fallbacks this deployment has
+        a key for.
+
+        Not for a judge: a verdict from yet another model would silently
+        change what the score means, so a judge reports the refusal instead.
+        """
+        if getattr(self, "is_judge", False):
+            return []
+        return [
+            (provider, model_name, key)
+            for provider, model_name, env_var in _ENV_KEY_FALLBACK_SPECS
+            if (key := (os.getenv(env_var) or "").strip())
+        ]
+
+    def _env_key_fallback_payload(
+        self,
+        payload: Payload,
+        base_messages: Messages,
+        provider: str,
+        model_name: str,
+        api_key: str,
+    ) -> Payload:
+        """A request built from scratch, so nothing model-specific is carried."""
+        messages = base_messages
+        if self.provider == "vertex_ai":
+            messages = self.handle_vertex_ai_fallback(messages)
+        request = {
+            "model": model_name,
+            "messages": preprocess_messages_for_provider(messages, provider),
+            "temperature": _ENV_KEY_FALLBACK_TEMPERATURE,
+            "max_tokens": min(
+                int(payload.get("max_tokens") or _ENV_KEY_FALLBACK_MAX_TOKENS),
+                _ENV_KEY_FALLBACK_MAX_TOKENS,
+            ),
+            "drop_params": True,
+            "api_key": api_key,
+        }
+        if payload.get("response_format"):
+            request["response_format"] = payload["response_format"]
+        return request
 
     def _prepare_completion_payload(
         self,
@@ -2852,13 +3082,11 @@ class LLM:
 
     def _handle_final_fallback(self, messages: Messages, payload: Payload) -> str:
         """Handle final fallback attempts when primary provider fails."""
+        from agentcc.services.platform_key import is_org_rule_refusal
+
         self._refuse_fallback_on_managed_route()
-        payload = dict(payload)
-        payload["drop_params"] = True
-        payload.pop("max_output_tokens", None)
-        payload.pop("thinking", None)
-        payload.pop("stream", None)
-        payload.pop("stream_options", None)
+        selected_payload = payload
+        payload = self._fallback_base_payload(selected_payload)
         original_max_tokens = payload.get("max_tokens")
 
         vertex_cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
@@ -2868,7 +3096,10 @@ class LLM:
 
         try:
             logger.info(f"Final fallback: attempting {vertex_cfg.model_name}")
-            vertex_payload = dict(payload)
+            vertex_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, vertex_cfg.provider),
+            }
             vertex_payload["model"] = vertex_cfg.model_name
             vertex_payload["temperature"] = vertex_cfg.temperature
             vertex_payload["max_tokens"] = min(
@@ -2880,6 +3111,9 @@ class LLM:
             )
             if vertex_cfg.vertex_location:
                 vertex_payload["vertex_location"] = vertex_cfg.vertex_location
+            gateway_content = self._gateway_fallback_content(vertex_payload)
+            if gateway_content is not None:
+                return gateway_content
             response = litellm.completion(
                 **vertex_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -2895,6 +3129,8 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as vertex_error:
+            if is_org_rule_refusal(vertex_error):
+                raise
             logger.exception(
                 f"Vertex fallback error: {str(vertex_error)}",
                 payload={**payload, "messages": "[REDACTED]"},
@@ -2902,7 +3138,10 @@ class LLM:
 
         try:
             logger.info("Final fallback: attempting OpenAI GPT-5.1")
-            openai_payload = dict(payload)
+            openai_payload = {
+                **payload,
+                **self._same_provider_routing(selected_payload, openai_cfg.provider),
+            }
             openai_payload["model"] = openai_cfg.model_name
             openai_payload["temperature"] = openai_cfg.temperature
             openai_payload["max_tokens"] = min(
@@ -2915,6 +3154,9 @@ class LLM:
             openai_payload["messages"] = preprocess_messages_for_provider(
                 openai_messages, openai_cfg.provider
             )
+            gateway_content = self._gateway_fallback_content(openai_payload)
+            if gateway_content is not None:
+                return gateway_content
             response = litellm.completion(
                 **openai_payload,
                 num_retries=LITELLM_NUM_RETRIES,
@@ -2930,9 +3172,40 @@ class LLM:
             empty.from_fallback = True
             raise
         except Exception as openai_error:
+            if is_org_rule_refusal(openai_error):
+                raise
+            last_error: Exception = openai_error
             logger.exception(f"OpenAI fallback error: {str(openai_error)}")
-            logger.error("Max retries reached for all APIs")
-            raise ValueError("FAILED_TO_PROCESS_EVALUATION") from openai_error
+
+        for provider, model_name, api_key in self._env_key_fallbacks():
+            try:
+                logger.info(
+                    "llm_env_key_fallback_attempt", provider=provider, model=model_name
+                )
+                env_payload = self._env_key_fallback_payload(
+                    payload, base_messages, provider, model_name, api_key
+                )
+                response = litellm.completion(
+                    **env_payload,
+                    num_retries=LITELLM_NUM_RETRIES,
+                    retry_strategy=LITELLM_RETRY_STRATEGY,
+                )
+                self._record_call(response, model_name=model_name)
+                if not response.choices:
+                    raise ValueError("Empty response from model")
+                content = response.choices[0].message.content
+                return content if content is not None else ""
+            except Exception as env_error:  # noqa: BLE001
+                # Whatever stopped this provider, the next one may answer.
+                last_error = env_error
+                logger.warning(
+                    "llm_env_key_fallback_failed",
+                    provider=provider,
+                    error_type=type(env_error).__name__,
+                )
+
+        logger.error("Max retries reached for all APIs")
+        raise ValueError("FAILED_TO_PROCESS_EVALUATION") from last_error
 
     def _try_alternate_image_format(self, messages):
         new_messages = []
@@ -3321,7 +3594,11 @@ class LLM:
             "OPENAI_API_KEY",
         )
 
-        openai_client = OpenAI(api_key=openai_api_key)
+        client_kwargs: dict[str, Any] = {"api_key": openai_api_key}
+        caller_base_url = getattr(self, "_caller_base_url", None)
+        if caller_base_url is not None and openai_api_key == caller_key:
+            client_kwargs["base_url"] = caller_base_url
+        openai_client = OpenAI(**client_kwargs)
         response = openai_client.audio.transcriptions.create(
             model="whisper-1", file=("audio.wav", audio_bytes)
         )

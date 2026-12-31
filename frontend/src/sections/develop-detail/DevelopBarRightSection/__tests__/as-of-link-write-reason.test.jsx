@@ -3,10 +3,11 @@
 // with its read-only reason. An available version reads as today.
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { setLaunchOverrideForTest } from "src/launch/launchSwitch";
+import { render as renderInApp } from "src/utils/test-utils";
 
 const { h, Null } = vi.hoisted(() => ({
   h: { actions: null, exportProps: null },
@@ -157,6 +158,11 @@ const renderToolbar = (path, { table, versions } = {}) => {
   );
 };
 const addColumn = () => (h.actions ?? []).find((a) => a.id === "add-column");
+// The bar draws Add rows itself (`render`): the button carries the state.
+const addRowsButton = () => {
+  renderInApp(h.actions.find((a) => a.id === "addRow").render());
+  return screen.getByTestId("add-rows-button");
+};
 
 beforeEach(() => {
   setLaunchOverrideForTest({ launch: false });
@@ -202,5 +208,15 @@ describe("dataset toolbar under a version link", () => {
     expect(addColumn()).toBeDefined();
     expect(addColumn().reason ?? "").not.toMatch(/Read-only/);
     expect(h.exportProps.versionNumber).toBeNull();
+    expect(addRowsButton()).toBeEnabled();
+  });
+
+  it("disables Add rows on a historical version even when table metadata omits version", () => {
+    renderToolbar("/develop/ds-1?version=1", {
+      table: liveTable(),
+      versions: versionsAnswer([2, 1], 2),
+    });
+    expect(addRowsButton()).toBeDisabled();
+    expect(addColumn()).toMatchObject({ disabled: true, reason: READ_ONLY(1) });
   });
 });

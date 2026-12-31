@@ -286,6 +286,8 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
   // G3: user columns carry a role; inferred from the name until picked.
   const [columnRole, setColumnRole] = useState(null);
   const effectiveRole = columnRole ?? inferRole(columnName);
+  const trimmedName = columnName.trim();
+  const nameIsBlank = columnName !== "" && !trimmedName;
   const { openAddColumnDrawer, setOpenAddColumnDrawer } =
     useAddColumnDrawerStore();
   const onClose = () => {
@@ -488,6 +490,8 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
                 value={columnName}
                 disabled={isLoading}
                 required
+                error={nameIsBlank}
+                helperText={nameIsBlank && "Column name is required"}
                 onChange={(e) => setColumnName(e.target.value)}
               />
               <TextField
@@ -535,14 +539,14 @@ const AddColumnDrawer = ({ hideScenarioFeatures = false }) => {
                 color="primary"
                 onClick={() => {
                   addColumn({
-                    new_column_name: columnName,
+                    new_column_name: trimmedName,
                     column_type: staticColumnType
                       .toLowerCase()
                       .replace(/\s+/g, ""),
                     role: effectiveRole,
                   });
                 }}
-                disabled={!columnName}
+                disabled={!trimmedName}
                 loading={isLoading}
               >
                 Add Column

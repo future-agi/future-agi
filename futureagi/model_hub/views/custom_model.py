@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.utils import get_request_organization
+from agentcc.permissions import RefusesSupportWritesMixin
 from agentic_eval.core_evals.run_prompt.available_models import (
     VERTEX_SDK_MISSING_MESSAGE,
     vertex_ai_sdk_available,
@@ -328,7 +329,7 @@ class CustomAIModelView(APIView):
         return paginator.get_paginated_response(result_page)
 
 
-class CustomAIModelCreateView(APIView):
+class CustomAIModelCreateView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -543,7 +544,7 @@ class CustomAIModelCreateView(APIView):
             return self._gm.bad_request(get_error_message("UNABLE_TO_CREATE_MODEL"))
 
 
-class CustomAIModelDetailsView(APIView):
+class CustomAIModelDetailsView(RefusesSupportWritesMixin, APIView):
     serializer_class = CustomAIModelSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
@@ -623,7 +624,7 @@ class CustomAIModelDetailsView(APIView):
             return Response(build_error_envelope(str(e), status_code=400), status=400)
 
 
-class UpdateMetricCustomAIModelView(APIView):
+class UpdateMetricCustomAIModelView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -674,7 +675,7 @@ class UpdateMetricCustomAIModelView(APIView):
             return GeneralMethods().not_found("Metric not found")
 
 
-class UpdateBaselineDatasetCustomAIModelView(APIView):
+class UpdateBaselineDatasetCustomAIModelView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
 
     @validated_request(
@@ -745,7 +746,7 @@ class CustomAIModelListView(APIView):
         return paginator.get_paginated_response(result_page)
 
 
-class DeleteCustomAIModelView(APIView):
+class DeleteCustomAIModelView(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -794,7 +795,7 @@ class DeleteCustomAIModelView(APIView):
             return self._gm.bad_request(str(e))
 
 
-class EditCustomModel(APIView):
+class EditCustomModel(RefusesSupportWritesMixin, APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
@@ -985,7 +986,7 @@ class EditCustomModel(APIView):
             return self._gm.bad_request(str(e))
 
 
-class CustomAIModelPriceHistoryView(APIView):
+class CustomAIModelPriceHistoryView(RefusesSupportWritesMixin, APIView):
     """Effective-dated prices of a custom model (USD per 1M tokens).
 
     Rows are append-only: a new price applies to spans that start at or after

@@ -967,6 +967,14 @@ STANDALONE_OWN_BACKEND_ENV = {
 
 # Keys of Distributed's backends that the Standalone app does without, and why.
 DISTRIBUTED_OWN_BACKEND_ENV = {
+    "AGENTCC_BILLING_REDIS_REQUIRED": (
+        "Distributed-only dedicated billing Redis enforcement; Standalone runs a single "
+        "co-located gateway against the bundled Redis"
+    ),
+    "AGENTCC_BILLING_REDIS_URL": (
+        "Distributed-only billing/gateway Redis URL for settlement drain and revocation "
+        "checks; Standalone runs a single co-located gateway on the bundled Redis"
+    ),
     "FAST_STARTUP": "only futureagi/entrypoint.sh reads it; the app starts through bin/start",
     "SECRET_KEY_FILE": (
         "Distributed shares a generated SECRET_KEY across backend/worker "
@@ -1045,6 +1053,18 @@ def test_the_ui_calls_the_api_on_backend_port_by_default() -> None:
         text = re.sub(r"!(override|reset)\b", "", (ROOT / overlay).read_text("utf-8"))
         frontend = yaml.safe_load(text)["services"]["frontend"]
         assert frontend["environment"]["VITE_HOST_API"] == default, overlay
+
+
+def test_distributed_passes_the_omega_console_switches_to_the_ui() -> None:
+    """The service has no env_file: a switch it does not name stays in .env."""
+    frontend = _compose(DISTRIBUTED_COMPOSE)["services"]["frontend"]
+    assert "env_file" not in frontend
+    for name in (
+        "VITE_OMEGA_CONSOLE",
+        "VITE_OMEGA_CONSOLE_URL",
+        "VITE_OMEGA_CONSOLE_SKILLS",
+    ):
+        assert frontend["environment"][name] == f"${{{name}:-}}"
 
 
 @pytest.mark.parametrize(

@@ -22,6 +22,7 @@ import {
   sourceProjectPillLabel,
 } from "./dataGridView";
 import { useDataGridView } from "./useDataGridView";
+import { useSavedRowsShown } from "../Versions/versionedSource";
 import { NEW_ROWS_LABEL } from "./newRowsReveal";
 import {
   ROW_STATUS_LABEL,
@@ -130,7 +131,13 @@ const SystemFilterPills = ({ datasetId }) => {
   const tagCounts = countsData?.metadata?.counts?.tags ?? {};
   const tagNames = Object.keys(tagCounts).sort();
   const [tagAnchor, setTagAnchor] = useState(null);
-  const showTags = (tags ?? []).length > 0 || tagNames.length > 0;
+  // A saved version can't be narrowed by tags: no way in there, only out.
+  const savedRowsShown = useSavedRowsShown(
+    datasetId,
+    searchParams.get("version"),
+  );
+  const showTags =
+    (tags ?? []).length > 0 || (tagNames.length > 0 && !savedRowsShown);
   const showStatus =
     (statuses ?? []).length > 0 ||
     Boolean(

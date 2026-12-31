@@ -259,13 +259,13 @@ def test_production_compose_backend_ignores_root_dotenv_password_reset_override(
 
 # Each Insights key: a value an operator sets, and the one used when left out.
 INSIGHTS_ENV = {
-    "TOPICS_LIVE": ("on", "off"),
+    "TOPICS_LIVE": ("off", "on"),
     "TOPICS_MAX_UNITS_PER_DAY": ("500", "20000"),
     "TOPICS_MAP": ("off", "on"),
-    "TOPICS_EXPLORE": ("on", "off"),
-    "INSIGHTS_HUB": ("on", "off"),
-    "WHY_EXPLAINER": ("on", "off"),
-    "ASK_VERSION_SPLIT": ("on", "off"),
+    "TOPICS_EXPLORE": ("off", "on"),
+    "INSIGHTS_HUB": ("off", "on"),
+    "WHY_EXPLAINER": ("off", "on"),
+    "ASK_VERSION_SPLIT": ("off", "on"),
 }
 INSIGHTS_SET = tuple(f"{key}={value}" for key, (value, _) in INSIGHTS_ENV.items())
 REQUIRED_PRODUCTION_ENV = (
