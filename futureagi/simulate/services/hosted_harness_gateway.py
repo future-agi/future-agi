@@ -2163,6 +2163,9 @@ ALK_GUEST_SETTINGS = (
     "ALK_PROVE_SUITE_SECONDS",
     "ALK_HELD_CASE_REPAIR_SECONDS",
     "ALK_HELD_CASE_ROUNDS",
+    # Overlap live proofs beside scenario writing (default off in ALK) and spare-lane count.
+    "ALK_OVERLAP_LIVE_PROOF",
+    "ALK_OVERLAP_LIVE_PROOF_LANES",
     # The guest waits this long for the build; unset, it falls back to its own default.
     "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS",
 )
