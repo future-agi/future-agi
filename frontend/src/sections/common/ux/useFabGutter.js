@@ -5,7 +5,7 @@
 //   scroller ends above it (`paddingBottom: "var(--fa-fab-gutter)"`).
 // - Hidden while the Falcon sidebar is open, while any right drawer, dialog
 //   or the Row panel is open, on side by side (`/compare/tasks`) and the
-//   review page (they show a top-bar `Ask Falcon ⌘J` instead), and while a
+//   review page (they show a top-bar `Ask Falcon` instead), and while a
 //   screen calls `useHideFab(true)`.
 import { useEffect, useState } from "react";
 import { create } from "src/utils/zustand";

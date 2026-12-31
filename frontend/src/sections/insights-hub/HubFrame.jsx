@@ -43,6 +43,7 @@ import {
   FalconIcon,
   useOpenFalconAI,
 } from "src/sections/falcon-ai/components/FalconAIFab";
+import { FALCON_KEY_CAP } from "src/sections/falcon-ai/shortcut";
 import HubAutoRefresh from "./HubAutoRefresh";
 import HubFirstVisitStrip from "./HubFirstVisitStrip";
 import HubFitCost from "./HubFitCost";
@@ -735,7 +736,7 @@ ProjectPicker.propTypes = {
 
 // The assistant's button in the tab row, on phones only: from sm up the
 // floating assistant button (FalconAIFab) shows instead, and it is hidden
-// below sm. Cmd+K opens the assistant everywhere.
+// below sm. Cmd/Ctrl+I opens the assistant everywhere.
 function AssistantButton() {
   const openAssistant = useOpenFalconAI();
   return (
@@ -743,7 +744,12 @@ function AssistantButton() {
       data-testid="hub-assistant-xs"
       sx={{ display: { xs: "inline-flex", sm: "none" }, flexShrink: 0 }}
     >
-      <CustomTooltip title="Falcon AI (⌘K)" show placement="bottom" arrow>
+      <CustomTooltip
+        title={`Falcon AI (${FALCON_KEY_CAP})`}
+        show
+        placement="bottom"
+        arrow
+      >
         <IconButton
           aria-label="Ask Falcon AI"
           onClick={openAssistant}
