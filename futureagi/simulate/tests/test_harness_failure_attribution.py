@@ -3442,3 +3442,61 @@ def test_a_failed_agent_call_is_not_blamed_on_the_platform():
     assert message == (
         "The agent returned an error or couldn't be reached during the trial."
     )
+
+
+@pytest.mark.parametrize(
+    "extra_reason_keys",
+    [{}, {"role": 'analyst_ro"; DROP ROLE x; --', "name": "<b>analyst_ro</b>"}],
+    ids=["as_written_by_the_kit", "unvalidated_role_text_is_ignored"],
+)
+def test_a_missing_agent_postgres_role_tells_the_user_to_add_a_roles_file(
+    extra_reason_keys,
+):
+    raw = json.dumps(
+        {
+            "schema_version": 2,
+            "cause": "runtime_validation_failed",
+            "reason": {
+                "code": "agent_postgres_role_missing",
+                "owner": "source",
+                "candidates": [],
+                **extra_reason_keys,
+            },
+        }
+    ).encode("utf-8")
+
+    record = parse_guest_failure_record(raw)
+    assert record is not None
+    assert record.reason_code == "agent_postgres_role_missing"
+    assert record.name is None
+
+    verdict = attribute(
+        exit_code=78, platform_cause=None, guest=record, preflight_reason=None
+    )
+    assert verdict.attribution == Attribution.USER_ACTIONABLE
+    assert verdict.code == "agent_postgres_role_missing"
+    assert verdict.fields == {}
+    assert verdict.evidence_source == "guest"
+
+    attempt = SimpleNamespace(
+        failure_attribution=verdict.attribution,
+        incident_ref=None,
+        terminal_failure={
+            "public_code": verdict.code,
+            "public_fields": verdict.fields,
+            "evidence_source": verdict.evidence_source,
+        },
+    )
+    public = public_failure_for_dict({}, attempt=attempt)
+    assert public is not None
+    assert public["attribution"] == Attribution.USER_ACTIONABLE
+    assert public["code"] == "agent_postgres_role_missing"
+    assert public["title"] == "Your repo needs a change"
+    assert public["message"] == (
+        "Your agent switches to a Postgres role your project never creates. "
+        "Add a roles file that creates it, then rebuild."
+    )
+    assert public["fields"] == {}
+    assert public["actions"] == ["edit_source", "retry"]
+    assert public["incident_ref"] is None
+    assert public["charge_waived"] is False
