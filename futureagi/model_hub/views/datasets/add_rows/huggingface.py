@@ -209,87 +209,98 @@ class AddRowsFromHuggingFaceView(APIView):
 
             # data.reset_index()
 
-            column_order = dataset.column_order
-            column_config = dataset.column_config or {}
-            # Process Columns, Rows, and Cells
-            for column_info in first_row["features"]:
-                column_name = column_info["name"].strip()
-                data_type = get_data_type_huggingface(column_info)
-                try:
-                    column = Column.objects.get(
-                        name=column_name,
-                        dataset=dataset,
-                    )
-                    column.status = StatusType.RUNNING.value
-                    column.save()
+            with transaction.atomic():
+                dataset = (
+                    _request_dataset_queryset(request)
+                    .select_for_update(of=("self",), no_key=True)
+                    .filter(id=dataset_id)
+                    .first()
+                )
+                if not dataset:
+                    return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
 
-                except Column.DoesNotExist:
-                    column = Column.objects.create(
-                        id=uuid.uuid4(),
-                        name=column_name,
-                        data_type=data_type,
-                        source=SourceChoices.OTHERS.value,
-                        dataset=dataset,
-                        status=StatusType.RUNNING.value,
-                    )
+                column_order = dataset.column_order
+                column_config = dataset.column_config or {}
+                # Process Columns, Rows, and Cells
+                for column_info in first_row["features"]:
+                    column_name = column_info["name"].strip()
+                    data_type = get_data_type_huggingface(column_info)
+                    try:
+                        column = Column.objects.get(
+                            name=column_name,
+                            dataset=dataset,
+                        )
+                        column.status = StatusType.RUNNING.value
+                        column.save()
 
-                    column_order.append(str(column.id))
-
-                    column_config[str(column.id)] = {
-                        "is_visible": True,
-                        "is_frozen": None,
-                    }
-
-                    rows = Row.objects.filter(dataset=dataset, deleted=False)
-
-                    batch_size = 1000
-                    batch = []
-
-                    for row in rows:
-                        batch.append(
-                            Cell(
-                                id=uuid.uuid4(),
-                                dataset=dataset,
-                                column=column,
-                                row=row,
-                                value="",
-                            )
+                    except Column.DoesNotExist:
+                        column = Column.objects.create(
+                            id=uuid.uuid4(),
+                            name=column_name,
+                            data_type=data_type,
+                            source=SourceChoices.OTHERS.value,
+                            dataset=dataset,
+                            status=StatusType.RUNNING.value,
                         )
 
-                        if len(batch) >= batch_size:
+                        column_order.append(str(column.id))
+
+                        column_config[str(column.id)] = {
+                            "is_visible": True,
+                            "is_frozen": None,
+                        }
+
+                        rows = Row.objects.filter(dataset=dataset, deleted=False)
+
+                        batch_size = 1000
+                        batch = []
+
+                        for row in rows:
+                            batch.append(
+                                Cell(
+                                    id=uuid.uuid4(),
+                                    dataset=dataset,
+                                    column=column,
+                                    row=row,
+                                    value="",
+                                )
+                            )
+
+                            if len(batch) >= batch_size:
+                                with transaction.atomic():
+                                    Cell.objects.bulk_create(batch)
+                                batch = []
+
+                        if batch:
                             with transaction.atomic():
                                 Cell.objects.bulk_create(batch)
-                            batch = []
 
-                    if batch:
-                        with transaction.atomic():
-                            Cell.objects.bulk_create(batch)
-
-                    saved = save_from_job(
-                        dataset.id,
-                        column_order=column_order,
-                        column_config=column_config,
-                    )
-                    if saved is None:
-                        return self._gm.not_found(
-                            get_error_message("DATASET_NOT_FOUND")
+                        saved = save_from_job(
+                            dataset.id,
+                            column_order=column_order,
+                            column_config=column_config,
                         )
+                        if saved is None:
+                            return self._gm.not_found(
+                                get_error_message("DATASET_NOT_FOUND")
+                            )
 
-            # columns = Column.objects.filter(dataset=dataset)
+                # columns = Column.objects.filter(dataset=dataset)
 
-            last_row = (
-                Row.all_objects.filter(dataset=dataset).order_by("-order").first()
-            )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
-
-            rows = {}
-            for index in range(int(new_rows_count)):
-                rows[index] = str(
-                    Row.objects.create(dataset=dataset, order=max_order + 1 + index).id
+                last_row = (
+                    Row.all_objects.filter(dataset=dataset).order_by("-order").first()
                 )
+                if last_row:
+                    max_order = last_row.order
+                else:
+                    max_order = -1
+
+                new_rows = [
+                    Row(dataset=dataset, order=max_order + 1 + index)
+                    for index in range(int(new_rows_count))
+                ]
+                Row.objects.bulk_create(new_rows, batch_size=1000)
+            rows = {index: str(row.id) for index, row in enumerate(new_rows)}
             mark_dataset_updated(dataset.pk)
 
             # Start processing using Temporal

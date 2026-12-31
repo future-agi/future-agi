@@ -15,10 +15,15 @@ pytestmark = pytest.mark.django_db
 
 
 def _create_dataset(user, workspace, monkeypatch, name="Empty rows order"):
-    monkeypatch.setattr(
-        "model_hub.views.develop_dataset.log_and_deduct_cost_for_resource_request",
-        None,
-    )
+    for module in (
+        "develop_dataset",
+        "datasets.add_rows.existing_dataset",
+        "datasets.add_rows.huggingface",
+    ):
+        monkeypatch.setattr(
+            f"model_hub.views.{module}.log_and_deduct_cost_for_resource_request",
+            None,
+        )
     dataset = Dataset.objects.create(
         name=name,
         user=user,
@@ -145,6 +150,38 @@ def test_add_empty_rows_handles_empty_dataset_and_zero_order(
     ) == [0, 1, 2]
 
 
+def _assert_waits_for_an_open_append(
+    auth_client, dataset, endpoint, payload, while_open=lambda: None
+):
+    Row.objects.create(dataset=dataset, order=0)
+    url = f"/model-hub/develops/{dataset.pk}/{endpoint}/"
+
+    def add_two_rows():
+        close_old_connections()
+        try:
+            return auth_client.post(url, payload, format="json").status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with transaction.atomic():
+            Dataset.objects.select_for_update(of=("self",), no_key=True).get(
+                pk=dataset.pk
+            )
+            Row.objects.create(dataset=dataset, order=1)
+            request = pool.submit(add_two_rows)
+            with pytest.raises(FutureTimeoutError):
+                request.result(timeout=3)
+            while_open()
+        assert request.result(timeout=30) == 200
+
+    assert list(
+        Row.objects.filter(dataset=dataset)
+        .order_by("order")
+        .values_list("order", flat=True)
+    ) == [0, 1, 2, 3]
+
+
 @pytest.mark.django_db(transaction=True)
 @pytest.mark.parametrize(
     ("endpoint", "payload"),
@@ -165,32 +202,90 @@ def test_appends_wait_for_another_append_to_the_same_dataset(
     auth_client, user, workspace, monkeypatch, endpoint, payload
 ):
     dataset = _create_dataset(user, workspace, monkeypatch, name="Concurrent appends")
-    Row.objects.create(dataset=dataset, order=0)
-    url = f"/model-hub/develops/{dataset.pk}/{endpoint}/"
+    _assert_waits_for_an_open_append(auth_client, dataset, endpoint, payload)
 
-    def add_two_rows():
-        close_old_connections()
-        try:
-            return auth_client.post(url, payload, format="json").status_code
-        finally:
-            connections.close_all()
 
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        with transaction.atomic():
-            Dataset.objects.select_for_update(of=("self",), no_key=True).get(
-                pk=dataset.pk
-            )
-            Row.objects.create(dataset=dataset, order=1)
-            request = pool.submit(add_two_rows)
-            with pytest.raises(FutureTimeoutError):
-                request.result(timeout=3)
-        assert request.result(timeout=30) == 200
+@pytest.mark.django_db(transaction=True)
+def test_copy_from_a_dataset_waits_for_another_append(
+    auth_client, user, workspace, monkeypatch
+):
+    source = _create_dataset(user, workspace, monkeypatch, name="Copy source")
+    target = _create_dataset(user, workspace, monkeypatch, name="Copy target")
+    source_column = Column.objects.get(dataset=source, name="prompt")
+    target_column = Column.objects.get(dataset=target, name="prompt")
+    for order in range(2):
+        row = Row.objects.create(dataset=source, order=order)
+        Cell.objects.create(
+            dataset=source, column=source_column, row=row, value=f"copied {order}"
+        )
+
+    _assert_waits_for_an_open_append(
+        auth_client,
+        target,
+        "add_rows_from_existing_dataset",
+        {
+            "source_dataset_id": str(source.pk),
+            "column_mapping": {str(source_column.pk): str(target_column.pk)},
+        },
+    )
 
     assert list(
-        Row.objects.filter(dataset=dataset)
-        .order_by("order")
-        .values_list("order", flat=True)
-    ) == [0, 1, 2, 3]
+        Cell.objects.filter(column=target_column, row__order__gte=2)
+        .order_by("row__order")
+        .values_list("value", flat=True)
+    ) == ["copied 0", "copied 1"]
+
+
+@pytest.mark.django_db(transaction=True)
+def test_hugging_face_import_waits_and_starts_after_its_rows_are_saved(
+    auth_client, user, workspace, monkeypatch
+):
+    dataset = _create_dataset(user, workspace, monkeypatch, name="Hub import")
+    monkeypatch.setattr(
+        "model_hub.views.datasets.add_rows.huggingface.load_hf_dataset_with_retries",
+        lambda *args, **kwargs: {
+            "features": [
+                {"name": "prompt", "type": {"dtype": "string"}},
+                {"name": "answer", "type": {"dtype": "string"}},
+            ]
+        },
+    )
+    started = []
+
+    def start_activity(name, args, queue):
+        started.append((transaction.get_connection().in_atomic_block, *args[6:8]))
+
+    monkeypatch.setattr("tfc.temporal.drop_in.start_activity", start_activity)
+
+    def another_import_adds_the_answer_column():
+        column = Column.objects.create(
+            dataset=dataset,
+            name="answer",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        Dataset.objects.filter(pk=dataset.pk).update(column_order=[str(column.pk)])
+
+    _assert_waits_for_an_open_append(
+        auth_client,
+        dataset,
+        "add_rows_from_huggingface",
+        {
+            "num_rows": 2,
+            "huggingface_dataset_name": "future-agi/example",
+            "huggingface_dataset_config": "default",
+            "huggingface_dataset_split": "train",
+        },
+        while_open=another_import_adds_the_answer_column,
+    )
+
+    [(in_transaction, queued_columns, queued_rows)] = started
+    assert not in_transaction
+    answer = Column.objects.get(dataset=dataset, name="answer")
+    assert queued_columns == [str(answer.pk)]
+    assert {
+        index: Row.objects.get(pk=row_id).order for index, row_id in queued_rows.items()
+    } == {0: 2, 1: 3}
 
 
 def test_duplicate_rows_uses_max_order_when_created_at_is_inverted(

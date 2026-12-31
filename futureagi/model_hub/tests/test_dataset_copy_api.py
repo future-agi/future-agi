@@ -272,6 +272,40 @@ def test_add_rows_from_existing_imports_first_num_rows_by_order(
 
 
 @pytest.mark.django_db
+def test_add_rows_from_existing_that_fails_part_way_adds_no_rows(
+    auth_client, dataset_factory, monkeypatch
+):
+    source_dataset, source_input, _source_output = dataset_factory("Failed copy source")
+    target_dataset, target_input, _target_output = dataset_factory("Failed copy target")
+    add_row(source_dataset, {source_input: "source"}, order=0)
+    monkeypatch.setattr(
+        "model_hub.views.datasets.add_rows.existing_dataset."
+        "log_and_deduct_cost_for_resource_request",
+        None,
+    )
+    bulk_create = RowActivityQuerySet.bulk_create
+
+    def fail_on_cells(self, *args, **kwargs):
+        if self.model is Cell:
+            raise RuntimeError("cells could not be saved")
+        return bulk_create(self, *args, **kwargs)
+
+    monkeypatch.setattr(RowActivityQuerySet, "bulk_create", fail_on_cells)
+
+    response = auth_client.post(
+        f"/model-hub/develops/{target_dataset.id}/add_rows_from_existing_dataset/",
+        {
+            "source_dataset_id": str(source_dataset.id),
+            "column_mapping": {str(source_input.id): str(target_input.id)},
+        },
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    assert not Row.objects.filter(dataset=target_dataset).exists()
+
+
+@pytest.mark.django_db
 def test_add_rows_from_existing_rejects_num_rows_below_one(
     auth_client, dataset_factory
 ):

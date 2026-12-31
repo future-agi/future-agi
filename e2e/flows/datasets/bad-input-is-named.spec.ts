@@ -2,11 +2,12 @@ import { test, expect as baseExpect, signInThroughPage } from '../../lib/page-si
 import { columnId, deleteDataset, readDataset, seedDataset } from '../../lib/dataset-seed';
 import { flowAnnotation } from '../../lib/flow-meta';
 
-// model_hub/urls.py; DatasetListQuerySerializer, DatasetAddEmptyRowsRequestSerializer and
-// DatasetAddRowsRequestSerializer.
+// model_hub/urls.py; DatasetListQuerySerializer, DatasetAddEmptyRowsRequestSerializer,
+// DatasetAddRowsRequestSerializer and DatasetAddRowsFromExistingRequestSerializer.
 const LIST = '/model-hub/develops/get-datasets/';
 const addEmptyRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_empty_rows/`;
 const addRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_rows/`;
+const copyRowsPath = (datasetId: string) => `/model-hub/develops/${datasetId}/add_rows_from_existing_dataset/`;
 // EditColumnName.jsx saves with PUT; UploadFileModal.jsx imports with POST.
 const renamePath = (datasetId: string, column: string) =>
   `/model-hub/develops/${datasetId}/update_column_name/${column}/`;
@@ -17,7 +18,6 @@ const UI_READY = 60_000;
 const expect = baseExpect.configure({ timeout: UI_READY });
 
 const SEEDED_ROWS = 3;
-const REQUESTS = 4;
 const ROWS_PER_REQUEST = 5;
 
 test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one number per row', {
@@ -26,7 +26,7 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
     id: 'DATA-E2E-213', area: 'datasets',
     userGoal: 'Learn what is wrong with a column name or a CSV file before anything is saved, and trust the row numbers when several people add rows at once',
     steps: [
-      'API seed a dataset with three rows, then add empty and filled rows in four requests at the same time',
+      'API seed a dataset with three rows, then add empty rows, filled rows and rows copied from another dataset at the same time',
       'sign in, click Dataset in the sidebar and open the dataset',
       'rename a column to spaces only, then to a real name',
       'go back to the list, click New dataset and choose Upload a file',
@@ -57,8 +57,14 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
     rows: Array.from({ length: SEEDED_ROWS }, (_, index) => ({ question: `question ${index} ${suffix}` })),
   });
   const questionId = columnId(await readDataset(actor, datasetId), 'question');
+  const { datasetId: sourceId } = await seedDataset(actor, {
+    name: `e2e-copy-source-${suffix}`,
+    columns: [{ name: 'question', type: 'text' }],
+    rows: Array.from({ length: ROWS_PER_REQUEST }, (_, index) => ({ question: `copied ${index} ${suffix}` })),
+  });
+  const sourceQuestionId = columnId(await readDataset(actor, sourceId), 'question');
   await testInfo.attach('dataset', { contentType: 'application/json',
-    body: JSON.stringify({ datasetId, questionId, datasetName, uploadName }) });
+    body: JSON.stringify({ datasetId, sourceId, questionId, datasetName, uploadName }) });
 
   const sent: string[] = [];
   page.on('request', (r) => sent.push(`${r.method()} ${new URL(r.url()).pathname}`));
@@ -67,14 +73,19 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
     await test.step('backend check 1: overlapping appends never share a row number', async () => {
       const filledRows = Array.from({ length: ROWS_PER_REQUEST }, (_, index) =>
         ({ cells: [{ column_name: 'question', value: `added ${index} ${suffix}` }] }));
-      const answers = await Promise.all(Array.from({ length: REQUESTS }, (_, index) => index % 2
-        ? actor.api.request('post', addRowsPath(datasetId), { data: { rows: filledRows } })
-        : actor.api.request('post', addEmptyRowsPath(datasetId), { data: { num_rows: ROWS_PER_REQUEST } })));
-      expect(answers.map((answer) => answer.status)).toEqual(Array(REQUESTS).fill(200));
+      const copy = { source_dataset_id: sourceId, column_mapping: { [sourceQuestionId]: questionId } };
+      const appends = [
+        { path: addEmptyRowsPath(datasetId), data: { num_rows: ROWS_PER_REQUEST } },
+        { path: addRowsPath(datasetId), data: { rows: filledRows } },
+        { path: copyRowsPath(datasetId), data: copy },
+        { path: copyRowsPath(datasetId), data: copy },
+      ];
+      const answers = await Promise.all(appends.map(({ path, data }) => actor.api.request('post', path, { data })));
+      expect(answers.map((answer) => answer.status)).toEqual(appends.map(() => 200));
       const stored = await probe.pg<{ order: number }>(
         'SELECT "order" FROM model_hub_row WHERE dataset_id = $1 AND NOT deleted ORDER BY "order"', [datasetId]);
       expect(stored.map((row) => Number(row.order)))
-        .toEqual(Array.from({ length: SEEDED_ROWS + REQUESTS * ROWS_PER_REQUEST }, (_, index) => index));
+        .toEqual(Array.from({ length: SEEDED_ROWS + appends.length * ROWS_PER_REQUEST }, (_, index) => index));
     });
 
     await test.step('backend check 2: a malformed sort is a 400 that names it', async () => {
@@ -132,5 +143,6 @@ test('DATA-E2E-213: a dataset names bad input before it is sent and keeps one nu
     });
   } finally {
     await deleteDataset(actor, datasetId);
+    await deleteDataset(actor, sourceId);
   }
 });

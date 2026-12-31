@@ -3,6 +3,7 @@ import traceback
 import uuid
 
 import structlog
+from django.db import transaction
 from django.db.models import Q
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
@@ -229,82 +230,92 @@ class AddRowsFromExistingView(APIView):
                 dataset=target_dataset, deleted=False
             ).exclude(id__in=column_mapping.values())
 
-            # Get max order of target dataset to append rows at the end
-            last_row = (
-                Row.all_objects.filter(dataset=target_dataset)
-                .order_by("-order")
-                .first()
-            )
-            if last_row:
-                max_order = last_row.order
-            else:
-                max_order = -1
+            with transaction.atomic():
+                target_dataset = (
+                    _request_dataset_queryset(request)
+                    .select_for_update(of=("self",), no_key=True)
+                    .filter(id=dataset_id)
+                    .first()
+                )
+                if not target_dataset:
+                    return self._gm.not_found("Target dataset not found")
 
-            # Copy rows and cells in batches
-            batch_size = 1000
-            current_order = max_order + 1
+                # Get max order of target dataset to append rows at the end
+                last_row = (
+                    Row.all_objects.filter(dataset=target_dataset)
+                    .order_by("-order")
+                    .first()
+                )
+                if last_row:
+                    max_order = last_row.order
+                else:
+                    max_order = -1
 
-            for i in range(0, new_rows_count, batch_size):
-                batch_rows = source_rows[i : min(i + batch_size, new_rows_count)]
-                new_rows = []
-                new_cells = []
-                row_id_mapping = {}
+                # Copy rows and cells in batches
+                batch_size = 1000
+                current_order = max_order + 1
 
-                # Create new rows
-                for row in batch_rows:
-                    new_row_id = uuid.uuid4()
-                    row_id_mapping[row.id] = new_row_id
-                    new_rows.append(
-                        Row(
-                            id=new_row_id,
-                            dataset=target_dataset,
-                            order=current_order,
-                        )
-                    )
-                    current_order += 1
+                for i in range(0, new_rows_count, batch_size):
+                    batch_rows = source_rows[i : min(i + batch_size, new_rows_count)]
+                    new_rows = []
+                    new_cells = []
+                    row_id_mapping = {}
 
-                # Bulk create rows
-                Row.objects.bulk_create(new_rows)
-
-                # Get cells for current batch of rows
-                batch_cells = Cell.objects.filter(
-                    row__in=batch_rows, deleted=False
-                ).select_related("column")
-
-                # Create new cells
-                for cell in batch_cells:
-                    if str(cell.column.id) in column_mapping:
-                        new_cells.append(
-                            Cell(
-                                id=uuid.uuid4(),
+                    # Create new rows
+                    for row in batch_rows:
+                        new_row_id = uuid.uuid4()
+                        row_id_mapping[row.id] = new_row_id
+                        new_rows.append(
+                            Row(
+                                id=new_row_id,
                                 dataset=target_dataset,
-                                column_id=column_mapping[str(cell.column.id)],
-                                row_id=row_id_mapping[cell.row.id],
-                                value=cell.value,
-                                value_infos=(
-                                    cell.value_infos
-                                    if cell.value_infos
-                                    else json.dumps({})
-                                ),
-                                status=cell.status,
+                                order=current_order,
                             )
                         )
+                        current_order += 1
 
-                for missing_column in missing_columns:
-                    for new_row in new_rows:
-                        new_cells.append(
-                            Cell(
-                                id=uuid.uuid4(),
-                                dataset=target_dataset,
-                                column_id=missing_column.id,
-                                row_id=new_row.id,
-                                value="",
+                    # Bulk create rows
+                    Row.objects.bulk_create(new_rows)
+
+                    # Get cells for current batch of rows
+                    batch_cells = Cell.objects.filter(
+                        row__in=batch_rows, deleted=False
+                    ).select_related("column")
+
+                    # Create new cells
+                    for cell in batch_cells:
+                        if str(cell.column.id) in column_mapping:
+                            new_cells.append(
+                                Cell(
+                                    id=uuid.uuid4(),
+                                    dataset=target_dataset,
+                                    column_id=column_mapping[str(cell.column.id)],
+                                    row_id=row_id_mapping[cell.row.id],
+                                    value=cell.value,
+                                    value_infos=(
+                                        cell.value_infos
+                                        if cell.value_infos
+                                        else json.dumps({})
+                                    ),
+                                    status=cell.status,
+                                )
                             )
-                        )
 
-                # Bulk create cells
-                if new_cells:
-                    Cell.objects.bulk_create(new_cells)
+                    for missing_column in missing_columns:
+                        for new_row in new_rows:
+                            new_cells.append(
+                                Cell(
+                                    id=uuid.uuid4(),
+                                    dataset=target_dataset,
+                                    column_id=missing_column.id,
+                                    row_id=new_row.id,
+                                    value="",
+                                )
+                            )
+
+                    # Bulk create cells
+                    if new_cells:
+                        Cell.objects.bulk_create(new_cells)
 
             mark_dataset_updated(target_dataset.pk)
             return self._gm.success_response(
