@@ -309,3 +309,44 @@ def test_evaluations_score_every_row_once(
     assert [row["status"] for row in results] == [StatusType.COMPLETED.value] * len(
         outputs
     )
+
+
+def test_an_evaluation_of_a_missing_row_is_refused_not_left_running(
+    auth_client, stored, organization, workspace, prompt_template, monkeypatch
+):
+    template = EvalTemplate.no_workspace_objects.create(
+        name="plain-value-eval",
+        owner=OwnerChoices.USER.value,
+        organization=organization,
+        workspace=workspace,
+        config={"eval_type_id": "CustomPromptEvaluator", "output": "Pass/Fail"},
+    )
+    binding = PromptEvalConfig.no_workspace_objects.create(
+        name="binding", prompt_template=prompt_template, eval_template=template
+    )
+    # Saved when each of the four characters was a row.
+    results = [{"status": StatusType.COMPLETED.value}] * 4
+    version = stored(
+        {"topic": "cats"},
+        output=["on c", "on a", "on t", "on s"],
+        evaluation_results={str(binding.id): {"name": "binding", "results": results}},
+    )
+    started = Mock()
+    monkeypatch.setattr(VIEW + "submit_with_retry", started)
+    monkeypatch.setattr(VIEW + "track_running_eval_count", Mock())
+
+    def evaluate(run_index):
+        body = {
+            "version_to_run": ["v1"],
+            "prompt_eval_config_ids": [str(binding.id)],
+            "run_index": run_index,
+        }
+        url = _url(prompt_template, "run-evals-on-multiple-versions/")
+        return auth_client.post(url, body, format="json").status_code
+
+    assert evaluate(1) == 400
+    started.assert_not_called()
+    version.refresh_from_db()
+    assert version.evaluation_results[str(binding.id)]["results"] == results
+    assert evaluate(0) == 200
+    started.assert_called_once()

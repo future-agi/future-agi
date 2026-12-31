@@ -3491,6 +3491,26 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 template_version__in=version_to_run,
                 deleted=False,
             )
+            if run_index is not None:
+                # A row that a version does not have would stay "Running" for ever.
+                executions = [
+                    execution
+                    for execution in executions
+                    if run_index
+                    < max(
+                        (
+                            len(values)
+                            for values in normalize_prompt_variable_names(
+                                execution.variable_names
+                            ).values()
+                        ),
+                        default=1,
+                    )
+                ]
+                if not executions:
+                    return self._gm.bad_request(
+                        f"Row {run_index} does not exist: these versions have fewer rows."
+                    )
 
             for execution in executions:  # prompt template versions
                 # Initialize evaluation results atomically
