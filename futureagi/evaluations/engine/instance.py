@@ -648,6 +648,7 @@ def _collect_agent_kb_ids(config: Any) -> list[str]:
         return []
 
     raw_values = config.get("knowledge_bases")
+    values: list[Any]
     if isinstance(raw_values, str):
         values = [raw_values]
     elif isinstance(raw_values, dict):
@@ -733,9 +734,7 @@ def _attach_agent_kb_binding(
         # When the caller authorized an organization but omitted a workspace,
         # use the already-resolved default workspace from the final config.
         resolved_workspace_id = (
-            workspace_id
-            if workspace_id is not None
-            else config.get("workspace_id")
+            workspace_id if workspace_id is not None else config.get("workspace_id")
         )
         if resolved_workspace_id is not None and organization is not None:
             workspace = Workspace.no_workspace_objects.filter(
@@ -743,8 +742,10 @@ def _attach_agent_kb_binding(
                 organization=organization,
                 is_active=True,
             ).first()
-        if user is None or organization is None or (
-            resolved_workspace_id is not None and workspace is None
+        if (
+            user is None
+            or organization is None
+            or (resolved_workspace_id is not None and workspace is None)
         ):
             logger.warning(
                 "agent_eval_kb_binding_not_built",
