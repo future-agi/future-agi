@@ -29,7 +29,7 @@ import time
 import uuid
 from collections.abc import Mapping
 from datetime import timedelta
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from typing import NamedTuple, TypedDict
 
 import structlog
@@ -812,15 +812,17 @@ def _usd_amount(credits: float) -> str:
     value = float(credits)
     if not math.isfinite(value):
         return "–"
-    safe = Decimal(str(max(0.0, value)))
+    safe = max(0.0, value)
     if 0 < safe < 1:
         return "<$0.01"
-    try:
-        quantized = (safe / Decimal(100)).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
-    except InvalidOperation:
-        return f"${float(safe) / 100:,.2f}"
+    usd = (
+        Decimal(str(safe / 100)) if safe >= 2**53 else Decimal(str(safe)) / Decimal(100)
+    )
+    with localcontext() as ctx:
+        exp = usd.as_tuple().exponent
+        extra = abs(exp) if isinstance(exp, int) else 0
+        ctx.prec = max(ctx.prec, len(usd.as_tuple().digits) + extra + 10)
+        quantized = usd.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return f"${quantized:,.2f}"
 
 

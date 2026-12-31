@@ -779,7 +779,7 @@ def test_refusal_display_uses_usd_on_observe_and_preserves_dollar_credits_on_cal
     assert views._usd_amount(float("nan")) == "–"
     assert views._usd_amount(float("inf")) == "–"
     assert views._usd_amount(float("-inf")) == "–"
-    assert views._usd_amount(1e308).startswith("$1,")
+    assert views._usd_amount(1e308) == f"$1{',000' * 102}.00"
     assert views._credit_words(0.5) == "under $0.01"
     assert views._credit_words(130.0) == "about $1.30"
     assert views._credit_amount(0.5) == "under $0.01"
