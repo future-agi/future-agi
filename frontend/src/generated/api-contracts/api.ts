@@ -153137,6 +153137,11 @@ export type tracerImagineAnalysisListResponse400 = {
   status: 400;
 };
 
+export type tracerImagineAnalysisListResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
 export type tracerImagineAnalysisListResponse403 = {
   data: ApiErrorResponseApi;
   status: 403;
@@ -153154,7 +153159,7 @@ export type tracerImagineAnalysisListResponse500 = {
 
 export type tracerImagineAnalysisListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 500>;
 };
 
 export type tracerImagineAnalysisListResponseSuccess =
@@ -153163,6 +153168,7 @@ export type tracerImagineAnalysisListResponseSuccess =
   };
 export type tracerImagineAnalysisListResponseError = (
   | tracerImagineAnalysisListResponse400
+  | tracerImagineAnalysisListResponse402
   | tracerImagineAnalysisListResponse403
   | tracerImagineAnalysisListResponse404
   | tracerImagineAnalysisListResponse500
@@ -153223,6 +153229,11 @@ export type tracerImagineAnalysisCreateResponse400 = {
   status: 400;
 };
 
+export type tracerImagineAnalysisCreateResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
 export type tracerImagineAnalysisCreateResponse403 = {
   data: ApiErrorResponseApi;
   status: 403;
@@ -153240,7 +153251,7 @@ export type tracerImagineAnalysisCreateResponse500 = {
 
 export type tracerImagineAnalysisCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 403 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 402 | 403 | 404 | 500>;
 };
 
 export type tracerImagineAnalysisCreateResponseSuccess =
@@ -153249,6 +153260,7 @@ export type tracerImagineAnalysisCreateResponseSuccess =
   };
 export type tracerImagineAnalysisCreateResponseError = (
   | tracerImagineAnalysisCreateResponse400
+  | tracerImagineAnalysisCreateResponse402
   | tracerImagineAnalysisCreateResponse403
   | tracerImagineAnalysisCreateResponse404
   | tracerImagineAnalysisCreateResponse500

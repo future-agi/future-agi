@@ -6,7 +6,7 @@ criteria: Measures multiset F1 overlap between expected and actual tool invocati
 eval_tags:
 - Agent
 - Tool Use
-visible_ui: false
+visible_ui: true
 permissions:
   allow_edit: false
   allow_copy: true

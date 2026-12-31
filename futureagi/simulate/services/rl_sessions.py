@@ -5727,6 +5727,7 @@ def _emit_rl_sandbox_runtime_events(session: RlSession, *, deleted_at=None) -> i
     emitted = 0
     base_props = {
         "session_id": str(session.id),
+        "workspace_id": str(getattr(session, "workspace_id", None) or ""),
         "provider_ref": str(getattr(session, "provider_ref", "") or ""),
         "vcpu": vcpu,
         "ram_gib": ram_gib,

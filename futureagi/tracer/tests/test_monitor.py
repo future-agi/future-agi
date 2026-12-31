@@ -11,6 +11,9 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
+from django.db import connection
+from django.http import QueryDict
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework import status
 
@@ -43,6 +46,13 @@ def get_result_rows(response):
     if isinstance(data, dict) and "results" in data:
         return data["results"]
     return data
+
+
+def test_alert_log_list_bounds_clamp_and_preserve_offset_contract():
+    from tracer.views.monitor import _alert_log_list_bounds
+
+    assert _alert_log_list_bounds(QueryDict("limit=1000000&offset=-4")) == (1_000, 0)
+    assert _alert_log_list_bounds(QueryDict("limit=1&offset=7")) == (1, 7)
 
 
 @pytest.fixture
@@ -2902,6 +2912,40 @@ class TestUserAlertMonitorLogListAllAPI:
         data = get_result(response)
         assert isinstance(data, list)
 
+    def test_list_all_supports_bounded_limit_and_offset(
+        self, auth_client, user_alert_log
+    ):
+        for index in range(2):
+            UserAlertMonitorLog.no_workspace_objects.create(
+                alert=user_alert_log.alert,
+                type="critical",
+                message=f"Additional alert {index}",
+                resolved=False,
+            )
+
+        response = auth_client.get(
+            "/tracer/user-alert-logs/all/", {"limit": 1, "offset": 1}
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert isinstance(get_result(response), list)
+        assert len(get_result(response)) == 1
+
+    def test_list_all_joins_resolved_user_organization(
+        self, auth_client, user_alert_log, user
+    ):
+        user_alert_log.resolved = True
+        user_alert_log.resolved_by = user
+        user_alert_log.save(update_fields=["resolved", "resolved_by"])
+
+        with CaptureQueriesContext(connection) as queries:
+            response = auth_client.get("/tracer/user-alert-logs/all/", {"limit": 1})
+
+        assert response.status_code == status.HTTP_200_OK
+        log_table = UserAlertMonitorLog._meta.db_table
+        log_queries = [query["sql"] for query in queries if log_table in query["sql"]]
+        assert any('"accounts_organization"' in sql for sql in log_queries)
+
     def test_list_all_excludes_other_workspace_logs(
         self, auth_client, organization, user, user_alert_log
     ):
@@ -2945,6 +2989,26 @@ class TestUserAlertMonitorLogListForAlertAPI:
         assert response.status_code == status.HTTP_200_OK
         data = get_result(response)
         assert isinstance(data, list)
+
+    def test_list_logs_for_alert_supports_bounded_limit_and_offset(
+        self, auth_client, user_alert_monitor, user_alert_log
+    ):
+        for index in range(2):
+            UserAlertMonitorLog.no_workspace_objects.create(
+                alert=user_alert_monitor,
+                type="critical",
+                message=f"Additional alert log {index}",
+                resolved=False,
+            )
+
+        response = auth_client.get(
+            f"/tracer/user-alert-logs/{user_alert_monitor.id}/list/",
+            {"limit": 1, "offset": 1},
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        assert isinstance(get_result(response), list)
+        assert len(get_result(response)) == 1
 
     def test_list_logs_for_alert_excludes_other_workspace_alert(
         self, auth_client, organization, user

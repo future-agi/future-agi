@@ -1019,6 +1019,7 @@ def run_billed_eval(
                         if api_call_log_row
                         else str(uuid.uuid4())
                     ),
+                    workspace_id=getattr(workspace, "id", None),
                 )
             ):
                 event_type = _get_billing_event_type(
@@ -1035,6 +1036,7 @@ def run_billed_eval(
                 event_props = {
                     "source": source,
                     "source_id": str(eval_template.id),
+                    "workspace_id": str(getattr(workspace, "id", None) or ""),
                     "log_id": str(api_call_log_row.log_id)
                     if api_call_log_row
                     else None,
@@ -1681,6 +1683,7 @@ def _run_protect(
                     prot_props = {
                         "source": "standalone_v2",
                         "source_id": str(eval_template.id),
+                        "workspace_id": str(getattr(workspace, "id", None) or ""),
                         "unit": "check",
                         # One check on every plan. Plans sold before Pricing V2
                         # pay one credit for it, whatever the model cost.

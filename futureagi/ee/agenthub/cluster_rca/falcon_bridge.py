@@ -321,6 +321,7 @@ def _bill_cost_from_thread(
     *,
     source_id: str | None = None,
     stopped: bool = False,
+    workspace_id: Any = None,
 ) -> None:
     """Emit the AI-credit usage event for a cluster-analysis run's spend.
 
@@ -345,6 +346,7 @@ def _bill_cost_from_thread(
 
     properties = {
         "source": "falcon_ai",
+        "workspace_id": str(workspace_id or ""),
         "model_used": "cluster-rca",
         "raw_cost_usd": str(cost_usd),
         "pricing_source": "gateway_header",
@@ -773,6 +775,9 @@ async def run_cluster_rca(
                 getattr(result, "cost_usd", 0.0) or 0.0,
                 source_id=source_id,
                 stopped=stop_event.is_set() or access_ended.is_set(),
+                workspace_id=getattr(
+                    getattr(tool_context, "workspace", None), "id", None
+                ),
             )
             return result
         finally:

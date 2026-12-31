@@ -256,6 +256,7 @@ def test_a_preview_is_charged_on_cloud(
     (event,) = events
     assert event.properties["source"] == "topics_lens_preview"
     assert event.properties["source_id"] == str(observe_project.id)
+    assert event.properties["workspace_id"] == str(observe_project.workspace_id)
     assert event.properties["model_calls"] == 5
     assert event.amount > 0
 

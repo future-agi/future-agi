@@ -57,7 +57,9 @@ def run_prompt_with_usage(monkeypatch, organization, workspace, prompt_version):
     return run, emit
 
 
-def test_prompt_run_emits_usage(run_prompt_with_usage, organization, prompt_version):
+def test_prompt_run_emits_usage(
+    run_prompt_with_usage, organization, workspace, prompt_version
+):
     from ee.usage.schemas.events import UsageEvent
 
     run, emit = run_prompt_with_usage
@@ -74,6 +76,7 @@ def test_prompt_run_emits_usage(run_prompt_with_usage, organization, prompt_vers
     assert event.properties == {
         "source": "run_prompt_gen",
         "source_id": str(prompt_version.original_template_id),
+        "workspace_id": str(workspace.id),
     }
 
 

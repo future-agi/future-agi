@@ -43,6 +43,7 @@ from agentcc.services.config_push import (
     validate_org_config,
 )
 from agentcc.services.guardrail_sync import lock_org_config_writer
+from agentcc.services.managed_models_default import initial_managed_models
 from agentcc.services.org_config_writer import lock_org
 from tfc.ee_gating import is_oss
 from tfc.utils.audit import log_audit
@@ -543,6 +544,7 @@ def apply_settings_change(
                 organization=org,
                 version=next_version,
                 cost_tracking=default_cost_tracking_config(),
+                managed_models=initial_managed_models(org),
                 tools=base_tools,
                 is_active=True,
                 created_by=actor,

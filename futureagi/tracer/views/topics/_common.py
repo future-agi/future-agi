@@ -234,13 +234,20 @@ def sample_refused(gm, organization, project, n_units: int):
     )
 
 
-def charge(organization, spend, source: str, source_id) -> None:
+def charge(organization, spend, source: str, source_id, *, workspace_id=None) -> None:
     """Charges a step's model spend as AI credits the way Insights charges
     its preview (nothing off Cloud). The step ran on this deployment's
     models."""
     from tracer.views import insights as insight_views
 
-    insight_views._charge(organization, spend.cost_usd, source, source_id, spend=spend)
+    insight_views._charge(
+        organization,
+        spend.cost_usd,
+        source,
+        source_id,
+        spend=spend,
+        workspace_id=workspace_id,
+    )
 
 
 def current_version(project, lens: str) -> int:

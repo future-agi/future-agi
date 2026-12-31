@@ -69,7 +69,7 @@ class Reader:
         Topic.all_objects.filter(id=topic.id).update(root_cause=out)
         return out
 
-    def charge(self, organization, spend, source, source_id):
+    def charge(self, organization, spend, source, source_id, *, workspace_id=None):
         self.charged.append((source, str(source_id)))
 
 

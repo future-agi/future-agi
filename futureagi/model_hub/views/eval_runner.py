@@ -134,12 +134,18 @@ from tfc.utils.error_codes import (
     get_error_message,
     get_usage_error_code,
 )
-from tfc.utils.evaluation_denials import record_usage_limit_denial
+from tfc.utils.evaluation_denials import UsageRefused, record_usage_limit_denial
 from tfc.utils.functions import get_eval_stats
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
+
+
+class EvalUsageRefused(UsageRefused, EvalConfigError):
+    """A usage refusal, for callers that catch ``EvalConfigError``."""
+
+
 _UNSET = object()
 _FEEDBACK_WORKSPACE_UNSET = object()
 # Stop leaves the metric in one of these. A crashed run leaves ERROR as well.
@@ -2128,6 +2134,9 @@ class EvaluationRunner:
                 and UsageEvent is not None
                 and BillingEventType is not None
             ):
+                cell_workspace_id = getattr(self, "workspace_id", None) or getattr(
+                    getattr(self, "dataset", None), "workspace_id", None
+                )
                 # Jev is billed the one way every eval path bills it (the
                 # flat per-run fee, attempt-stable ids); anything else, or
                 # a build without the Jev module, is billed as before.
@@ -2141,6 +2150,7 @@ class EvaluationRunner:
                         if api_call_log_row is not None
                         else f"{self.replace_column_id}:{row.id}"
                     ),
+                    workspace_id=cell_workspace_id,
                 ):
                     event_props = {
                         "source": self.source,
@@ -2152,6 +2162,7 @@ class EvaluationRunner:
                                 else ""
                             )
                         ),
+                        "workspace_id": str(cell_workspace_id or ""),
                         "unit": "check" if _is_code_eval else "run",
                         # One run on every plan. Plans sold before Pricing V2
                         # pay one credit for it, whatever the model cost.
@@ -2701,7 +2712,7 @@ class EvaluationRunner:
                 if hasattr(api_call_log_row, "save"):
                     api_call_log_row.save(update_fields=["status"])
             record_usage_limit_denial(target_org.id, usage_check)
-            raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
+            raise EvalUsageRefused.from_check(usage_check)
 
     def _http_row_recorded(self, row):
         """Check this row's receipt while the caller holds the HTTP fence."""
@@ -5127,7 +5138,7 @@ class EvaluationRunner:
 
                     _mark_cells_usage_limit_error(self.user_eval_metric, usage_check)
                     record_usage_limit_denial(org_id, usage_check)
-                    raise EvalConfigError(usage_check.reason or "Usage limit exceeded")
+                    raise EvalUsageRefused.from_check(usage_check)
 
             all_rows_declined = self.update_cell(row_ids=row_ids) is True
             logger.info(

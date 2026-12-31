@@ -276,6 +276,7 @@ class RunInsightPreviewView(InsightsLicenseRequired, APIView):
             source_id=scope.execution.id,
             engine=engine,
             read_options={"test_execution_id": str(scope.execution.id)},
+            workspace_id=scope.workspace_id,
         )
 
 

@@ -160,9 +160,11 @@ EXPOSE 8443
 # Unprivileged, numeric so Kubernetes runAsNonRoot can verify it: the same
 # uid as distroless `nonroot` (fi-collector). The gateway only reads its
 # config (/app/config.yaml) and credentials: mount them readable by 65532
-# (0644, or a Kubernetes Secret's default mode). File sinks it can be
-# configured with (a `disk` cache backend, a file audit log) need a mounted
-# directory that uid can write.
+# (0644, or a Kubernetes Secret's default mode). Writable local state it can
+# be configured with (a `disk` cache backend, a file audit log,
+# `AGENTCC_STATE_DIR`, or the `AGENTCC_SETTLEMENT_SPOOL_DIR` settlement spool)
+# needs a mounted directory that uid 65532:65532 can write (the scratch image
+# has no `/tmp`).
 USER 65532:65532
 STOPSIGNAL SIGTERM
 # /healthz on the listener (config.yaml server.port, 8080 by default). Set

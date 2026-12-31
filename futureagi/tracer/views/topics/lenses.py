@@ -366,7 +366,13 @@ class TopicLensPreviewView(TopicsLicenseRequired, APIView):
             return self._gm.custom_error_response(
                 status.HTTP_503_SERVICE_UNAVAILABLE, UNREAD, code="topics_unavailable"
             )
-        charge(organization, spend, "topics_lens_preview", project.id)
+        charge(
+            organization,
+            spend,
+            "topics_lens_preview",
+            project.id,
+            workspace_id=project.workspace_id,
+        )
         return self._gm.success_response({"rows": rows})
 
     def _unavailable(self):

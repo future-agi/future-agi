@@ -22,6 +22,7 @@ import {
   settleRemovalHold,
   useRemovalHolds,
 } from "../removal-hold";
+import { CATALOG_QUERY_KEY } from "./connectorCatalogQueryKey";
 import { ACCOUNT_TOOLS_QUERY_KEY } from "./useAccountTools";
 import { isGatewayControlHidden } from "../../shell/page-status";
 import { MY_CONNECTIONS_QUERY_KEY } from "./useMyConnections";
@@ -35,7 +36,7 @@ import { registerCatalogHostSelectors } from "../tool-router-client";
 // page reads every app the org can add or has added in one list and filters
 // it in the browser, so search, categories and the Connected view answer at
 // once and agree with each other.
-export const CATALOG_QUERY_KEY = ["gateway-connector-catalog"];
+export { CATALOG_QUERY_KEY };
 
 const PAGE_SIZE = 200; // the API's largest page
 const MAX_PAGES = 50;

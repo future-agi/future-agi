@@ -7,8 +7,10 @@ import structlog
 from django.conf import settings
 from django.db import close_old_connections, transaction
 from django.db.models import Q, QuerySet
+from django.http import Http404
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -791,6 +793,8 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
                     )
 
             return self._gm.success_response({"message": "Evaluation Ran Successfully"})
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in running evaluation: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -822,6 +826,8 @@ class CustomEvalConfigView(BaseModelViewSetMixin, ModelViewSet):
 
             result = {"is_user_eval_template": True, "eval_template": serializer.data}
             return self._gm.success_response(result)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in getting custom eval template by id: {str(e)}")
             return self._gm.internal_server_error_response(

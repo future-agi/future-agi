@@ -1565,6 +1565,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
         )
 
         org_id = str(call.test_execution.run_test.organization_id)
+        workspace_id = getattr(call.test_execution.run_test, "workspace_id", None)
 
         # One event per call execution and workflow run: activity retries share
         # it, and a rerun that reuses the row gets its own.
@@ -1606,6 +1607,7 @@ async def deduct_call_cost(input: DeductCostInput) -> None:
                     properties={
                         "source": "simulate",
                         "source_id": str(call.id),
+                        "workspace_id": str(workspace_id or ""),
                         "duration_seconds": call.duration_seconds,
                         "billable_seconds": float(billable_secs),
                     },

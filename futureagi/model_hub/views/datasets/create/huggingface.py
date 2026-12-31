@@ -202,8 +202,18 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
     parser_classes = (MultiPartParser, FormParser, JSONParser)
 
     def get_huggingface_dataset_info(
-        self, dataset_name, split_name, organization_id=None
+        self,
+        dataset_name,
+        split_name,
+        organization_id=None,
+        config_name: str | None = None,
     ):
+        """The dataset viewer's size entry for one split.
+
+        Subsets often share split names, so a given subset must match as well.
+        Without one, the first entry with the split name is used.
+        """
+        subset = (config_name or "").strip()
         hf_token = None
         try:
             # The organization's own saved Hugging Face key, or no token.
@@ -220,10 +230,16 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                     split_data
                     for split_data in splits
                     if split_data.get("split") == split_name
+                    and (not subset or split_data.get("config") == subset)
                 )
                 return split_info
             except StopIteration:
-                logger.error(f"Split {split_name} not found in dataset {dataset_name}")
+                logger.error(
+                    "huggingface_split_not_found",
+                    dataset_name=dataset_name,
+                    config_name=subset,
+                    split_name=split_name,
+                )
                 return self._gm.internal_server_error_response(
                     get_error_message("FAILED_TO_LOAD_DATASET_FROM_HUGGINGFACE")
                 )
@@ -319,12 +335,14 @@ class CreateDatasetFromHuggingFaceView(CreateAPIView):
                             return self._gm.bad_request(str(e))
                     else:
                         dataset_info = self.get_huggingface_dataset_info(
-                            dataset_name, split, organization.id
+                            dataset_name, split, organization.id, config_name
                         )
+                        if not num_rows and not isinstance(dataset_info, dict):
+                            # The lookup failed and answered with its error.
+                            # A supplied row count does not need the lookup.
+                            return dataset_info
                         rows_in_dataset = (
-                            int(num_rows)
-                            if num_rows
-                            else int(dataset_info.get("num_rows"))
+                            int(num_rows) if num_rows else int(dataset_info["num_rows"])
                         )
                     if log_and_deduct_cost_for_resource_request is not None:
                         call_log_row = log_and_deduct_cost_for_resource_request(

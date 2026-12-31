@@ -687,6 +687,11 @@ def _emit_sim_recording_bytes(
     )
     if not org_id:
         return
+    workspace_id = getattr(
+        getattr(getattr(call_execution, "test_execution", None), "run_test", None),
+        "workspace_id",
+        None,
+    )
     try:
         emit(
             UsageEvent(
@@ -702,6 +707,7 @@ def _emit_sim_recording_bytes(
                 properties={
                     "source": "simulate_recording",
                     "call_execution_id": str(call_execution.id),
+                    "workspace_id": str(workspace_id or ""),
                     "kind": kind,
                     "object_key": object_key,
                     "bytes": int(size_bytes),

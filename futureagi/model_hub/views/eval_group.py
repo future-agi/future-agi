@@ -1,10 +1,13 @@
 import math
 
 import structlog
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery
+from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
+from rest_framework.exceptions import APIException
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
@@ -216,6 +219,8 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                 )
             except EvalGroup.DoesNotExist:
                 return self._gm.bad_request("Eval group does not exist for this user.")
+            except (DjangoValidationError, ValueError):
+                return self._gm.not_found("Eval group does not exist for this user.")
             eval_group_data = self.get_serializer(eval_group).data
             # Get template IDs first, then query with no_workspace_objects
             # This works because:
@@ -351,6 +356,8 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                     "function_params_requirements": function_params_requirements,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Eval Group not found: {str(e)}"
@@ -466,6 +473,8 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
 
             return self._gm.success_response("Eval group has been updated succesfully")
 
+        except (Http404, APIException):
+            raise
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:
@@ -563,6 +572,8 @@ class EvalGroupView(BaseModelViewSetMixin, ModelViewSet):
                     return refused
             return self._gm.success_response(response)
 
+        except (Http404, APIException):
+            raise
         except ValueError as e:
             return self._gm.bad_request(str(e))
         except Exception as e:

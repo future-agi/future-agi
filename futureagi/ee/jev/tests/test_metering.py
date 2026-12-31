@@ -348,6 +348,34 @@ def test_tracer_eval_billing_emits_the_jev_events_for_a_jev_run():
     assert [event["amount"] for event in events] == [0, 0.06]
 
 
+def test_emit_jev_usage_forwards_workspace_id_as_extra_property():
+    from sdk.utils.helpers import _emit_jev_usage
+
+    evaluator = instance()
+    with patch("sdk.utils.helpers._emit_jev_usage_billed", return_value=0.06) as billed:
+        assert (
+            _emit_jev_usage(
+                evaluator, org_id="org-1", run_id="run-1", workspace_id="ws-1"
+            )
+            is True
+        )
+        billed.assert_called_once_with(
+            evaluator,
+            org_id="org-1",
+            run_id="run-1",
+            extra_properties={"workspace_id": "ws-1"},
+        )
+
+    with patch("sdk.utils.helpers._emit_jev_usage_billed", return_value=0.06) as billed:
+        assert _emit_jev_usage(evaluator, org_id="org-1", run_id="run-1") is True
+        billed.assert_called_once_with(
+            evaluator,
+            org_id="org-1",
+            run_id="run-1",
+            extra_properties=None,
+        )
+
+
 def test_emit_jev_usage_leaves_other_evaluators_to_the_caller():
     from sdk.utils.helpers import _emit_jev_usage
 
