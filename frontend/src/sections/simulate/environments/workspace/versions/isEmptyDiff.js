@@ -10,6 +10,7 @@ export const isEmptyDiff = (piece, diff) => {
   if (piece === "suite") {
     return (
       !list(diff.added).length &&
+      !list(diff.restored).length &&
       !list(diff.removed).length &&
       !Object.keys(diff.changed || {}).length
     );
