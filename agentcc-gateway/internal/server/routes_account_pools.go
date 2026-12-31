@@ -771,8 +771,10 @@ func accountUpstreamModel(provider, model string) string {
 }
 
 // extractAccountPoolPrefixSignals pulls stable prompt-prefix inputs (system
-// prompt, tool names, opening user messages) so ManagedPromptCaching sticky
+// prompt, tool names, the first message after it) so ManagedPromptCaching sticky
 // account affinity operates on real production inference traffic (Truth F3).
+// Only the first message is there from a chat's first turn on: with a later one,
+// the second turn would look like another chat and could change accounts.
 // accountPoolReservationKey holds the request's connected-account quota reservation id.
 const accountPoolReservationKey = "account_pool_reservation_id"
 
@@ -870,7 +872,7 @@ func extractAccountPoolPrefixSignals(req *models.ChatCompletionRequest) (systemP
 		}
 		if role == "system" || role == "developer" {
 			sysParts = append(sysParts, text)
-		} else if len(opening) < 2 {
+		} else if len(opening) == 0 {
 			opening = append(opening, role+":"+text)
 		}
 	}
