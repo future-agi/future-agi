@@ -72,6 +72,7 @@ export default function VersionsPanel({ env }) {
       const q = new URLSearchParams(params);
       q.delete("version");
       q.delete("kind");
+      q.delete("against");
       setParams(q, { replace: true });
     }
   };

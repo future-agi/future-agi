@@ -4,7 +4,12 @@ const sameVersion = (one, other) =>
 const changeOf = (from, to) =>
   sameVersion(from, to)
     ? null
-    : { from: from?.label ?? null, to: to?.label ?? null, toId: to?.id };
+    : {
+        from: from?.label ?? null,
+        to: to?.label ?? null,
+        fromId: from?.id,
+        toId: to?.id,
+      };
 
 /**
  * The compared runs that used another environment or scenario version than the

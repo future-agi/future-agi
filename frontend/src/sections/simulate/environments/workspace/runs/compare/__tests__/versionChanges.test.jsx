@@ -53,7 +53,7 @@ describe("VersionChangesNotice", () => {
       screen.getByRole("link", { name: "View changes for Run 5" }),
     ).toHaveAttribute(
       "href",
-      "/dashboard/simulate/environments/env-1?tab=versions&version=suite:id-v4",
+      "/dashboard/simulate/environments/env-1?tab=versions&version=suite:id-v4&against=id-v3",
     );
   });
 

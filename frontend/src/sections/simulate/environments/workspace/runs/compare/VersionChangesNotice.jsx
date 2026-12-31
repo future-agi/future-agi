@@ -17,12 +17,15 @@ const COPY = COMPARE_COPY.versions;
 export default function VersionChangesNotice({ envId, runs }) {
   const changes = versionChanges(runs);
   if (!changes.length) return null;
-  const historyOf = ({ environment, scenarios }) =>
-    `${paths.dashboard.simulate.environments.workspaceTab(envId, "versions")}&version=${
-      environment
-        ? `environment:${environment.toId}`
-        : `suite:${scenarios.toId}`
-    }`;
+  // The run's version, compared there with the baseline's.
+  const historyOf = ({ environment, scenarios }) => {
+    const change = environment || scenarios;
+    const version = `${environment ? "environment" : "suite"}:${change.toId}`;
+    return `${paths.dashboard.simulate.environments.workspaceTab(
+      envId,
+      "versions",
+    )}&version=${version}&against=${change.fromId}`;
+  };
   return (
     <Alert severity="warning" data-testid="compare-version-changes">
       <Typography sx={{ typography: "s1", fontWeight: "fontWeightSemiBold" }}>

@@ -96,6 +96,16 @@ const mergeDiffs = (diffs) => ({
   files: joined(diffs.map((one) => one.files)),
 });
 
+const swapped = (part) => ({
+  ...part,
+  added: part.removed,
+  removed: part.added,
+});
+const reversed = ({ contract, files }) => ({
+  contract: { tools: swapped(contract.tools), rules: swapped(contract.rules) },
+  files: swapped(files),
+});
+
 const diff = withEnv((env, { params, query }) => {
   const versions = env[`${params.piece}Versions`] ?? [];
   const version = versions.find((one) => one.id === params.version_id);
@@ -104,13 +114,17 @@ const diff = withEnv((env, { params, query }) => {
     versions.find((one) => one.id === query.against) ??
     versions.find((one) => one.n === version.n - 1);
   if (!against) return { summary: version.summary, diff: null };
+  // Against a newer version, what was added since reads as removed.
+  const back = against.n > version.n;
+  const [older, newer] = back ? [version, against] : [against, version];
   if (params.piece === "suite") {
-    const { added, edited } = suiteChanges(env, against.n, version.n);
+    const { added, edited } = suiteChanges(env, older.n, newer.n);
+    const keys = added.map((one) => one.key);
     return {
-      summary: `${plural(added.length, "scenario")} added, ${edited.length} edited`,
+      summary: `${plural(added.length, "scenario")} ${back ? "removed" : "added"}, ${edited.length} edited`,
       diff: {
-        added: added.map((one) => one.key),
-        removed: [],
+        added: back ? [] : keys,
+        removed: back ? keys : [],
         changed: Object.fromEntries(
           edited.map((one) => [one.key, ["ideal_outcome"]]),
         ),
@@ -123,13 +137,14 @@ const diff = withEnv((env, { params, query }) => {
       diff: { source: version.commit !== against.commit, variables: {} },
     };
   }
+  const merged = mergeDiffs(
+    versions
+      .filter((one) => one.n > older.n && one.n <= newer.n)
+      .map((one) => one.diff ?? {}),
+  );
   return {
-    summary: version.summary,
-    diff: mergeDiffs(
-      versions
-        .filter((one) => one.n > against.n && one.n <= version.n)
-        .map((one) => one.diff ?? {}),
-    ),
+    summary: newer.summary,
+    diff: back ? { ...merged, ...reversed(merged) } : merged,
   };
 });
 
