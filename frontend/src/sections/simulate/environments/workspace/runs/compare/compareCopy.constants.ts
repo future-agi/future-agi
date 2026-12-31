@@ -169,7 +169,12 @@ export const COMPARE_COPY = {
     drawerTitle: "What changed",
     drawerHint: (name: string, baseline: string) =>
       `${name} compared with ${baseline}, the baseline`,
-    step: versionStep,
+    baseline: "Baseline",
+    compared: "Compared run",
+    pieces: { environment: "Environment", suite: "Scenarios" },
+    version: numbered,
+    scenario: "Scenario",
+    fieldsChanged: (words: string[]) => `${words.join(", ")} changed`,
   },
   showTrials: "Show trials",
   hideTrials: "Hide trials",

@@ -60,7 +60,11 @@ const SUITE_DIFF = {
 beforeEach(() => {
   axios.get.mockReset();
   axios.get.mockImplementation(async (url) => ({
-    data: url.includes("/versions/suite/") ? SUITE_DIFF : ENV_DIFF,
+    data: url.endsWith("/compare-runs/")
+      ? { runs: [], rows: [] }
+      : url.includes("/versions/suite/")
+        ? SUITE_DIFF
+        : ENV_DIFF,
   }));
 });
 
@@ -128,13 +132,15 @@ describe("VersionChangesNotice", () => {
       "version-changes-environment",
     );
     expect(await within(environment).findByText("lookup_order")).toBeVisible();
-    expect(environment).toHaveTextContent("Environment v4 → v3");
+    expect(environment).toHaveTextContent("Environmentv4v3");
     const suite = within(drawer).getByTestId("version-changes-suite");
     expect(await within(suite).findByText("late-parcel")).toBeVisible();
-    expect(suite).toHaveTextContent("Scenarios v6 → v5");
+    expect(suite).toHaveTextContent("Scenariosv6v5");
     // Against the baseline's version, not each version's own parent.
     expect(
-      axios.get.mock.calls.map(([url, { params }]) => [url, params]),
+      axios.get.mock.calls
+        .filter(([url]) => url.endsWith("/diff/"))
+        .map(([url, { params }]) => [url, params]),
     ).toEqual([
       [
         "/simulate/api/harness-environments/env-1/versions/environment/env-v3/diff/",
@@ -145,6 +151,41 @@ describe("VersionChangesNotice", () => {
         { against: "suite-v6" },
       ],
     ]);
+  });
+
+  it("names each changed scenario with its result in both runs", async () => {
+    const user = userEvent.setup();
+    const suiteDiff = {
+      added: [],
+      removed: [{ key: "old-case", reason: "Duplicate" }],
+      changed: { "late-parcel": ["ideal_outcome", "max_turns"] },
+    };
+    const row = {
+      row_id: "late-parcel",
+      scenario_key: "late-parcel",
+      scenario: "Parcel stuck for a week",
+      results: {
+        "run-10": { result: "passed" },
+        "run-8": { result: "failed" },
+      },
+    };
+    const comparison = {
+      runs: [10, 8].map((ordinal) => ({ execution: { id: `run-${ordinal}` } })),
+      rows: [row],
+    };
+    axios.get.mockImplementation(async (url) => ({
+      data: url.endsWith("/compare-runs/") ? comparison : { diff: suiteDiff },
+    }));
+    show([run(10, "v4", "v6", { baseline: true }), run(8, "v4", "v5")]);
+    await user.click(
+      screen.getByRole("button", { name: "View changes for Run 8" }),
+    );
+    expect(await screen.findByText("Parcel stuck for a week")).toBeVisible();
+    const suite = screen.getByTestId("version-changes-suite");
+    expect(suite).toHaveTextContent("Ideal outcome, Max turns changed");
+    expect(suite).toHaveTextContent("PassedFailed");
+    // Not in the comparison: its key, and no result.
+    expect(suite).toHaveTextContent("old-caseRemoved · Duplicate––");
   });
 
   it("says so, with a retry, when the changes can't load", async () => {
