@@ -83,6 +83,7 @@ STANDARD_VENDOR_KEY_ENV_MAP: dict[str, tuple[str, ...]] = {
     "photoroom": ("PHOTOROOM_API_KEY",),
     "yelp": ("YELP_API_KEY",),
     "google-gemini": ("GEMINI_API_KEY", "GOOGLE_GEMINI_API_KEY"),
+    "context7": ("CONTEXT7_API_KEY",),
     "gemini": ("GEMINI_API_KEY",),
     "google-maps": ("GOOGLE_MAPS_API_KEY",),
     "deepseek": ("DEEPSEEK_API_KEY",),
