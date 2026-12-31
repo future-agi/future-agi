@@ -395,6 +395,41 @@ CommunityStatusBar.propTypes = {
   api: PropTypes.object,
 };
 
+function CommunityLoadErrorCell({ api }) {
+  const getLocaleText = api?.getGridOption?.("getLocaleText");
+  const localeText = api?.getGridOption?.("localeText");
+  const text =
+    (typeof getLocaleText === "function"
+      ? getLocaleText({
+          key: "loadingError",
+          defaultValue: "Unable to load rows",
+        })
+      : undefined) ??
+    localeText?.loadingError ??
+    "Unable to load rows";
+  return <span className="ag-loading-error">{text}</span>;
+}
+
+CommunityLoadErrorCell.propTypes = {
+  api: PropTypes.object,
+};
+
+function redrawUnloadedRange(gridApi, startRow, endRow) {
+  if (!gridApi || gridApi.isDestroyed?.()) return;
+  const rowCount = gridApi.getDisplayedRowCount?.() ?? 0;
+  const upper = Math.min(endRow, rowCount);
+  const rowNodes = [];
+  for (let i = Math.max(0, startRow); i < upper; i += 1) {
+    const node = gridApi.getDisplayedRowAtIndex?.(i);
+    if (node && node.data === undefined) {
+      rowNodes.push(node);
+    }
+  }
+  if (rowNodes.length) {
+    gridApi.redrawRows?.({ rowNodes });
+  }
+}
+
 const CommunityAgGridReact = forwardRef(
   function CommunityAgGridReact(props, ref) {
     const baseRef = useRef(null);
@@ -422,6 +457,7 @@ const CommunityAgGridReact = forwardRef(
     const serverSide = gridState.current;
     const caches = useRef({
       colDefs: new WeakMap(),
+      plainColDefs: new WeakMap(),
       datasources: new WeakMap(),
       menus: new WeakMap(),
       menusByColId: new Map(),
@@ -431,23 +467,70 @@ const CommunityAgGridReact = forwardRef(
       () => ({
         infinite: isServerSide,
         loadingCell: "agSkeletonCellRenderer",
+        failedCell: isServerSide ? CommunityLoadErrorCell : undefined,
+        isFailedRow: isServerSide ? serverSide.isFailedRow : undefined,
         wrapHeader: withCommunityColumnMenu,
         groupCell: masterDetail ? CommunityMasterCell : undefined,
         menus: caches.menus,
         menusByColId: caches.menusByColId,
         cache: caches.colDefs,
       }),
-      [isServerSide, masterDetail, caches],
+      [isServerSide, masterDetail, caches, serverSide],
     );
+
+    const columnDefsOptions = useMemo(
+      () => ({
+        ...columnOptions,
+        applyFailedToPlainCells: isServerSide,
+        cache: caches.plainColDefs,
+      }),
+      [columnOptions, isServerSide, caches],
+    );
+
+    const propDatasource =
+      props.serverSideDatasource ?? props.gridOptions?.serverSideDatasource;
+    const prevPropDatasourceRef = useRef(propDatasource);
+    if (prevPropDatasourceRef.current !== propDatasource) {
+      prevPropDatasourceRef.current = propDatasource;
+      if (propDatasource !== undefined) {
+        serverSide.serverSideDatasource = propDatasource;
+        serverSide.clearFailedRanges();
+      }
+    }
 
     const toDatasource = useCallback(
       (datasource) => {
         if (!datasource || typeof datasource !== "object") return datasource;
+        serverSide.serverSideDatasource ??= datasource;
         let adapted = caches.datasources.get(datasource);
         if (!adapted) {
+          const isCurrent = (loadToken) =>
+            serverSide.serverSideDatasource === datasource &&
+            loadToken === serverSide.loadEpoch;
           adapted = toInfiniteDatasource(datasource, {
             beforeLoad: (gridApi) => installServerSideApi(gridApi, serverSide),
             afterLoad: () => serverSide.syncLoadedRows(),
+            onLoadStart: (gridApi, startRow, endRow) => {
+              const loadToken = serverSide.loadEpoch;
+              if (serverSide.serverSideDatasource !== datasource) {
+                return loadToken;
+              }
+              const hadFailed = serverSide.failedRanges.length > 0;
+              serverSide.clearFailedRange(startRow, endRow);
+              if (hadFailed) redrawUnloadedRange(gridApi, startRow, endRow);
+              return loadToken;
+            },
+            onLoadSuccess: (_gridApi, startRow, endRow, loadToken) => {
+              if (!isCurrent(loadToken)) return;
+              serverSide.clearFailedRange(startRow, endRow);
+            },
+            onFail: (gridApi, startRow, endRow, loadToken) => {
+              if (!isCurrent(loadToken)) return;
+              serverSide.markFailedRange(startRow, endRow);
+              if (!gridApi || gridApi.isDestroyed?.()) return;
+              gridApi.hideOverlay?.();
+              redrawUnloadedRange(gridApi, startRow, endRow);
+            },
           });
           caches.datasources.set(datasource, adapted);
         }
@@ -456,8 +539,8 @@ const CommunityAgGridReact = forwardRef(
       [caches, serverSide],
     );
     const toColumnDefs = useCallback(
-      (columnDefs) => toCommunityColumnDefs(columnDefs, columnOptions),
-      [columnOptions],
+      (columnDefs) => toCommunityColumnDefs(columnDefs, columnDefsOptions),
+      [columnDefsOptions],
     );
     const toColDef = useCallback(
       (colDef) => toCommunityColDef(colDef, columnOptions),
