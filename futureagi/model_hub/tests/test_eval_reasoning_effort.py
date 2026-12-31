@@ -423,7 +423,53 @@ class TestModelReasoningCapabilities:
         assert openai_chat_tool_route("gpt-5-pro") == "not_on_chat"
         assert openai_chat_tool_route("gpt-5.4-pro") == "not_on_chat"
         assert openai_chat_tool_route("gpt-5.5-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.6-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.6-sol-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.6-sol-pro-2026-09-01") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-6-sol-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-6-luna-pro") == "not_on_chat"
+        assert openai_chat_tool_route("gpt-6.1-terra-pro") == "not_on_chat"
         assert openai_chat_tool_route("gpt-5.3-codex") == "not_on_chat"
+        assert openai_chat_tool_route("o3-pro") == "tools_on_chat"
+
+    def test_openai_chat_tool_route_azure_column_matches_gateway_table(self):
+        # Azure allows gpt-5.4/gpt-5.5 with effort, gpt-5.6 without effort,
+        # and gpt-6.1-terra with "none".
+        assert openai_chat_tool_route("gpt-5.4", azure=True) == "tools_on_chat"
+        assert openai_chat_tool_route("gpt-5.4-mini", azure=True) == "tools_on_chat"
+        assert openai_chat_tool_route("gpt-5.5", azure=True) == "tools_on_chat"
+        assert openai_chat_tool_route("gpt-5.6", azure=True) == "tools_without_effort"
+        assert (
+            openai_chat_tool_route("gpt-5.6-sol", azure=True) == "tools_without_effort"
+        )
+        assert (
+            openai_chat_tool_route("gpt-6.1-terra", azure=True)
+            == "tools_only_with_none"
+        )
+        assert openai_chat_tool_route("gpt-6-sol", azure=True) == "tools_only_with_none"
+        assert (
+            openai_chat_tool_route("gpt-6-luna", azure=True) == "tools_only_with_none"
+        )
+        assert openai_chat_tool_route("gpt-6-astra", azure=True) == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.1-sol", azure=True) == "tools_on_responses"
+        assert openai_chat_tool_route("gpt-6.2-sol", azure=True) == "tools_on_responses"
+        # -pro models never match tools_only_with_none on Azure either
+        assert openai_chat_tool_route("gpt-5.6-sol-pro", azure=True) == "not_on_chat"
+        assert openai_chat_tool_route("gpt-6-sol-pro", azure=True) == "not_on_chat"
+        assert openai_chat_tool_route("gpt-6-luna-pro", azure=True) == "not_on_chat"
+        assert openai_chat_tool_route("gpt-6.1-terra-pro", azure=True) == "not_on_chat"
+        # Azure-only Responses-only models (codex, o3-pro)
+        assert openai_chat_tool_route("gpt-5-codex", azure=True) == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.1-codex", azure=True) == "not_on_chat"
+        assert openai_chat_tool_route("gpt-5.2-codex", azure=True) == "not_on_chat"
+        assert openai_chat_tool_route("codex-mini", azure=True) == "not_on_chat"
+        assert openai_chat_tool_route("o3-pro", azure=True) == "not_on_chat"
+        # Unlisted Azure deployment names stay on chat completions
+        assert (
+            openai_chat_tool_route("my-custom-deployment", azure=True)
+            == "tools_on_chat"
+        )
+        assert openai_chat_tool_route("gpt-6.4-custom", azure=True) == "tools_on_chat"
 
 
 class TestGetLLMParameters:

@@ -356,30 +356,36 @@ def _gemini_reasoning_levels(base_model: str) -> list[str] | None:
 
 
 # Exact port of agentcc-gateway/internal/providers/openai/tool_routes.go.
+# Each entry is (family, openai_route, azure_route).
 # Order matters: more specific prefixes (-pro, -codex) appear before their family.
-_OPENAI_TOOL_ROUTES: tuple[tuple[str, OpenAIToolRoute], ...] = (
-    ("gpt-5-pro", "not_on_chat"),
-    ("gpt-5.2-pro", "not_on_chat"),
-    ("gpt-5.4-pro", "not_on_chat"),
-    ("gpt-5.5-pro", "not_on_chat"),
-    ("gpt-5.3-codex", "not_on_chat"),
-    ("gpt-5-codex", "tools_on_chat"),
-    ("gpt-5.1-codex", "tools_on_chat"),
-    ("gpt-5.2-codex", "tools_on_chat"),
-    ("codex-mini", "tools_on_chat"),
-    ("o3-pro", "tools_on_chat"),
-    ("gpt-5.4", "tools_without_effort"),
-    ("gpt-5.5", "tools_without_effort"),
-    ("gpt-5.6", "tools_only_with_none"),
-    ("gpt-6-sol", "tools_only_with_none"),
-    ("gpt-6-luna", "tools_only_with_none"),
-    ("gpt-6-astra", "tools_on_responses"),
-    ("gpt-6.1-sol", "tools_on_responses"),
-    ("gpt-6.1-terra", "tools_on_responses"),
-    ("gpt-6.2-sol", "tools_on_responses"),
-    ("gpt-6.2-astra", "tools_on_responses"),
-    ("gpt-6.3-astra", "tools_on_responses"),
-    ("gpt-35-turbo", "tools_on_chat"),
+_OPENAI_TOOL_ROUTES: tuple[tuple[str, OpenAIToolRoute, OpenAIToolRoute], ...] = (
+    ("gpt-5-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-5.2-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-5.4-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-5.5-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-5.6-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-5.6-sol-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-6-sol-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-6-luna-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-6.1-terra-pro", "not_on_chat", "not_on_chat"),
+    ("gpt-5.3-codex", "not_on_chat", "not_on_chat"),
+    ("gpt-5-codex", "tools_on_chat", "not_on_chat"),
+    ("gpt-5.1-codex", "tools_on_chat", "not_on_chat"),
+    ("gpt-5.2-codex", "tools_on_chat", "not_on_chat"),
+    ("codex-mini", "tools_on_chat", "not_on_chat"),
+    ("o3-pro", "tools_on_chat", "not_on_chat"),
+    ("gpt-5.4", "tools_without_effort", "tools_on_chat"),
+    ("gpt-5.5", "tools_without_effort", "tools_on_chat"),
+    ("gpt-5.6", "tools_only_with_none", "tools_without_effort"),
+    ("gpt-6-sol", "tools_only_with_none", "tools_only_with_none"),
+    ("gpt-6-luna", "tools_only_with_none", "tools_only_with_none"),
+    ("gpt-6-astra", "tools_on_responses", "tools_on_responses"),
+    ("gpt-6.1-sol", "tools_on_responses", "tools_on_responses"),
+    ("gpt-6.1-terra", "tools_on_responses", "tools_only_with_none"),
+    ("gpt-6.2-sol", "tools_on_responses", "tools_on_responses"),
+    ("gpt-6.2-astra", "tools_on_responses", "tools_on_responses"),
+    ("gpt-6.3-astra", "tools_on_responses", "tools_on_responses"),
+    ("gpt-35-turbo", "tools_on_chat", "tools_on_chat"),
 )
 
 
@@ -424,18 +430,34 @@ def _is_pro_suffix(suffix: str) -> bool:
     return bool(_PRO_SUFFIX_RE.search(suffix))
 
 
-def openai_chat_tool_route(model_name: str | None) -> OpenAIToolRoute:
-    """Return OpenAI Chat Completions tool-calling compatibility for ``model_name``.
+def _is_gpt_pro_model(base_model: str) -> bool:
+    """Return True for GPT-5 / GPT-6 ``-pro`` variants (Responses API only)."""
+    m5 = _OPENAI_GPT5_RE.match(base_model)
+    if m5 and _is_pro_suffix(m5.group(2) or ""):
+        return True
+    m6 = _OPENAI_GPT6_RE.match(base_model)
+    return bool(m6 and _is_pro_suffix(m6.group(2) or ""))
 
-    Mirrors ``agentcc-gateway/internal/providers/openai/tool_routes.go:toolRouteOf``.
+
+def openai_chat_tool_route(
+    model_name: str | None, *, azure: bool = False
+) -> OpenAIToolRoute:
+    """Return OpenAI or Azure Chat Completions tool-calling compatibility.
+
+    Mirrors ``agentcc-gateway/internal/providers/openai/tool_routes.go``
+    (``toolRouteOf`` when ``azure=False`` and ``AzureToolRoute`` when ``azure=True``),
+    classifying GPT-5/GPT-6 ``-pro`` variants as ``not_on_chat`` before checking
+    non-pro family prefixes so ``"none"`` is never sent to ``-pro`` models.
     """
     if not isinstance(model_name, str) or not model_name.strip():
         return "tools_on_chat"
     base = _strip_model_prefixes(model_name)
-    for family, route in _OPENAI_TOOL_ROUTES:
+    if _is_gpt_pro_model(base):
+        return "not_on_chat"
+    for family, openai_route, azure_route in _OPENAI_TOOL_ROUTES:
         if base == family or base.startswith(f"{family}-"):
-            return route
-    if base.startswith("gpt-"):
+            return azure_route if azure else openai_route
+    if not azure and base.startswith("gpt-"):
         version = base[4:]
         digits = re.split(r"[.-]", version, maxsplit=1)[0]
         if digits.isdigit() and int(digits) >= 6:

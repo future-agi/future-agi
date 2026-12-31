@@ -535,7 +535,7 @@ class TestAgentEvaluatorAndFalconReasoningEffort:
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
-        "effort", ["none", "low", "medium", "high", "xhigh", "max"]
+        "effort", ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
     )
     async def test_falcon_managed_stream_forwards_reasoning_effort_for_falcon_ai(
         self, effort, monkeypatch
@@ -1055,11 +1055,17 @@ class TestAgentEvaluatorAndFalconReasoningEffort:
             "gpt-6.3-astra",
             "gpt-5.4-pro",
             "gpt-5.5-pro",
+            "gpt-5.6-pro",
+            "gpt-5.6-sol-pro",
+            "gpt-6-sol-pro",
+            "gpt-6-luna-pro",
+            "gpt-6.1-terra-pro",
         ],
     )
     async def test_falcon_openai_stream_responses_only_models_refuse_direct_tools_cleanly(
         self, model
     ):
+        from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
         from ee.falcon_ai.llm_client import FalconLLMClient
 
         tools = [
@@ -1083,9 +1089,12 @@ class TestAgentEvaluatorAndFalconReasoningEffort:
         )
         with (
             patch("ee.falcon_ai.llm_client.httpx.AsyncClient") as http_client_cls,
-            pytest.raises(ValueError, match="Responses API"),
+            pytest.raises(
+                ProviderRequestRefusalError, match="Responses API"
+            ) as exc_info,
         ):
             _ = [c async for c in client._stream_openai(PROMPT, tools=tools)]
+        assert exc_info.value.status_code == 400
         http_client_cls.assert_not_called()
 
     @pytest.mark.asyncio
@@ -1215,6 +1224,297 @@ class TestAgentEvaluatorAndFalconReasoningEffort:
         with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
             _ = [c async for c in client._stream_openai(PROMPT)]
         assert captured["json"]["reasoning_effort"] == "default"
+
+    def test_agent_evaluator_propagates_direct_openai_responses_only_refusal_to_user(
+        self,
+    ):
+        from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+        from ee.evals.llm.agent_evaluator.evaluator import (
+            USER_FACING_EVAL_FAILED,
+            AgentEvaluator,
+            GradingError,
+            ProviderRefusedGradingError,
+        )
+        from model_hub.views.utils.evals import failed_evaluation_reason
+
+        evaluator = AgentEvaluator(
+            rule_prompt="Check {{input}}",
+            model="gpt-6-astra",
+            agent_mode="agent",
+            reasoning_effort="high",
+        )
+        fake_tool = {
+            "type": "function",
+            "function": {
+                "name": "lookup",
+                "description": "Lookup",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+        from ai_tools.base import ToolContext
+
+        with (
+            patch("ee.falcon_ai.llm_client.httpx.AsyncClient") as http_client_cls,
+            patch.object(
+                evaluator,
+                "_build_tool_context",
+                return_value=ToolContext(user=None, organization=None, workspace=None),
+            ),
+            patch(
+                "ee.falcon_ai.agent.AgentLoop._tools_as_openai_format",
+                return_value=[fake_tool],
+            ),
+            pytest.raises(
+                ProviderRefusedGradingError, match="Responses API"
+            ) as exc_info,
+        ):
+            evaluator._run_agent(
+                "Evaluate this response.",
+                llm_override={
+                    "provider": "openai",
+                    "model": "gpt-6-astra",
+                    "api_url": "https://api.openai.com",
+                    "api_key": "sk-test",
+                    "reasoning_effort": "high",
+                    "require_explicit_credentials": True,
+                },
+            )
+
+        err = exc_info.value
+        assert isinstance(err, ProviderRequestRefusalError)
+        assert isinstance(err, GradingError)
+        assert err.status_code == 400
+        assert "gpt-6-astra" in str(err)
+        reason = failed_evaluation_reason(err)
+        assert reason == str(err)
+        assert reason != USER_FACING_EVAL_FAILED
+        http_client_cls.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("api_url", "force_empty_url", "model", "effort", "expect_effort"),
+        [
+            # Direct OpenAI explicit URL
+            ("https://api.openai.com", False, "gpt-5.6", "high", "none"),
+            ("https://api.openai.com/v1", False, "gpt-5.4", "high", None),
+            # Empty default OpenAI URL
+            (None, True, "gpt-5.6", "high", "none"),
+            # Azure OpenAI (*.openai.azure.com & *.cognitiveservices.azure.com)
+            (
+                "https://my-res.openai.azure.com/openai/v1",
+                False,
+                "gpt-6.1-terra",
+                "high",
+                "none",
+            ),
+            (
+                "https://my-res.cognitiveservices.azure.com/openai/v1",
+                False,
+                "gpt-6.1-terra",
+                "high",
+                "none",
+            ),
+            (
+                "https://my-res.openai.azure.com/openai/v1",
+                False,
+                "gpt-5.4",
+                "high",
+                "high",
+            ),
+            (
+                "https://my-res.cognitiveservices.azure.com/openai/v1",
+                False,
+                "gpt-5.5",
+                "high",
+                "high",
+            ),
+            (
+                "https://my-res.openai.azure.com/openai/v1",
+                False,
+                "gpt-5.6",
+                "high",
+                None,
+            ),
+            # Saved Gateway key (require_explicit_credentials=True) -> untouched
+            ("http://agentcc-gateway:8080", False, "gpt-6-astra", "high", "high"),
+            ("http://agentcc-gateway:8080", False, "gpt-5.6", "max", "max"),
+            (
+                "https://gw.futureagi.test/v1",
+                False,
+                "gpt-6-astra",
+                "high",
+                "high",
+            ),
+            # Custom OpenAI-compatible proxy URL -> untouched
+            ("https://llm-proxy.corp.example/v1", False, "gpt-6-astra", "high", "high"),
+            ("https://llm-proxy.corp.example/v1", False, "gpt-5.6", "max", "max"),
+            ("https://llm-proxy.corp.example/v1", False, "gpt-5.4", "high", "high"),
+            # Spoofed lookalike hostnames must NOT trigger OpenAI/Azure rewrites
+            (
+                "https://api.openai.com.evil.example/v1",
+                False,
+                "gpt-6-astra",
+                "high",
+                "high",
+            ),
+            (
+                "https://openai.azure.com.evil.example/v1",
+                False,
+                "gpt-6-astra",
+                "high",
+                "high",
+            ),
+        ],
+    )
+    async def test_falcon_openai_stream_tool_route_targets_openai_azure_gateway_and_proxy(
+        self, api_url, force_empty_url, model, effort, expect_effort, monkeypatch
+    ):
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        monkeypatch.setenv("AGENTCC_GATEWAY_URL", "https://gw.futureagi.test")
+        captured: dict = {}
+
+        class _FakeResp:
+            status_code = 200
+
+            def raise_for_status(self):
+                return None
+
+            async def aiter_lines(self):
+                yield "data: [DONE]"
+
+        class _FakeStreamCtx:
+            async def __aenter__(self):
+                return _FakeResp()
+
+            async def __aexit__(self, *args):
+                return False
+
+        class _FakeAsyncClient:
+            def __init__(self, **kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            def stream(self, method, url, json=None, headers=None):
+                captured["json"] = json
+                captured["headers"] = headers
+                return _FakeStreamCtx()
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Lookup",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ]
+        client = FalconLLMClient(
+            provider="openai",
+            model=model,
+            max_tokens=2048,
+            temperature=0.2,
+            reasoning_effort=effort,
+            api_url=api_url,
+            api_key="sk-saved-key",
+            require_explicit_credentials=True,
+        )
+        if force_empty_url:
+            client.api_url = ""
+
+        with patch("ee.falcon_ai.llm_client.httpx.AsyncClient", _FakeAsyncClient):
+            _ = [c async for c in client._stream_openai(PROMPT, tools=tools)]
+
+        if expect_effort is None:
+            assert "reasoning_effort" not in captured["json"]
+        else:
+            assert captured["json"]["reasoning_effort"] == expect_effort
+        assert captured["json"]["tools"] == tools
+        assert "x-agentcc-include-metadata" not in captured["headers"]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("api_url", "force_empty_url", "model", "expected_vendor"),
+        [
+            ("https://api.openai.com/v1", False, "gpt-6.1-terra", "OpenAI"),
+            (None, True, "gpt-6-astra", "OpenAI"),
+            (
+                "https://my-res.openai.azure.com/openai/v1",
+                False,
+                "gpt-6-astra",
+                "Azure OpenAI",
+            ),
+            (
+                "https://my-res.cognitiveservices.azure.com/openai/v1",
+                False,
+                "gpt-6.1-sol",
+                "Azure OpenAI",
+            ),
+            (
+                "https://my-res.openai.azure.com/openai/v1",
+                False,
+                "gpt-5.6-sol-pro",
+                "Azure OpenAI",
+            ),
+            (
+                "https://my-res.openai.azure.com/openai/v1",
+                False,
+                "gpt-6-sol-pro",
+                "Azure OpenAI",
+            ),
+            (
+                "https://my-res.openai.azure.com/openai/v1",
+                False,
+                "o3-pro",
+                "Azure OpenAI",
+            ),
+        ],
+    )
+    async def test_falcon_openai_stream_direct_openai_and_azure_refuse_responses_only_models(
+        self, api_url, force_empty_url, model, expected_vendor
+    ):
+        from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
+        from ee.falcon_ai.llm_client import FalconLLMClient
+
+        tools = [
+            {
+                "type": "function",
+                "function": {
+                    "name": "lookup",
+                    "description": "Lookup",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ]
+        client = FalconLLMClient(
+            provider="openai",
+            model=model,
+            max_tokens=2048,
+            temperature=0.2,
+            reasoning_effort="high",
+            api_url=api_url,
+            api_key="sk-saved-key",
+            require_explicit_credentials=True,
+        )
+        if force_empty_url:
+            client.api_url = ""
+
+        with (
+            patch("ee.falcon_ai.llm_client.httpx.AsyncClient") as http_client_cls,
+            pytest.raises(
+                ProviderRequestRefusalError, match=expected_vendor
+            ) as exc_info,
+        ):
+            _ = [c async for c in client._stream_openai(PROMPT, tools=tools)]
+        assert exc_info.value.status_code == 400
+        assert "Responses API" in str(exc_info.value)
+        http_client_cls.assert_not_called()
 
 
 @pytest.mark.django_db
