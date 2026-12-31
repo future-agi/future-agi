@@ -313,14 +313,8 @@ test("the collector path lists cover every file outside fi-collector/ that its G
       "fi-collector/pkg/server/observed_integration_test.go futureagi/tracer/services/clickhouse/v2",
       [
         "futureagi/tracer/services/clickhouse/v2/schema/002_spans_v2.sql",
-        "futureagi/tracer/services/clickhouse/v2/schema/040_trajectory_items.sql",
         "futureagi/tracer/services/clickhouse/v2/observed_catalog/schema.sql",
       ],
-    ],
-    // trajectorycontract.FixtureDir.
-    [
-      "fi-collector/pkg/trajectory/contract_fixtures_test.go .",
-      ["futureagi/tracer/tests/fixtures/trajectory_contract/"],
     ],
   ]);
   const unlisted = [];

@@ -29,7 +29,15 @@ import (
 // outside chat's routing: speech sessions, decisions of internal callers,
 // video jobs, mirror copies, queued chat jobs and batches.
 
+// denyProviders is a provider lock that the org extends to every endpoint.
 func denyProviders(ids ...string) *tenant.RoutingConfig {
+	routing := denyProvidersOnChat(ids...)
+	routing.ProviderRulesAllEndpoints = &onAllEndpoints
+	return routing
+}
+
+// denyProvidersOnChat is a provider lock on chat completions and Messages.
+func denyProvidersOnChat(ids ...string) *tenant.RoutingConfig {
 	return &tenant.RoutingConfig{ProviderLock: &tenant.ProviderLockConfig{Enabled: true, DenyProviders: ids}}
 }
 
@@ -216,9 +224,10 @@ func mirrorCopies(t *testing.T, g *cfgSecGateway, want int) int {
 	return g.shadow.count()
 }
 
-// A mirror copy is sent only to a provider the org's rules allow, whichever
-// way its target is found. A refused copy is skipped, and the request it
-// copies is answered as before.
+// A mirror copy is sent only to a provider allowed by the rules that the org
+// extends to every endpoint, whichever way its target is found. A refused copy
+// is skipped, and the request it copies is answered as before. Rules on chat
+// completions and Messages leave the copy as it is.
 func TestMirrorCopyIsHeldToTheOrgRules(t *testing.T) {
 	request := func(mirror string) map[string]string {
 		return map[string]string{"x-agentcc-config": `{"mirror":` + mirror + `}`}
@@ -251,7 +260,9 @@ func TestMirrorCopyIsHeldToTheOrgRules(t *testing.T) {
 				{"no_rule", nil, 1},
 				{"allowed", denyProviders("beta"), 1},
 				{"lock_refuses", denyProviders("shadow"), 0},
-				{"data_policy_refuses", &tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{ZDR: true}}, 0},
+				{"lock_on_chat", denyProvidersOnChat("shadow"), 1},
+				{"data_policy_refuses", &tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{ZDR: true}, ProviderRulesAllEndpoints: &onAllEndpoints}, 0},
+				{"data_policy_on_chat", &tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{ZDR: true}}, 1},
 			} {
 				t.Run(rule.name, func(t *testing.T) {
 					logs := captureServerDebugLog(t)
@@ -300,7 +311,7 @@ func TestMirrorCopyIsJudgedAsACallOnAProviderKey(t *testing.T) {
 func TestMirrorCopyToAPreviewModelIsHeldToItsEnvironment(t *testing.T) {
 	const preview = "m-shadow-preview"
 	for env, copies := range map[string]int{"prod": 0, "staging": 1} {
-		g := newCfgSecGateway(t, &tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{BlockPreviewInEnvs: []string{"prod"}}}, nil)
+		g := newCfgSecGateway(t, &tenant.RoutingConfig{DataPolicy: &tenant.DataPolicyConfig{BlockPreviewInEnvs: []string{"prod"}}, ProviderRulesAllEndpoints: &onAllEndpoints}, nil)
 		g.srv.handlers.catalog = catalog.NewStore()
 		g.srv.handlers.catalog.Put(&catalog.Snapshot{ProviderID: "shadow", Models: map[string]*catalog.Model{preview: eligModel(preview, 1e-6)}})
 
@@ -316,8 +327,10 @@ func TestMirrorCopyToAPreviewModelIsHeldToItsEnvironment(t *testing.T) {
 }
 
 // A chat job in the shared store is run by the worker that claims it, which
-// finds the provider again. A rule the org set after the job was queued holds
-// then: the job fails with the refusal, and the provider is not called.
+// finds the provider again. A rule the org set after the job was queued, and
+// extends to every endpoint, holds then: the job fails with the refusal, and
+// the provider is not called. A rule on chat completions and Messages held when
+// the job was submitted.
 func TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns(t *testing.T) {
 	addr := os.Getenv("TEST_REDIS_ADDR")
 	if addr == "" {
@@ -330,12 +343,16 @@ func TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns(t *testing.T) {
 		{"routed", nil},
 		{"provider_lock", map[string]string{"x-agentcc-provider-lock": orgPolicyProvider}},
 	} {
-		for _, denied := range []bool{false, true} {
-			name := path.name + "/no_rule"
-			if denied {
-				name = path.name + "/refused"
-			}
-			t.Run(name, func(t *testing.T) {
+		for _, rule := range []struct {
+			name    string
+			routing *tenant.RoutingConfig
+			refused bool
+		}{
+			{"no_rule", nil, false},
+			{"refused", denyProviders(orgPolicyProvider), true},
+			{"rule_on_chat", denyProvidersOnChat(orgPolicyProvider), false},
+		} {
+			t.Run(path.name+"/"+rule.name, func(t *testing.T) {
 				var calls atomic.Int32
 				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					path, model, stream := okRequestModel(r)
@@ -376,13 +393,13 @@ func TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns(t *testing.T) {
 					t.Fatalf("status %d, want 202: %s", w.Code, w.Body)
 				}
 				id, _ := mediaDecode(t, w)["job_id"].(string)
-				if denied {
-					orgs.Set(orgPolicyOrg, &tenant.OrgConfig{Routing: denyProviders(orgPolicyProvider)})
+				if rule.routing != nil {
+					orgs.Set(orgPolicyOrg, &tenant.OrgConfig{Routing: rule.routing})
 				}
 				srv.MarkInitialSyncDone()
 				job := waitAsyncJob(t, srv, orgPolicyKey, id)
 
-				if !denied {
+				if !rule.refused {
 					if job["status"] != "completed" || calls.Load() != 1 {
 						t.Errorf("job %v after %d calls, want it completed after 1", job, calls.Load())
 					}
@@ -406,7 +423,7 @@ func TestQueuedChatJobIsHeldToTheOrgRulesWhenItRuns(t *testing.T) {
 func TestBatchLinesAreHeldToTheOrgRules(t *testing.T) {
 	rig := newR7BatchRig(t, true, false)
 	rig.srv.handlers.tenantStore.Set(r7BatchOrgA, &tenant.OrgConfig{
-		Routing:   denyProviders("openai"),
+		Routing:   denyProvidersOnChat("openai"),
 		Providers: map[string]*tenant.ProviderConfig{"openai": {Enabled: true, APIKey: r7BatchOrgAUpKey, Models: []string{"gpt-4o-mini"}}},
 	})
 	code, _, submitted, raw := rig.admin(t, http.MethodPost, "/-/batches", r7BatchBody, rig.keys.orgA)

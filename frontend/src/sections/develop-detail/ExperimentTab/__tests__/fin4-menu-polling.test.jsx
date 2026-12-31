@@ -57,6 +57,21 @@ describe("leaderboard row menu across disposable grid cells", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("offers no simulated upload on a run that waits for results", () => {
+    render(
+      <RunRowMenuHost
+        menu={menu}
+        rows={[{ ...run, status: "WaitingForResults" }]}
+        context={context}
+        onClose={() => {}}
+      />,
+    );
+    expect(
+      screen.getByRole("menuitem", { name: "Copy run ID" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Simulate/)).toBeNull();
+  });
+
   it("keeps the same menu DOM across polls and invokes the real shared action", () => {
     const onClose = vi.fn();
     const { rerender } = render(
@@ -68,6 +83,7 @@ describe("leaderboard row menu across disposable grid cells", () => {
       />,
     );
     const item = screen.getByRole("menuitem", { name: /^Stop/ });
+    const copyItem = screen.getByRole("menuitem", { name: "Copy run ID" });
     rerender(
       <RunRowMenuHost
         menu={{ ...menu }}
@@ -77,6 +93,9 @@ describe("leaderboard row menu across disposable grid cells", () => {
       />,
     );
     expect(screen.getByRole("menuitem", { name: /^Stop/ })).toBe(item);
+    expect(screen.getByRole("menuitem", { name: "Copy run ID" })).toBe(
+      copyItem,
+    );
     fireEvent.click(item);
     expect(stopInList).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();

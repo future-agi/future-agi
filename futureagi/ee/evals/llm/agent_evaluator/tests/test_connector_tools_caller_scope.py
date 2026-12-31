@@ -153,7 +153,7 @@ def test_connector_tools_pass_resolved_caller_to_both_mcp_loaders():
         organization=fake_org, workspace=fake_ws, user=fake_user
     )
     mock_load_gw.assert_called_once_with(
-        organization=fake_org, workspace=fake_ws, user=fake_user
+        organization=fake_org, workspace=fake_ws, user=fake_user, shared_run=True
     )
     (_, tools) = turns[0]
     offered = {tool["function"]["name"] for tool in tools or []}

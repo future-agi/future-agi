@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 
 	"github.com/futureagi/agentcc-gateway/internal/answer"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -154,7 +155,8 @@ type Event struct {
 }
 
 // Data is the event's data: lines, joined by newlines. It is read from Raw on
-// demand, since a relay looks inside only the few events it acts on.
+// demand, since a relay looks inside only the few events it acts on. The data
+// of one line is a part of Raw and no copy, so do not change it in place.
 func (e Event) Data() []byte {
 	var data []byte
 	hasData := false
@@ -163,11 +165,12 @@ func (e Event) Data() []byte {
 		if !bytes.HasPrefix(field, []byte("data:")) {
 			continue
 		}
-		if hasData {
-			data = append(data, '\n')
+		value := fieldValue(field, "data:")
+		if !hasData {
+			data, hasData = slices.Clip(value), true
+			continue
 		}
-		data = append(data, fieldValue(field, "data:")...)
-		hasData = true
+		data = append(append(data, '\n'), value...)
 	}
 	return data
 }
@@ -185,12 +188,21 @@ var ErrEventTooLarge = errors.New("stream event larger than 32 MiB")
 // boundaries to act on one event — read usage from it, hold back the last one
 // — without parsing or rewriting the others.
 type EventReader struct {
-	r *bufio.Reader
+	r        *bufio.Reader
+	cutShort bool
 }
 
 // NewEventReader reads events from r.
 func NewEventReader(r io.Reader) *EventReader {
 	return &EventReader{r: bufio.NewReader(r)}
+}
+
+// CutShort is for a relay that sends nothing of the event a read error cuts off, and reads
+// only what is near its start and its end. When the error comes inside a large line, a part
+// in the middle of that line is then not in the event.
+func (er *EventReader) CutShort() *EventReader {
+	er.cutShort = true
+	return er
 }
 
 // Next returns the next event. When the stream ends, the event holds whatever
@@ -207,6 +219,10 @@ func (er *EventReader) Next() (Event, error) {
 		if size := len(ev.Raw) + line.size + len(fragment); err == bufio.ErrBufferFull && size > answer.SmallText && size <= MaxEventBytes {
 			line.add(fragment)
 			continue
+		}
+		if er.cutShort && line.size > 0 && err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+			ev.Raw = line.cut(ev.Raw, fragment)
+			return ev, err
 		}
 		ev.Raw = line.join(ev.Raw, fragment)
 		if len(ev.Raw) > MaxEventBytes {
@@ -272,9 +288,27 @@ func (l *longLine) join(raw, end []byte) []byte {
 	return append(raw, end...)
 }
 
+// cutKeeps is what stays of each end of a line that is cut short. It is enough for what a
+// relay reads at the start and at the end of an event.
+const cutKeeps = 32 << 10
+
+// cut is join without the middle of the line, see CutShort. The start of a line can be in raw
+// already.
+func (l *longLine) cut(raw, end []byte) []byte {
+	at, size := 0, l.size+len(end)
+	for _, piece := range append(l.pieces, end) {
+		first := min(max(cutKeeps-at, 0), len(piece))
+		last := min(max(size-cutKeeps-at, first), len(piece))
+		raw = append(append(raw, piece[:first]...), piece[last:]...)
+		at += len(piece)
+	}
+	*l = longLine{}
+	return raw
+}
+
 // checkEntries is answer.ErrTooManyEntries for an event whose data would need
-// too much memory. Data copies, so an event that is small enough is not looked
-// into. One without data can be a whole answer, such as an error.
+// too much memory. An event that is small enough is not looked into. One without
+// data can be a whole answer, such as an error.
 func checkEntries(ev Event) error {
 	if answer.Small(len(ev.Raw)) {
 		return nil

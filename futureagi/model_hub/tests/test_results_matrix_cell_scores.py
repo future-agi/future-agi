@@ -47,6 +47,7 @@ def project(monkeypatch, trials):
     )
     row = {
         "example_id": "example-1",
+        "row_order": 0,
         "row_label": "1",
         "values": {"question": "What is 2 + 2?"},
         "results": {RUN: result_cell(trials)},

@@ -123,7 +123,8 @@ func readAnthropic(d *doc) (*chat, error) {
 	cfg, _ := d.object(top["output_config"])
 	// output_format is the beta's spelling.
 	r.b.c.sent = models.SentFields{ResponseSchemas: []json.RawMessage{cfg["format"], top["output_format"]},
-		Stop: top["stop_sequences"], Others: []json.RawMessage{top["metadata"]}}
+		Stop: top["stop_sequences"]}
+	r.b.leaveSetting(top["metadata"])
 	return &r.b.c, nil
 }
 

@@ -28,7 +28,21 @@ const h = vi.hoisted(() => ({
   notify: vi.fn(),
   columns: [],
   detail: {},
+  // Set by a test that names the write mode; otherwise the real gate answers.
+  classicWrites: null,
 }));
+
+vi.mock(
+  "src/sections/develop-detail/DataTab/dataAccessGate",
+  async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+      ...actual,
+      usesClassicDatasetWrites: (...args) =>
+        h.classicWrites ?? actual.usesClassicDatasetWrites(...args),
+    };
+  },
+);
 
 vi.mock("src/utils/axios", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -135,6 +149,7 @@ beforeEach(() => {
   trackColumn = vi.spyOn(useCreatedColumnsStore.getState(), "add");
   h.columns = [{ id: "col-question", name: "question", data_type: "text" }];
   h.detail = {};
+  h.classicWrites = null;
   h.post.mockImplementation((url) =>
     Promise.reject(new Error(`Unexpected POST ${url}`)),
   );
@@ -373,6 +388,29 @@ describe.each([true, false])(
     });
   },
 );
+
+describe("Paste rows where versions are shown and edits save at once", () => {
+  it("saves the rows at once, with nothing pending", async () => {
+    // A launch build: the capability says versioned, while the grid and the
+    // Row view write each edit straight away.
+    setLaunchOverrideForTest(null);
+    setRealBackendForTests(false);
+    h.classicWrites = true;
+    h.post.mockResolvedValue(rowResponse());
+    mount();
+    paste("question\nhello");
+    submit();
+    await waitFor(() => expect(h.close).toHaveBeenCalledWith(true));
+
+    expect(h.post).toHaveBeenCalledExactlyOnceWith(ROWS_PATH, {
+      rows: [{ cells: [{ column_name: "question", value: "hello" }] }],
+    });
+    expect(addOp).not.toHaveBeenCalled();
+    expect(successCalls()).toEqual([
+      ["1 pasted row added", { variant: "success", key: "rows-pasted" }],
+    ]);
+  });
+});
 
 describe("Paste rows against the real backend", () => {
   it("waits for one name-based persistent write before success, close, or refresh", async () => {

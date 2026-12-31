@@ -167,6 +167,103 @@ def test_put_without_description_or_tags_keeps_them(auth_client, workspace):
     assert dataset.tags == ["keep"]
 
 
+def _stored_config():
+    return {
+        "environment": {"image": "python:3.12-slim"},
+        "environment_labels": ["canary"],
+        "label_moves": [
+            {
+                "label": "canary",
+                "kind": "environment",
+                "from": None,
+                "to": 1,
+                "note": "First cut",
+                "actor": "Member",
+                "at": "2026-12-01T10:00:00+00:00",
+            }
+        ],
+    }
+
+
+def test_put_environment_labels_keeps_the_other_settings(auth_client, workspace):
+    stored = {**_stored_config(), "dismiss_banner": True}
+    dataset = _make_dataset(workspace, dataset_config=stored)
+
+    response = auth_client.put(
+        _url(dataset.id),
+        {"dataset_config": {"environment_labels": ["canary", "preview", "canary"]}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {
+        **stored,
+        "environment_labels": ["canary", "preview"],
+    }
+
+
+def test_put_dismiss_banner_keeps_the_other_settings(auth_client, workspace):
+    dataset = _make_dataset(workspace, dataset_config=_stored_config())
+
+    response = auth_client.put(
+        _url(dataset.id),
+        {"dataset_config": {"dismiss_banner": True}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {**_stored_config(), "dismiss_banner": True}
+
+
+def test_put_ignores_other_dataset_config_keys(auth_client, workspace):
+    dataset = _make_dataset(workspace, dataset_config=_stored_config())
+
+    response = auth_client.put(
+        _url(dataset.id),
+        {"dataset_config": {"label_moves": [], "environment": None}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == _stored_config()
+
+
+def test_put_registers_a_label_when_nothing_is_stored(auth_client, workspace):
+    dataset = _make_dataset(workspace, dataset_config=None)
+
+    response = auth_client.put(
+        _url(dataset.id),
+        {"dataset_config": {"environment_labels": ["preview"]}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.data
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == {"environment_labels": ["preview"]}
+
+
+@pytest.mark.parametrize(
+    "labels",
+    ["preview", [1], [""], ["Has Space"], ["x" * 31], None],
+    ids=["not-a-list", "number", "empty", "space", "too-long", "null"],
+)
+def test_put_rejects_invalid_environment_labels(auth_client, workspace, labels):
+    dataset = _make_dataset(workspace, dataset_config=_stored_config())
+
+    response = auth_client.put(
+        _url(dataset.id),
+        {"dataset_config": {"environment_labels": labels}},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    dataset.refresh_from_db()
+    assert dataset.dataset_config == _stored_config()
+
+
 @pytest.mark.parametrize(
     "payload",
     [

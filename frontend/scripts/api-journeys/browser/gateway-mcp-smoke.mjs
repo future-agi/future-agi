@@ -195,19 +195,19 @@ async function main() {
     await clickVisibleText(page, "Guardrails", { exact: true });
     await waitForPath(page, "/dashboard/gateway/mcp/guardrails");
     for (const label of [
-      "General Settings",
-      "Enable MCP Guardrails",
+      "General settings",
+      "Enable MCP guardrails",
       "Validate tool inputs (check for injection patterns)",
       "Validate tool outputs",
-      "Blocked Tools",
-      'Tools in this list will be blocked from execution. Use the namespaced format (e.g., "server_toolname").',
+      "Blocked tools",
+      'Tools listed here are blocked. Use the namespaced format, like "server_toolname".',
       evidence.blocked_tool,
-      "Allowed Servers",
+      "Allowed servers",
       evidence.server_id,
-      "Per-Tool Rate Limits",
+      "Per-tool rate limits",
       evidence.rate_limit_tool,
       "7/min",
-      "Save Guardrails",
+      "Save guardrails",
     ]) {
       await waitForVisibleText(page, label, { exact: true });
     }

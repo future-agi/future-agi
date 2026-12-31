@@ -51,6 +51,7 @@ func TestGoldenOrgConfigV2(t *testing.T) {
 			"Agents.AlwaysEmit":        {cfg.AgentsConfig().AlwaysEmitMetadata, false},
 			"Agents.Unpriced":          {cfg.AgentsConfig().UnpricedUnderCap, "allow"},
 			"DataPolicy.Collection":    {cfg.DataPolicy().DataCollection, "deny"},
+			"ProviderRules.Reach":      {cfg.ProviderRulesOnAllEndpoints(), true},
 			"Affinity.Enabled":         {cfg.AutoAffinity().Enabled, false},
 			"Affinity.TTL":             {cfg.AutoAffinity().TTLSeconds, 600},
 			"Outcomes.MinSamples":      {cfg.AutoOutcomes().MinSamples, 50},

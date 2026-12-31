@@ -58,6 +58,7 @@ import {
   formatCost,
   formatCostUpperBound,
   formatDateTime,
+  roundAverageCost,
 } from "../utils/formatters";
 import { overviewCost, val } from "../utils/analyticsHelpers";
 import useCardLayout from "../components/useCardLayout";
@@ -70,6 +71,7 @@ import {
   budgetNextReset,
   budgetRows,
   budgetsEnabled,
+  modelLimitsIdle,
   orgBudgetPeriod,
   savedAtMs,
   spendPeriods,
@@ -132,6 +134,11 @@ const isOverLimit = (row) =>
 // who can save it reads how to change that.
 function waitingTagText(row) {
   if (!row?.waitsForSave) return null;
+  if (modelLimitsIdle(row.entry)) {
+    const idle =
+      "Its model limits do not apply yet, because it has no limit of its own.";
+    return row.canEdit ? `${idle} Let them apply in Org config.` : idle;
+  }
   const { holdsNow, hold, held } = waitingTagWords(row.name, row.action);
   return row.canEdit
     ? `${holdsNow}. Let it ${hold} all in Org config.`
@@ -196,6 +203,8 @@ ResetCountdown.propTypes = {
 // block with a 429, log a warning, or past the limit allow only the set
 // number of requests a minute, counted on each gateway replica.
 function actionChip(row) {
+  if (row.waitsForSave && modelLimitsIdle(row.entry))
+    return { tone: "neutral", label: "Does not apply yet" };
   const part = row.waitsForSave && waitingTagWords(row.name, row.action).chip;
   if (row.action === "block") return { tone: "error", label: part || "Blocks" };
   if (row.action === "throttle")
@@ -756,6 +765,8 @@ export default function BudgetRBACSection() {
     () =>
       rows.map((row) => {
         const read = spend.data?.[row.period];
+        // Below Admin `total_spend` is the reader's own spend only
+        // (agentcc/views/spend_summary.py), never the organization's.
         const spentBy = {
           org: canEdit ? read?.total_spend : read?.organization_spend,
           tags: read?.tag_spend?.[row.name],
@@ -1131,16 +1142,19 @@ export default function BudgetRBACSection() {
               label: "Avg cost/request",
               value: (() => {
                 if (!month) return "—";
-                const reqs = Number(val(month.total_requests) ?? 0);
-                const spent = Number(val(month.total_cost) ?? 0);
-                if (
-                  !Number.isFinite(reqs) ||
-                  reqs <= 0 ||
-                  !Number.isFinite(spent)
-                ) {
-                  return "—";
-                }
-                return formatCost(spent / reqs);
+                // Over the requests that had a price, as in Analytics > Models.
+                const cost = overviewCost(month);
+                const priced =
+                  Number(cost.requests ?? 0) - (Number(cost.unpriced) || 0);
+                const average =
+                  priced > 0 ? Number(cost.value ?? NaN) / priced : null;
+                return (
+                  <CostTotal
+                    {...cost}
+                    value={roundAverageCost(average)}
+                    of="average"
+                  />
+                );
               })(),
             },
           ]}

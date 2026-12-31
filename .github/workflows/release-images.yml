@@ -24,8 +24,9 @@
 # backend's digest. code-executor builds FROM the base image its Dockerfile
 # pins; that base is published first when the tag does not exist.
 #
-# Tags (docs.futureagi.com/docs/self-hosting/images#tags): vX.Y.Z, vX.Y and latest for every image; the slim
-# backend adds -slim and the CUDA serving variant -gpu to each. Labels: the
+# Tags (docs.futureagi.com/docs/self-hosting/images#tags): vX.Y.Z and vX.Y for every image; the slim
+# backend adds -slim and the CUDA serving variant -gpu to each. `latest` stays
+# on v1.68 for the Compose files that follow it (move_latest). Labels: the
 # reusable build workflows pass VERSION, REVISION and CREATED to every
 # Dockerfile.
 #
@@ -36,8 +37,8 @@
 # One component again (workflow_dispatch, run from the tag): `components`
 # names what to run for the newest release, e.g. `serving` after a failed
 # build. A dispatch never rebuilds a tag that is already published, and only
-# the newest release can be built, since a build moves `latest` and the minor
-# alias. `update-manifest` moves no tag, so it runs for any release, from that
+# the newest release can be built, since a build moves the minor alias.
+# `update-manifest` moves no tag, so it runs for any release, from that
 # release's tag. `bump` runs on its own, once everything it pins is
 # published; without `components` a dispatch is that deployment bump retry.
 # A dispatch of only `bump`, `docs` or `update-manifest` builds no image and
@@ -117,6 +118,8 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       channel: ${{ steps.v.outputs.channel }}
+      # Whether the images of this run also take `latest`.
+      move_latest: ${{ steps.v.outputs.move_latest }}
       # JSON list of the components this run builds: all of them on a tag push.
       components: ${{ steps.v.outputs.components }}
       # `not-needed` only for a dispatch that builds nothing, else `required`.
@@ -143,6 +146,11 @@ jobs:
           channel=stable
           case "$v" in *-beta.* | *-rc.*) channel=beta ;; esac
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          # `latest` stays on v1.68. Compose files up to that release follow it,
+          # publish container port 80 and run the code executor privileged,
+          # which these images do not take. Keep this false until those files
+          # are no longer supported.
+          echo "move_latest=false" >> "$GITHUB_OUTPUT"
           if [ "$channel" = beta ]; then
             [ "$GITHUB_REF" = "refs/tags/$v" ] || { echo '::error::beta requires its exact tag ref'; exit 1; }
             gh release view "$v" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
@@ -198,8 +206,8 @@ jobs:
               case "$c" in update-manifest) continue ;; esac
               # Beta has no aliases; check immutable tags below on push AND dispatch.
               [ "$channel" = beta ] && continue
-              # A build moves `latest` and the vX.Y alias to its version, so only
-              # the newest release is ever built again.
+              # A build moves the vX.Y alias to its version, so only the newest
+              # release is ever built again.
               if [ -z "$newest" ]; then
                 newest=$(git ls-remote --tags --refs "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" 'v[0-9]*' \
                   | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1) || newest=""
@@ -209,7 +217,7 @@ jobs:
                 fi
               fi
               if [ "$newest" != "$v" ]; then
-                echo "::error::'$c' can only be built for the newest release ($newest): building $v would move latest and its minor alias back"
+                echo "::error::'$c' can only be built for the newest release ($newest): building $v would move its minor alias back"
                 exit 1
               fi
               # A published tag is never rebuilt by a dispatch; resolve-sdk applies
@@ -394,6 +402,9 @@ jobs:
     uses: ./.github/workflows/backend-ci.yml
     with:
       scope: full
+      # This job's name, as GitHub puts it before the called jobs' names:
+      # check_collected_ids.py looks the shard jobs up by it.
+      job_prefix: "backend_tests / "
     secrets:
       EE_REPO_READ_TOKEN: ${{ secrets.EE_REPO_READ_TOKEN }}
 
@@ -429,6 +440,11 @@ jobs:
           channel=stable
           case "$v" in *-beta.* | *-rc.*) channel=beta ;; esac
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          # `latest` stays on v1.68. Compose files up to that release follow it,
+          # publish container port 80 and run the code executor privileged,
+          # which these images do not take. Keep this false until those files
+          # are no longer supported.
+          echo "move_latest=false" >> "$GITHUB_OUTPUT"
           if [ "$channel" = beta ]; then
             [ "$GITHUB_REF" = "refs/tags/$v" ] || { echo '::error::beta requires its exact tag ref'; exit 1; }
             gh release view "$v" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,isPrerelease |
@@ -484,8 +500,8 @@ jobs:
               case "$c" in update-manifest) continue ;; esac
               # Beta has no aliases; check immutable tags below on push AND dispatch.
               [ "$channel" = beta ] && continue
-              # A build moves `latest` and the vX.Y alias to its version, so only
-              # the newest release is ever built again.
+              # A build moves the vX.Y alias to its version, so only the newest
+              # release is ever built again.
               if [ -z "$newest" ]; then
                 newest=$(git ls-remote --tags --refs "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git" 'v[0-9]*' \
                   | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1) || newest=""
@@ -495,7 +511,7 @@ jobs:
                 fi
               fi
               if [ "$newest" != "$v" ]; then
-                echo "::error::'$c' can only be built for the newest release ($newest): building $v would move latest and its minor alias back"
+                echo "::error::'$c' can only be built for the newest release ($newest): building $v would move its minor alias back"
                 exit 1
               fi
               # A published tag is never rebuilt by a dispatch; resolve-sdk applies
@@ -609,7 +625,7 @@ jobs:
       dockerfile: ${{ matrix.dockerfile }}
       version: ${{ needs.guard.outputs.version }}
       ref: ${{ github.ref }}
-      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+      push-latest: ${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}
       free-disk: ${{ matrix.free-disk }}
       cache-scope: ${{ matrix.name }}
       cache-from-extra: ${{ matrix.cache-from-extra }}
@@ -620,8 +636,8 @@ jobs:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
-  # The CUDA serving image, for hosts with an NVIDIA GPU: <version>-gpu,
-  # <minor>-gpu, latest-gpu. linux/amd64 only. The default futureagi/serving
+  # The CUDA serving image, for hosts with an NVIDIA GPU: <version>-gpu and
+  # <minor>-gpu. linux/amd64 only. The default futureagi/serving
   # tags are CPU-only on both architectures (CUDA wheels made the amd64 image
   # ~3.6 GB for compose installs that never pass a GPU through).
   serving-gpu:
@@ -637,7 +653,7 @@ jobs:
       dockerfile: ./futureagi/model_serving/Dockerfile.oss
       version: ${{ needs.guard.outputs.version }}
       ref: ${{ github.ref }}
-      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+      push-latest: ${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       arches: '["amd64"]'
@@ -708,7 +724,7 @@ jobs:
       dockerfile: ./futureagi/code-executor/Dockerfile
       version: ${{ needs.guard.outputs.version }}
       ref: ${{ github.ref }}
-      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+      push-latest: ${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       cache-scope: code-executor
@@ -739,7 +755,7 @@ jobs:
       dockerfile: ./futureagi/Dockerfile.oss
       version: ${{ needs.guard.outputs.version }}
       ref: ${{ github.ref }}
-      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+      push-latest: ${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       cache-scope: backend
@@ -754,8 +770,8 @@ jobs:
       dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
       dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
 
-  # The slim variant: futureagi/future-agi:<version>-slim, <minor>-slim and
-  # latest-slim, the base of futureagi/standalone. Its builder's dependency
+  # The slim variant: futureagi/future-agi:<version>-slim and <minor>-slim,
+  # the base of futureagi/standalone. Its builder's dependency
   # layers are the default variant's, so it also reads that variant's caches.
   backend-slim:
     needs: [guard, approve, backend_tests]
@@ -770,7 +786,7 @@ jobs:
       dockerfile: ./futureagi/Dockerfile.oss
       version: ${{ needs.guard.outputs.version }}
       ref: ${{ github.ref }}
-      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+      push-latest: ${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       tag-suffix: -slim
@@ -849,7 +865,7 @@ jobs:
       dockerfile: ./deploy/standalone/Dockerfile
       version: ${{ needs.guard.outputs.version }}
       ref: ${{ github.ref }}
-      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+      push-latest: ${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       cache-scope: standalone
@@ -871,9 +887,10 @@ jobs:
   # Release smoke gate: boot the default Standalone Compose stack at this
   # release ref with `cp .env.example .env && docker compose up -d` and no
   # version override, and fail the release if /health/ does not return HTTP 200
-  # within a hard deadline.
+  # within a hard deadline. The stack pulls this release's code-executor too, so
+  # the job waits for that image where the run builds it.
   standalone-release-smoke:
-    needs: [guard, approve, backend_tests, standalone]
+    needs: [guard, approve, backend_tests, standalone, code-executor]
     if: ${{ !cancelled() && !failure() && needs.approve.result == 'success' && needs.backend_tests.result == 'success' && needs.standalone.result == 'success' && contains(needs.guard.outputs.components, '"standalone"') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -889,6 +906,9 @@ jobs:
         run: |
           set -euo pipefail
           cp .env.example .env
+          # The code executor starts under this profile (INSTALLATION.md), which
+          # ./bin/install loads too.
+          sudo bash bin/lib/sandbox-profile.sh --no-recreate
           env -u FUTURE_AGI_VERSION -u SERVING_VERSION docker compose up -d
           # A fresh install migrates an empty database first; give it the
           # same 20 minutes `./bin/install` waits (up --wait-timeout 1200).
@@ -984,7 +1004,7 @@ jobs:
       dockerfile: ./Dockerfile.simulation-runner
       version: ${{ needs.guard.outputs.version }}
       ref: ${{ github.ref }}
-      push-latest: ${{ needs.guard.outputs.channel == 'stable' }}
+      push-latest: ${{ needs.guard.outputs.channel == 'stable' && needs.guard.outputs.move_latest == 'true' }}
       # A beta job rerun must not repoint an immutable tag. Dispatch only missing components instead.
       enabled: ${{ needs.guard.outputs.channel == 'stable' || github.run_attempt == 1 }}
       arches: '["amd64"]'

@@ -20,11 +20,11 @@ vi.mock("./hooks/useMetadataValues", () => ({
   default: () => ({ data: { application: [], service: [], tags: [] } }),
 }));
 
-// The Logs filter panel has a "Category" control: Denied, Blocked by your
-// budget, Rate limited by your gateway or Provider error. It writes the
-// API's error_category param, so the URL, the list, the volume strip and
-// the export (one shared query) all carry it, and a shared link opens with
-// the category picked.
+// The Logs filter panel's "Category" control: Denied, Blocked by your budget,
+// Rate limited by your gateway or Provider error. It writes the API's
+// error_category param, so the URL, the list, the volume strip and the export
+// (one shared query) all carry it, and a shared link opens with the category
+// picked.
 
 const CATEGORIES = [
   ["denied", "Denied"],
@@ -62,6 +62,31 @@ const openCategory = async (user) => {
   await user.click(categoryControl());
   return screen.getAllByRole("option").map((o) => o.textContent.trim());
 };
+
+describe("a link with a category", () => {
+  it.each(["denied", "budget", "rate_limit", "provider", "denied,budget"])(
+    "opens with error_category=%s applied: the field, a chip or quick filter, the request",
+    (category) => {
+      renderWithRouter(<LogsFilters />, {
+        route: `${LOGS}?error_category=${category}&model=gpt-4o`,
+      });
+      expect(categoryControl()).not.toHaveTextContent("Any");
+      // Denied alone is the page's own quick filter, and needs no start time.
+      const alone = category === "denied";
+      expect(seen.filters).toEqual({
+        errorCategory: category,
+        model: "gpt-4o",
+        ...(!alone && { startedAfter: expect.any(String) }),
+      });
+      expect(appliedFilterChips(seen.filters).map((c) => c.key)).toEqual(
+        alone ? ["model"] : ["errorCategory", "model", "startedAfter"],
+      );
+      const params = requestLogQueryParams(seen.filters);
+      expect(params.error_category).toBe(category);
+      expect(Boolean(params.started_after)).toBe(!alone);
+    },
+  );
+});
 
 describe("the filter panel's Category control", () => {
   it("offers the four categories in words", async () => {
@@ -101,6 +126,8 @@ describe("the filter panel's Category control", () => {
       error_category: "rate_limit",
       model: "gpt-4o",
       user_id: "user-1",
+      // The start time the category needs, shown in the panel and applied.
+      started_after: expect.any(String),
     });
     expect(requestLogQueryParams(seen.filters)).toEqual(
       expect.objectContaining({ error_category: "rate_limit" }),

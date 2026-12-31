@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { experimentBodyOfValues } from "../experimentBody";
 import { withSourceBoundEvaluators } from "../experimentFormValues";
 import copiedMapping from "./copiedEvaluatorMapping.json";
 
@@ -27,6 +28,32 @@ describe("edit-mode evaluator mappings", () => {
       pass_threshold: 0.75,
     });
     expect(values).toEqual(before);
+  });
+
+  it("comes with the expected-answers column, so the form shows the choice", () => {
+    const [[copied, source]] = Object.entries(copiedMapping.source_column_ids);
+    const detail = { source_column_ids: copiedMapping.source_column_ids };
+    const columnOf = (columnId) =>
+      withSourceBoundEvaluators({ columnId }, detail).columnId;
+    expect(columnOf(copied)).toBe(source);
+    // Already the dataset's, chosen as None, or removed from the dataset.
+    expect(columnOf(source)).toBe(source);
+    expect(columnOf(null)).toBeNull();
+    expect(columnOf("gone")).toBe("gone");
+    expect(withSourceBoundEvaluators({}, detail)).not.toHaveProperty(
+      "columnId",
+    );
+  });
+
+  it("sends the chosen column on save, and None when it was cleared", () => {
+    const body = (columnId) =>
+      experimentBodyOfValues(
+        { name: "Saved", experimentType: "llm", promptConfig: [], columnId },
+        { datasetId: "ds-1", isEditing: true },
+      );
+    expect(body("c-1")).toMatchObject({ column_id: "c-1" });
+    expect(body(null)).toMatchObject({ column_id: null });
+    expect(body(undefined)).not.toHaveProperty("column_id");
   });
 
   it("are left alone when the experiment has no snapshot columns", () => {

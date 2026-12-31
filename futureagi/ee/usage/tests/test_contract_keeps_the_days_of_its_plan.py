@@ -78,7 +78,8 @@ def test_the_rows_of_an_earlier_plan_delete_nothing_that_the_contract_keeps(
 
     assert _night()[:2] == (False, False)
 
-    assert _ages_left(company) == (left, left, left)
+    # Plan windows never delete recording audio without a saved window.
+    assert _ages_left(company) == (left, left, list(AGES))
 
 
 def test_shorter_days_that_the_company_chose_still_count(billing):  # noqa: F811
@@ -218,6 +219,6 @@ def test_an_older_plan_name_is_no_answer_for_a_company_on_a_new_plan(
     ):
         assert _night()[1] is on_a_new_plan
 
-    # Team keeps these for 90 days at the most.
-    left = list(AGES) if on_a_new_plan else [20]
-    assert _ages_left(company)[1:] == (left, left)
+    # Team keeps eval results for 90 days at the most; chosen recording windows are never clamped.
+    evals_left = list(AGES) if on_a_new_plan else [20]
+    assert _ages_left(company)[1:] == (evals_left, [20, 200])

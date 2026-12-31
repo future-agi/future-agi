@@ -105,6 +105,8 @@ describe("config lines and groups", () => {
     expect(groupOf(run("#1A"), "dataset_version").label).toBe("v6");
     expect(groupOf(run("#1A"), "experiment").key).toBe("E1");
     expect(normalizeGroup("bogus")).toBe("experiment");
+    // An old link: the server's list of runs does not name the model.
+    expect(normalizeGroup("model")).toBe("experiment");
   });
 
   it("counts target types", () => {
@@ -112,6 +114,8 @@ describe("config lines and groups", () => {
       targetMix([run("#4A"), run("#4B"), run("#4C", { target_type: "agent" })]),
     ).toBe("Prompt ×2 · Agent ×1");
     expect(targetMix([run("#1A")])).toBe("Prompt");
+    // As the server lists runs: without a type.
+    expect(targetMix([{ run_id: "a" }, { run_id: "b" }])).toBe("");
   });
 
   it("shows split coverage", () => {

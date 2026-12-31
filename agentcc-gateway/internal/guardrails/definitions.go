@@ -314,10 +314,13 @@ const unreadMessage = "the tools and other fields were not read completely"
 
 // recordedResult is what the result cr of the check name is recorded as, and the
 // action it is recorded with: what was found in the messages and outside them
-// (CheckResult.Places), each when its own score is over the threshold. A match
-// outside the messages refuses no request, so with the action block it is
-// recorded as logged. A check that did not read every place is recorded whatever
-// it found, and the gateway's own log has a warning.
+// (CheckResult.Places), each when its own score is over the threshold. Under
+// redact, matches outside the messages that cannot be rewritten refuse the
+// request (CheckResult.Unwritten); under block, secret-detection reports a
+// secret outside the messages that would be sent unchanged as a match in cr,
+// while any other match outside the messages is recorded as logged. A check
+// that did not read every place is recorded whatever it found, and the
+// gateway's own log has a warning.
 func recordedResult(name string, cr *CheckResult, action Action, threshold float64) (*CheckResult, Action) {
 	if cr == nil || cr.Err != nil || cr.Places == nil && !cr.Unread {
 		return cr, action

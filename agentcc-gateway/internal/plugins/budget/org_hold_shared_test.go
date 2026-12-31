@@ -79,7 +79,7 @@ func TestSharedHoldWithALostReplyIsReleased(t *testing.T) {
 
 // A level that limits other models only holds nothing for this one.
 func TestLevelWithNoLimitForTheModelHoldsNothing(t *testing.T) {
-	level := &tenant.BudgetLevelConfig{PerModel: map[string]float64{"claude-sonnet-4": 1}}
+	level := &tenant.BudgetLevelConfig{PerModelAlone: true, PerModel: map[string]float64{"claude-sonnet-4": 1}}
 	p, shared := sharedHoldPlugin(level)
 	admit(t, p, holdRulesRC("gpt-4o"))
 	if n := shared.held(); n != 0 {

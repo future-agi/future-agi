@@ -34,7 +34,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.viewsets import ModelViewSet
 
-from common.utils.page_limits import clamp_page_size, enforce_page_size
+from common.utils.page_limits import clamp_page_size
 from model_hub.models.choices import AnnotationTypeChoices
 from model_hub.models.develop_annotations import AnnotationsLabels
 from model_hub.models.score import Score
@@ -42,6 +42,7 @@ from model_hub.serializers.develop_annotations import (
     AnnotationProjectVersionMapperSerializer,
 )
 from tfc.routers import primary_required, uses_db
+from tfc.utils.api_contracts import read_only_post
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     no_rows_q,
@@ -49,7 +50,6 @@ from tfc.utils.base_viewset import (
 )
 from tfc.utils.error_codes import get_error_message, get_specific_error_message
 from tfc.utils.general_methods import GeneralMethods
-from tfc.utils.pagination import MAX_PAGE_SIZE
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.db_routing import DATABASE_FOR_PROJECT_VERSION_IDS
 from tracer.models.custom_eval_config import CustomEvalConfig
@@ -795,11 +795,10 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 f"Error updating Project Version Winner: {get_error_message('ERROR_UPDATING_PROJECT_VERSION_WINNNER')}"
             )
 
+    # The CSV of the runs the page already shows; nothing is stored.
+    @read_only_post
     @action(detail=False, methods=["post"])
     def get_export_data(self, request, *args, **kwargs):
-        # The CSV has no row count or next page to show that rows are missing, so
-        # a page over the limit is refused, never shortened.
-        enforce_page_size(request.query_params.get("page_size"))
         try:
             serializer = ProjectVersionExportSerializer(data=request.data)
             if serializer.is_valid():
@@ -1315,7 +1314,6 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
                 self.request.query_params.get("page_number"),
                 self.request.query_params.get("page_size"),
                 default_page_size=30,
-                max_page_size=MAX_PAGE_SIZE,
             )
             start = page_number * page_size
             end = start + page_size
@@ -1626,9 +1624,7 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             # Pinned to the version's project: the same trace id can exist in
             # another project, whose spans must not enter these metrics.
             # Only scalar metrics are read here (latency, cost, tokens and the
-            # parent/trace ids): no content and no trajectory pointer column
-            # is projected and nothing is hydrated, so an items_v1 span whose
-            # items are not readable yet cannot fail the run's insights.
+            # parent/trace ids).
             #
             # CH stores parent_span_id as non-nullable String (schema 001);
             # root spans have an empty string. Mirror the original

@@ -4,21 +4,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "src/utils/test-utils";
 
 import GatewaySettingsSection from "../../../settings/GatewaySettingsSection";
-import { GATEWAY_ADMIN_NOTICE } from "../../../constants/gatewayAdmin";
+import {
+  GATEWAY_ADMIN_NOTICE,
+  GATEWAY_GENERAL_NOTICE,
+} from "../../../constants/gatewayAdmin";
 import { expectAdminOnly, expectEditable } from "../../../testing/adminOnly";
 
 // Gateway settings as a Member or a Viewer: the reason they cannot change
 // it is a visible line under the title, and Health check and Reload config
 // stay disabled with their "Owner or Admin only" name.
 
-const state = vi.hoisted(() => ({ role: "Member" }));
+const state = vi.hoisted(() => ({ role: "Member", tab: undefined }));
 
 vi.mock("react-router-dom", async () => {
   const actual = await vi.importActual("react-router-dom");
   return {
     ...actual,
     useNavigate: () => vi.fn(),
-    useParams: () => ({ tab: undefined }),
+    useParams: () => ({ tab: state.tab }),
     useSearchParams: () => [new URLSearchParams(""), vi.fn()],
   };
 });
@@ -112,24 +115,35 @@ const renderPage = async () => {
 
 beforeEach(() => {
   state.role = "Member";
+  state.tab = undefined;
 });
 
 describe("Gateway settings reason line", () => {
+  // A Member changes the email alerts on General, so the line there names the
+  // two actions that need an Owner or Admin, not the whole page.
   it.each(["Member", "Viewer"])(
     "shows a %s the reason once while its actions stay disabled",
     async (role) => {
       state.role = role;
       await renderPage();
-      expect(screen.getAllByText(GATEWAY_ADMIN_NOTICE)).toHaveLength(1);
+      expect(screen.getAllByText(GATEWAY_GENERAL_NOTICE)).toHaveLength(1);
+      expect(screen.queryByText(GATEWAY_ADMIN_NOTICE)).toBeNull();
       expectAdminOnly(screen.getByRole("button", { name: "Health check" }));
       expectAdminOnly(screen.getByRole("button", { name: "Reload config" }));
     },
   );
 
+  it("tells a Member the whole tab needs an Owner or Admin on Org config", async () => {
+    state.tab = "org-config";
+    await renderPage();
+    expect(screen.getAllByText(GATEWAY_ADMIN_NOTICE)).toHaveLength(1);
+    expect(screen.queryByText(GATEWAY_GENERAL_NOTICE)).toBeNull();
+  });
+
   it.each(["Owner", "Admin"])("shows an %s no reason line", async (role) => {
     state.role = role;
     await renderPage();
-    expect(screen.queryByText(GATEWAY_ADMIN_NOTICE)).toBeNull();
+    expect(screen.queryByTestId("gateway-admin-notice")).toBeNull();
     expectEditable(screen.getByRole("button", { name: "Reload config" }));
   });
 });

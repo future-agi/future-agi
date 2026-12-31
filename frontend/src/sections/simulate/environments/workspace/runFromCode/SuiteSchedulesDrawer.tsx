@@ -14,6 +14,7 @@ import {
 } from "@mui/material";
 
 import Iconify from "src/components/iconify";
+import { getApiErrorText } from "src/utils/apiError";
 import { useNamedSuites } from "src/api/simulate-environments/namedSuites";
 import {
   useCreateSuiteSchedule,
@@ -265,7 +266,9 @@ function CreateForm({
         }
       />
       {create.isError && (
-        <Alert severity="error">{SCHEDULE_COPY.saveError}</Alert>
+        <Alert severity="error">
+          {getApiErrorText(create.error) || SCHEDULE_COPY.saveError}
+        </Alert>
       )}
       <Stack direction="row" spacing={1} justifyContent="flex-end">
         <Button size="small" onClick={onDone}>

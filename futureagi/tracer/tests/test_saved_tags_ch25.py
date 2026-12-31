@@ -7,7 +7,6 @@ pointed at it, so every write and every tenancy lookup runs against real tables.
 import json
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -939,8 +938,6 @@ def tags_ch(saved_ch, monkeypatch):
     """Point the current-tags reads at the private database too."""
     reader = CHSpanReader.__new__(CHSpanReader)
     reader._client = saved_ch
-    # Only the tags column is read, so no trajectory hydration is involved.
-    reader._traj_state = lambda: SimpleNamespace(projects_pointers=False)
     monkeypatch.setattr(current_tags, "get_reader", lambda: nullcontext(reader))
     for module in (current_tags, trace_tags):
         monkeypatch.setattr(

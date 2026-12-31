@@ -1129,6 +1129,10 @@ class TestStartTestExecution:
                 reason="Free plan limit reached",
             )
 
+        monkeypatch.setattr(
+            "simulate.views.alk_simulate_ingestion.predates_pricing_v2",
+            lambda organization_id: False,
+        )
         monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
         monkeypatch.setattr(metering, "check_usage", refuse)
 
@@ -1164,6 +1168,10 @@ class TestStartTestExecution:
                 reason="Free plan limit reached",
             )
 
+        monkeypatch.setattr(
+            "simulate.views.alk_simulate_ingestion.predates_pricing_v2",
+            lambda organization_id: False,
+        )
         monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: False)
         monkeypatch.setattr(metering, "check_usage", check)
         url = f"{ALK_BASE}/run-tests/{run_test.id}/test-executions/"
@@ -11533,14 +11541,30 @@ class TestHostedChatTargetKey:
         assert name not in child_env
 
     @pytest.mark.parametrize("name", [*_ALLOWLISTED_CHILD_ENV_EXACT, "LC_CTYPE"])
-    def test_allowlisted_worker_value_is_passed_through(self, monkeypatch, name):
+    def test_allowlisted_worker_value_is_passed_through(
+        self, monkeypatch, settings, name
+    ):
         from simulate.temporal.activities.hosted_runner import _child_environment
 
+        # Self-hosted: Cloud leaves out the worker's Vapi public key (next test).
+        settings.CLOUD_DEPLOYMENT = ""
         monkeypatch.setenv(name, "test-value")
 
         child_env = _child_environment(_chat_job({}))
 
         assert child_env[name] == "test-value"
+
+    def test_cloud_worker_vapi_public_key_is_not_inherited(self, monkeypatch, settings):
+        from simulate.temporal.activities.hosted_runner import _child_environment
+
+        settings.CLOUD_DEPLOYMENT = "US"
+        monkeypatch.setenv("VAPI_PUBLIC_API_KEY", "test-value")
+        monkeypatch.setenv("VAPI_ASSISTANT_ID", "test-value")
+
+        child_env = _child_environment(_chat_job({}))
+
+        assert "VAPI_PUBLIC_API_KEY" not in child_env
+        assert child_env["VAPI_ASSISTANT_ID"] == "test-value"
 
     def test_allowlist_literal_matches_the_module(self):
         from simulate.temporal.activities import hosted_runner as hr
@@ -14491,6 +14515,12 @@ def test_alk_ingested_voice_result_ignores_caller_cost_cents_and_spoofed_marker(
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.pricing_v2", pv2_mod)
     monkeypatch.setitem(sys.modules, "ee.cloud.billing.consumer", consumer_mod)
     monkeypatch.setattr(harness_usage, "is_oss", lambda: False)
+    # The plan limit needs the real billing package; this test is about costs.
+    monkeypatch.setattr(
+        harness_usage,
+        "check_harness_action",
+        lambda *_args, **_kwargs: {"allowed": True},
+    )
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", emitted.append)

@@ -21,10 +21,9 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 )
 
-// On an own key, a budget takes the provider's price for a long prompt when the
+// On an own key, every limit takes the provider's price for a long prompt when the
 // gateway's own count of the prompt reaches that size, and not before: a call that
-// fits its limit at the normal price is served. The maximum of a call and the
-// budget of a run count the most that the prompt can be.
+// fits its limit at the normal price is served.
 func TestOwnKeyLimitsTakeTheLongPriceByTheGatewaysCount(t *testing.T) {
 	const model, long = "acme/long", 272000
 	ctx, cancel := context.WithCancel(context.Background())
@@ -47,13 +46,11 @@ func TestOwnKeyLimitsTakeTheLongPriceByTheGatewaysCount(t *testing.T) {
 		limit         float64
 		in, out       float64 // the price of the estimate
 		served        bool
-		servedByCap   bool
 	}{
-		{"150,000 words", words(150000), 10, 0.00004, 0.0002, true, false},
-		{"one word below the long price", words(above - 1), 15, 0.00004, 0.0002, true, false},
-		{"above it", words(above), 15, 0.00008, 0.0003, false, false},
-		{"a picture in a short prompt", `[{"type":"text","text":"hello"},{"type":"image_url","image_url":{"url":"https://example.test/a.png"}}]`, 0.3, 0.00004, 0.0002, true, false},
-		{"a short prompt", `"hello"`, 0.3, 0.00004, 0.0002, true, true},
+		{"150,000 words", words(150000), 10, 0.00004, 0.0002, true},
+		{"one word below the long price", words(above - 1), 15, 0.00004, 0.0002, true},
+		{"above it", words(above), 15, 0.00008, 0.0003, false},
+		{"a picture in a short prompt", `[{"type":"text","text":"hello"},{"type":"image_url","image_url":{"url":"https://example.test/a.png"}}]`, 0.3, 0.00004, 0.0002, true},
 	} {
 		content := tc.content
 		calls := 0
@@ -113,7 +110,6 @@ func TestOwnKeyLimitsTakeTheLongPriceByTheGatewaysCount(t *testing.T) {
 					t.Fatal(err)
 				}
 				rerun := d.plugins[len(d.plugins)-1].(*agentbudget.Plugin)
-				rerun.UseModelFacts(ownKeyFacts)
 				rc := call()
 				rc.Agent.RunID, rc.Agent.BudgetUSD = fmt.Sprint("run-", time.Now().UnixNano()), &tc.limit
 				err := run(rerun, rc)
@@ -124,12 +120,8 @@ func TestOwnKeyLimitsTakeTheLongPriceByTheGatewaysCount(t *testing.T) {
 			},
 		} {
 			t.Run(tc.name+"/"+name, func(t *testing.T) {
-				served := tc.served
-				if name == "per-call cap" || name == "run budget" {
-					served = tc.servedByCap
-				}
-				if err := refusal(t); (err == nil) != served {
-					t.Errorf("refusal = %v, want served = %t", err, served)
+				if err := refusal(t); (err == nil) != tc.served {
+					t.Errorf("refusal = %v, want served = %t", err, tc.served)
 				}
 			})
 		}

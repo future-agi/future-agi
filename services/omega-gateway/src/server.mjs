@@ -55,6 +55,7 @@ import {
 } from "./credential.mjs";
 import {
   CSP_REPORT_PATH,
+  isCspReportPath,
   readCspReport,
   securityHeaders,
   serveStatic,
@@ -741,7 +742,7 @@ async function handle(
       preflightPath !== null &&
       !PROBE_PATHS.includes(preflight.path) &&
       !PROBE_PATHS.includes(preflightPath) &&
-      !(isConsole && preflight.path === CSP_REPORT_PATH)
+      !(isConsole && isCspReportPath(preflight.path))
     ) {
       let decision = decidePreflight(preflightPath, manifest);
       if (!decision.allowed && decision.reason === "route_not_in_manifest") {
@@ -825,7 +826,7 @@ async function handle(
   }
   if (
     isConsole &&
-    target.path === CSP_REPORT_PATH &&
+    isCspReportPath(target.path) &&
     request.method === "POST"
   ) {
     const report = await readCspReport(request);

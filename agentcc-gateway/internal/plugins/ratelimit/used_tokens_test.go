@@ -180,6 +180,36 @@ func TestManyCallsAtOnceUnderATokenLimit(t *testing.T) {
 	}
 }
 
+// A running call holds one token for four characters of its prompt, whatever the text is, as
+// it did in v1.68. Where the organization chose that a call has to fit first, the text that
+// takes more tokens than English does counts higher.
+func TestTheHoldOfARunningCallIsTheSameForEveryText(t *testing.T) {
+	for name, piece := range map[string]string{
+		"prose":   "word ",
+		"numbers": `{"id":12345,"value":67.891},`,
+		"base64":  "aGVsbG8gd29ybGQ5MTIzNDU2Nzg5",
+		"chinese": "你好世界",
+	} {
+		t.Run(name, func(t *testing.T) {
+			prompt := strings.Repeat(piece, 100_000/len(piece)) // 25,000 tokens
+			l := newTokenLimits(t, tenant.RateLimitConfig{GlobalTPM: 60_000}, 0)
+			for i := range 3 {
+				if refused := l.begins(l.call(prompt, 200)); refused != nil {
+					t.Fatalf("call %d, beside %d that run: %v", i+1, i, refused)
+				}
+			}
+			if refused := l.begins(l.call(prompt, 200)); refused == nil {
+				t.Error("a fourth call is let through, beside three that hold more than the limit")
+			}
+
+			chosen := newTokenLimits(t, tenant.RateLimitConfig{GlobalTPM: 40_000, DefaultOutputTokens: 100}, 0)
+			if refused := chosen.begins(chosen.call(prompt, 200)); (refused == nil) != (name == "prose") {
+				t.Errorf("with default_output_tokens, under 40,000: %v", refused)
+			}
+		})
+	}
+}
+
 // A key's own limit and the organization's for each key hold side by side, and GET /v1/key
 // says the lower one.
 func TestAKeysOwnTokenLimitBesideThatOfEachKey(t *testing.T) {

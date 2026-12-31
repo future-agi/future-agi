@@ -202,6 +202,14 @@ func (m *Metering) checkUsage(ctx context.Context, orgID, eventType string, amou
 		allowance, hasAllowance, allowErr := m.resolveHardCapAllowance(
 			ctx, orgID, plan, dimension, overrideRaw, oErr == nil && overrideRaw != "",
 		)
+		hasLifetime := lifetimeExistsCmd.Val() > 0
+		if allowErr == nil && hasLifetime && hasAllowance && allowance >= 0 {
+			// An organization from before Pricing V2 has monthly allowances, so
+			// its usage since it joined does not count against them.
+			var monthly bool
+			monthly, allowErr = m.isFromBeforePricingV2(ctx, orgID)
+			hasLifetime = !monthly
+		}
 		if allowErr != nil {
 			if isCounterStoreError(allowErr) {
 				return m.failOpen("allowance", orgID, dimension, allowErr)
@@ -211,7 +219,7 @@ func (m *Metering) checkUsage(ctx context.Context, orgID, eventType string, amou
 		}
 		if hasAllowance && allowance >= 0 {
 			now := m.now().UTC()
-			usageKey := ResolveUsageKey(orgID, dimension, now, lifetimeExistsCmd.Val() > 0)
+			usageKey := ResolveUsageKey(orgID, dimension, now, hasLifetime)
 
 			quotaCtx, cancel := context.WithTimeout(ctx, redisRequestTimeout)
 			var result int64

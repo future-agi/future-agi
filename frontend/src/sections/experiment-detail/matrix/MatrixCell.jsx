@@ -12,6 +12,8 @@ import {
   cellTintRate,
   cellTrialKind,
   erroredText,
+  evaluatorDefinition,
+  matrixEvaluatorName,
   unscoredResultText,
 } from "./matrixModel";
 import { fmtLatency } from "src/sections/common/Analysis/voiceSummaryModel";
@@ -266,38 +268,6 @@ const KIND_WORD = {
 // A finished try left out while one of its evaluations passed and another
 // gave no result (the matrix's `passed_evals`).
 const MISSING_WORD = "done · is missing a Pass/fail result";
-
-const bareEvalId = (key) => String(key).replace(/^eval:/, "");
-
-// Trial payloads can name a shared key, the evaluator name, or a run-local
-// metric ID. Resolve them to the definition before falling back to words.
-function evaluatorDefinition(key, defs) {
-  const id = bareEvalId(key);
-  return (
-    defs?.[key] ??
-    defs?.[id] ??
-    defs?.[`eval:${id}`] ??
-    Object.values(defs ?? {}).find((d) =>
-      [
-        d?.id,
-        d?.eval_id,
-        d?.name,
-        ...Object.values(d?.local_metric_ids ?? {}),
-      ].some((alias) => alias != null && bareEvalId(alias) === id),
-    )
-  );
-}
-
-export function matrixEvaluatorName(key, names, defs) {
-  const id = bareEvalId(key);
-  return (
-    evaluatorLabel(evaluatorDefinition(key, defs)) ||
-    names?.[key] ||
-    names?.[id] ||
-    names?.[`eval:${id}`] ||
-    evaluatorLabel(id)
-  );
-}
 
 export function matrixUnscoredResult(cell, names, defs) {
   if (!cell?.scores || !defs) return unscoredResultText(cell, names, defs);

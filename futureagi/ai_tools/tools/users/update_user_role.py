@@ -288,6 +288,7 @@ class UpdateUserRoleTool(BaseTool):
             except Workspace.DoesNotExist:
                 return ToolResult.not_found("Workspace", str(params.workspace_id))
 
+            workspace_name = workspace.display_name or workspace.name
             ws_role = Level.normalize_ws_role(params.new_role)
             if ws_role not in _WORKSPACE_ROLES:
                 return ToolResult.error(
@@ -300,7 +301,7 @@ class UpdateUserRoleTool(BaseTool):
             ).first()
             if membership is None:
                 return ToolResult.error(
-                    f"User {target_user.email} is not a member of workspace '{workspace.name}'.",
+                    f"User {target_user.email} is not a member of workspace '{workspace_name}'.",
                     error_code="NOT_FOUND",
                 )
             old_role = membership.role
@@ -319,7 +320,7 @@ class UpdateUserRoleTool(BaseTool):
                 [
                     ("User", f"{target_user.name} ({target_user.email})"),
                     ("Level", "Workspace"),
-                    ("Workspace", f"{workspace.name} (`{workspace.id}`)"),
+                    ("Workspace", f"{workspace_name} (`{workspace.id}`)"),
                     ("Previous Role", old_role or "—"),
                     ("New Role", params.new_role),
                 ]

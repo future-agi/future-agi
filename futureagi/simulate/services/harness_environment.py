@@ -3239,7 +3239,10 @@ def _contract_section(
     # Which tools the world's door stands in front of: actors act and faults apply only on those.
     section["door_reach"] = door_reach(contract)
     section["production_only"] = production_only(contract)
-    section["tool_status"] = tool_status(contract)
+    metadata = (job.payload or {}).get("metadata") or {}
+    section["tool_status"] = tool_status(
+        contract, released=bool(metadata.get("release_composition"))
+    )
     section["fault_targets"] = fault_targets(contract, rules, cast)
     section["untestable_rules"] = _contract_untestable_rules(job, contract)
     return section
@@ -3477,6 +3480,20 @@ def _amendments(value: Any) -> list[dict[str, str]]:
     return amendments
 
 
+def _source_facts(source: Mapping[str, Any]) -> dict[str, Any]:
+    """The source fields an answer gives, a remote agent's address as an agent page
+    shows one."""
+    from simulate.services.agent_definition import mask_websocket_url
+
+    return {
+        field: mask_websocket_url(source[field])
+        if field == "endpoint"
+        else source[field]
+        for field in _SOURCE_FIELDS
+        if source.get(field) is not None
+    }
+
+
 def _provenance(job: HostedHarnessJob, environment: Any) -> dict[str, Any]:
     """Where the contract was read from and what read it, from stored columns only."""
     source = (job.payload or {}).get("source") or {}
@@ -3484,11 +3501,7 @@ def _provenance(job: HostedHarnessJob, environment: Any) -> dict[str, Any]:
     started, completed = _authoring_window(attempt)
     managed = environment.get("managed") if isinstance(environment, dict) else None
     return {
-        "source": {
-            field: source.get(field)
-            for field in _SOURCE_FIELDS
-            if source.get(field) is not None
-        },
+        "source": _source_facts(source),
         "built_by": None if managed is None else ("alk" if managed else "repository"),
         "attempt": attempt.attempt_number if attempt else None,
         "snapshot": attempt.snapshot_name if attempt else None,
@@ -3714,11 +3727,7 @@ def _settings(job: HostedHarnessJob) -> dict[str, Any]:
     if type(settings["seed"]) is int:
         settings["seed"] = str(settings["seed"])
     settings["schema_version"] = payload.get("schema_version")
-    settings["source"] = {
-        field: source.get(field)
-        for field in _SOURCE_FIELDS
-        if source.get(field) is not None
-    }
+    settings["source"] = _source_facts(source)
     refs = agent.get("secret_refs") or {}
     settings["agent"] = {
         "connector": agent.get("connector"),

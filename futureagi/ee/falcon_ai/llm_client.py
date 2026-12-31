@@ -136,6 +136,18 @@ def _clean_optional(value: str | None) -> str | None:
     return cleaned or None
 
 
+def operator_provider() -> str | None:
+    """The provider the operator chose for Falcon chat and agent evaluators.
+
+    None keeps the managed gateway. FALCON_AI_PROVIDER alone does not leave it:
+    earlier versions ignored that name there, so an old value must not redirect
+    every chat after an upgrade. FALCON_AI_USE_PROVIDER=true asks for it.
+    """
+    if os.environ.get("FALCON_AI_USE_PROVIDER", "").strip().lower() != "true":
+        return None
+    return _clean_optional(os.environ.get("FALCON_AI_PROVIDER"))
+
+
 def _vertex_openai_base_url(project_id: str, location: str) -> str:
     """Return Google Vertex AI's OpenAI-compatible base URL for project/location."""
     clean_project = (project_id or "").strip()
@@ -376,7 +388,11 @@ class FalconLLMClient:
         base = (self.api_url or "").strip().rstrip("/")
         if base.endswith("/chat/completions"):
             return base
-        if base.endswith(("/openapi", "/openai", "/v1")):
+        if base.endswith(("/openapi", "/v1")):
+            return f"{base}/chat/completions"
+        # Google's address for a saved Gemini key ends in /openai and is
+        # complete. An operator's own address with that path takes /v1.
+        if self._require_explicit_credentials and base.endswith("/openai"):
             return f"{base}/chat/completions"
         return f"{base}/v1/chat/completions"
 

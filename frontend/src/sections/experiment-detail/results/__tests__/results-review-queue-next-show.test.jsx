@@ -24,6 +24,11 @@ const h = vi.hoisted(() => ({
   // What the page's toolbar is handed, and the page's columns.
   toolbars: [],
   columns: { columns: [], visibleIds: [] },
+  // The keys the page binds.
+  keys: null,
+  // What the page hands the row drawer and the grid's vote column.
+  drawer: null,
+  grid: null,
 }));
 vi.mock("src/api/develop/run-results", async () => {
   const actual = await vi.importActual("src/api/develop/run-results");
@@ -68,7 +73,9 @@ vi.mock("src/sections/common/ux/toast", async () => ({
 }));
 vi.mock("src/sections/common/ux/useShortcuts", async () => ({
   ...(await vi.importActual("src/sections/common/ux/useShortcuts")),
-  default: h.noop,
+  default: (surface, handlers) => {
+    if (surface === "results") h.keys = handlers;
+  },
 }));
 vi.mock("src/sections/common/CommandPalette/commandRegistry", () => ({
   useRegisterCommands: () => {},
@@ -137,7 +144,8 @@ vi.mock("../resultsColumns", () => ({
   scorePinFor: () => null,
 }));
 vi.mock("../ResultsGrid", () => ({
-  default: React.forwardRef(function Grid({ rows }, _ref) {
+  default: React.forwardRef(function Grid({ rows, ...props }, _ref) {
+    h.grid = props;
     return (
       <div data-testid="rows">
         {rows.map((r) => (
@@ -147,7 +155,12 @@ vi.mock("../ResultsGrid", () => ({
     );
   }),
 }));
-vi.mock("../ResultDrawer", () => ({ default: ({ grid }) => grid }));
+vi.mock("../ResultDrawer", () => ({
+  default: (props) => {
+    h.drawer = props;
+    return props.grid;
+  },
+}));
 vi.mock("../ResultsVerdict", () => ({ default: () => null }));
 // The toolbar's words for the shows, as on screen.
 vi.mock("../ResultsToolbar", () => ({
@@ -382,6 +395,30 @@ describe("The review queue's next show with Hide rows with no output off", () =>
     open();
     expect(h.toolbars.at(-1).showCounts).toEqual(COUNTED);
   });
+});
+
+describe("The drawer's votes", () => {
+  it("are those of the grid's column: this experiment, its runs in their order", () => {
+    open();
+    const { experimentId } = props;
+    expect(h.drawer).toMatchObject({ experimentId, voteRunIds: RUNS });
+    expect(h.grid).toMatchObject({ experimentId, runIds: RUNS });
+  });
+});
+
+describe("The page's keys that an open row panel also has", () => {
+  it.each(["next", "prev", "density", "reviewTab"])(
+    "%s works on the grid and leaves its key to the open panel",
+    (action) => {
+      open();
+      expect(h.keys[action].when()).toBe(true);
+      cleanup();
+      h.url = { ...h.url, row: "row-0" };
+      open();
+      expect(h.keys[action].when()).toBe(false);
+      expect(h.keys[action].reason).toMatch(/open row panel/);
+    },
+  );
 });
 
 describe("The review queue's next show with Hide rows with no output on", () => {

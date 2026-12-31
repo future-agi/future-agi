@@ -92,3 +92,17 @@ check_gateway_version_order() { # BACKEND_VERSION GATEWAY_VERSION
   fi
   return 0
 }
+
+# Refuses starting a backend with an older pinned fi-collector: once the
+# backend's release has encrypted the stored API keys, a fi-collector from
+# before that cannot check them and answers every trace with 401.
+# Empty, local, latest, dev or other non-semver tags are allowed.
+check_collector_version_order() { # BACKEND_VERSION COLLECTOR_VERSION
+  local backend_ver="${1:-}" collector_ver="${2:-}"
+  if semver_lt "$collector_ver" "$backend_ver"; then
+    printf 'FI_COLLECTOR_VERSION (%s) is older than the backend (%s): an older fi-collector can refuse every trace with 401 once the API keys are encrypted. Set FI_COLLECTOR_VERSION to %s too (or empty it to build fi-collector from this checkout), then run the installer again' \
+      "$collector_ver" "$backend_ver" "${backend_ver%%@*}" >&2
+    return 1
+  fi
+  return 0
+}

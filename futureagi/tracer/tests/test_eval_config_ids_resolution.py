@@ -943,7 +943,6 @@ def test_non_observe_span_list_shows_pass_fail_lists_as_pass_rate(monkeypatch):
     from simulate.utils import recording_visibility
     from tracer.selectors.trace_filter_reads import BoundedFilterPage
     from tracer.services import simulation_recordings
-    from tracer.services.clickhouse.v2 import trajectory_hydration
     from tracer.views import observation_span as observation_span_view
 
     pass_fail, choices = _list_eval_configs()
@@ -1059,11 +1058,6 @@ def test_non_observe_span_list_shows_pass_fail_lists_as_pass_rate(monkeypatch):
         observation_span_view,
         "update_span_column_config_based_on_annotations",
         lambda config, _labels, **_kwargs: config,
-    )
-    monkeypatch.setattr(
-        trajectory_hydration,
-        "read_state_snapshot",
-        lambda: contextlib.nullcontext(SimpleNamespace(projects_pointers=False)),
     )
     monkeypatch.setattr(
         recording_visibility, "organization_has_calls", lambda *_args: False

@@ -14,6 +14,7 @@ from drf_yasg.utils import swagger_serializer_method
 from rest_framework import serializers
 
 from evaluations.run_settings import run_settings
+from model_hub.utils.remote_address import shortened_config
 from simulate.models import (
     AgentDefinition,
     AgentVersion,
@@ -100,6 +101,10 @@ class SimulateEvalConfigSimpleSerializer(serializers.ModelSerializer):
             )
         if "config" in data:
             data["config"] = run_settings(data["config"])
+            # A binding may hold a copy of its template's config.
+            shown = shortened_config(data["config"])
+            if shown != data["config"] and cached_is_read_only_user(self.context):
+                data["config"] = shown
         return data
 
     def get_eval_group(self, obj):

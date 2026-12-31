@@ -4,6 +4,7 @@ import json
 from itertools import combinations
 from math import sqrt
 
+from model_hub.models.develop_dataset import Row
 from model_hub.models.evaluation import Evaluation, StatusChoices
 
 
@@ -81,6 +82,21 @@ def pair_stats(a, b, rows):
     }
 
 
+def _row_numbers(row_ids):
+    """The rows' numbers in the dataset, which counts from 1. Rows that are gone
+    for good, or old rows that share an order, are counted by their place."""
+    orders = {
+        str(row_id): order
+        for row_id, order in Row.all_objects.filter(pk__in=row_ids).values_list(
+            "id", "order"
+        )
+    }
+    numbers = [orders[row_id] for row_id in row_ids if orders.get(row_id) is not None]
+    if len(set(numbers)) != len(row_ids):
+        return list(range(1, len(row_ids) + 1))
+    return [number + 1 for number in numbers]
+
+
 def aggregate_run(header):
     records = Evaluation.objects.filter(
         organization_id=header.organization_id,
@@ -94,13 +110,14 @@ def aggregate_run(header):
         for record in records.order_by("created_at", "id")
     }
     rows = []
-    for index, row_id in enumerate(header.input_data["row_ids"]):
+    row_ids = header.input_data["row_ids"]
+    for row_id, row_number in zip(row_ids, _row_numbers(row_ids), strict=True):
         record = by_row.get(row_id)
         snapshot = (record.data or {}).get("jury", {}) if record else {}
         rows.append(
             {
                 "row_id": row_id,
-                "row_number": index + 1,
+                "row_number": row_number,
                 "evaluation_id": str(record.id) if record else None,
                 "seats": snapshot.get("seats", []),
                 "complete": snapshot.get("complete", False),

@@ -431,7 +431,9 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # harness skips of the owned session suites (see OWNED_SESSIONS), plus
         # the 6 Live View opt-in ALK contract and live-provider tests (#6269),
         # less the 5 omega_hub teardown tests that now run once
-        # scripts/omega-hub/teardown_bucket.py is present.
+        # scripts/omega-hub/teardown_bucket.py is present, less the 1 hosted
+        # sandbox job limit skip, now that the cloud overlay's billing.yaml has
+        # that row.
         # Each is under an exact, ticketed, owned and expiring rule.
         # The SIDECAR files' 2 skips are left out (see SIDECAR).
         self.assertEqual(self.MEASURED["total"], 576)
@@ -511,9 +513,10 @@ class RuntimeSkipRulesTest(unittest.TestCase):
         # The Slice F fixture seeds its Organization (#12733), so 3 more run.
         # The owned session suites run in their own job, so their 42 harness
         # skips are retired as well. The Omega Hub local teardown script now
-        # ships, so its 5 teardown skips are retired too. Their files may keep
-        # other rules, so the skip itself, by file and reason, must be
-        # unexpected again.
+        # ships, so its 5 teardown skips are retired too. The cloud overlay's
+        # billing.yaml has the hosted sandbox job limit row, so 1 more runs.
+        # Their files may keep other rules, so the skip itself, by file and
+        # reason, must be unexpected again.
         retired = self.MEASURED["retired"]["pairs"]
         self.assertEqual(sum(pair["tests"] for pair in retired), 400)
         self.assertFalse(

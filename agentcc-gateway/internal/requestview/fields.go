@@ -21,6 +21,7 @@ type Fields struct {
 	model string  // that the caller asked for
 	sends *string // where the one stands that the provider gets
 	read  func() ([]Field, string)
+	each  func(read func(role, text string)) // see EachText
 
 	done   bool
 	fields []Field
@@ -119,6 +120,20 @@ func (f *Fields) ChatRequest(context.Context) (*models.ChatCompletionRequest, st
 	return f.req, f.reason
 }
 
+// EachText calls read for each text of the request, with the role of its message, as long as
+// no messages are made of them. It reports whether it did.
+func (f *Fields) EachText(read func(role, text string)) bool {
+	if f.done || f.each == nil {
+		return false
+	}
+	f.each(func(role, text string) {
+		if text != "" {
+			read(role, text)
+		}
+	})
+	return true
+}
+
 func fieldRole(fl Field) string {
 	if fl.Role == "" {
 		return "user"
@@ -211,14 +226,14 @@ func Embedding(req *models.EmbeddingRequest) *Fields {
 func Image(req *models.ImageRequest) *Fields {
 	return NewFields(&req.Model, func() ([]Field, string) {
 		return append([]Field{{At: "prompt", Text: req.Prompt, Set: func(s string) { req.Prompt = s }}}, mediaOptionFields(req.Options)...), ""
-	})
+	}).withOptions(&req.Prompt, &req.Options)
 }
 
 // Speech is a text-to-speech request: the input it speaks, and the texts in its options.
 func Speech(req *models.SpeechRequest) *Fields {
 	return NewFields(&req.Model, func() ([]Field, string) {
 		return append([]Field{{At: "input", Text: req.Input, Set: func(s string) { req.Input = s }}}, mediaOptionFields(req.Options)...), ""
-	})
+	}).withOptions(&req.Input, &req.Options)
 }
 
 // audioUnread is why a transcription or translation cannot be read: what

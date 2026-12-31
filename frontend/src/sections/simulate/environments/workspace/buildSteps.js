@@ -4,6 +4,10 @@ import {
   designProgress,
   stages,
 } from "src/pages/dashboard/harness/harnessShared";
+import {
+  creditsFromCents,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
 import { CAPTURE_FAILURE_COPY } from "../buildEnvironment/buildPipeline.constants";
 import { AWAITING_USER_INPUT_STAGE } from "../myEnvironments.constants";
 import { FAILURE_ATTRIBUTION_COPY, HELD_END_COPY } from "./workspace.constants";
@@ -416,9 +420,10 @@ export function keptLine(
   return parts.length ? `${parts.join(", and ")}.` : "";
 }
 
-export const spentLine = (credits) =>
-  typeof credits === "number" && credits > 0
-    ? `Spent ${plural(Math.round(credits), "credit")} before it stopped.`
+// The build's consumption.ai_credits, which the API counts in cents.
+export const spentLine = (aiCredits) =>
+  typeof aiCredits === "number" && aiCredits > 0
+    ? `Spent ${formatRunCreditsWithUnit(creditsFromCents(aiCredits))} before it stopped.`
     : "";
 
 const TAB_WRITTEN_BY = {

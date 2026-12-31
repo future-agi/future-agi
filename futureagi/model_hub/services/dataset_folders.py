@@ -10,6 +10,7 @@ from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.dataset_folders import DatasetFolder
 from model_hub.models.dataset_stars import DatasetStar
 from model_hub.serializers.dataset_folders import FolderPathSerializer
+from model_hub.services import dataset_permissions
 from model_hub.views.develop_dataset import _request_dataset_queryset
 from tfc.middleware.workspace_context import get_current_workspace
 
@@ -37,8 +38,15 @@ def scope(request, *, lock=False):
 
 
 def visible_datasets(request):
+    """The datasets the list shows this person; the folder counts count these.
+
+    A dataset closed to the person is left out, as everywhere else: its name,
+    tags, metadata and scores are not theirs to read or to search.
+    """
     return (
-        _request_dataset_queryset(request)
+        dataset_permissions.visible_datasets(
+            request, _request_dataset_queryset(request)
+        )
         .filter(
             source__in=[
                 DatasetSourceChoices.DEMO.value,

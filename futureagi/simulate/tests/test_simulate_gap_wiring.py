@@ -184,6 +184,7 @@ class TestRecordingRehostAdmissionWiring:
                 "simulate.temporal.utils.rehost_admission.require_recording_rehost_admission",
                 side_effect=RecordingRehostRefused("LIMIT_REACHED", "Budget reached"),
             ),
+            patch.object(storage, "_existing_rehosted_audio", return_value=None),
             patch.object(storage, "safe_fetch") as mock_fetch,
             patch("tfc.utils.storage.upload_audio_to_s3") as mock_upload,
         ):

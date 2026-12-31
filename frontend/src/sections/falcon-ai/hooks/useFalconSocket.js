@@ -15,6 +15,7 @@ import {
   refreshRejectedSocketToken,
 } from "src/components/websocket/socket-auth";
 import useFalconStore from "../store/useFalconStore";
+import { getConversation } from "./useFalconAPI";
 
 const RECONNECT_BASE_DELAY = 1000;
 const MAX_RECONNECT_DELAY = 30000;
@@ -33,6 +34,32 @@ const FALCON_NO_RETRY_CLOSE_CODES = new Set([
 // the connection was usable.
 const backoffDelay = (attempt) =>
   Math.min(RECONNECT_BASE_DELAY * 2 ** attempt, MAX_RECONNECT_DELAY);
+
+// Loads a chat's messages again, unless another chat was opened or the next
+// message is already on its way.
+const reloadMessages = async (falconStore, conversationId) => {
+  const { selectionToken } = falconStore.getState();
+  try {
+    const data = await getConversation(conversationId);
+    const store = falconStore.getState();
+    if (
+      store.currentConversationId !== conversationId ||
+      store.selectionToken !== selectionToken ||
+      store.isStreaming
+    )
+      return;
+    const conversation = data.result || data;
+    store.setMessages(
+      (conversation.messages || []).map((m) => ({
+        ...m,
+        tool_calls: m.tool_calls || [],
+        completion_card: m.completion_card || null,
+      })),
+    );
+  } catch {
+    // The reply shows when the chat is opened again.
+  }
+};
 
 /**
  * WebSocket hook for Falcon AI streaming chat.
@@ -317,6 +344,17 @@ export const useFalconSocket = ({
 
           case "done": {
             setStreaming(false);
+            // A chat opened again while its reply was being written holds no
+            // message for it, so none of its text was shown. The server saves
+            // the reply before it sends "done".
+            const { currentConversationId, messages } = falconStore.getState();
+            if (
+              data?.message_id &&
+              data.conversation_id === currentConversationId &&
+              !messages.some((m) => m.id === data.message_id)
+            ) {
+              reloadMessages(falconStore, currentConversationId);
+            }
             break;
           }
 
@@ -521,10 +559,13 @@ export const useFalconSocket = ({
       const selectedCtx = store.selectedContext;
       const activeSkill = store.activeSkill;
 
-      // Build the context payload — override page if user chose a specific context
+      // Build the context payload — override page if user chose a specific context.
+      // An Imagine chat keeps its page, which is what offers the widget tool, and
+      // sends the choice beside it.
+      const contextKey = context?.page === "imagine" ? "focus" : "page";
       const contextPayload =
         selectedCtx && selectedCtx !== "auto"
-          ? { ...context, page: selectedCtx }
+          ? { ...context, [contextKey]: selectedCtx }
           : context;
 
       const payload = {
@@ -582,7 +623,8 @@ export const useFalconSocket = ({
         JSON.stringify({
           type: "feedback",
           message_id: messageId,
-          feedback,
+          // Taking a vote back sends none: the server stores that as "".
+          feedback: feedback ?? "",
         }),
       );
     }

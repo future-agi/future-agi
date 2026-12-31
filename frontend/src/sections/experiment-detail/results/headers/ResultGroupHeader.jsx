@@ -106,9 +106,16 @@ export function versionsDifferText(versions, runLabels) {
  * icon · name · direction · eval version · amber dot when the runs used
  * different eval versions · ⋮ menu. Rendered by CustomExperimentGroupHeader.
  */
-const ResultGroupHeader = ({ group }) => {
+const ResultGroupHeader = ({ group, onMenu }) => {
   const [anchor, setAnchor] = useState(null);
   const [point, setPoint] = useState(null);
+  // The grid keeps this header while its menu is open.
+  const menuOpen = !!anchor || !!point;
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    onMenu?.(true);
+    return () => onMenu?.(false);
+  }, [menuOpen, onMenu]);
   const btnRef = useRef(null);
   const rootRef = useRef(null);
   const hasItems = (group.menuItems ?? []).length > 0;
@@ -359,7 +366,7 @@ const ResultGroupHeader = ({ group }) => {
         anchorEl={point ? undefined : anchor}
         anchorReference={point ? "anchorPosition" : "anchorEl"}
         anchorPosition={point ?? undefined}
-        open={!!anchor || !!point}
+        open={menuOpen}
         onClose={() => {
           setAnchor(null);
           setPoint(null);
@@ -425,6 +432,8 @@ const ResultGroupHeader = ({ group }) => {
 };
 
 ResultGroupHeader.propTypes = {
+  /** Told when the header's own menu opens (true) and closes (false). */
+  onMenu: PropTypes.func,
   group: PropTypes.shape({
     key: PropTypes.string,
     kind: PropTypes.string,

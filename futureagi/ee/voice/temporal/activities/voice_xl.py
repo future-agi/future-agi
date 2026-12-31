@@ -594,9 +594,8 @@ async def fetch_verified_client_call_data(
                     primary_raw_log = {vapi_key: stored_vapi}
                 elif livekit_primary_matches and isinstance(stored_livekit, dict):
                     stored_primary = stored_livekit
-                    started_at = (
-                        call.started_at.isoformat() if call.started_at else None
-                    )
+                    started = call.started_at or call.created_at
+                    started_at = started.isoformat() if started else None
                     primary_raw_log = {ProviderChoices.LIVEKIT.value: stored_livekit}
                 else:
                     return FetchClientCallOutput(

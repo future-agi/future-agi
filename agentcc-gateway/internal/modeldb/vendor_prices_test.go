@@ -59,6 +59,17 @@ func TestAPriceForOneVendorCountsAtThatVendorOnly(t *testing.T) {
 			if lent := db.WithListPrices().ServedBy(tc.served...); !lent.listPrices {
 				t.Errorf("%s: the list prices of other vendors are lost", tc.name)
 			}
+			if prepaid := db.ForPrepaidKeys().ServedBy(tc.served...); !prepaid.prepaid || (prepaid.own != nil && !prepaid.own.prepaid) {
+				t.Errorf("%s, %s: prepaid flag is lost across ServedBy", tc.name, name)
+			}
+			for order, both := range map[string]*ModelDB{
+				"prepaid then list": db.ForPrepaidKeys().WithListPrices().ServedBy(tc.served...),
+				"list then prepaid": db.WithListPrices().ForPrepaidKeys().ServedBy(tc.served...),
+			} {
+				if !both.prepaid || !both.listPrices || (both.own != nil && !both.own.prepaid) {
+					t.Errorf("%s, %s (%s): flags lost across ServedBy (prepaid=%v listPrices=%v)", tc.name, name, order, both.prepaid, both.listPrices)
+				}
+			}
 		}
 	}
 	if db := New(list, map[string]ModelOverride{"any": overrides["any"], "maker/own": overrides["maker/own"]}); db.NamesVendors() {

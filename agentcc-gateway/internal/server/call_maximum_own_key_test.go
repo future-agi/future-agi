@@ -40,10 +40,10 @@ func answering(t *testing.T, answer http.HandlerFunc) *billingUpstream {
 }
 
 // A stream that breaks after a part of the answer counts in its run at the cost
-// that was recorded for it, or at the most that it can have cost when that is
-// more. Without a maximum only the recorded cost is known.
+// that was recorded for it, or at its estimate when that is more. Without a maximum
+// only the recorded cost is known.
 func TestACutStreamCountsInItsRun(t *testing.T) {
-	const words, most = 1_000, 8_590 // sent before the cut; micros for 2,000 tokens and the prompt, less a few
+	const words, most = 1_000, 8_000 // sent before the cut; micros for 2,000 tokens
 	for _, tc := range []struct {
 		name    string
 		headers []string
@@ -70,10 +70,10 @@ func TestACutStreamCountsInItsRun(t *testing.T) {
 	}
 }
 
-// Two fields make a provider charge more than the listed price of its tokens. A
-// call with a cost limit is refused for any value that is not known to cost the
-// listed price or less, wherever the field stands; without a limit it is served.
-func TestAFieldThatRaisesThePriceIsRefusedUnderAMaximum(t *testing.T) {
+// Two fields can make a provider charge more than the listed price of its tokens. A
+// call with a cost limit is served with them and counts at the listed price, wherever
+// the field stands.
+func TestAFieldThatRaisesThePriceIsServedUnderAMaximum(t *testing.T) {
 	limits := map[string][]string{
 		"a maximum":     {maxCostHdr, "0.05"},
 		"a run budget":  {"x-agentcc-run-id", "r", "x-agentcc-budget-usd", "0.05"},
@@ -87,124 +87,26 @@ func TestAFieldThatRaisesThePriceIsRefusedUnderAMaximum(t *testing.T) {
 		w := maxCall(srv, path, maxBody("gpt-cheap", "hi", `,"max_tokens":300`+extra, false), headers...)
 		return w, len(up.calls())
 	}
-	for _, tc := range []struct{ extra, field string }{
-		{`,"service_tier":""`, ""}, {`,"service_tier":null`, ""}, {`,"service_tier":"auto"`, ""}, {`,"service_tier":"default"`, ""},
-		{`,"service_tier":"standard"`, ""}, {`,"service_tier":"standard_only"`, ""}, {`,"service_tier":"on_demand"`, ""}, {`,"service_tier":"flex"`, ""},
-		{`,"service_tier":"priority"`, "service_tier"}, {`,"service_tier":"fast"`, "service_tier"}, {`,"service_tier":"AUTO"`, "service_tier"},
-		{`,"extra_body":{"service_tier":"priority"}`, "service_tier"},
-		{`,"speed":""`, ""}, {`,"speed":null`, ""}, {`,"speed":"standard"`, ""},
-		{`,"SERVICE_TIER":"priority"`, "service_tier"}, {`,"SERVICE_TIER":"flex"`, ""}, {`,"extra_body":{"Service_Tier":"priority"}`, "service_tier"},
-		{`,"Speed":"fast"`, "speed"}, {`,"Speed":"standard"`, ""}, {`,"extra_body":{"SPEED":"fast"}`, "speed"},
-		{`,"speed":"fast"`, "speed"}, {`,"speed":2`, "speed"}, {`,"extra_body":{"speed":"fast"}`, "speed"},
+	for _, extra := range []string{
+		`,"service_tier":"auto"`, `,"service_tier":"flex"`, `,"service_tier":"priority"`, `,"service_tier":"scale"`,
+		`,"extra_body":{"service_tier":"priority"}`, `,"speed":"standard"`, `,"speed":"fast"`, `,"extra_body":{"speed":"fast"}`,
 	} {
 		for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
-			if path == "/v1/messages" && strings.Contains(tc.extra, "extra_body") {
-				continue // not a field of Messages: it is not read and not sent
+			for name, headers := range limits {
+				if path == "/v1/messages" && name == "a run budget" {
+					continue // Messages takes no call in a run with a budget
+				}
+				if w, calls := send(t, maxOptions{}, path, extra, headers...); w.Code != http.StatusOK || calls != 1 {
+					t.Errorf("%s%s, %s: HTTP %d, %d calls sent: %s", path, extra, name, w.Code, calls, w.Body)
+				}
 			}
-			t.Run(path+tc.extra, func(t *testing.T) {
-				w, calls := send(t, maxOptions{}, path, tc.extra, limits["a maximum"]...)
-				if tc.field == "" {
-					if w.Code != http.StatusOK || calls != 1 {
-						t.Fatalf("HTTP %d, %d calls sent: %s", w.Code, calls, w.Body)
-					}
-					return
-				}
-				if w.Code != http.StatusPaymentRequired || calls != 0 || errorCode(t, w) != "call_cap_unenforceable" || !strings.Contains(w.Body.String(), `The field \"`+tc.field+`\"`) || !strings.Contains(w.Body.String(), "without a cost limit or a run budget") {
-					t.Fatalf("HTTP %d, %d calls sent, want a 402 that names %s: %s", w.Code, calls, tc.field, w.Body)
-				}
-				if w, calls = send(t, maxOptions{}, path, tc.extra); w.Code != http.StatusOK || calls != 1 {
-					t.Errorf("without a limit: HTTP %d, %d calls sent: %s", w.Code, calls, w.Body)
-				}
-				if w, calls = send(t, maxOptions{unpriced: true}, path, tc.extra, limits["a maximum"]...); w.Code != http.StatusOK || calls != 1 {
-					t.Errorf("unpriced_under_cap allow: HTTP %d, %d calls sent: %s", w.Code, calls, w.Body)
-				}
-			})
 		}
 	}
-	for name, headers := range limits {
-		if w, calls := send(t, maxOptions{}, "/v1/chat/completions", `,"service_tier":"priority"`, headers...); w.Code != http.StatusPaymentRequired || calls != 0 {
-			t.Errorf("%s: HTTP %d, %d calls sent, want a 402: %s", name, w.Code, calls, w.Body)
-		}
-	}
-	// The Responses API refuses every cost limit, also in the background, so the
-	// fields need no check there.
+	// The Responses API refuses every cost limit, also in the background.
 	for _, extra := range []string{"", `,"background":true`, `,"service_tier":"priority"`} {
 		w, calls := send(t, maxOptions{}, "/v1/responses", `,"input":"hi"`+extra, limits["a maximum"]...)
 		if w.Code != http.StatusPaymentRequired || calls != 0 || errorCode(t, w) != "call_cap_unenforceable" {
 			t.Errorf("responses %s: HTTP %d, %d calls sent: %s", extra, w.Code, calls, w.Body)
-		}
-	}
-}
-
-// Of two spellings the gateway sends one, or both: what goes out under a maximum
-// never asks for the dearer tier.
-func TestTheDearerSpellingOfAFieldIsNotSentUnderAMaximum(t *testing.T) {
-	for _, extra := range []string{
-		`,"service_tier":"auto","SERVICE_TIER":"priority"`, `,"SERVICE_TIER":"priority","service_tier":"auto"`,
-		`,"Service_Tier":"auto","SERVICE_TIER":"priority"`, `,"SERVICE_TIER":"priority","Service_Tier":"auto"`,
-		`,"service_tier":"priority","SERVICE_TIER":"auto"`, `,"service_tier":"auto","extra_body":{"SERVICE_TIER":"priority"}`,
-		`,"speed":"standard","Speed":"fast"`, `,"Speed":"fast","speed":"standard"`, `,"SPEED":"standard","Speed":"fast"`,
-		`,"speed":"standard","extra_body":{"Speed":"fast"}`,
-	} {
-		for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
-			t.Run(path+extra, func(t *testing.T) {
-				var mu sync.Mutex
-				var sent []string
-				up := answering(t, func(w http.ResponseWriter, r *http.Request) {
-					b, _ := io.ReadAll(r.Body)
-					mu.Lock()
-					defer mu.Unlock()
-					sent = append(sent, string(b))
-					w.WriteHeader(http.StatusBadRequest)
-				})
-				srv := adapterGateway(t, up, "gpt-cheap", maxOptions{}, nil)
-				w := maxCall(srv, path, maxBody("gpt-cheap", "hi", `,"max_tokens":300`+extra, false), maxCostHdr, "0.05")
-				mu.Lock()
-				defer mu.Unlock()
-				t.Logf("HTTP %d %s, sent %v", w.Code, errorCode(t, w), sent)
-				if len(sent) == 0 && w.Code != http.StatusPaymentRequired && w.Code != http.StatusBadRequest {
-					t.Errorf("HTTP %d and nothing sent: %s", w.Code, w.Body)
-				}
-				if all := strings.Join(sent, ""); strings.Contains(all, "priority") || strings.Contains(all, "fast") {
-					t.Errorf("sent %s", all)
-				}
-			})
-		}
-	}
-}
-
-// A field can be sent in another spelling, or with an escaped name. On every
-// route the call is then refused under a maximum, or goes out without the field.
-func TestNoSpellingOfADearerFieldIsSentUnderAMaximum(t *testing.T) {
-	for _, field := range []string{`"Speed":"fast"`, `"SERVICE_TIER":"priority"`, `"\u0073peed":"fast"`, `"\u0073ervice_tier":"priority"`} {
-		for _, route := range []struct{ name, path, extra string }{
-			{"chat", "/v1/chat/completions", `,` + field},
-			{"extra_body", "/v1/chat/completions", `,"extra_body":{` + field + `}`},
-			{"Messages", "/v1/messages", `,` + field},
-			{"Responses", "/v1/responses", `,"input":"hi",` + field},
-		} {
-			t.Run(route.name+"/"+field, func(t *testing.T) {
-				var mu sync.Mutex
-				var sent []string
-				up := answering(t, func(w http.ResponseWriter, r *http.Request) {
-					b, _ := io.ReadAll(r.Body)
-					mu.Lock()
-					defer mu.Unlock()
-					sent = append(sent, string(b))
-					w.WriteHeader(http.StatusBadRequest)
-				})
-				srv := adapterGateway(t, up, "gpt-cheap", maxOptions{}, nil)
-				w := maxCall(srv, route.path, maxBody("gpt-cheap", "hi", `,"max_tokens":300`+route.extra, false), maxCostHdr, "0.05")
-				mu.Lock()
-				defer mu.Unlock()
-				t.Logf("HTTP %d %s, sent %v", w.Code, errorCode(t, w), sent)
-				if all := strings.Join(sent, ""); strings.Contains(all, "priority") || strings.Contains(all, "fast") {
-					t.Errorf("sent %s", all)
-				}
-				if len(sent) == 0 && w.Code != http.StatusPaymentRequired {
-					t.Errorf("HTTP %d and nothing sent, want a 402: %s", w.Code, w.Body)
-				}
-			})
 		}
 	}
 }
@@ -224,10 +126,9 @@ func adapterGateway(t *testing.T, up *billingUpstream, model string, o maxOption
 	return srv
 }
 
-// A tool that the provider runs has its own fee and adds text to the prompt, so a
-// maximum for one call refuses it. A tool that the caller runs passes, and so does
-// what the adapter does not send.
-func TestAToolThatTheProviderRunsIsRefusedUnderAMaximum(t *testing.T) {
+// A tool that the provider runs has its own fee, which the estimate does not have. Under
+// a maximum the call is sent as without one, and so is one with a tool of the caller.
+func TestAToolThatTheProviderRunsIsSentUnderAMaximum(t *testing.T) {
 	type adapter = func(id string, pc config.ProviderConfig) (providers.Provider, error)
 	toAnthropic := adapter(func(id string, pc config.ProviderConfig) (providers.Provider, error) { return anthropic.New(id, pc) })
 	toGemini := adapter(func(id string, pc config.ProviderConfig) (providers.Provider, error) { return gemini.New(id, pc) })
@@ -241,45 +142,23 @@ func TestAToolThatTheProviderRunsIsRefusedUnderAMaximum(t *testing.T) {
 	for _, tc := range []struct {
 		extra   string
 		adapter adapter // nil is an OpenAI format, on a GPT model
-		tool    string  // "" passes
 	}{
-		{tools(`{"type":"web_search_20250305","name":"web_search"}`), toAnthropic, "web_search_20250305"},
-		{tools(`{"type":"web_fetch_20250910","name":"web_fetch"}`), toAnthropic, "web_fetch_20250910"},
-		{tools(`{"type":"code_execution_20250825","name":"code_execution"}`), toAnthropic, "code_execution_20250825"},
-		{tools(`{"type":"mcp_toolset","mcp_server_name":"a"}`), toAnthropic, "mcp_toolset"},
-		{tools(`{"type":"nobody_knows_it"}`), toAnthropic, "nobody_knows_it"},
-		{tools(`{"type":"nobody_knows_it"}`), nil, "nobody_knows_it"},
-		{tools(`{"a":{},"b":{}}`), nil, "tools"},
-		{tools(`{"type":"openrouter:web_search"}`), nil, "openrouter:web_search"},
-		{tools(`{"google_search":{}}`), nil, "google_search"},
-		{tools(`{"googleSearch":{}}`), toGemini, "google_search"},
-		{tools(`{"google_search_retrieval":{}}`), toGemini, "google_search_retrieval"},
-		{tools(`{"type":"url_context"}`), toGemini, "url_context"},
-		{`,"mcp_servers":[{"type":"url","url":"https://example.test","name":"a"}]`, nil, "mcp_servers"},
-		{`,"MCP_Servers":[{"type":"url","url":"https://example.test","name":"a"}]`, nil, "mcp_servers"},
-		{`,"mcp_servers":[],"MCP_Servers":[{"type":"url","url":"https://example.test","name":"a"}]`, nil, "mcp_servers"},
-		{`,"web_search_options":{}`, nil, "web_search_options"},
-		{`,"web_search_options":{ }`, nil, "web_search_options"},
-		{`,"Web_Search_Options":{}`, nil, "web_search_options"},
-		{`,"extra_body":{"Web_Search_Options":{}}`, nil, "web_search_options"},
-		{`,"extra_body":{"web_search_options":{}}`, nil, "web_search_options"},
-		{`,"search_parameters":{"mode":"on"}`, nil, "search_parameters"},
+		{tools(`{"type":"web_search_20250305","name":"web_search"}`), toAnthropic},
+		{tools(`{"type":"code_execution_20250825","name":"code_execution"}`), toAnthropic},
+		{tools(`{"type":"openrouter:web_search"}`), nil},
+		{tools(`{"googleSearch":{}}`), toGemini},
+		{tools(`{"type":"url_context"}`), toGemini},
+		{`,"mcp_servers":[{"type":"url","url":"https://example.test","name":"a"}]`, nil},
+		{`,"web_search_options":{}`, nil},
+		{`,"extra_body":{"web_search_options":{}}`, nil},
+		{`,"search_parameters":{"mode":"on"}`, nil},
+		{`,"plugins":[{"id":"web"}]`, nil},
 
-		{tools(`{"type":"bash_20250124","name":"bash"}`), toAnthropic, ""},
-		{tools(`{"type":"text_editor_20250728","name":"e"}`), toAnthropic, ""},
-		{tools(`{"type":"computer_20250124","name":"computer","display_width_px":1,"display_height_px":1}`), toAnthropic, ""},
-		{tools(`{"type":"memory_20250818","name":"memory"}`), toAnthropic, ""},
-		{tools(`{"type":"custom","custom":{"name":"c"}}`), nil, ""},
-		{`,"tools":[` + fn + `]`, nil, ""},
-		{`,"web_search_options":null,"mcp_servers":[]`, nil, ""},
-		{`,"web_search_options":[ ],"mcp_servers":[ ]`, nil, ""},
-		{`,"mcp_servers":{ }`, nil, ""},
-		// Not sent by these adapters.
-		{`,"web_search_options":{},"mcp_servers":[{"type":"url","url":"https://example.test","name":"a"}]`, toAnthropic, ""},
-		{tools(`{"type":"nobody_knows_it"}`), toGemini, ""},
-		{tools(`{"type":"nobody_knows_it"}`), toCohere, ""},
-		{tools(`{"type":"nobody_knows_it"}`), toBedrock, ""},
-		{`,"plugins":[{"id":"web"}]`, nil, ""}, // the address is not OpenRouter's
+		{tools(`{"type":"bash_20250124","name":"bash"}`), toAnthropic},
+		{tools(`{"type":"custom","custom":{"name":"c"}}`), nil},
+		{`,"tools":[` + fn + `]`, nil},
+		{`,"tools":[` + fn + `]`, toCohere},
+		{`,"tools":[` + fn + `]`, toBedrock},
 	} {
 		t.Run(tc.extra, func(t *testing.T) {
 			model := "gpt-cheap"
@@ -302,48 +181,28 @@ func TestAToolThatTheProviderRunsIsRefusedUnderAMaximum(t *testing.T) {
 				defer mu.Unlock()
 				return w, sent
 			}
+			w, want := send(maxOptions{})
+			if want == "" {
+				t.Fatalf("no limit: HTTP %d and nothing sent: %s", w.Code, w.Body)
+			}
 			for name, headers := range map[string][]string{
 				"a maximum": {maxCostHdr, "2"}, "a budget for the call": {"x-agentcc-budget-usd", "2"},
-				"both kinds": {maxCostHdr, "2", "x-agentcc-run-id", "r", "x-agentcc-budget-usd", "2"},
+				"a run budget": {"x-agentcc-run-id", "r", "x-agentcc-budget-usd", "2"}, "what is left": {"x-agentcc-budget-remaining-usd", "2"},
 			} {
-				w, sent := send(maxOptions{}, headers...)
-				if tc.tool == "" {
-					if sent == "" {
-						t.Errorf("%s: HTTP %d and nothing sent: %s", name, w.Code, w.Body)
-					}
-					if strings.Contains(sent, "nobody_knows_it") || strings.Contains(sent, `"plugins"`) || strings.Contains(sent, "example.test") {
-						t.Errorf("%s: the adapter sent it: %s", name, sent)
-					}
-					continue
+				if w, sent := send(maxOptions{}, headers...); sent != want {
+					t.Errorf("%s: HTTP %d, sent %q, want %q: %s", name, w.Code, sent, want, w.Body)
 				}
-				if w.Code != http.StatusPaymentRequired || sent != "" || errorCode(t, w) != "call_cap_unenforceable" || !strings.Contains(w.Body.String(), `The provider runs \"`+tc.tool+`\"`) {
-					t.Errorf("%s: HTTP %d, sent %q, want a 402 that names %s: %s", name, w.Code, sent, tc.tool, w.Body)
-				}
-			}
-			if tc.tool == "" {
-				return
-			}
-			for name, headers := range map[string][]string{
-				"no limit": nil, "a run budget": {"x-agentcc-run-id", "r", "x-agentcc-budget-usd", "2"}, "what is left": {"x-agentcc-budget-remaining-usd", "2"},
-			} {
-				if w, sent := send(maxOptions{}, headers...); sent == "" {
-					t.Errorf("%s: HTTP %d and nothing sent: %s", name, w.Code, w.Body)
-				}
-			}
-			if w, sent := send(maxOptions{unpriced: true}, maxCostHdr, "2"); sent == "" {
-				t.Errorf("unpriced_under_cap allow: HTTP %d and nothing sent: %s", w.Code, w.Body)
 			}
 		})
 	}
 }
 
 // Two ways to ask for a search exist only at OpenRouter.
-func TestAnOpenRouterSearchIsRefusedUnderAMaximum(t *testing.T) {
-	for _, tc := range []struct{ model, extra, tool string }{
-		{"openai/gpt-6-sol", `,"plugins":[{"id":"web"}]`, "plugins"},
-		{"openai/gpt-6-sol:online", "", ":online"},
-		{"openai/gpt-6-sol", `,"plugins":[]`, ""},
-		{"openai/gpt-6-sol", "", ""},
+func TestAnOpenRouterSearchIsSentUnderAMaximum(t *testing.T) {
+	for _, tc := range []struct{ model, extra string }{
+		{"openai/gpt-6-sol", `,"plugins":[{"id":"web"}]`},
+		{"openai/gpt-6-sol:online", ""},
+		{"openai/gpt-6-sol", ""},
 	} {
 		t.Run(tc.model+tc.extra, func(t *testing.T) {
 			cfg := ownKeyConfig(nil)
@@ -356,11 +215,7 @@ func TestAnOpenRouterSearchIsRefusedUnderAMaximum(t *testing.T) {
 					headers[maxCostHdr] = maximum
 				}
 				w := g.chat(t, limitBody(tc.model, `,"max_tokens":300`+tc.extra, false), headers)
-				if refused := tc.tool != "" && maximum != ""; refused {
-					if w.Code != http.StatusPaymentRequired || g.managed.calls() != 0 || !strings.Contains(w.Body.String(), `The provider runs \"`+tc.tool+`\"`) {
-						t.Errorf("HTTP %d, %d calls, want a 402 that names %s: %s", w.Code, g.managed.calls(), tc.tool, w.Body)
-					}
-				} else if w.Code != http.StatusOK || g.managed.calls() != 1 {
+				if w.Code != http.StatusOK || g.managed.calls() != 1 {
 					t.Errorf("maximum %q: HTTP %d, %d calls: %s", maximum, w.Code, g.managed.calls(), w.Body)
 				}
 			}
@@ -427,7 +282,7 @@ func TestTheReplacementOfAProviderIsCheckedAtItsOwnPrice(t *testing.T) {
 		}{
 			{"an answer", 0, 1, []bool{true}},
 			{"no answer, then an answer", 1, 1, []bool{true, true}},
-			{"no answer, and room for one", 1, 0.25, []bool{true}},
+			{"no answer, and room for one", 1, 0.022, []bool{true}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				capture := &attemptsCapture{}
@@ -450,7 +305,7 @@ func TestTheReplacementOfAProviderIsCheckedAtItsOwnPrice(t *testing.T) {
 						w.(http.Flusher).Flush()
 						panic(http.ErrAbortHandler)
 					}
-					const usage = `{"prompt_tokens":10,"completion_tokens":2000,"total_tokens":2010}`
+					const usage = `{"prompt_tokens":8,"completion_tokens":2000,"total_tokens":2008}`
 					if stream {
 						w.Header().Set("Content-Type", "text/event-stream")
 						fmt.Fprintf(w, "data: {\"id\":\"c\",\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}],\"usage\":%s}\n\ndata: [DONE]\n\n", model, usage)
@@ -484,95 +339,38 @@ func TestTheReplacementOfAProviderIsCheckedAtItsOwnPrice(t *testing.T) {
 	})
 }
 
-// An async call that names a run with a budget is refused, and the text says which
-// run. The budget is one that an earlier call gave the run.
-func TestAnAsyncCallNamesTheRunWithABudget(t *testing.T) {
+// An async call that names a run with a budget is queued and runs. The budget is one
+// that an earlier call gave the run, or that this call sends. The log names each such
+// job, and no job of a run without a budget.
+func TestAnAsyncCallInARunWithABudgetRuns(t *testing.T) {
+	logs := captureServerDebugLog(t)
+	const warning = "an async job runs without the cost limit of its request or run"
 	up := startBillingUpstream(t)
 	srv, _ := maxRunGateway(t, up, maxOptions{})
 	body := maxBody("gpt-cheap", "hi", `,"max_tokens":50`, false)
 	if w := maxCall(srv, "/v1/chat/completions", body, "x-agentcc-run-id", "night", "x-agentcc-budget-usd", "1.000000"); w.Code != http.StatusOK {
 		t.Fatalf("HTTP %d: %s", w.Code, w.Body)
 	}
-	for _, budget := range [][]string{nil, {"x-agentcc-budget-usd", "1.000000"}} { // from the earlier call, and in this one
+	for i, budget := range [][]string{nil, {"x-agentcc-budget-usd", "1.000000"}} { // from the earlier call, and in this one
 		w := maxCall(srv, "/v1/chat/completions", body, append(budget, "x-agentcc-run-id", "night", "x-agentcc-async", "true")...)
-		if w.Code != http.StatusPaymentRequired || errorCode(t, w) != "run_budget_unenforceable" || !strings.Contains(w.Body.String(), `run \"night\" has one`) {
-			t.Errorf("%v: HTTP %d, want a 402 that names the run: %s", budget, w.Code, w.Body)
+		if w.Code != http.StatusAccepted {
+			t.Errorf("%v: HTTP %d, want 202: %s", budget, w.Code, w.Body)
+		}
+		if got := strings.Count(logs.String(), warning); got != i+1 {
+			t.Errorf("%v: the log names %d jobs, want %d", budget, got, i+1)
 		}
 	}
 	if w := maxCall(srv, "/v1/chat/completions", body, "x-agentcc-run-id", "other", "x-agentcc-async", "true"); w.Code != http.StatusAccepted {
 		t.Errorf("a run without a budget: HTTP %d: %s", w.Code, w.Body)
 	}
-	for i := 0; i < 500 && len(up.calls()) < 2; i++ {
+	if got := strings.Count(logs.String(), warning); got != 2 {
+		t.Errorf("the log names %d jobs, want none for a run without a budget", got)
+	}
+	for i := 0; i < 500 && len(up.calls()) < 4; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got := up.calls(); len(got) != 2 {
-		t.Errorf("sent %v, want the first call and the job of the other run", got)
-	}
-}
-
-// A prompt that Claude keeps for one hour costs twice the listed price. A maximum
-// counts it at that price, also above a price step and at a price that the
-// organization set. What is recorded for the call stays the same.
-func TestAnHourInTheCacheStaysUnderTheMaximum(t *testing.T) {
-	var hex string
-	for _, p := range densePrompts() {
-		if p.name == "hex words" {
-			hex = p.text + " " // 0.88 tokens for a byte
-		}
-	}
-	const stepped = "claude-sonnet-4-20250514" // calendar:allow a price step at 200,000 tokens, not a model to call
-	for _, tc := range []struct {
-		name, model string
-		repeat      int
-		org         *tenant.CustomPricing
-		rate        float64 // recorded, per million tokens
-	}{
-		{"listed price", "claude-haiku-4-5", 4, nil, 2},
-		{"below the price step", stepped, 4, nil, 6},
-		{"above the price step", stepped, 150, nil, 7.5}, // the step's own cache write
-		{"the organization's price", "claude-haiku-4-5", 4, &tenant.CustomPricing{InputPerMTok: 7, OutputPerMTok: 5}, 14},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			text := strings.Repeat(hex, tc.repeat)
-			tokens := int(float64(len(text)) * 0.88)
-			var calls int
-			var mu sync.Mutex
-			up := answering(t, func(w http.ResponseWriter, _ *http.Request) {
-				mu.Lock()
-				defer mu.Unlock()
-				calls++
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprintf(w, `{"id":"m","type":"message","role":"assistant","model":%q,"content":[{"type":"text","text":"o"}],"stop_reason":"end_turn","usage":{"input_tokens":0,"output_tokens":1,"cache_creation_input_tokens":%d,"cache_creation":{"ephemeral_1h_input_tokens":%d,"ephemeral_5m_input_tokens":0}}}`, tc.model, tokens, tokens)
-			})
-			org := &tenant.OrgConfig{}
-			if tc.org != nil {
-				org.CostTracking = &tenant.CostTrackingConfig{Enabled: true, CustomPricing: map[string]*tenant.CustomPricing{tc.model: tc.org}}
-			}
-			srv, run := maxRunGateway(t, up, maxOptions{cost: true, org: org})
-			pc := config.ProviderConfig{BaseURL: up.URL, APIKey: "dummy", Models: []string{tc.model}}
-			p, err := anthropic.New("anthropic", pc)
-			if err != nil {
-				t.Fatal(err)
-			}
-			srv.handlers.registry.RegisterProvider("anthropic", makersAPI{p, "anthropic"}, pc.Models)
-			body := fmt.Sprintf(`{"model":%q,"max_tokens":1,"messages":[{"role":"user","content":[{"type":"text","text":%q,"cache_control":{"type":"ephemeral","ttl":"1h"}}]}]}`, tc.model, text)
-			if w := maxCall(srv, "/v1/chat/completions", body, "x-agentcc-run-id", "r"); w.Code != http.StatusOK {
-				t.Fatalf("HTTP %d: %s", w.Code, w.Body)
-			}
-			recorded := run("r").SpentMicros
-			if want := float64(tokens) * tc.rate; float64(recorded) < want || float64(recorded) > want+100 {
-				t.Fatalf("recorded %d micros for %d tokens, want $%g per million", recorded, tokens, tc.rate)
-			}
-			for _, share := range []float64{0.6, 0.7, 0.8, 0.9, 0.99} {
-				maxCall(srv, "/v1/chat/completions", body, maxCostHdr, usdHeader(share*float64(recorded)/1e6))
-				if calls != 1 {
-					t.Fatalf("sent with a maximum of %g times what is recorded for it", share)
-				}
-			}
-			if w := maxCall(srv, "/v1/chat/completions", body, maxCostHdr, usdHeader(1.6*float64(recorded)/1e6)); w.Code != http.StatusOK {
-				t.Errorf("with 1.6 times that: HTTP %d: %s", w.Code, w.Body)
-			}
-		})
+	if got := up.calls(); len(got) != 4 {
+		t.Errorf("sent %v, want the first call and the three jobs", got)
 	}
 }
 
@@ -581,14 +379,13 @@ func TestAnHourInTheCacheStaysUnderTheMaximum(t *testing.T) {
 func TestTheCheckedPromptIsTheOneThatIsSent(t *testing.T) {
 	long := strings.Repeat("0123456789 ", 400)
 	for name, messages := range map[string]string{
-		"a second text":       `[{"role":"user","content":[{"type":"text","text":"hi","text":"` + long + `"}]}]`,
-		"a text before it":    `[{"role":"user","content":[{"type":"text","text":"` + long + `","text":"hi"}]}]`,
-		"an escaped key":      `[{"role":"user","content":[{"type":"text","text":"hi","te\u0078t":"` + long + `"}]}]`,
-		"a second content":    `[{"role":"user","content":"hi","content":"` + long + `"}]`,
-		"a second messages":   `[{"role":"user","content":"hi"}],"messages":[{"role":"user","content":"` + long + `"}]`,
-		"a part of no type":   `[{"role":"user","content":[{"text":"` + long + `"}]}]`,
-		"a field of the part": `[{"role":"user","content":[{"type":"text","text":"hi","note":"` + long + `"}]}]`,
-		"a name":              `[{"role":"user","name":"` + long + `","content":"hi"}]`,
+		"a second text":     `[{"role":"user","content":[{"type":"text","text":"hi","text":"` + long + `"}]}]`,
+		"a text before it":  `[{"role":"user","content":[{"type":"text","text":"` + long + `","text":"hi"}]}]`,
+		"an escaped key":    `[{"role":"user","content":[{"type":"text","text":"hi","te\u0078t":"` + long + `"}]}]`,
+		"a second content":  `[{"role":"user","content":"hi","content":"` + long + `"}]`,
+		"a second messages": `[{"role":"user","content":"hi"}],"messages":[{"role":"user","content":"` + long + `"}]`,
+		"a part of no type": `[{"role":"user","content":[{"text":"` + long + `"}]}]`,
+		"a name":            `[{"role":"user","name":"` + long + `","content":"hi"}]`,
 	} {
 		for _, path := range []string{"/v1/chat/completions", "/v1/messages"} {
 			t.Run(name+path, func(t *testing.T) {
@@ -615,8 +412,8 @@ func TestTheCheckedPromptIsTheOneThatIsSent(t *testing.T) {
 					}
 					return // not a body that the gateway takes
 				}
-				// These 11 bytes are at least 5 tokens.
-				if most := int64(strings.Count(sent, "0123456789") * 5); checked == 0 || checked < most {
+				// The estimate counts these 11 bytes as at least 2 tokens.
+				if most := int64(strings.Count(sent, "0123456789") * 2); checked == 0 || checked < most {
 					t.Errorf("checked at %d micros, but %d bytes with at least %d tokens of $1 per million went out", checked, len(sent), most)
 				}
 			})
@@ -734,8 +531,8 @@ func TestARunCountsAFallbackAtTheLimitThatWasSent(t *testing.T) {
 }
 
 // An answer without a usage counts in its run at what the call was held for or, when
-// that is more, at what the attempt that gave it would be held for: the most that it can
-// cost in a run with a budget, else the estimate. A fallback that is refused counts nothing.
+// that is more, at what the attempt that gave it would be held for: its estimate. A
+// fallback that is refused counts nothing.
 func TestARunCountsADearerFallbackWithoutAUsage(t *testing.T) {
 	budget := []string{"x-agentcc-budget-usd", "1"}
 	bothShapes(t, func(t *testing.T, stream bool) {
@@ -746,10 +543,10 @@ func TestARunCountsADearerFallbackWithoutAUsage(t *testing.T) {
 			models      []string // all but the last one fail
 			least, most int64    // 2,000 tokens at $20 or $4 per million, and the prompt
 		}{
-			{"a budget, a dearer fallback", 0, budget, []string{"gpt-cheap", "gpt-dear"}, 42_000, 44_000},
-			{"a budget, a fallback at the same price", 0, budget, []string{"gpt-cheap", "gpt-same"}, 8_500, 8_800},
-			{"a budget, a cheaper fallback", 0, budget, []string{"gpt-dear", "gpt-cheap"}, 42_000, 44_000},
-			{"a budget and the organization's limit", 0.05, budget, []string{"gpt-cheap", "gpt-dear"}, 42_000, 44_000},
+			{"a budget, a dearer fallback", 0, budget, []string{"gpt-cheap", "gpt-dear"}, 40_000, 40_100},
+			{"a budget, a fallback at the same price", 0, budget, []string{"gpt-cheap", "gpt-same"}, 8_000, 8_100},
+			{"a budget, a cheaper fallback", 0, budget, []string{"gpt-dear", "gpt-cheap"}, 40_000, 40_100},
+			{"a budget and the organization's limit", 0.05, budget, []string{"gpt-cheap", "gpt-dear"}, 40_000, 40_100},
 			{"only the organization's limit, a dearer fallback", 0.05, nil, []string{"gpt-cheap", "gpt-dear"}, 40_000, 40_100},
 			{"only the organization's limit, a fallback that it lowers", 0.02, nil, []string{"gpt-cheap", "gpt-dear"}, 19_900, 20_000},
 			{"a maximum of the caller, no fallback", 0, []string{maxCostHdr, "1"}, []string{"gpt-cheap"}, 8_000, 8_100},
@@ -780,7 +577,7 @@ func TestARunCountsADearerFallbackWithoutAUsage(t *testing.T) {
 }
 
 // An answer without a usage counts in its run beside an earlier attempt that was lost,
-// each at the most that it can have cost. One that reported its usage counts at its price,
+// each at its estimate. One that reported its usage counts at its price,
 // and one that ended with a status at nothing. The run never counts more than it held.
 func TestARunCountsAnAnswerWithoutAUsageAfterALostAttempt(t *testing.T) {
 	budget := func(usd string) []string { return []string{"x-agentcc-budget-usd", usd} }
@@ -795,14 +592,14 @@ func TestARunCountsAnAnswerWithoutAUsageAfterALostAttempt(t *testing.T) {
 			least, most int64 // 2,000 tokens at $20 or $4 per million, and the prompt
 		}{
 			{"only the organization's limit", 0.05, nil, []string{"gpt-cheap", "gpt-dear"}, false, 40_000, 40_100},
-			{"a maximum of the caller", 0, maximum, []string{"gpt-cheap", "gpt-dear"}, false, 51_500, 52_000},
-			{"a budget", 0, budget("1"), []string{"gpt-cheap", "gpt-dear"}, false, 51_500, 52_000},
-			{"a dear one lost, then a cheap one", 0, budget("1"), []string{"gpt-dear", "gpt-cheap"}, false, 51_500, 52_000},
-			{"a budget that the call nearly fills", 0, budget("0.052"), []string{"gpt-cheap", "gpt-dear"}, false, 51_500, 52_000},
+			{"a maximum of the caller", 0, maximum, []string{"gpt-cheap", "gpt-dear"}, false, 48_000, 48_100},
+			{"a budget", 0, budget("1"), []string{"gpt-cheap", "gpt-dear"}, false, 48_000, 48_100},
+			{"a dear one lost, then a cheap one", 0, budget("1"), []string{"gpt-dear", "gpt-cheap"}, false, 48_000, 48_100},
+			{"a budget that the call nearly fills", 0, budget("0.0482"), []string{"gpt-cheap", "gpt-dear"}, false, 48_000, 48_100},
 			{"a budget with less room", 0, budget("0.03"), []string{"gpt-cheap", "gpt-dear"}, false, 29_900, 30_000},
-			{"a status between them", 0, budget("1"), []string{"gpt-cheap", "gpt-dear", "gpt-same"}, false, 17_100, 17_400},
-			{"a fallback that is refused between them", 0, []string{maxCostHdr, "0.0180"}, []string{"gpt-cheap", "gpt-dearest", "gpt-same"}, false, 17_100, 17_400},
-			{"an answer with a usage", 0, budget("1"), []string{"gpt-cheap", "gpt-dear"}, true, 48_900, 49_100},
+			{"a status between them", 0, budget("1"), []string{"gpt-cheap", "gpt-dear", "gpt-same"}, false, 16_000, 16_100},
+			{"a fallback that is refused between them", 0, []string{maxCostHdr, "0.0180"}, []string{"gpt-cheap", "gpt-dearest", "gpt-same"}, false, 16_000, 16_100},
+			{"an answer with a usage", 0, budget("1"), []string{"gpt-cheap", "gpt-dear"}, true, 48_300, 48_450}, // 75 tokens in the prompt
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				up, last := startBillingUpstream(t), len(tc.models)-1

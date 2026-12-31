@@ -43,6 +43,7 @@ import {
   useToggleDiscussionReaction,
   useUpdateDiscussionComment,
 } from "../annotation-queues";
+import { useRuleRunProblem } from "../rule-run-problem";
 import { INTERACTIVE_REQUEST_TIMEOUT_MS } from "src/config/runtime_limits";
 
 vi.mock("src/utils/axios", () => ({
@@ -2347,6 +2348,92 @@ describe("Annotation Queues API", () => {
       expect(mutation?.options.meta).toEqual({ errorHandled: true });
     });
 
+    it("warns when a queue's webhook rule could not deliver", async () => {
+      // AutomationRuleViewSet.evaluate wraps the counts in `result`.
+      axios.post.mockResolvedValueOnce({
+        status: 200,
+        data: {
+          status: true,
+          result: {
+            matched: 60,
+            sampled: 60,
+            added: 0,
+            duplicates: 0,
+            failed: 2,
+            deferred: 58,
+          },
+        },
+      });
+
+      const { result } = renderHook(() => useEvaluateRule(), {
+        wrapper: createQueryWrapper(),
+      });
+      result.current.mutate({
+        queueId: "queue-1",
+        ruleId: "rule-1",
+        rule: {
+          destination: "webhook",
+          queue: "queue-1",
+          action_config: { include_io: false, rate_limit_per_hour: 2 },
+        },
+      });
+
+      await waitFor(() => {
+        expect(enqueueSnackbar).toHaveBeenCalledWith(
+          "Rule evaluated: 0 items added, 0 duplicates skipped. 2 deliveries failed. Check that the webhook address answers; the next run tries again. 58 items wait for a later run: the limit of 2 deliveries an hour is reached.",
+          { variant: "warning", autoHideDuration: 8000 },
+        );
+      });
+      expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops an earlier run's warning when a worker takes the next run", async () => {
+      const { result } = renderHook(
+        () => ({
+          run: useEvaluateRule(),
+          problem: useRuleRunProblem("rule-1"),
+        }),
+        { wrapper: createQueryWrapper() },
+      );
+      const variables = {
+        queueId: "queue-1",
+        ruleId: "rule-1",
+        rule: { destination: "webhook", queue: "queue-1" },
+      };
+
+      axios.post.mockResolvedValueOnce({
+        status: 200,
+        data: {
+          status: true,
+          result: { matched: 60, added: 0, failed: 2, deferred: 58 },
+        },
+      });
+      result.current.run.mutate(variables);
+      await waitFor(() => {
+        expect(result.current.problem?.short).toBe(
+          "2 deliveries failed, 58 waiting",
+        );
+      });
+
+      // AutomationRuleViewSet.evaluate answers a large run without counts.
+      axios.post.mockResolvedValueOnce({
+        status: 202,
+        data: {
+          status: "scheduled",
+          workflow_id: "automation-rule-eval-rule-1",
+          message: "Run scheduled.",
+        },
+      });
+      result.current.run.mutate(variables);
+      await waitFor(() => {
+        expect(result.current.problem).toBeNull();
+      });
+      expect(enqueueSnackbar).toHaveBeenLastCalledWith("Run scheduled.", {
+        variant: "info",
+        autoHideDuration: 6000,
+      });
+    });
+
     const seedDatasetCaches = (queryClient) => {
       const keys = {
         rows: ["dataset-detail", "dataset-1", 0, [], [], ""],
@@ -2434,24 +2521,24 @@ describe("Annotation Queues API", () => {
       [
         "failed deliveries",
         { added: 0, duplicates: 0, failed: 3, outcome: "partial" },
-        "Rule evaluated: 0 items added, 0 duplicates skipped, 3 failed",
-        "warning",
+        "Rule evaluated: 0 items added, 0 duplicates skipped. 3 items failed; the next run tries again.",
+        { variant: "warning", autoHideDuration: 8000 },
       ],
       [
         "deferred deliveries",
         { added: 1, duplicates: 0, failed: 0, deferred: 2, outcome: "partial" },
-        "Rule evaluated: 1 items added, 0 duplicates skipped, 2 deferred to the next run",
-        "warning",
+        "Rule evaluated: 1 items added, 0 duplicates skipped. 2 items wait for a later run.",
+        { variant: "info", autoHideDuration: 8000 },
       ],
       [
         "a complete run",
         { added: 2, duplicates: 1, failed: 0, outcome: "complete" },
         "Rule evaluated: 2 items added, 1 duplicates skipped",
-        "success",
+        { variant: "success" },
       ],
     ])(
       "shows the run outcome toast for %s",
-      async (_label, runResult, message, variant) => {
+      async (_label, runResult, message, options) => {
         axios.post.mockResolvedValueOnce({
           status: 200,
           data: { result: runResult },
@@ -2466,7 +2553,7 @@ describe("Annotation Queues API", () => {
           expect(result.current.isSuccess).toBe(true);
         });
         expect(enqueueSnackbar).toHaveBeenCalledTimes(1);
-        expect(enqueueSnackbar).toHaveBeenCalledWith(message, { variant });
+        expect(enqueueSnackbar).toHaveBeenCalledWith(message, options);
       },
     );
   });

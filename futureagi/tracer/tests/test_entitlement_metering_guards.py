@@ -12,7 +12,7 @@ import pytest
 from django.db.utils import OperationalError
 from redis.exceptions import ConnectionError as RedisConnectionError
 from rest_framework.test import APIRequestFactory, force_authenticate
-from temporalio.exceptions import ApplicationError
+from temporalio.exceptions import ActivityError, ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from accounts.authentication import custom_exception_handler
@@ -23,7 +23,8 @@ from model_hub.views.dataset_result_reviews import DatasetResultReviewsView
 from tfc.capabilities.errors import CapabilityDenied
 from tfc.ee_gating import EEFeature, EEResource, FeatureUnavailable
 from tfc.temporal.imagine.activities import run_llm_analysis
-from tfc.temporal.imagine.types import RunAnalysisInput
+from tfc.temporal.imagine.types import ImagineAnalysisInput, RunAnalysisInput
+from tfc.temporal.imagine.workflows import ImagineAnalysisWorkflow
 from tracer.tasks import trace_scanner as scanner_tasks
 from tracer.types.scan_types import ScanConfig, TraceData
 from tracer.utils import trace_scanner as scanner_utils
@@ -479,6 +480,64 @@ def test_imagine_analysis_activity_blocks_before_llm_when_usage_denied():
     llm_cls.assert_not_called()
 
 
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("cause", "shown"),
+    [
+        (
+            ApplicationError("Usage is paused", type="UsageLimitExceeded"),
+            "Usage is paused",
+        ),
+        (
+            ApplicationError("Falcon AI is not enabled", type="FeatureUnavailable"),
+            "Falcon AI is not enabled",
+        ),
+        (
+            ApplicationError("bedrock: secret detail", type="ThrottlingException"),
+            "LLM analysis failed after retries",
+        ),
+    ],
+)
+def test_imagine_workflow_saves_why_the_analysis_failed(cause, shown):
+    failure = ActivityError(
+        "Activity task failed",
+        scheduled_event_id=1,
+        started_event_id=2,
+        identity="worker",
+        activity_type="run_llm_analysis",
+        activity_id="1",
+        retry_state=None,
+    )
+    failure.__cause__ = cause
+    saved = []
+
+    async def execute_activity(name, arg, **_kwargs):
+        if name == "fetch_trace_data":
+            return "Trace ID: t1"
+        if name == "run_llm_analysis":
+            raise failure
+        saved.append(arg)
+
+    with patch("temporalio.workflow.execute_activity", side_effect=execute_activity):
+        with pytest.raises(ActivityError) as raised:
+            asyncio.run(
+                ImagineAnalysisWorkflow().run(
+                    ImagineAnalysisInput(
+                        analysis_id="analysis-123",
+                        trace_id="t1",
+                        project_id="project-1",
+                        prompt="Summarize",
+                        org_id="org-1",
+                    )
+                )
+            )
+
+    assert raised.value is failure
+    assert [(row.analysis_id, row.status, row.error) for row in saved] == [
+        ("analysis-123", "failed", shown)
+    ]
+
+
 def _run_imagine_activity(*, run_id="run-1", attempt=1, reply=("Hello ", "world")):
     """Run the activity as one attempt of one workflow run of the same analysis.
     Returns its content (None when it failed) and the usage events it emitted."""
@@ -587,7 +646,10 @@ def test_dataset_result_reviews_enforces_annotation_queue_limit():
     org = MagicMock(id=uuid.uuid4())
     ws = MagicMock(id=uuid.uuid4())
     dataset = MagicMock(id=uuid.uuid4(), organization=org)
-    run = MagicMock(id=uuid.uuid4(), dataset_version=MagicMock())
+    # No captured version: the examples are shown as they are stored.
+    run = MagicMock(
+        id=uuid.uuid4(), dataset_version=MagicMock(), dataset_version_id=None
+    )
     ex_id = uuid.uuid4()
     label_id = uuid.uuid4()
     example = SimpleNamespace(

@@ -17,9 +17,11 @@ commit boundary an operator's file can move to private retention while the
 updater candidate becomes live: both entries survive and the run stops on an
 observed conflict (see recovery below). This is preservation, not compare-and-swap.
 
-One exception keeps an upgraded install reachable: releases up to v1.68.0
-published the UI and LLM gateway on every interface, and the compose files now
-default `FI_UI_BIND` and `FI_GATEWAY_BIND` to `127.0.0.1`. When a container
+One exception keeps an upgraded install reachable. The compose files publish
+the UI and LLM gateway on every interface while `FI_UI_BIND` and
+`FI_GATEWAY_BIND` are unset, as releases up to v1.68.0 did, and the update
+writes nothing for them. Should a release's compose files or an override
+resolve an unset bind to `127.0.0.1`, this applies: when a container
 publishes one of those ports on every interface today, the variable is unset
 in the env file and the shell, and the release's compose files would narrow
 it, a manual `apply` or `apply --stage` (not the run that finishes a staged
@@ -28,6 +30,14 @@ update, not an automatic update) appends `FI_UI_BIND=` and/or
 keeps them on rollback (older releases ignore them). The empty value means
 every IPv4 and IPv6 interface; a port that was published on IPv4 only or IPv6
 only gets `0.0.0.0` or `::`. See `host_binds.py`.
+
+Another keeps Python code evals working: up to v1.68 Standalone ran them in
+the app container, with its network, and the compose files now run them in
+`code-executor` without one. When the app container is still one of those
+releases', `COMPOSE_PROFILES` does not name `sandbox`, `CODE_EXECUTOR_URL` is
+unset and so is `CODE_EXECUTOR_ALLOW_NETWORK`, the same manual runs append
+`CODE_EXECUTOR_ALLOW_NETWORK=true` in its own env commit and say so. See
+`eval_network.py`.
 
 Another keeps the LLM gateway starting: from v1.68.0 it refuses an
 `AGENTCC_ADMIN_TOKEN` or `AGENTCC_INTERNAL_API_KEY` that is a `CHANGEME-`

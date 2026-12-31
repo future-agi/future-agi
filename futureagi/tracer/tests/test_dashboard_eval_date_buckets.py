@@ -785,6 +785,9 @@ def test_filtered_eval_prunes_historical_span_parts(eval_buckets, dimensions):
     baseline = rows_read()
     assert baseline > 0
     prefix = f"history-{dimensions}-"
+    # Each row has its own trace. With one trace per part, every granule of a
+    # part held the same tiny bloom filter, so a single false positive read the
+    # whole part (2,048 rows) in each of the four candidate reads.
     client.execute(
         """
         INSERT INTO spans
@@ -792,7 +795,7 @@ def test_filtered_eval_prunes_historical_span_parts(eval_buckets, dimensions):
              trace_session_id, _version)
         SELECT toUUID(%(project)s), toDateTime64(%(monday)s, 6, 'UTC')
                    - toIntervalDay(100 + intDiv(number, 2048)),
-               concat(%(prefix)s, toString(intDiv(number, 2048))), toString(number),
+               concat(%(prefix)s, toString(number)), toString(number),
                generateUUIDv4(), generateUUIDv4(), 1
         FROM numbers(49152)
         """,

@@ -86,7 +86,11 @@ def unsaved_eval_template(template, definition):
     from model_hub.serializers.contracts import EvalTemplateUpdateV2RequestSerializer
     from model_hub.types import EvalUpdateRequest
     from model_hub.utils.jev_templates import drop_jev_model_from_code_eval
-    from model_hub.utils.scoring import validate_choice_scores, validate_pass_threshold
+    from model_hub.utils.scoring import (
+        savable_choice_scores,
+        validate_choice_scores,
+        validate_pass_threshold,
+    )
 
     if getattr(template, "owner", None) != OwnerChoices.USER.value:
         raise UnsavedDefinitionError(
@@ -158,6 +162,9 @@ def unsaved_eval_template(template, definition):
         config["pass_threshold"] = req.pass_threshold
 
     if "choice_scores" in validated:
+        req.choice_scores = savable_choice_scores(
+            preview.output_type_normalized, req.choice_scores
+        )
         if req.choice_scores:
             errors = validate_choice_scores(req.choice_scores)
             if errors:

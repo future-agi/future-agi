@@ -13,8 +13,11 @@ import {
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
+import { useAuthContext } from "src/auth/hooks";
 import CopyField from "../../components/CopyField";
 import DisabledReason from "../../components/DisabledReason";
+import useSimulationAccess from "../../hooks/useSimulationAccess";
+import { WORKSPACE_COPY } from "../../workspace/workspace.constants";
 import { DISABLED_FALLBACK } from "../../panels/preflightCopy";
 import { MONO } from "../forms/formBits";
 import {
@@ -134,18 +137,24 @@ StartCard.propTypes = {
 
 /**
  * The start's own bottom row: why it can't go yet, then its action. It
- * sticks to the drawer's bottom edge.
+ * sticks to the drawer's bottom edge. A Viewer's action stays off and says
+ * so, as in the other setup forms.
  */
 export function StartFooter({
-  hint,
+  hint: ownHint,
   alwaysShowHint = false,
-  disabled,
+  disabled: ownDisabled,
   onClick,
   label = "Build environment",
   icon = "solar:magic-stick-3-linear",
   sticky = true,
   sx,
 }) {
+  const { role } = useAuthContext();
+  const { canEdit } = useSimulationAccess();
+  const cannotBuild = Boolean(role) && !canEdit;
+  const disabled = ownDisabled || cannotBuild;
+  const hint = cannotBuild ? WORKSPACE_COPY.viewer.create : ownHint;
   return (
     <Stack
       direction="row"

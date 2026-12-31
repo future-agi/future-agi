@@ -213,48 +213,9 @@ class ImagineAnalysisView(APIView):
                 "Write access is required to run Imagine analysis."
             )
 
-        is_owner = (
-            saved_view.created_by_id is not None
-            and saved_view.created_by_id == request.user.id
-        )
+        # Everyone who gets here may edit the view and its prompts: the owner of
+        # a personal view, or a workspace writer when it is shared.
         configured_prompts = _configured_widget_prompts(saved_view)
-        requested_ids = [w["widget_id"] for w in data["widgets"]]
-        existing_by_widget = {
-            row.widget_id: row
-            for row in ImagineAnalysis.objects.filter(
-                saved_view=saved_view,
-                trace_id=data["trace_id"],
-                widget_id__in=requested_ids,
-            )
-        }
-
-        resolved_widgets: list[tuple[str, str, str | None]] = []
-        for widget in data["widgets"]:
-            widget_id = widget["widget_id"]
-            requested_prompt = widget["prompt"]
-            stored_prompt = configured_prompts.get(widget_id)
-            if not is_owner:
-                if stored_prompt is not None:
-                    if requested_prompt.strip() != stored_prompt.strip():
-                        return self._gm.forbidden_response(
-                            "Only the view owner can change a widget analysis prompt."
-                        )
-                    effective_prompt = stored_prompt
-                else:
-                    existing = existing_by_widget.get(widget_id)
-                    if (
-                        existing is not None
-                        and existing.status == "completed"
-                        and existing.content
-                    ):
-                        effective_prompt = existing.prompt
-                    else:
-                        return self._gm.forbidden_response(
-                            "Only the view owner can set a custom widget prompt."
-                        )
-            else:
-                effective_prompt = requested_prompt
-            resolved_widgets.append((widget_id, effective_prompt, stored_prompt))
 
         denial = _check_imagine_analysis_admission(str(org.id))
         if denial is not None:
@@ -262,7 +223,10 @@ class ImagineAnalysisView(APIView):
 
         rerun = data["rerun"]
         results = []
-        for widget_id, effective_prompt, stored_prompt in resolved_widgets:
+        for widget in data["widgets"]:
+            widget_id = widget["widget_id"]
+            effective_prompt = widget["prompt"]
+            stored_prompt = configured_prompts.get(widget_id)
             # Check if analysis already exists for this trace+widget
             analysis, created = ImagineAnalysis.objects.get_or_create(
                 saved_view=saved_view,

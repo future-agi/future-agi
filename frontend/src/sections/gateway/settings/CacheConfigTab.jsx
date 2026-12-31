@@ -99,7 +99,8 @@ const CacheConfigTab = ({
                 }
               />
               <Typography typography="s2" color="text.secondary">
-                {SAME_WORDS_HELP} {SAME_WORDS_NEEDS}
+                {SAME_WORDS_HELP} {SAME_WORDS_NEEDS} Until you choose
+                here, the gateway&apos;s own setting applies.
               </Typography>
             </Stack>
           </Stack>

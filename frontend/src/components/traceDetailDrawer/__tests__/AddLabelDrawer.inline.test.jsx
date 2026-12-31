@@ -41,9 +41,28 @@ it("shows the first label in the annotator when Next closes a pending add", asyn
     }
     throw new Error(`Unexpected POST: ${url}`);
   });
-  axios.get.mockImplementation(async () => ({
-    data: { labels: labels.map(({ id, name }) => ({ label_id: id, name })) },
-  }));
+  axios.get.mockImplementation(async (url) =>
+    url === annotationQueueEndpoints.forSource
+      ? {
+          data: {
+            result: [
+              {
+                queue: { id: queue.id, is_default: true },
+                item: null,
+                labels: [...labels],
+                existing_scores: {},
+                existing_notes: "",
+                existing_label_notes: {},
+              },
+            ],
+          },
+        }
+      : {
+          data: {
+            labels: labels.map(({ id, name }) => ({ label_id: id, name })),
+          },
+        },
+  );
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -58,7 +77,7 @@ it("shows the first label in the annotator when Next closes a pending add", asyn
     </QueryClientProvider>,
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Add Label" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add Label" }));
   await waitFor(() => expect(screen.getByRole("checkbox")).toBeEnabled());
   fireEvent.click(screen.getByRole("checkbox"));
   await waitFor(() => expect(finishAdd).toBeTypeOf("function"));

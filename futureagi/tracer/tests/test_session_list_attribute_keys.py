@@ -18,7 +18,6 @@ from tracer.serializers.trace_session import TraceSessionListQuerySerializer
 from tracer.services.clickhouse.v2.query_builders.session_trace_evidence import (
     session_evidence_key,
 )
-from tracer.services.clickhouse.v2.trajectory_sql import PROMOTED_KEYS
 from tracer.services.simulation_visibility import (
     RESOURCE_MARK_KEY,
     SIMULATION_ORIGIN_VALUE,
@@ -351,15 +350,14 @@ def test_list_without_attribute_keys_reads_no_member_spans():
     assert "child_tag" not in run.response.data["result"]["table"][0]
 
 
-def test_attachment_and_promoted_keys_are_not_read_from_member_spans():
-    promoted = sorted(PROMOTED_KEYS)[0]
+def test_attachment_keys_are_not_read_from_member_spans():
     run = _run_page(
-        attribute_keys=["fi.attachment.0", promoted, "k"],
+        attribute_keys=["fi.attachment.0", "input.value", "k"],
         member_rows=[_value("k", 1)],
     )
     assert run.response.status_code == 200
     run.builder.build_session_span_attributes_query.assert_called_once_with(
-        [(run.project_id, run.session_id)], ["k"]
+        [(run.project_id, run.session_id)], ["input.value", "k"]
     )
 
 

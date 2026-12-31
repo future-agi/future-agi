@@ -123,11 +123,11 @@ export default function ChatInput({
 
   const handleSend = useCallback(() => {
     const trimmed = text.trim();
-    const hasFiles = useFalconStore.getState().attachedFiles.length > 0;
+    const hasFiles = useChatStore.getState().attachedFiles.length > 0;
     if (!trimmed && !hasFiles) return;
     onSend?.(trimmed.slice(0, MAX_LENGTH) || "See attached files");
     setText("");
-  }, [text, onSend]);
+  }, [text, onSend, useChatStore]);
 
   const handleFileSelect = useCallback(
     async (e) => {
@@ -433,7 +433,7 @@ export default function ChatInput({
           }}
         >
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-            <ContextSelector />
+            <ContextSelector store={useChatStore} />
             <IconButton
               size="small"
               title="Attach file"

@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
@@ -11,6 +12,28 @@ import (
 	"testing"
 	"time"
 )
+
+// unusedAdminAddr returns a free loopback address whose port is below the
+// ranges Linux (32768 up) and macOS (49152 up) assign for port 0. The child
+// binds it about a second later; a port from those ranges could by then belong
+// to a test server of another package, which would answer /healthz instead.
+func unusedAdminAddr(t *testing.T) string {
+	t.Helper()
+	var err error
+	for range 100 {
+		addr := fmt.Sprintf("127.0.0.1:%d", 20000+rand.IntN(10000))
+		var ln net.Listener
+		if ln, err = net.Listen("tcp", addr); err != nil {
+			continue // in use
+		}
+		if err = ln.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return addr
+	}
+	t.Fatalf("no free admin port: %v", err)
+	return ""
+}
 
 // Exercise startup, not just YAML decoding: a parsed address has no effect
 // if main still passes a constant to the HTTP listener.
@@ -24,15 +47,7 @@ func TestConfiguredAdminListener(t *testing.T) {
 
 	for _, source := range []string{"yaml", "env_over_yaml"} {
 		t.Run(source, func(t *testing.T) {
-			ln, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr := ln.Addr().String()
-			if err := ln.Close(); err != nil {
-				t.Fatal(err)
-			}
-
+			addr := unusedAdminAddr(t)
 			dir := t.TempDir()
 			path := filepath.Join(dir, "collector.yaml")
 			cmd := exec.Command(os.Args[0], "-test.run=^TestConfiguredAdminListener$")

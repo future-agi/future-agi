@@ -396,12 +396,12 @@ class BaseModelHandler(ABC):
 
         if failure is not None and error is not None:
             from agentic_eval.core_evals.run_prompt.error_handler import (
-                AUTH_ERROR_USER_MESSAGE,
                 is_provider_auth_error,
+                provider_auth_user_message,
             )
 
             if is_provider_auth_error(error):
-                failure = AUTH_ERROR_USER_MESSAGE
+                failure = provider_auth_user_message(error)
 
         return HandlerResponse(
             response=response,
@@ -721,12 +721,20 @@ class BaseModelHandler(ABC):
         credentials, a fixed message stands in for its text, which can quote
         them; a rejected saved key gets the message an LLM run gives."""
         from agentic_eval.core_evals.run_prompt.error_handler import (
+            ACCESS_DENIED_USER_MESSAGE,
+            find_provider_auth_error,
             is_provider_auth_error,
+            provider_auth_user_message,
         )
 
         if not is_provider_auth_error(error):
             return str(error)
+        message = provider_auth_user_message(error)
+        if message == ACCESS_DENIED_USER_MESSAGE:
+            return message
         if self.context.uses_saved_provider_key:
+            if find_provider_auth_error(error) is None:
+                return message
             from model_hub.services.provider_key_auth import (
                 provider_key_rejected_message,
             )
