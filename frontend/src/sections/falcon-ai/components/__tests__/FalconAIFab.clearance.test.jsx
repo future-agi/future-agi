@@ -27,7 +27,7 @@ describe("FalconAIFab clearance and phone visibility (OME-1761 Item 11)", () => 
     toggleSidebar.mockReset();
   });
 
-  it("positions the FAB clear of sticky footers (bottom >= 84px) and keeps Cmd+K working", () => {
+  it("positions the FAB clear of sticky footers (bottom >= 84px) and keeps Cmd+I working", () => {
     render(
       <ThemeProvider theme={theme}>
         <MemoryRouter initialEntries={["/dashboard/evaluations/create"]}>
@@ -44,7 +44,7 @@ describe("FalconAIFab clearance and phone visibility (OME-1761 Item 11)", () => 
       parseInt(styles.bottom, 10) + parseInt(styles.height, 10),
     );
 
-    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    fireEvent.keyDown(window, { key: "i", metaKey: true });
     expect(toggleSidebar).toHaveBeenCalledTimes(1);
   });
 });

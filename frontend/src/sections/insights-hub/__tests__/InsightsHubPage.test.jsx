@@ -101,6 +101,11 @@ vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
   ...(await importOriginal()),
   useLiveRead: () => ({ data: undefined, isLoading: true, isError: false }),
 }));
+// The header's change badge read (WhyEntry tests cover it).
+vi.mock("src/sections/topics/why/whyEntry", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useChangesSummary: () => ({ data: undefined }),
+}));
 // A link to one explanation starts its read early (whyPrefetch.test covers
 // what it starts).
 const prefetch = vi.hoisted(() => ({ link: vi.fn() }));
@@ -143,6 +148,8 @@ import TopicsOverview from "src/sections/topics/explore/TopicsOverview";
 import { topicsOverview } from "src/sections/topics/explore/topicsFromInsights";
 import { useInsightsHub } from "../hubContext";
 import { setTopicsTabOverride } from "src/sections/topics/topicsTabFlag";
+import { setTopicsExploreOverride } from "src/sections/topics/topicsExploreFlag";
+import { setTopicsLiveOverride } from "src/sections/topics/topicsLiveFlag";
 
 const theme = createTheme({ palette: palette("light") });
 const LAST_PROJECT = "insights-hub-last-project:ws-1";
@@ -304,6 +311,15 @@ afterEach(() => {
 });
 
 describe("InsightsHubPage", () => {
+  beforeEach(() => {
+    setTopicsTabOverride(false);
+  });
+
+  afterEach(() => {
+    cleanup();
+    setTopicsTabOverride(null);
+  });
+
   it("mounts a project's Reports tab inside the hub, with no Observe slots", () => {
     renderHub("/dashboard/insights/p1/reports");
     expect(screen.getByText("reports page")).toBeInTheDocument();
@@ -824,6 +840,8 @@ describe("InsightsHubPage with the topicsTab flag", () => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setTopicsTabOverride(null);
+    setTopicsExploreOverride(null);
+    setTopicsLiveOverride(null);
   });
 
   it("carries the Topics filters to the project picked next, in memory", () => {
@@ -860,6 +878,8 @@ describe("InsightsHubPage with the topicsTab flag", () => {
 
   it("opens the picked project's Topics unfiltered by the last project's Find", () => {
     setTopicsTabOverride(true);
+    setTopicsExploreOverride(false);
+    setTopicsLiveOverride(false);
     const run = runFixture.result;
     const config = configsFixture.result.configs.find(
       (c) => c.id === run.config_id,
@@ -973,12 +993,14 @@ describe("InsightsHubPage with the topicsTab flag", () => {
   });
 
   it("sends a topic page link to Reports while the flag is off", () => {
+    setTopicsTabOverride(false);
     renderHub("/dashboard/insights/p1/topics/short/t1?example=u1");
     expect(location()).toBe("/dashboard/insights/p1/reports?example=u1");
     expect(state.mounted).toEqual(["reports"]);
   });
 
   it("sends Topics links to Reports while the flag is off", () => {
+    setTopicsTabOverride(false);
     renderHub("/dashboard/insights/p1/topics?lens=short");
     expect(location()).toBe("/dashboard/insights/p1/reports?lens=short");
     expect(state.mounted).toEqual(["reports"]);
@@ -1096,6 +1118,8 @@ describe("the hub's How they fit together popover", () => {
     // Unmount first, so no mounted flag listener updates state outside act().
     cleanup();
     setTopicsTabOverride(null);
+    setTopicsExploreOverride(null);
+    setTopicsLiveOverride(null);
   });
 
   it("keeps the Ask and Insights tooltip, with no popover button, while the topicsTab flag is off", () => {

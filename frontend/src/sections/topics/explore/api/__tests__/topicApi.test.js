@@ -386,6 +386,11 @@ describe("E10u · the topic's units", () => {
     expect(
       http.get.mock.calls.map(([, config]) => config.params.part).sort(),
     ).toEqual(["head", undefined]);
+    expect(
+      http.get.mock.calls.every(
+        ([, config]) => config.upgradeRefusalHandled === true,
+      ),
+    ).toBe(true);
   });
 
   it("shows a topic the early read found missing without asking again", async () => {

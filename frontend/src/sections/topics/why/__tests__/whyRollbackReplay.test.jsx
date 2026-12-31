@@ -383,7 +383,7 @@ describe("The replay", () => {
       refused: { message: REFUSAL, estimate: { minutes: 3, credits: 40 } },
     });
     expect(replayRefusalText(answer.refused)).toBe(
-      `${REFUSAL} · 200 conversations · about 3 min · 40 credits`,
+      `${REFUSAL} · 200 conversations · about 3 min · $0.40`,
     );
   });
 
@@ -426,7 +426,7 @@ describe("The replay", () => {
     fireEvent.mouseOver(refused);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(REFUSAL);
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      `${REFUSAL} · 200 conversations · about 3 min · 40 credits`,
+      `${REFUSAL} · 200 conversations · about 3 min · $0.40`,
       { variant: "info" },
     );
   });

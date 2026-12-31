@@ -165,7 +165,7 @@ describe("UsageSummaryV2", () => {
       });
       renderWithQuery(<UsageSummaryV2 />);
 
-      expect(await screen.findByText("Days remaining")).toBeInTheDocument();
+      expect(await screen.findByText("Active products")).toBeInTheDocument();
       expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/31 Oct 2025/)).not.toBeInTheDocument();
     },
@@ -179,7 +179,7 @@ describe("UsageSummaryV2", () => {
       plan_display_name: "Developer",
     });
     const { unmount } = renderWithQuery(<UsageSummaryV2 />);
-    expect(await screen.findByText(/31 May 2099/)).toBeInTheDocument();
+    expect(await screen.findByText(/May 31, 2099/)).toBeInTheDocument();
     expect(screen.queryByText(/days left/i)).not.toBeInTheDocument();
     unmount();
 
@@ -191,6 +191,49 @@ describe("UsageSummaryV2", () => {
     });
     renderWithQuery(<UsageSummaryV2 />);
     expect(await screen.findByText(/^\d+ days left$/)).toBeInTheDocument();
+  });
+
+  it("counts one day as a day", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-12-30T06:00:00Z"),
+    });
+    mockUsageOverview({
+      ...BASE_OVERVIEW,
+      plan: "team",
+      billing_period_start: "2026-12-01",
+      billing_period_end: "2026-12-31",
+    });
+    const { default: UsageSummaryV2 } = await import("../UsageSummaryV2");
+    renderWithQuery(<UsageSummaryV2 />);
+
+    expect(await screen.findByText("1 day left")).toBeInTheDocument();
+  });
+
+  it("exports units in words, and no projection below what is used", async () => {
+    const { buildUsageCSV } = await import("../UsageSummaryV2");
+    const rows = buildUsageCSV(
+      [
+        ["Compute", 3.5, "vcpu_hour", 0],
+        ["Memory", 2, "gib_hour", 4],
+        ["Storage", 1, "gb_month", null],
+        ["Models", 0, "usd", 0],
+      ].map(([name, used, unit, projected]) => ({
+        display_name: name,
+        current_usage: used,
+        display_unit: unit,
+        projected_usage: projected,
+        estimated_cost: 0,
+      })),
+      { period: "2026-12" },
+    ).split("\n");
+
+    expect(rows.slice(1)).toEqual([
+      '"2026-12","Compute","3.5","vCPU-hours","","3.5","0","",""',
+      '"2026-12","Memory","2","GiB-hours","","4","0","",""',
+      '"2026-12","Storage","1","GB-months","","","0","",""',
+      '"2026-12","Models","0","USD","","0","0","",""',
+    ]);
   });
 
   it("says a Team or Business plan is being cancelled, and an add-on only on the older plans", async () => {
@@ -808,13 +851,13 @@ describe("UsageSummaryV2", () => {
     );
 
     expect(formatBillingPeriodRange("2026-12-01", "2026-12-31")).toBe(
-      "1 – 31 Dec 2026",
+      "Dec 1 – 31, 2026",
     );
     expect(formatBillingPeriodRange("2026-10-01", "2026-12-31")).toBe(
-      "1 Oct – 31 Dec 2026",
+      "Oct 1 – Dec 31, 2026",
     );
     expect(formatBillingPeriodRange("2025-12-01", "2026-01-31")).toBe(
-      "1 Dec 2025 – 31 Jan 2026",
+      "Dec 1, 2025 – Jan 31, 2026",
     );
 
     let resolveRangeSwitch;
@@ -859,7 +902,7 @@ describe("UsageSummaryV2", () => {
 
     renderWithQuery(<UsageSummaryV2 />);
 
-    expect(await screen.findByText("1 – 31 Dec 2026")).toBeInTheDocument();
+    expect(await screen.findByText("Dec 1 – 31, 2026")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "This month" }),
     ).toBeInTheDocument();
@@ -875,7 +918,7 @@ describe("UsageSummaryV2", () => {
     // Switch to 3M while the request is still in flight: page must NOT blank or lose input.
     await userEvent.click(screen.getByRole("button", { name: "3M" }));
     expect(screen.getByText("Usage & Billing")).toBeInTheDocument();
-    expect(screen.getByText("1 Oct – 31 Dec 2026")).not.toBeVisible();
+    expect(screen.getByText("Oct 1 – Dec 31, 2026")).not.toBeVisible();
     expect(screen.queryByText("Updated just now")).not.toBeInTheDocument();
     expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
       "250",
@@ -884,7 +927,7 @@ describe("UsageSummaryV2", () => {
     // Resolve 3M fetch and verify updated dates + preserved input.
     resolveRangeSwitch();
     await waitFor(() =>
-      expect(screen.getByText("1 Oct – 31 Dec 2026")).toBeVisible(),
+      expect(screen.getByText("Oct 1 – Dec 31, 2026")).toBeVisible(),
     );
     expect(await screen.findByText("Updated just now")).toBeInTheDocument();
     expect(screen.getByTestId("run-policy-max-credits-input")).toHaveValue(
@@ -893,7 +936,7 @@ describe("UsageSummaryV2", () => {
 
     // Switch back to This month and test Refresh success -> "Updated just now".
     await userEvent.click(screen.getByRole("button", { name: "This month" }));
-    expect(await screen.findByText("1 – 31 Dec 2026")).toBeInTheDocument();
+    expect(await screen.findByText("Dec 1 – 31, 2026")).toBeInTheDocument();
 
     const refreshBtn = screen.getByRole("button", {
       name: "Refresh usage data",

@@ -11,6 +11,10 @@ import {
   scopeLabel,
   splitWindow,
 } from "src/sections/projects/observeScope";
+import {
+  creditsAsUnitUsd,
+  creditsAsUsdWords,
+} from "src/sections/topics/explore/live/creditUnit";
 import { formatCount } from "./insightsFormat";
 
 export {
@@ -454,10 +458,10 @@ export function topicCostNote({
   const reading = model || "fast";
   const each = Number.isFinite(perK.reports) ? perK.reports / 1000 : null;
   const sort = basic ? null : perK.topics?.[reading];
-  const credits = (n) =>
-    `about ${Number(n.toFixed(n < 10 ? 1 : 0)).toLocaleString("en-US")} ${n === 1 ? "credit" : "credits"}`;
-  const report = each === null ? "" : `, ${credits(each)} each`;
-  const topics = Number.isFinite(sort) ? `, ${credits(sort)} per 1,000` : "";
+  const report = each === null ? "" : `, about ${creditsAsUnitUsd(each)} each`;
+  const topics = Number.isFinite(sort)
+    ? `, ${creditsAsUsdWords(sort)} per 1,000`
+    : "";
   const how = basic
     ? TOPICS_READ.basic
     : TOPICS_READ[reading] || TOPICS_SHORT_READ;

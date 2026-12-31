@@ -26,6 +26,7 @@ const redisCmdTimeout = 1 * time.Second
 // What a refused caller is told, on the model routes and for a tool call.
 const (
 	TotalSpendPausedMessage = "Gateway requests paused — monthly total spend cap reached. Adjust your spend limit or contact support."
+	PaymentPausedMessage    = "Gateway requests paused — unpaid invoice requires payment. Update your payment method or contact support."
 	StateUnavailableMessage = "Unable to verify organization quota and spend-cap state. Retry shortly."
 )
 
@@ -48,6 +49,7 @@ type Plugin struct {
 	timeout time.Duration
 	places  *places // set by TakePlaces; nil when requests take none
 	turn    func(context.Context) (done func(), err error)
+	now     func() time.Time // defaults to time.Now; overridable in tests
 }
 
 func New(rdb RedisClient, enabled bool) *Plugin {
@@ -98,40 +100,91 @@ func (p *Plugin) Value(ctx context.Context, key string) (string, error) {
 	return value, err
 }
 
+func (p *Plugin) currentPeriod() string {
+	if p != nil && p.now != nil {
+		return p.now().UTC().Format("2006-01")
+	}
+	return time.Now().UTC().Format("2006-01")
+}
+
+// isYearMonth reports whether s has the exact "YYYY-MM" format.
+func isYearMonth(s string) bool {
+	if len(s) != 7 || s[4] != '-' {
+		return false
+	}
+	for i, c := range s {
+		if i == 4 {
+			continue
+		}
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// isMonthlyPauseActive reports whether a monthly pause key value is active for
+// currentPeriod ("YYYY-MM"). A "YYYY-MM" value from an earlier UTC month is a
+// stale flag left behind before month-close and does not block. Legacy values
+// (such as "1") remain active.
+func isMonthlyPauseActive(val, currentPeriod string) bool {
+	v := strings.TrimSpace(val)
+	if v == "" {
+		return false
+	}
+	if isYearMonth(v) && v < currentPeriod {
+		return false
+	}
+	return true
+}
+
 // SpendPaused reports whether the platform has paused what the org spends: its
-// model credits (managed_spend) or everything (total_spend).
+// model credits (managed_spend), monthly total spend (total_spend), or an
+// unpaid invoice (payment). Payment pauses never auto-clear on month roll.
 func (p *Plugin) SpendPaused(ctx context.Context, orgID string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, redisCmdTimeout)
 	defer cancel()
 
+	period := p.currentPeriod()
 	pipe := p.rdb.Pipeline()
 	credits := pipe.Get(ctx, fmt.Sprintf("pause:%s:managed_spend", orgID))
 	total := pipe.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID))
-	if err := readPauses(ctx, pipe, credits, total); err != nil {
+	payment := pipe.Get(ctx, fmt.Sprintf("pause:%s:payment", orgID))
+	if err := readPauses(ctx, pipe, credits, total, payment); err != nil {
 		return false, err
 	}
-	return credits.Val() != "" || total.Val() != "", nil
+	return isMonthlyPauseActive(credits.Val(), period) ||
+		isMonthlyPauseActive(total.Val(), period) ||
+		strings.TrimSpace(payment.Val()) != "", nil
 }
 
 // TotalSpendPause is what the platform wrote when it paused everything an org spends:
-// the month of the pause ("2026-12"), and "" while it has not. Err says that it was not
-// read. A pause of the org's model credits alone is not one.
+// the month of the total-spend pause ("2026-12"), whether an unpaid-invoice payment
+// pause is active, and Err when the keys could not be read. A pause of the org's
+// model credits alone is not one.
 type TotalSpendPause struct {
-	Month string
-	Err   error
+	Month   string
+	Payment bool
+	Err     error
 }
 
-// TotalSpendPauses asks rdb for the pauses of all orgIDs in one round trip.
+// TotalSpendPauses asks rdb for the total-spend and payment pauses of all orgIDs in one round trip.
 func TotalSpendPauses(ctx context.Context, rdb RedisClient, orgIDs []string) []TotalSpendPause {
 	pipe := rdb.Pipeline()
 	months := make([]*redis.StringCmd, len(orgIDs))
+	payments := make([]*redis.StringCmd, len(orgIDs))
 	for i, orgID := range orgIDs {
 		months[i] = pipe.Get(ctx, fmt.Sprintf("pause:%s:total_spend", orgID))
+		payments[i] = pipe.Get(ctx, fmt.Sprintf("pause:%s:payment", orgID))
 	}
 	_, err := pipe.Exec(ctx)
 	pauses := make([]TotalSpendPause, len(orgIDs))
-	for i, month := range months {
-		pauses[i] = TotalSpendPause{month.Val(), pausesRead(err, month)}
+	for i := range orgIDs {
+		pauses[i] = TotalSpendPause{
+			Month:   months[i].Val(),
+			Payment: strings.TrimSpace(payments[i].Val()) != "",
+			Err:     pausesRead(err, months[i], payments[i]),
+		}
 	}
 	return pauses
 }
@@ -240,11 +293,12 @@ func (p *Plugin) processRequestDirect(callCtx context.Context, rc *models.Reques
 		return pipeline.ResultContinue(), nil
 	}
 
-	period := time.Now().UTC().Format("2006-01")
+	period := p.currentPeriod()
 	quotaKey := fmt.Sprintf("quota:%s:gateway_requests", orgID)
 	usageKey := fmt.Sprintf("usage:%s:gateway_requests:%s", orgID, period)
 	pauseKey := fmt.Sprintf("pause:%s:gateway_requests", orgID)
 	totalSpendPauseKey := fmt.Sprintf("pause:%s:total_spend", orgID)
+	paymentPauseKey := fmt.Sprintf("pause:%s:payment", orgID)
 
 	ctx, cancel := context.WithTimeout(callCtx, p.cmdTimeout())
 	defer cancel()
@@ -254,16 +308,26 @@ func (p *Plugin) processRequestDirect(callCtx context.Context, rc *models.Reques
 	usageCmd := pipe.Get(ctx, usageKey)
 	pauseCmd := pipe.Get(ctx, pauseKey)
 	totalSpendPauseCmd := pipe.Get(ctx, totalSpendPauseKey)
+	paymentPauseCmd := pipe.Get(ctx, paymentPauseKey)
 	// The last one: what goes wrong with it does not hide a pause.
-	placeCmd := p.places.ask(ctx, pipe, rc, orgID, usageKey, pauseKey, totalSpendPauseKey)
-	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd); err != nil {
+	placeCmd := p.places.ask(ctx, pipe, rc, orgID, usageKey, pauseKey, totalSpendPauseKey, paymentPauseKey)
+	if err := readPauses(ctx, pipe, pauseCmd, totalSpendPauseCmd, paymentPauseCmd); err != nil {
 		return stateUnavailable(orgID, err), err
 	}
 
-	if pauseVal, _ := pauseCmd.Result(); pauseVal != "" {
+	// Payment pause never auto-clears on month roll — only on payment.
+	if paymentPauseVal, _ := paymentPauseCmd.Result(); strings.TrimSpace(paymentPauseVal) != "" {
+		return pipeline.ResultError((&models.APIError{
+			Status:  http.StatusPaymentRequired,
+			Type:    models.ErrTypePaymentRequired,
+			Code:    "payment_paused",
+			Message: PaymentPausedMessage,
+		}).MarkLimitRefusal()), nil
+	}
+	if pauseVal, _ := pauseCmd.Result(); isMonthlyPauseActive(pauseVal, period) {
 		return pipeline.ResultError(limitReached()), nil
 	}
-	if totalPauseVal, _ := totalSpendPauseCmd.Result(); totalPauseVal != "" {
+	if totalPauseVal, _ := totalSpendPauseCmd.Result(); isMonthlyPauseActive(totalPauseVal, period) {
 		return pipeline.ResultError((&models.APIError{
 			Status:  http.StatusTooManyRequests,
 			Type:    models.ErrTypeRateLimit,

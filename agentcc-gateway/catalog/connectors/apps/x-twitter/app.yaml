@@ -1,8 +1,8 @@
 schema: "connector-manifest/v1#app"
 id: x-twitter
-version: 1.0.0
+version: 1.0.1
 name: X (Twitter)
-description: "Search posts, look up users, and read trends and news through the X API."
+description: "Search and publish posts, look up users, and read trends and news through the X API."
 vendor:
   name: X
   domains: [x.com]

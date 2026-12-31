@@ -71,6 +71,28 @@ class _FakeClient:
         )
 
 
+class _TimestampClient(_FakeClient):
+    """Return naive or missing ClickHouse timestamps for read-boundary tests."""
+
+    def __init__(self, created_at):
+        super().__init__()
+        self.created_at = created_at
+
+    def execute_read(self, query, params, *, timeout_ms, settings):
+        rows, columns, elapsed = super().execute_read(
+            query,
+            params,
+            timeout_ms=timeout_ms,
+            settings=settings,
+        )
+        if "toStartOfInterval" in query and rows:
+            bucket = rows[0][0].replace(tzinfo=None)
+            rows[0] = (bucket, *rows[0][1:])
+        elif "toString(log_id)" in query:
+            rows = [(*row[:3], self.created_at, *row[4:]) for row in rows]
+        return rows, columns, elapsed
+
+
 class _HeavyFullWindowClient:
     def __init__(self, *, start: datetime, end: datetime, total_rows: int):
         self.start = start
@@ -305,6 +327,48 @@ def test_eval_usage_queries_are_project_scoped_bounded_and_page_only(monkeypatch
     assert "created_at < %(end_date)s" in chart_query
     assert "created_at >= %(page_window_start)s" in page_query
     assert "created_at < %(page_window_end)s" in page_query
+
+
+@pytest.mark.unit
+def test_eval_usage_normalizes_clickhouse_timestamps_to_utc_and_keeps_none(
+    monkeypatch,
+):
+    naive = datetime(2026, 8, 1, 12, 34, 56)
+    fake = _TimestampClient(naive)
+    monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: fake)
+    now = datetime(2026, 8, 2, tzinfo=UTC)
+
+    result = read_eval_usage(
+        organization_id=str(uuid.uuid4()),
+        workspace_id=str(uuid.uuid4()),
+        project_ids=[str(uuid.uuid4())],
+        configured_project_ids=(),
+        template_id=str(uuid.uuid4()),
+        start_date=now - timedelta(days=30),
+        end_date=now,
+        bucket_minutes=1440,
+        page=0,
+        page_size=25,
+    )
+
+    assert result.chart[0].bucket.isoformat().endswith("+00:00")
+    assert result.logs[0].created_at.isoformat().endswith("+00:00")
+
+    none_fake = _TimestampClient(None)
+    monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: none_fake)
+    result = read_eval_usage(
+        organization_id=str(uuid.uuid4()),
+        workspace_id=str(uuid.uuid4()),
+        project_ids=[str(uuid.uuid4())],
+        configured_project_ids=(),
+        template_id=str(uuid.uuid4()),
+        start_date=now - timedelta(days=30),
+        end_date=now,
+        bucket_minutes=1440,
+        page=0,
+        page_size=25,
+    )
+    assert result.logs[0].created_at is None
 
 
 @pytest.mark.unit

@@ -1,0 +1,85 @@
+# X's hosted MCP server (xmcp) with OAuth 2.0 user context: each person signs
+# in with their own X account and every call runs as that account, writes
+# included. X registers no client dynamically, so the client is an X app's
+# OAuth 2.0 Client ID and Client Secret (a confidential Web App), and the
+# app's callback URL must match exactly.
+#
+# X's own page and its authorization server metadata disagree on
+# client_secret_post; both name client_secret_basic, so that is what is sent.
+# offline.access is what makes X issue a refresh token. Each refresh returns
+# a new one. Calls are X API requests billed to the X app's credits, as with
+# app-bearer.
+schema: "connector-manifest/v1#provider"
+app: x-twitter
+id: oauth
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://api.x.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://x.com/i/oauth2/authorize
+    tokenUrl: https://api.x.com/2/oauth2/token
+    scopes: [tweet.read, tweet.write, users.read, offline.access]
+    pkce: true
+    tokenBody: form
+    clientAuth: basic
+    refresh: { supported: true, rotates: true }
+    revocation:
+      url: https://api.x.com/2/oauth2/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: basic
+    registration: [preregistered]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_metered
+  notes: "Each tool call is an X API request, billed per use to the X app's credits."
+  source: https://docs.x.com/x-api/getting-started/pricing
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.x.com/tools/mcp
+    fetchedAt: 2026-12-31
+  - fact: transport.variant
+    url: https://docs.x.com/tools/mcp
+    fetchedAt: 2026-12-31
+  - fact: auth.kind
+    url: https://docs.x.com/tools/mcp
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.authorizeUrl
+    url: https://api.x.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.tokenUrl
+    url: https://api.x.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.scopes
+    url: https://docs.x.com/fundamentals/authentication/oauth-2-0/authorization-code
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.pkce
+    url: https://api.x.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.clientAuth
+    url: https://docs.x.com/tools/mcp
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.refresh
+    url: https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.revocation.url
+    url: https://docs.x.com/fundamentals/authentication/oauth-2-0/user-access-token
+    fetchedAt: 2026-12-31
+  - fact: auth.oauth2.registration
+    url: https://docs.x.com/tools/mcp
+    fetchedAt: 2026-12-31
+x-omega: { ee: exclude, oss: exclude }

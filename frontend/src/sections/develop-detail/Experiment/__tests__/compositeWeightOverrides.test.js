@@ -1,13 +1,13 @@
 // A composite evaluation's child weights, set in the wizard, reach the create
 // body where the server reads them: beside `config`, not only inside it.
 import { describe, expect, it } from "vitest";
-import { carryOverPreviewBody, experimentBody } from "../experimentBody";
+import { experimentBody } from "../experimentBody";
 import { emptyExperimentValues } from "../experimentFormValues";
 import {
   experimentEvaluatorEntry,
   getNewExperimentValidationSchema,
 } from "../schema";
-import { wireExperimentBody } from "../serverBody";
+import { carryOverPreviewBody, wireExperimentBody } from "../serverBody";
 
 const DATASET = "8d3c1f7e-2b6a-4c11-9d0e-5f6a7b8c9d01";
 const TEMPLATE = "1b2c3d4e-0000-4000-8000-000000000009";

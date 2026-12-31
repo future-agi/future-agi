@@ -44,7 +44,12 @@ import {
   InfoTip,
   StepHeading,
 } from "./customizeParts";
-import { describedBody } from "./settingsModel";
+import {
+  describedBody,
+  isVoiceUnitConfig,
+  readLabel,
+  unitChoicesFor,
+} from "./settingsModel";
 import {
   PREVIEW_PATIENCE_MS,
   previewJudged,
@@ -106,6 +111,16 @@ NotJudged.propTypes = { units: PropTypes.object.isRequired };
 // model has no outcomes to colour or flag: plain bars with their counts.
 function FirstScreen({ preview, units }) {
   const found = setupFound(preview);
+  if (found.length === 0) {
+    const sampled = preview?.sampled ?? 0;
+    return (
+      <Alert severity="info">
+        {sampled === 0
+          ? `No ${units.many} from the last 30 days to preview yet. You can still set up Topics — it will sort new ${units.many} as they arrive.`
+          : `No recurring topics found in this sample of ${formatCount(sampled)} ${units.many}. You can still set up Topics to sort incoming ${units.many}.`}
+      </Alert>
+    );
+  }
   const max = Math.max(1, ...found.map((t) => t.sessions));
   const judged = previewJudged(preview);
   const finding = judged ? preview?.first_finding : null;
@@ -381,9 +396,10 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   // Basic reads with local embeddings: only AI-assisted costs credits.
   const showCredits =
     mode === "model" && Number.isFinite(month) && Number.isFinite(perWeek);
-  const unitWord = capitalised(unit);
-  const unitChoices =
-    config.unit === "calls" ? ["calls"] : ["sessions", "traces"];
+  const isVoice = isVoiceUnitConfig(config);
+  const unitChoices = unitChoicesFor(config);
+  const selectedMany = unit === (config.unit ?? "sessions") ? units.many : unit;
+  const unitWord = capitalised(selectedMany);
   // The Environment menu: every environment the spans name lately, and the
   // one saved, so it stays picked when it has gone quiet.
   const named = (environments.data ?? []).map((item) => item.value);
@@ -391,7 +407,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const environmentChoices = [
     ...new Set([...named, ...(saved ? [saved] : [])]),
   ];
-  const readLabel = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
+  const readSummary = `${unitWord} from ${environment.trim() || "all environments"}${Number.isFinite(week.total) ? ` · ${compactCount(week.total)} in the last 7 days` : ""}`;
 
   const next = async () => {
     setChanging(false);
@@ -553,9 +569,15 @@ export default function SetupTopics({ projectId, config, canWrite }) {
   const found = setupFound(data);
   const max = Math.max(1, ...found.map((t) => t.sessions));
   const sampled = formatCount(data?.sampled ?? SAMPLE);
-  const foundText = found.length
-    ? `Found ${topicCount(found.length)} in a sample of ${sampled}`
-    : undefined;
+  let foundText;
+  if (found.length) {
+    foundText = `Found ${topicCount(found.length)} in a sample of ${sampled}`;
+  } else if (data?.status === "done") {
+    foundText =
+      (data?.sampled ?? 0) === 0
+        ? `No ${selectedMany} to preview yet`
+        : `No topics in a sample of ${sampled}`;
+  }
   return (
     <Stack
       component="section"
@@ -574,7 +596,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
       <Step
         n={1}
         title="What we read"
-        summary={readLabel}
+        summary={readSummary}
         state={step === 1 ? "open" : "done"}
         onEdit={() => setStep(1)}
       >
@@ -588,7 +610,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
               />
             </Box>
             <Typography variant="s1" sx={{ flex: 1, fontWeight: 500 }}>
-              {readLabel}
+              {readSummary}
             </Typography>
             <Button
               size="small"
@@ -610,8 +632,8 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 onChange={(_, value) => value && setUnit(value)}
               >
                 {unitChoices.map((u) => (
-                  <ToggleButton key={u} value={u}>
-                    {capitalised(u)}
+                  <ToggleButton key={u} value={u} disabled={isVoice}>
+                    {readLabel(u, config)}
                   </ToggleButton>
                 ))}
               </ToggleButtonGroup>
@@ -652,7 +674,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
           {reading && (
             <Stack gap={1} role="status">
               <Typography variant="s1">
-                {`Reading a sample of ${SAMPLE} ${unit}…`}
+                {`Reading a sample of ${SAMPLE} ${selectedMany}…`}
               </Typography>
               <LinearProgress aria-label="Reading a sample" />
               {slow && (
@@ -678,47 +700,65 @@ export default function SetupTopics({ projectId, config, canWrite }) {
                 : `${startError || "The preview could not finish."} You can turn Topics on without it.`}
             </Alert>
           )}
-          {!reading && !failed && data?.status === "done" && (
-            <Box sx={{ ...panelSx, p: 1.5 }}>
-              <Stack direction="row" alignItems="center" gap={1} sx={{ mb: 1 }}>
-                <Typography variant="s1" sx={{ fontWeight: 600 }}>
-                  {`${topicCount(found.length)} · ${formatCount(data.sampled ?? SAMPLE)} ${unit}`}
-                </Typography>
-                <Box sx={{ flex: 1 }} />
-                <OutcomeLegend topics={found} soft live />
-              </Stack>
-              {!previewJudged(data) && (
-                <Box sx={{ mb: 1 }}>
-                  <NotJudged units={units} />
-                </Box>
-              )}
-              <Stack gap={0.75}>
-                {found.map((topic) => (
-                  <Box
-                    key={topic.name}
-                    sx={{
-                      display: "grid",
-                      gridTemplateColumns: "150px minmax(0,1fr) 48px",
-                      alignItems: "center",
-                      gap: 1,
-                    }}
-                  >
-                    <Typography variant="s1" noWrap title={topic.name}>
-                      {topic.name}
-                    </Typography>
-                    <OutcomeBar topic={topic} max={max} soft units={units} />
-                    <Typography
-                      variant="s1"
-                      color="text.secondary"
-                      sx={{ textAlign: "right" }}
-                    >
-                      {formatCount(topic.sessions)}
-                    </Typography>
+          {!reading &&
+            !failed &&
+            data?.status === "done" &&
+            found.length === 0 && (
+              <Alert severity="info">
+                {(data?.sampled ?? 0) === 0
+                  ? `No ${selectedMany} from the last 30 days to preview yet. You can still turn Topics on — it will sort new ${selectedMany} as they arrive.`
+                  : `No recurring topics found in this sample of ${formatCount(data.sampled)} ${selectedMany}. You can still turn Topics on to sort incoming ${selectedMany}.`}
+              </Alert>
+            )}
+          {!reading &&
+            !failed &&
+            data?.status === "done" &&
+            found.length > 0 && (
+              <Box sx={{ ...panelSx, p: 1.5 }}>
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  gap={1}
+                  sx={{ mb: 1 }}
+                >
+                  <Typography variant="s1" sx={{ fontWeight: 600 }}>
+                    {`${topicCount(found.length)} · ${formatCount(data.sampled ?? SAMPLE)} ${selectedMany}`}
+                  </Typography>
+                  <Box sx={{ flex: 1 }} />
+                  <OutcomeLegend topics={found} soft live />
+                </Stack>
+                {!previewJudged(data) && (
+                  <Box sx={{ mb: 1 }}>
+                    <NotJudged units={units} />
                   </Box>
-                ))}
-              </Stack>
-            </Box>
-          )}
+                )}
+                <Stack gap={0.75}>
+                  {found.map((topic) => (
+                    <Box
+                      key={topic.name}
+                      sx={{
+                        display: "grid",
+                        gridTemplateColumns: "150px minmax(0,1fr) 48px",
+                        alignItems: "center",
+                        gap: 1,
+                      }}
+                    >
+                      <Typography variant="s1" noWrap title={topic.name}>
+                        {topic.name}
+                      </Typography>
+                      <OutcomeBar topic={topic} max={max} soft units={units} />
+                      <Typography
+                        variant="s1"
+                        color="text.secondary"
+                        sx={{ textAlign: "right" }}
+                      >
+                        {formatCount(topic.sessions)}
+                      </Typography>
+                    </Box>
+                  ))}
+                </Stack>
+              </Box>
+            )}
           <Box>
             <Button
               variant="contained"
@@ -790,7 +830,7 @@ export default function SetupTopics({ projectId, config, canWrite }) {
             />
           )}
           <Typography variant="s1" color="text.secondary">
-            {`Sorts the last 30 days of ${unit}, then each new one within about 15 minutes after it ends.`}
+            {`Sorts the last 30 days of ${selectedMany}, then each new one within about 15 minutes after it ends.`}
           </Typography>
           {found.length > 0 && (
             <CountBars

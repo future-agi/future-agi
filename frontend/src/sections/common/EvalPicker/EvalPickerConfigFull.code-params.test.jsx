@@ -21,6 +21,7 @@ const { captured, detail, idle, stable } = vi.hoisted(() => ({
     versions: { data: { versions: [] } },
     composite: { data: null },
     keys: [],
+    childrenLoading: false,
   },
 }));
 
@@ -129,7 +130,10 @@ vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
 }));
 vi.mock("src/sections/evals/hooks/useCompositeChildrenKeys", () => ({
   useCompositeChildrenUnionKeys: () => stable.keys,
-  useCompositeChildrenInputs: () => ({ keys: stable.keys }),
+  useCompositeChildrenInputs: () => ({
+    keys: stable.keys,
+    isLoading: stable.childrenLoading,
+  }),
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -158,6 +162,9 @@ beforeEach(() => {
   });
   captured.variables = [];
   captured.codeParams = null;
+  stable.composite = { data: null };
+  stable.keys = [];
+  stable.childrenLoading = false;
 });
 afterEach(() => {
   cleanup();
@@ -369,5 +376,80 @@ describe("EvalPickerConfigFull — adding an evaluator whose inputs have default
 
     expect(await screen.findByLabelText("min_words")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /instead$/ })).toBeNull();
+  });
+});
+
+describe("EvalPickerConfigFull — a composite with a Code child", () => {
+  // The composite's own answer lists only what its children declare, and a
+  // user's Code child declares nothing.
+  const setComposite = () => {
+    detail.data = {
+      id: "tpl-1",
+      name: "quality",
+      owner: "user",
+      template_type: "composite",
+      eval_type: "llm",
+      output_type: "percentage",
+      config: {},
+    };
+    stable.composite = {
+      data: {
+        aggregation_enabled: true,
+        aggregation_function: "weighted_avg",
+        children: [
+          { child_id: "llm", child_name: "Tone", required_keys: ["output"] },
+          { child_id: "code", child_name: "Match", required_keys: [] },
+        ],
+      },
+    };
+    stable.keys = ["output", "input", "expected"];
+  };
+  const composite = {
+    id: "tpl-1",
+    templateId: "tpl-1",
+    name: "quality",
+    template_type: "composite",
+  };
+
+  it("maps the Code child's inputs to dataset columns before it can be added", async () => {
+    setComposite();
+    const onSave = renderPicker({ evalData: composite, isEdit: false });
+
+    fireEvent.click(await screen.findByRole("button", { name: "row output" }));
+    expect(
+      screen.getByRole("button", { name: "Add Evaluation" }),
+    ).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "row input" }));
+    fireEvent.click(screen.getByRole("button", { name: "row expected" }));
+    const saved = await save("Add Evaluation", onSave);
+
+    expect(saved.mapping).toEqual({
+      output: "col-output",
+      input: "col-input",
+      expected: "col-expected",
+    });
+  });
+
+  it("keeps every saved key, and holds Add, while a child is still loading", async () => {
+    setComposite();
+    stable.keys = ["output"];
+    stable.childrenLoading = true;
+    const mapping = {
+      output: "col-output",
+      input: "col-input",
+      expected: "col-expected",
+    };
+    renderPicker({ evalData: { ...composite, mapping }, isEdit: false });
+
+    await screen.findByRole("button", { name: "row expected" });
+    // Every row has its column, yet the children's inputs are not all known.
+    expect(
+      screen.getByRole("button", { name: "Add Evaluation" }),
+    ).toBeDisabled();
+    captured.variables
+      .filter((variables) => variables.length)
+      .forEach((variables) =>
+        expect(variables).toEqual(["output", "input", "expected"]),
+      );
   });
 });

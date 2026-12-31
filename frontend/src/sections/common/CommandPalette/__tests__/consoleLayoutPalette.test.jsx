@@ -89,7 +89,7 @@ describe("the palette on every state of the Console tab", () => {
       },
       { timeout: 25000 },
     );
-    fireEvent.keyDown(document.body, { key: "k", metaKey: true, shiftKey: true });
+    fireEvent.keyDown(document.body, { key: "k", metaKey: true });
     expect(
       await screen.findByRole("dialog", { name: "Command palette" }),
     ).toBeVisible();

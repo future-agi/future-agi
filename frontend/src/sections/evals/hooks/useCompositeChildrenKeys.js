@@ -1,6 +1,9 @@
 import { useCallback, useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
-import { taskCodeInputs } from "src/utils/codeEvalParams";
+import {
+  splitCodeEvaluateParams,
+  taskCodeInputs,
+} from "src/utils/codeEvalParams";
 import {
   getEvalCode,
   getEvalCodeLanguage,
@@ -8,6 +11,8 @@ import {
   getEvalType,
 } from "src/sections/common/EvalPicker/evalPickerValue";
 import { evalDetailQuery } from "./useEvalDetail";
+
+const NO_CHILDREN = [];
 
 // Internal: shared queries hook so callers can derive both the union of
 // required keys AND per-child schema (function_params_schema +
@@ -27,19 +32,36 @@ function useCompositeChildrenDetailResults(children, combine) {
   });
 }
 
-// Default for existing picker hosts: an explicitly empty top-level list wins
-// over nested keys. Do not infer inputs from code signatures on these paths.
-function combineDeclaredInputs(results) {
+// Default for every host but tasks: an explicitly empty top-level list wins
+// over nested keys. A user's code eval is saved with no required_keys, so its
+// inputs come from its evaluate(...) signature, as when it is picked alone.
+// Until a child's definition is read, its link's own required_keys stand in.
+function combineDeclaredInputs(results, children) {
   const keys = new Set();
-  for (const { data } of results) {
+  results.forEach(({ data }, i) => {
+    const link = children[i];
+    if (!data) {
+      for (const key of link?.required_keys || []) keys.add(key);
+      return;
+    }
+    if (getEvalType(data) === "code" && data.owner !== "system") {
+      const bound = link?.config?.params || {};
+      const { mappingVars } = splitCodeEvaluateParams(
+        getEvalCode(data),
+        getEvalCodeLanguage(data),
+      );
+      for (const name of mappingVars) {
+        if (!Object.hasOwn(bound, name)) keys.add(name);
+      }
+    }
     const declared =
-      data?.required_keys ||
-      data?.config?.required_keys ||
-      data?.config?.requiredKeys ||
+      data.required_keys ||
+      data.config?.required_keys ||
+      data.config?.requiredKeys ||
       [];
     for (const key of declared) keys.add(key);
-  }
-  return { keys: [...keys] };
+  });
+  return { keys: [...keys], isLoading: results.some((q) => q.isLoading) };
 }
 
 function combineTaskInputs(results, children) {
@@ -75,20 +97,21 @@ function combineTaskInputs(results, children) {
 }
 
 export function useCompositeChildrenInputs(
-  children = [],
+  children = NO_CHILDREN,
   { taskComposite = false } = {},
 ) {
   const combine = useCallback(
-    (results) => combineTaskInputs(results, children.filter((c) => c?.child_id)),
-    [children],
+    (results) =>
+      (taskComposite ? combineTaskInputs : combineDeclaredInputs)(
+        results,
+        children.filter((c) => c?.child_id),
+      ),
+    [children, taskComposite],
   );
-  return useCompositeChildrenDetailResults(
-    children,
-    taskComposite ? combine : combineDeclaredInputs,
-  );
+  return useCompositeChildrenDetailResults(children, combine);
 }
 
-export function useCompositeChildrenUnionKeys(children = []) {
+export function useCompositeChildrenUnionKeys(children = NO_CHILDREN) {
   return useCompositeChildrenInputs(children).keys;
 }
 

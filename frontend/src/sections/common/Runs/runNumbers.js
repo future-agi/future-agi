@@ -183,6 +183,17 @@ const hasUnscoredTry = (cell) =>
       cell?.trace_summary?.[i]?.status === "completed",
   );
 
+/**
+ * True when a try of the cell was played: it has an outcome (a pass, a fail,
+ * an error or an infrastructure failure), or it finished and no Pass/fail
+ * evaluation scored it. A queued, running, stopped or never reached try has
+ * neither.
+ */
+const hasPlayedTry = (cell) =>
+  trialsOf(cell).some(
+    (t, i) => !isPending(t) || cell?.trace_summary?.[i]?.status === "completed",
+  );
+
 /** Which side of a pair something holds for, or null for neither. */
 const sideOf = (candidate, baseline) => {
   if (candidate && baseline) return "both";
@@ -191,10 +202,16 @@ const sideOf = (candidate, baseline) => {
 };
 const isOn = (side, who) => side === who || side === "both";
 
-/** Row numbers one side did not run; a row still without scores did run. */
+/**
+ * Row numbers one side did not run. A row it ran without a Pass/fail result
+ * (still to score, or no evaluation gives one) did run.
+ */
 export const notRunBy = (compare, who) =>
   (compare?.rows ?? [])
-    .filter((r) => isOn(r.missing, who) && !isOn(r.unscored, who))
+    .filter(
+      (r) =>
+        isOn(r.missing, who) && !isOn(r.unscored, who) && !isOn(r.unrated, who),
+    )
     .map((r) => r.n);
 
 /**
@@ -249,11 +266,16 @@ export function pairTrials(matrix, baselineId, candidateId) {
 }
 
 /** The words after a compare's row count: `24 tasks both ran`, or `1 row with
- * scores in both runs` when a row left out ran and only waits for a score. */
-export const bothRanWords = (compare) =>
-  (compare?.rows ?? []).some((r) => r.missing && r.unscored)
-    ? "with scores in both runs"
+ * scores in both runs` when a row left out ran and only waits for a score, or
+ * `… with a Pass/fail result in both runs` when one ran and has none. */
+export const bothRanWords = (compare) => {
+  const rows = compare?.rows ?? [];
+  if (rows.some((r) => r.missing && r.unscored))
+    return "with scores in both runs";
+  return rows.some((r) => r.unrated)
+    ? "with a Pass/fail result in both runs"
     : "both ran";
+};
 
 /**
  * `Not fully scored yet: 4 of 4 rows for Loud bot (#3)`, for each side of a
@@ -293,8 +315,10 @@ export function unscoredText(
  * over the candidate's tries in scope while any of them is unscored (else
  * null). `rows` = `[{id, n,
  * change: "better"|"worse"|"same"|"not_run", carried}]`; `missing` names the
- * side without a result on the row, `unscored` the side that ran it and
- * whose Pass/fail evaluations are not all in (never a fail).
+ * side without a result on the row, `unrated` the side that ran it and has
+ * no result on it, `unscored` the side that ran it and whose Pass/fail
+ * evaluations are not all in (never a fail). `noPassFail` = a run of the pair
+ * has no evaluation with a Pass/fail result.
  * @param {{matrix: object, baselineId: string, candidateId: string,
  *   scope?: "all"|"rerun"|string[], labels?: Object<string, string>,
  *   noun?: string, trialsPerRow?: number, candidateEnded?: boolean}} args
@@ -390,6 +414,10 @@ export function compareRuns({
       }
     }
     const unscored = sideOf(waits(candidateId, r.c), waits(baselineId, r.b));
+    const unrated = sideOf(
+      rc == null && hasPlayedTry(r.c),
+      rb == null && hasPlayedTry(r.b),
+    );
     rowList.push({
       id: r.id,
       n: r.n,
@@ -397,6 +425,7 @@ export function compareRuns({
       carried: r.isCarried,
       ...(missing ? { missing } : {}),
       ...(unscored ? { unscored } : {}),
+      ...(unrated ? { unrated } : {}),
     });
   });
 
@@ -457,6 +486,7 @@ export function compareRuns({
     same,
     carried: scope === "rerun" ? 0 : carried,
     notRun,
+    noPassFail: !baseCounts || !candCounts,
     // L7c merge (banner:verdict, g4 owed runNumbers note): a candidate run
     // that has ended (Completed, Stopped, Failed) has no try still to
     // score: its missing tries were skipped, N/A or never played, so the

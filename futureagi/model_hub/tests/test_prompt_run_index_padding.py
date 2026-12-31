@@ -54,6 +54,7 @@ def test_async_prompt_runner_pads_existing_output_when_input_row_added():
             None,
         ),
         patch("model_hub.utils.async_prompt_runner.close_old_connections"),
+        patch("channels.db.close_old_connections"),
     ):
         asyncio.run(
             run_template_async(

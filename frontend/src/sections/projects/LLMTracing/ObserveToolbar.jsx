@@ -108,10 +108,13 @@ const phoneSearchTheme = (theme) => {
 
 const PHONE_PILL = { height: 32 };
 
-function PhoneEvaluationAction({ title, detail, feature, onClick }) {
+function PhoneEvaluationAction({ title, detail, feature, onClick, to }) {
   const denied = useFeatureDenied(feature);
   return (
-    <ListItemButton onClick={onClick}>
+    <ListItemButton
+      {...(to ? { component: RouterLink, to } : {})}
+      onClick={onClick}
+    >
       <ListItemText
         primary={
           <>
@@ -130,6 +133,7 @@ PhoneEvaluationAction.propTypes = {
   detail: PropTypes.string.isRequired,
   feature: PropTypes.string.isRequired,
   onClick: PropTypes.func.isRequired,
+  to: PropTypes.string,
 };
 
 // Only the server's explicit "no" takes the export away. While its answer is
@@ -809,16 +813,13 @@ const ObserveToolbar = ({
             {/* As the desktop Evaluate menu: the project's Topics, which
                 sorts every unit on its own. */}
             {topicsHref && (
-              <ListItemButton
-                component={RouterLink}
+              <PhoneEvaluationAction
+                title="Sort into topics"
+                detail={`Always on. Groups every ${meta.noun} by itself, in Insights › Topics.`}
+                feature={CAPABILITY.INSIGHTS}
                 to={topicsHref}
                 onClick={closeSheet}
-              >
-                <ListItemText
-                  primary="Sort into topics"
-                  secondary={`Always on. Groups every ${meta.noun} by itself, in Insights › Topics.`}
-                />
-              </ListItemButton>
+              />
             )}
           </Box>
         )}

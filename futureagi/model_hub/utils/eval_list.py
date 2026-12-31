@@ -471,9 +471,17 @@ def build_eval_list_queryset(
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
     # be excluded by the manager. We handle scoping manually below.
-    qs = EvalTemplate.no_workspace_objects.filter(
-        visible_ui=True,
+    requested_names = (
+        filters.get("names")
+        if isinstance(filters, dict)
+        else getattr(filters, "names", None)
     )
+    visible_q = Q(visible_ui=True)
+    if requested_names:
+        # Hidden system evaluators remain out of ordinary browsing, but exact
+        # name lookups must resolve built-ins used by saved configurations.
+        visible_q |= Q(owner=OwnerChoices.SYSTEM.value, name__in=requested_names)
+    qs = EvalTemplate.no_workspace_objects.filter(visible_q)
 
     # Scoping:
     # - System evals: always visible, NO workspace filter

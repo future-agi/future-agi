@@ -3,10 +3,12 @@ import uuid
 import pytest
 from rest_framework import status
 
+from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Column, Dataset
 from model_hub.models.run_prompt import PromptTemplate, PromptVersion, RunPrompter
+from model_hub.views.develop_dataset import UpdateColumnNameView
 
 
 def _assert_field_error(response, field_name):
@@ -56,6 +58,163 @@ def _create_prompt_template(organization, workspace, user, name):
 
 @pytest.mark.django_db
 class TestDerivedVariableContracts:
+    def test_renaming_run_prompt_column_updates_prompt_version_metadata(
+        self, organization, workspace, user
+    ):
+        dataset = Dataset.no_workspace_objects.create(
+            name="Rename derived variables dataset",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        template = PromptTemplate.no_workspace_objects.create(
+            name="Rename derived variables template",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        version = PromptVersion.no_workspace_objects.create(
+            original_template=template,
+            template_version="v1",
+            metadata={
+                "derived_variables": {
+                    "answer": {
+                        "full_variables": ["answer.customer.name"],
+                    }
+                }
+            },
+        )
+        run_prompter = RunPrompter.no_workspace_objects.create(
+            dataset=dataset,
+            name="Rename derived variables run prompt",
+            model="test-model",
+            organization=organization,
+            workspace=workspace,
+            messages=[{"role": "user", "content": "Return JSON"}],
+            run_prompt_config={
+                "prompt_template_id": str(template.id),
+                "derived_variables": {"full_variables": ["answer.customer.name"]},
+            },
+        )
+        column = Column.no_workspace_objects.create(
+            dataset=dataset,
+            name="answer",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            source_id=str(run_prompter.id),
+        )
+
+        UpdateColumnNameView()._update_derived_variables_for_renamed_column(
+            dataset, column, "answer", "response"
+        )
+
+        run_prompter.refresh_from_db()
+        version.refresh_from_db()
+        assert run_prompter.run_prompt_config["derived_variables"][
+            "full_variables"
+        ] == ["response.customer.name"]
+        assert version.metadata["derived_variables"] == {
+            "response": {"full_variables": ["response.customer.name"]}
+        }
+
+    def test_renaming_run_prompt_column_does_not_update_foreign_organization_version(
+        self, organization, workspace, user
+    ):
+        dataset = Dataset.no_workspace_objects.create(
+            name="Foreign organization dataset",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        foreign_organization = Organization.objects.create(
+            name="Foreign derived variables organization"
+        )
+        foreign_template, foreign_version = _create_prompt_template(
+            foreign_organization,
+            None,
+            user,
+            "Foreign organization prompt",
+        )
+        foreign_original_metadata = foreign_version.metadata.copy()
+        run_prompter = RunPrompter.no_workspace_objects.create(
+            dataset=dataset,
+            name="Foreign organization run prompt",
+            model="test-model",
+            organization=organization,
+            workspace=workspace,
+            run_prompt_config={
+                "prompt_template_id": str(foreign_template.id),
+                "derived_variables": {
+                    "answer": {"full_variables": ["answer.customer.name"]}
+                },
+            },
+        )
+        column = Column.no_workspace_objects.create(
+            dataset=dataset,
+            name="answer",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            source_id=str(run_prompter.id),
+        )
+
+        UpdateColumnNameView()._update_derived_variables_for_renamed_column(
+            dataset, column, "answer", "response"
+        )
+
+        foreign_version.refresh_from_db()
+        assert foreign_version.metadata == foreign_original_metadata
+
+    def test_renaming_run_prompt_column_does_not_update_foreign_workspace_version(
+        self, organization, workspace, user
+    ):
+        dataset = Dataset.no_workspace_objects.create(
+            name="Foreign workspace dataset",
+            organization=organization,
+            workspace=workspace,
+            user=user,
+        )
+        foreign_workspace = Workspace.no_workspace_objects.create(
+            name="Foreign derived variables workspace",
+            organization=organization,
+            is_default=False,
+            is_active=True,
+            created_by=user,
+        )
+        foreign_template, foreign_version = _create_prompt_template(
+            organization,
+            foreign_workspace,
+            user,
+            "Foreign workspace prompt",
+        )
+        foreign_original_metadata = foreign_version.metadata.copy()
+        run_prompter = RunPrompter.no_workspace_objects.create(
+            dataset=dataset,
+            name="Foreign workspace run prompt",
+            model="test-model",
+            organization=organization,
+            workspace=workspace,
+            run_prompt_config={
+                "prompt_template_id": str(foreign_template.id),
+                "derived_variables": {
+                    "answer": {"full_variables": ["answer.customer.name"]}
+                },
+            },
+        )
+        column = Column.no_workspace_objects.create(
+            dataset=dataset,
+            name="answer",
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.RUN_PROMPT.value,
+            source_id=str(run_prompter.id),
+        )
+
+        UpdateColumnNameView()._update_derived_variables_for_renamed_column(
+            dataset, column, "answer", "response"
+        )
+
+        foreign_version.refresh_from_db()
+        assert foreign_version.metadata == foreign_original_metadata
+
     @pytest.mark.parametrize("is_json", [True, False], ids=["json", "plain-text"])
     def test_dataset_derived_variables_for_run_prompt_column(
         self, auth_client, organization, workspace, is_json

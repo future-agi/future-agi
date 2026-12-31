@@ -129,6 +129,24 @@ describe("run budgets API helpers", () => {
     expect(waitFor).toBeDefined();
   });
 
+  it("writes sandbox compute in hours, never in minutes", () => {
+    expect(formatCostQuantity(0.1234, "vcpu_hours")).toBe("0.12 vCPU-hours");
+    expect(formatCostQuantity(1, "vcpu_hours")).toBe("1 vCPU-hour");
+    expect(formatCostQuantity(0.0042, "gib_hours")).toBe("0.0042 GiB-hours");
+    // By the number that is shown, not the one that was sent.
+    expect(formatCostQuantity(1.001, "vcpu_hours")).toBe("1 vCPU-hour");
+    expect(formatCostQuantity(2, "vcpu_hour")).toBe("2 vCPU-hours");
+    expect(formatCostQuantity(48, "gib_hour")).toBe("48 GiB-hours");
+    expect(formatCostRate(0.008, "gib_hour")).toBe("0.008 / GiB-hour");
+    expect(formatCostRate(0.048, "vcpu_hours")).toBe("0.048 / vCPU-hour");
+    expect(formatCostRate(0.012, "gib_hours")).toBe("0.012 / GiB-hour");
+  });
+
+  it("does not call a unit it does not know minutes", () => {
+    expect(formatCostQuantity(3, "gpu_hours")).toBe("3 gpu hours");
+    expect(formatCostRate(2, "gpu_hours")).toBe("2 / gpu hours");
+  });
+
   it("reads a run's cost until it is final, with the live socket connected", async () => {
     const JOB = "0d4c7a9e-1b2f-4c3d-8e5f-6a7b8c9d0e1f";
     // RunCostDetailSerializer (simulate/serializers/harness_job.py). Usage

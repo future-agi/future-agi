@@ -1,7 +1,8 @@
-import requests
-import time
 import base64
+
 import structlog
+
+from ._http import tts_post
 
 logger = structlog.get_logger(__name__)
 
@@ -164,19 +165,24 @@ def lmnt_speech_response(run_prompt_instance, start_time, api_key):
     # Note: temperature and top_p are not standard LMNT API parameters as of 2026
     if cfg.get("temperature"):
         logger.warning(
-            f"'temperature' parameter is not supported by LMNT API. Ignoring value: {cfg.get('temperature')}"
+            "'temperature' parameter is not supported by LMNT API. Ignoring value",
+            value=cfg.get("temperature"),
         )
     if cfg.get("top_p"):
         logger.warning(
-            f"'top_p' parameter is not supported by LMNT API. Ignoring value: {cfg.get('top_p')}"
+            "'top_p' parameter is not supported by LMNT API. Ignoring value",
+            value=cfg.get("top_p"),
         )
 
     logger.info(
-        f"LMNT TTS request initiated - voice: {voice_name}, input_length: {len(input_text)}, "
-        f"format: {payload.get('format')}, model: {payload.get('model', 'aurora')}"
+        "LMNT TTS request initiated",
+        voice=voice_name,
+        input_length=len(input_text),
+        format=payload.get("format"),
+        model=payload.get("model", "aurora"),
     )
 
-    response = requests.post(url, json=payload, headers=headers)
+    response = tts_post(url, "LMNT", json=payload, headers=headers)
     response.raise_for_status()
 
     response_data = response.json()
@@ -190,7 +196,8 @@ def lmnt_speech_response(run_prompt_instance, start_time, api_key):
     # Log durations if returned (useful for debugging/analysis)
     if response_data.get("durations"):
         logger.debug(
-            f"Received word-level durations: {len(response_data['durations'])} words"
+            "Received word-level durations",
+            word_count=len(response_data["durations"]),
         )
 
     return run_prompt_instance._format_audio_output(audio_bytes, start_time, input_text)

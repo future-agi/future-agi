@@ -118,6 +118,13 @@ from model_hub.services.bounded_dataset_read import (
     assert_bounded_projection,
     bounded_dataset_read,
 )
+from model_hub.services.composite_weights import (
+    WEIGHTS_UNSET,
+    edited_weight_overrides,
+    entry_weight_overrides,
+    metric_weight_overrides,
+    with_weight_overrides,
+)
 from model_hub.services.dataset_snapshot import create_dataset_snapshot
 from model_hub.services.dataset_table_snapshot import (
     DATASET_TABLE_EXACT_MAX_COLUMNS,
@@ -145,6 +152,7 @@ from model_hub.services.experiment_waiting_rerun import (
     rerun_waits,
     shown_status,
     shown_status_in,
+    with_failed_recorded_runs,
 )
 from model_hub.services.external_metrics import (
     EXTERNAL_TEMPLATE_REFUSAL,
@@ -709,8 +717,8 @@ def _require_eval_metric_entries(
 def _resolve_experiment_eval_entries(
     eval_entries, organization, workspace, *, existing_metrics=None
 ):
-    """Validate all references, then pins, then Choices score overrides,
-    before any create/update writes."""
+    """Validate all references, then pins, then Choices score overrides and
+    composite child weights, before any create/update writes."""
     _require_eval_metric_entries(
         eval_entries, organization, workspace, existing_metrics=existing_metrics
     )
@@ -720,10 +728,18 @@ def _resolve_experiment_eval_entries(
         accessible_templates=_accessible_eval_templates(organization, workspace),
         existing_metrics=existing_metrics,
     )
+    from model_hub.utils.composite_weight_checks import check_binding_weights
     from model_hub.utils.scoring import validate_choice_score_override
 
-    for entry, (template, _pin) in zip(eval_entries, resolved, strict=True):
+    stored = existing_metrics or {}
+    for entry, (template, pin) in zip(eval_entries, resolved, strict=True):
         validate_choice_score_override(template, entry.get("config"))
+        check_binding_weights(
+            entry,
+            template,
+            version=None if pin is PIN_UNSET else pin,
+            metric=stored.get(str(entry.get("id"))),
+        )
     return resolved
 
 
@@ -2665,9 +2681,12 @@ class ExperimentListAPIView(generics.ListAPIView):
         if getattr(self, "swagger_fake_view", False):
             return ExperimentsTable.objects.none()
         # Experiments inherit tenancy through their dataset, not a direct field.
-        queryset = _filtered_experiment_list(
-            self.request, _scoped_experiment_queryset(self.request, listed_only=True)
-        ).annotate(rerun_waits=rerun_waits())
+        queryset = with_failed_recorded_runs(
+            _filtered_experiment_list(
+                self.request,
+                _scoped_experiment_queryset(self.request, listed_only=True),
+            ).annotate(rerun_waits=rerun_waits())
+        )
         dataset_id = self.request.query_params.get("dataset_id")
         if dataset_id:
             queryset = queryset.filter(dataset_id=dataset_id)
@@ -4425,12 +4444,22 @@ class AddExperimentEvalView(APIView):
                 return self._gm.not_found("Eval template not found")
             workspace = request_workspace(request)
             try:
+                _require_knowledge_base(
+                    validated_data.get("kb_id"),
+                    organization,
+                    caller_workspace(request),
+                )
                 selected_template, pin = resolve_eval_entries(
                     [validated_data],
                     organization,
                     accessible_templates=accessible_templates,
                 )[0]
                 pin = None if pin is PIN_UNSET else pin
+                from model_hub.utils.composite_weight_checks import (
+                    check_binding_weights,
+                )
+
+                check_binding_weights(validated_data, selected_template, version=pin)
                 if save_as_template and pin is not None:
                     return self._gm.bad_request(
                         "Save a new template separately before selecting its version"
@@ -4521,6 +4550,8 @@ class AddExperimentEvalView(APIView):
                     definition.config, raw_config
                 )
                 _validate_eval_metric_mapping(definition, normalized_config)
+                weights = entry_weight_overrides(validated_data, selected_template)
+                normalized_config = with_weight_overrides(normalized_config, weights)
             except ValueError as e:
                 return self._gm.bad_request(str(e))
 
@@ -4622,8 +4653,9 @@ class AddExperimentEvalView(APIView):
                     model=binding_model(
                         validated_data.get("model"), selected_template, pin
                     ),
-                    composite_weight_overrides=validated_data.get(
-                        "composite_weight_overrides"
+                    error_localizer=validated_data.get("error_localizer", False),
+                    composite_weight_overrides=(
+                        None if weights is WEIGHTS_UNSET else weights
                     ),
                 )
 
@@ -6923,6 +6955,7 @@ def _check_eval_entries_before_write(
     for entry in eval_entries:
         template = templates[str(entry["template_id"])]
         _validate_eval_metric_mapping(template, entry.get("config"))
+        entry_weight_overrides(entry, template)
         stored = stored_by_id.get(str(entry["id"])) if entry.get("id") else None
         if _stored_eval_params_unchanged(stored, entry):
             continue
@@ -7725,12 +7758,14 @@ def _has_eval_changed(
     translated_mapping,
     normalized_config=None,
     pin=PIN_UNSET,
+    weights=WEIGHTS_UNSET,
     template=None,
 ):
     """Check if any field on an eval metric has changed.
 
     ``pin`` is the entry's resolved version pin (``PIN_UNSET`` when the
-    entry states none, which keeps the stored pin).
+    entry states none, which keeps the stored pin). ``weights`` is the
+    entry's composite child weights, with the same rule.
     """
     if pin is not PIN_UNSET and str(getattr(pin, "id", "") or "") != str(
         metric.pinned_version_id or ""
@@ -7774,6 +7809,8 @@ def _has_eval_changed(
     elif stored_model != incoming_model:
         return True
     if bool(metric.error_localizer) != bool(entry.get("error_localizer", False)):
+        return True
+    if weights is not WEIGHTS_UNSET and weights != metric_weight_overrides(metric):
         return True
     if str(metric.kb_id or "") != str(entry.get("kb_id") or ""):
         return True
@@ -7944,12 +7981,16 @@ def _diff_and_update_evals(
                     else None
                 )
 
+            weights = edited_weight_overrides(entry, template, metric)
+            normalized_config = with_weight_overrides(normalized_config, weights)
+
             if _has_eval_changed(
                 metric,
                 entry,
                 incoming_mapping,
                 normalized_config=normalized_config,
                 pin=pin,
+                weights=weights,
                 template=template,
             ):
                 # A new name alone changes no score.
@@ -7959,6 +8000,7 @@ def _diff_and_update_evals(
                     incoming_mapping,
                     normalized_config=normalized_config,
                     pin=pin,
+                    weights=weights,
                     template=template,
                 )
                 # Update in-place — same metric ID → same column source_ids → no duplicates
@@ -7972,6 +8014,9 @@ def _diff_and_update_evals(
                 metric.error_localizer = entry.get("error_localizer", False)
                 metric.kb_id = entry.get("kb_id")
                 metric.pinned_version = pin
+                metric.composite_weight_overrides = (
+                    None if weights is WEIGHTS_UNSET else weights
+                )
                 metric.save()
                 rerun_ids.append(entry_id)
                 # The reference column is not scored again on an edit: its
@@ -8051,20 +8096,22 @@ class ExperimentListV2APIView(generics.ListAPIView):
             self.request, _scoped_experiment_queryset(self.request, listed_only=True)
         )
         return with_full_results(
-            scoped.select_related("dataset")
-            .prefetch_related("user_eval_template_ids")
-            .annotate(
-                rerun_waits=rerun_waits(),
-                models_count=Count(
-                    "experiment_datasets__prompt_config",
-                    filter=Q(experiment_datasets__deleted=False),
-                    distinct=True,
-                ),
-                agents_count=Count(
-                    "experiment_datasets__agent_config",
-                    filter=Q(experiment_datasets__deleted=False),
-                    distinct=True,
-                ),
+            with_failed_recorded_runs(
+                scoped.select_related("dataset")
+                .prefetch_related("user_eval_template_ids")
+                .annotate(
+                    rerun_waits=rerun_waits(),
+                    models_count=Count(
+                        "experiment_datasets__prompt_config",
+                        filter=Q(experiment_datasets__deleted=False),
+                        distinct=True,
+                    ),
+                    agents_count=Count(
+                        "experiment_datasets__agent_config",
+                        filter=Q(experiment_datasets__deleted=False),
+                        distinct=True,
+                    ),
+                )
             )
         )
 

@@ -99,7 +99,7 @@ def page(alert_list: list[dict]) -> int:
             continue
         try:
             if notify.ops_alert(alert):
-                cache.set(key, True, timeout=3600)
+                cache.set(key, True, timeout=notify.PAGE_COOLDOWN_SECONDS)
                 sent += 1
         finally:
             cache.delete(inflight)

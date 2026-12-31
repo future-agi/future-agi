@@ -838,16 +838,21 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
 
     expect(await screen.findByText("Claude Max #1")).toBeInTheDocument();
     expect(screen.getByTestId("byok-fallback-toggle")).toBeDisabled();
+    const secondary = [
+      "pool-pause-toggle",
+      "pool-limits-btn",
+      "pool-remove-btn",
+    ];
     expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
-    expect(screen.getByTestId("pool-pause-toggle-a1")).toBeDisabled();
-    expect(screen.getByTestId("pool-limits-btn-a1")).toBeDisabled();
-    expect(screen.getByTestId("pool-remove-btn-a1")).toBeDisabled();
+    secondary.forEach((id) =>
+      expect(screen.getByTestId(`${id}-a1`)).toBeDisabled(),
+    );
 
     // Personal account a3 can be managed cleanly by its owner
-    expect(screen.getByTestId("pool-pause-toggle-a3")).not.toBeDisabled();
-    expect(screen.getByTestId("pool-limits-btn-a3")).not.toBeDisabled();
-    expect(screen.getByTestId("pool-remove-btn-a3")).not.toBeDisabled();
     expect(screen.getByTestId("featured-oauth-btn-google")).not.toBeDisabled();
+    secondary.forEach((id) =>
+      expect(screen.getByTestId(`${id}-a3`)).toBeEnabled(),
+    );
 
     await userEvent.click(screen.getByTestId("pool-pause-toggle-a3"));
     expect(api.patch).toHaveBeenCalledWith(

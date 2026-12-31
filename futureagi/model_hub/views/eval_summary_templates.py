@@ -14,17 +14,19 @@ import traceback
 
 import structlog
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from model_hub.models.eval_summary_template import EvalSummaryTemplate
 from model_hub.serializers.contracts import (
+    MODEL_HUB_ERROR_RESPONSES,
     EvalSummaryTemplateDeleteResponseSerializer,
     EvalSummaryTemplateListResponseSerializer,
     EvalSummaryTemplateMutationRequestSerializer,
     EvalSummaryTemplateResponseSerializer,
-    MODEL_HUB_ERROR_RESPONSES,
 )
+from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -34,6 +36,12 @@ logger = structlog.get_logger(__name__)
 class EvalSummaryTemplateListView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        permissions = list(super().get_permissions())
+        if self.request.method not in SAFE_METHODS:
+            permissions.extend([IsNotViewer(), RefusesSupportSession()])
+        return permissions
 
     @swagger_auto_schema(
         responses={
@@ -98,7 +106,7 @@ class EvalSummaryTemplateListView(APIView):
 
 class EvalSummaryTemplateDetailView(APIView):
     _gm = GeneralMethods()
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsNotViewer, RefusesSupportSession]
 
     @validated_request(
         request_serializer=EvalSummaryTemplateMutationRequestSerializer,

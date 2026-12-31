@@ -380,6 +380,7 @@ class TestSeparation:
                     "name": "x",
                     "unit_id": "u",
                     "media": "m1",
+                    "config_ids": [str(uuid.uuid4())],
                 }
                 if route.endswith("/stop/"):
                     # This route takes no body.

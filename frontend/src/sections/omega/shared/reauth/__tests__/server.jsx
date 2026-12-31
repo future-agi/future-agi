@@ -20,6 +20,7 @@ import axiosInstance from "src/utils/axios";
 export const EXCHANGE = "/accounts/omega/session-exchange/";
 export const PASSWORD = "/accounts/step-up/password/";
 export const STATUS = "/accounts/step-up/status/";
+export const PROVIDER_LOGIN = "/saml2_auth/login/";
 
 export const refusal = (status, code, message = "Refused") => ({
   status,
@@ -30,9 +31,10 @@ export const TOO_OLD = refusal(
   "omega_reauthentication_required",
   "Sign in again to use Omega.",
 );
-export const methods = (value) => ({
+export const methods = (value, provider = null) => ({
   status: 200,
   data: {
+    sign_in_provider: provider,
     stepped_up: false,
     stepped_up_until: null,
     window_seconds: 600,
@@ -77,6 +79,8 @@ export function startServer() {
     if (path === EXCHANGE) answer = await server.exchange();
     if (path === STATUS) answer = await server.status;
     if (path === PASSWORD) answer = await server.stepUp();
+    if (path === PROVIDER_LOGIN)
+      answer = (await server.providerLogin) ?? answer;
     const response = { headers: {}, statusText: "", config, ...answer };
     if (response.status < 400) return response;
     throw new AxiosError("refused", "ERR", config, {}, response);

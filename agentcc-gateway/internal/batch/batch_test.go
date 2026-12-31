@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -245,12 +246,17 @@ func waitForBatchSignal(t *testing.T, signal <-chan struct{}) {
 	}
 }
 
-func TestCancel(t *testing.T) {
+// TestCancel runs on the synctest clock, so the first item is always in flight
+// when the batch is cancelled, however slowly the worker is scheduled.
+func TestCancel(t *testing.T) { synctest.Test(t, testCancel) }
+
+func testCancel(t *testing.T) {
 	p := NewProcessor(slowHandler)
+	t.Cleanup(p.Stop)
 	b := p.Submit(makeRequests(5), 1) // concurrency 1, slow handler
 
-	// Cancel after short delay.
-	time.Sleep(50 * time.Millisecond)
+	// Cancel once the first item is in flight.
+	synctest.Wait()
 	b, ok := p.Cancel(b.ID)
 	if !ok {
 		t.Fatal("cancel failed")
@@ -259,8 +265,8 @@ func TestCancel(t *testing.T) {
 		t.Fatalf("Status = %q, want cancelled", b.Status)
 	}
 
-	// Wait for goroutines to finish.
-	time.Sleep(600 * time.Millisecond)
+	// Wait until every item has its result.
+	synctest.Wait()
 
 	b, _ = p.Get(b.ID)
 	failed, cancelled := 0, 0

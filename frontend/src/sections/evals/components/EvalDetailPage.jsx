@@ -59,6 +59,7 @@ import {
   useCompositeDetail,
   useUpdateCompositeEval,
 } from "../hooks/useCompositeEval";
+import { useCompositeChildrenUnionKeys } from "../hooks/useCompositeChildrenKeys";
 import InstructionEditor from "./InstructionEditor";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import LLMPromptEditor from "./LLMPromptEditor";
@@ -397,6 +398,10 @@ const EvalDetailPage = () => {
   }, []);
   // The composite's live detail (children, weights).
   const { data: compositeDetail } = useCompositeDetail(evalId, isComposite);
+  // Every input its children read, a Code child's signature included.
+  const compositeUnionKeys = useCompositeChildrenUnionKeys(
+    (isComposite && compositeDetail?.children) || undefined,
+  );
   // After a save the saved form is the default version: stop viewing the
   // one it was loaded from.
   const stopViewingVersion = useCallback(() => {
@@ -862,18 +867,11 @@ const EvalDetailPage = () => {
   // Extract variables for the test panel
   const variables = useMemo(() => {
     // Composite templates have no declared required_keys of their own —
-    // the authoritative list is the union of each child's required_keys
-    // (backend surfaces these on `CompositeDetailResponse.children`).
+    // the authoritative list is the union of each child's inputs.
     // Without this path the TestPlayground would show no inputs to map
     // and Run Composite would fire with an empty mapping, causing every
     // child to fail at runtime.
-    if (isComposite) {
-      const union = new Set();
-      (compositeDetail?.children || []).forEach((child) => {
-        (child?.required_keys || []).forEach((k) => union.add(k));
-      });
-      return [...union];
-    }
+    if (isComposite) return compositeUnionKeys;
     const requiredKeys =
       evalData?.config?.required_keys || evalData?.required_keys || [];
     // For code evals the instructions field is reused by the backend to
@@ -899,7 +897,7 @@ const EvalDetailPage = () => {
     evalData,
     evalType,
     isComposite,
-    compositeDetail,
+    compositeUnionKeys,
   ]);
 
   // The existing mapping/editor props retain their legacy names on the wire.
@@ -2066,6 +2064,7 @@ const EvalDetailPage = () => {
                         markDirty();
                       }}
                       onChoiceErrorChange={setChoiceError}
+                      onChoiceDraftChange={markDirty}
                       passThreshold={passThreshold}
                       onPassThresholdChange={(v) => {
                         setPassThreshold(v);

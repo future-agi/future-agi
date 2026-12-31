@@ -1,7 +1,8 @@
-import requests
-import time
 import base64
+
 import structlog
+
+from ._http import tts_post
 
 logger = structlog.get_logger(__name__)
 
@@ -93,11 +94,13 @@ def hume_speech_response(run_prompt_instance, start_time, api_key):
         payload["version"] = str(cfg.get("version"))
 
     logger.info(
-        f"Hume AI TTS request initiated - voice: {voice_name}, "
-        f"format: {audio_format}, input_length: {len(input_text)}"
+        "Hume AI TTS request initiated",
+        voice=voice_name,
+        format=audio_format,
+        input_length=len(input_text),
     )
 
-    response = requests.post(url, json=payload, headers=headers)
+    response = tts_post(url, "Hume", json=payload, headers=headers)
     response.raise_for_status()
 
     response_data = response.json()

@@ -297,8 +297,12 @@ def read_eval_usage(
     bucket_minutes: int,
     page: int,
     page_size: int,
+    pass_threshold: float | None = None,
 ) -> EvalUsageRead:
     """Read one eval template's stats, chart, and page from ClickHouse.
+
+    ``pass_threshold`` is set for an evaluator that returns a score and no
+    verdict: a score at or above it counts as a pass, one below as a fail.
 
     Every query bounds work and narrows to the tenant/template candidate slice
     before collapsing physical versions. Production's historical table is
@@ -387,13 +391,16 @@ def read_eval_usage(
     output_label = (
         f"lowerUTF8(JSONExtractString({config_expr}, 'output', 'output', 'label'))"
     )
+    # JSONType names a fractional number 'Double'.
     score_expr = (
         "multiIf("
-        f"{output_type} IN ('Int64', 'UInt64', 'Float64'), "
+        f"{output_type} IN ('Int64', 'UInt64', 'Double'), "
         f"toFloat64OrNull({output_raw}), "
         f"{output_type} = 'Object' AND "
         f"JSONHas({config_expr}, 'output', 'output', 'score'), "
-        f"toNullable(JSONExtractFloat({config_expr}, 'output', 'output', 'score')), "
+        # NULL for a null score, which JSONExtractFloat would read as 0.
+        f"JSONExtract({config_expr}, 'output', 'output', 'score', "
+        "'Nullable(Float64)'), "
         f"{output_text} IN ('passed', 'pass'), toNullable(1.0), "
         f"{output_text} IN ('failed', 'fail'), toNullable(0.0), "
         "CAST(NULL, 'Nullable(Float64)'))"
@@ -406,7 +413,12 @@ def read_eval_usage(
         f"JSONExtractFloat({config_expr}, 'duration'), "
         f"JSONExtractFloat({config_expr}, 'response_time'))"
     )
-    aggregate_pass_present = f"JSONHas({config_expr}, 'output', 'aggregate_pass')"
+    # Require an actual JSON boolean: JSONHas is true and JSONExtractBool is 0
+    # for `"aggregate_pass": null` (aggregation-disabled composite runs), which
+    # would otherwise be miscounted as failed.
+    aggregate_pass_present = (
+        f"JSONType({config_expr}, 'output', 'aggregate_pass') = 'Bool'"
+    )
     aggregate_pass = f"JSONExtractBool({config_expr}, 'output', 'aggregate_pass')"
     pass_expr = (
         f"({aggregate_pass_present} AND {aggregate_pass} = 1) "
@@ -418,6 +430,15 @@ def read_eval_usage(
         f"OR {output_label} IN ('failed', 'fail') "
         f"OR {output_text} IN ('failed', 'fail')"
     )
+    if pass_threshold is not None:
+        params["pass_threshold"] = pass_threshold
+        no_verdict = f"NOT (({pass_expr}) OR ({fail_expr}))"
+        pass_expr, fail_expr = (
+            f"({pass_expr}) OR ({no_verdict} "
+            f"AND ifNull({score_expr} >= %(pass_threshold)s, 0))",
+            f"({fail_expr}) OR ({no_verdict} "
+            f"AND ifNull({score_expr} < %(pass_threshold)s, 0))",
+        )
     chart_query = f"""
         SELECT
             toStartOfInterval(
@@ -596,7 +617,7 @@ def read_eval_usage(
             )
             chart.append(
                 EvalUsageChartBucket(
-                    bucket=row[0],
+                    bucket=_utc(row[0]),
                     calls=calls,
                     avg_duration=avg_duration,
                     avg_score=avg_score,
@@ -859,7 +880,7 @@ def read_eval_usage(
                 log_id=str(row[0]),
                 config=_decode_config(row[1]),
                 status=str(row[2] or ""),
-                created_at=row[3],
+                created_at=_utc(row[3]) if row[3] is not None else None,
             )
             for row in page_rows
         ]

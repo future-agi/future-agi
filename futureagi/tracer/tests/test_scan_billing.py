@@ -11,6 +11,7 @@ import pytest
 
 import model_hub.tasks  # noqa: F401 - breaks an import cycle of the tests
 from evaluations.tests.activity_usage_support import in_activity
+from tfc import ee_gating
 from tracer.models.trace_scan import TraceScanResult
 from tracer.queries.trace_scanner import filter_already_scanned
 from tracer.types.scan_types import ScanConfig, TraceData
@@ -19,6 +20,24 @@ from tracer.utils import trace_scanner
 pytestmark = [pytest.mark.django_db, pytest.mark.requires_ee]
 
 COST_OF_A_TRACE = 0.002
+
+
+@pytest.fixture(autouse=True)
+def real_ee_check(monkeypatch):
+    """Allow ERROR_FEED through tfc.ee_gating; every other feature keeps the real gate.
+
+    The test settings carry a placeholder license, which the gate refuses. A test
+    of the gate itself puts the returned real check back.
+    """
+    real_check = ee_gating.check_ee_feature
+
+    def _check(feature, *args, **kwargs):
+        if ee_gating._feature_name(feature) == ee_gating.EEFeature.ERROR_FEED.value:
+            return None
+        return real_check(feature, *args, **kwargs)
+
+    monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+    return real_check
 
 
 @pytest.fixture
@@ -110,6 +129,18 @@ def trace_scanner_credits(cost):
     from ee.usage.services.config import BillingConfig
 
     return BillingConfig.get().calculate_ai_credits(cost)
+
+
+def test_without_the_error_feed_entitlement_nothing_is_scanned(
+    scan, events, monkeypatch, real_ee_check
+):
+    monkeypatch.setattr(ee_gating, "check_ee_feature", real_ee_check)
+
+    # The first model call would raise.
+    assert scan(_ids(3), ends_at=1) == []
+
+    assert events == []
+    assert TraceScanResult.no_workspace_objects.count() == 0
 
 
 def test_no_trace_is_no_event(scan, events):

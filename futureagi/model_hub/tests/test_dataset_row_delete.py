@@ -342,27 +342,17 @@ def _sort(column, kind="descending"):
 
 
 @pytest.mark.parametrize("filtered", [False, True])
-def test_a_sorted_table_hides_rows_without_a_number_from_the_delete(
+def test_a_sorted_table_shows_and_deletes_rows_without_a_number(
     auth_client, table, filtered
 ):
-    # Sorting by a number leaves out the rows whose cell holds none.
+    # Sorting by a number only orders: rows whose cell holds none come last, and
+    # the delete covers every row the table shows.
     Cell.objects.filter(row=table.rows[1], column=table.score).update(value="")
     Cell.objects.filter(row=table.rows[4], column=table.score).delete()
     filters = [_filter(table.name, "text", "equals", "alpha")] if filtered else []
     sort = [_sort(table.score)]
     shown = table.shown(auth_client, filters, sort=sort)
-    assert shown == (table.ids(0, 2) if filtered else table.ids(0, 2, 3, 5))
-
-    # The short form means every row of the dataset: not what is shown.
-    if not filtered:
-        response = table.delete(
-            auth_client,
-            row_ids=[],
-            selected_all_rows=True,
-            confirmed_count=len(shown),
-        )
-        assert response.status_code == 409, response.content
-        assert table.live() == table.ids(*ALL)
+    assert shown == (table.ids(0, 1, 2) if filtered else table.ids(*ALL))
 
     response = table.delete(
         auth_client,

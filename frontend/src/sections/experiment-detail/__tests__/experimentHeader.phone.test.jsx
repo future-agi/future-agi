@@ -15,6 +15,8 @@ import {
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const run = vi.hoisted(() => ({ extra: {} }));
+
 vi.mock("src/api/develop/runs", async (importOriginal) => ({
   ...(await importOriginal()),
   useExperimentDetail: () => ({
@@ -31,6 +33,7 @@ vi.mock("src/api/develop/runs", async (importOriginal) => ({
           status: "Completed",
           comparison_group: "g",
           progress: { total: 4, done: 4, errors: 0 },
+          ...run.extra,
         },
       ],
     },
@@ -168,6 +171,7 @@ const expectWrappedLayout = ({ header, left, actions }) => {
 };
 
 beforeEach(() => {
+  run.extra = {};
   document.body.removeAttribute("style");
 });
 afterEach(cleanup);
@@ -211,5 +215,30 @@ describe("experiment page header on desktop", () => {
     expect(css(actions).flexShrink).toBe("0");
     expect(css(actions).flexWrap).not.toBe("wrap");
     expectEveryControl(parts);
+  });
+});
+
+describe("the dataset version in More actions", () => {
+  it.each([
+    ["no number", { id: "v" }],
+    ["a null number", { id: "v", number: null }],
+  ])("is not offered for a version with %s", (_, version) => {
+    setWidth(1200);
+    run.extra = {
+      dataset_version: version,
+      splits: [{ id: "s", name: "hard" }],
+    };
+    renderHeader();
+    // Nothing to open, so no empty menu either.
+    expect(screen.queryByRole("button", { name: "More actions" })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/vundefined|vnull/);
+  });
+
+  it("names the version that has a number", () => {
+    setWidth(1200);
+    run.extra = { dataset_version: { id: "v", number: 3 } };
+    renderHeader();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.getByText("Open dataset v3")).toBeInTheDocument();
   });
 });

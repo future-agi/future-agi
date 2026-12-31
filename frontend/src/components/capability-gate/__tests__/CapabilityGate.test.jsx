@@ -79,7 +79,7 @@ function renderAt(path) {
             path="/dashboard/observe/:observeId/sessions"
             element={<Toolbar />}
           />
-          {/* As routes/sections/dashboard.jsx gates the two pages. */}
+          {/* As routes/sections/dashboard.jsx gates the two pages in Observe and the Insights hub. */}
           <Route
             path="/dashboard/observe/:observeId/ask"
             element={
@@ -90,6 +90,22 @@ function renderAt(path) {
           />
           <Route
             path="/dashboard/observe/:observeId/insights"
+            element={
+              <CapabilityGate feature={CAPABILITY.INSIGHTS}>
+                <div>The Insights page</div>
+              </CapabilityGate>
+            }
+          />
+          <Route
+            path="/dashboard/insights/:observeId/ask"
+            element={
+              <CapabilityGate feature={CAPABILITY.INSTANT_EVAL}>
+                <div>The Ask page</div>
+              </CapabilityGate>
+            }
+          />
+          <Route
+            path="/dashboard/insights/:observeId/reports"
             element={
               <CapabilityGate feature={CAPABILITY.INSIGHTS}>
                 <div>The Insights page</div>

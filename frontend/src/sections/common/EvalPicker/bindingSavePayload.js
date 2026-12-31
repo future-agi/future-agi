@@ -14,6 +14,21 @@ export const bindingRunConfigOf = (data) =>
   data?.config?.runConfig ??
   {};
 
+const isFilledObject = (value) =>
+  isPlainObject(value) && Object.keys(value).length > 0;
+
+// The child weights saved on a composite binding, or null when it has none.
+// The binding's own column wins, since that is what its runs read; an
+// experiment's eval can carry them only inside its config. The picker
+// camelizes an eval's keys, so both spellings are read.
+export const savedCompositeWeightsOf = (data) =>
+  [data, data?.storedBinding, data?.storedBinding?.config, data?.config]
+    .flatMap((holder) => [
+      holder?.compositeWeightOverrides,
+      holder?.composite_weight_overrides,
+    ])
+    .find(isFilledObject) ?? null;
+
 export const bindingContextOptions = (injection = {}) => {
   if (!injection || typeof injection !== "object") return ["variables_only"];
   const options = [];

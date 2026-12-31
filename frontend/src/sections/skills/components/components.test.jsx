@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { Link as MuiLink } from '@mui/material';
+import { localiseCap } from 'src/utils/keymap';
 import SkillsWorkspaceLayout from './SkillsWorkspaceLayout';
 import { iconExists } from '@iconify/react';
 import FileTree from './FileTree';
@@ -308,7 +309,7 @@ describe('Skills workspace navigation', () => {
     const button = within(screen.getByRole('navigation', { name: 'Skills navigation' })).getByRole('button', { name: 'Ask Falcon AI' });
     expect(button).toHaveClass('MuiIconButton-sizeMedium');
     await user.hover(button);
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('Falcon AI (⌘K)');
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(`Falcon AI (${localiseCap('⌘I')})`);
   });
   // jsdom applies stylesheet rules in source order, without specificity or complex :not(), so these
   // read the rules the frame emits; the 390/dark captures check the rendered result in Chromium.

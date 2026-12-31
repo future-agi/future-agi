@@ -1,11 +1,12 @@
 import React from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios, { endpoints } from "src/utils/axios";
 import ConfirmDeleteDatasets from "../ConfirmDeleteDatasets";
 import { datasetDeleteDependencies, deleteConfirmCopy } from "../datasetList";
 import { deleteConfirmCopy as baseHeaderDeleteConfirmCopy, deleteConfirmCopyWithDependencies as headerDeleteConfirmCopy } from "src/sections/develop-detail/DevelopBar/deleteConfirmCopy";
 import { fetchDatasetDeleteDependencies } from "../hooks/useDatasetDeleteDependencies";
+import { isSurfaceShown, setLaunchOverrideForTest } from "src/launch/launchSwitch";
 
 vi.mock("src/utils/axios", async (original) => {
   const actual = await original();
@@ -28,6 +29,64 @@ const REAL_DEV_DATASET_ROW = {
   source: "build",
   updated_at: "2026-12-10T10:00:00Z",
 };
+
+// The launch guard refuses the leaderboards route (no lane has claimed it), so
+// asking for it made every delete warn about leaderboards nobody can have.
+describe("deleting a dataset in a build without leaderboards", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    setLaunchOverrideForTest({ launch: true, showUnreleased: false });
+    axios.get.mockImplementation(async (url) => {
+      if (url !== endpoints.develop.datasetRuns.list(DS_UI_ID))
+        throw new Error(`Unexpected GET ${url}`);
+      return {
+        data: {
+          status: true,
+          result: { results: [], count: 0, has_more: false, offset: 0 },
+        },
+      };
+    });
+  });
+  afterEach(() => setLaunchOverrideForTest(null));
+
+  it("counts no leaderboards and never asks for them", async () => {
+    // The surface says shown; only the route says whether it can be read.
+    expect(isSurfaceShown("exp.leaderboards")).toBe(true);
+    expect(
+      await fetchDatasetDeleteDependencies([REAL_DEV_DATASET_ROW]),
+    ).toEqual({ leaderboards: 0, results: 0 });
+    expect(axios.get.mock.calls.map(([url]) => url)).toEqual([
+      endpoints.develop.datasetRuns.list(DS_UI_ID),
+    ]);
+  });
+
+  it("still says so when the stored results can't be counted", async () => {
+    axios.get.mockRejectedValue(new Error("Network unavailable"));
+    expect(
+      await fetchDatasetDeleteDependencies([REAL_DEV_DATASET_ROW]),
+    ).toEqual({ leaderboards: 0, results: null });
+  });
+
+  it("does not warn about an empty dataset", async () => {
+    render(
+      <ConfirmDeleteDatasets
+        open
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+        isLoading={false}
+        datasets={[{ ...REAL_DEV_DATASET_ROW, derived_datasets: 0 }]}
+      />,
+    );
+    await waitFor(() => expect(axios.get).toHaveBeenCalled());
+    // The warning waits for the counts: let them arrive first.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(
+      screen.queryByTestId("dataset-delete-impact-warning"),
+    ).not.toBeInTheDocument();
+  });
+});
 
 describe("dataset deletion confirmation dependencies (real dev contract)", () => {
   beforeEach(() => {
