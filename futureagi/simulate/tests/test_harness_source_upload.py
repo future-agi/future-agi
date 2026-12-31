@@ -1,12 +1,16 @@
+import hashlib
 import io
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from simulate.services import harness_sources
+from model_hub.services.kb_snapshot import CapturedKnowledgeBaseSource
+from model_hub.utils import spreadsheet_reader
+from simulate.services import harness_source_reviews, harness_sources
 from simulate.services.harness_versioning import read as version_reads
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.views.harness_environment import HarnessEnvironmentViewSet
@@ -169,3 +173,105 @@ def test_upload_batch_has_a_total_size_limit(monkeypatch):
         )
 
     assert caught.value.code == "source_limit_exceeded"
+
+
+def _workbook_bytes(row_count: int = 300, width: int = 100) -> bytes:
+    from openpyxl import Workbook
+
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet()
+    sheet.append(["payload"])
+    cell = "a" * width
+    for _ in range(row_count):
+        sheet.append([cell])
+    body = io.BytesIO()
+    book.save(body)
+    book.close()
+    return body.getvalue()
+
+
+def _staged_doc(name: str, body: bytes) -> SimpleNamespace:
+    return SimpleNamespace(
+        id=uuid4(),
+        name=name,
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        object_key=f"uploads/{name}",
+        size=len(body),
+        sha256=hashlib.sha256(body).hexdigest(),
+    )
+
+
+def test_capture_documents_bounds_converted_spreadsheet_batch_before_next_file(
+    monkeypatch,
+):
+    raw_book = _workbook_bytes(row_count=300, width=100)
+    one_csv = harness_sources._spreadsheet_as_csv(raw_book)
+    assert len(raw_book) * 6 < len(one_csv) * 2
+    docs = [_staged_doc(f"sheet-{i}.xlsx", raw_book) for i in range(6)]
+    owner = SimpleNamespace(organization="org-1", workspace_id="ws-1")
+    read_keys: list[str] = []
+
+    def fake_read(key: str) -> bytes:
+        read_keys.append(key)
+        return raw_book
+
+    monkeypatch.setattr(
+        "simulate.services.harness_designs._documents", lambda *args, **kwargs: docs
+    )
+    monkeypatch.setattr(harness_sources, "read_private", fake_read)
+    monkeypatch.setattr(harness_sources, "MAX_SELECTION_BYTES", len(one_csv) * 2 + 500)
+
+    with pytest.raises(HostedHarnessError) as caught:
+        harness_sources.capture_documents(owner, [str(doc.id) for doc in docs])
+
+    assert caught.value.code == "source_limit_exceeded"
+    assert caught.value.status_code == 413
+    assert len(read_keys) == 3
+
+    read_keys.clear()
+    monkeypatch.setattr(harness_sources, "MAX_SELECTION_BYTES", len(one_csv) * 2)
+
+    with pytest.raises(HostedHarnessError) as exact_caught:
+        harness_sources.capture_documents(owner, [str(doc.id) for doc in docs])
+
+    assert exact_caught.value.code == "source_limit_exceeded"
+    assert exact_caught.value.status_code == 413
+    assert len(read_keys) == 2
+
+
+def test_spreadsheet_as_csv_rejects_oversized_expanded_workbook_before_loading(
+    monkeypatch,
+):
+    raw_book = _workbook_bytes(row_count=40, width=40)
+    monkeypatch.setattr(spreadsheet_reader, "MAX_EXPANDED_BYTES", len(raw_book) + 1)
+    loader = Mock(wraps=spreadsheet_reader.load_workbook)
+    monkeypatch.setattr(spreadsheet_reader, "load_workbook", loader)
+
+    with pytest.raises(HostedHarnessError) as caught:
+        harness_sources._spreadsheet_as_csv(raw_book)
+
+    assert caught.value.code == "source_limit_exceeded"
+    assert caught.value.status_code == 413
+    loader.assert_not_called()
+
+
+def test_check_batch_counts_converted_content_size(monkeypatch):
+    monkeypatch.setattr(harness_sources, "MAX_SELECTION_BYTES", 500)
+    items = [
+        CapturedKnowledgeBaseSource(
+            source_id=f"src_{i}",
+            filename=f"source-{i}.csv",
+            media_type="text/csv",
+            role="seed_records",
+            content=b"a" * 300,
+            original_content=b"x" * 20,
+            origin={},
+        )
+        for i in range(2)
+    ]
+
+    with pytest.raises(HostedHarnessError) as caught:
+        harness_source_reviews._check_batch(items)
+
+    assert caught.value.code == "source_limit_exceeded"
+    assert caught.value.status_code == 413
