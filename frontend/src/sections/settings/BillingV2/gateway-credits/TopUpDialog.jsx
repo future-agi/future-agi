@@ -21,7 +21,7 @@ const PRESET_AMOUNTS = [25, 50, 100, 250];
 
 // The server names its own field, or a code, for an amount it does not take.
 const isAmountRefusal = (err, message) =>
-  err?.code === "topup_amount_out_of_range" ||
+  (err?.code ?? err?.response?.data?.code) === "topup_amount_out_of_range" ||
   /^amount_usd\b|outside the allowed range/i.test(message);
 
 // Buy AI Gateway credit through the existing checkout endpoint

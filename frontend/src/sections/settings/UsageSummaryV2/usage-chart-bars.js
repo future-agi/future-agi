@@ -4,6 +4,7 @@
 import { formatUtcDate, formatUtcShortMonth } from "../BillingV2/contractDates";
 
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const isoDay = (time) => new Date(time).toISOString().slice(0, 10);
@@ -52,18 +53,20 @@ export function usageBars(
   }
   if (usage.size === 0) return [];
   const known = [...usage.keys()].sort();
+  const month = ISO_MONTH.test(period) ? period : monthOf(known[0]);
 
-  if (periodEnd && periodEnd !== period) {
-    const byMonth = new Map(known.map((day) => [monthOf(day), usage.get(day)]));
-    return monthsBetween(period ?? monthOf(known[0]), periodEnd).map(
-      (month) => ({
-        label: formatUtcShortMonth(month),
-        usage: byMonth.get(month) ?? 0,
-      }),
-    );
+  if (ISO_MONTH.test(periodEnd) && periodEnd !== month) {
+    const byMonth = new Map();
+    for (const day of known) {
+      const total = byMonth.get(monthOf(day)) ?? 0;
+      byMonth.set(monthOf(day), total + usage.get(day));
+    }
+    return monthsBetween(month, periodEnd).map((one) => ({
+      label: formatUtcShortMonth(one),
+      usage: byMonth.get(one) ?? 0,
+    }));
   }
 
-  const month = period ?? monthOf(known[0]);
   const [year, monthNumber] = month.split("-").map(Number);
   const monthEnd = isoDay(Date.UTC(year, monthNumber, 0));
   const lastKnown = known[known.length - 1];

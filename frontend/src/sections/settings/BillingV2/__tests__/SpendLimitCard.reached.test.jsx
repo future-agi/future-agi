@@ -104,6 +104,7 @@ describe("a new spend limit against this month's spend", () => {
   it.each([
     ["is above the spend", "1.23", { total_estimated_cost: 1.22 }],
     ["meets no spend", "5", { total_estimated_cost: 0 }],
+    ["is above a spend sent as text", "5", { total_estimated_cost: "1.22" }],
   ])("saves at once when it %s", async (_, amount, usage) => {
     await saveLimit(amount, used(usage));
 
@@ -116,6 +117,11 @@ describe("a new spend limit against this month's spend", () => {
   it.each([
     ["the read fails", () => Promise.reject(new Error("down"))],
     ["the amounts are missing", used({ amounts_unavailable: true })],
+    ["the reply is empty", () => Promise.resolve({ data: {} })],
+    ["the reply names no spend", used({})],
+    ["the spend is null", used({ total_estimated_cost: null })],
+    ["the spend is blank", used({ total_estimated_cost: "" })],
+    ["the spend is not a number", used({ total_estimated_cost: "n/a" })],
     [
       "a part of the spend is not measured",
       used({ total_estimated_cost: 1, kept_data_not_measured: ["2026-12"] }),

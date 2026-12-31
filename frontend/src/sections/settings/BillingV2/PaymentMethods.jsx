@@ -341,7 +341,7 @@ export default function PaymentMethods({ isPaidPlan }) {
             <Alert severity="warning" data-testid="expired-default-card-notice">
               Your default card, {cardName(expiredDefault)}, has expired, so
               payments may fail.{" "}
-              {methods.length > 1
+              {methods.some((pm) => !pm.is_default && !isExpired(pm))
                 ? "Choose another default card, or add a new one."
                 : "Add a new card."}
             </Alert>

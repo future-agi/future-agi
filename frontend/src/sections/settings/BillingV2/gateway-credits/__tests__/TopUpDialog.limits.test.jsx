@@ -63,6 +63,28 @@ describe("the limits of a top-up", () => {
   });
 
   it.each([
+    ["the body", { code: "topup_amount_out_of_range", result: "Refused." }],
+    [
+      "the response",
+      {
+        response: {
+          status: 400,
+          data: { code: "topup_amount_out_of_range", result: "Refused." },
+        },
+      },
+    ],
+  ])("knows a refused amount by the code in %s", async (_, refusal) => {
+    mocks.post.mockRejectedValue(refusal);
+    open();
+    await screen.findByText(LIMITS);
+    pay("50");
+
+    expect(
+      await screen.findByText(`This amount can't be charged. ${LIMITS}`),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
     [CATALOG, LIMITS, `This amount can't be charged. ${LIMITS}`],
     [
       { data: { result: {} } },

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "src/utils/test-utils";
+import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import BillingPageV2, { billingPlanPriceLabel } from "../BillingPage";
 
 const mockGet = vi.fn();
@@ -43,24 +43,63 @@ describe("the browser tab of the billing page", () => {
 });
 
 describe("the only card, on the billing page", () => {
+  const NEEDS_ANOTHER = "Add another card first";
+  const CAN_GO = "Remove Payment Method?";
+
   it.each([
-    ["team", "Add another card first"],
-    ["free", "Remove Payment Method?"],
-  ])("on the %s plan its dialog says %s", async (plan, title) => {
+    ["Team", { plan: "team", is_v2_subscription: true }, NEEDS_ANOTHER],
+    ["an old paid plan", { plan: "team" }, NEEDS_ANOTHER],
+    ["the free plan", { plan: "free" }, CAN_GO],
+    [
+      "Developer",
+      { plan: "developer", plan_v2: "developer", is_v2_subscription: false },
+      CAN_GO,
+    ],
+    [
+      "a free Startup Plan",
+      { plan: "startup", plan_v2: "developer", is_v2_subscription: false },
+      CAN_GO,
+    ],
+    [
+      "a Startup Plan next to a paid subscription",
+      {
+        plan: "startup",
+        plan_v2: "team",
+        is_v2_subscription: true,
+        is_custom_contract: true,
+      },
+      NEEDS_ANOTHER,
+    ],
+    [
+      "a custom contract",
+      {
+        plan: "enterprise",
+        is_v2_subscription: false,
+        is_custom_contract: true,
+      },
+      CAN_GO,
+    ],
+    [
+      "an active contract that only its details name",
+      { plan: "enterprise", custom_contract: { active: true } },
+      CAN_GO,
+    ],
+  ])("on %s with %o its dialog says %s", async (_, overview, title) => {
     const card = { id: "pm_1", brand: "visa", last4: "4242", is_default: true };
     mockGet.mockImplementation((url) =>
       Promise.resolve({
         data: {
           result: url.includes("payment-methods")
             ? [card]
-            : { plan, line_items: [] },
+            : { ...overview, line_items: [] },
         },
       }),
     );
     render(<BillingPageV2 />);
+    await screen.findByText("Current Period");
     const remove = await screen.findByTitle("Remove card");
     await waitFor(() => expect(remove).toBeEnabled());
-    remove.click();
+    fireEvent.click(remove);
 
     expect(await screen.findByText(title)).toBeInTheDocument();
   });

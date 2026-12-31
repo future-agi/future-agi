@@ -311,6 +311,15 @@ describe("whether the yearly fee was charged", () => {
     ).toBe(text);
   });
 
+  it.each([
+    [null],
+    [undefined],
+    [{}],
+    [{ billing_interval: "monthly", plan_minimum_usd: 26 }],
+  ])("says nothing of a year for %o", (overview) => {
+    expect(yearlyFeeText(overview)).toBe("");
+  });
+
   it.each([false, null])("calls no usage paid for %s", (paid) => {
     const due = { ...YEARLY, yearly_fee_paid: paid };
     expect(coveredNote(due)).toBe(

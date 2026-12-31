@@ -373,6 +373,19 @@ describe("PaymentMethods — a card past its date", () => {
     );
   });
 
+  it.each([
+    [
+      "Choose another default card, or add a new one.",
+      "a good card",
+      [1, 2028],
+    ],
+    ["Add a new card.", "only expired cards", [2, 2020]],
+  ])("says %s with %s besides it", async (advice, _, expiry) => {
+    await show(card("1111", [11, 2026], true), card("2222", expiry, false));
+
+    expect(notice()).toHaveTextContent(`so payments may fail. ${advice}`);
+  });
+
   it("marks another expired card and gives no warning about payments", async () => {
     await show(card("1111", [1, 2028], true), card("2222", [2, 2020], false));
 

@@ -31,6 +31,7 @@ vi.mock("src/utils/axios", () => ({
       v2: {
         deploymentInfo: "/usage/v2/deployment-info/",
         budgets: "/usage/v2/budgets/",
+        usageOverview: "/usage/v2/usage-overview/",
       },
     },
   },
@@ -77,6 +78,14 @@ const noLimitYet = (plan, defaultCap) => ({
     },
   },
 });
+
+// The card reads the limit, and before a new one is saved this month's spend.
+const answerLimit = (reply) =>
+  mocks.get.mockImplementation(async (url) =>
+    url.includes("usage-overview")
+      ? { data: { result: { total_estimated_cost: 0 } } }
+      : reply,
+  );
 
 function renderCard() {
   const queryClient = new QueryClient({
@@ -203,7 +212,7 @@ describe("SpendLimitCard", () => {
   });
 
   it("invalidates v2-budgets immediately after saving a new spend limit", async () => {
-    mocks.get.mockResolvedValue({
+    answerLimit({
       data: { result: { hard_cap_usd: null, alert_thresholds: [] } },
     });
     mocks.put.mockResolvedValue({
@@ -527,7 +536,7 @@ describe("SpendLimitCard", () => {
     ["an old Boost plan", "business", 450],
   ])("saves the first limit on %s", async (_name, plan, defaultCap) => {
     const unset = noLimitYet(plan, defaultCap);
-    mocks.get.mockResolvedValue(unset);
+    answerLimit(unset);
     // SpendLimitV2View.put answers with the limit in force, warnings included.
     mocks.put.mockImplementation(async (_url, body) => {
       const saved = {
@@ -539,7 +548,7 @@ describe("SpendLimitCard", () => {
           },
         },
       };
-      mocks.get.mockResolvedValue(saved);
+      answerLimit(saved);
       return saved;
     });
 
@@ -568,7 +577,7 @@ describe("SpendLimitCard", () => {
   });
 
   it("says why a limit was not saved, and claims no success", async () => {
-    mocks.get.mockResolvedValue(noLimitYet("team", 87));
+    answerLimit(noLimitYet("team", 87));
     mocks.put.mockRejectedValue(
       refusal(
         400,

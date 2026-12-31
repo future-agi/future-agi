@@ -765,4 +765,28 @@ describe("AutoReloadSettingsCard limits", () => {
     ).toBeInTheDocument();
     expect(mockPut).not.toHaveBeenCalled();
   });
+
+  // Unlike the credits form, the settings endpoint takes two decimals only.
+  it("refuses a threshold in parts of a cent", async () => {
+    const { default: AutoReloadSettingsCard } = await import(
+      "../AutoReloadSettingsCard"
+    );
+    renderWithQuery(<AutoReloadSettingsCard />);
+    fireEvent.click(
+      await screen.findByLabelText("Enable automatic credit reload"),
+    );
+    fireEvent.change(
+      screen.getByLabelText("Reload when balance is at or below (USD)"),
+      { target: { value: "5.005" } },
+    );
+    fireEvent.click(screen.getByLabelText("Authorize automatic credit reload"));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save auto-reload settings" }),
+    );
+
+    expect(
+      screen.getByText("Threshold must be in whole cents, such as 25.50."),
+    ).toBeInTheDocument();
+    expect(mockPut).not.toHaveBeenCalled();
+  });
 });

@@ -80,6 +80,41 @@ it("has one bar for each month of a range, across the year", () => {
   ]);
 });
 
+it("adds up what a range has of one month", () => {
+  const bars = usageBars(
+    [
+      { date: "2026-12-01", usage: 7 },
+      { date: "2026-12-15", usage: 2 },
+    ],
+    { period: "2026-11", periodEnd: "2026-12" },
+  );
+  expect(usages(bars)).toEqual([0, 9]);
+});
+
+describe("a month that cannot be read", () => {
+  const series = [{ date: "2026-02-10", usage: 1 }];
+  const now = DEC_31.getTime();
+
+  it.each(["", "2026", "2026-13", "February", null, undefined])(
+    "takes the month of the usage for the period %o",
+    (period) => {
+      const bars = usageBars(series, { period, now });
+      expect(bars).toHaveLength(28);
+      expect(bars[9]).toEqual({ label: "Feb 10", usage: 1 });
+    },
+  );
+
+  it.each(["", "2026-13", "soon"])("draws days for the end %o", (periodEnd) => {
+    const bars = usageBars(series, { period: "2026-02", periodEnd, now });
+    expect(bars).toHaveLength(28);
+  });
+
+  it("starts a range at the first month with usage", () => {
+    const bars = usageBars(series, { period: "", periodEnd: "2026-03", now });
+    expect(labels(bars)).toEqual(["Feb 2026", "Mar 2026"]);
+  });
+});
+
 describe("the usage chart", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -120,6 +155,11 @@ describe("the usage chart", () => {
       periodEnd: "2026-12",
     });
     expect(await screen.findByText("Usage by month")).toBeInTheDocument();
+  });
+
+  it("says that a range of one month is by day", async () => {
+    show([{ date: "2026-12-01", usage: 4 }], { periodEnd: "2026-12" });
+    expect(await screen.findByText("Daily usage")).toBeInTheDocument();
   });
 
   it.each([[[]], [[{ date: "2026-12-29", usage: 0 }]]])(

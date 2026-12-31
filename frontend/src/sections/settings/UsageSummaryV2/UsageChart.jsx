@@ -200,7 +200,9 @@ export default function UsageChart({
             }}
           />
           <Typography variant="caption" color="text.secondary">
-            {periodEnd ? "Usage by month" : "Daily usage"}
+            {periodEnd && periodEnd !== period
+              ? "Usage by month"
+              : "Daily usage"}
           </Typography>
         </Stack>
       </Stack>

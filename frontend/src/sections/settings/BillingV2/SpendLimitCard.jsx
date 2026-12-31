@@ -74,16 +74,17 @@ const limitPausesUsage = (res) => {
     : undefined;
 };
 
-// This month's spend as the limit counts it. `isWhole` is false where a part of
-// it is not known, so the real figure can be higher.
+// This month's spend as the limit counts it. `isWhole` is false where it, or a
+// part of it, is not known, so the real figure can be higher.
 const readSpend = (res) => {
   const usage = res?.data?.result;
-  const isWhole =
-    !usage?.amounts_unavailable && !usage?.kept_data_not_measured?.length;
-  const used = usage?.amounts_unavailable
-    ? 0
-    : Number(usage?.total_estimated_cost) || 0;
-  return { used, isWhole };
+  const cost = usage?.total_estimated_cost ?? "";
+  const isKnown =
+    !usage?.amounts_unavailable && cost !== "" && Number.isFinite(Number(cost));
+  return {
+    used: isKnown ? Number(cost) : 0,
+    isWhole: isKnown && !usage.kept_data_not_measured?.length,
+  };
 };
 
 const LIMIT_COUNTS =

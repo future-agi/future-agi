@@ -136,10 +136,12 @@ export const isYearlyFeePaid = (overview) =>
   overview?.yearly_fee_paid === undefined || overview.yearly_fee_paid === true;
 
 /**
- * Whether the yearly fee was charged, in words, or "" where that is not known.
+ * Whether the yearly fee was charged, in words, or "" where that is not known
+ * and on a plan without one.
  * A yearly plan bought within a month pays its first full year on the 1st.
  */
 export function yearlyFeeText(overview) {
+  if (!isYearly(overview)) return "";
   if (isYearlyFeePaid(overview)) return "Your yearly plan is already paid";
   if (overview.yearly_fee_paid !== false) return "";
   const payment = overview.first_yearly_payment;

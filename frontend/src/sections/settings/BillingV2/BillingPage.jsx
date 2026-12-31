@@ -832,6 +832,25 @@ InvoiceList.propTypes = {
 
 const PLANS_WITHOUT_A_CARD = new Set(["free", "developer"]);
 
+/**
+ * Whether the server refuses to remove the only card, or undefined while the
+ * plan is not known. A contract, such as the free Startup Plan, is shown as the
+ * plan and needs no card; a subscription next to it does. An old contract that
+ * is paid by card looks the same here, and there the server's refusal is shown.
+ */
+function needsCard(billing) {
+  if (!billing?.plan) return undefined;
+  if (billing.is_v2_subscription === true) {
+    return !PLANS_WITHOUT_A_CARD.has(billing.plan_v2 || billing.plan);
+  }
+  return !(
+    PLANS_WITHOUT_A_CARD.has(billing.plan) ||
+    billing.plan === "startup" ||
+    billing.is_custom_contract ||
+    billing.custom_contract?.active
+  );
+}
+
 function BillingPageContent() {
   const {
     platformWalletAvailable,
@@ -1050,13 +1069,7 @@ function BillingPageContent() {
 
       {/* Payment methods */}
       <Box id="billing-payment-methods" mt={4}>
-        <PaymentMethods
-          isPaidPlan={
-            billingData?.plan
-              ? !PLANS_WITHOUT_A_CARD.has(billingData.plan)
-              : undefined
-          }
-        />
+        <PaymentMethods isPaidPlan={needsCard(billingData)} />
       </Box>
 
       {/* Billing details */}

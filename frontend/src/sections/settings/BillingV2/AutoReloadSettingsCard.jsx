@@ -170,6 +170,7 @@ export default function AutoReloadSettingsCard() {
     min: data.min_amount_usd ?? 25,
     max: data.max_amount_usd,
   };
+  // In whole cents, unlike in the credits form: this endpoint takes no more.
   const thresholdRange = {
     min: data.min_threshold_usd ?? 5,
     max: data.max_threshold_usd,
