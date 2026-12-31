@@ -61,9 +61,7 @@ func (p *Plugin) ProcessRequest(ctx context.Context, rc *models.RequestContext) 
 	if apiKey == nil && p.keyStore != nil {
 		if bkID, bkOrg, ok := authpkg.BatchKeyPrincipal(ctx); ok {
 			batchPrincipal = true
-			if k := p.keyStore.Get(bkID); k != nil && k.IsActive() && p.keyStore.Identity(k).OrgID == bkOrg {
-				apiKey = p.keyStore.Snapshot(k)
-			}
+			apiKey = p.keyStore.SnapshotActiveForOrg(bkID, bkOrg)
 		} else if sk := authpkg.ScheduledKey(ctx); sk != nil {
 			scheduledPrincipal = true
 			// The job's secret may be the key's current one or, during a
