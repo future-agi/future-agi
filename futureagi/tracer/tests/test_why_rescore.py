@@ -1620,6 +1620,34 @@ def test_the_api_refuses_an_explanation_that_is_not_an_eval_change(
     assert WhyRescore.no_workspace_objects.count() == 0
 
 
+@pytest.mark.django_db
+def test_the_api_requires_instant_eval_capability(
+    tone, billed, started, why_editor, monkeypatch
+):
+    from tfc.capabilities import service
+    from tfc.capabilities.service import CapabilityDecision
+    from tfc.ee_gating import EEFeature
+
+    explanation = measured(tone)
+    monkeypatch.setattr(
+        service,
+        "check",
+        lambda feature_id, **_: CapabilityDecision(
+            allowed=feature_id != EEFeature.INSTANT_EVAL.value,
+            feature_id=feature_id,
+        ),
+    )
+    asked = why_editor.post(
+        "/tracer/why/rescore/",
+        {"explanation_id": str(explanation.id), "confirmed_rows": 50},
+        format="json",
+    )
+    assert asked.status_code == 402, asked.content
+    assert asked.json()["error"]["detail"]["feature"] == EEFeature.INSTANT_EVAL.value
+    assert WhyRescore.no_workspace_objects.count() == 0
+    assert started == []
+
+
 # ─── One re-score per explanation ────────────────────────────────────────────
 def start_again(tone, user):
     return rescore.start(

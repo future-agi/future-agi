@@ -1701,7 +1701,11 @@ export default function AskRunView({
   const explainAnswer = async () => {
     setActionError(null);
     if (insightsDenied) {
-      navigate(`/dashboard/observe/${projectId}/insights`);
+      navigate(
+        inHub
+          ? hubPath(projectId, HUB_TABS.REPORTS)
+          : `/dashboard/observe/${projectId}/insights`,
+      );
       return;
     }
     setHanding(true);

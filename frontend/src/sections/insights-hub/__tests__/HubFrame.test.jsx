@@ -22,12 +22,19 @@ const state = vi.hoisted(() => ({
   topicsConfig: { data: undefined, isLoading: true, isError: false },
   // The project's prices (E38), for the popover's cost line.
   pricing: { data: undefined, isLoading: true, isError: false },
+  // Capability overrides for tests that exercise denied / loading Insights.
+  insightsAllowed: { allowed: true, isLoading: false },
+  denied: new Set(),
+  useLiveReadSpy: vi.fn(),
+  useTopicsConfigSpy: vi.fn(),
 }));
 
 vi.mock("src/sections/topics/explore/live/liveApi", async (importOriginal) => ({
   ...(await importOriginal()),
-  useLiveRead: (kind) =>
-    kind === "pricing" ? state.pricing : { data: undefined },
+  useLiveRead: (...args) => {
+    state.useLiveReadSpy(...args);
+    return args[0] === "pricing" ? state.pricing : { data: undefined };
+  },
 }));
 
 // The badge reads the changes summary the Topics pill and the list read.
@@ -51,7 +58,10 @@ vi.mock(
   "src/sections/topics/explore/api/configApi",
   async (importOriginal) => ({
     ...(await importOriginal()),
-    useTopicsConfig: () => state.topicsConfig,
+    useTopicsConfig: (...args) => {
+      state.useTopicsConfigSpy(...args);
+      return state.topicsConfig;
+    },
   }),
 );
 vi.mock("src/api/errorFeed/error-feed", () => ({
@@ -63,8 +73,8 @@ vi.mock("notistack", async (importOriginal) => ({
 }));
 vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   ...(await importOriginal()),
-  useFeatureAllowed: () => ({ allowed: true }),
-  useFeatureDenied: () => false,
+  useFeatureAllowed: () => state.insightsAllowed,
+  useFeatureDenied: (feature) => state.denied.has(feature),
 }));
 vi.mock("src/utils/Mixpanel", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -790,5 +800,83 @@ describe("the hub's keyboard shortcuts", () => {
     expect(location()).toBe("/dashboard/insights/ask");
     press("a");
     expect(location()).toBe("/dashboard/insights/reports");
+  });
+});
+
+describe("How they fit together capability gating", () => {
+  afterEach(() => {
+    state.insightsAllowed = { allowed: true, isLoading: false };
+    state.denied = new Set();
+    state.useLiveReadSpy.mockReset();
+    state.useTopicsConfigSpy.mockReset();
+  });
+
+  it("skips pricing and Topics config reads when Insights is denied", () => {
+    state.insightsAllowed = { allowed: false, isLoading: false };
+    state.denied = new Set(["insights"]);
+    state.topicsConfig = {
+      data: LIVE_CONFIG,
+      isLoading: false,
+      isError: false,
+    };
+    state.pricing = {
+      data: {
+        billed: true,
+        per_1k: { topics: { fast: 1.5 }, ask: 59, reports: 1000 },
+      },
+      isLoading: false,
+      isError: false,
+    };
+    state.useLiveReadSpy.mockReset();
+    state.useTopicsConfigSpy.mockReset();
+    renderFrame({ activeTab: "topics" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "How they fit together" }),
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "How they fit together",
+    });
+    expect(dialog).toBeInTheDocument();
+    expect(state.useLiveReadSpy).not.toHaveBeenCalled();
+    expect(state.useTopicsConfigSpy).not.toHaveBeenCalled();
+    expect(within(dialog).queryByText(/Credits per 1,000/)).toBeNull();
+    expect(
+      within(dialog).queryByRole("heading", { name: /^How Topics counts/ }),
+    ).toBeNull();
+  });
+
+  it("skips pricing and Topics config reads while Insights capability is loading", () => {
+    state.insightsAllowed = { allowed: false, isLoading: true };
+    state.useLiveReadSpy.mockReset();
+    state.useTopicsConfigSpy.mockReset();
+    renderFrame({ activeTab: "topics" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "How they fit together" }),
+    );
+    expect(state.useLiveReadSpy).not.toHaveBeenCalled();
+    expect(state.useTopicsConfigSpy).not.toHaveBeenCalled();
+  });
+
+  it("passes upgradeRefusalHandled on HubFitCost and HubTopicsHow reads when allowed", () => {
+    state.topicsConfig = {
+      data: LIVE_CONFIG,
+      isLoading: false,
+      isError: false,
+    };
+    state.useLiveReadSpy.mockReset();
+    state.useTopicsConfigSpy.mockReset();
+    renderFrame({ activeTab: "topics" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "How they fit together" }),
+    );
+    expect(state.useLiveReadSpy).toHaveBeenCalledWith(
+      "pricing",
+      { project_id: "p1" },
+      true,
+      { upgradeRefusalHandled: true },
+    );
+    expect(state.useTopicsConfigSpy).toHaveBeenCalledWith("p1", {
+      upgradeRefusalHandled: true,
+    });
   });
 });
