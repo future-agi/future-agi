@@ -15,7 +15,7 @@ from agentcc.services.connector_catalog_filter import (
     OAUTH_NOT_BUILT_REASON,
     _credential_plan,
     classify_oauth_readiness,
-    enrich_app_one_click,
+    classify_one_click_mode,
     is_rest_provider,
     search_and_paginate_catalog,
     summarize_catalog_counts,
@@ -245,42 +245,12 @@ def test_shipped_catalog_oauth_readiness_and_filter_honesty(monkeypatch):
     assert classify_oauth_readiness(remote_prov) == "ready"
     _clear_platform_oauth_env(monkeypatch)
 
-    # Shopify remains API-key-only; Jira and Confluence expose the official
-    # Rovo MCP DCR provider while retaining their REST API-key fallback.
-    shopify = by_id["shopify"]
-    assert shopify["auth_mode"] == "api_key"
-    assert shopify.get("api_key_only") is True
-    assert shopify.get("auth_label") == "API key only"
-
-    for app_id in ("jira", "confluence"):
+    # Jira, Confluence, and Shopify are API key only.
+    for app_id in ("jira", "confluence", "shopify"):
         app = by_id[app_id]
-        rovo = next(
-            provider for provider in app["providers"] if provider["id"] == "rovo-mcp"
-        )
-        assert rovo["auth"]["kind"] == "oauth2"
-        rest = next(
-            provider
-            for provider in app["providers"]
-            if provider["id"] == "futureagi-rest"
-        )
-        assert rest["auth"]["kind"] == "api_key"
-
-        dcr_enabled = enrich_app_one_click(app, upstream_oauth=True, dcr_enabled=True)
-        assert dcr_enabled["one_click"] is True
-        assert dcr_enabled["one_click_mode"] == "oauth_dcr"
-        assert dcr_enabled["supports_one_click_oauth"] is True
-        assert any(
-            provider["id"] == "rovo-mcp" and provider.get("one_click_ready") is True
-            for provider in dcr_enabled["providers"]
-        )
-
-        dcr_disabled = enrich_app_one_click(app, upstream_oauth=True, dcr_enabled=False)
-        assert dcr_disabled["one_click"] is False
-        assert dcr_disabled["one_click_mode"] is None
-        assert any(
-            provider["id"] == "futureagi-rest" and provider["auth"]["kind"] == "api_key"
-            for provider in dcr_disabled["providers"]
-        )
+        assert app["auth_mode"] == "api_key"
+        assert app.get("api_key_only") is True
+        assert app.get("auth_label") == "API key only"
 
     # REST OAuth2-only apps with no API key provider (e.g. quickbooks) stay neutral and never appear in auth_mode=oauth.
     quickbooks = by_id["quickbooks"]
@@ -451,3 +421,43 @@ def test_the_gateways_own_switches_are_read_from_its_config():
     # An older gateway reports none of them: nothing is taken as off.
     config["mcp"] = {"enabled": True}
     assert "mcp_features_off" not in probe_gateway_runtime_capabilities(client)
+
+
+def test_flagship_platform_oauth_readiness_with_and_without_clients(monkeypatch):
+    _clear_platform_oauth_env(monkeypatch)
+    bundle = _load_catalog_bundle()
+    by_id = {app["id"]: app for app in bundle["apps"]}
+    groups = {"youtube": "google", "linkedin": "linkedin", "spotify": "spotify"}
+    for app_id, group in groups.items():
+        provider = next(
+            p for p in by_id[app_id]["providers"] if p.get("id") == "futureagi-rest"
+        )
+        assert (
+            classify_one_click_mode(
+                app_id,
+                provider,
+                rest_runtime_configured=True,
+                upstream_oauth=True,
+                k2_apps=True,
+                clients={},
+            )
+            is None
+        )
+        installed = {
+            group: connector_oauth_readiness.PlatformOAuthClient(
+                group=group,
+                client_id=f"{group}-platform-id",
+                client_secret=f"{group}-platform-secret",
+            )
+        }
+        assert (
+            classify_one_click_mode(
+                app_id,
+                provider,
+                rest_runtime_configured=True,
+                upstream_oauth=True,
+                k2_apps=True,
+                clients=installed,
+            )
+            == "oauth_platform"
+        )

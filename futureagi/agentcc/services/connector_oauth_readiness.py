@@ -49,6 +49,9 @@ PREREGISTERED_PLATFORM_APPS = frozenset(
         "google-drive",
         "google-sheets",
         "google-slides",
+        "linkedin",
+        "spotify",
+        "youtube",
     }
 )
 
@@ -60,6 +63,7 @@ K2_PILOT_APPS = frozenset(
         "google-drive",
         "google-sheets",
         "google-slides",
+        "youtube",
     }
 )
 

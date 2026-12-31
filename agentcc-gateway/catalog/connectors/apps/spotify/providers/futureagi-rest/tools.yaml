@@ -159,3 +159,11 @@ tools:
     posture: auto
     scopes: [user-read-currently-playing]
     response: { maxBytes: 25000 }
+
+  - name: pause_playback
+    title: Pause playback
+    description: Pause the connected user's current Spotify playback.
+    operation: { method: PUT, path: /v1/me/player/pause }
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+    posture: ask
+    scopes: [user-modify-playback-state]

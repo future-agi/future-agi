@@ -1,0 +1,16 @@
+schema: connector-gen/rest-overlay/v1
+server: https://api.linkedin.com
+serverSource: https://learn.microsoft.com/en-us/linkedin/
+tools:
+  - name: get_userinfo
+    title: Get LinkedIn profile
+    description: Retrieve the authenticated LinkedIn OIDC profile.
+    operation: { method: GET, path: /v2/userinfo }
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true }
+    posture: auto
+  - name: create_post
+    title: Publish LinkedIn post
+    description: Publish a member post through LinkedIn's REST Posts API.
+    operation: { method: POST, path: /rest/posts }
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
+    posture: ask

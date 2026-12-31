@@ -1,7 +1,7 @@
 {
   "schema": "connector-manifest/v1#tools-generated",
   "spec": {
-    "url": "https://developers.google.com/youtube/v3/docs",
+    "url": "https://www.googleapis.com/discovery/v1/apis/youtube/v3/rest",
     "sha256": "3b480ce846ef7b0829de06a821a6d5d912bdf5a5f9c0c36211399a9a1c721c77"
   },
   "tools": [

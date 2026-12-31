@@ -75,11 +75,11 @@ func TestK2ServedSetNestedBundleRoundTrip(t *testing.T) {
 	}
 	// The REST bundle is broader than the K2 client-admission fixtures:
 	// Google Tasks has native tools but no OAuth clientGroup declaration, and
-	// the API-key REST connectors have no oauth2 object at all, and Spotify is an
-	// OAuth REST connector outside the K2 fixtures. Pin their presence without
+	// the API-key REST connectors have no oauth2 object at all. Pin the flagship
+	// OAuth REST records without
 	// admitting them to servedSetApps' source matrix.
 	apiKeyREST := map[string]bool{"sendgrid": true, "adyen": true, "discord": true, "openai": true, "printify": true, "shipengine": true, "clockify": true, "line": true, "shopify": true, "activecampaign": true, "mailgun": true, "mailjet": true}
-	expectedApps := map[string]bool{"google-tasks": false, "spotify": false}
+	expectedApps := map[string]bool{"google-tasks": false, "youtube": false, "linkedin": false, "spotify": false}
 	for app := range apiKeyREST {
 		expectedApps[app] = false
 	}
@@ -155,7 +155,7 @@ func TestK2ServedSetNestedBundleRoundTrip(t *testing.T) {
 		checked++
 		// Only the Google pilot records understand the platform source; on any
 		// other record a declaration naming it is invalid as a whole.
-		want := googlePlatformPilots[app.ID]
+		want := googlePlatformPilots[app.ID] || declaredOAuthPilots[app.ID] != ""
 		if providerClientSource(p, "org") != want || providerClientSource(p, "platform") != want {
 			t.Fatalf("nested declaration for %s admitted=%v, want %v", app.ID, providerClientSource(p, "org"), want)
 		}

@@ -10,7 +10,7 @@ import (
 // client groups that sign each person in with the OAuth their record declares:
 // app id to provider id. The pair is pinned, so no other record of the app, and
 // no other app, is admitted by declaring the same fields.
-var declaredOAuthPilots = map[string]string{"discord": "oauth"}
+var declaredOAuthPilots = map[string]string{"discord": "oauth", "linkedin": "futureagi-rest", "spotify": "futureagi-rest"}
 
 // declaredOAuthProvider reports whether p is a declaredOAuthPilots record in
 // the shape the runtime serves: FutureAGI's own rest provider, OAuth 2 with
@@ -47,7 +47,7 @@ func k2ClientSource(p *manifest.Provider) string {
 // invalid and the record is refused like any other unknown declaration.
 var googlePlatformPilots = map[string]bool{
 	"gmail": true, "google-calendar": true, "google-docs": true,
-	"google-drive": true, "google-sheets": true, "google-slides": true,
+	"google-drive": true, "google-sheets": true, "google-slides": true, "youtube": true,
 }
 
 func providerClientSource(p *manifest.Provider, source string) bool {
