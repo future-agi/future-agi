@@ -470,6 +470,61 @@ def test_cloud_without_opt_in_mints_for_rl_but_not_for_hosted_builds(
     assert fallback_session.metering_gateway_key_id == ""
 
 
+def test_cloud_rl_blank_ephemeral_keys_env_mints_while_false_disables(
+    lock,
+    provider,  # noqa: F811 - fixture imported from test_rl_front_door
+    fake_gateway,
+    settings,
+    monkeypatch,
+):
+    """On Cloud, blank AGENTCC_SANDBOX_EPHEMERAL_KEYS is treated as unset for RL
+    sessions (minting a key and keeping builds unchanged), while explicit 'false'
+    disables minting."""
+    from accounts.models import Organization
+
+    org = Organization.objects.create(name="Cloud Platform Blank Env Org")
+    settings.CLOUD_DEPLOYMENT = "US"
+    settings.RL_METERING_PLATFORM_ORG_ID = ""
+    monkeypatch.setenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", "")
+    monkeypatch.setenv("AGENTCC_REQUIRE_EPHEMERAL_SANDBOX_KEY", "")
+    monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example")
+    monkeypatch.setenv("AGENTCC_HARNESS_API_KEY", _SHARED_KEY)
+    AgentccAPIKey.no_workspace_objects.create(
+        organization=org,
+        gateway_key_id="gk-harness-cloud-blank",
+        name="harness",
+        key_hash=hashlib.sha256(_SHARED_KEY.encode()).hexdigest(),
+    )
+
+    # Builds still do not opt in when both env vars are blank.
+    build_env = _real_platform_simulator_material(
+        run_id="build-cloud-blank-1",
+        organization_id=lock.environment.organization_id,
+        ttl_seconds=600,
+    )
+    assert build_env["AGENTCC_API_KEY"] == _SHARED_KEY
+    assert fake_gateway.created == []
+
+    # RL session treats blank AGENTCC_SANDBOX_EPHEMERAL_KEYS as unset and mints a key.
+    monkeypatch.setattr(
+        hosted_harness_gateway, "_platform_simulator_material", _sim_material
+    )
+    session = _create_starting_session(lock)
+    rl_sessions._boot(session, provider)
+    session.refresh_from_db()
+    assert session.metering_gateway_key_id == "gk-rl-ephem-0001"
+    assert session.metering_gateway_organization_id == str(org.id)
+    assert len(fake_gateway.created) == 1
+
+    # Explicit 'false' disables minting for RL sessions.
+    monkeypatch.setenv("AGENTCC_SANDBOX_EPHEMERAL_KEYS", "false")
+    disabled_session = _create_starting_session(lock)
+    rl_sessions._boot(disabled_session, provider)
+    disabled_session.refresh_from_db()
+    assert disabled_session.metering_gateway_key_id == ""
+    assert len(fake_gateway.created) == 1
+
+
 def test_cache_flush_preserves_close_revoke_and_settlement(
     lock,
     provider,  # noqa: F811 - fixture imported from test_rl_front_door

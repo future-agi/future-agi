@@ -153,7 +153,10 @@ def _ephemeral_keys_required() -> bool:
 
 def _platform_sandbox_keys_enabled(*, default_on_cloud: bool = False) -> bool:
     if default_on_cloud and _on_cloud():
-        return _env_truthy("AGENTCC_SANDBOX_EPHEMERAL_KEYS", default=True)
+        raw = (os.environ.get("AGENTCC_SANDBOX_EPHEMERAL_KEYS") or "").strip()
+        if raw:
+            return raw.lower() in {"1", "true", "yes", "on"}
+        return True
     return _ephemeral_keys_enabled()
 
 
