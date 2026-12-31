@@ -6,7 +6,7 @@
 schema: "connector-manifest/v1#provider"
 app: mercury
 id: mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus: { label: unknown }
@@ -37,3 +37,55 @@ sources:
     url: https://mcp.mercury.com/.well-known/oauth-authorization-server
     fetchedAt: 2026-11-20
 x-omega: { ee: exclude }
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# Mercury-Signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+# Mercury sends no combined type field: transaction.created and transaction.updated both arrive as resourceType transaction, and operationType tells them apart.
+triggers:
+  events:
+    - event: "transaction"
+      description: "A transaction in the account is created or updated; operationType says which."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Mercury-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/resourceType"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+    - event: "approvalRequest"
+      description: "An approval request is created or updated; operationType says which."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "Mercury-Signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/id"
+        eventTypePointer: "/resourceType"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.mercury.com/reference/webhooks", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.mercury.com/reference/events", fetchedAt: 2026-12-31 }

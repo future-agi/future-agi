@@ -1,7 +1,7 @@
 schema: connector-manifest/v1#provider
 app: clearout
 id: vendor-mcp
-version: 1.0.0
+version: 1.1.0
 kind: vendor_mcp
 publisher: vendor
 vendorStatus:
@@ -39,3 +39,77 @@ sources:
 x-omega:
   ee: exclude
   oss: exclude
+
+# Webhook descriptors only: they do not register a webhook, and the signing secret is not the connector credential.
+# x-co-webhook-signature: the vendor signs "<t>.<raw body>" with HMAC-SHA256 and sends it as t=<unix seconds>,v1=<hex>, the format stripe-v1 verifies.
+triggers:
+  events:
+    - event: "email_verifier.bulk.completed"
+      description: "Triggered when bulk email verification is completed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-co-webhook-signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/event_id"
+        eventTypePointer: "/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+    - event: "email_finder.bulk.completed"
+      description: "Triggered when bulk email finding is completed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-co-webhook-signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/event_id"
+        eventTypePointer: "/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+    - event: "email_verifier.instant.completed"
+      description: "Triggered when instant email verification is completed."
+      delivery: webhook
+      signature:
+        scheme: hmac-sha256
+        header: "x-co-webhook-signature"
+        prefix: "v1="
+        format: stripe-v1
+      payload:
+        eventIdPointer: "/event_id"
+        eventTypePointer: "/event_type"
+        identitySource: payload
+      sources:
+        - { fact: event, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: description, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: delivery, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.scheme, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.header, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.prefix, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: signature.format, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventIdPointer, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.eventTypePointer, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
+        - { fact: payload.identitySource, url: "https://docs.clearout.io/llms-full.txt", fetchedAt: 2026-12-31 }
